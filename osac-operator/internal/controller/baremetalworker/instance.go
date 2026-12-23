@@ -20,13 +20,11 @@ import (
 
 const sharedTenant = "shared"
 
-// workerInstance exposes a private Fulfillment instance's identity, interface
-// MAC addresses and deletion state.
+// workerInstance exposes a private Fulfillment instance's identity and deletion state.
 type workerInstance interface {
 	GetId() string
 	GetMetadata() *privatev1.Metadata
 	IsDeleting() bool
-	MACAddresses() []string
 }
 
 // workerCreateParams contains the ownership and provisioning inputs for a
@@ -95,9 +93,9 @@ func (r *Reconciler) instanceAdapterFor(kind v1alpha1.WorkerKind) (workerInstanc
 	}
 }
 
-// nodeRequestInstance requires exactly one typed worker specification and
+// NodeRequestInstance requires exactly one typed worker specification and
 // returns its Fulfillment kind and selected instance-type name.
-func nodeRequestInstance(nr v1alpha1.NodeRequest) (v1alpha1.WorkerKind, string, error) {
+func NodeRequestInstance(nr v1alpha1.NodeRequest) (v1alpha1.WorkerKind, string, error) {
 	switch {
 	case nr.BareMetal != nil && nr.VirtualMachine == nil && nr.BareMetal.InstanceType != "":
 		return v1alpha1.WorkerKindBareMetalInstance, nr.BareMetal.InstanceType, nil

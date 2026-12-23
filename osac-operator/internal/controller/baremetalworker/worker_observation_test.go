@@ -191,7 +191,8 @@ var _ = It("keeps concurrent observations isolated", func() {
 				Expect(o.instances[v1alpha1.WorkerKindBareMetalInstance].byName).To(HaveLen(1), "observation index mutated: byID=%v byName=%v", o.instances[v1alpha1.WorkerKindBareMetalInstance].byID, o.instances[v1alpha1.WorkerKindBareMetalInstance].byName)
 				Expect(o.instances[v1alpha1.WorkerKindBareMetalInstance].byID).To(HaveLen(1), "observation index mutated: byID=%v byName=%v", o.instances[v1alpha1.WorkerKindBareMetalInstance].byID, o.instances[v1alpha1.WorkerKindBareMetalInstance].byName)
 				for id := range o.instances[v1alpha1.WorkerKindBareMetalInstance].byID {
-					_, _ = o.instances[v1alpha1.WorkerKindBareMetalInstance].facts(ctx, id)
+					_, err := o.instances[v1alpha1.WorkerKindBareMetalInstance].facts(ctx, id)
+					Expect(err).NotTo(HaveOccurred())
 				}
 			}
 		}(observed)
@@ -219,8 +220,8 @@ var _ = It("keeps identical BM and VM names, IDs and attachment keys separate", 
 	Expect(err).NotTo(HaveOccurred())
 	ci, err := observed.instances[v1alpha1.WorkerKindComputeInstance].exactOwnedName(co, "tenant", "same-name")
 	Expect(err).NotTo(HaveOccurred())
-	Expect(bm.MACAddresses()).To(Equal([]string{"02:00:00:00:00:01"}))
-	Expect(ci.MACAddresses()).To(Equal([]string{"02:00:00:00:00:02"}))
+	Expect(bm).To(Equal(bareMetalInstance{bmi}))
+	Expect(ci).To(Equal(computeInstance{vm}))
 	observed.instances[v1alpha1.WorkerKindBareMetalInstance].observer.(*bareMetalWorkerObserver).attachmentsByInstanceID["same-id"] = []*v1alpha1.NetworkAttachment{
 		{Spec: v1alpha1.NetworkAttachmentSpec{Interface: v1alpha1.NetworkAttachmentInterface{MACAddress: "02:00:00:00:00:03"}}},
 	}

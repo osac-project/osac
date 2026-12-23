@@ -26,8 +26,7 @@ const clusterAPIIDAnnotation = "osac.openshift.io/cluster-api-id"
 // bareMetalInstance implements workerInstance for a Fulfillment BareMetalInstance.
 type bareMetalInstance struct{ *privatev1.BareMetalInstance }
 
-func (b bareMetalInstance) IsDeleting() bool       { return bmiDeleting(b.BareMetalInstance) }
-func (b bareMetalInstance) MACAddresses() []string { return nicMACs(b.BareMetalInstance) }
+func (b bareMetalInstance) IsDeleting() bool { return bmiDeleting(b.BareMetalInstance) }
 
 // bareMetalWorkerAdapter implements workerInstanceAdapter for BareMetalInstances.
 type bareMetalWorkerAdapter struct {

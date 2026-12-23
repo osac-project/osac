@@ -28,6 +28,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"testing"
 	"time"
 
 	"crypto/x509"
@@ -58,6 +59,33 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"k8s.io/utils/ptr"
 )
+
+func TestVMWorkersRequireDiscoveryIgnitionPublication(t *testing.T) {
+	ctx := context.Background()
+	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "tenant", UID: "order-uid"},
+		Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{{NodeSet: "workers", NumberOfNodes: 1,
+			VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"}}}}}
+	scheme := runtime.NewScheme()
+	scheme.AddKnownTypeWithName(assistedservice.InfraEnvGroupVersionKind(), &unstructured.Unstructured{})
+	kube := fake.NewClientBuilder().WithScheme(scheme).Build()
+	r := &ClusterOrderReconciler{Client: kube}
+	if _, check, err := r.infraEnvDiscoveryIgnitionURL(ctx, co); err != nil || check.ready {
+		t.Fatalf("missing VM InfraEnv: ready=%v, err=%v", check.ready, err)
+	}
+	infraEnv := assistedservice.NewInfraEnvObject()
+	infraEnv.SetName(assistedservice.InfraEnvName(co.Name))
+	infraEnv.SetNamespace(co.Namespace)
+	infraEnv.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "ClusterOrder", Name: co.Name, UID: co.UID, Controller: ptr.To(true)}})
+	if err := unstructured.SetNestedField(infraEnv.Object, "https://assisted.example.test/discovery", "status", "bootArtifacts", "discoveryIgnitionURL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kube.Create(ctx, infraEnv); err != nil {
+		t.Fatal(err)
+	}
+	if url, check, err := r.infraEnvDiscoveryIgnitionURL(ctx, co); err != nil || !check.ready || url == nil {
+		t.Fatalf("published VM InfraEnv: ready=%v, URL=%v, err=%v", check.ready, url, err)
+	}
+}
 
 var _ = Describe("ClusterOrder management publication", func() {
 	It("ignores a TLS connection close error after a successful handshake", func() {
@@ -392,6 +420,10 @@ var _ = Describe("ClusterOrder management publication", func() {
 		instance.Status.DesiredWorkers = &desiredWorkers
 		instance.Status.CurrentWorkers = &currentWorkers
 		instance.Status.ReadyWorkers = &readyWorkers
+		instance.Status.ProvisioningJobs = launchOrder.Status.ProvisioningJobs
+		apimeta.SetStatusCondition(&hc.Status.Conditions, metav1.Condition{
+			Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue, Reason: "Ready",
+		})
 		instance.Status.Jobs = []v1alpha1.NetworkJobStatus{
 			{Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
 				State: v1alpha1.NetworkJobStateSucceeded},
@@ -448,19 +480,19 @@ var _ = Describe("ClusterOrder management publication", func() {
 		reconciler.now = func() time.Time {
 			return managementFailureTime.Add(probeGrace + time.Nanosecond)
 		}
-		reconciler.reconcileClusterOrderReadiness(expiredManagementFailure, hc, true,
+		reconciler.reconcileClusterOrderReadiness(expiredManagementFailure, hc, []hypershiftv1beta1.NodePool{nodePool}, true,
 			v1alpha1.ClusterOrderPhaseReady)
 		Expect(expiredManagementFailure.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing),
 			"the readiness gate must regress an order after the management probe grace expires")
 		reconciler.now = nil
-		Expect(bareMetalWorkersReady(instance)).To(BeTrue())
+		Expect(workersReady(instance)).To(BeTrue())
 		newlyReadyOrder := instance.DeepCopy()
-		reconciler.reconcileClusterOrderReadiness(newlyReadyOrder, hc, true,
+		reconciler.reconcileClusterOrderReadiness(newlyReadyOrder, hc, []hypershiftv1beta1.NodePool{nodePool}, true,
 			v1alpha1.ClusterOrderPhaseProgressing)
 		Expect(newlyReadyOrder.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing),
 			"an order that first becomes Ready in this reconcile must still pass the endpoint gate")
 
-		reconciler.reconcileClusterOrderReadiness(instance, hc, true,
+		reconciler.reconcileClusterOrderReadiness(instance, hc, []hypershiftv1beta1.NodePool{nodePool}, true,
 			v1alpha1.ClusterOrderPhaseReady)
 		Expect(instance.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseReady))
 		Expect(instance.Status.PhaseTransitionTime.Time).To(Equal(phaseTransitionTime.Time))
@@ -483,12 +515,12 @@ var _ = Describe("ClusterOrder management publication", func() {
 		reconciler.now = func() time.Time {
 			return guestIngressFailureTime.Add(probeGrace + time.Nanosecond)
 		}
-		reconciler.reconcileClusterOrderReadiness(expiredGuestIngressFailure, hc, true,
+		reconciler.reconcileClusterOrderReadiness(expiredGuestIngressFailure, hc, []hypershiftv1beta1.NodePool{nodePool}, true,
 			v1alpha1.ClusterOrderPhaseReady)
 		Expect(expiredGuestIngressFailure.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing),
 			"the readiness gate must regress an order after the guest ingress grace expires")
 		reconciler.now = nil
-		reconciler.reconcileClusterOrderReadiness(instance, hc, true,
+		reconciler.reconcileClusterOrderReadiness(instance, hc, []hypershiftv1beta1.NodePool{nodePool}, true,
 			v1alpha1.ClusterOrderPhaseReady)
 		Expect(instance.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseReady),
 			"a transient guest API transport failure does not regress published endpoints")
@@ -501,7 +533,7 @@ var _ = Describe("ClusterOrder management publication", func() {
 		condition = apimeta.FindStatusCondition(instance.Status.Conditions,
 			string(v1alpha1.ClusterOrderConditionManagementPublicationReady))
 		Expect(condition.Reason).To(Equal(managementPublicationVIPChanged))
-		reconciler.reconcileClusterOrderReadiness(instance, hc, true,
+		reconciler.reconcileClusterOrderReadiness(instance, hc, []hypershiftv1beta1.NodePool{nodePool}, true,
 			v1alpha1.ClusterOrderPhaseReady)
 		Expect(instance.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing),
 			"a changed management API VIP still regresses endpoint readiness")

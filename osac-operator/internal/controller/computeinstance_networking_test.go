@@ -18,8 +18,10 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"strconv"
+	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -35,13 +37,114 @@ import (
 	clocktesting "k8s.io/utils/clock/testing"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	mc "sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+type computeNetworkTestManager struct {
+	mcmanager.Manager
+	target client.Client
+}
+
+func (m computeNetworkTestManager) GetCluster(context.Context, mc.ClusterName) (cluster.Cluster, error) {
+	return &testRemoteCluster{client: m.target}, nil
+}
+
+func TestComputeInstanceBoundAddressReadiness(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		observed  string
+		previous  string
+		bound     string
+		noRange   bool
+		attaching bool
+		wantReady bool
+	}{
+		{name: "bound and observed agree", observed: "10.9.0.20", bound: "10.9.0.20", wantReady: true},
+		{name: "missing bound address", observed: "10.9.0.20"},
+		{name: "changed address", observed: "10.9.0.21", previous: "10.9.0.20", bound: "10.9.0.20"},
+		{name: "already reported changed address", observed: "10.9.0.21", previous: "10.9.0.21", bound: "10.9.0.20"},
+		{name: "binding pending", observed: "10.9.0.20", bound: "10.9.0.20", attaching: true},
+		{name: "range unavailable and binding agrees", observed: "10.9.0.20", previous: "10.9.0.20", bound: "10.9.0.20", noRange: true, wantReady: true},
+		{name: "range unavailable and binding differs", observed: "10.9.0.21", previous: "10.9.0.21", bound: "10.9.0.20", noRange: true},
+		{name: "range unavailable and binding missing", observed: "10.9.0.21", previous: "10.9.0.21", noRange: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			if err := osacv1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			if err := kubevirtv1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			vm := &kubevirtv1.VirtualMachine{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "tenant"},
+				Status: kubevirtv1.VirtualMachineStatus{Conditions: []kubevirtv1.VirtualMachineCondition{{Type: kubevirtv1.VirtualMachineReady, Status: corev1.ConditionTrue}}}}
+			vmi := &kubevirtv1.VirtualMachineInstance{ObjectMeta: vm.ObjectMeta,
+				Status: kubevirtv1.VirtualMachineInstanceStatus{Phase: kubevirtv1.Running,
+					Interfaces: []kubevirtv1.VirtualMachineInstanceNetworkInterface{{Name: "tenant", MAC: "02:00:00:00:00:01", IPs: []string{tt.observed}}}}}
+			subnet := &osacv1alpha1.Subnet{ObjectMeta: metav1.ObjectMeta{Name: "subnet", Namespace: "networking", Labels: map[string]string{osacSubnetIDLabel: "subnet-id"}}}
+			if !tt.noRange {
+				subnet.Status.IPAM = &osacv1alpha1.SubnetIPAM{OverlayIPv4CIDRs: []string{"10.9.0.0/25"}}
+			}
+			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(subnet, vmi).Build()
+			r := &ComputeInstanceReconciler{Client: kube, mgr: computeNetworkTestManager{target: kube},
+				Engine:              networktask.New(kube, kube, nil, networktask.Config{ProvisioningEnabled: true}),
+				NetworkingNamespace: "networking", StatusPollInterval: time.Second, Recorder: events.NewFakeRecorder(10)}
+			ci := &osacv1alpha1.ComputeInstance{Spec: osacv1alpha1.ComputeInstanceSpec{
+				NetworkAttachments: []osacv1alpha1.ComputeNetworkAttachment{{SubnetRef: "subnet-id"}}}}
+			ci.Status.ComputeNetworkAttachmentStatuses = []osacv1alpha1.ComputeNetworkAttachmentStatus{{SubnetRef: "subnet-id", IPAddress: tt.previous}}
+			ci.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionTrue, "", osacv1alpha1.ReasonAsExpected)
+			ci.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionNetworkReady, metav1.ConditionTrue, "", osacv1alpha1.ComputeInstanceReasonIPDiscovered)
+			provisionedAt := ci.GetStatusCondition(osacv1alpha1.ComputeInstanceConditionProvisioned).LastTransitionTime.DeepCopy()
+			na := &osacv1alpha1.NetworkAttachment{}
+			na.Status.TaskInput = &runtime.RawExtension{Raw: []byte(fmt.Sprintf(`{"network_attachment":{"interface":{"ipv4_address":%q}}}`, tt.bound))}
+			attachmentReady := metav1.ConditionTrue
+			if tt.attaching {
+				attachmentReady = metav1.ConditionFalse
+			}
+			na.Status.Conditions = []metav1.Condition{{Type: osacv1alpha1.NetworkConditionReady, Status: attachmentReady}}
+			remote := privatev1.ComputeInstance_builder{Status: &privatev1.ComputeInstanceStatus{}}.Build()
+			for range 2 {
+				result, err := r.reconcileNetworkStatus(ctx, ci, na, vm)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.reconcileReadyCondition(ci, vm)
+				if err := syncComputeInstanceUpdate(ctx, ci, remote); err != nil {
+					t.Fatal(err)
+				}
+				for _, kind := range []privatev1.ComputeInstanceConditionType{
+					privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY,
+					privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_READY,
+				} {
+					condition := findComputeInstanceCondition(remote, kind)
+					if ready := condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE; ready != tt.wantReady {
+						t.Errorf("%v ready = %v, want %v", kind, ready, tt.wantReady)
+					}
+				}
+				if len(ci.Status.Interfaces) != 1 || ci.Status.Interfaces[0].IPAddress != tt.observed ||
+					len(remote.GetStatus().GetComputeNetworkAttachmentStatuses()) != 1 || remote.GetStatus().GetComputeNetworkAttachmentStatuses()[0].GetIpAddress() != tt.observed {
+					t.Fatal("validated observed address must remain published for attachment binding")
+				}
+				if !ci.GetStatusCondition(osacv1alpha1.ComputeInstanceConditionProvisioned).LastTransitionTime.Equal(provisionedAt) {
+					t.Fatal("network observation changed the registration clock")
+				}
+				if tt.noRange && result.RequeueAfter == 0 {
+					t.Fatal("missing range must retain bounded polling")
+				}
+			}
+		})
+	}
+}
 
 // ComputeInstance controller specs of the VMaaS networking design: the
 // NetworkAttachment before the VM, the ocp_virt_vm jobs in status.jobs,
@@ -150,6 +253,12 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			mutate(na)
 			return k8sClient.Status().Update(ctx, na)
 		}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
+	}
+
+	setBoundAddress := func(f *ciFixture, address string) {
+		setAttachmentStatus(f, func(na *osacv1alpha1.NetworkAttachment) {
+			na.Status.TaskInput = &runtime.RawExtension{Raw: []byte(fmt.Sprintf(`{"network_attachment":{"interface":{"type":"overlay","ipv4_address":%q}}}`, address))}
+		})
 	}
 
 	attached := func(namespace string, ready metav1.ConditionStatus, reason, message string) func(*osacv1alpha1.NetworkAttachment) {
@@ -382,12 +491,42 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		})
 
 		setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionTrue, osacv1alpha1.ReasonSucceeded, ""))
+		Consistently(func(g Gomega) {
+			_, _ = f.r.Reconcile(ctx, request(f.key))
+			ci := mustGetCI(f.key)
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionFalse))
+		}, time.Second, 100*time.Millisecond).Should(Succeed())
+		setBoundAddress(f, "10.9.0.20")
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 			c := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
 			g.Expect(c.Status).To(Equal(metav1.ConditionTrue))
 			g.Expect(c.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonIPDiscovered))
 			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 			g.Expect(ci.Status.Phase).To(Equal(osacv1alpha1.ComputeInstancePhaseRunning))
+		})
+
+		By("holding readiness while a changed guest address differs from the bound address")
+		provisionedAt := condition(mustGetCI(f.key), osacv1alpha1.ComputeInstanceConditionProvisioned).LastTransitionTime.DeepCopy()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vmi), vmi)).To(Succeed())
+		vmi.Status.Interfaces[2].IPs = []string{"10.9.0.21"}
+		Expect(k8sClient.Update(ctx, vmi)).To(Succeed())
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			g.Expect(ci.Status.Interfaces[0].IPAddress).To(Equal("10.9.0.21"))
+			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses[0].IPAddress).To(Equal("10.9.0.21"))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonWaitingForFabricBinding))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionFalse))
+		})
+		Consistently(func(g Gomega) {
+			_, _ = f.r.Reconcile(ctx, request(f.key))
+			ci := mustGetCI(f.key)
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionProvisioned).LastTransitionTime).To(Equal(*provisionedAt))
+		}, time.Second, 100*time.Millisecond).Should(Succeed())
+		setBoundAddress(f, "10.9.0.21")
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Status).To(Equal(metav1.ConditionTrue))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 		})
 
 		By("running the provision job again as the next attempt after a restart request")
@@ -534,6 +673,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		It("keeps the validated address of a Ready VM when the Subnet loses its range", func() {
 			f := runningVMWith("vmaas-blip", "10.9.0.20", func(f *ciFixture) { createSubnet(f, []string{"10.9.0.0/25"}) })
 			setAttachmentStatus(f, attached("vmaas-blip-net", metav1.ConditionTrue, osacv1alpha1.ReasonSucceeded, ""))
+			setBoundAddress(f, "10.9.0.20")
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "tenant", IPAddress: "10.9.0.20"}))
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
@@ -563,6 +703,22 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 				g.Expect(res.RequeueAfter).NotTo(BeZero(), "polls until the range returns")
 			}, 1500*time.Millisecond, 200*time.Millisecond).Should(Succeed())
+
+			By("checking the bound address even while the Subnet range is unavailable")
+			setBoundAddress(f, "10.9.0.21")
+			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+				g.Expect(ci.Status.Interfaces[0].IPAddress).To(Equal("10.9.0.20"))
+				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Status).To(Equal(metav1.ConditionFalse))
+				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionFalse))
+			})
+			setBoundAddress(f, "")
+			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Status).To(Equal(metav1.ConditionFalse))
+			})
+			setBoundAddress(f, "10.9.0.20")
+			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
+			})
 
 			By("dropping the old IP when the VMI no longer reports it")
 			vmi := &kubevirtv1.VirtualMachineInstance{}
@@ -683,6 +839,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			createVM(f, vmNamespace, kubevirtv1.Running,
 				kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", IPs: []string{"10.9.0.20"}})
 			setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionTrue, osacv1alpha1.ReasonSucceeded, ""))
+			setBoundAddress(f, "10.9.0.20")
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 				g.Expect(ci.Status.Phase).To(Equal(osacv1alpha1.ComputeInstancePhaseRunning))

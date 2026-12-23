@@ -243,19 +243,26 @@ func setWorkerSummary(co *v1alpha1.ClusterOrder) error {
 	return nil
 }
 
-// summarizeWorkerCounts derives desired capacity from the requested bare-metal
-// NodeSets and current/ready availability from the retained worker slots.
+// summarizeWorkerCounts derives desired capacity from the requested NodeSets
+// and current/ready availability from the retained worker slots.
 //
 // Desired is the user's intent, independent of the status journal, so it is
 // visible before any reservation exists. Current counts retained slots that hold
-// a verified BMI identity in an active provisioning/binding/ready phase; ready
+// a verified instance identity in an active provisioning/binding/ready phase; ready
 // is the Ready subset. Identity-less reservations, Failed records, retiring
 // entries and capacity surplus never count, and readiness is partitioned per
 // NodeSet so surplus in one set cannot compensate for another.
 func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus) (workerCountSummary, error) {
-	desired, err := sumBareMetalNodeRequests(co)
-	if err != nil {
-		return workerCountSummary{}, err
+	// Cleanup uses saved workers even when desired requests are invalid.
+	var desired int32
+	for _, request := range co.Spec.NodeRequests {
+		if request.NumberOfNodes <= 0 {
+			continue
+		}
+		if request.NumberOfNodes > math.MaxInt32-int(desired) {
+			return workerCountSummary{}, errWorkerCountOverflow
+		}
+		desired += int32(request.NumberOfNodes)
 	}
 	summary := workerCountSummary{desired: desired}
 	plan := planWorkerSlotsFor(co, workers)
@@ -273,24 +280,6 @@ func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerS
 		}
 	}
 	return summary, nil
-}
-
-// sumBareMetalNodeRequests sums the positive requested capacity for bare-metal
-// NodeSets with a checked int32 conversion. Non-bare-metal and non-positive
-// requests are ignored; request validation owns rejecting them elsewhere.
-func sumBareMetalNodeRequests(co *v1alpha1.ClusterOrder) (int32, error) {
-	total := 0
-	for i := range co.Spec.NodeRequests {
-		nr := &co.Spec.NodeRequests[i]
-		if !nr.IsBareMetal() || nr.NumberOfNodes <= 0 {
-			continue
-		}
-		if total > math.MaxInt32-nr.NumberOfNodes {
-			return 0, errWorkerCountOverflow
-		}
-		total += nr.NumberOfNodes
-	}
-	return int32(total), nil
 }
 
 // FormatWorkersFailed builds tenant-safe retry details from failed workers.
@@ -326,22 +315,6 @@ func FormatWorkersStalled(workers []v1alpha1.WorkerStatus) string {
 		parts = append(parts, fmt.Sprintf("stalled worker %d: %s since %s", len(parts)+1, w.StallReason, since))
 	}
 	return strings.Join(parts, "; ")
-}
-
-func newWorkerStatus(nodeSet, instanceType, name, resourceID, phase string) v1alpha1.WorkerStatus {
-	now := metav1.Now()
-	return v1alpha1.WorkerStatus{
-		NodeSet:           nodeSet,
-		InstanceType:      instanceType,
-		Name:              name,
-		Kind:              v1alpha1.WorkerKindBareMetalInstance,
-		Instance:          v1alpha1.WorkerInstanceReference{Name: name, ID: resourceID},
-		Phase:             phase,
-		CreationTimestamp: now,
-		// A freshly constructed slot starts its attempt now; the origin is part of
-		// the reservation write, so it is durable before any external Create.
-		AttemptStartedAt: &now,
-	}
 }
 
 // workerCreated preserves the slot's history while recording the external identity.

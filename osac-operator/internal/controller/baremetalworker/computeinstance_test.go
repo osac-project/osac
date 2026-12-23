@@ -150,7 +150,7 @@ func computeStageHarness() (*Reconciler, *computeStageClient, *v1alpha1.ClusterO
 	Expect(r.Update(ctx, co)).To(Succeed())
 	now := metav1.Now()
 	co.Status.Workers = []v1alpha1.WorkerStatus{{
-		Name: "slot", NodeSet: "vm-workers", Kind: v1alpha1.WorkerKindComputeInstance,
+		Name: "slot", NodeSet: "vm-workers", InstanceType: "vm-worker", Kind: v1alpha1.WorkerKindComputeInstance,
 		Instance:    v1alpha1.WorkerInstanceReference{Name: "reserved-compute"},
 		CreateState: v1alpha1.WorkerCreateStateReserved, Phase: workerPhaseProvisioning,
 		CreationTimestamp: now, AttemptStartedAt: &now,
@@ -162,6 +162,49 @@ func computeStageHarness() (*Reconciler, *computeStageClient, *v1alpha1.ClusterO
 }
 
 var _ = Describe("shared ComputeInstance creation and recovery", func() {
+	It("retains and creates initial VM capacity independently per NodeSet", func() {
+		ctx := context.Background()
+		r, fc, co, inputs := computeStageHarness()
+		first, second := computeNodeRequest("vm-worker", 2), computeNodeRequest("vm-worker", 1)
+		first.NodeSet, second.NodeSet = "compute", "batch"
+		co.Spec.NodeRequests = []v1alpha1.NodeRequest{first, second}
+		Expect(r.Update(ctx, co)).To(Succeed())
+		co.Status.Workers = nil
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		added, err := r.reserveWorkerSlots(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(added).To(BeTrue())
+		Expect(setWorkerSummary(co)).To(Succeed())
+		assertWorkerCounts(co, 3, 0, 0)
+		for range 4 {
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+			res, err := r.reconcileWorkerLifecycle(ctx, co)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.IsZero()).To(BeTrue(), "initial VM capacity must stay retained")
+			_, _, err = r.reconcileDueWorkerCapacity(ctx, co, authoritativeTestCluster(ctx, r, co), inputs, indexWorkerComputes(r, fc.instances...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(planWorkerSlots(co).excess).To(BeEmpty())
+		}
+		Expect(fc.created).To(HaveLen(3))
+		Expect(fc.reservationMissing).To(BeFalse())
+		Expect(co.Status.Workers).To(HaveLen(3))
+		Expect(setWorkerSummary(co)).To(Succeed())
+		assertWorkerCounts(co, 3, 3, 0)
+		for i := range co.Status.Workers {
+			w := &co.Status.Workers[i]
+			Expect(w.Kind).To(Equal(v1alpha1.WorkerKindComputeInstance))
+			Expect(w.InstanceType).To(Equal("vm-worker"))
+			if w.NodeSet == "compute" {
+				w.Phase = workerPhaseReady
+			}
+		}
+		Expect(setWorkerSummary(co)).To(Succeed())
+		assertWorkerCounts(co, 3, 3, 2)
+		Expect(requestedWorkersByNodeSet(co)).To(Equal(map[string]int64{"compute": 2, "batch": 1}))
+		Expect(allocateMissingWorkerSlots(co)).To(Succeed())
+		Expect(co.Status.Workers).To(HaveLen(3))
+	})
+
 	It("creates a VM with discovery boot inputs and recovers a lost response after restart", func() {
 		ctx := context.Background()
 		r, fc, co, inputs := computeStageHarness()

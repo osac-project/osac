@@ -137,8 +137,13 @@ func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder
 		return nil, false, fmt.Errorf("observing cleanup Agents: %w", err)
 	}
 	var macs []string
-	if instance != nil {
-		macs = instance.MACAddresses()
+	switch instance := instance.(type) {
+	case computeInstance:
+		if mac := computeWorkerInterface(instance.ComputeInstance, r.NetworkingProvisioningEnabled).GetMacAddress(); mac != "" {
+			macs = []string{mac}
+		}
+	case bareMetalInstance:
+		macs = nicMACs(instance.BareMetalInstance)
 	}
 	var matched *unstructured.Unstructured
 	var matchErr error

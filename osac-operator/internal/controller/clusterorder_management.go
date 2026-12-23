@@ -642,7 +642,7 @@ func (r *ClusterOrderReconciler) infraEnvDiscoveryIgnitionURL(
 	ctx context.Context,
 	instance *v1alpha1.ClusterOrder,
 ) (*url.URL, managementPublicationCheck, error) {
-	if !clusterOrderRequestsBareMetalWorkers(instance) {
+	if !clusterOrderRequestsWorkers(instance) {
 		return nil, managementPublicationCheck{ready: true}, nil
 	}
 	infraEnv := assistedservice.NewInfraEnvObject()
@@ -672,8 +672,8 @@ func (r *ClusterOrderReconciler) infraEnvDiscoveryIgnitionURL(
 	return parsed, managementPublicationCheck{ready: true}, nil
 }
 
-func clusterOrderRequestsBareMetalWorkers(instance *v1alpha1.ClusterOrder) bool {
-	return instance != nil && instance.HasBareMetalNodeSet()
+func clusterOrderRequestsWorkers(instance *v1alpha1.ClusterOrder) bool {
+	return instance != nil && len(instance.Spec.NodeRequests) > 0
 }
 
 func (r *ClusterOrderReconciler) probeManagementEndpoint(

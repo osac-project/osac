@@ -339,13 +339,14 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 		ctx := context.Background()
 		now := time.Now().Truncate(time.Second)
 		r := &Reconciler{NetworkingProvisioningEnabled: true, AgentRegistrationTimeout: 7 * time.Minute}
-		co := &v1alpha1.ClusterOrder{Name: "order", Status: v1alpha1.ClusterOrderStatus{
+		co := &v1alpha1.ClusterOrder{Name: "order", Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true}, Status: v1alpha1.ClusterOrderStatus{
 			Conditions:                 []metav1.Condition{{Type: string(v1alpha1.ClusterOrderConditionManagementPublicationReady), Status: metav1.ConditionTrue, LastTransitionTime: metav1.NewTime(now)}},
 			APIDNSRecordsPublishedTime: &metav1.Time{Time: now},
 			Jobs:                       []v1alpha1.NetworkJobStatus{{Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone, State: v1alpha1.NetworkJobStateSucceeded}},
 		}}
 		ci := readyComputeFixture(co, now, true)
 		ci.GetStatus().SetInterfaces(nil)
+		computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY).SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
 		worker := v1alpha1.WorkerStatus{Name: "worker", Kind: v1alpha1.WorkerKindComputeInstance, Phase: workerPhaseWaitingForAgent,
 			Instance: v1alpha1.WorkerInstanceReference{ID: ci.GetId()}, AttemptStartedAt: &metav1.Time{Time: now}}
 		observed := indexWorkerComputes(r, ci)
@@ -353,6 +354,7 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeTrue())
 		Expect(workers[0].RegistrationDeadline.Time).To(Equal(now.Add(r.AgentRegistrationTimeout)))
+		deadline := workers[0].RegistrationDeadline.DeepCopy()
 		computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY).SetLastTransitionTime(timestamppb.New(now.Add(time.Hour)))
 		_, changed, err = r.extendRegistrationDeadlines(ctx, co, workers, observed)
 		Expect(err).NotTo(HaveOccurred())
@@ -361,7 +363,11 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 		again, changed, err := r.extendRegistrationDeadlines(ctx, co, workers, observed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeFalse())
-		Expect(again[0].RegistrationDeadline).To(Equal(workers[0].RegistrationDeadline))
+		Expect(again[0].RegistrationDeadline).To(Equal(deadline))
+		observed.agents = &unstructured.UnstructuredList{}
+		expired := r.checkAgentRegistrationTimeout(ctx, co, again, observed, deadline.Add(time.Second))
+		Expect(expired[0].Phase).To(Equal(workerPhaseFailed))
+		Expect(expired[0].LastFailureReason).To(Equal(eventReasonAgentRegistrationTimeout))
 		computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED).SetLastTransitionTime(&timestamppb.Timestamp{Seconds: 253402300800})
 		Expect(computeRegistrationReadyAt(ci).IsZero()).To(BeTrue())
 	})
@@ -464,6 +470,9 @@ var _ = Describe("ComputeInstance Agent approval", func() {
 		Entry("changed tenant IP", true, func(ci *privatev1.ComputeInstance) {
 			ci.GetStatus().GetInterfaces()[0].SetIpAddress("192.0.2.99")
 			ci.GetStatus().GetComputeNetworkAttachmentStatuses()[0].SetIpAddress("192.0.2.99")
+		}, false),
+		Entry("binding pending with agreeing status addresses", true, func(ci *privatev1.ComputeInstance) {
+			computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY).SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
 		}, false),
 		Entry("changed default MAC", false, func(ci *privatev1.ComputeInstance) {
 			ci.GetStatus().GetInterfaces()[0].SetMacAddress("00:11:22:33:44:55")

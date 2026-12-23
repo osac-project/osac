@@ -1,68 +1,142 @@
-import { useState } from 'react';
 import {
-  Alert,
-  Content,
+  Button,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
   ExpandableSection,
   FormGroup,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import { useField, useFormikContext } from 'formik';
+import { useField } from 'formik';
 
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
+import TextField from '@osac/ui-components/components/Form/base/TextField';
 import { CheckboxField } from '@osac/ui-components/components/Form/CheckboxField';
-import { useFieldValidation } from '@osac/ui-components/components/Form/FieldValidationContext';
-import OsacForm from '@osac/ui-components/components/Form/OsacForm';
+import { RadioButtonField } from '@osac/ui-components/components/Form/RadioButtonField';
+import { SelectField } from '@osac/ui-components/components/Form/SelectField';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import type { SubscriptionWizardValues } from './types';
+import type { SubscriptionMode } from './types';
+import { CEL_EXAMPLE_TEMPLATES, celFieldReference } from './utils';
 
-const MatchRequirementError = () => {
-  const { errors } = useFormikContext<SubscriptionWizardValues & { match?: string }>();
-  const { showErrors } = useFieldValidation();
-  const message = errors.match;
-  if (!showErrors || !message) {
-    return null;
-  }
-  return <Alert variant="danger" isInline title={message} />;
+/** Click-to-insert CEL templates for the custom expression mode. */
+const CelExamples = () => {
+  const { t } = useTranslation();
+  const [, , helpers] = useField<string>('advancedFilter');
+
+  return (
+    <ExpandableSection toggleText={t('Examples')}>
+      <Stack>
+        {CEL_EXAMPLE_TEMPLATES.map((template) => (
+          <StackItem key={template}>
+            <Button variant="link" isInline onClick={() => void helpers.setValue(template, true)}>
+              <code>{template}</code>
+            </Button>
+          </StackItem>
+        ))}
+      </Stack>
+    </ExpandableSection>
+  );
+};
+
+/** The fields a filter can address, rendered from the static list in utils. */
+const CelFieldReference = () => {
+  const { t } = useTranslation();
+
+  return (
+    <ExpandableSection toggleText={t('Fields you can match')}>
+      <DescriptionList isCompact>
+        {celFieldReference(t).map((entry) => (
+          <DescriptionListGroup key={entry.field}>
+            <DescriptionListTerm>
+              <code>{entry.field}</code>
+            </DescriptionListTerm>
+            <DescriptionListDescription>{entry.description}</DescriptionListDescription>
+          </DescriptionListGroup>
+        ))}
+      </DescriptionList>
+    </ExpandableSection>
+  );
 };
 
 const MatchStep = () => {
   const { t } = useTranslation();
-  const [{ value: advancedFilter }] = useField<string>('advancedFilter');
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState(Boolean(advancedFilter));
+  const [{ value: mode }] = useField<SubscriptionMode>('mode');
+
+  const categoryOptions = [
+    { value: 'vmaas', label: t('Virtual machines') },
+    { value: 'bmaas', label: t('Bare metal instances') },
+    { value: 'caas', label: t('Clusters') },
+  ];
+  const resourceTypeOptions = [
+    { value: 'compute_instance', label: t('Virtual machine') },
+    { value: 'bare_metal_instance', label: t('Bare metal instance') },
+    { value: 'cluster', label: t('Cluster') },
+  ];
 
   return (
     <Stack hasGutter>
       <StackItem>
-        <Content component="p">{t('Choose what you want to hear about.')}</Content>
-      </StackItem>
-      <StackItem>
-        <OsacForm>
-          <FormGroup label={t('Event types')} fieldId="subscription-kinds" role="group">
-            <Stack hasGutter>
-              <CheckboxField
-                name="kindEvent"
-                label={t('Event')}
-                fieldId="subscription-kind-event"
+        {/* No intro copy: the three modes below are the whole question. */}
+        <RadioButtonField
+          name="mode"
+          label={t('Match')}
+          fieldId="subscription-mode"
+          options={[
+            { value: 'category', label: t('Category') },
+            { value: 'resource', label: t('Specific resource') },
+            { value: 'custom', label: t('Custom expression (CEL)') },
+          ]}
+        />
+        {mode === 'category' ? (
+          <SelectField
+            name="category"
+            label={t('Category')}
+            fieldId="subscription-category"
+            options={categoryOptions}
+            isRequired
+            placeholder={t('Select a category')}
+          />
+        ) : null}
+        {mode === 'resource' ? (
+          <>
+            <SelectField
+              name="resourceType"
+              label={t('Resource type')}
+              fieldId="subscription-resource-type"
+              options={resourceTypeOptions}
+              isRequired
+              placeholder={t('Select a resource type')}
+            />
+            <TextField
+              name="resourceId"
+              label={t('Resource ID')}
+              fieldId="subscription-resource-id"
+              isRequired
+            />
+          </>
+        ) : null}
+        {mode === 'custom' ? (
+          <Stack hasGutter>
+            <StackItem>
+              <TextAreaField
+                name="advancedFilter"
+                label={t('Custom expression (CEL)')}
+                fieldId="subscription-advanced-filter"
+                rows={4}
               />
-              <CheckboxField
-                name="kindQuota"
-                label={t('Quota')}
-                fieldId="subscription-kind-quota"
-              />
-              <CheckboxField
-                name="kindMeter"
-                label={t('Meter')}
-                fieldId="subscription-kind-meter"
-              />
-              <CheckboxField
-                name="kindBilling"
-                label={t('Billing')}
-                fieldId="subscription-kind-billing"
-              />
-            </Stack>
-          </FormGroup>
+            </StackItem>
+            <StackItem>
+              <CelExamples />
+            </StackItem>
+            <StackItem>
+              <CelFieldReference />
+            </StackItem>
+          </Stack>
+        ) : null}
+        {mode !== 'custom' ? (
           <FormGroup label={t('Severity')} fieldId="subscription-severities" role="group">
             <Stack hasGutter>
               <CheckboxField
@@ -82,24 +156,7 @@ const MatchStep = () => {
               />
             </Stack>
           </FormGroup>
-          <MatchRequirementError />
-          <ExpandableSection
-            isExpanded={isAdvancedOpen}
-            onToggle={(_event, expanded) => setIsAdvancedOpen(expanded)}
-            toggleText={t('Advanced filter (CEL) — overrides the severity selection')}
-            toggleWrapper="h3"
-          >
-            <TextAreaField
-              name="advancedFilter"
-              label={t('Filter (CEL)')}
-              fieldId="subscription-advanced-filter"
-              rows={4}
-              helperText={t(
-                'CEL expression over a notification, for example this.spec.severity in [2, 3].',
-              )}
-            />
-          </ExpandableSection>
-        </OsacForm>
+        ) : null}
       </StackItem>
     </Stack>
   );

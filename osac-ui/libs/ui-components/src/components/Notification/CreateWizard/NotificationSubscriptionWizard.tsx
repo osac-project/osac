@@ -68,20 +68,20 @@ const NotificationSubscriptionWizard = () => {
       <>
         <EmptyState
           icon={CheckCircleIcon}
-          titleText={t('Notification rule created')}
+          titleText={t('Notification preferences saved')}
           headingLevel="h1"
         >
           <EmptyStateBody>
             <Content component="p">
               {t(
-                'The rule forwards matching notifications to your webhook. You can pause or delete it from the Rules tab.',
+                'The preference forwards matching notifications to your webhook. You can pause or delete it from the Preferences tab.',
               )}
             </Content>
           </EmptyStateBody>
           <EmptyStateFooter>
             <EmptyStateActions>
               <Button variant="primary" onClick={() => navigate('/notifications?tab=rules')}>
-                {t('View notification rules')}
+                {t('View notification preferences')}
               </Button>
             </EmptyStateActions>
           </EmptyStateFooter>
@@ -101,15 +101,15 @@ const NotificationSubscriptionWizard = () => {
       onSubmit={onSubmit}
       parentTo="/notifications"
       parentLabel={t('Notifications')}
-      title={t('Create notification rule')}
-      navAriaLabel={t('Notification rule steps')}
+      title={t('Notification preferences')}
+      navAriaLabel={t('Notification preference steps')}
       onStepChange={setCurrentStep}
       footer={
         <OSACWizardFooter
           onCancel={() => navigate('/notifications')}
           stepHasErrors={subscriptionStepHasErrors}
-          submitLabel={t('Create notification rule')}
-          errorTitle={t('Unable to create the notification rule')}
+          submitLabel={t('Save')}
+          errorTitle={t('Unable to save the notification preference')}
           error={createError}
           suppressValidationAlert
           onErrorReset={resetCreateError}

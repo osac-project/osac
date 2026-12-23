@@ -12,7 +12,9 @@ const DetailsStep = () => {
   return (
     <Stack hasGutter>
       <StackItem>
-        <Content component="p">{t('Enter a name and a webhook destination for the rule.')}</Content>
+        <Content component="p">
+          {t('Enter a name and a webhook destination for the preference.')}
+        </Content>
       </StackItem>
       <StackItem>
         <Card isCompact>

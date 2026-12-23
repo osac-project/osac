@@ -68,7 +68,7 @@ const TenantNotificationsPage = () => {
       title={t('Notifications')}
       description={
         canManageRules
-          ? t('Inbox, notification rules, and broadcasts for this tenant.')
+          ? t('Inbox, notification preferences, and broadcasts for this tenant.')
           : t('Notifications about your workloads and platform activity.')
       }
     >
@@ -90,7 +90,7 @@ const TenantNotificationsPage = () => {
               <Tab
                 eventKey={RULES_TAB}
                 tabContentId="tenant-notifications-tab-content"
-                title={<TabTitleText>{t('Rules')}</TabTitleText>}
+                title={<TabTitleText>{t('Preferences')}</TabTitleText>}
               />
             ) : null}
             {canManageBroadcasts ? (

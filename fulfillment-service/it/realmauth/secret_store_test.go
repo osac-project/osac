@@ -57,6 +57,7 @@ case "$2" in
   'jsonpath={.data.osac-csi-driver}') secret="${REALM_TEST_CSI_SECRET}" ;;
   'jsonpath={.data.osac-ui-backend}') secret="${REALM_TEST_UI_SECRET}" ;;
   'jsonpath={.data.osac-mcp-exchange}') secret="${REALM_TEST_MCP_SECRET}" ;;
+  'jsonpath={.data.osac-notifications}') secret="${REALM_TEST_NOTIFICATIONS_SECRET}" ;;
   'jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}')
     printf 'resourceVersion=1 osac-mcp-exchange='
     secret="${REALM_TEST_MCP_SECRET}"
@@ -87,6 +88,7 @@ func newSecretStoreFixture(dir string) secretStoreFixture {
 			"osac-ui-backend":        rand.Text(),
 			"osac-mcp-exchange":      rand.Text(),
 			"osac-aap-secret-reader": rand.Text(),
+			"osac-notifications":     rand.Text(),
 		},
 		realmAdmin: rand.Text(),
 	}
@@ -103,6 +105,7 @@ func (f secretStoreFixture) environment() []string {
 		"REALM_TEST_UI_SECRET="+f.clients["osac-ui-backend"],
 		"REALM_TEST_MCP_SECRET="+f.clients["osac-mcp-exchange"],
 		"REALM_TEST_AAP_SECRET="+f.clients["osac-aap-secret-reader"],
+		"REALM_TEST_NOTIFICATIONS_SECRET="+f.clients["osac-notifications"],
 	)
 }
 

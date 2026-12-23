@@ -7,10 +7,13 @@ import {
   ExternalIPPoolSchema,
   ExternalIPPoolState,
   IPFamily,
+  NetworkClass,
+  NetworkClassState,
 } from '@osac/types/private';
 import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
 
 import { ExternalIpPoolsListPage } from './ExternalIpPoolsListPage';
+import { makeNetworkClass } from '../../test-utils/networkClassFixtures';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 const mockNavigate = vi.fn();
@@ -76,9 +79,10 @@ interface ExternalIpPoolListResponse {
 const renderPage = (
   privateExternalIpPools: ExternalIPPool[] = defaultPools,
   routerEntries?: string[],
+  networkClasses?: NetworkClass[],
 ) =>
   renderWithProviders(<ExternalIpPoolsListPage />, {
-    apiFixtures: { privateExternalIpPools },
+    apiFixtures: { privateExternalIpPools, networkClasses },
     routerEntries,
   });
 
@@ -286,6 +290,34 @@ describe('ExternalIpPoolsListPage', () => {
       'href',
       '/admin/infrastructure/external-ip-pools/create',
     );
+  });
+
+  it('disables Create pool until the network class is Ready', async () => {
+    const { user } = renderPage(defaultPools, undefined, [
+      makeNetworkClass({ status: { state: NetworkClassState.PENDING } }),
+    ]);
+
+    const createButton = await screen.findByRole('link', { name: 'Create pool' });
+    expect(createButton).toHaveAttribute('aria-disabled', 'true');
+
+    await user.hover(createButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Available when the network class is Ready.',
+    );
+  });
+
+  it('enables Create pool when the network class is Ready', async () => {
+    renderPage(defaultPools, undefined, [
+      makeNetworkClass({ status: { state: NetworkClassState.READY } }),
+    ]);
+
+    await waitFor(() => {
+      // Query fresh: the button remounts when the disabled tooltip unmounts.
+      expect(screen.getByRole('link', { name: 'Create pool' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+    });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 
   it('navigates to the details route when View details is clicked', async () => {

@@ -216,6 +216,8 @@ import type {
   InstanceTypesListResponse,
   InstanceTypesUpdateRequest,
   InstanceTypesUpdateResponse,
+  NetworkClass,
+  NetworkClassesListRequest,
   AddOnOperator as PrivateAddOnOperator,
   AddOnOperatorsGetRequest as PrivateAddOnOperatorsGetRequest,
   AddOnOperatorsListRequest as PrivateAddOnOperatorsListRequest,
@@ -261,6 +263,8 @@ import {
   ExternalIPPoolState,
   ExternalIPPools,
   ExternalIPPoolsListResponseSchema,
+  NetworkClasses,
+  NetworkClassesListResponseSchema,
   AddOnOperators as PrivateAddOnOperators,
   AddOnOperatorsGetResponseSchema as PrivateAddOnOperatorsGetResponseSchema,
   AddOnOperatorsListResponseSchema as PrivateAddOnOperatorsListResponseSchema,
@@ -316,6 +320,7 @@ export type MockApiFixtures = {
   storageBackends?: StorageBackend[];
   privateExternalIpPools?: ExternalIPPool[];
   externalIpPools?: PublicExternalIPPool[];
+  networkClasses?: NetworkClass[];
   storageTiers?: StorageTier[];
   publicStorageTiers?: PublicStorageTier[];
   roles?: Role[];
@@ -748,6 +753,11 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof ExternalIPPoolsListResponseSchema>
     | Promise<MessageInitShape<typeof ExternalIPPoolsListResponseSchema>>;
+  onNetworkClassList?: (
+    req: NetworkClassesListRequest,
+  ) =>
+    | MessageInitShape<typeof NetworkClassesListResponseSchema>
+    | Promise<MessageInitShape<typeof NetworkClassesListResponseSchema>>;
   onExternalIPPoolCreate?: (
     req: ExternalIPPoolsCreateRequest,
   ) => ExternalIPPoolsCreateResponse | Promise<ExternalIPPoolsCreateResponse>;
@@ -948,6 +958,7 @@ export const createMockConnectTransport = (
   const storageBackends = [...(fixtures.storageBackends ?? [])];
   const privateExternalIpPools = [...(fixtures.privateExternalIpPools ?? [])];
   const externalIpPools = [...(fixtures.externalIpPools ?? [])];
+  const networkClasses = [...(fixtures.networkClasses ?? [])];
   const storageTiers = [...(fixtures.storageTiers ?? [])];
   const publicStorageTiers = fixtures.publicStorageTiers ?? [];
   const roles = fixtures.roles ?? [];
@@ -1596,6 +1607,20 @@ export const createMockConnectTransport = (
           }
           return {};
         },
+      });
+
+      router.service(NetworkClasses, {
+        list: (req) => {
+          if (overrides.onNetworkClassList) {
+            return overrides.onNetworkClassList(req);
+          }
+          return {
+            items: networkClasses,
+            size: networkClasses.length,
+            total: networkClasses.length,
+          };
+        },
+        get: (req) => ({ object: networkClasses.find((c) => c.id === req.id) }),
       });
 
       router.service(StorageTiers, {

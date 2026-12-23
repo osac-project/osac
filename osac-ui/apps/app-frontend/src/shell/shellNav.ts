@@ -197,6 +197,12 @@ const getProviderNetworkNav = (t: TFunction): NavRow => ({
       label: t('External IP pools'),
       path: '/admin/infrastructure/external-ip-pools',
     },
+    {
+      kind: 'link',
+      id: 'network-class',
+      label: t('Network class'),
+      path: '/admin/infrastructure/network-class',
+    },
   ],
 });
 

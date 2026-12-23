@@ -16,6 +16,12 @@ vi.mock('@osac/ui-components/components/Notification/NotificationSubscriptionsPa
   default: () => <div data-testid="subscriptions-panel" />,
 }));
 
+vi.mock('@osac/ui-components/components/Notification/BroadcastsPanel', () => ({
+  default: ({ scope }: { scope: number }) => (
+    <div data-testid="broadcasts-panel" data-scope={String(scope)} />
+  ),
+}));
+
 const renderPage = (role: UserRole) =>
   render(
     <TestProviders
@@ -43,11 +49,24 @@ describe('TenantNotificationsPage', () => {
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
   });
 
-  it('does not show the Rules tab to tenant users', () => {
+  it('shows tenant broadcasts to tenant admins', async () => {
+    const user = userEvent.setup();
+    renderPage('tenant-admin');
+
+    await user.click(screen.getByRole('tab', { name: 'Broadcasts' }));
+
+    expect(screen.getByTestId('broadcasts-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('broadcasts-panel')).toHaveAttribute('data-scope', '1');
+    expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
+  });
+
+  it('does not show the Rules or Broadcasts tabs to tenant users', () => {
     renderPage('tenant-user');
 
     expect(screen.getByRole('tab', { name: 'Inbox' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Rules' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Broadcasts' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('subscriptions-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('broadcasts-panel')).not.toBeInTheDocument();
   });
 });

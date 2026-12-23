@@ -192,6 +192,30 @@ describe('InboxTable', () => {
     expect(screen.queryByRole('button', { name: 'Go to next page' })).not.toBeInTheDocument();
   });
 
+  it('marks all unread inbox rows when the state filter is read', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    renderTable([unreadEvent, unreadQuota, readEvent], ['/?state=read'], (request) =>
+      updates.push(request),
+    );
+
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await user.click(markAll);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText('Mark 2 matching unread notifications as read?'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates.map((request) => request.object?.id).sort()).toEqual([
+      'notif-event-1',
+      'notif-quota-1',
+    ]);
+  });
+
   it('shows the empty state when there are no notifications', async () => {
     renderTable([]);
 

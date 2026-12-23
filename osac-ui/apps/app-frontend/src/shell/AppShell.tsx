@@ -27,6 +27,7 @@ import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import ProviderNotificationsPage from '@osac/ui-components/pages/admin/ProviderNotificationsPage';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
@@ -41,6 +42,7 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
+import NotificationSubscriptionCreatePage from '@osac/ui-components/pages/tenant/NotificationSubscriptionCreatePage';
 import TenantNotificationsPage from '@osac/ui-components/pages/tenant/TenantNotificationsPage';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
@@ -508,12 +510,12 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
-        {role === 'tenant-admin' ? (
+        {role === 'admin' ? (
           <Route
-            path="/quotas"
+            path="/admin/notifications"
             element={
               <ShellRoute>
-                <TenantQuotasPage />
+                <ProviderNotificationsPage />
               </ShellRoute>
             }
           />
@@ -528,6 +530,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         )}
+        {role === 'tenant-admin' ? (
+          <Route
+            path="/notifications/rules/create"
+            element={
+              <ShellRoute>
+                <NotificationSubscriptionCreatePage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
+        {role === 'tenant-admin' ? (
+          <Route
+            path="/quotas"
+            element={
+              <ShellRoute>
+                <TenantQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
         <Route
           path="*"
           element={

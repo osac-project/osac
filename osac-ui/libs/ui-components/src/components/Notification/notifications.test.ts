@@ -88,9 +88,14 @@ describe('notificationsListFilter', () => {
   it.each([
     ['no criteria', {}, undefined],
     [
-      'kind only',
-      { kind: NotificationKind.ANNOUNCEMENT },
-      `this.spec.kind == ${NotificationKind.ANNOUNCEMENT}`,
+      'kinds only',
+      { kinds: [NotificationKind.ANNOUNCEMENT] },
+      `this.spec.kind in [${NotificationKind.ANNOUNCEMENT}]`,
+    ],
+    [
+      'kind list',
+      { kinds: [NotificationKind.EVENT, NotificationKind.QUOTA] },
+      `this.spec.kind in [${NotificationKind.EVENT}, ${NotificationKind.QUOTA}]`,
     ],
     [
       'severity list',
@@ -101,6 +106,11 @@ describe('notificationsListFilter', () => {
       'state list',
       { state: [NotificationState.UNREAD] },
       `this.spec.state in [${NotificationState.UNREAD}]`,
+    ],
+    [
+      'scope',
+      { scope: NotificationScope.TENANT },
+      `this.spec.scope == ${NotificationScope.TENANT}`,
     ],
     ['search contains', { search: 'quota' }, 'this.spec.title.contains("quota")'],
     ['search is trimmed', { search: '  quota  ' }, 'this.spec.title.contains("quota")'],
@@ -113,12 +123,12 @@ describe('notificationsListFilter', () => {
     [
       'all combined into a single && string',
       {
-        kind: NotificationKind.EVENT,
+        kinds: [NotificationKind.EVENT],
         severity: [NotificationSeverity.CRITICAL],
         state: [NotificationState.UNREAD, NotificationState.READ],
         search: 'quota',
       },
-      `this.spec.kind == ${NotificationKind.EVENT} && this.spec.severity in [${NotificationSeverity.CRITICAL}] && this.spec.state in [${NotificationState.UNREAD}, ${NotificationState.READ}] && this.spec.title.contains("quota")`,
+      `this.spec.kind in [${NotificationKind.EVENT}] && this.spec.severity in [${NotificationSeverity.CRITICAL}] && this.spec.state in [${NotificationState.UNREAD}, ${NotificationState.READ}] && this.spec.title.contains("quota")`,
     ],
   ])('%s', (_name, criteria, expected) => {
     expect(notificationsListFilter(criteria)).toBe(expected);
@@ -273,12 +283,12 @@ describe('notificationResourcePath', () => {
     expect(notificationResourcePath(create(NotificationObjectReferenceSchema, {}))).toBeUndefined();
   });
 
-  it('returns undefined when the ref id is missing', () => {
+  it('builds the route from the contract-guaranteed reference id', () => {
     expect(
       notificationResourcePath(
-        ref({ case: 'cluster', value: create(ClusterReferenceSchema, { id: '' }) }),
+        ref({ case: 'cluster', value: create(ClusterReferenceSchema, { id: 'cluster-1' }) }),
       ),
-    ).toBeUndefined();
+    ).toBe('/clusters/cluster-1');
   });
 });
 

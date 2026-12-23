@@ -200,14 +200,17 @@ describe('NotificationBell', () => {
     expect(await screen.findByText('99+')).toBeInTheDocument();
   });
 
-  it.each(['admin', 'tenant-idp-manager'] as const)(
-    'hides the bell from %s users without a notifications route',
-    (role) => {
-      renderBell([], role);
+  it('shows the bell to provider admins with the provider route', async () => {
+    renderBell([], 'admin');
 
-      expect(screen.queryByRole('button', { name: /Notifications/ })).not.toBeInTheDocument();
-    },
-  );
+    expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+  });
+
+  it('hides the bell from tenant IdP managers without a notifications route', () => {
+    renderBell([], 'tenant-idp-manager');
+
+    expect(screen.queryByRole('button', { name: /Notifications/ })).not.toBeInTheDocument();
+  });
 
   it('lists every inbox kind and announcements', async () => {
     renderBell([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);

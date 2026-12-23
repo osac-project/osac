@@ -7,6 +7,7 @@ import type {
   Notification,
   NotificationSubscription,
   NotificationSubscriptionDelivery,
+  NotificationSubscriptionsCreateRequest,
   NotificationSubscriptionsUpdateRequest,
   NotificationsCreateRequest,
   NotificationsDeleteRequest,
@@ -650,6 +651,11 @@ export type MockTransportOverrides = {
     req: NotificationsUpdateRequest,
   ) => { object?: Notification } | Promise<{ object?: Notification }>;
   onNotificationDelete?: (req: NotificationsDeleteRequest) => object | Promise<object>;
+  onNotificationSubscriptionCreate?: (
+    req: NotificationSubscriptionsCreateRequest,
+  ) =>
+    | { object?: NotificationSubscription; signingSecret: string }
+    | Promise<{ object?: NotificationSubscription; signingSecret: string }>;
   onPrivateAddOnOperatorGet?: (
     req: PrivateAddOnOperatorsGetRequest,
   ) =>
@@ -991,6 +997,15 @@ export const createMockConnectTransport = (
   const volumes = [...(fixtures.volumes ?? [])];
   const notifications = [...(fixtures.notifications ?? [])];
   let notificationIdCounter = 0;
+  let subscriptionIdCounter = 0;
+  const allocateSubscriptionId = () => {
+    let id: string;
+    do {
+      subscriptionIdCounter += 1;
+      id = `subscription-${subscriptionIdCounter}`;
+    } while (notificationSubscriptions.some((subscription) => subscription.id === id));
+    return id;
+  };
   const allocateNotificationId = () => {
     let id: string;
     do {
@@ -1120,6 +1135,18 @@ export const createMockConnectTransport = (
               return true;
             };
             if (!matchesNumber('this\\.spec\\.kind', notification.spec?.kind)) {
+              return false;
+            }
+            if (!matchesNumber('this\\.spec\\.scope', notification.spec?.scope)) {
+              return false;
+            }
+            if (
+              !matchesStringEqualityFilter(
+                req.filter,
+                'this.metadata.tenant',
+                notification.metadata?.tenant,
+              )
+            ) {
               return false;
             }
             if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
@@ -1273,12 +1300,15 @@ export const createMockConnectTransport = (
           object: notificationSubscriptions.find((subscription) => subscription.id === req.id),
         }),
         create: (req) => {
+          if (overrides.onNotificationSubscriptionCreate) {
+            return overrides.onNotificationSubscriptionCreate(req);
+          }
           const object = create(NotificationSubscriptionSchema, {
             ...req.object,
-            id: req.object?.id || `subscription-${notificationSubscriptions.length + 1}`,
+            id: req.object?.id || allocateSubscriptionId(),
           });
           notificationSubscriptions.push(object);
-          return { object, signingSecret: 'whsec_test' };
+          return { object, signingSecret: `mock-signing-${object.id}` };
         },
         update: (req) => {
           if (overrides.onNotificationSubscriptionUpdate) {
@@ -1288,7 +1318,24 @@ export const createMockConnectTransport = (
             (subscription) => subscription.id === req.object?.id,
           );
           if (index === -1) {
-            return { object: req.object };
+            throw new ConnectError(
+              `object with identifier '${req.object?.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          const allowedMaskPaths = new Set([
+            'spec.channel',
+            'spec.channel.type',
+            'spec.channel.target',
+            'spec.filter',
+            'spec.paused',
+            'status.last_delivery_status',
+            'status.auto_paused',
+          ]);
+          for (const path of req.updateMask?.paths ?? []) {
+            if (!allowedMaskPaths.has(path)) {
+              throw new ConnectError(`field '${path}' is immutable`, Code.InvalidArgument);
+            }
           }
           const current = notificationSubscriptions[index];
           const updated = create(NotificationSubscriptionSchema, {

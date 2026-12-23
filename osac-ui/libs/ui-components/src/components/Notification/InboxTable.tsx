@@ -22,7 +22,6 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import {
   type Notification,
-  NotificationKind,
   NotificationSeverity,
   NotificationState,
   Notifications,
@@ -33,10 +32,10 @@ import {
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
 import {
+  INBOX_NOTIFICATION_KINDS,
   NEWEST_FIRST_ORDER,
   canDismiss,
-  inboxListFilter,
-  isInboxKind,
+  notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -105,9 +104,17 @@ const InboxTable = () => {
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
   const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
-  const filter = inboxListFilter({
+  const filter = notificationsListFilter({
+    kinds: [...INBOX_NOTIFICATION_KINDS],
     severity: severityFilter,
     state: stateFilter,
+    search: search || undefined,
+  });
+  // Mark-all deliberately drops the state criterion (viewing the Read tab must
+  // not no-op) and relies on useMarkAllAsRead ANDing this with UNREAD_INBOX_FILTER,
+  // which pins the inbox kinds and unread state.
+  const markAllFilter = notificationsListFilter({
+    severity: severityFilter,
     search: search || undefined,
   });
   const {
@@ -120,7 +127,7 @@ const InboxTable = () => {
     open: openMarkAll,
     close: closeMarkAll,
     confirm: markAllAsRead,
-  } = useMarkAllAsRead(filter);
+  } = useMarkAllAsRead(markAllFilter);
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
     order: NEWEST_FIRST_ORDER,
@@ -284,17 +291,16 @@ const InboxTable = () => {
               <Tbody>
                 {rows.map((notification) => {
                   const spec = notification.spec;
-                  const isInbox = isInboxKind(spec?.kind);
-                  const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
-                  const source = spec?.source || undefined;
+                  const isUnread = spec?.state === NotificationState.UNREAD;
+                  const source = spec?.source;
                   const actions: ResourceAction[] = [];
-                  if (isInbox && spec?.state === NotificationState.UNREAD) {
+                  if (isUnread) {
                     actions.push({
                       label: t('Mark as read'),
                       onClick: () => setNotificationState(notification, NotificationState.READ),
                     });
                   }
-                  if (isInbox && spec?.state === NotificationState.READ) {
+                  if (spec?.state === NotificationState.READ) {
                     actions.push({
                       label: t('Mark as unread'),
                       onClick: () => setNotificationState(notification, NotificationState.UNREAD),
@@ -367,13 +373,7 @@ const InboxTable = () => {
         <DeleteResourceModal
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
           title={t('Dismiss notification?')}
-          label={
-            dismissTarget.spec?.kind === NotificationKind.ANNOUNCEMENT
-              ? t(
-                  'This deletes the announcement for everyone in its audience. This cannot be undone.',
-                )
-              : t('This removes the notification from your inbox.')
-          }
+          label={t('This removes the notification from your inbox.')}
           errorLabel={t('Failed to dismiss the notification')}
           confirmLabel={t('Dismiss')}
           mutation={deleteResource}

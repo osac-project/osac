@@ -180,4 +180,17 @@ describe('NotificationDetailModal', () => {
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0].id).toBe('notif-announcement-1');
   });
+
+  it('does not let provider admins dismiss tenant-scope announcements', () => {
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNSPECIFIED,
+        'Planned maintenance',
+      ),
+    );
+
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
 });

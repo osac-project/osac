@@ -98,9 +98,10 @@ describe('NotificationSubscriptionsPanel', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.paused']);
   });
 
-  it('shows the empty state when no rules exist', async () => {
+  it('shows the empty state with a create call to action', async () => {
     renderPanel([]);
 
     expect(await screen.findByText('No notification rules yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Create notification rule' })).toHaveLength(1);
   });
 });

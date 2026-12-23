@@ -106,10 +106,11 @@ externalHostname:
 internalHostname:
 
 # Ingress driver: how the public and internal APIs are exposed.
-#   envoy      - bundled fulfillment-ingress-proxy Envoy (default; current behavior)
-#   gatewayapi - OpenShift CIO-managed Gateway API; the bundled Envoy is not deployed
+#   gatewayapi - OpenShift CIO-managed Gateway API; the bundled Envoy is not
+#                deployed (default; OSAC-9187)
+#   envoy      - bundled fulfillment-ingress-proxy Envoy, the explicit opt-in
 ingress:
-  driver: envoy
+  driver: gatewayapi
 
   gatewayapi:
     # Namespace of the CIO-managed Gateway (where istiod/Envoy run).

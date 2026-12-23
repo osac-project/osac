@@ -17,10 +17,31 @@ release:
   name: osac
   namespace: osac
 tests:
-  # Tests that set internalSharedIngress: true render the labs/single-network
-  # shape: the internal hostname stays on the public Gateway. Split mode
-  # (a private GatewayClass) is asserted in the split-mode tests below.
-  - it: renders no gateway-api objects in envoy mode (default)
+  # --- OSAC-9187: the default driver is gatewayapi. No explicit driver
+  # renders the Gateway API objects and deploys no Envoy proxy; envoy is
+  # the explicit opt-in. ---
+  - it: renders the Gateway with no explicit driver (default gatewayapi)
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: kind
+          value: Gateway
+      - equal:
+          path: spec.gatewayClassName
+          value: openshift-default
+
+  - it: renders no envoy deployment with no explicit driver
+    templates:
+      - charts/service/templates/ingress-proxy/deployment.yaml
+      - charts/service/templates/gateway-api/bridge.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no gateway-api objects in explicit envoy mode
     set:
       service.ingress.driver: envoy
     # Scoped: without this list the suite-level templates (which include the

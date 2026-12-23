@@ -231,7 +231,7 @@ endif
 # (scripts/gateway-bridge.sh). The gatewayapi driver is experimental:
 # replacing a gateway Pod can leave the bridge EndpointSlices pointing at
 # old addresses until the installer is re-run (manual recovery).
-INGRESS_DRIVER ?= envoy
+INGRESS_DRIVER ?= gatewayapi
 # Exported so reject_gatewayapi_object_assign can compare an EXTRA_HELM_ARGS
 # global.ingressDriver value against the driver the installer renders.
 export INGRESS_DRIVER

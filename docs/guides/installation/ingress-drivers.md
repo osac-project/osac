@@ -15,7 +15,7 @@ creates. Application traffic and credentials are identical across the
 drivers; what changes is what terminates and routes the TLS inside the
 cluster.
 
-## The envoy driver (default)
+## The envoy driver (explicit opt-in)
 
 The default deploys the `fulfillment-ingress-proxy` Deployment and
 Service alongside the API servers. The Routes pass TLS through to it
@@ -27,7 +27,7 @@ TLS 1.3 with its own upstream certificates.
 This driver needs no configuration. The `service.images.envoy` values
 control its image.
 
-## The gatewayapi driver
+## The gatewayapi driver (default)
 
 The alternative replaces the bundled Envoy with the cluster's own
 Gateway API implementation: OpenShift's built-in ingress, the CIO-managed

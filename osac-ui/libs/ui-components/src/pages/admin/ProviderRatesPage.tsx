@@ -130,6 +130,8 @@ export const ProviderRatesPage = () => {
             tenantId={tenantId}
             onTenantChange={setTenantId}
             tenants={tenantOptions}
+            isRatesLoading={isLoading}
+            isTenantsLoading={tenants.isLoading}
           />
         </StackItem>
         <StackItem>

@@ -19,6 +19,8 @@ interface ProviderRatesFiltersProps {
   tenantId?: string;
   onTenantChange: (tenantId?: string) => void;
   tenants: ProviderRateTenant[];
+  isRatesLoading: boolean;
+  isTenantsLoading: boolean;
 }
 
 const ProviderRatesFilters = ({
@@ -31,6 +33,8 @@ const ProviderRatesFilters = ({
   tenantId,
   onTenantChange,
   tenants,
+  isRatesLoading,
+  isTenantsLoading,
 }: ProviderRatesFiltersProps) => {
   const { t } = useTranslation();
 
@@ -50,6 +54,7 @@ const ProviderRatesFilters = ({
             selected={service || undefined}
             onSelect={onServiceChange}
             onClear={() => onServiceChange('')}
+            isLoading={isRatesLoading}
           />
           <SingleSelectFilter
             label={t('Currency')}
@@ -57,6 +62,7 @@ const ProviderRatesFilters = ({
             selected={currencyCode || undefined}
             onSelect={onCurrencyCodeChange}
             onClear={() => onCurrencyCodeChange('')}
+            isLoading={isRatesLoading}
           />
           <SingleSelectFilter
             label={t('Tenant filter')}
@@ -64,6 +70,7 @@ const ProviderRatesFilters = ({
             selected={tenantId}
             onSelect={onTenantChange}
             onClear={() => onTenantChange(undefined)}
+            isLoading={isTenantsLoading}
           />
         </ToolbarGroup>
       </ToolbarContent>

@@ -178,7 +178,7 @@ describe('ProviderRatesPage', () => {
   it('sends only the tenant filter to the provider', async () => {
     const user = userEvent.setup();
     const calls = renderRatesPage();
-    await user.click(screen.getByRole('button', { name: 'Tenant filter' }));
+    await user.click(await screen.findByRole('button', { name: 'Tenant filter' }));
     const requestsBeforeTenant = calls.requests.length;
     await user.click(await screen.findByRole('option', { name: 'Alpha tenant' }));
 
@@ -226,6 +226,35 @@ describe('ProviderRatesPage', () => {
       await screen.findByRole('heading', { name: 'No provider rates found' }),
     ).toBeInTheDocument();
     expect(calls.requests).toHaveLength(requestsBeforeFilters);
+  });
+
+  it('disables the service and currency filters until the rates request has loaded', async () => {
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const user = userEvent.setup();
+    const calls = renderRatesPage({
+      onProviderRateCardItemsList: async () => {
+        await pending;
+        return { size: 1, total: 1, items: [rate('VMaaS', '0.002')] };
+      },
+    });
+
+    await waitFor(() => {
+      expect(calls.list).toHaveBeenCalled();
+    });
+    const serviceFilter = screen.getByRole('button', { name: /^Service/ });
+    expect(serviceFilter).toBeDisabled();
+    expect(
+      within(serviceFilter).getByRole('progressbar', { name: 'Loading...' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Currency/ })).toBeDisabled();
+
+    act(() => release());
+    await user.click(await screen.findByRole('button', { name: 'Service' }));
+    expect(await screen.findByRole('option', { name: 'VMaaS' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Currency' })).toBeEnabled();
   });
 
   it('shows a distinct empty state after a successful request with no rows', async () => {
@@ -309,7 +338,7 @@ describe('ProviderRatesPage', () => {
         throw billingError(Code.FailedPrecondition, 'BILLING_ACCOUNT_UNAVAILABLE');
       },
     });
-    await user.click(screen.getByRole('button', { name: 'Tenant filter' }));
+    await user.click(await screen.findByRole('button', { name: 'Tenant filter' }));
     const requestsAfterOpeningTenantFilter = calls.requests.length;
     await user.click(await screen.findByRole('option', { name: 'Alpha tenant' }));
 
@@ -336,7 +365,7 @@ describe('ProviderRatesPage', () => {
         throw billingError(Code.Unimplemented);
       },
     });
-    await user.click(screen.getByRole('button', { name: 'Tenant filter' }));
+    await user.click(await screen.findByRole('button', { name: 'Tenant filter' }));
     await user.click(await screen.findByRole('option', { name: 'Alpha tenant' }));
 
     expect(

@@ -7,9 +7,12 @@ import {
   Select,
   SelectList,
   SelectOption,
+  Spinner,
   ToolbarFilter,
   ToolbarLabel,
 } from '@patternfly/react-core';
+
+import { useTranslation } from '../../hooks/useTranslation';
 
 export interface FilterOption<T extends string> {
   value: T;
@@ -22,6 +25,8 @@ interface SingleSelectFilterProps<T extends string> {
   selected?: T;
   onSelect: (value: T) => void;
   onClear: () => void;
+  isLoading?: boolean;
+  isDisabled?: boolean;
 }
 
 const SingleSelectFilter = <T extends string>({
@@ -30,7 +35,10 @@ const SingleSelectFilter = <T extends string>({
   selected,
   onSelect,
   onClear,
+  isLoading = false,
+  isDisabled = false,
 }: SingleSelectFilterProps<T>) => {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
   const selectedOption = selected ? options.find((o) => o.value === selected) : undefined;
@@ -61,10 +69,15 @@ const SingleSelectFilter = <T extends string>({
             ref={toggleRef}
             onClick={() => setIsOpen((open) => !open)}
             isExpanded={isOpen}
+            isDisabled={isDisabled || isLoading}
           >
             <Flex flexWrap={{ default: 'nowrap' }} gap={{ default: 'gapXs' }}>
               <FlexItem>{label}</FlexItem>
-              {selected ? (
+              {isLoading ? (
+                <FlexItem>
+                  <Spinner size="sm" aria-label={t('Loading...')} />
+                </FlexItem>
+              ) : selected ? (
                 <FlexItem>
                   <Badge isRead>1</Badge>
                 </FlexItem>

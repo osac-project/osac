@@ -76,11 +76,29 @@ the deployment.
 
 ## Prerequisite: Register the tenant's email domains
 
-Before configuring the IdP, a Cloud Provider Admin must add the email domains
-associated with the provider tenant to the pre-existing `system` tenant. OSAC
-uses these domains to route a user's login to the appropriate identity
-provider. A user whose email domain is not registered cannot be routed to this
-IdP.
+Before configuring the IdP, register the email domains associated with the
+provider tenant on the pre-existing `system` tenant. For a new installation,
+set the installer value below before deploying OSAC:
+
+```yaml
+service:
+  controller:
+    cloudProviderAdminDomains:
+      - example.com
+      - corp.example.com
+```
+
+The fulfillment controller applies these domains during startup. It preserves
+domains already present on the `system` tenant and adds only domains that are
+missing. This setting initializes tenant routing; it does not create an IdP or
+grant Cloud Provider Admin permissions. The IdP and its RoleBinding still need
+to be configured below.
+
+For an existing installation, or when adding a domain after installation,
+update the tenant through `osac` before configuring the IdP. This is a
+Fulfillment tenant update, not a Kubernetes `Tenant` resource change. OSAC uses
+these domains to route a user's login to the appropriate identity provider. A
+user whose email domain is not registered cannot be routed to this IdP.
 
 Edit the `system` tenant:
 

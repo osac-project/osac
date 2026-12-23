@@ -10,9 +10,11 @@ The process is built around the failure modes this path is known for:
   copied in several components; nothing fails when the copies diverge.
 - **Late failure** — a provider advertised in the API or charts before its
   implementation exists is discovered by a tenant, at provision time.
-- **Reinvention** — writing vendor deployments from scratch instead of
-  deriving them from the vendor's official manifests; images, mounts and
-  privileges drift from what the plugin actually needs.
+- **Reinvention** — a vendor controller or node DaemonSet written from
+  scratch instead of derived from the vendor's official manifests: images,
+  args, mounts and privileges stop matching what the plugin actually needs.
+  Every check in this process runs against fakes, so the mismatch passes
+  all gates and surfaces only at runtime against the real backend.
 
 Each phase is an independently mergeable change with a gate. Do not start a
 phase before the previous gate passes; in particular, never advertise a

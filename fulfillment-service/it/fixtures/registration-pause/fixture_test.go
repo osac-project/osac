@@ -284,6 +284,29 @@ var _ = Describe("Fixture controls", func() {
 		Expect(restored.Release(ctx)).To(Succeed())
 	})
 
+	It("does not report readiness when the reservation expires during the Pod check", func() {
+		fixture, err := Install(ctx, options)
+		Expect(err).NotTo(HaveOccurred())
+		pods := &corev1.PodList{}
+		Expect(client.List(ctx, pods)).To(Succeed())
+		pods.Items[0].Spec.Containers[0].Args = append(pods.Items[0].Spec.Containers[0].Args, fixture.Snapshot().Flag)
+		Expect(client.Update(ctx, &pods.Items[0])).To(Succeed())
+		clock := time.Date(2026, 12, 22, 12, 0, 30, 0, time.UTC)
+		options.Now = func() time.Time { return clock }
+		options.Client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+			List: func(ctx context.Context, c clnt.WithWatch, list clnt.ObjectList, opts ...clnt.ListOption) error {
+				clock = time.Date(2026, 12, 22, 12, 1, 30, 0, time.UTC)
+				return c.List(ctx, list, opts...)
+			},
+		})
+		restored, err := Restore(options, fixture.Snapshot())
+		Expect(err).NotTo(HaveOccurred())
+		ready, err := restored.Ready(ctx, true)
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(ContainSubstring("fixture reservation is not active")))
+		Expect(ready).To(BeFalse())
+	})
+
 	It("re-reads a concurrent binding before releasing without undoing that binding", func() {
 		fixture, err := Install(ctx, options)
 		Expect(err).NotTo(HaveOccurred())

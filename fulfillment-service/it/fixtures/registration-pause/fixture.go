@@ -431,6 +431,7 @@ func (f *Fixture) unchanged(object clnt.Object) bool {
 
 // Ready also waits for old controller Pods to disappear, not just Deployment availability.
 func (f *Fixture) Ready(ctx context.Context, installed bool) (bool, error) {
+	var expiresAt time.Time
 	if installed {
 		_, lease, err := f.ownedLease(ctx)
 		if err != nil {
@@ -439,6 +440,7 @@ func (f *Fixture) Ready(ctx context.Context, installed bool) (bool, error) {
 		if lease == nil || lease.Released || f.now().Before(lease.ArmedAt) || !f.now().Before(lease.ExpiresAt) {
 			return false, errors.New("fixture reservation is not active; do not admit the VM")
 		}
+		expiresAt = lease.ExpiresAt
 	}
 	deployment, index, err := f.deployment(ctx)
 	if err != nil {
@@ -479,5 +481,12 @@ func (f *Fixture) Ready(ctx context.Context, installed bool) (bool, error) {
 		}
 		live++
 	}
-	return live == count, nil
+	if live != count {
+		return false, nil
+	}
+	// The rollout reads above can outlast the reservation; never admit past its deadline.
+	if installed && !f.now().Before(expiresAt) {
+		return false, errors.New("fixture reservation is not active; do not admit the VM")
+	}
+	return true, nil
 }

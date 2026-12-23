@@ -391,6 +391,36 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(decision.Allowed).To(BeFalse())
 		})
 
+		It("classifies the notifications client as a service account even with administrator claims", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			// The administrator group does not change the verified notifications client identity.
+			identity := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+			decision, err := evaluateAs(evaluator, ctx, identity, "/osac.private.v1.Notifications/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.ServiceAccountName).To(Equal(identity.Username))
+			Expect(decision.SubjectTenants).To(ContainElement("*"))
+
+			// Without the realm role the client is denied.
+			denied := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, denied, "/osac.private.v1.Notifications/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+		})
+
 		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())

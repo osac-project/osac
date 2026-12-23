@@ -302,8 +302,12 @@ func readyNetworkClass(
 	var ready []*v1alpha1.NetworkClass
 	for i := range list.Items {
 		nc := &list.Items[i]
+		// A standalone NetworkClass records only its Kubernetes Manager, so either
+		// manager reference satisfies the requirement that the managers resolved.
+		managers := nc.Status.NetworkManagers
+		resolved := managers != nil && (managers.Fabric != nil || managers.Kubernetes != nil)
 		if nc.DeletionTimestamp == nil && meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady) &&
-			(!provisioningEnabled || (nc.Status.NetworkManagers != nil && nc.Status.NetworkManagers.Fabric != nil)) {
+			(!provisioningEnabled || resolved) {
 			ready = append(ready, nc)
 		}
 	}
@@ -389,6 +393,13 @@ func taskRequest(obj networkResource, kind, task string, manager v1alpha1.Networ
 func hasKubernetes(obj networkResource) bool {
 	m := obj.GetNetworkManagers()
 	return m != nil && m.Kubernetes != nil
+}
+
+// hasFabric reports whether a Fabric Manager is recorded. A standalone
+// NetworkClass records none, so the resource dispatches only Kubernetes tasks.
+func hasFabric(obj networkResource) bool {
+	m := obj.GetNetworkManagers()
+	return m != nil && m.Fabric != nil
 }
 
 // runTasks runs the requests in order and stops at the first one that has

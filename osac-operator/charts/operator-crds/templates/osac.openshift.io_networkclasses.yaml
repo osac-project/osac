@@ -289,14 +289,12 @@ spec:
                     port pair
                   rule: self.all(x, self.exists_one(y, y == x))
               fabricManager:
-                description: FabricManager is the registration name of the Fabric
-                  Manager.
+                description: |-
+                  FabricManager is the registration name of the Fabric Manager. A Kubernetes-only
+                  deployment leaves it empty and selects a Kubernetes Manager whose registration
+                  permits standalone operation.
                 maxLength: 63
-                minLength: 1
                 type: string
-                x-kubernetes-validations:
-                - message: fabricManager is immutable
-                  rule: self == oldSelf
               k8sManager:
                 description: K8sManager is the registration name of the OSAC Kubernetes
                   Manager; empty for none.
@@ -305,9 +303,14 @@ spec:
             required:
             - addressPlan
             - defaults
-            - fabricManager
             type: object
             x-kubernetes-validations:
+            - message: fabricManager is required unless a k8sManager is selected
+              rule: (has(self.fabricManager) && self.fabricManager != '') || (has(self.k8sManager)
+                && self.k8sManager != '')
+            - message: fabricManager is immutable
+              rule: '(has(self.fabricManager) ? self.fabricManager : '''') == (has(oldSelf.fabricManager)
+                ? oldSelf.fabricManager : '''')'
             - message: k8sManager is immutable
               rule: has(self.k8sManager) == has(oldSelf.k8sManager) && (!has(self.k8sManager)
                 || self.k8sManager == oldSelf.k8sManager)
@@ -319,6 +322,11 @@ spec:
               rule: has(self.externalIPProtocolPorts) == has(oldSelf.externalIPProtocolPorts)
                 && (!has(self.externalIPProtocolPorts) || self.externalIPProtocolPorts
                 == oldSelf.externalIPProtocolPorts)
+            - message: 'externalIPProtocolPorts is required when fabricManager is
+                empty: a Kubernetes-only class needs at least one protocol and port
+                pair'
+              rule: (has(self.fabricManager) && self.fabricManager != '') || (has(self.externalIPProtocolPorts)
+                && size(self.externalIPProtocolPorts) > 0)
           status:
             description: status defines the observed state of NetworkClass
             properties:
@@ -381,6 +389,14 @@ spec:
                   - type
                   type: object
                 type: array
+              egressGuardRequired:
+                description: |-
+                  EgressGuardRequired is true when the resolved Kubernetes Manager requires
+                  the OSAC egress guard: no VM traffic may leave the VirtualNetwork while no
+                  NATGateway path is available. It is derived from the registration's
+                  egress_guard_required property, which defaults to false, and is independent
+                  of standalone capability. Unset while the managers are not resolved.
+                type: boolean
               networkManagers:
                 description: NetworkManagers are the resolved managers.
                 properties:
@@ -391,6 +407,14 @@ spec:
                         description: AnsibleRole is the fully qualified Ansible role
                           of the manager.
                         minLength: 1
+                        type: string
+                      cluster:
+                        description: |-
+                          Cluster is the registered management hub that hosts the Kubernetes Manager
+                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          hub is the only VM-hosting cluster: every task of that manager receives it as
+                          cluster.id, which selects the hub's per-cluster credential.
+                        maxLength: 63
                         type: string
                       name:
                         description: Name is the registration name of the manager.
@@ -408,6 +432,14 @@ spec:
                         description: AnsibleRole is the fully qualified Ansible role
                           of the manager.
                         minLength: 1
+                        type: string
+                      cluster:
+                        description: |-
+                          Cluster is the registered management hub that hosts the Kubernetes Manager
+                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          hub is the only VM-hosting cluster: every task of that manager receives it as
+                          cluster.id, which selects the hub's per-cluster credential.
+                        maxLength: 63
                         type: string
                       name:
                         description: Name is the registration name of the manager.

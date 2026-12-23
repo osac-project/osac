@@ -718,6 +718,93 @@ var _ = Describe("Role authorization evaluator", func() {
 			})
 		})
 
+		It("keeps platform-admin scope when system assignments include an IdP manager", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().SetUserRoleBindings(testRoleIssuer,
+				func(_ context.Context, _ []string, _, subject string) (map[string][]authz.RoleKey, error) {
+					bindings := make(map[string][]authz.RoleKey)
+					for _, role := range strings.Split(subject, ",")[1:] {
+						key := authz.RoleKey{ID: humanRoleIDs[role], Tenant: SharedTenant}
+						if key.ID == "" {
+							continue
+						}
+						tenant := SystemTenant
+						if role == TenantAdminRole {
+							tenant = "tenant-a"
+						}
+						bindings[tenant] = append(bindings[tenant], key)
+					}
+					return bindings, nil
+				}).Build()
+			Expect(err).NotTo(HaveOccurred())
+			for _, subject := range []string{
+				"subject,cloud-provider-idp-manager,cloud-provider-admin",
+				"subject,cloud-provider-admin,cloud-provider-idp-manager",
+			} {
+				identity := &AuthContext{
+					AuthMethod:   "jwt",
+					Issuer:       testRoleIssuer,
+					Username:     "system-osac-break-glass",
+					TokenSubject: subject,
+					Organization: []any{SystemTenant},
+				}
+
+				bindingDecision, evaluateErr := evaluateAs(evaluator, ctx, identity,
+					"/osac.public.v1.RoleBindings/Create")
+				Expect(evaluateErr).NotTo(HaveOccurred())
+				Expect(bindingDecision.Allowed).To(BeTrue())
+				Expect(bindingDecision.SubjectTenants).To(ContainElement("*"))
+				Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeFalse())
+				Expect(bindingDecision.PlatformScoped).To(BeTrue())
+				Expect(bindingDecision.SubjectHomeTenant).To(Equal(SystemTenant))
+				Expect(bindingDecision.TenantGrants).To(BeNil())
+			}
+
+			identity := &AuthContext{
+				AuthMethod:   "jwt",
+				Issuer:       testRoleIssuer,
+				Username:     "system-osac-break-glass",
+				TokenSubject: "subject,cloud-provider-idp-manager",
+				Organization: []any{SystemTenant},
+			}
+			bindingDecision, err := evaluateAs(evaluator, ctx, identity,
+				"/osac.public.v1.RoleBindings/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bindingDecision.Allowed).To(BeTrue())
+			Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeTrue())
+			Expect(bindingDecision.SubjectTenants).To(Equal([]string{SystemTenant}))
+
+			identity = &AuthContext{
+				AuthMethod:   "jwt",
+				Issuer:       testRoleIssuer,
+				Username:     "system-osac-break-glass",
+				TokenSubject: "subject,cloud-provider-idp-manager,tenant-admin",
+				Organization: []any{SystemTenant, "tenant-a"},
+				Tenant:       "tenant-a",
+			}
+			bindingDecision, err = evaluateAs(evaluator, ctx, identity,
+				"/osac.public.v1.RoleBindings/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bindingDecision.Allowed).To(BeTrue())
+			Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeTrue())
+			Expect(bindingDecision.TenantGrants).To(HaveKey(SystemTenant))
+			Expect(bindingDecision.TenantGrants).To(HaveKey("tenant-a"))
+		})
+
+		It("platform-scopes tenant IdP manager reads without granting system binding mutation", func() {
+			key := authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant}
+			subject := &authorizationSubject{}
+			expanded := map[authz.RoleKey][]string{key: {"osac.public.v1.IdentityProviders/List"}}
+			assignment := roleAssignment{key: key, tenant: "tenant-a"}
+
+			decision, handled := subject.evaluatePrivilegedAssignment(false, false, assignment, expanded)
+			Expect(handled).To(BeTrue())
+			Expect(decision.PlatformScoped).To(BeTrue())
+
+			_, handled = subject.evaluatePrivilegedAssignment(true, true, assignment, expanded)
+			Expect(handled).To(BeFalse())
+			Expect(subject.decision.AllowSystemRoleBindingMutation).To(BeFalse())
+		})
+
 		Context("With context extensions", func() {
 			It("Uses tenant from context extensions", func(ctx context.Context) {
 				authContext := &AuthContext{

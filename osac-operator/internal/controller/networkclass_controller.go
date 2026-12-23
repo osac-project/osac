@@ -49,6 +49,10 @@ import (
 var (
 	osacNetworkClassIDLabel           = fmt.Sprintf("%s/networkclass-uuid", osacPrefix)
 	osacNetworkClassFeedbackFinalizer = fmt.Sprintf("%s/networkclass-feedback", osacPrefix)
+	// vmClusterAnnotation names the registered management hub that hosts VM-targeted
+	// networking. Fulfillment writes it on the NetworkClass CR, and a standalone
+	// NetworkClass forwards it as cluster.id to every Kubernetes Manager task.
+	vmClusterAnnotation = fmt.Sprintf("%s/vm-cluster", osacPrefix)
 )
 
 const networkClassProvisioningDisabledMessage = "Provider networking is disabled; manager resolution was skipped."
@@ -86,6 +90,7 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		nc.Status.NetworkType = ""
 		nc.Status.SecurityGroupICMP = nil
 		nc.Status.SecurityGroupPhysicalNoop = nil
+		nc.Status.EgressGuardRequired = nil
 		meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 			Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionTrue,
 			Reason:  v1alpha1.ReasonProvisioningDisabled,
@@ -101,34 +106,63 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if err == nil {
 			err = checkDefaultRules(nc, resolution)
 		}
+		if err == nil && resolution.Fabric == nil && nc.Annotations[vmClusterAnnotation] == "" {
+			// Every task of a standalone class runs against a hub credential, so a
+			// class without the hub would launch jobs with an empty cluster.id.
+			err = fmt.Errorf("a standalone NetworkClass needs the %s annotation: it names the hub whose "+
+				"credential runs its Kubernetes Manager tasks", vmClusterAnnotation)
+		}
 		if err != nil {
 			log.Info("NetworkClass resolution failed", "reason", err.Error())
 			nc.Status.NetworkManagers = nil
 			nc.Status.NetworkType = ""
 			nc.Status.SecurityGroupICMP = nil
 			nc.Status.SecurityGroupPhysicalNoop = nil
+			nc.Status.EgressGuardRequired = nil
 			meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 				Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionFalse,
 				Reason: v1alpha1.ReasonFailed, Message: err.Error(), ObservedGeneration: nc.Generation,
 			})
 		} else {
-			managers := &v1alpha1.NetworkManagers{Fabric: &v1alpha1.NetworkManagerRef{
-				Name: resolution.Fabric.Name, AnsibleRole: resolution.Fabric.AnsibleRole,
-			}}
+			// A standalone NetworkClass records only its Kubernetes Manager: the
+			// Fabric Manager reference stays unset, so no Fabric lookup or
+			// network-segment wait happens downstream.
+			managers := &v1alpha1.NetworkManagers{}
+			if resolution.Fabric != nil {
+				managers.Fabric = &v1alpha1.NetworkManagerRef{
+					Name: resolution.Fabric.Name, AnsibleRole: resolution.Fabric.AnsibleRole,
+				}
+			}
 			if resolution.Kubernetes != nil {
 				managers.Kubernetes = &v1alpha1.NetworkManagerRef{
 					Name: resolution.Kubernetes.Name, AnsibleRole: resolution.Kubernetes.AnsibleRole,
+				}
+				// The hub name selects the per-cluster credential of every task
+				// this manager runs. A Fabric-backed class keeps its tasks on the
+				// deployment-wide credential, so it records no cluster.
+				if resolution.Fabric == nil {
+					managers.Kubernetes.Cluster = nc.Annotations[vmClusterAnnotation]
 				}
 			}
 			nc.Status.NetworkManagers = managers
 			nc.Status.NetworkType = v1alpha1.NetworkType(resolution.NetworkType)
 			nc.Status.SecurityGroupICMP = ptr.To(resolution.SecurityGroupICMP())
 			nc.Status.SecurityGroupPhysicalNoop = ptr.To(resolution.SecurityGroupPhysicalNoop())
+			// The guard requirement is a property of the resolved manager, not of
+			// the profile: it is recorded for a Fabric-backed class too, and the
+			// EgressGuardReconciler acts only when it is true.
+			nc.Status.EgressGuardRequired = ptr.To(resolution.Kubernetes != nil &&
+				resolution.Kubernetes.EgressGuardRequired)
 			meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 				Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionTrue,
 				Reason: v1alpha1.ReasonSucceeded, ObservedGeneration: nc.Generation,
 			})
-			log.Info("NetworkClass resolved", "fabric", managers.Fabric.Name, "networkType", nc.Status.NetworkType)
+			fabricName := ""
+			if managers.Fabric != nil {
+				fabricName = managers.Fabric.Name
+			}
+			log.Info("NetworkClass resolved", "fabric", fabricName, "kubernetes", nc.Spec.K8sManager,
+				"networkType", nc.Status.NetworkType, "egressGuardRequired", *nc.Status.EgressGuardRequired)
 		}
 	}
 	if equality.Semantic.DeepEqual(before, &nc.Status) {
@@ -265,6 +299,7 @@ func NewNetworkClassFeedbackReconciler(hubClient clnt.Client, grpcConn grpc.Clie
 					feedbackStatusStatePath, feedbackStatusMessagePath,
 					"status.network_managers", "status.network_type", "status.security_group_icmp",
 					"status.security_group_physical_noop",
+					"status.egress_guard_required",
 				}},
 			}.Build())
 			return err
@@ -311,15 +346,19 @@ func syncNetworkClass(_ context.Context, obj *v1alpha1.NetworkClass, remote *pri
 		status.SetMessage(sanitizeFeedbackText(ready.Message))
 	}
 	managers := obj.Status.NetworkManagers
-	if managers == nil || managers.Fabric == nil {
+	if managers == nil || (managers.Fabric == nil && managers.Kubernetes == nil) {
 		status.ClearNetworkManagers()
 	} else {
-		remoteManagers := privatev1.NetworkManagers_builder{
-			Fabric: privatev1.NetworkManager_builder{Name: managers.Fabric.Name, AnsibleRole: managers.Fabric.AnsibleRole}.Build(),
-		}.Build()
+		remoteManagers := privatev1.NetworkManagers_builder{}.Build()
+		if managers.Fabric != nil {
+			remoteManagers.SetFabric(privatev1.NetworkManager_builder{
+				Name: managers.Fabric.Name, AnsibleRole: managers.Fabric.AnsibleRole,
+			}.Build())
+		}
 		if managers.Kubernetes != nil {
 			remoteManagers.SetKubernetes(privatev1.NetworkManager_builder{
 				Name: managers.Kubernetes.Name, AnsibleRole: managers.Kubernetes.AnsibleRole,
+				Cluster: managers.Kubernetes.Cluster,
 			}.Build())
 		}
 		status.SetNetworkManagers(remoteManagers)
@@ -334,6 +373,11 @@ func syncNetworkClass(_ context.Context, obj *v1alpha1.NetworkClass, remote *pri
 		status.ClearSecurityGroupPhysicalNoop()
 	} else {
 		status.SetSecurityGroupPhysicalNoop(*obj.Status.SecurityGroupPhysicalNoop)
+	}
+	if obj.Status.EgressGuardRequired == nil {
+		status.ClearEgressGuardRequired()
+	} else {
+		status.SetEgressGuardRequired(*obj.Status.EgressGuardRequired)
 	}
 	return nil
 }

@@ -1709,3 +1709,31 @@ func TestProvisionDeleteClearsCancelledReservationFailure(t *testing.T) {
 		t.Fatalf("unchanged deletion wrote status: done=%v err=%v", done, err)
 	}
 }
+
+func TestLaunchAddsTheHubOfAStandaloneKubernetesManager(t *testing.T) {
+	ref := &v1alpha1.NetworkManagerRef{Name: "k8s_only", AnsibleRole: "osac.templates.k8s_only", Cluster: "hub-a"}
+	req := Request{Task: CreateSubnet, Manager: v1alpha1.NetworkJobManagerKubernetes, ManagerRef: ref,
+		Kind: "Subnet", Vars: map[string]any{"resource": map[string]any{"id": "s1"}}}
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	h.run("s1", req)
+	vars := h.aap.last().ExtraVars["osac_job_vars"].(map[string]any)
+	cluster, ok := vars["cluster"].(map[string]any)
+	if !ok || cluster["id"] != "hub-a" {
+		t.Fatalf("cluster var %v", vars["cluster"])
+	}
+	if manager := vars["manager"].(map[string]any); manager["ansible_role"] != "osac.templates.k8s_only" {
+		t.Fatalf("manager var %v", manager)
+	}
+}
+
+func TestLaunchOmitsTheHubWithoutACluster(t *testing.T) {
+	ref := &v1alpha1.NetworkManagerRef{Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn"}
+	req := Request{Task: CreateSubnet, Manager: v1alpha1.NetworkJobManagerKubernetes, ManagerRef: ref,
+		Kind: "Subnet", Vars: map[string]any{"resource": map[string]any{"id": "s1"}}}
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	h.run("s1", req)
+	vars := h.aap.last().ExtraVars["osac_job_vars"].(map[string]any)
+	if _, ok := vars["cluster"]; ok {
+		t.Fatalf("unexpected cluster var %v", vars["cluster"])
+	}
+}

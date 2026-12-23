@@ -736,6 +736,59 @@ var _ = Describe("Private external IP attachments server", func() {
 			Expect(parentResponse.GetObject().GetStatus().GetAttachmentTransitionTime().AsTime()).To(Equal(detachTime.AsTime()))
 		})
 
+		It("attributes lifecycle deletion writes to the request actor", func() {
+			eip := createExternalIPInState(ctx, externalIPDao, sharedPool.GetId(),
+				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED, false)
+			ci := createComputeInstanceInState(ctx, computeInstanceDao,
+				privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING)
+			created, err := server.Create(ctx, privatev1.ExternalIPAttachmentsCreateRequest_builder{
+				Object: privatev1.ExternalIPAttachment_builder{
+					Metadata: privatev1.Metadata_builder{Name: "actor-delete-attachment"}.Build(),
+					Spec: privatev1.ExternalIPAttachmentSpec_builder{
+						ExternalIp:      privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: ci.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			ready := created.GetObject()
+			ready.GetStatus().SetState(privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_READY)
+			ready.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Truncate(time.Second)))
+			_, err = server.Update(ctx, privatev1.ExternalIPAttachmentsUpdateRequest_builder{
+				Object: ready,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"status.state", "status.state_transition_time",
+				}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "attachment-delete-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			_, err = server.Delete(actorContext, privatev1.ExternalIPAttachmentsDeleteRequest_builder{
+				Id: ready.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			var attachmentActor []byte
+			Expect(suiteTx.QueryRow(ctx, `
+				select actor from changes
+				where "table" = 'external_ip_attachments' and op = 'UPDATE' and data->>'id' = $1
+				order by id desc limit 1
+			`, ready.GetId()).Scan(&attachmentActor)).To(Succeed())
+			Expect(attachmentActor).To(MatchJSON(`{"service_account":{"name":"attachment-delete-actor","tenant":"test-tenant"}}`))
+
+			var externalIPActor []byte
+			Expect(suiteTx.QueryRow(ctx, `
+				select actor from changes
+				where "table" = 'external_ips' and op = 'UPDATE' and data->>'id' = $1
+				order by id desc limit 1
+			`, eip.GetId()).Scan(&externalIPActor)).To(Succeed())
+			Expect(externalIPActor).To(MatchJSON(`{"service_account":{"name":"attachment-delete-actor","tenant":"test-tenant"}}`))
+		})
+
 		It("accepts the operator feedback mask without the address", func() {
 			eip := createExternalIPInState(ctx, externalIPDao, sharedPool.GetId(),
 				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED, false)

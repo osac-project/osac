@@ -265,6 +265,16 @@ input, not a claim of disconnected-installation support; use your
 organization's approved mirroring and IDMS/ITMS procedure. The customer
 installation guide does not cover disconnected deployments.
 
+### Bootstrap the public conformance package
+
+On first push, GHCR creates the `osac-project/osac-conformance` package with
+private visibility by default. The workflow pushes a provisional digest and
+requires an anonymous pull of that digest before it promotes component images
+or charts. If the pull fails because the new package is private, a package
+owner with package administration access must set the package visibility to
+**Public** in GitHub Packages, then use **Re-run failed jobs** on the same
+workflow run. The retry checks anonymous access before continuing.
+
 ## Release branches and code freeze
 
 For a release that needs a stabilization period instead of shipping

@@ -158,56 +158,42 @@ read under `config/` and name them by their container paths.
 
 ### Get the image and its digest
 
-The suite image reference is
-`ghcr.io/osac-project/osac-conformance:<release>`, where `<release>` is the
-chart version installed on the target. Every OSAC release publishes this image.
-Verify the pull before you use it; if it fails, do not run a cached image.
+Use the `images.txt` asset attached to the public `osac/v<version>` umbrella
+release that matches the chart version installed on the target. This procedure
+requires a published conformance image entry in that asset. Nightlies have no
+GitHub Release asset, and some older releases do not include the entry.
 
-Set the shared values once, then use either runtime:
+In Bash, set `OSAC_RELEASE_VERSION` to the installed chart version. Use
+`runtime=podman` for Podman or `runtime=docker` for Docker. The release asset
+and the published image are available without logging in.
 
-```sh
+```bash
 OSAC_RELEASE_VERSION="${OSAC_RELEASE_VERSION:?set this to the version you installed}"
-IMAGE=ghcr.io/osac-project/osac-conformance:$OSAC_RELEASE_VERSION
-```
-
-With Podman:
-
-```sh
-if ! podman pull "$IMAGE"; then
-  echo "cannot pull $IMAGE; check the release tag and registry access" >&2
+runtime=podman
+repo=ghcr.io/osac-project/osac-conformance
+if [[ ! "$OSAC_RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+  echo "Set OSAC_RELEASE_VERSION to a published umbrella version such as 0.6.0 or 0.6.0-rc.1" >&2
   exit 1
 fi
-digest=$(podman image inspect --format '{{.Digest}}' "$IMAGE")
-test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; }
-echo "$digest"
-```
 
-With Docker, resolve the digest from the repository digest instead:
-
-```sh
-if ! docker pull "$IMAGE"; then
-  echo "cannot pull $IMAGE; check the release tag and registry access" >&2
+IMAGE=$(
+  set -o pipefail
+  curl -fsSL "https://github.com/osac-project/osac/releases/download/osac%2Fv${OSAC_RELEASE_VERSION}/images.txt" |
+    awk -v repo="$repo" '$1 == repo || index($1, repo "@") == 1 || index($1, repo ":") == 1'
+) || { echo "Cannot download images.txt for osac/v${OSAC_RELEASE_VERSION}" >&2; exit 1; }
+if [[ ! "$IMAGE" =~ ^"$repo"@sha256:[0-9a-f]{64}$ ]]; then
+  echo "Expected exactly one ${repo}@sha256:<digest> entry in images.txt" >&2
   exit 1
 fi
-reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
-digest="${reference##*@}"
-test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; }
-echo "$digest"
+digest=${IMAGE##*@}
+
+"$runtime" pull "$IMAGE" || exit 1
+release=$("$runtime" image inspect --format '{{index .Config.Labels "org.osac.conformance.release"}}' "$IMAGE") || exit 1
+if [[ "$release" != "$OSAC_RELEASE_VERSION" ]]; then
+  echo "Suite image release label '${release}' does not match ${OSAC_RELEASE_VERSION}" >&2
+  exit 1
+fi
 ```
-
-Resolve the release identity from the same image you pulled. The image label
-is authoritative; use the tag only when the label is empty:
-
-```sh
-release=$(podman image inspect --format '{{index .Config.Labels "org.osac.conformance.release"}}' "$IMAGE")
-if [ -z "$release" ]; then release="${IMAGE##*:}"; fi
-test -n "$release" || { echo "cannot determine the suite image release for $IMAGE" >&2; exit 1; }
-echo "$release"
-```
-
-With Docker, replace `podman image inspect` with `docker image inspect`. The
-suite refuses an explicit `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE` that disagrees
-with this label or tag.
 
 The commands below use `$digest` and `$release`. The suite records its own
 digest as `suiteImageDigest` in the report. A local developer build is a
@@ -503,12 +489,12 @@ tests do not need the container runtime socket.
 With rootless Podman:
 
 ```sh
-podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+podman run --rm --pull=never --userns=keep-id:uid=1001,gid=1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
-  "$IMAGE@$digest" run
+  "$IMAGE" run
 ```
 
 Rootless Podman with `--userns=keep-id` is the supported path. The rootful
@@ -518,25 +504,25 @@ credentials stay readable only by you and the results stay writable by you.
 With rootful Podman:
 
 ```sh
-podman run --rm --user "$(id -u):$(id -g)" \
+podman run --rm --pull=never --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
-  "$IMAGE@$digest" run
+  "$IMAGE" run
 ```
 
 With Docker:
 
 ```sh
-docker run --rm --user "$(id -u):$(id -g)" \
+docker run --rm --pull=never --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/results/2026-11-29-full:/results" \
-  "$IMAGE@$digest" run
+  "$IMAGE" run
 ```
 
 If your platform cannot run the container as your UID, run it as a dedicated
@@ -702,9 +688,7 @@ For networking, the support condition is defined in
 This release ships the suite core and the networking domain's Netris settings
 check. It does not yet ship the networking task tests or profile tests, so a
 report from this release does not prove the data path and cannot satisfy the
-networking support condition. The release workflow also does not publish the
-suite image. A local developer build is a diagnostic and does not close that
-gap.
+networking support condition.
 
 ## 10. Troubleshoot configuration errors
 
@@ -872,12 +856,12 @@ that holds those files read-only at the path the configuration uses, as the
 container commands in [Run the suite](#5-run-the-suite) do:
 
 ```sh
-podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+podman run --rm --pull=never --userns=keep-id:uid=1001,gid=1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
-  "$IMAGE@$digest" run
+  "$IMAGE" run
 ```
 
 `config/conformance.yaml`, the kubeconfig named by `target.kubeconfig`, the

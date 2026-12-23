@@ -848,7 +848,7 @@ jobs:
       packages: write
       id-token: write
     outputs:
-      digest: ${{ steps.digest.outputs.digest }}
+      digest: ${{ steps.push.outputs.digest }}
 
     steps:
     - name: Checkout temporary branch
@@ -858,19 +858,7 @@ jobs:
         fetch-depth: 1
         persist-credentials: false
 
-    - name: Log in to GHCR
-      uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0  # v4.4.0
-      with:
-        registry: ${{ env.REGISTRY }}
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Install skopeo
-      run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq skopeo
-
-    - name: Build and push image
+    - name: Build and smoke-test image
       id: image
       env:
         OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
@@ -880,26 +868,68 @@ jobs:
         IMG_REF="ghcr.io/osac-project/osac-conformance:${TAG}"
         podman build --build-arg "OSAC_RELEASE=${OSAC_RELEASE}" \
           -f tests/conformance/Containerfile -t "${IMG_REF}" .
-        podman push "${IMG_REF}"
+        run=(podman run --rm --pull=never --network=none)
+        "${run[@]}" "${IMG_REF}" --help
+        "${run[@]}" --entrypoint ip "${IMG_REF}" -V
+        "${run[@]}" --entrypoint ssh "${IMG_REF}" -V
+        "${run[@]}" --entrypoint /bin/sh "${IMG_REF}" -ec 'touch /results/.smoke'
+        release=$(podman image inspect --format '{{index .Config.Labels "org.osac.conformance.release"}}' "${IMG_REF}")
+        if [[ "${release}" != "${OSAC_RELEASE}" ]]; then
+          echo "::error::Conformance image release label '${release}' does not match ${OSAC_RELEASE}" >&2
+          exit 1
+        fi
         echo "image-ref=${IMG_REF}" >> "$GITHUB_OUTPUT"
 
-    - name: Resolve digest
-      id: digest
+    - name: Log in to GHCR
+      uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0  # v4.4.0
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Push provisional image
+      id: push
+      env:
+        IMAGE_REF: ${{ steps.image.outputs.image-ref }}
       run: |
         set -euo pipefail
-        digest=$(skopeo inspect "docker://${{ steps.image.outputs.image-ref }}" | jq -r '.Digest')
-        test -n "${digest}"
+        digest_file=$(mktemp)
+        trap 'rm -f -- "$digest_file"' EXIT
+        podman push --digestfile "$digest_file" "$IMAGE_REF"
+        digest=$(<"$digest_file")
+        if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Podman did not report a valid SHA-256 image digest" >&2
+          exit 1
+        fi
         echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+    - name: Install skopeo
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+
+    - name: Verify anonymous conformance image pull
+      env:
+        DIGEST: ${{ steps.push.outputs.digest }}
+      run: |
+        set -euo pipefail
+        pull_dir=$(mktemp -d)
+        trap 'rm -rf -- "$pull_dir"' EXIT
+        if ! skopeo copy --src-no-creds --preserve-digests \
+          "docker://ghcr.io/osac-project/osac-conformance@${DIGEST}" "dir:${pull_dir}"; then
+          echo "::error::Anonymous conformance image pull failed. See the conformance package bootstrap in docs/RELEASING.md." >&2
+          exit 1
+        fi
 
     - name: Sign image with cosign
       uses: ./.github/actions/cosign-sign-image
       with:
-        image: ghcr.io/osac-project/osac-conformance@${{ steps.digest.outputs.digest }}
+        image: ghcr.io/osac-project/osac-conformance@${{ steps.push.outputs.digest }}
 
     - name: Report image digest
       env:
         IMAGE_REF: ${{ steps.image.outputs.image-ref }}
-        DIGEST: ${{ steps.digest.outputs.digest }}
+        DIGEST: ${{ steps.push.outputs.digest }}
       run: |
         set -euo pipefail
         {
@@ -1091,16 +1121,17 @@ jobs:
   # `if:` (not just `needs:`) because a skipped job is not a `success()`
   # by GitHub's default job-gating -- explicitly tolerating skipped
   # alongside success for unit tests (skip_unit), integration tests
-  # (skip_integration), and the three e2e jobs (skip_e2e) keeps security
-  # tests hard-required in every case, on both modes.
+  # (skip_integration), and the three e2e jobs (skip_e2e) keeps security tests
+  # and conformance image validation required in both modes.
   # -------------------------------------------------------------------
   promote-and-publish:
     name: Promote and publish (${{ matrix.component }})
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test]
+    needs: [prepare, build, conformance-image, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test]
     if: |
       always() &&
       needs.prepare.result == 'success' &&
       needs.build.result == 'success' &&
+      needs.conformance-image.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit-tests.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.integration-tests.result) &&
       needs.security-tests.result == 'success' &&
@@ -1285,8 +1316,8 @@ jobs:
   # -------------------------------------------------------------------
   # Promote the conformance image — retag the provisional sha-<short> image
   # to the resolved OSAC version after every test box passes. The build job
-  # already signed the immutable digest, so promotion only adds the
-  # release-version tag and reports that digest for images.txt.
+  # already signed the immutable digest. Promotion creates the release-version
+  # tag if absent and verifies that it resolves to the signed digest.
   # -------------------------------------------------------------------
   promote-conformance-image:
     name: Promote conformance image
@@ -1326,11 +1357,20 @@ jobs:
         set -euo pipefail
         IMAGE_REPO="ghcr.io/osac-project/osac-conformance"
         FINAL_REF="${IMAGE_REPO}:${VERSION}"
-        skopeo copy --all --preserve-digests \
-          "docker://${IMAGE_REPO}@${DIGEST}" \
-          "docker://${FINAL_REF}"
-        FINAL_DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${FINAL_REF}")
-        test "${FINAL_DIGEST}" = "${DIGEST}"
+        # A successful tag listing establishes absence without treating registry errors as missing tags.
+        TAG_EXISTS=$(skopeo list-tags "docker://${IMAGE_REPO}" | jq -er --arg version "${VERSION}" '
+          .Tags | if type == "array" then (index($version) != null | tostring)
+          else error("registry response is missing the tag list") end')
+        if [[ "${TAG_EXISTS}" == false ]]; then
+          skopeo copy --all --preserve-digests \
+            "docker://${IMAGE_REPO}@${DIGEST}" \
+            "docker://${FINAL_REF}"
+        fi
+        FINAL_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
+        if [[ "${FINAL_DIGEST}" != "${DIGEST}" ]]; then
+          echo "::error::${FINAL_REF} resolves to ${FINAL_DIGEST}, expected ${DIGEST}" >&2
+          exit 1
+        fi
         echo "image-ref=${FINAL_REF}" >> "$GITHUB_OUTPUT"
 
     - name: Report image digest

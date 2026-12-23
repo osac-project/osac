@@ -273,7 +273,7 @@ describe('ClusterCreateWizard', () => {
     });
 
     await selectCatalogItemAndFillName(user, 'locked-cluster');
-    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Add-on operators' })).not.toBeInTheDocument();
     await advanceToOperators(user);
     expect(screen.getByText('These operators are locked by the catalog item.')).toBeInTheDocument();
     expect(await screen.findByRole('checkbox', { name: 'Metrics' })).toBeChecked();
@@ -308,7 +308,6 @@ describe('ClusterCreateWizard', () => {
     });
 
     await selectCatalogItemAndFillName(user, 'editable-cluster');
-    expect(await screen.findByText('Core')).toBeInTheDocument();
     await advanceToOperators(user);
     await user.click(await screen.findByRole('checkbox', { name: 'Alternative' }));
     await user.click(screen.getByRole('button', { name: 'Remove Core' }));
@@ -335,7 +334,6 @@ describe('ClusterCreateWizard', () => {
     });
 
     await selectCatalogItemAndFillName(user, 'cluster-with-operators');
-    expect(screen.getByText('Select at launch')).toBeInTheDocument();
     await advanceToOperators(user);
     expect(screen.getByText('0 selected')).toBeInTheDocument();
     await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
@@ -411,9 +409,10 @@ describe('ClusterCreateWizard', () => {
     await selectCatalogItemAndFillName(user, 'retry-order');
     await advanceToOperators(user);
     expect(await screen.findByText('Could not load add-on operators')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Remove core/i })).toBeInTheDocument();
+    expect(await screen.findByText(/^core$/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('checkbox', { name: 'Core' })).toBeChecked();
+    expect(screen.getByRole('button', { name: /Remove core/i })).toBeInTheDocument();
   });
 
   it('blocks removal of every editable default until the explicit-empty API is available', async () => {

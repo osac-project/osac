@@ -1011,7 +1011,9 @@ func (t *filterTranslation) translateToLike(funcName string, target ast.Expr, pa
 	} else {
 		buffer.WriteString(targetTr.sql)
 	}
-	buffer.WriteString(" like ")
+	// contains, startsWith and endsWith match case-insensitively: users search
+	// titles like "Quota usage at 90%" with whatever case they type.
+	buffer.WriteString(" ilike ")
 	if pattern.Kind() != ast.LiteralKind {
 		err = fmt.Errorf("argument of the '%s' function must be a string literal", funcName)
 		return

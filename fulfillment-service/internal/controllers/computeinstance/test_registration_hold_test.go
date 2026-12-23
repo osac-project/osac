@@ -362,6 +362,8 @@ var _ = Describe("Test registration hold", func() {
 		Entry("missing binding", func(d map[string]any) { delete(d, "vmID") }),
 		Entry("missing release", func(d map[string]any) { delete(d, "released") }),
 		Entry("unknown field", func(d map[string]any) { d["unexpected"] = "value" }),
+		Entry("case-variant duplicate of a required field", func(d map[string]any) { d["VMID"] = "other" }),
+		Entry("case-variant duplicate of the release flag", func(d map[string]any) { d["Released"] = true }),
 		Entry("bad timestamp", func(d map[string]any) { d["armedAt"] = "invalid" }),
 		Entry("non-UTC timestamp", func(d map[string]any) { d["armedAt"] = "2026-12-22T11:59:59+00:00" }),
 		Entry("null release", func(d map[string]any) { d["released"] = nil }),

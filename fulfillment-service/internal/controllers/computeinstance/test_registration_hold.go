@@ -79,14 +79,19 @@ func TestRegistrationHoldName(leaseJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return testRegistrationLeaseName(lease.testRegistrationReservation), nil
+	return testRegistrationLeaseName(lease.testRegistrationReservation)
 }
 
-func testRegistrationLeaseName(reservation testRegistrationReservation) string {
-	data, _ := json.Marshal(reservation)
+func testRegistrationLeaseName(reservation testRegistrationReservation) (string, error) {
+	data, err := json.Marshal(reservation)
+	if err != nil {
+		return "", errors.New("cannot encode test registration hold")
+	}
 	digest := sha256.Sum256(data)
-	return "registration-hold-" + hex.EncodeToString(digest[:20])
+	return "registration-hold-" + hex.EncodeToString(digest[:20]), nil
 }
+
+var testRegistrationLeaseKeys = []string{"version", "runID", "tenant", "project", "vmName", "armedAt", "expiresAt", "vmID", "released"}
 
 func parseTestRegistrationLease(document string) (testRegistrationLease, error) {
 	var lease testRegistrationLease
@@ -98,7 +103,10 @@ func parseTestRegistrationLease(document string) (testRegistrationLease, error) 
 	if json.Unmarshal([]byte(document), &fields) != nil {
 		return lease, invalid
 	}
-	for _, key := range []string{"version", "runID", "tenant", "project", "vmName", "armedAt", "expiresAt", "vmID", "released"} {
+	if len(fields) != len(testRegistrationLeaseKeys) {
+		return lease, invalid
+	}
+	for _, key := range testRegistrationLeaseKeys {
 		value, found := fields[key]
 		if !found || string(value) == "null" {
 			return lease, invalid
@@ -145,7 +153,11 @@ func NewTestRegistrationHold(ctx context.Context, options TestRegistrationHoldOp
 	if err != nil {
 		return nil, err
 	}
-	if object.UID != options.UID || testRegistrationLeaseName(lease.testRegistrationReservation) != options.ConfigMap.Name {
+	name, err := testRegistrationLeaseName(lease.testRegistrationReservation)
+	if err != nil {
+		return nil, err
+	}
+	if object.UID != options.UID || name != options.ConfigMap.Name {
 		return nil, errors.New("test registration hold identity mismatch")
 	}
 	if options.Now().Before(lease.ArmedAt) {

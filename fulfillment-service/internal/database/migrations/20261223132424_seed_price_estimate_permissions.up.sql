@@ -8,6 +8,7 @@
 --
 
 -- Grant the price estimate action to the shared and system tenants.
+-- +goose Up
 with additions (id, tenant, service, methods) as (
   values
     (

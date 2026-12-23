@@ -15,6 +15,7 @@ import {
 
 import { ExternalIPPools } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
+import { networkClassIsReady, useNetworkClass } from '@osac/ui-components/api/v1/network-class';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -72,11 +73,26 @@ export const ExternalIpPoolsListPage = () => {
     error,
   } = useListResource(ExternalIPPools, { filter });
 
+  const { networkClass } = useNetworkClass();
+
   const items = data?.items ?? [];
   const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search || stateEnumValues.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
+
+  const createDisabled = !networkClassIsReady(networkClass);
+
+  const createButton = (
+    <CreateButton
+      service={ExternalIPPools}
+      to={`${EXTERNAL_IP_POOLS_LIST_PATH}/create`}
+      isDisabled={createDisabled}
+      disabledReason={t('Available when the network class is Ready.')}
+    >
+      {t('Create pool')}
+    </CreateButton>
+  );
 
   const clearAllFilters = () => {
     setSearchResetKey((key) => key + 1);
@@ -106,11 +122,7 @@ export const ExternalIpPoolsListPage = () => {
       title={t('External IP pools')}
       description={t('Manage external IP address pools for this cloud platform.')}
       error={error}
-      actions={
-        <CreateButton service={ExternalIPPools} to={`${EXTERNAL_IP_POOLS_LIST_PATH}/create`}>
-          {t('Create pool')}
-        </CreateButton>
-      }
+      actions={createButton}
     >
       <Stack hasGutter>
         <StackItem>

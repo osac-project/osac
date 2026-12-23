@@ -6,8 +6,8 @@ vi.mock('@osac/ui-components/components/ExternalIpPool/ExternalIpPoolsListPage',
   ExternalIpPoolsListPage: () => <h1>External IP pools</h1>,
 }));
 
-vi.mock('@osac/ui-components/components/ExternalIpPool/ExternalIpPoolWizardPage', () => ({
-  ExternalIpPoolWizardPage: () => <h1>External IP pool form</h1>,
+vi.mock('@osac/ui-components/components/ExternalIpPool/ExternalIpPoolCreatePage', () => ({
+  ExternalIpPoolCreatePage: () => <h1>External IP pool form</h1>,
 }));
 
 vi.mock('@osac/ui-components/components/ExternalIpPool/ExternalIpPoolDetailsPage', () => ({

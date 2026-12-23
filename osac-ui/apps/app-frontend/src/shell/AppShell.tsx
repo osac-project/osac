@@ -27,6 +27,7 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
+import { NetworkClassPage } from '@osac/ui-components/pages/networking/NetworkClassPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
 import { SecurityGroupEditRulesPage } from '@osac/ui-components/pages/networking/SecurityGroupEditRulesPage';
@@ -322,6 +323,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
+        {role === 'admin' ? (
+          <Route
+            path="/admin/infrastructure/network-class"
+            element={
+              <ShellRoute>
+                <NetworkClassPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
         <Route
           path="/tenant/identity-provider/*"
           element={

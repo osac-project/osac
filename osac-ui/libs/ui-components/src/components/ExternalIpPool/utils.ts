@@ -55,7 +55,7 @@ export const formatExternalIpPoolCidrs = (t: TFunction, cidrs?: string[]): strin
   return t('{{count}} CIDRs', { count: cidrs.length });
 };
 
-const SHARED_TENANT = 'shared';
+export const SHARED_TENANT = 'shared';
 const EMPTY_VALUE = '—';
 
 export const getPoolTenant = (pool: ExternalIPPool, t: TFunction): string => {

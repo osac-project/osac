@@ -141,6 +141,10 @@ describe('navRowsForRole', () => {
       ]);
     }
 
+    expect(findSection('tenant-idp-manager', 'nav-tenant-networking')).toBeUndefined();
+  });
+
+  it('includes provider networking links for the admin role only, with Network class after External IP pools', () => {
     expect(findSection('admin', 'nav-tenant-networking')?.children).toEqual([
       {
         kind: 'link',
@@ -148,10 +152,23 @@ describe('navRowsForRole', () => {
         label: 'External IP pools',
         path: '/admin/infrastructure/external-ip-pools',
       },
+      {
+        kind: 'link',
+        id: 'network-class',
+        label: 'Network class',
+        path: '/admin/infrastructure/network-class',
+      },
     ]);
+  });
 
-    const networking = findSection('tenant-idp-manager', 'nav-tenant-networking');
-    expect(networking).toBeUndefined();
+  it('does not expose the Network class page to tenant roles', () => {
+    for (const role of [...nonIdpRoles, 'tenant-idp-manager'] as UserRole[]) {
+      const networking = findSection(role, 'nav-tenant-networking');
+      const hasNetworkClass = (networking?.children ?? []).some(
+        (child) => isNavLink(child) && child.id === 'network-class',
+      );
+      expect(hasNetworkClass).toBe(false);
+    }
   });
 
   it('Administration section shows up for admin and tenant admin only', () => {

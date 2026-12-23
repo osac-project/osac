@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { Link, LinkProps } from 'react-router-dom';
 import { Button, ButtonProps, Stack, StackItem, Tooltip } from '@patternfly/react-core';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
@@ -11,6 +11,8 @@ import { useTranslation } from '../../hooks/useTranslation';
 export interface CreateButtonProps extends ButtonProps {
   to?: string;
   service: ServiceWithMethod<'create'>;
+  /** Explains why the action is disabled, e.g. a readiness gate. */
+  disabledReason?: ReactNode;
 }
 
 const CreateButton = ({
@@ -19,6 +21,7 @@ const CreateButton = ({
   to,
   children,
   isDisabled,
+  disabledReason,
   service,
   ...rest
 }: CreateButtonProps) => {
@@ -52,6 +55,8 @@ const CreateButton = ({
     >
       {button}
     </Tooltip>
+  ) : isDisabled && disabledReason ? (
+    <Tooltip content={disabledReason}>{button}</Tooltip>
   ) : (
     button
   );

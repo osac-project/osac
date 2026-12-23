@@ -169,6 +169,26 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Create subnet' })).toBeInTheDocument();
   });
 
+  it('routes provider admins to the network class page', async () => {
+    renderAppShell('/admin/infrastructure/network-class');
+
+    expect(await screen.findByRole('heading', { name: 'Network class' })).toBeInTheDocument();
+    expect(
+      screen.getByText('How this deployment provides tenant networking. Created by the installer.'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not render the network class page for tenant roles — falls through to default', async () => {
+    renderAppShell('/admin/infrastructure/network-class', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'How this deployment provides tenant networking. Created by the installer.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
   it('renders the instance type list route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/instance-types');
 

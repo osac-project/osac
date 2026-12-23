@@ -25,9 +25,7 @@ import {
   type OperatorReferenceValue,
   operatorDisabledReason,
   operatorDisplayName,
-  requiredDependencyIds,
   resolveOperatorReference,
-  selectedReferencesWithDependencies,
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
 import { useOperatorSelectionMetadata } from '../AddOnOperator/useOperatorSelectionMetadata';
@@ -64,7 +62,6 @@ const AddOnOperatorField = ({
   const [field, , helpers] = useField<OperatorReferenceValue[]>(name);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [announcement, setAnnouncement] = useState('');
   const serverErrorId = useId();
   const versionById = useGetResource(
     ClusterVersions,
@@ -122,47 +119,24 @@ const AddOnOperatorField = ({
     }
   }, [lastPage, pageOutOfRange]);
 
-  const requiredIds = requiredDependencyIds(operators, selectedIds);
-  const includedIds = [...new Set([...selectedIds, ...requiredIds])];
   const disabledReasons = Object.fromEntries(
     pageItems.map((operator) => [
       operator.id,
-      operatorDisabledReason(operators, includedIds, operator.id, version, t),
+      operatorDisabledReason(operators, selectedIds, operator.id, version, t),
     ]),
   );
-  const displayReferences = selectedReferencesWithDependencies(operators, selected, requiredIds);
 
   const toggle = (id: string) => {
     const next = toggleOperatorSelection(operators, selected, id);
-    const dependencies = next.filter(
-      (reference) => reference.id !== id && !selected.includes(reference),
-    );
-    setAnnouncement(
-      dependencies.length
-        ? t('Added required operators: {{names}}', {
-            names: dependencies
-              .map((reference) => {
-                const operator = operators.find((candidate) => candidate.id === reference.id);
-                return operator ? operatorDisplayName(operator) : reference.name || reference.id;
-              })
-              .join(', '),
-          })
-        : '',
-    );
     void helpers.setValue(next);
     onSelectionChange?.();
   };
 
   const removeReference = (reference: OperatorReferenceValue) => {
-    const operator = resolveOperatorReference(operators, reference);
-    if (operator && requiredIds.has(operator.id)) {
-      return;
-    }
     if (reference.id) {
       toggle(reference.id);
       return;
     }
-    setAnnouncement('');
     void helpers.setValue(selected.filter((candidate) => candidate !== reference));
     onSelectionChange?.();
   };
@@ -189,39 +163,32 @@ const AddOnOperatorField = ({
           </StackItem>
         ) : null}
         <StackItem>
-          {orderMode && (readOnly || displayReferences.length > 0) ? (
+          {orderMode && (readOnly || selected.length > 0) ? (
             <Title headingLevel="h3" size="md">
-              {t('Included operators')}
+              {t('Selected operators')}
             </Title>
           ) : null}
           <Content component="p">
-            {description ??
-              t(
-                'Choose the operators included with this catalog item. Dependencies are added automatically.',
-              )}
+            {description ?? t('Choose the operators included with this catalog item.')}
           </Content>
         </StackItem>
         <StackItem>
           <Content component="p">
-            {displayReferences.length} {t('selected')}
+            {selected.length} {t('selected')}
           </Content>
-          {displayReferences.length ? (
-            <LabelGroup aria-label={t('Selected operators')} numLabels={displayReferences.length}>
-              {displayReferences.map((reference, index) => {
+          {selected.length ? (
+            <LabelGroup aria-label={t('Selected operators')} numLabels={selected.length}>
+              {selected.map((reference, index) => {
                 const operator = resolveOperatorReference(operators, reference);
                 const displayName = operator
                   ? operatorDisplayName(operator)
                   : reference.name || reference.id;
-                const required = requiredIds.has(operator?.id || reference.id);
                 return (
                   <Label
                     key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}
-                    color={required ? 'grey' : 'blue'}
-                    title={required ? t('Required by another selected operator') : undefined}
+                    color="blue"
                     onClose={
-                      readOnly || required || loading || error
-                        ? undefined
-                        : () => removeReference(reference)
+                      readOnly || loading || error ? undefined : () => removeReference(reference)
                     }
                     closeBtnAriaLabel={t('Remove {{name}}', { name: displayName })}
                   >
@@ -231,11 +198,6 @@ const AddOnOperatorField = ({
               })}
             </LabelGroup>
           ) : null}
-        </StackItem>
-        <StackItem>
-          <span role="status" aria-live="polite">
-            {announcement}
-          </span>
         </StackItem>
         {serverError ? (
           <StackItem>
@@ -286,9 +248,8 @@ const AddOnOperatorField = ({
                   <span role="status">{t('Loading operator details…')}</span>
                 ) : null}
                 <AddOnOperatorPicker
-                  operators={operators.filter((operator) => includedIds.includes(operator.id))}
-                  selectedIds={includedIds}
-                  requiredDependencyIds={requiredIds}
+                  operators={operators.filter((operator) => selectedIds.includes(operator.id))}
+                  selectedIds={selectedIds}
                   disabledReasons={{}}
                   version={version}
                   readOnly
@@ -309,8 +270,7 @@ const AddOnOperatorField = ({
           <StackItem>
             <AddOnOperatorPicker
               operators={pageItems}
-              selectedIds={includedIds}
-              requiredDependencyIds={requiredIds}
+              selectedIds={selectedIds}
               disabledReasons={disabledReasons}
               version={version}
               serverErrorId={serverError ? serverErrorId : undefined}

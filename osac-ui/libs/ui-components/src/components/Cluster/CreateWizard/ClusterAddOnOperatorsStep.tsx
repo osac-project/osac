@@ -35,9 +35,7 @@ const ClusterAddOnOperatorsStep = ({ serverError, onSelectionChange }: Props) =>
                 description={
                   isDisabled
                     ? t('These operators are locked by the catalog item.')
-                    : t(
-                        'Select the operators to install with this cluster. Dependencies are added automatically.',
-                      )
+                    : t('Select the operators to install with this cluster.')
                 }
                 serverError={serverError}
                 onSelectionChange={onSelectionChange}

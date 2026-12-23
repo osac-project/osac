@@ -287,7 +287,7 @@ describe('ClusterCreateWizard', () => {
     expect(screen.getByText('Fix the highlighted errors before continuing.')).toBeInTheDocument();
   });
 
-  it('shows locked catalog operators and dependencies and omits their override', async () => {
+  it('shows only locked catalog choices and omits their override', async () => {
     const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
       object: { id: 'locked-cluster', spec: req.object?.spec },
     }));
@@ -306,14 +306,13 @@ describe('ClusterCreateWizard', () => {
     expect(screen.getByText('These operators are locked by the catalog item.')).toBeInTheDocument();
     expect(await screen.findByRole('checkbox', { name: 'Metrics' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
-    expect(screen.getByText('Required dependency')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Core' })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('textbox', { name: 'Search add-on operators' }),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    expect(await screen.findByText('Metrics')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(onClusterCreate.mock.calls[0][0].object?.spec).toMatchObject({
@@ -351,7 +350,7 @@ describe('ClusterCreateWizard', () => {
     ).toMatchObject([{ id: 'alt', name: 'alt', tenant: 'shared', project: 'platform' }]);
   });
 
-  it('shows required dependencies for an editable catalog default', async () => {
+  it('keeps an editable catalog default as the explicit choice', async () => {
     const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
       object: { id: 'dependent-default-cluster', spec: req.object?.spec },
     }));
@@ -366,16 +365,15 @@ describe('ClusterCreateWizard', () => {
 
     await selectCatalogItemAndFillName(user, 'dependent-default-cluster');
     await advanceToOperators(user);
-    expect(await screen.findByText('2 selected')).toBeInTheDocument();
+    expect(await screen.findByText('1 selected')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
-    expect(screen.getByText('Required by another selected operator')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    expect(await screen.findByText('Metrics')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(
@@ -464,7 +462,7 @@ describe('ClusterCreateWizard', () => {
     expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeDisabled();
   });
 
-  it('starts an unset policy empty and announces auto-included dependencies', async () => {
+  it('submits only the selected operator for an unset policy', async () => {
     const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
       object: { id: 'cluster-with-operators', spec: req.object?.spec },
     }));
@@ -478,17 +476,17 @@ describe('ClusterCreateWizard', () => {
     await advanceToOperators(user);
     expect(screen.getByText('0 selected')).toBeInTheDocument();
     await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
-    expect(screen.getByText('Added required operators: Core')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).not.toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    expect(await screen.findByText('Metrics')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(
       (
         onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
       ).addOnOperators.map((ref) => ref.id),
-    ).toEqual(['metrics', 'core']);
+    ).toEqual(['metrics']);
   });
 
   it('keeps a keyboard-selected operator across server search and pages', async () => {

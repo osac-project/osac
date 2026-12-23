@@ -4,9 +4,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
 import {
   operatorDisplayName,
-  requiredDependencyIds,
   resolveOperatorReference,
-  selectedReferencesWithDependencies,
 } from '../../AddOnOperator/operatorSelection';
 import type { OperatorReferenceValue } from '../../AddOnOperator/operatorSelection';
 import { useOperatorSelectionMetadata } from '../../AddOnOperator/useOperatorSelectionMetadata';
@@ -22,20 +20,14 @@ const ClusterOperatorSummary = ({ references }: Props) => {
     references,
     references.length > 0,
   );
-  const ids = references.map(
-    (reference) => reference.id || resolveOperatorReference(operators, reference)?.id || '',
-  );
-  const requiredIds = requiredDependencyIds(operators, ids);
-  const selected = selectedReferencesWithDependencies(operators, references, requiredIds);
-
-  if (!selected.length) {
+  if (!references.length) {
     return <span>{t('No operators selected')}</span>;
   }
 
   return (
     <>
       <span>
-        {selected
+        {references
           .map((reference) => {
             const operator = resolveOperatorReference(operators, reference);
             return operator ? operatorDisplayName(operator) : reference.name || reference.id;

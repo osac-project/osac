@@ -5,8 +5,6 @@ import {
   CardTitle,
   Checkbox,
   Content,
-  Grid,
-  GridItem,
   Label,
   Stack,
   StackItem,
@@ -20,7 +18,6 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface AddOnOperatorOptionProps {
   operator: AddOnOperator;
   selected: boolean;
-  required: boolean;
   disabledReason?: string;
   version?: string;
   readOnly?: boolean;
@@ -32,7 +29,6 @@ interface AddOnOperatorOptionProps {
 const AddOnOperatorOption = ({
   operator,
   selected,
-  required,
   disabledReason,
   version,
   readOnly = false,
@@ -94,34 +90,14 @@ const AddOnOperatorOption = ({
               <Content component="p">{operator.description}</Content>
             </StackItem>
           ) : null}
-          {operator.dependencies.length || operator.exclusions.length ? (
+          {operator.exclusions.length ? (
             <StackItem>
-              <Grid hasGutter>
-                {operator.dependencies.length ? (
-                  <GridItem span={operator.exclusions.length ? 6 : 12}>
-                    <strong>{t('Dependencies')}</strong>
-                    <ul aria-label={t('Dependencies')}>
-                      {operator.dependencies.map((dependency) => (
-                        <li key={dependency.id || dependency.name}>
-                          {dependency.name || dependency.id}
-                        </li>
-                      ))}
-                    </ul>
-                  </GridItem>
-                ) : null}
-                {operator.exclusions.length ? (
-                  <GridItem span={operator.dependencies.length ? 6 : 12}>
-                    <strong>{t('Exclusions')}</strong>
-                    <ul aria-label={t('Exclusions')}>
-                      {operator.exclusions.map((exclusion) => (
-                        <li key={exclusion.id || exclusion.name}>
-                          {exclusion.name || exclusion.id}
-                        </li>
-                      ))}
-                    </ul>
-                  </GridItem>
-                ) : null}
-              </Grid>
+              <strong>{t('Exclusions')}</strong>
+              <ul aria-label={t('Exclusions')}>
+                {operator.exclusions.map((exclusion) => (
+                  <li key={exclusion.id || exclusion.name}>{exclusion.name || exclusion.id}</li>
+                ))}
+              </ul>
             </StackItem>
           ) : null}
           {versionWarning ? (
@@ -142,13 +118,8 @@ const AddOnOperatorOption = ({
           ) : null}
           {readOnly && selected ? (
             <StackItem>
-              <Label id={inclusionId}>
-                {required ? t('Required dependency') : t('Locked by catalog item')}
-              </Label>
+              <Label id={inclusionId}>{t('Locked by catalog item')}</Label>
             </StackItem>
-          ) : null}
-          {required && !disabledReason && !readOnly ? (
-            <StackItem>{t('Required by another selected operator')}</StackItem>
           ) : null}
           {disabledReason && disabledReason !== versionWarning ? (
             <StackItem id={reasonId}>{disabledReason}</StackItem>

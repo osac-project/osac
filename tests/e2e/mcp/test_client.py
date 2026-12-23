@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -32,6 +33,23 @@ def _initialize_response() -> SimpleNamespace:
         headers={"Content-Type": "application/json", "Mcp-Session-Id": "session-id"},
         json=lambda: {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25"}},
         raise_for_status=lambda: None,
+    )
+
+
+def _stream_initialize_response() -> SimpleNamespace:
+    return _response(
+        status_code=200,
+        url="https://mcp.example",
+        headers={"Content-Type": "text/event-stream", "Mcp-Session-Id": "session-id"},
+        text=(
+            "event: message\n"
+            "id: 1\n"
+            "data:\n"
+            "\n"
+            "event: message\n"
+            "id: 1\n"
+            'data: {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25"}}\n'
+        ),
     )
 
 
@@ -359,6 +377,17 @@ def test_mcp_client_closes_the_http_session_when_no_mcp_session_was_issued(monke
     session.close.assert_called_once()
 
 
+def test_mcp_client_accepts_empty_sse_priming_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    session.post.side_effect = [_stream_initialize_response(), _accepted_response()]
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+    client.connect()
+
+    assert client._protocol_version == "2025-11-25"
+
+
 def test_mcp_client_transport_failure_uses_safe_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
     session = Mock()
     session.post.side_effect = requests.ConnectionError("connection to https://internal-mcp.example failed")
@@ -370,7 +399,9 @@ def test_mcp_client_transport_failure_uses_safe_diagnostics(monkeypatch: pytest.
         client.connect()
 
     assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
     assert "internal-mcp.example" not in str(excinfo.value)
+    assert "internal-mcp.example" not in "".join(traceback.format_exception(excinfo.value))
 
 
 def test_get_mcp_token_transport_failure_hides_details_in_a_long_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -395,7 +426,8 @@ def test_get_mcp_token_transport_failure_hides_details_in_a_long_traceback(monke
     with pytest.raises(RuntimeError, match=r"^Keycloak MCP login request failed$") as excinfo:
         call_get_mcp_token(24)
 
-    traceback_text = str(excinfo.traceback)
+    traceback_text = "".join(traceback.format_exception(excinfo.value))
     assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
     assert "keycloak.example?credential=REDACTED" not in traceback_text
     assert "Keycloak MCP login request failed" in excinfo.exconly()

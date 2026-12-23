@@ -180,6 +180,30 @@ const InboxTable = () => {
     { value: 'read', label: t('Read') },
   ];
 
+  const renderEmptyState = (isFiltered: boolean) => {
+    if (isFiltered) {
+      return (
+        <EmptyState titleText={t('No notifications match your filters')} headingLevel="h2">
+          <EmptyStateBody>{t('Try a different severity, state, or search term.')}</EmptyStateBody>
+          <EmptyStateFooter>
+            <EmptyStateActions>
+              <Button variant="link" onClick={clearAllFilters}>
+                {t('Clear filters')}
+              </Button>
+            </EmptyStateActions>
+          </EmptyStateFooter>
+        </EmptyState>
+      );
+    }
+    return (
+      <EmptyState icon={InboxIcon} titleText={t('No notifications yet')} headingLevel="h2">
+        <EmptyStateBody>
+          {t('Notifications about your workloads and platform activity will show up here.')}
+        </EmptyStateBody>
+      </EmptyState>
+    );
+  };
+
   return (
     <Stack hasGutter>
       <StackItem>
@@ -245,26 +269,7 @@ const InboxTable = () => {
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {rows.length === 0 ? (
-            isFiltered ? (
-              <EmptyState titleText={t('No notifications match your filters')} headingLevel="h2">
-                <EmptyStateBody>
-                  {t('Try a different severity, state, or search term.')}
-                </EmptyStateBody>
-                <EmptyStateFooter>
-                  <EmptyStateActions>
-                    <Button variant="link" onClick={clearAllFilters}>
-                      {t('Clear filters')}
-                    </Button>
-                  </EmptyStateActions>
-                </EmptyStateFooter>
-              </EmptyState>
-            ) : (
-              <EmptyState icon={InboxIcon} titleText={t('No notifications yet')} headingLevel="h2">
-                <EmptyStateBody>
-                  {t('Notifications about your workloads and platform activity will show up here.')}
-                </EmptyStateBody>
-              </EmptyState>
-            )
+            renderEmptyState(isFiltered)
           ) : (
             <Table aria-label={t('Notifications')} variant="compact" borders>
               <Thead>

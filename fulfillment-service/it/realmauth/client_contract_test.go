@@ -57,7 +57,7 @@ func contractFor(clientID string) clientContract {
 			c.audiences = []string{"osac-api", "account", "realm-management"}
 			c.clientRoles["realm-management"] = []string{
 				"manage-realm", "manage-users", "view-realm", "view-users", "manage-identity-providers",
-				"view-identity-providers", "create-client", "view-clients", "query-groups", "query-users", "query-clients",
+				"view-identity-providers", "create-client", "view-clients", "manage-clients", "query-groups", "query-users", "query-clients",
 			}
 		}
 	default:
@@ -175,7 +175,7 @@ func syntheticClientClaims(clientID string) jwt.MapClaims {
 		"realm_access":{"roles":["offline_access","default-roles-my realm","uma_authorization"]},
 		"resource_access":{"account":{"roles":["manage-account","manage-account-links","view-profile"]},
 		"realm-management":{"roles":["view-clients","query-clients","query-users","query-groups","manage-realm",
-		"manage-users","view-realm","view-users","manage-identity-providers","view-identity-providers","create-client"]}}}`,
+		"manage-users","view-realm","view-users","manage-identity-providers","view-identity-providers","create-client","manage-clients"]}}}`,
 	}
 	var claims jwt.MapClaims
 	Expect(json.Unmarshal([]byte(data[clientID]), &claims)).To(Succeed())

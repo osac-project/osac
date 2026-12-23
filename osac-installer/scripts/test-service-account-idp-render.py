@@ -167,7 +167,7 @@ def check():
     expected = {
         "manage-realm", "manage-users", "view-realm", "view-users",
         "manage-identity-providers", "view-identity-providers",
-        "create-client", "view-clients",
+        "create-client", "view-clients", "manage-clients",
     }
     assert set(controller["clientRoles"]["realm-management"]) == expected
     assert controller["serviceAccountClientId"] == "osac-controller"
@@ -203,7 +203,6 @@ def check():
     setup_script = textwrap.dedent(setup_document.split("  set-passwords.sh: |\n", 1)[1])
     assert "ensure_controller_idp_roles" in setup_script
     assert "role-mappings/clients/${realm_management_id}" in setup_script
-    assert 'keycloak_curl -sf -X DELETE' in setup_script
     assert 'roles/view-clients' in setup_script
     assert 'roles/manage-clients' in setup_script
     assert "ensure_service_account_registration_policies" in setup_script

@@ -342,10 +342,11 @@ var _ = Describe("Client conflict handling", func() {
 
 		It("reports a missing user when organization membership returns 404", func() {
 			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
 				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode([]keycloakOrganization{
+				Expect(json.NewEncoder(w).Encode([]keycloakOrganization{
 					{ID: "org-123", Name: "shared"},
-				})
+				})).To(Succeed())
 			})
 			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/members", func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusNotFound)

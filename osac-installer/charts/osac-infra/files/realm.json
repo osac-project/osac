@@ -783,7 +783,8 @@
           "manage-identity-providers",
           "view-identity-providers",
           "create-client",
-          "view-clients"
+          "view-clients",
+          "manage-clients"
         ]
       },
       "notBefore": 0,

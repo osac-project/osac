@@ -311,11 +311,25 @@ var _ = Describe("Test registration hold", func() {
 		Expect(err).To(MatchError("test registration hold identity mismatch"))
 	})
 
+	It("treats a missing lease as permanently inactive at startup", func() {
+		Expect(client.Delete(ctx, object)).To(Succeed())
+		hold, err := NewTestRegistrationHold(ctx, options)
+		Expect(err).NotTo(HaveOccurred())
+		held, err := hold.Held(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(held).To(BeFalse())
+	})
+
 	It("sanitizes setup read errors and rejects malformed setup data", func() {
-		options.ConfigMap.Name = "absent"
+		options.Client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+			Get: func(context.Context, clnt.WithWatch, clnt.ObjectKey, clnt.Object, ...clnt.GetOption) error {
+				return errors.New("api-detail")
+			},
+		})
 		_, err := NewTestRegistrationHold(ctx, options)
 		Expect(err).To(MatchError("cannot load test registration hold"))
-		options.ConfigMap = clnt.ObjectKeyFromObject(object)
+		Expect(err.Error()).NotTo(ContainSubstring("api-detail"))
+		options.Client = client
 		current := &corev1.ConfigMap{}
 		Expect(client.Get(ctx, options.ConfigMap, current)).To(Succeed())
 		current.Data["lease.json"] = "invalid"

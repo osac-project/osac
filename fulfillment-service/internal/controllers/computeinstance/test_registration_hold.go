@@ -125,6 +125,8 @@ func parseTestRegistrationLease(document string) (testRegistrationLease, error) 
 }
 
 // NewTestRegistrationHold loads an explicitly enabled, finite test reservation.
+// A missing lease is permanently inactive: startup must not block reconciliation
+// on a reservation that no longer exists.
 func NewTestRegistrationHold(ctx context.Context, options TestRegistrationHoldOptions) (RegistrationHold, error) {
 	if options.Client == nil || options.Now == nil || options.ConfigMap.Namespace == "" || options.ConfigMap.Name == "" || options.UID == "" {
 		return nil, errors.New("test registration hold requires client, clock, namespaced ConfigMap and UID")
@@ -132,7 +134,11 @@ func NewTestRegistrationHold(ctx context.Context, options TestRegistrationHoldOp
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	object := &corev1.ConfigMap{}
-	if options.Client.Get(ctx, options.ConfigMap, object) != nil {
+	err := options.Client.Get(ctx, options.ConfigMap, object)
+	if apierrors.IsNotFound(err) {
+		return &testRegistrationHold{TestRegistrationHoldOptions: options, finished: true}, nil
+	}
+	if err != nil {
 		return nil, errors.New("cannot load test registration hold")
 	}
 	lease, err := parseTestRegistrationLease(object.Data["lease.json"])

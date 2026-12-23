@@ -85,10 +85,11 @@ var _ = Describe("Test registration hold configuration", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(hold).NotTo(BeNil())
-		_, err = loadTestRegistrationHold(context.Background(), "other/"+name+"@pinned-uid", func() (clnt.Client, error) {
+		hold, err = loadTestRegistrationHold(context.Background(), "other/"+name+"@pinned-uid", func() (clnt.Client, error) {
 			return client, nil
 		})
-		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hold).NotTo(BeNil())
 		_, err = loadTestRegistrationHold(context.Background(), "fixture/"+name+"@replacement", func() (clnt.Client, error) {
 			return client, nil
 		})

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package subscriptions
 
 import (
 	"bytes"
@@ -26,6 +26,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -34,7 +36,6 @@ import (
 // SubscriptionsGitProjector projects database-backed subscriptions into Git.
 type SubscriptionsGitProjector struct {
 	store                   *subscriptionGitStore
-	objectMapper            *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
 	organizationIDForTenant func(context.Context, string) (string, error)
 }
 
@@ -51,12 +52,8 @@ func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, nam
 	if namespace == "" {
 		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
 	}
-	objectMapper, err := NewGenericMapper[*privatev1.Subscription, *publicv1.Subscription]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
 	return &SubscriptionsGitProjector{
-		store: &subscriptionGitStore{writer: writer, namespace: namespace}, objectMapper: objectMapper,
+		store:                   &subscriptionGitStore{writer: writer, namespace: namespace},
 		organizationIDForTenant: organizationIDForTenant,
 	}, nil
 }
@@ -71,14 +68,22 @@ func (p *SubscriptionsGitProjector) Reconcile(ctx context.Context, subscription 
 		return p.delete(ctx, subscription.GetId())
 	}
 	publicSubscription := &publicv1.Subscription{}
-	if err := p.objectMapper.Copy(ctx, subscription, publicSubscription); err != nil {
+	if err := mapProto(subscription, publicSubscription); err != nil {
 		return status.Errorf(codes.Internal, "map stored Subscription for Git projection: %v", err)
 	}
-	publicSubscription = cleanSubscriptionOutputFields(publicSubscription)
+	publicSubscription = CleanOutputFields(publicSubscription)
 	if err := p.project(ctx, publicSubscription); err != nil {
 		return err
 	}
 	return nil
+}
+
+func mapProto(from, to proto.Message) error {
+	encoded, err := protojson.Marshal(from)
+	if err != nil {
+		return err
+	}
+	return (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(encoded, to)
 }
 
 func (p *SubscriptionsGitProjector) project(ctx context.Context, subscription *publicv1.Subscription) error {

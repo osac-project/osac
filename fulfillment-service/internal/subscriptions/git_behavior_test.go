@@ -1,0 +1,129 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package subscriptions
+
+import (
+	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
+	. "github.com/onsi/gomega"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+)
+
+var _ = Describe("Subscription persistence behavior", func() {
+	var stored, incoming *publicv1.Subscription
+
+	BeforeEach(func() {
+		stored = publicv1.Subscription_builder{
+			Id: "tenant-a-access",
+			Metadata: publicv1.Metadata_builder{
+				Name: "tenant-a-access", Labels: map[string]string{"keep": "yes"}, Annotations: map[string]string{"old": "value"},
+			}.Build(),
+			Spec: publicv1.SubscriptionSpec_builder{
+				Organization: publicv1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
+				Owner:        publicv1.SubscriptionOwner_builder{Groups: []string{"developers"}}.Build(),
+				ModelRefs:    []*publicv1.SubscriptionModelRef{publicv1.SubscriptionModelRef_builder{Name: "granite-3b"}.Build()},
+				Priority:     5,
+			}.Build(),
+		}.Build()
+		incoming = publicv1.Subscription_builder{
+			Id: "tenant-a-access",
+			Metadata: publicv1.Metadata_builder{
+				Name: "tenant-a-access", Labels: map[string]string{"replace": "me"}, Annotations: map[string]string{"new": "annotation"},
+			}.Build(),
+			Spec: publicv1.SubscriptionSpec_builder{
+				Owner:     publicv1.SubscriptionOwner_builder{Users: []string{"user@example.test"}}.Build(),
+				ModelRefs: []*publicv1.SubscriptionModelRef{publicv1.SubscriptionModelRef_builder{Name: "llama-8b"}.Build()},
+				Priority:  9,
+			}.Build(),
+		}.Build()
+	})
+
+	It("applies selected update paths independently and replaces selected maps", func() {
+		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
+			"metadata.labels.team", "spec.owner", "spec.priority",
+		}}, incoming)
+		Expect(err).NotTo(HaveOccurred())
+		merged := mergeSubscription(stored, incoming, paths)
+		Expect(merged.GetMetadata().GetLabels()).To(Equal(map[string]string{"replace": "me"}))
+		Expect(merged.GetMetadata().GetAnnotations()).To(Equal(map[string]string{"old": "value"}))
+		Expect(merged.GetSpec().GetOwner().GetGroups()).To(BeEmpty())
+		Expect(merged.GetSpec().GetOwner().GetUsers()).To(Equal([]string{"user@example.test"}))
+		Expect(merged.GetSpec().GetPriority()).To(Equal(int32(9)))
+		Expect(merged.GetSpec().GetModelRefs()[0].GetName()).To(Equal("granite-3b"))
+	})
+
+	It("uses present writable fields when the update mask is empty", func() {
+		paths, err := subscriptionUpdatePaths(nil, incoming)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(paths.labels).To(BeTrue())
+		Expect(paths.annotations).To(BeTrue())
+		Expect(paths.wholeSpec).To(BeTrue())
+		merged := mergeSubscription(stored, incoming, paths)
+		Expect(merged.GetSpec().GetModelRefs()[0].GetName()).To(Equal("llama-8b"))
+		Expect(merged.GetSpec().GetPriority()).To(Equal(int32(9)))
+	})
+
+	It("rejects unsupported nested owner paths", func() {
+		_, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.owner.users"}}, incoming)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("round trips generated objects through the Subscription document", func() {
+		subscription := publicTestSubscription("tenant-a-access")
+		subscription.GetMetadata().SetAnnotations(map[string]string{"custom": "kept"})
+		data, err := renderSubscriptionDoc(subscription, defaultSubscriptionNamespace, 7)
+		Expect(err).NotTo(HaveOccurred())
+		doc, err := parseSubscriptionDoc(subscription.GetId(), data)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doc.object.GetMetadata().GetVersion()).To(Equal(int32(7)))
+		Expect(doc.object.GetMetadata().GetAnnotations()).NotTo(HaveKey(subscriptionVersionAnnotation))
+		Expect(doc.object.GetMetadata().GetAnnotations()["custom"]).To(Equal("kept"))
+		Expect(doc.object.GetSpec().GetOwner().GetGroups()).To(Equal([]string{"developers"}))
+		Expect(doc.object.GetSpec().GetModelRefs()[0].GetNamespace()).To(Equal(defaultSubscriptionNamespace))
+		Expect(doc.policy).NotTo(BeNil())
+		Expect(doc.policy.GetId()).To(Equal(subscriptionPolicyName(subscription.GetId())))
+	})
+
+	DescribeTable("parses token windows",
+		func(window string, want int64, ok bool) {
+			got, gotOK := tokenWindowSeconds(window)
+			Expect(got).To(Equal(want))
+			Expect(gotOK).To(Equal(ok))
+		},
+		Entry("seconds", "1s", int64(1), true),
+		Entry("minutes", "15m", int64(900), true),
+		Entry("hours", "2h", int64(7200), true),
+		Entry("rejects zero", "0s", int64(0), false),
+		Entry("rejects days", "1d", int64(0), false),
+		Entry("rejects whitespace", " 1m", int64(0), false),
+	)
+})
+
+func publicTestSubscription(id string) *publicv1.Subscription {
+	return publicv1.Subscription_builder{
+		Id:       id,
+		Metadata: publicv1.Metadata_builder{Name: id}.Build(),
+		Spec: publicv1.SubscriptionSpec_builder{
+			Organization: publicv1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
+			Owner:        publicv1.SubscriptionOwner_builder{Groups: []string{"developers"}}.Build(),
+			ModelRefs: []*publicv1.SubscriptionModelRef{publicv1.SubscriptionModelRef_builder{
+				Name: "granite-3b", TokenRateLimits: []*publicv1.TokenRateLimit{publicv1.TokenRateLimit_builder{Limit: 1000, Window: "1m"}.Build()},
+			}.Build()},
+		}.Build(),
+	}.Build()
+}

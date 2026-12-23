@@ -50,7 +50,7 @@ const (
 	modelsGitLabel              = "ai-grid/model"
 	modelsGitManagedByLabel     = "app.kubernetes.io/managed-by"
 	modelsGitManagedByValue     = "ai-grid-provider-backend"
-	modelCatalogStatusTimeout   = 4 * time.Second
+	CatalogStatusTimeout        = 4 * time.Second
 )
 
 type gitModelsBackend struct {
@@ -250,7 +250,7 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, maasHubID str
 		setCatalogStatusUnavailable(models, status.Error(codes.Unavailable, "Fulfillment WorkloadClusters API client is not configured"))
 		return
 	}
-	statusCtx, cancel := context.WithTimeout(ctx, modelCatalogStatusTimeout)
+	statusCtx, cancel := context.WithTimeout(ctx, CatalogStatusTimeout)
 	defer cancel()
 	reader, err := b.catalogReaderForMaaSHub(statusCtx, maasHubID)
 	if err != nil {
@@ -777,7 +777,7 @@ func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasH
 	}
 	reader, err := b.catalogReaderForMaaSHub(ctx, maasHubID)
 	if err != nil {
-		if errors.Is(err, errCatalogObservationsUnavailable) && b.catalogOwnershipSoftFail {
+		if errors.Is(err, ErrCatalogObservationsUnavailable) && b.catalogOwnershipSoftFail {
 			// Lab soft-fail, explicitly enabled: missing/stale observations
 			// (MaaS Hub observer not populating
 			// WorkloadCluster.status.catalog_applications) don't block Git
@@ -1624,6 +1624,12 @@ func validModelID(id string) bool {
 	}
 	return true
 }
+
+// ValidModelID reports whether id is a valid model catalog identifier.
+func ValidModelID(id string) bool { return validModelID(id) }
+
+// Int32FromInt64 converts value when it fits in the API's int32 representation.
+func Int32FromInt64(value int64) (int32, bool) { return int32FromInt64(value) }
 
 func isLowerAlphaNumeric(char byte) bool {
 	return (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9')

@@ -40,7 +40,6 @@ import (
 )
 
 const (
-	defaultSubscriptionNamespace       = "models-as-a-service"
 	defaultSubscriptionListLimit int32 = 100
 )
 
@@ -443,7 +442,7 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if err := validateSubscriptionMetadata(candidate.GetMetadata()); err != nil {
 		return nil, err
 	}
-	if paths.anySpec() {
+	if paths.AnySpec() {
 		if err := validateSubscriptionSpec(candidate.GetSpec()); err != nil {
 			return nil, err
 		}
@@ -513,48 +512,6 @@ func (s *SubscriptionsServer) ensureSubscriptionStatusDetails(object *publicv1.S
 	if len(object.GetStatus().GetModelRegistrations()) == 0 {
 		object.GetStatus().ModelRegistrations = subscriptionModelRegistrations(object, s.namespace, nil)
 	}
-}
-
-func cleanSubscriptionOutputFields(object *publicv1.Subscription) *publicv1.Subscription {
-	for _, ref := range object.GetSpec().GetModelRefs() {
-		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
-	}
-	return object
-}
-
-func subscriptionDAOUpdateMask(paths subscriptionPaths) []string {
-	var result []string
-	if paths.labels {
-		result = append(result, "metadata.labels")
-	}
-	if paths.annotations {
-		result = append(result, "metadata.annotations")
-	}
-	if paths.wholeSpec {
-		return append(result, "spec")
-	}
-	if paths.owner {
-		result = append(result, "spec.owner")
-	}
-	if paths.modelRefs {
-		result = append(result, "spec.model_refs")
-	}
-	if paths.priority {
-		result = append(result, "spec.priority")
-	}
-	if paths.organization {
-		result = append(result, "spec.organization")
-	}
-	if paths.tokenMetadata {
-		result = append(result, "spec.token_metadata")
-	}
-	if paths.inferencePriority {
-		result = append(result, "spec.inference_priority")
-	}
-	if paths.guardrails {
-		result = append(result, "spec.guardrails")
-	}
-	return result
 }
 
 type subscriptionFilter struct {
@@ -634,18 +591,4 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 		return status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, priority, -priority, metadata.name, -metadata.name", order)
 	}
 	return nil
-}
-
-func desiredSubscriptionAuthPolicy(sub *publicv1.Subscription, namespace string) *publicv1.AuthPolicy {
-	qualified := proto.Clone(sub).(*publicv1.Subscription)
-	groups, err := qualifiedSubscriptionGroups(qualified.GetSpec())
-	if err == nil {
-		qualified.GetSpec().GetOwner().Groups = groups
-	}
-	for _, ref := range qualified.GetSpec().GetModelRefs() {
-		if ref.GetNamespace() == "" {
-			ref.Namespace = namespace
-		}
-	}
-	return authPolicyFromUnstructured(authPolicyToUnstructured(qualified, namespace))
 }

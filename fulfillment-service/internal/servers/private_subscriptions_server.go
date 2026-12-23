@@ -29,13 +29,15 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
+	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // SubscriptionGitFinalizer keeps a deleted Subscription in PostgreSQL until
 // its Git projection is removed and MaaS can revoke the associated API keys.
-const SubscriptionGitFinalizer = "maas.osac.io/subscription-git"
+const SubscriptionGitFinalizer = subscriptions.GitFinalizer
 
 type PrivateSubscriptionsServerBuilder struct {
 	logger            *slog.Logger
@@ -125,7 +127,7 @@ func (s *PrivateSubscriptionsServer) Get(ctx context.Context, request *privatev1
 }
 
 func (s *PrivateSubscriptionsServer) Create(ctx context.Context, request *privatev1.SubscriptionsCreateRequest) (*privatev1.SubscriptionsCreateResponse, error) {
-	if !ModelsGitProjectionEnabled() {
+	if !modelcatalog.ModelsGitProjectionEnabled() {
 		return nil, status.Error(codes.FailedPrecondition, "AI Grid subscription catalog is not configured; set AI_GRID_GIT_URL")
 	}
 	var response *privatev1.SubscriptionsCreateResponse

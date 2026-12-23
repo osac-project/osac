@@ -76,6 +76,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/networking"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
+	subscriptiondomain "github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	"github.com/osac-project/osac/fulfillment-service/internal/version"
@@ -1445,11 +1446,11 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			}
 			return organization.ID, nil
 		}
-		subscriptionProjector, err := servers.NewSubscriptionsGitProjector(gitWriter, r.logger, "", organizationIDForTenant)
+		subscriptionProjector, err := subscriptiondomain.NewSubscriptionsGitProjector(gitWriter, r.logger, "", organizationIDForTenant)
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
 		}
-		subscriptionStatusObserver, err := servers.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "")
+		subscriptionStatusObserver, err := subscriptiondomain.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "")
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
 		}

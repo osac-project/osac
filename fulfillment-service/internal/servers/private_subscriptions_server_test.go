@@ -46,7 +46,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 	)
 
 	ginkgo.BeforeEach(func() {
-		setModelsGitURLForSpec("https://example.test/catalog.git")
+		ginkgo.GinkgoT().Setenv("AI_GRID_GIT_URL", "https://example.test/catalog.git")
 		sharedTenancy := auth.NewMockTenancyLogic(ctrl)
 		sharedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
 		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
@@ -132,7 +132,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
-		setModelsGitURLForSpec("")
+		ginkgo.GinkgoT().Setenv("AI_GRID_GIT_URL", "")
 		_, err = privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
 			Object: privateTestSubscription("tenant-b-access"),
 		}.Build())

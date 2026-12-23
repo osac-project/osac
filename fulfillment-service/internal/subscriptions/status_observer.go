@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package subscriptions
 
 import (
 	"context"
@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -32,44 +33,32 @@ import (
 // SubscriptionsStatusObserver reads catalog application observations from the
 // registered MAAS_HUB WorkloadCluster and converts them into Subscription status.
 type SubscriptionsStatusObserver struct {
-	workloadClusters   workloadClustersLister
-	logger             *slog.Logger
-	namespace          string
-	objectMapper       *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
-	statusMapper       *GenericMapper[*publicv1.SubscriptionStatus, *privatev1.SubscriptionStatus]
-	policyMapper       *GenericMapper[*publicv1.AuthPolicy, *privatev1.AuthPolicy]
-	registrationMapper *GenericMapper[*publicv1.ModelRegistration, *privatev1.ModelRegistration]
+	workloadClusters models.WorkloadClustersLister
+	logger           *slog.Logger
+	namespace        string
+}
+
+type workloadClustersClientLister struct {
+	client privatev1.WorkloadClustersClient
+}
+
+func (l workloadClustersClientLister) List(
+	ctx context.Context, request *privatev1.WorkloadClustersListRequest,
+) (*privatev1.WorkloadClustersListResponse, error) {
+	return l.client.List(ctx, request)
 }
 
 // NewSubscriptionsStatusObserver builds an observer. A nil WorkloadClusters
 // client is allowed so reconciliation can still report that status is unavailable.
-func NewSubscriptionsStatusObserver(workloadClusters workloadClustersLister, logger *slog.Logger, namespace string) (*SubscriptionsStatusObserver, error) {
+func NewSubscriptionsStatusObserver(workloadClusters models.WorkloadClustersLister, logger *slog.Logger, namespace string) (*SubscriptionsStatusObserver, error) {
 	if logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
 	if namespace == "" {
 		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
 	}
-	objectMapper, err := NewGenericMapper[*privatev1.Subscription, *publicv1.Subscription]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
-	statusMapper, err := NewGenericMapper[*publicv1.SubscriptionStatus, *privatev1.SubscriptionStatus]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
-	policyMapper, err := NewGenericMapper[*publicv1.AuthPolicy, *privatev1.AuthPolicy]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
-	registrationMapper, err := NewGenericMapper[*publicv1.ModelRegistration, *privatev1.ModelRegistration]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
 	return &SubscriptionsStatusObserver{
 		workloadClusters: workloadClusters, logger: logger, namespace: namespace,
-		objectMapper: objectMapper, statusMapper: statusMapper,
-		policyMapper: policyMapper, registrationMapper: registrationMapper,
 	}, nil
 }
 
@@ -78,6 +67,9 @@ func NewSubscriptionsStatusObserver(workloadClusters workloadClustersLister, log
 func NewSubscriptionsStatusObserverWithClient(
 	client privatev1.WorkloadClustersClient, logger *slog.Logger, namespace string,
 ) (*SubscriptionsStatusObserver, error) {
+	if client == nil {
+		return NewSubscriptionsStatusObserver(nil, logger, namespace)
+	}
 	return NewSubscriptionsStatusObserver(workloadClustersClientLister{client: client}, logger, namespace)
 }
 
@@ -88,14 +80,14 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		return nil, status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
 	}
 	object := &publicv1.Subscription{}
-	if err := o.objectMapper.Copy(ctx, subscription, object); err != nil {
+	if err := mapProto(subscription, object); err != nil {
 		return nil, status.Errorf(codes.Internal, "map stored Subscription for status observation: %v", err)
 	}
-	object = cleanSubscriptionOutputFields(object)
+	object = CleanOutputFields(object)
 	reports, reportErr := o.statusReports(ctx, maasHubID)
 	observed := proto.Clone(object).(*publicv1.Subscription)
 	observed = withSubscriptionStatus(observed, reports["subscriptions"])
-	policy := desiredSubscriptionAuthPolicy(object, o.namespace)
+	policy := DesiredAuthPolicy(object, o.namespace)
 	policy = withAuthPolicyStatus(policy, reports["policies"])
 	registrations := subscriptionModelRegistrations(object, o.namespace, reports["models"])
 	statusValue := observed.GetStatus()
@@ -140,12 +132,12 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		}
 	}
 	privateStatus := &privatev1.SubscriptionStatus{}
-	if err := o.statusMapper.Copy(ctx, statusValue, privateStatus); err != nil {
+	if err := mapProto(statusValue, privateStatus); err != nil {
 		return nil, status.Errorf(codes.Internal, "map observed Subscription status: %v", err)
 	}
 	if policy != nil {
 		privatePolicy := &privatev1.AuthPolicy{}
-		if err := o.policyMapper.Copy(ctx, policy, privatePolicy); err != nil {
+		if err := mapProto(policy, privatePolicy); err != nil {
 			return nil, status.Errorf(codes.Internal, "map observed AuthPolicy status: %v", err)
 		}
 		privateStatus.SetAuthPolicies([]*privatev1.AuthPolicy{privatePolicy})
@@ -153,7 +145,7 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 	privateRegistrations := make([]*privatev1.ModelRegistration, 0, len(registrations))
 	for _, registration := range registrations {
 		mapped := &privatev1.ModelRegistration{}
-		if err := o.registrationMapper.Copy(ctx, registration, mapped); err != nil {
+		if err := mapProto(registration, mapped); err != nil {
 			return nil, status.Errorf(codes.Internal, "map observed ModelRegistration: %v", err)
 		}
 		privateRegistrations = append(privateRegistrations, mapped)
@@ -172,10 +164,10 @@ var errMaaSHubUnavailable = status.Error(codes.Unavailable, "registered MAAS_HUB
 // observations to mirror" rather than a real read failure. Only the former
 // may be reported as SavedToGit; real failures surface HubUnavailable.
 func isSoftStatusErr(err error) bool {
-	return err != nil && (errors.Is(err, errCatalogObservationsUnavailable) || errors.Is(err, errMaaSHubUnavailable))
+	return err != nil && (errors.Is(err, models.ErrCatalogObservationsUnavailable) || errors.Is(err, errMaaSHubUnavailable))
 }
 
-func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID string) (map[string]ObjectReports, error) {
+func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID string) (map[string]models.ObjectReports, error) {
 	if o.workloadClusters == nil {
 		return nil, errMaaSHubUnavailable
 	}
@@ -183,33 +175,33 @@ func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHub
 	// again so that only "no hub registered" is soft; a failure to list hubs
 	// is a real read failure.
 	if maasHubID == "" {
-		id, err := registeredMaaSHubID(ctx, o.workloadClusters)
+		id, err := models.RegisteredMaaSHubIDFromLister(ctx, o.workloadClusters)
 		if err != nil {
-			if errors.Is(err, errNoMaaSHubRegistered) {
+			if errors.Is(err, models.ErrNoMaaSHubRegistered) {
 				return nil, errMaaSHubUnavailable
 			}
 			return nil, err
 		}
 		maasHubID = id
 	}
-	reader, err := catalogStatusReaderForMaaSHub(ctx, o.workloadClusters, maasHubID)
-	if errors.Is(err, errNoMaaSHubRegistered) {
+	reader, err := models.CatalogStatusReaderForMaaSHub(ctx, o.workloadClusters, maasHubID)
+	if errors.Is(err, models.ErrNoMaaSHubRegistered) {
 		return nil, errMaaSHubUnavailable
 	}
 	if err != nil {
 		return nil, err
 	}
-	statusCtx, cancel := context.WithTimeout(ctx, modelCatalogStatusTimeout)
+	statusCtx, cancel := context.WithTimeout(ctx, models.CatalogStatusTimeout)
 	defer cancel()
-	result := map[string]ObjectReports{}
+	result := map[string]models.ObjectReports{}
 	for _, request := range []struct {
 		key  string
-		set  CatalogSet
+		set  models.CatalogSet
 		kind string
 	}{
-		{"subscriptions", SubscriptionsSet, kindMaaSSubscription},
-		{"policies", SubscriptionsSet, kindMaaSAuthPolicy},
-		{"models", IngressSet, kindMaaSModelRef},
+		{"subscriptions", models.SubscriptionsSet, "MaaSSubscription"},
+		{"policies", models.SubscriptionsSet, "MaaSAuthPolicy"},
+		{"models", models.IngressSet, "MaaSModelRef"},
 	} {
 		reports, err := reader.Read(statusCtx, request.set, request.kind)
 		if err != nil {

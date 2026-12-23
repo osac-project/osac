@@ -14,18 +14,19 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package subscriptions
 
 import (
 	"sort"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/models"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-func withSubscriptionStatus(object *publicv1.Subscription, reports ObjectReports) *publicv1.Subscription {
-	state := subscriptionState(reports, subscriptionID(object))
+func withSubscriptionStatus(object *publicv1.Subscription, reports models.ObjectReports) *publicv1.Subscription {
+	state := subscriptionState(reports, ID(object))
 	if state == publicv1.SubscriptionState_SUBSCRIPTION_STATE_UNSPECIFIED {
 		return object
 	}
@@ -48,7 +49,7 @@ func withSubscriptionStatus(object *publicv1.Subscription, reports ObjectReports
 	return object
 }
 
-func subscriptionState(reports ObjectReports, name string) publicv1.SubscriptionState {
+func subscriptionState(reports models.ObjectReports, name string) publicv1.SubscriptionState {
 	if len(reports) == 0 {
 		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_UNSPECIFIED
 	}
@@ -65,7 +66,7 @@ func subscriptionState(reports ObjectReports, name string) publicv1.Subscription
 	}
 }
 
-func withAuthPolicyStatus(policy *publicv1.AuthPolicy, reports ObjectReports) *publicv1.AuthPolicy {
+func withAuthPolicyStatus(policy *publicv1.AuthPolicy, reports models.ObjectReports) *publicv1.AuthPolicy {
 	if policy == nil || len(reports) == 0 {
 		return policy
 	}
@@ -82,7 +83,35 @@ func withAuthPolicyStatus(policy *publicv1.AuthPolicy, reports ObjectReports) *p
 	return policy
 }
 
-func subscriptionModelRegistrations(sub *publicv1.Subscription, namespace string, reports ObjectReports) []*publicv1.ModelRegistration {
+// ModelRegistrations returns a status entry for every referenced model.
+func ModelRegistrations(sub *publicv1.Subscription, namespace string, reports models.ObjectReports) []*publicv1.ModelRegistration {
+	return subscriptionModelRegistrations(sub, namespace, reports)
+}
+
+// DesiredAuthPolicy builds the AuthPolicy represented by a Subscription.
+func DesiredAuthPolicy(sub *publicv1.Subscription, namespace string) *publicv1.AuthPolicy {
+	qualified := proto.Clone(sub).(*publicv1.Subscription)
+	groups, err := qualifiedSubscriptionGroups(qualified.GetSpec())
+	if err == nil {
+		qualified.GetSpec().GetOwner().Groups = groups
+	}
+	for _, ref := range qualified.GetSpec().GetModelRefs() {
+		if ref.GetNamespace() == "" {
+			ref.Namespace = namespace
+		}
+	}
+	return authPolicyFromUnstructured(authPolicyToUnstructured(qualified, namespace))
+}
+
+// CleanOutputFields removes MaaS-derived fields before persisting or projecting a Subscription.
+func CleanOutputFields(object *publicv1.Subscription) *publicv1.Subscription {
+	for _, ref := range object.GetSpec().GetModelRefs() {
+		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
+	}
+	return object
+}
+
+func subscriptionModelRegistrations(sub *publicv1.Subscription, namespace string, reports models.ObjectReports) []*publicv1.ModelRegistration {
 	result := make([]*publicv1.ModelRegistration, 0, len(sub.GetSpec().GetModelRefs()))
 	for _, ref := range sub.GetSpec().GetModelRefs() {
 		refNamespace := ref.GetNamespace()
@@ -153,16 +182,16 @@ func joinSubscriptionNames(names []string) string {
 	return result
 }
 
-func subscriptionObjectClusters(reports ObjectReports, name string) (ready, pending, failed, missing []string) {
+func subscriptionObjectClusters(reports models.ObjectReports, name string) (ready, pending, failed, missing []string) {
 	for cluster, objects := range reports {
 		report, ok := objects[name]
 		if !ok {
 			missing = append(missing, cluster)
 			continue
 		}
-		if report.State == StateFailed || report.Sync == SyncFailed {
+		if report.State == models.StateFailed || report.Sync == models.SyncFailed {
 			failed = append(failed, cluster)
-		} else if report.State == StateReady && report.Sync == SyncSynced {
+		} else if report.State == models.StateReady && report.Sync == models.SyncSynced {
 			ready = append(ready, cluster)
 		} else {
 			pending = append(pending, cluster)

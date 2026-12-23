@@ -21,13 +21,68 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2/dsl/core"
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+const (
+	testMaaSSubscriptionKind = "MaaSSubscription"
+	testMaaSAuthPolicyKind   = "MaaSAuthPolicy"
+	testMaaSModelRefKind     = "MaaSModelRef"
+)
+
+type subscriptionStaticWorkloadClustersLister struct {
+	items []*privatev1.WorkloadCluster
+}
+
+func (l subscriptionStaticWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return privatev1.WorkloadClustersListResponse_builder{Total: int32(len(l.items)), Items: l.items}.Build(), nil
+}
+
+type subscriptionFailingWorkloadClustersLister struct{ err error }
+
+func (l subscriptionFailingWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return nil, l.err
+}
+
+type subscriptionWorkloadClustersListTestServer struct {
+	hub     *privatev1.WorkloadCluster
+	filters []string
+}
+
+type staleHeadWriter struct {
+	gitops.Writer
+	stale gitops.Snapshot
+}
+
+func (w *staleHeadWriter) Head(context.Context) (gitops.Snapshot, error) {
+	return w.stale, nil
+}
+
+func (s *subscriptionWorkloadClustersListTestServer) List(_ context.Context, request *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	s.filters = append(s.filters, request.GetFilter())
+	return privatev1.WorkloadClustersListResponse_builder{Total: 1, Items: []*privatev1.WorkloadCluster{s.hub}}.Build(), nil
+}
+
+func subscriptionHubWithObservations(id string, observation *privatev1.CatalogApplicationsObservation) *privatev1.WorkloadCluster {
+	status := privatev1.WorkloadClusterStatus_builder{}
+	if observation != nil {
+		status.CatalogApplications = observation
+	}
+	return privatev1.WorkloadCluster_builder{
+		Id:       id,
+		Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+		}.Build(),
+		Status: status.Build(),
+	}.Build()
+}
 
 func testPrivateSubscription() *privatev1.Subscription {
 	return privatev1.Subscription_builder{
@@ -46,13 +101,46 @@ func testPrivateSubscription() *privatev1.Subscription {
 	}.Build()
 }
 
-func TestSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(t *testing.T) {
+type subscriptionTestReporter interface {
+	Errorf(string, ...any)
+	Fatal(...any)
+	Fatalf(string, ...any)
+}
+
+var _ = Describe("Subscription Git projection and status", func() {
+	It("reports SavedToGit when catalog observations are missing", func() {
+		testSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(GinkgoT())
+	})
+	It("reports HubUnavailable for real hub read failures", func() {
+		testSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(GinkgoT())
+	})
+	It("reports HubUnavailable when the hub cannot be resolved", func() {
+		testSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved(GinkgoT())
+	})
+	It("reports SavedToGit when no hub is registered", func() {
+		testSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(GinkgoT())
+	})
+	It("drops stale model reference statuses when observations are unavailable", func() {
+		testSubscriptionsStatusObserverDropsStaleModelRefStatuses(GinkgoT())
+	})
+	It("reconciles and deletes the Git projection", func() {
+		testSubscriptionsGitProjectorReconcilesAndDeletesProjection(GinkgoT())
+	})
+	It("deletes a projection missing from the cached Git head", func() {
+		testSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(GinkgoT())
+	})
+	It("collects catalog Application status", func() {
+		testSubscriptionsStatusObserverCollectsCatalogApplications(GinkgoT())
+	})
+})
+
+func testSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(t subscriptionTestReporter) {
 	ctx := context.Background()
 	// Lab condition: the registered MaaS Hub exists but never populates
 	// status.catalog_applications. Status must surface SavedToGit, not a
 	// permanent Pending HubUnavailable.
-	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
-		maasHubWorkloadClusterWithObservations("hub-id", nil),
+	observer, err := NewSubscriptionsStatusObserver(subscriptionStaticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		subscriptionHubWithObservations("hub-id", nil),
 	}}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
@@ -61,20 +149,20 @@ func TestSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(t *
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+	if statusValue.GetState() != privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
 		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
-	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
+	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != privatev1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
 		t.Fatalf("Mirrored condition = %v, want False/ObservationsUnavailable", mirrored)
 	}
 }
 
-func TestSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t *testing.T) {
+func testSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t subscriptionTestReporter) {
 	ctx := context.Background()
 	// A real read failure (hub listing fails) must still surface
 	// Pending/HubUnavailable: SavedToGit is reserved for the soft
 	// no-hub/no-observations condition.
-	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(subscriptionFailingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -82,17 +170,17 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t *testing
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
+	if statusValue.GetState() != privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
 		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
 	}
 }
 
-func TestSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved(t *testing.T) {
+func testSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved(t subscriptionTestReporter) {
 	ctx := context.Background()
 	// The reconciler passes an empty hub ID whenever it cannot resolve the
 	// hub. A failure to list hubs must not be mistaken for "no hub
 	// registered" and reported as SavedToGit.
-	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(subscriptionFailingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -100,14 +188,14 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
+	if statusValue.GetState() != privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
 		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
 	}
 }
 
-func TestSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(t *testing.T) {
+func testSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(t subscriptionTestReporter) {
 	ctx := context.Background()
-	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(subscriptionStaticWorkloadClustersLister{}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -115,45 +203,43 @@ func TestSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(t *test
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+	if statusValue.GetState() != privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
 		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
 }
 
-func TestSubscriptionsStatusObserverDropsStaleModelRefStatuses(t *testing.T) {
+func testSubscriptionsStatusObserverDropsStaleModelRefStatuses(t subscriptionTestReporter) {
 	ctx := context.Background()
-	for name, lister := range map[string]workloadClustersLister{
-		"observations missing": staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
-			maasHubWorkloadClusterWithObservations("hub-id", nil),
+	for _, lister := range []modelcatalog.WorkloadClustersLister{
+		subscriptionStaticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+			subscriptionHubWithObservations("hub-id", nil),
 		}},
-		"hub read fails": failingWorkloadClustersLister{err: context.DeadlineExceeded},
+		subscriptionFailingWorkloadClustersLister{err: context.DeadlineExceeded},
 	} {
-		t.Run(name, func(t *testing.T) {
-			observer, err := NewSubscriptionsStatusObserver(lister, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
-			if err != nil {
-				t.Fatalf("create status observer: %v", err)
-			}
-			subscription := testPrivateSubscription()
-			subscription.SetStatus(privatev1.SubscriptionStatus_builder{
-				State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE,
-				ModelRefStatuses: []*privatev1.ResourceRefStatus{privatev1.ResourceRefStatus_builder{
-					Name: "granite-3b", Ready: true,
-				}.Build()},
-			}.Build())
-			statusValue, err := observer.Observe(ctx, "hub-id", subscription)
-			if err != nil {
-				t.Fatalf("observe Subscription status: %v", err)
-			}
-			if len(statusValue.GetModelRefStatuses()) != 0 {
-				t.Fatalf("ModelRefStatuses = %v, want none when hub status cannot be read", statusValue.GetModelRefStatuses())
-			}
-		})
+		observer, err := NewSubscriptionsStatusObserver(lister, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+		if err != nil {
+			t.Fatalf("create status observer: %v", err)
+		}
+		subscription := testPrivateSubscription()
+		subscription.SetStatus(privatev1.SubscriptionStatus_builder{
+			State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE,
+			ModelRefStatuses: []*privatev1.ResourceRefStatus{privatev1.ResourceRefStatus_builder{
+				Name: "granite-3b", Ready: true,
+			}.Build()},
+		}.Build())
+		statusValue, err := observer.Observe(ctx, "hub-id", subscription)
+		if err != nil {
+			t.Fatalf("observe Subscription status: %v", err)
+		}
+		if len(statusValue.GetModelRefStatuses()) != 0 {
+			t.Fatalf("ModelRefStatuses = %v, want none when hub status cannot be read", statusValue.GetModelRefStatuses())
+		}
 	}
 }
 
-func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
+func testSubscriptionsGitProjectorReconcilesAndDeletesProjection(t subscriptionTestReporter) {
 	ctx := context.Background()
-	writer := gitops.NewMemoryWriter(map[string][]byte{modelDeploymentPath("granite-3b"): []byte("kind: Deployment\n")})
+	writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
 	projector, err := NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace,
 		func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
 	if err != nil {
@@ -171,10 +257,10 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+	if statusValue.GetState() != privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
 		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
-	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
+	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != privatev1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
 		t.Fatalf("Mirrored condition = %v, want False/ObservationsUnavailable", mirrored)
 	}
 	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetId() != "tenant-a-access-policy" {
@@ -224,7 +310,7 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	}
 }
 
-func TestSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(t *testing.T) {
+func testSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(t subscriptionTestReporter) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(nil)
 	stale, err := writer.Head(ctx)
@@ -260,19 +346,31 @@ func TestSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(t *test
 	}
 }
 
-func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
+func testSubscriptionsStatusObserverCollectsCatalogApplications(t subscriptionTestReporter) {
 	apps := []*privatev1.CatalogApplicationObservation{
 		privatev1.CatalogApplicationObservation_builder{
-			Name: DefaultCatalogSubscriptionsAppSet + "-cluster-a", ApplicationSet: DefaultCatalogSubscriptionsAppSet, Cluster: "cluster-a",
+			Name: modelcatalog.DefaultCatalogSubscriptionsAppSet + "-cluster-a", ApplicationSet: modelcatalog.DefaultCatalogSubscriptionsAppSet, Cluster: "cluster-a",
 			Resources: []*privatev1.CatalogResourceObservation{
-				privatev1.CatalogResourceObservation_builder{Kind: kindMaaSSubscription, Name: "tenant-a-access", SyncStatus: "Synced", HealthStatus: "Healthy"}.Build(),
-				privatev1.CatalogResourceObservation_builder{Kind: kindMaaSAuthPolicy, Name: "tenant-a-access-policy", SyncStatus: "Synced", HealthStatus: "Healthy"}.Build(),
+				privatev1.CatalogResourceObservation_builder{
+					Kind: testMaaSSubscriptionKind, Name: "tenant-a-access",
+					SyncStatus:   privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED,
+					HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
+				}.Build(),
+				privatev1.CatalogResourceObservation_builder{
+					Kind: testMaaSAuthPolicyKind, Name: "tenant-a-access-policy",
+					SyncStatus:   privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED,
+					HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
+				}.Build(),
 			},
 		}.Build(),
 		privatev1.CatalogApplicationObservation_builder{
-			Name: DefaultCatalogIngressAppSet + "-cluster-a", ApplicationSet: DefaultCatalogIngressAppSet, Cluster: "cluster-a",
+			Name: modelcatalog.DefaultCatalogIngressAppSet + "-cluster-a", ApplicationSet: modelcatalog.DefaultCatalogIngressAppSet, Cluster: "cluster-a",
 			Resources: []*privatev1.CatalogResourceObservation{
-				privatev1.CatalogResourceObservation_builder{Kind: kindMaaSModelRef, Name: "granite-3b", SyncStatus: "Synced", HealthStatus: "Healthy"}.Build(),
+				privatev1.CatalogResourceObservation_builder{
+					Kind: testMaaSModelRefKind, Name: "granite-3b",
+					SyncStatus:   privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED,
+					HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
+				}.Build(),
 			},
 		}.Build(),
 	}
@@ -289,7 +387,7 @@ func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
 			}.Build(),
 		}.Build(),
 	}.Build()
-	workloadClusters := &workloadClustersListTestServer{hub: hub}
+	workloadClusters := &subscriptionWorkloadClustersListTestServer{hub: hub}
 	observer, err := NewSubscriptionsStatusObserver(workloadClusters, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
@@ -298,13 +396,13 @@ func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe subscription status: %v", err)
 	}
-	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE {
+	if statusValue.GetState() != privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE {
 		t.Fatalf("Subscription state = %q, want Active", statusValue.GetState())
 	}
-	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetPhase() != publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE {
+	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetPhase() != privatev1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE {
 		t.Fatalf("AuthPolicy status = %v, want one Active policy", statusValue.GetAuthPolicies())
 	}
-	if len(statusValue.GetModelRegistrations()) != 1 || statusValue.GetModelRegistrations()[0].GetPhase() != publicv1.ModelRegistrationPhase_MODEL_REGISTRATION_PHASE_READY {
+	if len(statusValue.GetModelRegistrations()) != 1 || statusValue.GetModelRegistrations()[0].GetPhase() != privatev1.ModelRegistrationPhase_MODEL_REGISTRATION_PHASE_READY {
 		t.Fatalf("ModelRegistration status = %v, want one Ready registration", statusValue.GetModelRegistrations())
 	}
 	conditions := statusValue.GetModelRegistrations()[0].GetConditions()

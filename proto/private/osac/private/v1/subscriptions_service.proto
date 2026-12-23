@@ -58,9 +58,6 @@ message SubscriptionsGetRequest {
 
 // Response containing the subscription and related MaaS state.
 message SubscriptionsGetResponse {
-  reserved 2, 3;
-  reserved "auth_policies", "model_registrations";
-
   Subscription object = 1;
 }
 
@@ -72,9 +69,6 @@ message SubscriptionsCreateRequest {
 
 // Response containing the persisted subscription and its managed AuthPolicy.
 message SubscriptionsCreateResponse {
-  reserved 2;
-  reserved "auth_policy";
-
   Subscription object = 1;
 }
 
@@ -96,9 +90,6 @@ message SubscriptionsUpdateResponse {
 
 // Request to remove a subscription.
 message SubscriptionsDeleteRequest {
-  reserved 2;
-  reserved "resource_version";
-
   // Subscription ID (equal to metadata.name).
   string id = 1;
 }

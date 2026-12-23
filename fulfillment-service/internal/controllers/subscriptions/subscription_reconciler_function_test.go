@@ -21,11 +21,12 @@ import (
 	"errors"
 	"log/slog"
 	"net"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/gomega"
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
-	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	subscriptiondomain "github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -68,62 +69,46 @@ func (subscriptionWorkloadClustersAPIStub) List(context.Context, *privatev1.Work
 	return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
 }
 
-func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
-	ctx := context.Background()
-	writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
-	projector, err := servers.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service",
-		func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
-	if err != nil {
-		t.Fatalf("create projector: %v", err)
-	}
-	observer, err := servers.NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), "models-as-a-service")
-	if err != nil {
-		t.Fatalf("create status observer: %v", err)
-	}
-	api := &subscriptionAPIStub{writer: writer}
-	connection := newSubscriptionReconcilerConnection(t, api, subscriptionWorkloadClustersAPIStub{})
-	function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
-		SetProjector(projector).SetStatusObserver(observer).Build()
-	if err != nil {
-		t.Fatalf("create reconciler function: %v", err)
-	}
+var _ = Describe("Subscription reconciler function", func() {
+	It("projects subscription state and removes Git before releasing its finalizer", func() {
+		ctx := context.Background()
+		writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
+		projector, err := subscriptiondomain.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service",
+			func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
+		Expect(err).NotTo(HaveOccurred())
+		observer, err := subscriptiondomain.NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), "models-as-a-service")
+		Expect(err).NotTo(HaveOccurred())
+		api := &subscriptionAPIStub{writer: writer}
+		connection, cleanup, err := newSubscriptionReconcilerConnection(api, subscriptionWorkloadClustersAPIStub{})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(cleanup)
+		function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
+			SetProjector(projector).SetStatusObserver(observer).Build()
+		Expect(err).NotTo(HaveOccurred())
 
-	subscription := testControllerSubscription()
-	if err := function.Run(ctx, subscription); err != nil {
-		t.Fatalf("reconcile Subscription without Hub: %v", err)
-	}
-	if len(api.signals) != 1 || api.signals[0].GetObservedStatus() == nil {
-		t.Fatalf("status reports = %v, want one observed status report", api.signals)
-	}
-	// No MAAS_HUB WorkloadCluster is registered, which is the soft case:
-	// desired state is in Git, so status reports SavedToGit.
-	if got := api.signals[0].GetObservedStatus().GetConditions()[0].GetReason(); got != "SavedToGit" {
-		t.Fatalf("observed status reason = %q, want SavedToGit", got)
-	}
-	if api.signals[0].GetResourceVersion() != subscription.GetMetadata().GetVersion() {
-		t.Fatalf("report version = %d, want %d", api.signals[0].GetResourceVersion(), subscription.GetMetadata().GetVersion())
-	}
+		subscription := testControllerSubscription()
+		Expect(function.Run(ctx, subscription)).To(Succeed())
+		Expect(api.signals).To(HaveLen(1))
+		Expect(api.signals[0].GetObservedStatus()).NotTo(BeNil())
+		// No MAAS_HUB WorkloadCluster is registered, which is the soft case:
+		// desired state is in Git, so status reports SavedToGit.
+		Expect(api.signals[0].GetObservedStatus().GetConditions()[0].GetReason()).To(Equal("SavedToGit"))
+		Expect(api.signals[0].GetResourceVersion()).To(Equal(subscription.GetMetadata().GetVersion()))
 
-	subscription.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
-	if err := function.Run(ctx, subscription); err != nil {
-		t.Fatalf("reconcile Subscription deletion: %v", err)
-	}
-	if len(api.updates) != 1 || api.updates[0].GetUpdateMask().GetPaths()[0] != "metadata.finalizers" {
-		t.Fatalf("finalizer updates = %v, want one finalizer update", api.updates)
-	}
-	if !api.finalizerAfterDelete {
-		t.Fatal("Subscription Git manifest was present when its finalizer was released")
-	}
-	if got := api.updates[0].GetObject().GetMetadata().GetFinalizers(); len(got) != 0 {
-		t.Fatalf("remaining finalizers = %v, want none", got)
-	}
-}
+		subscription.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
+		Expect(function.Run(ctx, subscription)).To(Succeed())
+		Expect(api.updates).To(HaveLen(1))
+		Expect(api.updates[0].GetUpdateMask().GetPaths()).To(ConsistOf("metadata.finalizers"))
+		Expect(api.finalizerAfterDelete).To(BeTrue())
+		Expect(api.updates[0].GetObject().GetMetadata().GetFinalizers()).To(BeEmpty())
+	})
+})
 
 func testControllerSubscription() *privatev1.Subscription {
 	return privatev1.Subscription_builder{
 		Id: "tenant-a-access",
 		Metadata: privatev1.Metadata_builder{
-			Name: "tenant-a-access", Version: 1, Finalizers: []string{servers.SubscriptionGitFinalizer},
+			Name: "tenant-a-access", Version: 1, Finalizers: []string{subscriptiondomain.GitFinalizer},
 		}.Build(),
 		Spec: privatev1.SubscriptionSpec_builder{
 			Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
@@ -136,25 +121,27 @@ func testControllerSubscription() *privatev1.Subscription {
 	}.Build()
 }
 
-func newSubscriptionReconcilerConnection(t *testing.T, subscriptions privatev1.SubscriptionsServer, workloadClusters privatev1.WorkloadClustersServer) *grpc.ClientConn {
-	t.Helper()
+func newSubscriptionReconcilerConnection(subscriptions privatev1.SubscriptionsServer, workloadClusters privatev1.WorkloadClustersServer) (*grpc.ClientConn, func(), error) {
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
 	privatev1.RegisterSubscriptionsServer(server, subscriptions)
 	privatev1.RegisterWorkloadClustersServer(server, workloadClusters)
 	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() {
+	cleanup := func() {
 		server.Stop()
 		_ = listener.Close()
-	})
+	}
 	connection, err := grpc.NewClient(
 		"passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {
-		t.Fatalf("create gRPC connection: %v", err)
+		cleanup()
+		return nil, nil, err
 	}
-	t.Cleanup(func() { _ = connection.Close() })
-	return connection
+	return connection, func() {
+		_ = connection.Close()
+		cleanup()
+	}, nil
 }

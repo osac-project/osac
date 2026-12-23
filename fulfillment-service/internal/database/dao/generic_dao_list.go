@@ -26,10 +26,11 @@ import (
 // ListRequest represents a request to list objects with pagination and filtering.
 type ListRequest[O Object] struct {
 	request[O]
-	filter   string
-	limit    int32
-	offset   int32
-	limitSet bool
+	filter              string
+	limit               int32
+	offset              int32
+	limitSet            bool
+	orderByIDDescending bool
 }
 
 // SetFilter sets the CEL expression that defines which objects should be returned.
@@ -49,6 +50,12 @@ func (r *ListRequest[O]) SetLimit(value int32) *ListRequest[O] {
 // SetOffset sets the starting point for pagination.
 func (r *ListRequest[O]) SetOffset(value int32) *ListRequest[O] {
 	r.offset = value
+	return r
+}
+
+// SetOrderByIDDescending returns the page in descending ID order when enabled.
+func (r *ListRequest[O]) SetOrderByIDDescending(value bool) *ListRequest[O] {
+	r.orderByIDDescending = value
 	return r
 }
 
@@ -142,7 +149,11 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			data
 		`)
 	buffer.WriteString(from.String())
-	buffer.WriteString(` order by id`)
+	orderDirection := "asc"
+	if r.orderByIDDescending {
+		orderDirection = "desc"
+	}
+	fmt.Fprintf(&buffer, ` order by id %s`, orderDirection)
 
 	// Add the offset:
 	offset := max(r.offset, 0)
@@ -161,7 +172,7 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 
 	// The count anchor keeps the total when the requested page is empty.
 	sql := fmt.Sprintf(`select counts.total, page.* from (%s) as counts(total)
-		left join (%s) as page on true order by page.id`, countSQL, buffer.String())
+		left join (%s) as page on true order by page.id %s`, countSQL, buffer.String(), orderDirection)
 	var items []O
 	err = func() (err error) {
 		start := time.Now()

@@ -33,7 +33,8 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
-	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	"github.com/osac-project/osac/fulfillment-service/internal/models"
+	subscriptiondomain "github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -44,8 +45,8 @@ const (
 type FunctionBuilder struct {
 	logger     *slog.Logger
 	connection *grpc.ClientConn
-	projector  *servers.SubscriptionsGitProjector
-	observer   *servers.SubscriptionsStatusObserver
+	projector  *subscriptiondomain.SubscriptionsGitProjector
+	observer   *subscriptiondomain.SubscriptionsStatusObserver
 }
 
 func NewFunction() *FunctionBuilder { return &FunctionBuilder{} }
@@ -60,12 +61,12 @@ func (b *FunctionBuilder) SetConnection(value *grpc.ClientConn) *FunctionBuilder
 	return b
 }
 
-func (b *FunctionBuilder) SetProjector(value *servers.SubscriptionsGitProjector) *FunctionBuilder {
+func (b *FunctionBuilder) SetProjector(value *subscriptiondomain.SubscriptionsGitProjector) *FunctionBuilder {
 	b.projector = value
 	return b
 }
 
-func (b *FunctionBuilder) SetStatusObserver(value *servers.SubscriptionsStatusObserver) *FunctionBuilder {
+func (b *FunctionBuilder) SetStatusObserver(value *subscriptiondomain.SubscriptionsStatusObserver) *FunctionBuilder {
 	b.observer = value
 	return b
 }
@@ -95,8 +96,8 @@ type function struct {
 	logger                 *slog.Logger
 	subscriptionsClient    privatev1.SubscriptionsClient
 	workloadClustersClient privatev1.WorkloadClustersClient
-	projector              *servers.SubscriptionsGitProjector
-	observer               *servers.SubscriptionsStatusObserver
+	projector              *subscriptiondomain.SubscriptionsGitProjector
+	observer               *subscriptiondomain.SubscriptionsStatusObserver
 }
 
 func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription) error {
@@ -118,7 +119,7 @@ func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription
 	if err := f.projector.Reconcile(ctx, subscription); err != nil {
 		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
 	}
-	maasHubID, err := servers.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
+	maasHubID, err := models.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
 	if err != nil {
 		f.logger.WarnContext(ctx, "cannot resolve registered MaaS Hub for Subscription status", "error", err)
 		maasHubID = ""
@@ -143,12 +144,12 @@ func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription
 
 func (f *function) removeGitFinalizer(ctx context.Context, subscription *privatev1.Subscription) error {
 	metadata := subscription.GetMetadata()
-	if !slices.Contains(metadata.GetFinalizers(), servers.SubscriptionGitFinalizer) {
+	if !slices.Contains(metadata.GetFinalizers(), subscriptiondomain.GitFinalizer) {
 		return nil
 	}
 	updated := proto.Clone(subscription).(*privatev1.Subscription)
 	finalizers := slices.DeleteFunc(slices.Clone(metadata.GetFinalizers()), func(value string) bool {
-		return value == servers.SubscriptionGitFinalizer
+		return value == subscriptiondomain.GitFinalizer
 	})
 	updated.GetMetadata().SetFinalizers(finalizers)
 	_, err := f.subscriptionsClient.Update(ctx, privatev1.SubscriptionsUpdateRequest_builder{

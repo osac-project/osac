@@ -205,11 +205,8 @@ message GuardrailAttachment {
 
 // Observed state of a MaaS Subscription.
 message SubscriptionStatus {
-  reserved 1;
-  reserved "phase";
-
   // Controller-reported lifecycle state. Unspecified until reconciled.
-  SubscriptionState state = 7 [(buf.validate.field).enum.defined_only = true];
+  SubscriptionState state = 1 [(buf.validate.field).enum.defined_only = true];
   // Controller conditions (Ready, SpecPriorityDuplicate, ...).
   repeated SubscriptionCondition conditions = 2;
   // Per referenced model reconciliation status.
@@ -260,10 +257,8 @@ enum ModelRegistrationPhase {
 
 // One entry of a Kubernetes-style status.conditions list.
 message SubscriptionCondition {
-  reserved 1;
-
   // Condition type as defined by the owning controller.
-  SubscriptionConditionType type = 7 [(buf.validate.field).enum.defined_only = true];
+  SubscriptionConditionType type = 1 [(buf.validate.field).enum.defined_only = true];
   // Whether the object is in the condition.
   ConditionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
   // Last time the condition changed from one status to another.
@@ -293,8 +288,6 @@ message TokenRateLimitStatus {
 
 // AuthPolicy is a MaaSAuthPolicy managed with a subscription.
 message AuthPolicy {
-  reserved 6;
-
   // Resource name (equals metadata.name on the CR).
   string id = 1;
   Metadata metadata = 2;
@@ -305,7 +298,7 @@ message AuthPolicy {
   // Models this policy grants.
   repeated AuthPolicyModelRef model_refs = 5;
   // Controller phase (for example "Active").
-  AuthPolicyPhase phase = 8 [(buf.validate.field).enum.defined_only = true];
+  AuthPolicyPhase phase = 6 [(buf.validate.field).enum.defined_only = true];
   // Controller conditions.
   repeated SubscriptionCondition conditions = 7;
 }
@@ -318,12 +311,10 @@ message AuthPolicyModelRef {
 
 // ModelRegistration is a MaaSModelRef's catalog status for a referenced model.
 message ModelRegistration {
-  reserved 3;
-
   string name = 1;
   string namespace = 2;
   // Pending, Ready, Unhealthy, Failed, or Invalid.
-  ModelRegistrationPhase phase = 6 [(buf.validate.field).enum.defined_only = true];
+  ModelRegistrationPhase phase = 3 [(buf.validate.field).enum.defined_only = true];
   // Endpoint when Ready; empty otherwise.
   string endpoint = 4;
   repeated SubscriptionCondition conditions = 5;

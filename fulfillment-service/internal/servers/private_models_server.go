@@ -56,14 +56,6 @@ type PrivateModelsServer struct {
 	workloadClusters      modelcatalog.WorkloadClustersLister
 }
 
-// The descending Models list reads a mirrored ascending window, so it applies the default and maximum page sizes of
-// the generic DAO itself, and retries when the collection changes between its count and page queries.
-const (
-	privateModelsListDefaultLimit int32 = 100
-	privateModelsListMaxLimit     int32 = 1000
-	privateModelsListAttempts           = 3
-)
-
 func NewPrivateModelsServer() *PrivateModelsServerBuilder {
 	return &PrivateModelsServerBuilder{}
 }
@@ -142,65 +134,18 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	if err != nil {
 		return nil, err
 	}
-	// The database returns models sorted by id, and the id of a model is always its name, so ascending order is
-	// handled entirely by the database.
-	if !descending {
-		pageRequest := privatev1.ModelsListRequest_builder{
-			Offset: proto.Int32(request.GetOffset()),
-			Filter: proto.String(request.GetFilter()),
-		}.Build()
-		if request.HasLimit() {
-			pageRequest.SetLimit(request.GetLimit())
-		}
-		var response *privatev1.ModelsListResponse
-		if err := s.generic.List(ctx, pageRequest, &response); err != nil {
-			return nil, err
-		}
-		return response, nil
-	}
-
-	// For descending order count the matching models, then read the mirrored ascending window and reverse it. The
-	// window uses the same default and maximum limits that the DAO applies to ascending pages.
-	limit := privateModelsListDefaultLimit
+	pageRequest := privatev1.ModelsListRequest_builder{
+		Offset: proto.Int32(request.GetOffset()),
+		Filter: proto.String(request.GetFilter()),
+	}.Build()
 	if request.HasLimit() {
-		limit = min(request.GetLimit(), privateModelsListMaxLimit)
+		pageRequest.SetLimit(request.GetLimit())
 	}
-	for range privateModelsListAttempts {
-		countRequest := privatev1.ModelsListRequest_builder{
-			Limit:  proto.Int32(0),
-			Filter: proto.String(request.GetFilter()),
-		}.Build()
-		var count *privatev1.ModelsListResponse
-		if err := s.generic.List(ctx, countRequest, &count); err != nil {
-			return nil, err
-		}
-		total := count.GetTotal()
-		end := max(total-request.GetOffset(), 0)
-		start := max(end-limit, 0)
-		if end == start {
-			return privatev1.ModelsListResponse_builder{Total: total}.Build(), nil
-		}
-		pageRequest := privatev1.ModelsListRequest_builder{
-			Offset: proto.Int32(start),
-			Limit:  proto.Int32(end - start),
-			Filter: proto.String(request.GetFilter()),
-		}.Build()
-		var page *privatev1.ModelsListResponse
-		if err := s.generic.List(ctx, pageRequest, &page); err != nil {
-			return nil, err
-		}
-		// The page query reports its own total. If it differs from the count, models were created or deleted
-		// between the two queries and the mirrored window may be shifted, so read both again.
-		if page.GetTotal() != total {
-			continue
-		}
-		items := page.GetItems()
-		slices.Reverse(items)
-		return privatev1.ModelsListResponse_builder{
-			Size: page.GetSize(), Total: total, Items: items,
-		}.Build(), nil
+	var response *privatev1.ModelsListResponse
+	if err := s.generic.ListOrderedByID(ctx, pageRequest, &response, descending); err != nil {
+		return nil, err
 	}
-	return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
+	return response, nil
 }
 
 func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {
@@ -444,16 +389,13 @@ func validatePrivateModelReplicaStrategy(spec *privatev1.ModelSpec) error {
 }
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {
-	if s.subscriptionsServer != nil || request.GetResourceVersion() != 0 {
+	if s.subscriptionsServer != nil {
 		// Hold the model row lock while checking subscriptions and marking the
 		// model for deletion. Subscription create/update takes a shared lock on
 		// this same row while validating references.
-		model, err := s.getModelWithRowLock(ctx, request.GetId(), true)
+		_, err := s.getModelWithRowLock(ctx, request.GetId(), true)
 		if err != nil {
 			return nil, err
-		}
-		if request.GetResourceVersion() != 0 && model.GetMetadata().GetVersion() != request.GetResourceVersion() {
-			return nil, status.Error(codes.Aborted, "model has changed; fetch the latest version and retry")
 		}
 		if s.subscriptionsServer != nil {
 			if err := s.ensureModelNotSubscribed(ctx, request.GetId()); err != nil {

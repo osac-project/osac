@@ -1,4 +1,10 @@
 # This chart reads only global.observability.*. The authoritative defaults live
 # in osac-installer/charts/osac/values.yaml with a matching values.schema.json
 # entry, and Helm propagates global.* unchanged into every subchart.
+#
+# global.observability.backend selects the metrics backend: standalone (the
+# default) renders the OSAC-owned Thanos stack below; acm renders the inventory
+# exporter and admin gates with network policies, and reads
+# samples from the ACM Multicluster Observability hub configured through
+# global.observability.acm.*.
 global: {}

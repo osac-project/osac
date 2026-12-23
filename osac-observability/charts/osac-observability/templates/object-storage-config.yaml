@@ -1,4 +1,4 @@
-{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- if include "osac-observability.standaloneStack" . }}
 {{- $obs := .Values.global.observability -}}
 {{- $storage := $obs.objectStorage | default dict -}}
 {{- $endpoint := required "global.observability.objectStorage.endpoint is required when observability is enabled" $storage.endpoint -}}

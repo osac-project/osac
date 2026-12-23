@@ -1,0 +1,26 @@
+{{- $obs := .Values.global.observability }}
+{{- if and $obs.enabled (eq $obs.backend "acm") (.Capabilities.APIVersions.Has "monitoring.rhobs/v1alpha1/ScrapeConfig") }}
+{{- range $role := list "hub" "virt" "caas" "bmaas" }}
+{{- range $id := uniq (get $obs.acm.collection.clusterIDs $role | default (list "")) }}
+{{- if or $id (eq $role "hub") }}
+---
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: osac-{{ $role }}{{ with $id }}-{{ . }}{{ end }}
+  namespace: open-cluster-management-observability
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            osac.openshift.io/metrics-{{ $role }}: "true"
+            {{- if $id }}
+            clusterID: {{ $id | quote }}
+            {{- else }}
+            local-cluster: "true"
+            {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

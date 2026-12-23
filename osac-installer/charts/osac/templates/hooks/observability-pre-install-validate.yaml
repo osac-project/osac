@@ -2,7 +2,9 @@
 {{- $fullname := include "osac.fullname" . -}}
 {{- $observability := .Values.global.observability | default dict -}}
 {{- $objectStorage := $observability.objectStorage | default dict -}}
+{{- $acm := $observability.acm | default dict -}}
 {{- $secretName := $objectStorage.secretName | default "" -}}
+{{- $backend := $observability.backend | default "standalone" -}}
 {{- $name := printf "%s-observability-preflight" $fullname -}}
 {{- /* A pre-install hook runs before Helm applies any release object, so a
        Namespace marked helm.sh/resource-policy: keep cannot satisfy the
@@ -48,10 +50,31 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["create"]
+  {{- /* The object-storage Secret read belongs to the standalone backend; in
+         ACM mode secretName is empty and the gate never reads a Secret. */ -}}
+  {{- if ne $backend "acm" }}
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: [{{ $secretName | quote }}]
     verbs: ["get"]
+  {{- end }}
+  {{- /* The ACM-mode live-switch probe reads exactly this one StatefulSet:
+         its presence means the standalone stack is still deployed and the
+         switch must be refused. Scoped by resourceNames so the hook cannot
+         read anything else. */ -}}
+  {{- if eq $backend "acm" }}
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["thanos-receive"]
+    verbs: ["get"]
+  # The gate requires the query CA ConfigMap before the gates start;
+  # without this grant the read comes back Forbidden and the gate
+  # misreports an existing ConfigMap as missing.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $acm.queryCAConfigMap | default "" | quote }}]
+    verbs: ["get"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -115,6 +138,9 @@ spec:
               set -e
               echo "=== Observability Prerequisite Validation ==="
 {{ .Files.Get "files/validate-observability.sh" | indent 14 }}
+              {{- if eq $backend "acm" }}
+{{ .Files.Get "files/validate-acm-ca.sh" | indent 14 }}
+              {{- end }}
               echo "=== Observability prerequisites passed ==="
           env:
             - name: HOME
@@ -127,6 +153,19 @@ spec:
               value: "osac-observability"
             - name: OBS_ENDPOINT
               value: {{ $objectStorage.endpoint | default "" | quote }}
+            {{- /* The ACM contract reaches the gate only in ACM mode; the
+                   script defaults OBS_BACKEND to standalone, so a standalone
+                   render keeps the env list it has always had. */ -}}
+            {{- if eq $backend "acm" }}
+            - name: OBS_BACKEND
+              value: {{ $backend | quote }}
+            - name: OBS_ACM_QUERY_URL
+              value: {{ $acm.queryURL | default "" | quote }}
+            - name: OBS_ACM_QUERY_CA_CONFIG_MAP
+              value: {{ $acm.queryCAConfigMap | default "" | quote }}
+            - name: OBS_ACM_QUERY_TOKEN_AUDIENCE
+              value: {{ $acm.queryTokenAudience | default "" | quote }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

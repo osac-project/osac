@@ -519,6 +519,428 @@ reject "${disabled}" 'namespace: osac-observability'
 reject "${disabled}" 'name: osac-observability-remote-write'
 reject "${disabled}" 'namespace: openshift-monitoring'
 
+echo "checking the ACM backend keeps no local write path"
+# backend=acm must leave the standalone stack untouched: no Receive, Query,
+# Store, Compactor, stamper, hashring, object-storage ConfigMap and no
+# remote-write Job pointing platform Prometheus at a local store that no
+# longer exists. The admin gates survive: they are the query surface both
+# backends share. Names are checked per extracted kind with end-anchored
+# patterns: thanos-query-admin contains the string thanos-query, so a plain
+# reject on the full render would match the gate that must stay.
+ACM_CRD_ARGS=(
+  --api-versions monitoring.rhobs/v1/ServiceMonitor
+  --api-versions monitoring.rhobs/v1alpha1/MonitoringStack
+  --api-versions monitoring.rhobs/v1alpha1/ScrapeConfig
+  --api-versions cluster.open-cluster-management.io/v1beta1/Placement
+  --set global.observability.acm.prerequisitesVerified=true
+  --set global.observability.acm.federationNamespace=verified-agent-ns
+  --set global.observability.acm.federationApp=verified-agent
+)
+ACM_ARGS=(
+  "${OBS_ARGS[@]}"
+  --set global.observability.backend=acm
+  --set global.observability.acm.queryURL=https://observability.example.com/api/metrics
+  --set global.observability.acm.queryCAConfigMap=acm-query-ca
+  --set global.observability.acm.queryTokenAudience=osac-observability
+)
+acm="${TMP_DIR}/acm.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${CRD_ARGS[@]}" \
+  "${ACM_CRD_ARGS[@]}" "${ACM_ARGS[@]}" >"${acm}"
+acm_sts="${TMP_DIR}/acm-statefulsets.yaml"
+extract_kind "${acm}" StatefulSet >"${acm_sts}"
+expect_count "${acm_sts}" '^  name: thanos-receive$' 0
+expect_count "${acm_sts}" '^  name: thanos-compactor$' 0
+acm_dep="${TMP_DIR}/acm-deployments.yaml"
+extract_kind "${acm}" Deployment >"${acm_dep}"
+expect_count "${acm_dep}" '^  name: thanos-store$' 0
+expect_count "${acm_dep}" '^  name: thanos-query$' 0
+expect_count "${acm_dep}" '^  name: metrics-stamper$' 0
+acm_cm="${TMP_DIR}/acm-configmaps.yaml"
+extract_kind "${acm}" ConfigMap >"${acm_cm}"
+expect_count "${acm_cm}" '^  name: thanos-receive-hashring$' 0
+expect_count "${acm_cm}" '^  name: thanos-object-storage$' 0
+acm_jobs="${TMP_DIR}/acm-jobs.yaml"
+extract_kind "${acm}" Job >"${acm_jobs}"
+expect_count "${acm_jobs}" '^  name: osac-observability-remote-write$' 0
+reject "${acm}" 'namespace: openshift-monitoring'
+reject "${acm_jobs}" \
+  'value: https://metrics-stamper.osac-observability.svc.cluster.local:19291/api/v1/receive'
+# The admin gates target MCO and remain the authorization boundary.
+for name in thanos-query-admin thanos-query-admin-openshift \
+  osac-observability-query-allowlist osac-observability-admin-credentials \
+  osac-observability-preflight; do
+  require "${acm}" "name: ${name}"
+done
+require "${acm_jobs}" 'name: osac-observability-preflight'
+
+echo "checking ACM keeps the shared Services and NetworkPolicies"
+acm_services="${TMP_DIR}/acm-services.yaml"
+extract_kind_ns "${acm}" Service osac-observability >"${acm_services}"
+expect_count "${acm_services}" '^kind: Service' 3
+require "${acm_services}" 'name: inventory-exporter'
+require "${acm_dep}" '- /inventory-exporter'
+reject "${enabled}" 'name: inventory-exporter'
+reject "${disabled}" 'name: inventory-exporter'
+for name in thanos-query-admin thanos-query-admin-openshift; do
+  require "${acm_services}" "name: ${name}"
+done
+acm_policies="${TMP_DIR}/acm-networkpolicies.yaml"
+extract_kind_ns "${acm}" NetworkPolicy osac-observability >"${acm_policies}"
+expect_count "${acm_policies}" '^kind: NetworkPolicy' 3
+extract_kind_name "${acm}" NetworkPolicy osac-coo-federation >"${TMP_DIR}/coo-policy"
+require "${TMP_DIR}/coo-policy" 'prometheus: osac-applications'
+require "${TMP_DIR}/coo-policy" 'kubernetes.io/metadata.name: "verified-agent-ns"'
+require "${TMP_DIR}/coo-policy" 'app.kubernetes.io/name: "verified-agent"'
+require "${TMP_DIR}/coo-policy" 'port: 9090'
+require "${acm_dep}" 'name: OSAC_OBSERVABILITY_BACKEND'
+expect_count "${acm}" '^                  targetObservedAt:' 2
+reject "${enabled}" 'targetObservedAt:'
+reject "${disabled}" 'name: OSAC_OBSERVABILITY_BACKEND'
+reject "${disabled}" 'resources: ["clusterversions"]'
+require "${acm}" 'resources: ["clusterversions"]'
+reject "${enabled}" 'name: OSAC_OBSERVABILITY_BACKEND'
+reject "${enabled}" 'resources: ["clusterversions"]'
+require "${acm_policies}" 'prometheus: osac-applications'
+require "${acm_policies}" 'port: 8080'
+require "${acm_policies}" 'name: thanos-query-auth-proxy'
+require "${acm_policies}" 'port: 9092'
+require "${acm_policies}" 'network.openshift.io/policy-group: ingress'
+reject "${acm_policies}" 'port: 9091'
+for component in receive store compactor stamper; do
+  reject "${acm_policies}" "app.kubernetes.io/component: ${component}"
+done
+
+echo "checking ACM mode passes the query prerequisites to the gate"
+# The pre-install gate reads its checks from these env entries; task 0 left
+# the MCO API surface UNVERIFIED, so the render only wires names, never a
+# hard-coded API version as truth.
+require "${acm_jobs}" 'name: OBS_BACKEND'
+require "${acm_jobs}" 'value: "acm"'
+require "${acm_jobs}" 'invalid or empty ca.crt'
+require "${acm_jobs}" 'name: OBS_ACM_QUERY_URL'
+require "${acm_jobs}" 'value: "https://observability.example.com/api/metrics"'
+require "${acm_jobs}" 'name: OBS_ACM_QUERY_CA_CONFIG_MAP'
+require "${acm_jobs}" 'value: "acm-query-ca"'
+require "${acm_jobs}" 'name: OBS_ACM_QUERY_TOKEN_AUDIENCE'
+require "${acm_jobs}" 'value: "osac-observability"'
+# The gate's RBAC follows the backend: ACM mode swaps the object-storage
+# Secret read for the one-StatefulSet live-switch probe.
+acm_preflight_role="${TMP_DIR}/acm-preflight-clusterrole.yaml"
+extract_kind_name "${acm}" ClusterRole osac-observability-preflight >"${acm_preflight_role}"
+require "${acm_preflight_role}" 'resources: ["statefulsets"]'
+require "${acm_preflight_role}" 'resourceNames: ["thanos-receive"]'
+# The gate reads the query CA ConfigMap under this ServiceAccount; without
+# the grant the read is Forbidden and misreported as a missing ConfigMap.
+require "${acm_preflight_role}" 'resources: ["configmaps"]'
+require "${acm_preflight_role}" 'resourceNames: ["acm-query-ca"]'
+reject "${acm_preflight_role}" 'resources: ["secrets"]'
+# Standalone keeps its Secret grant and no probe grant.
+extract_kind_name "${enabled}" ClusterRole osac-observability-preflight >"${preflight_role}"
+require "${preflight_role}" 'resourceNames: ["thanos-object-storage"]'
+reject "${preflight_role}" 'resources: ["statefulsets"]'
+echo "checking ACM COO collection (acm-coo-selection)"
+# In ACM mode a COO MonitoringStack named osac-applications owns OSAC
+# application scraping, selected only by the osac.openshift.io/monitoring
+# label, and the component ServiceMonitors move to monitoring.rhobs/v1 so
+# only the COO Prometheus can select them. The task-0 record marks the served
+# rhobs APIs UNVERIFIED, so the test render supplies them through
+# --api-versions exactly like CRD_ARGS does for the coreos group: a cluster
+# that does not serve the group must fail the enabled install.
+acm_coo="${TMP_DIR}/acm-coo.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${ACM_CRD_ARGS[@]}" \
+  "${ACM_ARGS[@]}" "${METERING_ARGS[@]}" >"${acm_coo}"
+
+# The MonitoringStack exists only in ACM mode, selects monitors by the OSAC
+# label only, and scopes discovery to the explicitly selected OSAC namespaces
+# through the kubernetes.io/metadata.name label every namespace carries.
+echo "checking acm-federation-policy"
+expect_count "${acm_coo}" '^kind: ScrapeConfig$' 4
+for mode in standalone disabled; do
+  args=("${OBS_ARGS[@]}")
+  if [[ "${mode}" == disabled ]]; then
+    args=("${ACM_ARGS[@]}" --set global.observability.enabled=false)
+  fi
+  fixture="${TMP_DIR}/federation-${mode}.yaml"
+  "${HELM_BIN}" "${COMMON_ARGS[@]}" "${ACM_CRD_ARGS[@]}" "${args[@]}" >"${fixture}"
+  reject "${fixture}" 'kind: ScrapeConfig'
+  reject "${fixture}" 'kind: Placement'
+done
+filtered="${TMP_DIR}/filtered.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${ACM_CRD_ARGS[@]}" "${ACM_ARGS[@]}" \
+  --set 'global.observability.acm.collection.clusterIDs.virt={11111111-1111-1111-1111-111111111111,11111111-1111-1111-1111-111111111111}' \
+  --set 'global.observability.collection.providerOnlyMetrics[0]=kubevirt_vm_info' \
+  --set 'global.observability.collection.keepMetricFamilies[0]=kubevirt_.*' \
+  --set 'global.observability.collection.dropMetricFamilies[0]=kubevirt_bad' >"${filtered}"
+python3 - "${acm_coo}" "${filtered}" <<'PY'
+import sys, re, yaml
+def profiles(path):
+    docs = [d for d in yaml.safe_load_all(open(path)) if d]
+    assert not any(d['kind'] in ('ClusterManagementAddOn','PrometheusAgent') for d in docs)
+    assert all(d["spec"]["scrapeInterval"] == "15s" for d in docs if d["kind"] == "ScrapeConfig")
+    placements = [d for d in docs if d['kind']=='Placement']
+    assert len(placements)==(1 if path==sys.argv[1] else 2)
+    tenant = {'clusterID':'22222222-2222-2222-2222-222222222222', 'local-cluster':'false'}
+    for d in placements:
+        labels = d['spec']['predicates'][0]['requiredClusterSelector']['labelSelector']['matchLabels']
+        assert not labels.items() <= tenant.items()
+        assert labels in [{'local-cluster':'true','osac.openshift.io/metrics-hub':'true'},
+                          {'clusterID':'11111111-1111-1111-1111-111111111111','osac.openshift.io/metrics-virt':'true'}]
+    return {d['metadata']['name']:d['spec'] for d in docs if d['kind']=='ScrapeConfig'}
+
+def apply(spec, name):
+    labels = dict(__name__=name, visibility='platform', osac_tenant='abc', osac_project='prod',
+                  workload_cluster_id='target', clusterID='fake')
+    for rule in spec['metricRelabelings']:
+        action = rule.get('action','replace')
+        # Operator omits empty fields; Prometheus supplies its own defaults.
+        pattern = rule.get('regex') or '(.*)'
+        if action == 'labeldrop':
+            labels = {k:v for k,v in labels.items() if not re.fullmatch(pattern,k)}
+            continue
+        match = re.fullmatch(pattern, ';'.join(labels.get(k,'') for k in rule.get('sourceLabels',[])))
+        if (action=='drop' and match) or (action=='keep' and not match):
+            return None
+        if match and action=='replace':
+            replacement = rule.get('replacement') or '$1'
+            value = re.sub(r'\$(\d+)', lambda m: match.group(int(m[1])) or '', replacement)
+            if value:
+                labels[rule['targetLabel']] = value
+            else:
+                labels.pop(rule['targetLabel'],None)
+    return labels
+
+p = profiles(sys.argv[1])
+assert set(p)=={'osac-hub','osac-virt','osac-caas','osac-bmaas'}
+hub = p.pop('osac-hub')
+assert hub['staticConfigs']==[{'targets':['osac-applications.osac-observability.svc:9090']}]
+for resource in ('vm','volume','hosted_cluster'):
+    name = 'osac_'+resource+'_owner_info'
+    owner = apply(hub,name)
+    assert owner['visibility']=='provider' and owner['osac_tenant']=='abc'
+    assert owner['osac_project']=='prod' and owner['workload_cluster_id']=='target'
+    assert all(apply(s,name) is None for s in p.values())
+unknown = apply(hub,'unknown')
+assert 'osac_project' not in unknown
+for prefix in ('kubevirt','kubelet_volume_stats','kube_persistentvolumeclaim','hypershift','hostedcluster','hosted_control_plane','metal3','baremetalhost','ironic','bmo'):
+    name = prefix+'_new_private_metric'
+    spec, = [s for s in p.values() if re.fullmatch(s['params']['match[]'][0].split('"')[1],name)]
+    sample = apply(spec,name)
+    assert sample['visibility']=='provider' and 'osac_project' not in sample, name
+assert unknown['visibility']=='provider' and not unknown.get('osac_tenant') and not unknown.get('workload_cluster_id')
+for spec in p.values():
+    assert 'staticConfigs' not in spec and apply(spec,'osac_vm_owner_info') is None
+    assert not apply(spec,'kubevirt_vm_info').get('clusterID')
+for name in ('kubevirt_vm_info','kubelet_volume_stats_used_bytes','hypershift_hostedcluster_available','metal3_baremetalhost_status'):
+    matches = [s for s in p.values() if re.fullmatch(s['params']['match[]'][0].split('"')[1],name)]
+    assert len(matches)==1
+    sample = apply(matches[0],name)
+    assert sample['visibility']=='platform' and not sample.get('osac_tenant')
+profiles_filtered = profiles(sys.argv[2])
+assert len(profiles_filtered)==4
+uuid = '11111111-1111-1111-1111-111111111111'
+filtered = profiles_filtered['osac-virt-'+uuid]
+assert apply(filtered,'kubevirt_vm_info')['workload_cluster_id']==uuid
+assert apply(filtered,'kubevirt_vm_info')['visibility']=='provider'
+assert apply(filtered,'kubevirt_vm_info') and not apply(filtered,'kubevirt_bad') and not apply(filtered,'other')
+PY
+acm_stacks="${TMP_DIR}/acm-monitoringstacks.yaml"
+extract_kind "${acm_coo}" MonitoringStack >"${acm_stacks}"
+expect_count "${acm_stacks}" '^kind: MonitoringStack' 1
+require "${acm_stacks}" '  name: osac-applications'
+require "${acm_stacks}" 'namespace: osac-observability'
+require "${acm_stacks}" 'osac.openshift.io/monitoring: applications'
+require "${acm_stacks}" 'retention: "24h"'
+require "${acm_stacks}" 'replicas: 2'
+require "${acm_stacks}" 'kubernetes.io/metadata.name'
+require "${acm_stacks}" 'NoClusterRoleBindings'
+require "${acm_stacks}" 'disabled: true'
+# A non-OSAC monitor must not be selected: the resourceSelector admits only
+# the OSAC-owned osac.openshift.io/monitoring key, and the namespace selector
+# admits only OSAC namespaces, so a monitor in any other namespace or without
+# the label is invisible to this stack. The selectors carry exactly one
+# matchLabels key and one matchExpressions entry; anything else would widen
+# the selection to other teams' monitors.
+expect_count "${acm_stacks}" 'matchLabels:' 1
+expect_count "${acm_stacks}" 'matchExpressions:' 1
+reject "${acm_stacks}" 'createClusterRoleBindings: CreateClusterRoleBindings'
+# Standalone and disabled renders must keep no MonitoringStack at all.
+enabled_stacks="${TMP_DIR}/enabled-monitoringstacks.yaml"
+extract_kind "${enabled}" MonitoringStack >"${enabled_stacks}"
+expect_count "${enabled_stacks}" '^kind: MonitoringStack' 0
+disabled_stacks="${TMP_DIR}/disabled-monitoringstacks.yaml"
+extract_kind "${disabled}" MonitoringStack >"${disabled_stacks}"
+expect_count "${disabled_stacks}" '^kind: MonitoringStack' 0
+
+# Every enabled component endpoint keeps its standalone shape: the same
+# eight targets, ports, intervals, TLS and services, one collection owner
+# per endpoint. Only the apiVersion group differs, so the monitors cannot be
+# selected by the platform Prometheus or UWM anymore.
+acm_coo_sms="${TMP_DIR}/acm-coo-servicemonitors.yaml"
+extract_kind "${acm_coo}" ServiceMonitor >"${acm_coo_sms}"
+expect_count "${acm_coo_sms}" '^kind: ServiceMonitor' 9
+expect_count "${acm_coo_sms}" '^apiVersion: monitoring.rhobs/v1$' 9
+expect_count "${acm_coo_sms}" 'interval: "30s"' 9
+expect_count "${acm_coo_sms}" 'interval: "15s"' 1
+extract_kind_name "${acm_coo}" ServiceMonitor inventory-exporter >"${TMP_DIR}/exporter-monitor"
+require "${TMP_DIR}/exporter-monitor" 'honorLabels: true'
+require "${TMP_DIR}/exporter-monitor" 'replacement: inventory-exporter'
+# All nine application endpoints must reject impersonated inventory samples.
+expect_count "${acm_coo_sms}" 'regex: osac_(vm|volume|hosted_cluster)_owner_info' 9
+reject "${TMP_DIR}/exporter-monitor" 'action: drop'
+require "${acm_coo_sms}" 'port: metrics'
+require "${acm_coo_sms}" 'port: http'
+require "${acm_coo_sms}" 'scheme: http'
+require "${acm_coo_sms}" 'scheme: https'
+require "${acm_coo_sms}" 'port: https'
+require "${acm_coo_sms}" 'path: /metrics'
+require "${acm_coo_sms}" 'authorization:'
+require "${acm_coo_sms}" 'name: osac-operator-metrics-scraper-token'
+require "${acm_coo_sms}" 'name: bmf-operator-metrics-scraper-token'
+require "${acm_coo_sms}" 'name: osac-observability-coo-ca'
+require "${acm_coo_sms}" 'key: service-ca.crt'
+require "${acm_coo_sms}" 'app.kubernetes.io/name: metering'
+# Every monitor carries the OSAC selection label so the MonitoringStack's
+# resourceSelector finds all nine; without the label a monitor is
+# silently dropped by the stack and its series never reach the hub.
+expect_count "${acm_coo_sms}" 'osac.openshift.io/monitoring: applications' 9
+# The relabel jobs are preserved per endpoint, including the adapter job
+# derived from the Service label.
+for job in \
+  fulfillment-grpc-server \
+  fulfillment-rest-gateway \
+  fulfillment-controller \
+  fulfillment-event-publisher \
+  fulfillment-console-proxy \
+  osac-metering \
+  osac-operator \
+  bmf-operator; do
+  require "${acm_coo_sms}" "replacement: ${job}"
+done
+require "${acm_coo_sms}" '__meta_kubernetes_service_label_app_kubernetes_io_component'
+# Target namespaces match standalone: the release namespace for every
+# umbrella-rendered component, asserted through the namespaceSelector.
+expect_count "${acm_coo_sms}" '^    - osac$' 8
+# One collection owner per endpoint: the standalone monitors keep the
+# coreos group byte-identically and no rhobs copy appears beside them, and
+# the ACM render carries no coreos monitor at all.
+reject "${enabled_sms}" 'monitoring.rhobs'
+reject "${acm_coo_sms}" 'monitoring.coreos.com'
+
+# The scrape RBAC follows the backend: the same two namespaced Roles, with
+# the subject swapped from the UWM Prometheus to the COO stack Prometheus.
+# Extracted per name so other components' RBAC in the umbrella render cannot
+# satisfy the assertions.
+acm_coo_rbac="${TMP_DIR}/acm-coo-roles.yaml"
+extract_kind_name "${acm_coo}" Role osac-prometheus-scrape >"${acm_coo_rbac}"
+expect_count "${acm_coo_rbac}" '^kind: Role' 2
+require "${acm_coo_rbac}" 'resources: ["services", "endpoints", "pods"]'
+require "${acm_coo_rbac}" 'verbs: ["get", "list", "watch"]'
+acm_coo_bindings="${TMP_DIR}/acm-coo-rolebindings.yaml"
+extract_kind_name "${acm_coo}" RoleBinding osac-prometheus-scrape >"${acm_coo_bindings}"
+expect_count "${acm_coo_bindings}" '^kind: RoleBinding' 2
+# The COO Prometheus ServiceAccount follows the <stack name>-prometheus
+# naming the operator's federation guide documents, bound in both selected
+# namespaces, in the stack namespace.
+expect_count "${acm_coo_bindings}" 'name: osac-applications-prometheus' 2
+require "${acm_coo_bindings}" 'namespace: osac-observability'
+# Standalone keeps the UWM subject; ACM mode must not carry it. Scoped to
+# the extracted binding so an unrelated namespace string elsewhere in the
+# render cannot satisfy the reject.
+enabled_bindings="${TMP_DIR}/enabled-rolebindings.yaml"
+extract_kind_name "${enabled}" RoleBinding osac-prometheus-scrape >"${enabled_bindings}"
+require "${enabled_bindings}" 'name: prometheus-user-workload'
+require "${enabled_bindings}" 'namespace: openshift-user-workload-monitoring'
+reject "${acm_coo_bindings}" 'prometheus-user-workload'
+reject "${acm_coo_bindings}" 'openshift-user-workload-monitoring'
+
+# The TLS monitors resolve their CA ConfigMap in their own namespace (the
+# same convention as their authorization.credentials Secret), so the
+# annotated ConfigMap must exist in the release namespace; a second copy
+# serves the stack namespace. The service-ca operator injects the
+# service-ca.crt key into an annotated ConfigMap per namespace. No Secret
+# with key material exists.
+acm_coo_cms="${TMP_DIR}/acm-coo-configmaps.yaml"
+extract_kind_ns "${acm_coo}" ConfigMap osac-observability >"${acm_coo_cms}"
+require "${acm_coo_cms}" 'name: osac-observability-coo-ca'
+require "${acm_coo_cms}" 'service.beta.openshift.io/inject-cabundle: "true"'
+reject "${acm_coo_cms}" '  service-ca.crt: |'
+acm_coo_release_cms="${TMP_DIR}/acm-coo-release-configmaps.yaml"
+extract_kind_ns "${acm_coo}" ConfigMap osac >"${acm_coo_release_cms}"
+require "${acm_coo_release_cms}" 'name: osac-observability-coo-ca'
+require "${acm_coo_release_cms}" 'service.beta.openshift.io/inject-cabundle: "true"'
+reject "${acm_coo_release_cms}" '  service-ca.crt: |'
+acm_coo_secrets="${TMP_DIR}/acm-coo-secrets.yaml"
+extract_kind_ns "${acm_coo}" Secret osac-observability >"${acm_coo_secrets}"
+if [ -s "${acm_coo_secrets}" ]; then
+  fail "the ACM observability render must not create a Secret"
+fi
+
+for ((i=0; i<8; i+=2)); do
+  expect_render_failure "acm-missing-$i" "ACM requires ${ACM_CRD_ARGS[i+1]}" \
+    "${ACM_ARGS[@]}" "${ACM_CRD_ARGS[@]:0:i}" "${ACM_CRD_ARGS[@]:i+2}"
+done
+expect_render_failure acm-unverified 'prerequisitesVerified' "${ACM_ARGS[@]}" "${ACM_CRD_ARGS[@]}" \
+  --set global.observability.acm.prerequisitesVerified=false
+expect_render_failure acm-no-agent 'federationApp' "${ACM_ARGS[@]}" "${ACM_CRD_ARGS[@]}" \
+  --set global.observability.acm.federationApp=
+
+echo "checking ACM mode does not require the standalone bucket settings"
+# The bucket settings and the Thanos image tag belong to the standalone store;
+# ACM mode must render without them and must not fail on their absence.
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${CRD_ARGS[@]}" \
+  "${ACM_CRD_ARGS[@]}" --set global.observability.enabled=true \
+  --set global.observability.backend=acm \
+  --set global.observability.acm.queryURL=https://observability.example.com/api/metrics \
+  --set global.observability.acm.queryCAConfigMap=acm-query-ca \
+  --set global.observability.acm.queryTokenAudience=osac-observability \
+  --set global.observability.services.metricsAuth.tag=test-metrics-auth \
+  --set global.observability.keycloak.issuerUrl=https://keycloak.example.com/realms/osac >"${TMP_DIR}/acm-no-bucket.yaml"
+
+echo "checking the backend selector is limited to its two values"
+# The schema rejects the value first; --skip-schema-validation proves the
+# umbrella's osac.validateValues rejects it too, so a bypass of the schema
+# still gets the same named error.
+expect_render_failure acm-unsupported-backend-schema \
+  "value must be one of 'standalone', 'acm'" \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.backend=minio
+expect_render_failure acm-unsupported-backend \
+  'global.observability.backend must be "standalone" or "acm"' \
+  --skip-schema-validation \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.backend=minio
+
+echo "checking ACM mode requires its prerequisites at render time"
+# The three ACM values are the query contract task 0 confirmed as the only
+# supported auth mechanism: an HTTPS query URL, a CA ConfigMap and a token
+# audience for the projected service-account token. Missing one fails the
+# render instead of deploying gates that cannot reach the backend.
+expect_render_failure acm-missing-query-url \
+  'global.observability.acm.queryURL must be set to an HTTPS URL when global.observability.backend is "acm"' \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.backend=acm
+expect_render_failure acm-missing-ca-config-map \
+  'global.observability.acm.queryCAConfigMap must name an existing ConfigMap when global.observability.backend is "acm"' \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.backend=acm \
+  --set global.observability.acm.queryURL=https://observability.example.com/api/metrics
+expect_render_failure acm-missing-token-audience \
+  'global.observability.acm.queryTokenAudience must name the audience bound to the backend identity when global.observability.backend is "acm"' \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.backend=acm \
+  --set global.observability.acm.queryURL=https://observability.example.com/api/metrics \
+  --set global.observability.acm.queryCAConfigMap=acm-query-ca
+# The schema pattern rejects the plaintext URL first; --skip-schema-validation
+# reaches the umbrella's own check.
+expect_render_failure acm-plain-http-query-url \
+  'must be set to an HTTPS URL' \
+  --skip-schema-validation \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.backend=acm \
+  --set global.observability.acm.queryURL=http://observability.example.com/api/metrics \
+  --set global.observability.acm.queryCAConfigMap=acm-query-ca \
+  --set global.observability.acm.queryTokenAudience=osac-observability
+
 echo "checking monitoring CRD guard"
 no_crd="${TMP_DIR}/no-crd.yaml"
 "${HELM_BIN}" "${COMMON_ARGS[@]}" "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" >"${no_crd}"

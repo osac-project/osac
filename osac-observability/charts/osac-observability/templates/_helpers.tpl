@@ -5,6 +5,28 @@
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end -}}
 
+{{/* Selected metrics backend: standalone (the default) or acm. The umbrella
+     validates the value; here it only picks a branch. */}}
+{{- define "osac-observability.backend" -}}
+{{- dig "observability" "backend" "standalone" (.Values.global | default dict) | toString -}}
+{{- end -}}
+
+{{/* True when the standalone Thanos stack (Receive, Query, Store, Compactor,
+     stamper and its storage config) must render. ACM uses the hub,
+     admin gates and inventory exporter. The helper emits "true" or nothing: a rendered "false" would be a
+     non-empty string, which every `if include` treats as true. */}}
+{{- define "osac-observability.standaloneStack" -}}
+{{- if and (dig "observability" "enabled" false (.Values.global | default dict)) (eq (include "osac-observability.backend" .) "standalone") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- define "osac-observability.acmStack" -}}
+{{- if and (dig "observability" "enabled" false (.Values.global | default dict)) (eq (include "osac-observability.backend" .) "acm") -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "osac-observability.namespace" -}}
 osac-observability
 {{- end -}}

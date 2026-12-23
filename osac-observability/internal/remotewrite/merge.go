@@ -126,6 +126,119 @@ func MergeUserWorkload(current []byte, opts Options) ([]byte, error) {
 	return out, nil
 }
 
+// RemoveWriter retires only a confirmed standalone destination. Unlike disable,
+// cutover leaves external labels and trust material available for rollback.
+func RemoveWriter(current []byte, section, priorURL string) ([]byte, error) {
+	doc, err := decode(current)
+	if err != nil || doc == nil {
+		return current, err
+	}
+	root := doc.Content[0]
+	if !directMapping(root) {
+		return current, errors.New("ambiguous monitoring configuration")
+	}
+	prom := mappingValue(root, section)
+	if prom == nil {
+		return current, nil
+	}
+	if !directMapping(prom) {
+		return current, fmt.Errorf("ambiguous %s configuration", section)
+	}
+	entries := mappingValue(prom, "remoteWrite")
+	if entries == nil {
+		return current, nil
+	}
+	if entries.Kind != yaml.SequenceNode {
+		return current, fmt.Errorf("%s.remoteWrite is not a sequence", section)
+	}
+	index := -1
+	for i, entry := range entries.Content {
+		if !directMapping(entry) || !directString(entry, "name") || !directString(entry, "url") {
+			return current, fmt.Errorf("%s.remoteWrite[%d]: ambiguous writer", section, i)
+		}
+		if scalarValue(entry, "name") != "osac" {
+			continue
+		}
+		if index >= 0 || priorURL == "" || scalarValue(entry, "url") != priorURL {
+			return current, fmt.Errorf("%s.remoteWrite: ambiguous osac writer or unexpected destination", section)
+		}
+		index = i
+	}
+	if index < 0 {
+		return current, nil
+	}
+	removed := entries.Content[index]
+	var removedKey *yaml.Node
+	if len(entries.Content) == 1 {
+		removed = entries
+		for i := 1; i < len(prom.Content); i += 2 {
+			if prom.Content[i] == entries {
+				removedKey = prom.Content[i-1]
+				break
+			}
+		}
+	}
+	if referencesRemovedAnchor(doc, removed, removedKey) {
+		return current, fmt.Errorf("%s.remoteWrite: resolve shared YAML anchor references before removing the osac writer", section)
+	}
+	if len(entries.Content) == 1 {
+		deleteKey(prom, "remoteWrite")
+	} else {
+		entries.Content = append(entries.Content[:index], entries.Content[index+1:]...)
+	}
+	return yaml.Marshal(doc)
+}
+
+// A first-key lookup is authoritative only for plain, unique keys. Reject
+// merges and aliases on the lookup path, not anchors in unrelated settings.
+func directMapping(node *yaml.Node) bool {
+	if node.Kind != yaml.MappingNode {
+		return false
+	}
+	keys := make(map[string]bool, len(node.Content)/2)
+	for i := 0; i < len(node.Content); i += 2 {
+		key := node.Content[i]
+		if key.Kind != yaml.ScalarNode || key.ShortTag() != "!!str" || keys[key.Value] {
+			return false
+		}
+		keys[key.Value] = true
+	}
+	return true
+}
+
+func directString(mapping *yaml.Node, key string) bool {
+	value := mappingValue(mapping, key)
+	return value == nil || (value.Kind == yaml.ScalarNode && value.ShortTag() == "!!str")
+}
+
+// Follow Content only: Alias edges can be cyclic and are not emitted inline.
+func referencesRemovedAnchor(node, removed, removedKey *yaml.Node) bool {
+	if node == removed || node == removedKey {
+		return false
+	}
+	if node.Alias != nil && (node.Alias == removedKey || containsNode(removed, node.Alias)) {
+		return true
+	}
+	for _, child := range node.Content {
+		if referencesRemovedAnchor(child, removed, removedKey) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsNode(root, target *yaml.Node) bool {
+	if root == target {
+		return true
+	}
+	for _, child := range root.Content {
+		if containsNode(child, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func decode(current []byte) (*yaml.Node, error) {
 	if len(bytes.TrimSpace(current)) == 0 {
 		return nil, nil

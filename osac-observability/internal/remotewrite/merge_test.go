@@ -17,6 +17,59 @@ const (
 	testNamespace  = "(osac|osac-csi|osac-observability)"
 )
 
+func TestCutoverRejectsAmbiguousLookup(t *testing.T) {
+	for _, data := range []string{
+		"p: &p {remoteWrite: [{name: osac, url: old}]}\nprometheusK8s: *p",
+		"prometheusK8s: {<<: {remoteWrite: [{name: osac, url: old}]}}",
+		"prometheusK8s: {remoteWrite: [{<<: {name: osac}, url: old}]}",
+		"prometheusK8s: {remoteWrite: [{name: other, name: osac, url: old}]}",
+		"prometheusK8s: {remoteWrite: [], remoteWrite: [{name: osac, url: old}]}",
+		"prometheusK8s: {}\nprometheusK8s: {remoteWrite: [{name: osac, url: old}]}",
+		"writer: &name osac\nprometheusK8s: {remoteWrite: [{name: *name, url: old}]}",
+	} {
+		if out, err := RemoveWriter([]byte(data), "prometheusK8s", "old"); err == nil || string(out) != data {
+			t.Errorf("accepted ambiguous writer: %s", data)
+		}
+	}
+}
+
+func TestCutoverProtectsSharedAnchor(t *testing.T) {
+	assertSharedAnchorProtected(t, `prometheusK8s:
+  &rw remoteWrite:
+    - {name: osac, url: old}
+  externalLabels: {label: *rw}
+`)
+	data := `prometheusK8s:
+  remoteWrite:
+    - name: osac
+      url: old
+      tlsConfig: &shared {serverName: monitoring}
+    - name: team
+      url: other
+      tlsConfig: *shared
+`
+	assertSharedAnchorProtected(t, data)
+}
+
+func assertSharedAnchorProtected(t *testing.T, data string) {
+	t.Helper()
+	out, err := RemoveWriter([]byte(data), "prometheusK8s", "old")
+	if err == nil || !strings.Contains(err.Error(), "anchor") || string(out) != data {
+		t.Fatalf("expected unchanged input and anchor conflict, got %s, %v", out, err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCutoverRejectsUnexpectedDestination(t *testing.T) {
+	data := "prometheusK8s: {remoteWrite: [{name: osac, url: https://other}]}"
+	if out, err := RemoveWriter([]byte(data), "prometheusK8s", testReceiveURL); err == nil || string(out) != data {
+		t.Fatalf("expected unchanged input and conflict, got %s, %v", out, err)
+	}
+}
+
 func testOptions(enabled bool) Options {
 	return Options{
 		Enabled:            enabled,

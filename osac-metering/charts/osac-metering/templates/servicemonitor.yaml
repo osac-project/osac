@@ -6,17 +6,20 @@ stays ready, and the metrics are the only signal that shows it.
 */}}
 {{- $adaptersEnabled := or .Values.echoAdapter.enabled .Values.m360Adapter.enabled -}}
 {{- if include "osac-metering.serviceMonitorEnabled" . }}
-{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
+{{- if include "osac-metering.serviceMonitorCrdServed" . }}
 # One monitor for the metering service and, when enabled, both billing
 # adapters. All three Services carry the chart's app.kubernetes.io/name and
 # instance labels; the endpoint port name selects which listener is scraped.
-apiVersion: monitoring.coreos.com/v1
+apiVersion: {{ include "osac-metering.serviceMonitorApiVersion" . }}
 kind: ServiceMonitor
 metadata:
   name: {{ include "osac-metering.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "osac-metering.labels" . | nindent 4 }}
+    {{- if eq (include "osac-metering.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    osac.openshift.io/monitoring: applications
+    {{- end }}
     {{- with .Values.serviceMonitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -33,6 +36,12 @@ spec:
     scheme: http
     path: /metrics
     interval: {{ include "osac-metering.serviceMonitorInterval" . | quote }}
+    {{- if eq (include "osac-metering.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    metricRelabelings:
+    - sourceLabels: [__name__]
+      action: drop
+      regex: osac_(vm|volume|hosted_cluster)_owner_info
+    {{- end }}
     relabelings:
     - targetLabel: job
       replacement: osac-metering
@@ -45,6 +54,12 @@ spec:
     scheme: http
     path: /metrics
     interval: {{ include "osac-metering.serviceMonitorInterval" . | quote }}
+    {{- if eq (include "osac-metering.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    metricRelabelings:
+    - sourceLabels: [__name__]
+      action: drop
+      regex: osac_(vm|volume|hosted_cluster)_owner_info
+    {{- end }}
     relabelings:
     - sourceLabels: [__meta_kubernetes_service_label_app_kubernetes_io_component]
       targetLabel: job

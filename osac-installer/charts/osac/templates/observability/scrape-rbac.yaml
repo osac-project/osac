@@ -1,5 +1,17 @@
 {{- if .Values.global.observability.enabled }}
 {{- $fullname := include "osac.fullname" . }}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $backend := $observability.backend | default "standalone" | toString -}}
+{{- $acmCoo := and (eq $backend "acm") (.Capabilities.APIVersions.Has "monitoring.rhobs/v1alpha1/MonitoringStack") }}
+{{- /* Namespace-scoped scrape permissions for the Prometheus that collects
+       OSAC metrics. Nothing cluster-wide: the collector may only read the
+       service, endpoint, and pod objects it needs to resolve scrape targets
+       in the two OSAC namespaces. The subject follows the backend: the UWM
+       Prometheus in standalone mode, the COO stack Prometheus (created by
+       the MonitoringStack's operator) in ACM mode. ACM mode grants nothing
+       unless the rhobs APIs are served: without them no monitor renders, so
+       there is nothing to grant discovery for. */ -}}
+{{- if ne $backend "acm" }}
 # Namespace-scoped scrape permissions for the user workload Prometheus.
 # Nothing cluster-wide: prometheus-user-workload may only read the service,
 # endpoint, and pod objects it needs to resolve scrape targets in the two OSAC
@@ -59,4 +71,66 @@ subjects:
 - kind: ServiceAccount
   name: prometheus-user-workload
   namespace: openshift-user-workload-monitoring
+{{- else if $acmCoo }}
+# ACM backend: the COO stack Prometheus (osac-applications-prometheus in
+# osac-observability, created by the MonitoringStack's operator) resolves the
+# targets. The MonitoringStack sets createClusterRoleBindings:
+# NoClusterRoleBindings, so these namespaced grants are the whole discovery
+# surface of that identity.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-prometheus-scrape
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-prometheus-scrape
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-prometheus-scrape
+subjects:
+- kind: ServiceAccount
+  name: {{ include "osac.cooPrometheusServiceAccount" . }}
+  namespace: osac-observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-prometheus-scrape
+  namespace: osac-observability
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-prometheus-scrape
+  namespace: osac-observability
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-prometheus-scrape
+subjects:
+- kind: ServiceAccount
+  name: {{ include "osac.cooPrometheusServiceAccount" . }}
+  namespace: osac-observability
+{{- end }}
 {{- end }}

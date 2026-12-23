@@ -1,4 +1,4 @@
-{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- if include "osac-observability.standaloneStack" . }}
 {{- $obs := .Values.global.observability -}}
 {{- $thanos := $obs.thanos | default dict -}}
 {{- $receive := $thanos.receive | default dict -}}

@@ -1,0 +1,87 @@
+{{- $obs := .Values.global.observability }}
+{{- if and $obs.enabled (eq $obs.backend "acm") (.Capabilities.APIVersions.Has "monitoring.rhobs/v1alpha1/ScrapeConfig") }}
+{{- $policy := $obs.collection }}
+{{- $owners := "osac_(vm|volume|hosted_cluster)_owner_info" }}
+{{- $profiles := dict "hub" ".+" "virt" "(kubevirt|kubelet_volume_stats|kube_persistentvolumeclaim)_.*" "caas" "(hypershift|hostedcluster|hosted_control_plane)_.*" "bmaas" "(metal3|baremetalhost|ironic|bmo)_.*" }}
+{{- range $role, $families := $profiles }}
+{{- $hub := eq $role "hub" }}
+{{- range $id := uniq (get $obs.acm.collection.clusterIDs $role | default (list "")) }}
+---
+apiVersion: monitoring.rhobs/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: osac-{{ $role }}{{ with $id }}-{{ . }}{{ end }}
+  namespace: open-cluster-management-observability
+  labels:
+    app.kubernetes.io/component: {{ ternary "user-workload" "platform" $hub }}-metrics-collector
+spec:
+  scrapeInterval: 15s
+  metricsPath: /federate
+  honorLabels: true
+  {{- if $hub }}
+  scrapeClass: ""
+  staticConfigs:
+    - targets: ["{{ include "osac.cooMonitoringStackName" $ }}.osac-observability.svc:9090"]
+  {{- end }}
+  params:
+    match[]:
+      - '{__name__=~"{{ $families }}"}'
+  metricRelabelings:
+    {{- with $policy.keepMetricFamilies }}
+    - action: keep
+      sourceLabels: [__name__]
+      regex: {{ join "|" . | quote }}
+    {{- end }}
+    {{- with $policy.dropMetricFamilies }}
+    - action: drop
+      sourceLabels: [__name__]
+      regex: {{ join "|" . | quote }}
+    {{- end }}
+    - action: labeldrop
+      regex: '(exported_)*(cluster|clusterID|managed_cluster|tenant|project|visibility|__tmp_owner)'
+    {{- if $hub }}
+    # Only inventory can publish these names through the COO monitors.
+    - sourceLabels: [__name__]
+      regex: {{ $owners }}
+      targetLabel: __tmp_owner
+      replacement: trusted
+    {{- range $label := list "osac_tenant" "osac_project" "osac_has_project" "resource_uid" "workload_cluster_id" }}
+    - sourceLabels: [__tmp_owner]
+      # Capture only an absent marker. Expanding the empty capture deletes
+      # the label even when the operator omits default replacement fields.
+      regex: '^()$'
+      targetLabel: {{ $label }}
+      replacement: '$1'
+    {{- end }}
+    - action: labeldrop
+      regex: __tmp_owner
+    {{- else }}
+    - action: drop
+      sourceLabels: [__name__]
+      regex: {{ $owners }}
+    - action: labeldrop
+      regex: '(exported_)*(osac_tenant|osac_project|osac_has_project|resource_uid|workload_cluster_id)'
+    {{- with $id }}
+    - targetLabel: workload_cluster_id
+      replacement: {{ . | quote }}
+    {{- end }}
+    {{- end }}
+    - targetLabel: visibility
+      replacement: provider
+    {{- if not $hub }}
+    - sourceLabels: [__name__]
+      # Collection prefixes are not authorization. Only exact families
+      # reviewed for platform access can override the provider default.
+      regex: 'kubevirt_vm_info|kubelet_volume_stats_used_bytes|hypershift_hostedcluster_available|metal3_baremetalhost_status'
+      targetLabel: visibility
+      replacement: platform
+    {{- end }}
+    {{- with $policy.providerOnlyMetrics }}
+    - sourceLabels: [__name__]
+      regex: {{ join "|" . | quote }}
+      targetLabel: visibility
+      replacement: provider
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

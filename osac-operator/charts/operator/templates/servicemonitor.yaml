@@ -1,18 +1,24 @@
 {{- if include "osac-operator.serviceMonitorEnabled" . }}
-{{- /* UWM runs with arbitraryFSAccessThroughSMs.deny, so the scrape
-       authenticates with the metrics-scraper Secret and verifies the service-CA
-       certificate through the ConfigMap the installer copies into the release
-       namespace. The scrape only exists when the metrics Service is served over
-       TLS. */ -}}
+{{- /* The collector Prometheus cannot read a token from its container
+       filesystem (arbitraryFSAccessThroughSMs.deny in UWM; the same
+       restriction on the COO stack), so the scrape authenticates with the
+       metrics-scraper Secret and verifies the service-CA certificate through
+       a ConfigMap: the installer's UWM copy in the release namespace in
+       standalone mode, the service-ca-injected copy in osac-observability in
+       ACM mode. The scrape only exists when the metrics Service is served
+       over TLS. */ -}}
 {{- if .Values.metrics.tls.enabled }}
-{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
-apiVersion: monitoring.coreos.com/v1
+{{- if include "osac-operator.serviceMonitorCrdServed" . }}
+apiVersion: {{ include "osac-operator.serviceMonitorApiVersion" . }}
 kind: ServiceMonitor
 metadata:
   name: {{ include "osac-operator.fullname" . }}-metrics
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "osac-operator.labels" . | nindent 4 }}
+    {{- if eq (include "osac-operator.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    osac.openshift.io/monitoring: applications
+    {{- end }}
 spec:
   namespaceSelector:
     matchNames:
@@ -35,11 +41,17 @@ spec:
     tlsConfig:
       ca:
         configMap:
-          name: osac-observability-uwm-ca
+          name: {{ if eq (include "osac-operator.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}osac-observability-coo-ca{{ else }}osac-observability-uwm-ca{{ end }}
           key: service-ca.crt
       # ServiceMonitor targets are pod IPs; the service-ca certificate carries
       # Service DNS names, so verify against the Service name explicitly.
       serverName: {{ include "osac-operator.fullname" . }}-metrics.{{ .Release.Namespace }}.svc
+    {{- if eq (include "osac-operator.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    metricRelabelings:
+    - sourceLabels: [__name__]
+      action: drop
+      regex: osac_(vm|volume|hosted_cluster)_owner_info
+    {{- end }}
     relabelings:
     - targetLabel: job
       replacement: osac-operator

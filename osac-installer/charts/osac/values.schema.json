@@ -317,6 +317,67 @@
               "description": "Enable user workload monitoring, the UWM scrape RBAC, the ServiceMonitors, and the Thanos store with its admin query Routes.",
               "default": false
             },
+            "backend": {
+              "type": "string",
+              "description": "Standalone deploys OSAC Thanos. ACM requires verified hub, federation and isolation prerequisites; follow the documented cutover instead of switching in place.",
+              "enum": ["standalone", "acm"],
+              "default": "standalone"
+            },
+            "acm": {
+              "type": "object",
+              "description": "Query contract for the ACM Multicluster Observability backend. Required in full when backend is acm. Endpoint credentials never live in values: the gates authenticate with a projected service-account token.",
+              "properties": {
+                "prerequisitesVerified": {"type": "boolean", "default": false},
+                "federationNamespace": {"type": "string", "maxLength": 63, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
+                "federationApp": {"type": "string", "maxLength": 63, "pattern": "^([a-zA-Z0-9]([-a-zA-Z0-9_.]*[a-zA-Z0-9])?)?$"},
+                "queryURL": {
+                  "type": "string",
+                  "description": "HTTPS base URL of the confirmed hub query endpoint, including the API prefix (for example https://hub.example.com/api/metrics). Required when backend is acm.",
+                  "default": "",
+                  "pattern": "^(https://[^/\\s]+(/.*)?)?$"
+                },
+                "queryCAConfigMap": {
+                  "type": "string",
+                  "description": "ConfigMap in osac-observability holding the CA bundle that trusts the hub query endpoint's certificate. Required when backend is acm.",
+                  "default": ""
+                },
+                "queryTokenAudience": {
+                  "type": "string",
+                  "description": "Audience bound to the projected service-account token the gates authenticate to the hub with. Required when backend is acm.",
+                  "default": ""
+                },
+                "collection": {
+                  "type": "object",
+                  "description": "Sizing of the COO MonitoringStack that collects OSAC application metrics in ACM mode.",
+                  "properties": {
+                    "clusterIDs": {
+                      "type": "object",
+                      "patternProperties": {
+                        "^(virt|caas|bmaas)$": {
+                          "type": "array",
+                          "items": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"}
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "retention": {
+                      "type": "string",
+                      "description": "Local retention of the COO stack Prometheus. The hub keeps the long-term history; this is a scrape buffer, UNVERIFIED-tunable until the hub federation cadence is measured (task 0).",
+                      "default": "24h",
+                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                    },
+                    "replicas": {
+                      "type": "integer",
+                      "description": "Replicas of the COO stack Prometheus; two keep scrapes alive through a pod restart.",
+                      "default": 2,
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
             "thanos": {
               "type": "object",
               "description": "Thanos workload sizing, retention and storage settings",

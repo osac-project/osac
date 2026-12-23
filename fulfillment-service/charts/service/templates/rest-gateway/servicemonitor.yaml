@@ -12,14 +12,17 @@ specific language governing permissions and limitations under the License.
 */}}
 
 {{- if include "fulfillment-service.serviceMonitorEnabled" . }}
-{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
-apiVersion: monitoring.coreos.com/v1
+{{- if include "fulfillment-service.serviceMonitorCrdServed" . }}
+apiVersion: {{ include "fulfillment-service.serviceMonitorApiVersion" . }}
 kind: ServiceMonitor
 metadata:
   namespace: {{ .Release.Namespace }}
   name: fulfillment-rest-gateway
   labels:
     app: fulfillment-rest-gateway
+    {{- if eq (include "fulfillment-service.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    osac.openshift.io/monitoring: applications
+    {{- end }}
 spec:
   namespaceSelector:
     matchNames:
@@ -32,6 +35,12 @@ spec:
     scheme: http
     path: /metrics
     interval: {{ include "fulfillment-service.serviceMonitorInterval" . | quote }}
+    {{- if eq (include "fulfillment-service.serviceMonitorApiVersion" .) "monitoring.rhobs/v1" }}
+    metricRelabelings:
+    - sourceLabels: [__name__]
+      action: drop
+      regex: osac_(vm|volume|hosted_cluster)_owner_info
+    {{- end }}
     relabelings:
     - targetLabel: job
       replacement: fulfillment-rest-gateway

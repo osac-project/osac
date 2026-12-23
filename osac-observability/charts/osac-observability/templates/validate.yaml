@@ -1,10 +1,11 @@
 {{- /* An empty image tag would fall back to "latest", so a release could pull
        an arbitrary image. Refuse to render when an image the chart runs is not
-       pinned. */ -}}
+       pinned. The Thanos image belongs to the standalone stack only; ACM mode
+       runs just the gate proxies, which use the metricsAuth image. */ -}}
 {{- if dig "observability" "enabled" false (.Values.global | default dict) -}}
 {{- $obs := .Values.global.observability -}}
 {{- $missing := list -}}
-{{- if not (dig "thanos" "image" "tag" "" $obs) -}}
+{{- if and (eq (include "osac-observability.backend" .) "standalone") (not (dig "thanos" "image" "tag" "" $obs)) -}}
 {{- $missing = append $missing "global.observability.thanos.image.tag" -}}
 {{- end -}}
 {{- if not (dig "services" "metricsAuth" "tag" "" $obs) -}}

@@ -84,6 +84,40 @@ global:
     enabled: false
   observability:
     enabled: false
+    # Which backend serves OSAC metrics. standalone (the default) deploys the
+    # OSAC-owned Thanos stack. acm uses COO collection and the shared hub.
+    # Follow the documented cutover; live in-place switches are blocked.
+    backend: standalone
+    acm:
+      # Opt in only after the README hub, profile, isolation and retention checks.
+      prerequisitesVerified: false
+      # Verified agent namespace and app.kubernetes.io/name pod label.
+      federationNamespace: ""
+      federationApp: ""
+      # HTTPS base URL of the confirmed hub query endpoint, including the API
+      # prefix (for example https://hub.example.com/api/metrics). Required
+      # when backend is acm. Credentials never live here: the gates use a
+      # projected service-account token with the audience below.
+      queryURL: ""
+      # ConfigMap in osac-observability holding the CA bundle that trusts the
+      # hub query endpoint's certificate. Required when backend is acm.
+      queryCAConfigMap: ""
+      # Audience bound to the projected service-account token the gates
+      # authenticate to the hub with. Required when backend is acm.
+      queryTokenAudience: ""
+      collection:
+        # Trusted ClusterVersion UUIDs per platform role. Empty profiles
+        # remain unbound; never infer identity from a federated sample.
+        clusterIDs: {}
+        # Local retention of the COO MonitoringStack Prometheus that collects
+        # OSAC application metrics in ACM mode. The hub keeps the long-term
+        # history, so this buffers short interruptions to 15s federation.
+        # UNVERIFIED-tunable: task 0 marked the actual hub federation cadence
+        # and lag UNVERIFIED, so 24h is a starting point, not a measured value.
+        retention: 24h
+        # Replicas of the stack Prometheus. Two keep one scrape alive through
+        # a pod restart; the stack deduplicates on the replica label.
+        replicas: 2
     thanos:
       image:
         registry: registry.redhat.io

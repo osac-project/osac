@@ -1,4 +1,4 @@
-{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- if include "osac-observability.standaloneStack" . }}
 {{- $observability := .Values.global.observability | default dict -}}
 {{- $services := $observability.services | default dict -}}
 {{- $metricsAuth := $services.metricsAuth | default dict -}}

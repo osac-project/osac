@@ -1,6 +1,6 @@
 {{- if include "osac-operator.serviceMonitorEnabled" . }}
 {{- if .Values.metrics.tls.enabled }}
-{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
+{{- if include "osac-operator.serviceMonitorCrdServed" . }}
 {{- /*
 The identity Prometheus presents when it scrapes the controller-manager
 metrics endpoint, and the only thing it is allowed to do.

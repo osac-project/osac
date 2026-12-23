@@ -1,4 +1,4 @@
-{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- if include "osac-observability.standaloneStack" . }}
 {{- $ns := include "osac-observability.namespace" . -}}
 {{- $labels := include "osac-observability.labels" . -}}
 apiVersion: v1
@@ -105,11 +105,16 @@ spec:
       port: 10901
       targetPort: grpc
       protocol: TCP
+{{ end }}
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- $labels := include "osac-observability.labels" . -}}
 ---
 # The admin Routes reach these Services, never Thanos Query directly: each
 # Service selects one proxy Deployment by its per-workload instance label and
 # sends the request to the authentication gate first. The gate answers 401/403
-# itself and forwards only an authorized request.
+# itself and forwards only an authorized request. Both backends keep these:
+# the gates are OSAC's admin query surface wherever the samples live.
 apiVersion: v1
 kind: Service
 metadata:

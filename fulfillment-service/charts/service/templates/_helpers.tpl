@@ -220,3 +220,34 @@ cannot call a parent or sibling template, so the resolution is duplicated.
 {{- end -}}
 {{- $interval -}}
 {{- end }}
+
+{{/*
+API group the ServiceMonitors are emitted under. standalone and the disabled
+path keep monitoring.coreos.com/v1 byte-identically; ACM mode emits
+monitoring.rhobs/v1, the COO group, so the platform Prometheus and UWM can no
+longer select the monitors. The task-0 record marks the served rhobs versions
+UNVERIFIED, so the templates gate on the group being served through
+Capabilities.APIVersions and render nothing when it is not.
+
+Keep this in sync with the identical helper in the other component charts. A
+subchart cannot call a parent or sibling template, so the resolution is
+duplicated.
+*/}}
+{{- define "fulfillment-service.serviceMonitorApiVersion" -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $enabled := $globalObservability.enabled | default false -}}
+{{- $backend := $globalObservability.backend | default "standalone" | toString -}}
+{{- if and $enabled (eq $backend "acm") -}}monitoring.rhobs/v1{{- else -}}monitoring.coreos.com/v1{{- end -}}
+{{- end -}}
+
+{{/*
+True when this chart's ServiceMonitors should render under the currently
+selected API group. The capability guard follows the backend: standalone
+requires the coreos ServiceMonitor CRD exactly as before; ACM mode requires
+the rhobs group the COO operator serves. A cluster that serves neither
+renders no monitor rather than emitting an unverified API version.
+*/}}
+{{- define "fulfillment-service.serviceMonitorCrdServed" -}}
+{{- $apiVersion := include "fulfillment-service.serviceMonitorApiVersion" . -}}
+{{- if .Capabilities.APIVersions.Has (printf "%s/ServiceMonitor" $apiVersion) -}}true{{- end -}}
+{{- end -}}

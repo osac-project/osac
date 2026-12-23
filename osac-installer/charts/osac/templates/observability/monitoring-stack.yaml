@@ -1,0 +1,101 @@
+{{- if .Values.global.observability.enabled }}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $backend := $observability.backend | default "standalone" | toString -}}
+{{- if eq $backend "acm" }}
+{{- $acmCollection := ($observability.acm | default dict).collection | default dict -}}
+{{- $stack := include "osac.cooMonitoringStackName" . -}}
+{{- /* The COO MonitoringStack that collects OSAC application metrics in ACM
+       mode. Platform Prometheus stays responsible for OpenShift
+       infrastructure; this stack selects only the monitors that carry the
+       OSAC label below, and only in the namespaces the selector names, so a
+       non-OSAC monitor is invisible to it by label and by namespace.
+       The umbrella rejects incomplete API discovery before installation. */ -}}
+{{- if .Capabilities.APIVersions.Has "monitoring.rhobs/v1alpha1/MonitoringStack" }}
+apiVersion: monitoring.rhobs/v1alpha1
+kind: MonitoringStack
+metadata:
+  name: {{ $stack }}
+  namespace: osac-observability
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  # Only monitors labeled osac.openshift.io/monitoring=applications. The
+  # component charts stamp the same label on their rhobs monitors, so the
+  # stack cannot pick up any other team's monitor, and a monitor without the
+  # label is silently ignored by the stack.
+  resourceSelector:
+    matchLabels:
+      osac.openshift.io/monitoring: applications
+  # Explicitly selected OSAC namespaces only: the release namespace holds
+  # every umbrella-deployed component, and osac-observability holds the
+  # inventory exporter task 3 adds. An empty selector would monitor every
+  # namespace on the cluster; the kubernetes.io/metadata.name label is
+  # assigned to every namespace by the API server, so no extra labeling
+  # step is needed. Other workloads are excluded by namespace, not by
+  # metric name.
+  namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+          - {{ .Release.Namespace }}
+          - osac-observability
+  # Short local retention: the hub's MCO Thanos keeps the long-term history,
+  # so the stack only buffers scrapes across a federation gap. The default
+  # comes from global.observability.acm.collection.retention (24h), sized
+  # above the configured 15s federation interval; verify actual lag.
+  retention: {{ $acmCollection.retention | default "24h" | quote }}
+  prometheusConfig:
+    # Two replicas keep scrapes alive through a pod restart; the stack
+    # deduplicates on the replica label.
+    replicas: {{ $acmCollection.replicas | default 2 }}
+  # The OSAC application metrics have no alerting pipeline in this release;
+  # alerting arrives with the hub rules (task 5), so no Alertmanager is
+  # deployed.
+  alertmanagerConfig:
+    disabled: true
+  # Namespaced RoleBindings grant this ServiceAccount the discovery reads in
+  # the selected namespaces (scrape-rbac.yaml): no cluster-wide binding, so
+  # the identity cannot discover or scrape anything outside them.
+  createClusterRoleBindings: NoClusterRoleBindings
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+---
+# Service CA trust for the TLS endpoints: the operators serve their metrics
+# on service-CA certificates, and the ConfigMap key the monitors' tlsConfig
+# reads must resolve where the monitors live: the TLS monitors sit in the
+# release namespace (next to their authorization.credentials Secret, which
+# Kubernetes resolves in the monitor's own namespace), so the annotated
+# ConfigMap is rendered there; a second copy serves the stack namespace.
+# The service-ca operator injects the bundle into the service-ca.crt key of
+# an annotated ConfigMap in every namespace independently, exactly like the
+# UWM copy the standalone backend used; no Secret with key material is
+# created here. UNVERIFIED: COO's actual CA-resolution behavior for
+# cross-namespace tlsConfig references is recorded by the task-0 runbook.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-observability-coo-ca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-observability-coo-ca
+  namespace: osac-observability
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+{{- end }}
+{{- end }}
+{{- end }}

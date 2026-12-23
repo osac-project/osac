@@ -78,6 +78,13 @@ func expectedUWMPayload() map[string]any {
 	return doc
 }
 
+func TestCutoverRejectsDuplicateWriters(t *testing.T) {
+	data := "prometheus: {remoteWrite: [{name: osac, url: old}, {name: osac, url: old}]}"
+	if out, err := RemoveWriter([]byte(data), "prometheus", "old"); err == nil || string(out) != data {
+		t.Fatalf("expected unchanged input and conflict, got %s, %v", out, err)
+	}
+}
+
 func TestMergeUserWorkloadEmptyEnabledWritesTheFullPayload(t *testing.T) {
 	out, err := MergeUserWorkload(nil, testUWMOptions(true))
 	if err != nil {

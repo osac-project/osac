@@ -31,6 +31,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -222,7 +223,9 @@ func announcementRecipients(ctx context.Context, announcement *privatev1.Notific
 // fanOutAnnouncement inserts one copy of the master announcement per recipient,
 // addressed to the recipient as a normal unread inbox row. The copies carry the
 // source annotation and land in the same transaction, so a failure rolls the
-// master back with them.
+// master back with them. The plan calls this a batch insert; the DAO has no
+// batch API, so the copies insert one per recipient inside the single
+// transaction — same atomicity, and fine at OSAC scale.
 func (s *PrivateNotificationsServer) fanOutAnnouncement(
 	ctx context.Context, master *privatev1.Notification) error {
 	users, err := announcementRecipients(ctx, master)
@@ -231,7 +234,9 @@ func (s *PrivateNotificationsServer) fanOutAnnouncement(
 	}
 	for _, user := range users {
 		copy := proto.Clone(master).(*privatev1.Notification)
-		copy.SetId("")
+		// Assign the id up front, the way the DAO would, so a failed insert
+		// can name the row it failed on.
+		copy.SetId(uuid.New())
 		metadata := copy.GetMetadata()
 		if metadata == nil {
 			metadata = &privatev1.Metadata{}
@@ -412,7 +417,7 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 func (s *PrivateNotificationsServer) Delete(ctx context.Context,
 	request *privatev1.NotificationsDeleteRequest) (response *privatev1.NotificationsDeleteResponse, err error) {
 	if request.GetId() == "" {
-		return nil, grpcstatus.Error(grpccodes.Internal, "object identifier is mandatory")
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
 	}
 	getRequest := &privatev1.NotificationsGetRequest{}
 	getRequest.SetId(request.GetId())

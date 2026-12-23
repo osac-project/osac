@@ -214,7 +214,7 @@ var _ = Describe("Quota warnings", func() {
 		Expect(rows).To(HaveLen(1))
 		payload := rows[0]
 		Expect(payload["kind"]).To(Equal("quota"))
-		Expect(payload["type_name"]).To(Equal("quota_warning"))
+		Expect(payload["type_name"]).To(Equal("warning"))
 		Expect(payload["severity"]).To(Equal("warning"))
 		Expect(payload["recipients"]).To(Equal([]any{"bob", "tenant1_admin"}))
 		Expect(payload["match_subscriptions"]).To(BeTrue())
@@ -233,7 +233,7 @@ var _ = Describe("Quota warnings", func() {
 
 		rows := notificationOutbox()
 		Expect(rows).To(HaveLen(1))
-		Expect(rows[0]["type_name"]).To(Equal("quota_warning"))
+		Expect(rows[0]["type_name"]).To(Equal("warning"))
 		Expect(rows[0]).ToNot(HaveKey("recipients"))
 	})
 

@@ -24,7 +24,9 @@ import (
 )
 
 // quotaWarningTypeName is the <name> segment of the quota warning event type.
-const quotaWarningTypeName = "quota_warning"
+// With kind quota it yields osac.notification.quota.warning, the documented
+// convention the publisher tests pin.
+const quotaWarningTypeName = "warning"
 
 // quotaWarning is the payload of one outbox row.
 type quotaWarning struct {

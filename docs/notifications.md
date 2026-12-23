@@ -63,8 +63,11 @@ enabled; it produces deliveries but no inbox rows.
    announcements are rejected on Kafka), stores a durable intent row, matches
    subscriptions, and creates one inbox row per `USER` recipient through the
    private API. Permanent failures go to `osac.notifications.dlq.<tenant>`.
-4. The UI lists rows through the public API. A caller sees the rows addressed
-   to them plus the master announcements; nobody sees another user's rows.
+4. The UI lists rows through the public API. A regular user sees only the rows
+   addressed to them, including their announcement copies. Platform and tenant
+   admins additionally see the recipient-less masters, limited by tenancy to
+   the tenants they administer — that is what the broadcasts panel lists.
+   Nobody sees another user's rows.
 
 The CloudEvent on the wire:
 
@@ -100,7 +103,8 @@ Four event types are published today:
 
 An announcement is a master row plus one copy per user. An admin creates the
 master through the public API: tenant admins manage tenant announcements,
-platform admins manage platform announcements. The master has no recipient.
+platform admins manage platform announcements. The master has no recipient and
+appears only in admin lists; every recipient sees their copy.
 
 On create, the server fans out in the same transaction: tenant scope reaches
 every user of the tenant, platform scope reaches every user of the platform.
@@ -129,8 +133,9 @@ channels are future work; the name anticipates them.
 
 ## CEL filters and matching
 
-Filters are CEL boolean expressions over a Notification bound as `this`. The
-same expression matches subscriptions and lists in the API.
+Filters are CEL boolean expressions over a Notification bound as `this`.
+Subscriptions match with cel-go; the API's List translates the same expression
+shapes to SQL.
 
 Available fields include `this.spec.kind`, `this.spec.severity`,
 `this.spec.type`, `this.spec.title`, `this.spec.source`,
@@ -148,6 +153,9 @@ this.spec.object.cluster.id != ""
 this.spec.object.compute_instance.id == "vm-42" && this.spec.severity == 3
 ```
 
-String search with `contains`, `startsWith`, and `endsWith` is
-case-insensitive: `this.spec.title.contains("QUOTA")` matches a row titled
-`Quota usage at 90%`. Enum and equality filters stay exact.
+String search in List is case-insensitive: `contains`, `startsWith`, and
+`endsWith` translate to case-insensitive SQL matches, so
+`this.spec.title.contains("QUOTA")` lists a row titled `Quota usage at 90%`.
+Enum and equality filters stay exact, and an absent string field reads as the
+empty string in both engines. Subscription matching is case-sensitive today: a
+preference filter `this.spec.title.contains("quota")` does not match that row.

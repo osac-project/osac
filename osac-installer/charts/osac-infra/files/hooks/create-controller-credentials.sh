@@ -5,6 +5,7 @@ KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 OSAC_NAMESPACE="${OSAC_NAMESPACE:?OSAC_NAMESPACE is required}"
 SECRET_NAME="keycloak-client-secrets"
 CRED_SECRET_NAME="fulfillment-controller-credentials"
+NOTIFICATIONS_CRED_SECRET_NAME="osac-notifications-credentials"
 
 echo "Creating ${CRED_SECRET_NAME} in ${OSAC_NAMESPACE}..."
 
@@ -26,6 +27,25 @@ oc create secret generic "${CRED_SECRET_NAME}" \
     --dry-run=client -o yaml | oc apply -f -
 
 echo "${CRED_SECRET_NAME} created in ${OSAC_NAMESPACE}"
+
+# Publish the credentials the notifications service uses for its
+# client_credentials token exchange with the fulfillment private API.
+echo "Reading osac-notifications secret from ${SECRET_NAME}..."
+NOTIFICATIONS_CLIENT_SECRET=$(oc get secret "${SECRET_NAME}" -n "${KEYCLOAK_NAMESPACE}" \
+    -o jsonpath='{.data.osac-notifications}' | base64 -d)
+
+[[ -n "${NOTIFICATIONS_CLIENT_SECRET}" ]] || {
+    echo "ERROR: Could not read osac-notifications from ${SECRET_NAME} in ${KEYCLOAK_NAMESPACE}" >&2
+    exit 1
+}
+
+oc create secret generic "${NOTIFICATIONS_CRED_SECRET_NAME}" \
+    --from-literal=client-id=osac-notifications \
+    --from-literal=client-secret="${NOTIFICATIONS_CLIENT_SECRET}" \
+    -n "${OSAC_NAMESPACE}" \
+    --dry-run=client -o yaml | oc apply -f -
+
+echo "${NOTIFICATIONS_CRED_SECRET_NAME} created in ${OSAC_NAMESPACE}"
 
 # Publish the dedicated credential for the AAP bootstrap pod. The job runner
 # receives its own runtime file from AAP Controller.

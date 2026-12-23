@@ -68,17 +68,27 @@ spec:
             oc create secret generic keycloak-client-secrets \
               --from-literal=osac-controller="$(openssl rand -base64 18)" \
               --from-literal=osac-admin="$(openssl rand -base64 18)" \
-              --from-literal=osac-csi-driver="$(openssl rand -base64 18)"
-          elif ! oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-csi-driver}' | grep -q .; then
-            echo "patching keycloak-client-secrets to add osac-csi-driver key"
-            CSI_DRIVER_NEW=$(openssl rand -base64 18)
-            oc patch secret keycloak-client-secrets \
-              -p "{\"data\":{\"osac-csi-driver\":\"$(printf '%s' "${CSI_DRIVER_NEW}" | base64 -w0)\"}}"
+              --from-literal=osac-csi-driver="$(openssl rand -base64 18)" \
+              --from-literal=osac-notifications="$(openssl rand -base64 18)"
+          else
+            if ! oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-csi-driver}' | grep -q .; then
+              echo "patching keycloak-client-secrets to add osac-csi-driver key"
+              CSI_DRIVER_NEW=$(openssl rand -base64 18)
+              oc patch secret keycloak-client-secrets \
+                -p "{\"data\":{\"osac-csi-driver\":\"$(printf '%s' "${CSI_DRIVER_NEW}" | base64 -w0)\"}}"
+            fi
+            if ! oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-notifications}' | grep -q .; then
+              echo "patching keycloak-client-secrets to add osac-notifications key"
+              NOTIFICATIONS_NEW=$(openssl rand -base64 18)
+              oc patch secret keycloak-client-secrets \
+                -p "{\"data\":{\"osac-notifications\":\"$(printf '%s' "${NOTIFICATIONS_NEW}" | base64 -w0)\"}}"
+            fi
           fi
           CONTROLLER_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-controller}' | base64 -d)
           ADMIN_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-admin}' | base64 -d)
           CSI_DRIVER_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-csi-driver}' | base64 -d)
-          [[ -n "${CONTROLLER_SECRET}" && -n "${ADMIN_SECRET}" && -n "${CSI_DRIVER_SECRET}" ]] || { echo "ERROR: keycloak-client-secrets is missing an OSAC client credential" >&2; exit 1; }
+          NOTIFICATIONS_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-notifications}' | base64 -d)
+          [[ -n "${CONTROLLER_SECRET}" && -n "${ADMIN_SECRET}" && -n "${CSI_DRIVER_SECRET}" && -n "${NOTIFICATIONS_SECRET}" ]] || { echo "ERROR: keycloak-client-secrets is missing an OSAC client credential" >&2; exit 1; }
           [[ -n "${REALM_ADMIN_USERNAME}" && -n "${REALM_ADMIN_PASSWORD}" ]] || { echo "ERROR: keycloak-admin-credentials is missing admin-username or admin-password" >&2; exit 1; }
           # OSAC-3884: Keycloak rejects an absolute browser callback when the
           # osac-ui client's redirectUris are relative, so the UI's real URL is
@@ -102,6 +112,7 @@ spec:
             -e "s#__OSAC_CONTROLLER_CLIENT_SECRET__#${CONTROLLER_SECRET}#" \
             -e "s#__OSAC_ADMIN_CLIENT_SECRET__#${ADMIN_SECRET}#" \
             -e "s#__OSAC_CSI_DRIVER_CLIENT_SECRET__#${CSI_DRIVER_SECRET}#" \
+            -e "s#__OSAC_NOTIFICATIONS_CLIENT_SECRET__#${NOTIFICATIONS_SECRET}#" \
             -e "s#__OSAC_REALM_ADMIN_USERNAME__#$(escape_sed_replacement "$(json_escape_string "${REALM_ADMIN_USERNAME}")")#" \
             -e "s#__OSAC_REALM_ADMIN_PASSWORD__#$(escape_sed_replacement "$(json_escape_string "${REALM_ADMIN_PASSWORD}")")#" \
             -e "s#__OSAC_UI_URL__#$(escape_sed_replacement "${OSAC_UI_URL}")#g" \

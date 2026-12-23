@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly/react-core';
+import {
+  EmptyState,
+  EmptyStateActions,
+  EmptyStateBody,
+  EmptyStateFooter,
+  Flex,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
@@ -9,6 +17,7 @@ import {
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import ResourceActionsMenu, {
   type ResourceAction,
@@ -93,6 +102,15 @@ const NotificationSubscriptionsPanel = () => {
 
   return (
     <Stack hasGutter>
+      {subscriptions.length > 0 ? (
+        <StackItem>
+          <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
+            <CreateButton service={NotificationSubscriptions} to="/notifications/rules/create">
+              {t('Create notification rule')}
+            </CreateButton>
+          </Flex>
+        </StackItem>
+      ) : null}
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {subscriptions.length === 0 ? (
@@ -100,6 +118,16 @@ const NotificationSubscriptionsPanel = () => {
               <EmptyStateBody>
                 {t('Create a rule to send matching notifications to a webhook.')}
               </EmptyStateBody>
+              <EmptyStateFooter>
+                <EmptyStateActions>
+                  <CreateButton
+                    service={NotificationSubscriptions}
+                    to="/notifications/rules/create"
+                  >
+                    {t('Create notification rule')}
+                  </CreateButton>
+                </EmptyStateActions>
+              </EmptyStateFooter>
             </EmptyState>
           ) : (
             <Table aria-label={t('Notification rules')} variant="compact" borders>

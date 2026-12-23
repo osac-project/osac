@@ -151,6 +151,23 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { name: 'Billing', level: 1 })).not.toBeInTheDocument();
   });
 
+  it('routes provider admins to notifications', async () => {
+    renderAppShell('/admin/notifications');
+
+    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Broadcasts' })).toBeInTheDocument();
+  });
+
+  it.each(['tenant-admin', 'tenant-user'] as const)(
+    'does not expose provider notifications to %s',
+    async (role) => {
+      renderAppShell('/admin/notifications', role);
+
+      expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Notifications' })).not.toBeInTheDocument();
+    },
+  );
+
   it('renders the storage route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/storage/backends');
 

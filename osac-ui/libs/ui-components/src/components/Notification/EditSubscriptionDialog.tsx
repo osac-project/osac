@@ -13,11 +13,7 @@ import {
 import { Formik } from 'formik';
 import * as Yup from 'yup';
 
-import {
-  type NotificationSubscription,
-  NotificationSubscriptionChannelType,
-  NotificationSubscriptions,
-} from '@osac/types';
+import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
 import { useUpdateResource } from '@osac/ui-components/api/use-resource';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
@@ -26,10 +22,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
-
-/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
-const MAX_FILTER_LENGTH = 2048;
+import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
 
 interface EditSubscriptionDialogProps {
   subscription: NotificationSubscription;
@@ -62,9 +55,17 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
     [t],
   );
 
+  const channel = subscription.spec?.channel;
+  const storedFilter = subscription.spec?.filter;
+  if (!channel || storedFilter === undefined) {
+    // The server contract stores a spec/channel on every subscription; a
+    // missing one is a bug, not a state to paper over.
+    throw new Error('notification subscription is missing its spec/channel');
+  }
+
   const initialValues = {
-    target: subscription.spec?.channel?.target ?? '',
-    filter: subscription.spec?.filter ?? '',
+    target: channel.target,
+    filter: storedFilter,
   };
 
   return (
@@ -78,20 +79,21 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
         initialValues={initialValues}
         validationSchema={validationSchema}
         onSubmit={async (values) => {
-          // channel.type must travel with the update object; the server validates it.
+          // channel.type travels with the update object because the server
+          // validates the mask; only changed spec props are sent.
+          const spec: { channel?: { type: typeof channel.type; target: string }; filter?: string } =
+            {};
+          if (values.target !== channel.target) {
+            spec.channel = { type: channel.type, target: values.target };
+          }
+          if (values.filter !== storedFilter) {
+            spec.filter = values.filter;
+          }
           try {
             await updateSubscription.mutateAsync({
               object: {
                 id: subscription.id,
-                spec: {
-                  channel: {
-                    type:
-                      subscription.spec?.channel?.type ??
-                      NotificationSubscriptionChannelType.WEBHOOK,
-                    target: values.target,
-                  },
-                  filter: values.filter,
-                },
+                spec,
               },
             });
             addToast({ title: t('Notification rule updated'), variant: 'success' });

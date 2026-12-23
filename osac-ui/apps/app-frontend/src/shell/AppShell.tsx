@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
 
@@ -17,6 +17,8 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
+import NotificationCenter from '@osac/ui-components/components/Notification/NotificationCenter';
+import { notificationsPathForRole } from '@osac/ui-components/components/Notification/notifications';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
 import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBindingRoutes';
@@ -67,13 +69,30 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const { role } = useSession();
   const { t } = useTranslation();
   const [federatedRoutes, federatedRoutesLoading] = useExtensions(isRoute);
+  const [isNotificationsOpen, setNotificationsOpen] = useState(false);
 
   const defaultRoute = defaultRouteForRole(role);
+  const notificationsPath = notificationsPathForRole(role);
 
   return (
     <Page
-      masthead={<ShellMasthead onLogout={logout} />}
+      masthead={
+        <ShellMasthead
+          onLogout={logout}
+          isNotificationsOpen={isNotificationsOpen}
+          onNotificationsToggle={() => setNotificationsOpen((current) => !current)}
+        />
+      }
       sidebar={<ShellSidebar />}
+      notificationDrawer={
+        notificationsPath ? (
+          <NotificationCenter
+            onClose={() => setNotificationsOpen(false)}
+            open={isNotificationsOpen}
+          />
+        ) : undefined
+      }
+      isNotificationDrawerExpanded={isNotificationsOpen}
       isManagedSidebar
       mainContainerId={MAIN_CONTENT_ID}
       skipToContent={

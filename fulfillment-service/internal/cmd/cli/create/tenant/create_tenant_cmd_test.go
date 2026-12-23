@@ -25,6 +25,7 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -149,6 +150,22 @@ var _ = Describe("Create tenant command", func() {
 			Expect(cmd.Long).To(ContainSubstring("create tenant example"))
 			Expect(cmd.Long).To(ContainSubstring("--domain example.com"))
 			Expect(cmd.Long).To(ContainSubstring("--output json"))
+		})
+
+		It("renders the deleted-name rule in help", func() {
+			cmd := Cmd()
+			help.Setup(cmd)
+			output := &bytes.Buffer{}
+			cmd.SetOut(output)
+			cmd.SetArgs([]string{"--help"})
+
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(output.String()).To(ContainSubstring(
+				"Deleted tenant names cannot be reused on this hub.",
+			))
+			Expect(output.String()).To(ContainSubstring(
+				"Choose a tenant name that has never been used on this hub.",
+			))
 		})
 	})
 

@@ -1,0 +1,55 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "cleanapi/cleanapi.proto";
+import "google/api/annotations.proto";
+import "osac/private/v1/spend_status_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
+
+message SpendStatusesGetRequest {
+  // The tenant whose spend status is read. The caller must be able to see the tenant. The built-in `shared` and
+  // `system` tenants hold no billing assignment and have no spend status.
+  string tenant = 1;
+
+  // The scope to read. `TENANT` is the only served scope; `PROJECT` is rejected with `INVALID_ARGUMENT` and the
+  // reason `SPEND_STATUS_PROJECT_SCOPE_UNSUPPORTED`. Unset reads as `TENANT`.
+  SpendStatusScope scope = 2;
+}
+
+message SpendStatusesGetResponse {
+  SpendStatus status = 1;
+}
+
+// Serves the spend status of tenants. Read-only.
+//
+// This is the one billing read with a public surface: a Tenant Admin may read their own tenant's status, and
+// platform administrators may read any tenant's. Every other billing service stays private and admin-only; that
+// difference is deliberate and recorded in the tenant spend status design (OSAC-8095).
+service SpendStatuses {
+  // Retrieves the spend status of one tenant: funding mode, balance, remaining percentage, state, provisioning
+  // eligibility, and the freshness of the answer. It succeeds with state `UNKNOWN` and a reason, without
+  // synthesizing values, when billing is not configured, the tenant has no active billing assignment, the provider
+  // lacks the spend-status capability, or the provider cannot answer.
+  rpc Get(SpendStatusesGetRequest) returns (SpendStatusesGetResponse) {
+    option (google.api.http) = {
+      get: "/api/private/v1/spend_status/{tenant}"
+      response_body: "status"
+    };
+  }
+}

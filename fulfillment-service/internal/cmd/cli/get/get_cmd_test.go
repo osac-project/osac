@@ -306,7 +306,7 @@ var _ = Describe("Get command", func() {
 		for _, child := range Cmd().Commands() {
 			names = append(names, child.Name())
 		}
-		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "storagetier", "token"))
+		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "spendstatus", "storagetier", "token"))
 	})
 
 	Describe("get command completion", func() {
@@ -320,6 +320,17 @@ var _ = Describe("Get command", func() {
 			command.SetArgs([]string{"__completeNoDesc", "get", "billingprovider"})
 			Expect(command.ExecuteContext(context.Background())).To(Succeed())
 			Expect(strings.Fields(output.String())).To(ContainElement("billingproviderstatus"))
+		})
+
+		It("completes spend status through Cobra subcommand registration", func() {
+			var output bytes.Buffer
+			command := &cobra.Command{Use: "osac"}
+			command.AddCommand(Cmd())
+			command.SetOut(&output)
+			command.SetErr(&bytes.Buffer{})
+			command.SetArgs([]string{"__completeNoDesc", "get", "spend"})
+			Expect(command.ExecuteContext(context.Background())).To(Succeed())
+			Expect(strings.Fields(output.String())).To(ContainElement("spendstatus"))
 		})
 
 	})
@@ -397,6 +408,89 @@ var _ = Describe("Get command", func() {
 				Expect(stdout).To(BeEmpty())
 			},
 			Entry("key", []string{"invented-id"}), Entry("explicit empty filter", []string{"--filter="}),
+			Entry("explicit filter", []string{"--filter=true"}), Entry("explicit false watch", []string{"--watch=false"}),
+			Entry("watch", []string{"--watch"}), Entry("invalid format", []string{"--output=invalid"}),
+		)
+	})
+
+	Describe("spend status subcommand uses one tenant-scoped Get", func() {
+		pkg := packages.PrivateV1
+		payload := `{"status":{
+			"scope": "SPEND_STATUS_SCOPE_TENANT",
+			"tenant": "p2-tenant",
+			"funding_mode": "SPEND_FUNDING_MODE_PREPAID_WALLET",
+			"balance": {"amount": "250.00", "currency": "USD"},
+			"remaining_percentage": "25.00",
+			"remaining_percentage_source": "SPEND_VALUE_SOURCE_PROVIDER",
+			"status": "SPEND_STATE_FUNDED",
+			"provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE",
+			"retrieved_at": "2026-01-02T03:04:05Z",
+			"staleness": "1.5s"
+		}}`
+
+		DescribeTable(pkg+" reads the selected tenant without identity or metadata",
+			func(format string) {
+				var calls atomic.Int32
+				stdout, err := executeGenericGet(func(method string, request, response proto.Message) error {
+					calls.Add(1)
+					Expect(method).To(Equal("/"+pkg+".SpendStatuses/Get"), "never List, Watch, or a keyed fallback")
+					fields := request.ProtoReflect().Descriptor().Fields()
+					Expect(request.ProtoReflect().Get(fields.ByName("tenant")).String()).To(Equal("p2-tenant"))
+					scope := request.ProtoReflect().Get(fields.ByName("scope"))
+					Expect(scope.Enum()).To(Equal(protoreflect.EnumNumber(1)), "tenant scope is the only served scope")
+					return protojson.Unmarshal([]byte(payload), response)
+				}, "spendstatus", "--output="+format)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(calls.Load()).To(Equal(int32(1)))
+				Expect(stdout).NotTo(BeEmpty())
+				if format == outputFormatTable {
+					Expect(strings.Fields(strings.Split(strings.TrimSpace(stdout), "\n")[0])).To(Equal([]string{
+						"TENANT", "FUNDING-MODE", "BALANCE", "REMAINING-%", "STATUS", "ELIGIBILITY", "RETRIEVED", "AGE",
+					}))
+					Expect(stdout).To(ContainSubstring("PREPAID_WALLET"))
+					Expect(stdout).NotTo(MatchRegexp(`\b(ID|NAME|DELETING)\b`))
+				}
+			},
+			Entry("table", outputFormatTable), Entry("json", outputFormatJson), Entry("yaml", outputFormatYaml),
+		)
+
+		It("uses an explicit tenant argument instead of the selected tenant", func() {
+			var calls atomic.Int32
+			_, err := executeGenericGet(func(method string, request, response proto.Message) error {
+				calls.Add(1)
+				Expect(method).To(Equal("/" + pkg + ".SpendStatuses/Get"))
+				fields := request.ProtoReflect().Descriptor().Fields()
+				Expect(request.ProtoReflect().Get(fields.ByName("tenant")).String()).To(Equal("another-tenant"))
+				return protojson.Unmarshal([]byte(payload), response)
+			}, "spendstatus", "another-tenant")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls.Load()).To(Equal(int32(1)))
+		})
+
+		It("fails loudly when the server returns no status", func() {
+			var calls atomic.Int32
+			stdout, err := executeGenericGet(func(string, proto.Message, proto.Message) error {
+				calls.Add(1)
+				return nil
+			}, "spendstatus")
+			Expect(err).To(MatchError(ContainSubstring("no status returned")))
+			Expect(calls.Load()).To(Equal(int32(1)))
+			Expect(stdout).To(BeEmpty())
+		})
+
+		DescribeTable(pkg+" rejects extra keys and generic flags before RPC",
+			func(extra []string) {
+				var calls atomic.Int32
+				args := append([]string{"spendstatus"}, extra...)
+				stdout, err := executeGenericGet(func(string, proto.Message, proto.Message) error {
+					calls.Add(1)
+					return grpcstatus.Error(codes.Internal, "subcommand validation reached RPC")
+				}, args...)
+				Expect(err).To(HaveOccurred())
+				Expect(calls.Load()).To(BeZero())
+				Expect(stdout).To(BeEmpty())
+			},
+			Entry("second key", []string{"one", "two"}), Entry("explicit empty filter", []string{"--filter="}),
 			Entry("explicit filter", []string{"--filter=true"}), Entry("explicit false watch", []string{"--watch=false"}),
 			Entry("watch", []string{"--watch"}), Entry("invalid format", []string{"--output=invalid"}),
 		)

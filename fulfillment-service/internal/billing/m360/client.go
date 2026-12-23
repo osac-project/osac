@@ -193,8 +193,12 @@ func (p pageData[T]) next() string {
 	return strconv.Itoa(p.Number + 1)
 }
 
-// getAllPages reads every page of a pricing collection, adding extra to each request.
-func getAllPages[T any](ctx context.Context, c *client, op, path string, extra url.Values) ([]T, error) {
+// fetch is one collection read of the client. Pricing collections pass get, which goes through the pricing
+// breaker; discovery collections pass getDiscovery, which stays outside it.
+type fetch func(ctx context.Context, op, path string, query url.Values, out any) error
+
+// getAllPages reads every page of a collection through fetch, adding extra to each request.
+func getAllPages[T any](ctx context.Context, read fetch, op, path string, extra url.Values) ([]T, error) {
 	var all []T
 	var token string
 	for range maxPages {
@@ -204,7 +208,7 @@ func getAllPages[T any](ctx context.Context, c *client, op, path string, extra u
 			query.Set("page", token)
 		}
 		var resp envelope[pageData[T]]
-		if err := c.get(ctx, op, path, query, &resp); err != nil {
+		if err := read(ctx, op, path, query, &resp); err != nil {
 			return nil, err
 		}
 		all = append(all, resp.Data.Content...)

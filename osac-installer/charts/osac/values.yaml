@@ -494,6 +494,16 @@ aap:
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
+  # OSAC CSI charts the storage and CSI install jobs deploy. The release
+  # pipeline stamps the version and its registry; set the refs for a mirror.
+  # Those jobs fail while a version they need is empty.
+  csiCharts:
+    driver:
+      ref: oci://ghcr.io/osac-project/charts/csi-driver
+      version: ""
+    backends:
+      ref: oci://ghcr.io/osac-project/charts/csi-backends
+      version: ""
   instanceGroups:
     clusterFulfillment:
       enabled: false

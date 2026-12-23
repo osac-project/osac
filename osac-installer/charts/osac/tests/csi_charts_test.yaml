@@ -1,0 +1,69 @@
+suite: "AAP workers: OSAC CSI chart refs and versions"
+templates:
+  - charts/aap/templates/instance-groups.yaml
+values:
+  - ../ci/default-values.yaml
+set:
+  aap.instanceGroups.clusterFulfillment.enabled: true
+  aap.instanceGroups.storageFulfillment.enabled: true
+  aap.csiCharts.driver.ref: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-chart
+  aap.csiCharts.driver.version: 1.2.3
+  aap.csiCharts.backends.ref: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-backends-chart
+  aap.csiCharts.backends.version: 1.2.4
+release:
+  name: osac
+  namespace: osac
+tests:
+  - it: gives the cluster worker the csi-driver chart only
+    documentSelector:
+      path: $[?(@.kind == "ConfigMap")].metadata.name
+      value: cluster-fulfillment-ig
+    asserts:
+      - equal:
+          path: data.OSAC_CSI_DRIVER_CHART_REF
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-chart
+      - equal:
+          path: data.OSAC_CSI_DRIVER_CHART_VERSION
+          value: "1.2.3"
+      - notExists:
+          path: data.OSAC_CSI_BACKENDS_CHART_VERSION
+
+  - it: gives the storage worker both charts
+    documentSelector: &storageConfigMap
+      path: $[?(@.kind == "ConfigMap")].metadata.name
+      value: storage-operations-ig
+    asserts:
+      - equal:
+          path: data.OSAC_CSI_DRIVER_CHART_VERSION
+          value: "1.2.3"
+      - equal:
+          path: data.OSAC_CSI_BACKENDS_CHART_REF
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-backends-chart
+      - equal:
+          path: data.OSAC_CSI_BACKENDS_CHART_VERSION
+          value: "1.2.4"
+
+  - it: takes the CSI chart keys only from csiCharts
+    set:
+      aap.instanceGroups.storageFulfillment.config.OSAC_CSI_BACKENDS_CHART_VERSION: "9.9.9"
+    asserts:
+      - failedTemplate:
+          errorPattern: "Additional property OSAC_CSI_BACKENDS_CHART_VERSION is not allowed"
+
+  - it: leaves out an empty version
+    set:
+      aap.csiCharts.driver.version: ""
+    documentSelector: *storageConfigMap
+    asserts:
+      - notExists:
+          path: data.OSAC_CSI_DRIVER_CHART_VERSION
+      - equal:
+          path: data.OSAC_CSI_DRIVER_CHART_REF
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-chart
+
+  - it: rejects an unknown csiCharts key
+    set:
+      aap.csiCharts.driver.tag: latest
+    asserts:
+      - failedTemplate:
+          errorPattern: "csiCharts"

@@ -20,6 +20,14 @@
     fail_msg: "The CSI install job needs a ClusterOrder; the resource kind is {{ cluster_order.kind | default('') }}, not ClusterOrder."
     quiet: true
 
+- name: Check the csi-driver chart version
+  ansible.builtin.assert:
+    that: cluster_csi_install_chart_version | length > 0
+    fail_msg: >-
+      No csi-driver chart version: set aap.csiCharts.driver.version, which sets
+      OSAC_CSI_DRIVER_CHART_VERSION on the job.
+    quiet: true
+
 - name: Check the ClusterOrder tenant annotation
   ansible.builtin.assert:
     that:

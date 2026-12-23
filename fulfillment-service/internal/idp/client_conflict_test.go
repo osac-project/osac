@@ -339,6 +339,22 @@ var _ = Describe("Client conflict handling", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to add user to organization group"))
 		})
+
+		It("reports a missing user when organization membership returns 404", func() {
+			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode([]keycloakOrganization{
+					{ID: "org-123", Name: "shared"},
+				})
+			})
+			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/members", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+			})
+
+			err := client.AddUserToGroup(ctx, "shared", "user-789", "group-456")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("User does not exist"))
+		})
 	})
 
 	Describe("RemoveUserFromGroup", func() {

@@ -395,6 +395,11 @@ func (c *Client) ensureOrganizationMember(ctx context.Context, orgID, userUUID s
 			)
 			return nil
 		}
+		// Keycloak returns 404 when the realm user was deleted before the
+		// membership reconciliation reached this request.
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			return status.Error(codes.NotFound, "User does not exist")
+		}
 		return fmt.Errorf("failed to add user to organization: %w", err)
 	}
 	defer response.Body.Close()

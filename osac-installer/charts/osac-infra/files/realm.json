@@ -3401,6 +3401,7 @@
   "dockerAuthenticationFlow": "docker auth",
   "firstBrokerLoginFlow": "first broker login",
   "attributes": {
+    "allowedProtocolMapperTypesForClientAdministrators": "oidc-hardcoded-claim-mapper,oidc-audience-mapper",
     "cibaBackchannelTokenDeliveryMode": "poll",
     "cibaExpiresIn": "120",
     "cibaAuthRequestedUserHint": "login_hint",

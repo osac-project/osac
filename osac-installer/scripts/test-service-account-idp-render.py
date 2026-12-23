@@ -197,6 +197,8 @@ def check():
             "oidc-usersessionmodel-note-mapper",
         }.intersection(set(anonymous["allowed-protocol-mappers"]["config"]["allowed-protocol-mapper-types"]))
         assert "service_account" not in anonymous["allowed-client-templates"]["config"].get("allowed-client-scopes", [])
+        assert candidate["attributes"]["allowedProtocolMapperTypesForClientAdministrators"] == \
+            "oidc-hardcoded-claim-mapper,oidc-audience-mapper"
     setup_documents = [d for d in documents if "kind: ConfigMap\n" in d and "  name: keycloak-password-setup\n" in d]
     assert len(setup_documents) == 1
     setup_document = setup_documents[0]

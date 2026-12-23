@@ -2,10 +2,12 @@ import {
   type Notification,
   NotificationKind,
   type NotificationObjectReference,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   type NotificationSubscriptionDelivery,
 } from '@osac/types';
+import type { UserRole } from '@osac/ui-components/shellTypes';
 
 import { type CelFilter, celRequired } from '../../api/cel';
 
@@ -22,6 +24,32 @@ export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.BILLING,
 ] as const;
 
+/** True for the event-driven kinds that appear in a user's inbox. */
+export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
+  kind !== undefined && (INBOX_NOTIFICATION_KINDS as readonly NotificationKind[]).includes(kind);
+
+/** Which role may dismiss an announcement of the given scope. */
+export const canDismissAnnouncement = (
+  role: UserRole | undefined,
+  scope: NotificationScope | undefined,
+): boolean => {
+  if (scope === NotificationScope.PLATFORM) {
+    return role === 'admin';
+  }
+  if (scope === NotificationScope.TENANT) {
+    return role === 'tenant-admin';
+  }
+  return false;
+};
+
+/** Inbox items may be dismissed by their reader; announcements follow the scope role rules. */
+export const canDismiss = (notification: Notification, role: UserRole): boolean => {
+  if (isInboxKind(notification.spec?.kind)) {
+    return true;
+  }
+  return canDismissAnnouncement(role, notification.spec?.scope);
+};
+
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
   severity?: NotificationSeverity[];
@@ -29,13 +57,24 @@ type NotificationsListFilterCriteria = {
   search?: string;
 };
 
+/** Inbox list filter: only kinds that appear in a user's inbox (announcements are banners). */
+export const inboxListFilter = (
+  criteria: NotificationsListFilterCriteria,
+): CelFilter<Notification> =>
+  celRequired<Notification>((filter) =>
+    filter.and(
+      filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
+      notificationsListFilter(criteria),
+    ),
+  );
+
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
  * undefined when no criteria are given (the server default filter applies).
  */
 export const notificationsListFilter = (
   criteria: NotificationsListFilterCriteria,
-): string | undefined => {
+): CelFilter<Notification> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
     criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,

@@ -135,7 +135,7 @@ export const listSpokes = async (transport: Transport, signal?: AbortSignal): Pr
   for (let offset = 0; ;) {
     const { items, total } = await client.list(
       { offset, limit, filter: `${ClusterType.MAAS_SPOKE} in this.spec.cluster_types` },
-      { signal },
+      { signal, timeoutMs: SPOKE_RPC_TIMEOUT_MS },
     );
     for (const item of items) if (isSpoke(item)) spokes.set(item.id, toSpokeView(item));
     offset += items.length;

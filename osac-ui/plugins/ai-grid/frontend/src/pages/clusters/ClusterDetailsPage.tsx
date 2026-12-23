@@ -339,14 +339,18 @@ export const ClusterDetailsPage: React.FC = () => {
     setChange(undefined);
     setEditing(undefined);
     setConfirmed(undefined);
+  } else if (confirmed?.registration && loadedCluster && loadedCluster.version >= confirmed.version) {
+    setConfirmed(undefined);
   }
   const cluster = loadedCluster && previousClusterKey === clusterKey ? (confirmed ?? loadedCluster) : undefined;
 
-  /** Loads the cluster again; once the newest reload succeeds, it replaces the confirmed one. */
+  /** Provider writes use the explicit reload. Fulfillment reads replace the snapshot by version. */
   const reload = () => {
     const id = ++lastReload.current;
     void refresh().then((ok) => {
-      if (ok && id === lastReload.current) setConfirmed(undefined);
+      if (ok && id === lastReload.current) {
+        setConfirmed((current) => (current?.registration ? current : undefined));
+      }
     });
   };
 

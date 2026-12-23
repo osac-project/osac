@@ -1062,6 +1062,7 @@ it('lists registered spokes by Fulfillment ID and opens the matching details', a
   };
   const requests = setup('/extensions/ai-grid/clusters', true, async (path, init, search) => {
     if (path === `${rpc}/List`) {
+      expect(new Headers(init?.headers).get('connect-timeout-ms')).toBe('30000');
       expect(JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()))).toEqual({
         offset: 0,
         limit: 100,
@@ -1317,8 +1318,16 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
     ]),
   );
   let writes = 0;
+  let rejectReads = false;
+  let failedReads = 0;
   const reply = async (path: string, init?: RequestInit) => {
-    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    if (path === `${workloadRpc}/Get`) {
+      if (rejectReads) {
+        failedReads++;
+        return Response.json({ code: 'unavailable' }, { status: 503 });
+      }
+      return Response.json({ object: spoke });
+    }
     if (path === `${workloadRpc}/Update`) {
       writes++;
       const body = JSON.parse(await new Response(init?.body).text());
@@ -1338,6 +1347,7 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
       }
       labels.location = 'new-location';
       spoke.metadata.version = 9;
+      rejectReads = true;
       spoke.status.conditions = [
         {
           type: 'LabelsReconciled',
@@ -1379,6 +1389,18 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
       expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', location: 'new-location' },
     }),
   ]);
+
+  await waitFor(() => expect(failedReads).toBeGreaterThan(0));
+  rejectReads = false;
+  spoke.metadata.version++;
+  spoke.status.maasSpokeStatus.managedCluster.locationLabel = 'new-location';
+  spoke.status.conditions[0].status = 'True';
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  expect(await screen.findByText('The hub applied the requested cluster settings')).toBeVisible();
+  expect(screen.queryByText('observed-west')).not.toBeInTheDocument();
 
   cleanup();
   spoke.status.conditions = [

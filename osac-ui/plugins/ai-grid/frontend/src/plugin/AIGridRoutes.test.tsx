@@ -1419,6 +1419,9 @@ it('uses the requested location when re-enrolling after a conflicting edit', asy
   await user.click(add);
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   expect(writes).toBe(2);
+  expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
+    expect.objectContaining({ op: 'add', origin: 'fulfillment', stage: 'ready' }),
+  ]);
 });
 
 it('dismisses an open edit when refreshing a deleted registration', async () => {

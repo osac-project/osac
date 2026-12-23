@@ -10,5 +10,6 @@ export const useGridInventory = () => {
     () => (read ? data.filter((c) => c.aiGridEnabled).sort((a, b) => a.name.localeCompare(b.name)) : undefined),
     [data, read],
   );
-  return { clusters, clustersByName: uniqueClustersByName(data), loaded, error, updatedAt, refresh };
+  const clustersByName = useMemo(() => uniqueClustersByName(data), [data]);
+  return { clusters, clustersByName, loaded, error, updatedAt, refresh };
 };

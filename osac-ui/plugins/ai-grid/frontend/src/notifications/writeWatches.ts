@@ -257,6 +257,7 @@ export const readBack = async (
           return warning(namesMayChange(target) ? unknownCreatedNameText(target) : mismatchText(target));
         }
         break;
+      case 'add':
       case 'update':
         if (!answer) return error(goneText(target));
         if (answer.version !== target.version) {

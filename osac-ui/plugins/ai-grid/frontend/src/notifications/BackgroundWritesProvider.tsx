@@ -255,7 +255,7 @@ const isRecord = (value: unknown): value is WatchRecord =>
       (value.op === 'add' || value.op === 'update' || value.op === 'remove') &&
       (value.stage === 'ready' ||
         (value.origin === 'fulfillment' &&
-          value.op === 'update' &&
+          (value.op === 'add' || value.op === 'update') &&
           (value.stage === 'sent' || value.stage === 'readback'))));
 
 /**
@@ -711,7 +711,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
               });
             }
           }
-          if (final || changed) refreshFn(target.subject);
+          if (final || changed) refreshFn(target);
           if (final) {
             // The outcome goes to the notification center, which keeps it in storage at once,
             // before the watch's record goes: a reload in between resumes the watch, which comes to
@@ -817,7 +817,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         startWatchFn({ ...record, notificationId: id });
         return;
       }
-      refreshFn(target.subject);
+      refreshFn(target);
       const isCluster = target.subject === 'cluster';
       if (isCluster && target.origin !== 'fulfillment' && target.op === 'update' && !target.role) return;
       const watches = records.current.filter(
@@ -859,8 +859,11 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
      * Every page showing objects of this kind refetches them: the lists and each one's Get (for
      * clusters, the Clusters list, a cluster's page and the AI grid map).
      */
-    function refreshFn(subject: WriteTarget['subject']) {
-      if (subject === 'cluster') void queryClient.invalidateQueries({ queryKey: fulfillmentClustersKey });
+    function refreshFn({ subject, origin }: WriteTarget) {
+      if (subject === 'cluster' && origin === 'fulfillment') {
+        void queryClient.invalidateQueries({ queryKey: fulfillmentClustersKey });
+        return;
+      }
       const schema = { model: Models, subscription: Subscriptions, cluster: Clusters }[subject];
       void queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema, cardinality: undefined }) });
     }
@@ -939,7 +942,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         callback: async (signal) => {
           const readOriginal: ReadObject = async (subject, id) => {
             const answer = await read(subject, id, signal, target.origin);
-            if (answer && target.op === 'update' && answer.version <= 0) {
+            if (answer && (target.op === 'update' || target.op === 'add') && answer.version <= 0) {
               throw new ConnectError(`The original API did not return a version for ${subject} ${id}.`, Code.DataLoss);
             }
             return answer;
@@ -1016,7 +1019,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       if (
         origin === 'fulfillment' &&
         target.subject === 'cluster' &&
-        (!fulfillmentTransport || target.op !== 'update' || target.resend)
+        (!fulfillmentTransport || !['add', 'update'].includes(target.op) || target.resend)
       ) {
         throw new ConnectError(
           'Fulfillment write recovery is unavailable for this operation.',

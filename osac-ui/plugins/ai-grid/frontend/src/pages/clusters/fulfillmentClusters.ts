@@ -49,9 +49,9 @@ export const toSpokeView = (object: WorkloadCluster): ClusterView => {
       reconciliation: condition && { status: condition.status, reason: condition.reason, message: condition.message },
       provisioning: managed?.provisioning,
       monitoringClaims: {
-        'platform.open-cluster-management.io': managed?.platform ?? '',
-        'version.openshift.io': managed?.openshiftVersionClaim ?? '',
-        'apiserverurl.openshift.io': managed?.monitoringApiServerUrl ?? '',
+        ...(managed?.platform && { 'platform.open-cluster-management.io': managed.platform }),
+        ...(managed?.openshiftVersionClaim && { 'version.openshift.io': managed.openshiftVersionClaim }),
+        ...(managed?.monitoringApiServerUrl && { 'apiserverurl.openshift.io': managed.monitoringApiServerUrl }),
       },
     },
     statusMessage: unreachable?.message || lostAvailability?.message || managed?.stateMessage || undefined,

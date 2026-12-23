@@ -173,8 +173,9 @@ def test_windows_user_data_secret_non_utf8_is_rejected(jwt_grpc_tenant1: GRPCCli
         message = grpc_error_message(error.value)
         found = "has an unsupported encoding; UTF-8 is required" in message
         assert found, "the non-UTF-8 userdata was rejected without the encoding message"
-        leaked = _encode_userdata(userdata) in message or "unattend" in message or "<root" in message
-        assert not leaked, "the rejection message echoed submitted bytes"
+        output = (error.value.stderr or "") + (error.value.stdout or "")
+        leaked = _encode_userdata(userdata) in output or "unattend" in output or "<root" in output
+        assert not leaked, "the rejection output echoed submitted bytes"
         leaked = bool(_secrets_named(grpc, name))
         assert not leaked, "the rejected non-UTF-8 userdata left a Secret behind"
     finally:
@@ -196,8 +197,9 @@ def test_file_entity_directive_rejection_is_content_free(jwt_grpc_tenant1: GRPCC
         message = grpc_error_message(error.value)
         found = "contains a prohibited XML directive" in message
         assert found, "the directive input was rejected without the directive message"
-        leaked = sentinel in message or "file:///etc/hostname" in message
-        assert not leaked, "the rejection message echoed the sentinel or the entity URI"
+        output = (error.value.stderr or "") + (error.value.stdout or "")
+        leaked = sentinel in output or "file:///etc/hostname" in output
+        assert not leaked, "the rejection output echoed the sentinel or the entity URI"
         leaked = bool(_secrets_named(grpc, name))
         assert not leaked, "the rejected directive userdata left a Secret behind"
     finally:

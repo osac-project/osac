@@ -9,11 +9,11 @@ uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py
 
 The standard VMaaS sanity selection does not run this regression file; a run
 must select the regression tier or the `regression` marker explicitly. The
-suite uses the shared E2E Keycloak tenant-user CLI fixture (`jwt_cli_user`)
-and the `osac` CLI built from the cluster's git ref, against the public
+cases authenticate as the Keycloak tenant1 user through the shared
+`jwt_grpc_tenant1` fixture, which drives grpcurl against the public
 Fulfillment API, PostgreSQL and Vault of the deployed stack. The operator,
-AAP and providers are not exercised: the cases prove the installed API/CLI
-contract, not Windows guest boot or GUI behavior.
+AAP and providers are not exercised: the cases prove the installed public
+API validation contract, not Windows guest boot or GUI behavior.
 
 These tests create and delete Secrets in the configured deployment. Check the
 target before a run; an uncertain creation or failed cleanup can require

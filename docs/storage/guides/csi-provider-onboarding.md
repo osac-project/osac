@@ -110,6 +110,10 @@ Decide the following before touching code; each affects several components:
    [Multitenancy requirements](#multitenancy-requirements).
 4. **Node plugin model.** Some vendors serve a single plugin per process and
    need separate deployments per protocol (VAST block vs NFS); note this early.
+5. **Vendor parameters.** Does the provider need settings that must reach its
+   CSI driver on every volume (export paths, pool names, target portals)?
+   Plan them as StorageBackend parameters — see
+   [Backend parameters](#backend-parameters).
 
 **Why step one of the process is an API change:** the provider list is a
 closed enum in the API (`buf.validate` `in: ["vast", "netapp", "pure",
@@ -129,7 +133,7 @@ touch each one.
 
 | # | Touchpoint | Location | What goes there |
 |---|---|---|---|
-| 1 | Provider enum + UI choices | `proto/private/osac/private/v1/storage_backend_type.proto` | provider key, display name |
+| 1 | Provider enum + UI choices | `proto/private/osac/private/v1/storage_backend_type.proto` | provider key, display name, parameters map if the vendor needs one |
 | 2 | Generated trees | `proto/public/`, `proto/gen/` | regenerated, committed |
 | 3 | Vendor controller chart | `osac-csi-driver/charts/csi-backends/templates/<vendor>-controller.yaml`, `values.yaml` | Deployment + Service (`:50051`), vendor values |
 | 4 | Node DaemonSet | `osac-csi-driver/charts/csi-driver/templates/<vendor>-node.yaml` | vendor node plugin container |
@@ -142,6 +146,53 @@ touch each one.
 | 11 | Installer | `osac-installer/charts/osac/values.yaml` (`operator.vendorControllers`) | operator-side endpoints |
 | 12 | Console | pinned UI bindings baseline, i18n keys, page tests (`osac-ui/`) | provider visible in the StorageBackend page |
 | 13 | Provider page | `docs/storage/providers/<vendor>.md` | requirements, tenancy declaration |
+
+## Backend parameters
+
+A StorageBackend can carry vendor-specific settings that must reach the
+vendor's CSI driver. The intended shape is a generic `parameters` map on
+`StorageBackendSpec`: entries are opaque to OSAC and are copied into every
+StorageClass resolved from that backend, so they reach the vendor
+controller and node plugin through the CSI volume context. See
+[StorageBackend](../concepts/storagebackend.md) for the field reference.
+
+The rule of thumb:
+
+- **Cross-vendor concepts get strong types.** Anything every provider can
+  express — today, StorageTier's `encryptionEnabled`
+  (`storage_tier_type.proto`) — is a first-class field with validation and
+  console support.
+- **Vendor-specific settings go in the generic map.** Anything only one
+  vendor understands (a VAST `vipPoolName`, a Trident export path, an
+  iSCSI target portal) is a map entry that only the vendor's provisioner
+  and CSI driver interpret.
+
+**The generic map does not exist yet.** `StorageBackendSpec` today has
+`provider`, `description`, `endpoint`, `credentials` and `cspManaged`
+only. If the provider being onboarded needs vendor-specific StorageClass
+parameters, add the map in Phase 1 and carry it through:
+
+1. **Phase 1** — add the map to `StorageBackendSpec` (for example
+   `map<string, string> parameters`) in the same proto change as the
+   provider key. Keep it opaque: OSAC stores, merges and passes the
+   entries through, but never interprets them.
+2. **Phase 3** — the provisioner merges the backend's parameters into the
+   vendor `CreateVolume` request (the `parameters.*` fields of the wire
+   contract recorded in Phase 2).
+3. **Phase 5** — the AAP StorageClass task copies the backend's parameters
+   into every per-tenant `osac-<tenant>-<tier>` class it creates, next to
+   `osac.tier` and `tenant`. Today that task writes only `osac.tier` and
+   `tenant` and its immutable-field check rejects anything else
+   (`csi_driver_install/tasks/storage_classes.yaml`); extend both.
+
+What to expect when onboarding a tenant: the parameters are set by the
+Cloud Provider Admin on the backend; tenants select only the tier by name
+and never modify them. Every tenant's StorageClass on that backend carries
+the same backend parameters. StorageClass parameters are immutable in
+Kubernetes, so changing a backend parameter means recreating the affected
+per-tenant classes — the AAP task reports the conflict instead of
+modifying an existing class in place, and already-provisioned volumes are
+not touched.
 
 ## The process
 
@@ -160,6 +211,9 @@ go build ./...
 
 Commit the source and both generated trees; CI checks freshness. Validate the
 affected consumers (fulfillment-service, osac-operator, osac-csi-driver).
+If the provider needs vendor-specific StorageClass parameters, add the
+generic backend parameters map in the same change — see
+[Backend parameters](#backend-parameters).
 
 At this point the provider exists in the API but is deliberately advertised
 nowhere. A StorageBackend using the new key can be created, but volumes will
@@ -229,6 +283,31 @@ the provider key, where the registry is built in `osac-operator/cmd/main.go`
 from `OSAC_VENDOR_CONTROLLERS`. `VastVendorProvisioner` is the reference
 implementation for the shared-controller model; `PureVendorProvisioner` for
 the hub-operated, per-tenant-controller model (routed `none`).
+
+**What belongs in a provisioner.** The `VendorProvisioner` interface, the
+registry and the reconcile flow are generic; per-vendor files exist because
+three things genuinely differ per vendor:
+
+- **Where the controller runs.** `VastVendorProvisioner` dials a shared
+  controller Service per routing key; `PureVendorProvisioner` dials a
+  per-tenant controller on the hub whose endpoint comes from the tenant's
+  hub Secret; `LvmsVendorProvisioner` creates TopoLVM `LogicalVolume` CRs
+  and makes no gRPC calls at all.
+- **How credentials and endpoints are sourced.** Each vendor defines the
+  shape of its per-tenant hub Secret (`vast-tenant-config-<tenant>`,
+  `pure-tenant-config-<tenant>`) and how those values reach the CSI request
+  — per-request secrets, headers, or a dedicated controller.
+- **The `CreateVolume` parameter mapping** — the wire contract recorded in
+  Phase 2 — and what state must be returned in `VendorContext` so retries
+  and deletion stay idempotent.
+
+Keep vendor-specific code to those three things. If the provider being
+onboarded is a standard CSI gRPC controller reachable at a shared Service
+with backend credentials, reuse the existing machinery and add only the
+parameter mapping — do not copy a provisioner file; if two implementations
+share logic, extract it. The long-term goal is a generic CSI provisioner
+parameterized by vendor configuration; a new provider should not introduce
+a new controller or credential model without strong justification.
 
 Any vendor-specific parameters the attach path needs later (e.g. VAST
 `subsystem`, `vip_pool_name`) must be returned in
@@ -342,6 +421,9 @@ entry silently disables tenant-cluster installation of that provider. The
 StorageClass task in the same role creates the per-tenant classes
 (`osac-<tenant>-<tier>`, labeled `osac.openshift.io/tenant` and
 `osac.openshift.io/storage-tier`, parameters `osac.tier` and `tenant`).
+If the backend carries vendor parameters, extend this task to copy them
+into each class and update its immutable-field check accordingly — see
+[Backend parameters](#backend-parameters).
 
 ```bash
 cd osac-aap
@@ -383,7 +465,28 @@ would be selectable and fail at provision time.
 
 ## Multitenancy requirements
 
-A provider integration must preserve the tenant isolation chain end to end:
+OSAC's storage tenant isolation is defined by the
+[tenancy models](../tenancy/):
+
+- In [dedicated tenancy](../tenancy/dedicated.md), isolation is enforced by
+  the storage system's own tenant boundary — separate accounts, virtual
+  machines or pools, depending on the provider. One OSAC tenant maps to one
+  storage-side tenant with its own credentials and classes.
+- In [shared tenancy](../tenancy/shared.md), many OSAC tenants map to a
+  single storage-side tenant. The `osac.openshift.io/tenant=csp-managed`
+  label is a resolution convention, **not** a security boundary; isolation
+  within the shared storage tenant is the storage operator's
+  responsibility.
+
+The [responsibility matrix](../architecture/responsibility-matrix.md)
+records who owns each resource in each model and the guarantees that follow
+from it. A provider integration must either implement the dedicated
+boundary itself — through per-tenant credentials or per-tenant scoping
+constructs — or state clearly that it supports only the shared model, with
+the CSP responsible for intra-tenant isolation.
+
+Beyond that definition, a provider integration must preserve the tenant
+isolation chain end to end:
 
 ```text
 tenant ── StorageClass (osac.openshift.io/tenant label, tenant parameter)
@@ -428,10 +531,7 @@ tenant ── StorageClass (osac.openshift.io/tenant label, tenant parameter)
 **Tenancy declaration.** The provider page (Phase 6) must state: which
 [tenancy model](../tenancy/) the integration uses, what the vendor
 enforces as the storage-side tenant boundary, and what a tenant sees when
-provisioning fails. In the shared model, the `osac.openshift.io/tenant=csp-managed`
-label is a resolution convention, not a security boundary: intra-tenant
-isolation on the shared storage tenant remains the storage operator's
-responsibility (see [tenancy/shared.md](../tenancy/shared.md)).
+provisioning fails.
 
 ## Verification without a real backend
 
@@ -467,6 +567,10 @@ this list is a complete contribution, regardless of how it is sliced:
 - [ ] Vendor controller and node deployments derive from the vendor's
       official driver — images pinned, sidecars dropped, deviations from the
       vendor chart documented in template comments
+- [ ] Vendor-specific StorageClass parameters, if any, are carried on the
+      StorageBackend — strong types for cross-vendor concepts, the generic
+      parameters map for vendor-specific ones — and reach the per-tenant
+      StorageClasses
 - [ ] `VendorProvisioner` implemented, registered, and covered by
       Envtest-backed tests; wire contract recorded in `charts/csi-backends/README.md`
 - [ ] Both CSI charts lint; CSI sanity passes; node socket path identical in

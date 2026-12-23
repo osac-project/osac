@@ -19,7 +19,7 @@ FROM quay.io/openshift/origin-cli:4.20.0@sha256:a983a2865a8c82fad779eb362f45e31d
 # The shipped E2E fixtures create resources through the osac CLI.
 # Build it from the same source tree so the image and the checked-out tests
 # agree on the client behavior.
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27 AS osac
+FROM registry.access.redhat.com/ubi9/go-toolset:1.27@sha256:e4d929b06a0eb3388e3cd3ffa031f405e3c42426e1b04d3641dae07b89abd195 AS osac
 
 # Create the output directory as root, then build as the image's non-root
 # UID. The copied sources already belong to that user.
@@ -37,7 +37,7 @@ RUN GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/osac ./c
 
 # The builder carries the compilers needed to build source distributions on
 # architectures without a manylinux wheel.
-FROM registry.access.redhat.com/ubi9/python-312:latest AS builder
+FROM registry.access.redhat.com/ubi9/python-312:latest@sha256:8af138138d662b4a48329dcc7ea681390d0dad4b8b4e91beddcf89d089b552d8 AS builder
 
 # The base image runs as UID 1001, which cannot write the work directory that
 # the build creates as root. Build as root here only; the runtime stage drops
@@ -47,11 +47,25 @@ USER 0
 WORKDIR /opt/osac
 
 COPY pyproject.toml ./
+COPY tests/conformance/requirements.txt ./requirements.txt
+COPY tests/conformance/requirements-build.txt ./requirements-build.txt
 COPY tests ./tests
-RUN python3 -m pip install --no-cache-dir --no-compile --prefix=/runtime .
+
+# The build backend is installed in the builder's system environment so the
+# project can be installed without build isolation fetching unpinned packages.
+RUN python3 -m pip install --no-cache-dir --require-hashes \
+    -r requirements-build.txt
+
+# Runtime dependencies and the project itself are installed from locked,
+# hash-verified requirements; pip never resolves a floating dependency here.
+RUN python3 -m pip install --no-cache-dir --no-compile --require-hashes --no-deps \
+    --prefix=/runtime -r requirements.txt
+
+RUN python3 -m pip install --no-cache-dir --no-compile --no-deps --no-build-isolation \
+    --prefix=/runtime .
 
 # The runtime is the minimal UBI 9 Python base, not a builder image.
-FROM registry.access.redhat.com/ubi9/python-312-minimal:latest
+FROM registry.access.redhat.com/ubi9/python-312-minimal:latest@sha256:3b1420c115a2f9030683f9faf34c360b40ff17222690a0d764c9de4f71064be3
 
 # The release the image tests. ``osac-conformance run`` refuses an image whose
 # label or tag disagrees with ``osacRelease`` and the installed release.

@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -24,6 +25,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -39,6 +41,38 @@ func ownedComputeFixture(co *v1alpha1.ClusterOrder, name, id string) *privatev1.
 	}.Build(), Status: privatev1.ComputeInstanceStatus_builder{}.Build()}.Build()
 }
 
+func readyComputeFixture(co *v1alpha1.ClusterOrder, now time.Time, providerNetworking bool) *privatev1.ComputeInstance {
+	ci := ownedComputeFixture(co, "vm-worker", "vm-id")
+	conditions := make([]*privatev1.ComputeInstanceCondition, 0, 4)
+	for _, kind := range []privatev1.ComputeInstanceConditionType{
+		privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+		privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+		privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_READY,
+		privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY,
+	} {
+		conditions = append(conditions, privatev1.ComputeInstanceCondition_builder{
+			Type: kind, Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			LastTransitionTime: timestamppb.New(now),
+		}.Build())
+	}
+	ci.GetStatus().SetConditions(conditions)
+	name := "default"
+	ci.SetSpec(privatev1.ComputeInstanceSpec_builder{}.Build())
+	if providerNetworking {
+		name = "tenant"
+		ci.GetSpec().SetNetworkAttachments([]*privatev1.ComputeNetworkAttachment{
+			privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: proofSubnetID}.Build()}.Build(),
+		})
+		ci.GetStatus().SetComputeNetworkAttachmentStatuses([]*privatev1.ComputeNetworkAttachmentStatus{
+			privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: proofSubnetID, IpAddress: proofLease}.Build(),
+		})
+	}
+	ci.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
+		privatev1.ComputeInstanceInterfaceStatus_builder{Name: name, MacAddress: proofMAC, IpAddress: proofLease}.Build(),
+	})
+	return ci
+}
+
 // computeStageClient stores ComputeInstances in memory for worker recovery tests.
 // responseErr simulates a lost Create response after the instance is stored.
 type computeStageClient struct {
@@ -46,6 +80,8 @@ type computeStageClient struct {
 	instances   []*privatev1.ComputeInstance
 	created     []*privatev1.ComputeInstance
 	deletes     int
+	gets        int
+	getErr      error
 	responseErr error
 }
 
@@ -77,6 +113,10 @@ func (f *computeStageClient) CreateComputeInstance(ctx context.Context, obj *pri
 }
 
 func (f *computeStageClient) GetComputeInstance(_ context.Context, id string) (*privatev1.ComputeInstance, error) {
+	f.gets++
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
 	for _, instance := range f.instances {
 		if instance.GetId() == id {
 			return instance, nil
@@ -129,7 +169,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		prev := co.Status.Workers[0]
 		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev, inputs, &workerObservation{
 			instances: map[v1alpha1.WorkerKind]*instanceObservation{
-				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
+				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerAdapter{fulfillment: fc}, nil),
 			},
 		})
 		Expect(err).To(HaveOccurred())
@@ -163,7 +203,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		prev := co.Status.Workers[0]
 		_, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev, inputs, &workerObservation{
 			instances: map[v1alpha1.WorkerKind]*instanceObservation{
-				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
+				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerAdapter{fulfillment: fc}, nil),
 			},
 		})
 		Expect(err).NotTo(HaveOccurred())
@@ -180,7 +220,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev,
 			workerCreationInputs{image: image, ignition: ignition}, &workerObservation{
 				instances: map[v1alpha1.WorkerKind]*instanceObservation{
-					v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
+					v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerAdapter{fulfillment: fc}, nil),
 				},
 			})
 		Expect(stop).To(BeFalse())

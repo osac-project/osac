@@ -207,7 +207,7 @@ var _ = It("ends the invocation after a teardown mutation", func() {
 	agent.SetUID("old")
 	agent.SetLabels(map[string]string{workerNameLabel: w.Name})
 	Expect(r.Create(context.Background(), agent)).To(Succeed())
-	o := indexWorkerBMIs(r, nil)
+	o := indexWorkerBMIs(r, co, nil)
 	o.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}
 	stop, err := r.reconcileWorkerTeardown(context.Background(), co)
 	Expect(err).NotTo(HaveOccurred(), "Agent mutation must end the invocation: stop=%v err=%v deletes=%d", stop, err, fc.deletes)
@@ -362,7 +362,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 				other.SetUID("other-uid")
 				Expect(r.Create(context.Background(), other)).To(Succeed())
 			}
-			o := indexWorkerBMIs(r, nil)
+			o := indexWorkerBMIs(r, co, nil)
 			o.agents = &unstructured.UnstructuredList{} // Deliberate cached omission.
 			for range 2 {
 				kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})

@@ -54,7 +54,7 @@ func (r *Reconciler) listAgents(ctx context.Context, co *v1alpha1.ClusterOrder) 
 }
 
 // projectAgentWorkerPhases is the single pure Agent-phase projection: it neither
-// checks BMI existence, patches Agents, nor modifies the input workers or their
+// checks instance existence, patches Agents, nor modifies the input workers or their
 // identity/retry fields. Readiness comes only from a unique compatible
 // established binding; an absent, ambiguous or invalid association fails closed
 // (ambiguous stays WaitingForAgent; invalid is returned as an error). Protected
@@ -96,7 +96,7 @@ func projectAgentWorkerPhases(
 }
 
 func eligibleForAgentObservation(w v1alpha1.WorkerStatus) bool {
-	return w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.ID != "" &&
+	return w.Instance.ID != "" &&
 		w.Phase != workerPhaseFailed && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting
 }
 

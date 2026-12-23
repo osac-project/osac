@@ -5,6 +5,7 @@ package baremetalworker
 
 import (
 	"context"
+	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -14,26 +15,80 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const agentUIDAnnotation = "osac.openshift.io/agent-uid"
 
-// observeBareMetalWorkerBinding checks bare-metal provisioning and the matched
-// Agent's required network configuration before binding.
-func (r *Reconciler) observeBareMetalWorkerBinding(
-	ctx context.Context, co *v1alpha1.ClusterOrder, agent *unstructured.Unstructured,
-	bmi *privatev1.BareMetalInstance, attachments []*v1alpha1.NetworkAttachment,
-) (workerBindingStatus, error) {
-	var subnetRef string
-	if co.Spec.NetworkAttachment != nil {
-		subnetRef = co.Spec.NetworkAttachment.SubnetRef
+// bareMetalWorkerObserver interprets BareMetalInstances and physical
+// NetworkAttachment snapshots.
+type bareMetalWorkerObserver struct {
+	reader                  client.Reader
+	co                      *v1alpha1.ClusterOrder
+	networkingEnabled       bool
+	workerNetworkConfigGate bool
+	attachmentsByInstanceID map[string][]*v1alpha1.NetworkAttachment
+}
+
+// NewObserver collects physical NetworkAttachment snapshots.
+func (a bareMetalWorkerAdapter) NewObserver(
+	ctx context.Context, co *v1alpha1.ClusterOrder,
+) (workerInstanceObserver, error) {
+	o := &bareMetalWorkerObserver{
+		reader: a.reader, co: co,
+		networkingEnabled: a.networkingEnabled, workerNetworkConfigGate: a.workerNetworkConfigGate,
+		attachmentsByInstanceID: make(map[string][]*v1alpha1.NetworkAttachment),
 	}
-	status := bareMetalInstanceBindingStatus(bmi, attachments, subnetRef, r.NetworkingProvisioningEnabled)
-	if !status.prerequisitesReady || !r.WorkerNetworkConfigGate {
+	if !co.Spec.SupportsAutomaticCaaSEndpoints || !co.DeletionTimestamp.IsZero() || !a.networkingEnabled {
+		return o, nil
+	}
+	if a.reader == nil {
+		return nil, fmt.Errorf("worker observation reader is not configured")
+	}
+	attachments := &v1alpha1.NetworkAttachmentList{}
+	if err := a.reader.List(ctx, attachments, client.InNamespace(a.networkingNamespace)); err != nil {
+		return nil, workerReadError{fmt.Errorf("observing worker NetworkAttachments: %w", err)}
+	}
+	for i := range attachments.Items {
+		attachment := &attachments.Items[i]
+		if attachment.Spec.Target.Kind != v1alpha1.NetworkAttachmentTargetBareMetalInstance || attachment.Spec.Target.ID == "" {
+			continue
+		}
+		id := attachment.Spec.Target.ID
+		o.attachmentsByInstanceID[id] = append(o.attachmentsByInstanceID[id], attachment)
+	}
+	return o, nil
+}
+
+func (o *bareMetalWorkerObserver) Facts(instance workerInstance) workerFacts {
+	bmi := instance.(bareMetalInstance).BareMetalInstance
+	facts := workerFacts{registrationReadyAt: bareMetalRegistrationReadyAt(bmi, o.networkingEnabled)}
+	// Collect every attachment MAC so Agent discovery is independent of List order.
+	for _, attachment := range o.attachmentsByInstanceID[bmi.GetId()] {
+		if mac := attachment.Spec.Interface.MACAddress; mac != "" {
+			facts.discoveryMACs = append(facts.discoveryMACs, mac)
+		}
+	}
+	if !o.networkingEnabled || len(facts.discoveryMACs) == 0 {
+		facts.discoveryMACs = nicMACs(bmi)
+	}
+	return facts
+}
+
+// CheckBinding checks bare-metal readiness and the Agent's required network
+// configuration.
+func (o *bareMetalWorkerObserver) CheckBinding(
+	ctx context.Context, instance workerInstance, agent *unstructured.Unstructured,
+) (workerBindingStatus, error) {
+	bmi := instance.(bareMetalInstance).BareMetalInstance
+	var subnetRef string
+	if o.co.Spec.NetworkAttachment != nil {
+		subnetRef = o.co.Spec.NetworkAttachment.SubnetRef
+	}
+	status := bareMetalInstanceBindingStatus(bmi, o.attachmentsByInstanceID[bmi.GetId()], subnetRef, o.networkingEnabled)
+	if !status.prerequisitesReady || !o.workerNetworkConfigGate {
 		return status, nil
 	}
-	ready, err := r.bareMetalWorkerNetworkConfigReady(ctx, co, agent)
+	ready, err := o.bareMetalWorkerNetworkConfigReady(ctx, agent)
 	if err != nil {
 		return workerBindingStatus{}, err
 	}
@@ -52,16 +107,13 @@ var nmStateConfigListGVK = schema.GroupVersionKind{
 // bareMetalWorkerNetworkConfigReady checks NMStateConfig presence for this Agent
 // UID. Host application status is outside this check. A missing resource mapping
 // skips the requirement.
-func (r *Reconciler) bareMetalWorkerNetworkConfigReady(
-	ctx context.Context, co *v1alpha1.ClusterOrder, agent *unstructured.Unstructured,
+func (o *bareMetalWorkerObserver) bareMetalWorkerNetworkConfigReady(
+	ctx context.Context, agent *unstructured.Unstructured,
 ) (bool, error) {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(nmStateConfigListGVK)
-	reader := r.apiReader
-	if reader == nil {
-		reader = r.Client
-	}
-	err := reader.List(ctx, list, client.InNamespace(co.Namespace), client.MatchingLabels{
+	co := o.co
+	err := o.reader.List(ctx, list, client.InNamespace(co.Namespace), client.MatchingLabels{
 		clusterOrderLabel: co.Name,
 	})
 	if err != nil {

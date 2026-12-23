@@ -182,7 +182,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				privatev1.SecretReference_builder{Id: "key-id", Name: "key-name", Project: "proj"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
 
-			request, err := bareMetalWorkerClient{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
+			request, err := bareMetalWorkerAdapter{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
 				Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "worker-slot-1", Ignition: "{}",
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -200,7 +200,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 		It("omits the reference when the Cluster has none", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
 
-			request, err := bareMetalWorkerClient{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
+			request, err := bareMetalWorkerAdapter{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
 				Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "worker-slot-1", Ignition: "{}",
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -212,7 +212,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				privatev1.SecretReference_builder{Id: "rotated-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "stale-key"})
 
-			request, err := bareMetalWorkerClient{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
+			request, err := bareMetalWorkerAdapter{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
 				Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "worker-slot-1", Ignition: "{}",
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -233,7 +233,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			}
 			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
 
-			request, err := bareMetalWorkerClient{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
+			request, err := bareMetalWorkerAdapter{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
 				Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "worker-slot-1", Ignition: "{}",
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -257,7 +257,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			}
 			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
 
-			request, err := bareMetalWorkerClient{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
+			request, err := bareMetalWorkerAdapter{networkingEnabled: r.NetworkingProvisioningEnabled}.buildBMICreateRequest(workerCreateParams{
 				Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "worker-slot-1", Ignition: "{}",
 			})
 			Expect(err).NotTo(HaveOccurred())

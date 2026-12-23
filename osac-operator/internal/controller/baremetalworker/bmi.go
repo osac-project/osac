@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -28,35 +29,37 @@ type bareMetalInstance struct{ *privatev1.BareMetalInstance }
 func (b bareMetalInstance) IsDeleting() bool       { return bmiDeleting(b.BareMetalInstance) }
 func (b bareMetalInstance) MACAddresses() []string { return nicMACs(b.BareMetalInstance) }
 
-// bareMetalWorkerClient uses the private Fulfillment BareMetalInstance API
-// for the shared worker lifecycle.
-type bareMetalWorkerClient struct {
-	fulfillment       FulfillmentClient
-	networkingEnabled bool
+// bareMetalWorkerAdapter implements workerInstanceAdapter for BareMetalInstances.
+type bareMetalWorkerAdapter struct {
+	fulfillment             FulfillmentClient
+	networkingEnabled       bool
+	reader                  client.Reader
+	networkingNamespace     string
+	workerNetworkConfigGate bool
 }
 
-func (c bareMetalWorkerClient) Create(ctx context.Context, params workerCreateParams) (workerInstance, error) {
-	req, err := c.buildBMICreateRequest(params)
+func (a bareMetalWorkerAdapter) Create(ctx context.Context, params workerCreateParams) (workerInstance, error) {
+	req, err := a.buildBMICreateRequest(params)
 	if err != nil {
 		return nil, err
 	}
-	instance, err := c.fulfillment.CreateBareMetalInstance(ctx, req)
+	instance, err := a.fulfillment.CreateBareMetalInstance(ctx, req)
 	if err != nil || instance == nil {
 		return nil, err
 	}
 	return bareMetalInstance{instance}, nil
 }
 
-func (c bareMetalWorkerClient) Get(ctx context.Context, id string) (workerInstance, error) {
-	instance, err := c.fulfillment.GetBareMetalInstance(ctx, id)
+func (a bareMetalWorkerAdapter) Get(ctx context.Context, id string) (workerInstance, error) {
+	instance, err := a.fulfillment.GetBareMetalInstance(ctx, id)
 	if err != nil || instance == nil {
 		return nil, err
 	}
 	return bareMetalInstance{instance}, nil
 }
 
-func (c bareMetalWorkerClient) List(ctx context.Context, filter string) ([]workerInstance, error) {
-	instances, err := c.fulfillment.ListBareMetalInstances(ctx, filter)
+func (a bareMetalWorkerAdapter) List(ctx context.Context, filter string) ([]workerInstance, error) {
+	instances, err := a.fulfillment.ListBareMetalInstances(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +70,11 @@ func (c bareMetalWorkerClient) List(ctx context.Context, filter string) ([]worke
 	return result, nil
 }
 
-func (c bareMetalWorkerClient) Delete(ctx context.Context, id string) error {
-	return c.fulfillment.DeleteBareMetalInstance(ctx, id)
+func (a bareMetalWorkerAdapter) Delete(ctx context.Context, id string) error {
+	return a.fulfillment.DeleteBareMetalInstance(ctx, id)
 }
 
-func (c bareMetalWorkerClient) buildBMICreateRequest(params workerCreateParams) (*privatev1.BareMetalInstance, error) {
+func (a bareMetalWorkerAdapter) buildBMICreateRequest(params workerCreateParams) (*privatev1.BareMetalInstance, error) {
 	co, cluster, nodeSet := params.Order, params.Cluster, params.NodeRequest
 	labels := map[string]string{clusterOrderLabel: co.Name}
 	annotations := map[string]string{
@@ -80,7 +83,7 @@ func (c bareMetalWorkerClient) buildBMICreateRequest(params workerCreateParams) 
 	}
 
 	var netAttachments []*privatev1.BareMetalNetworkAttachment
-	if na := co.Spec.NetworkAttachment; c.networkingEnabled && na != nil && na.SubnetRef != "" {
+	if na := co.Spec.NetworkAttachment; a.networkingEnabled && na != nil && na.SubnetRef != "" {
 		fabricInterface := nodeRequestFabricInterface(&nodeSet)
 		if fabricInterface == "" {
 			return nil, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nodeSet.NodeSet)

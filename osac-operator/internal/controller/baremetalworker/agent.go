@@ -31,7 +31,7 @@ const (
 	agentInstanceTypeLabel  = "osac.openshift.io/instance_type"
 	agentNodeSetLabel       = "osac.openshift.io/node-set"
 
-	// DefaultAgentRegistrationTimeout is the default window a bare-metal worker
+	// DefaultAgentRegistrationTimeout is the default window a worker
 	// has to register an Agent before the registration gate fails it. The
 	// Operator chart overrides it through agentRegistration.timeout /
 	// OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT.
@@ -51,7 +51,7 @@ const (
 	eventReasonWorkerReady               = "WorkerReady"
 )
 
-// registrationTimeout returns the effective bare-metal agent registration
+// registrationTimeout returns the effective worker Agent registration
 // window: AgentRegistrationTimeout when it is positive, otherwise the default.
 func (r *Reconciler) registrationTimeout() time.Duration {
 	if r.AgentRegistrationTimeout > 0 {
@@ -212,7 +212,7 @@ func (r *Reconciler) observeAgentReadiness(
 	}
 }
 
-// matchAndBindAgents correlates unbound Agents to BMIs by MAC and performs late binding.
+// matchAndBindAgents correlates unbound Agents to workers by MAC and performs late binding.
 // It requires a unique unbound compatible candidate in both directions before patching: an
 // Agent matching several workers and several Agents matching one worker are both ambiguous and
 // bind nothing. Incompatible candidates are returned as an error so the blocker is observable.
@@ -331,7 +331,7 @@ func (r *Reconciler) caasAgentReadyForBinding(
 	if !managementReady || (r.NetworkingProvisioningEnabled && !workerAPIRecordsPublished(co)) {
 		return false, nil
 	}
-	status, err := r.observeWorkerBinding(ctx, co, *worker, agent, observation)
+	status, err := r.observeWorkerBinding(ctx, *worker, agent, observation)
 	if err != nil {
 		return false, err
 	}
@@ -372,7 +372,7 @@ func (r *Reconciler) bindAgent(
 		var status workerBindingStatus
 		var err error
 		if r.fulfillment == nil || r.apiReader == nil {
-			status, err = r.observeWorkerBinding(ctx, co, *worker, latest, observations[0])
+			status, err = r.observeWorkerBinding(ctx, *worker, latest, observations[0])
 		} else {
 			status, err = r.readFreshWorkerBinding(ctx, co, *worker, latest)
 		}
@@ -486,8 +486,8 @@ func isCAPAgentWorkerBinding(agent *unstructured.Unstructured, co *v1alpha1.Clus
 // either loses its host because no Agent was ever observed, or keeps its host and
 // reports why it is stalled. Only the first class replaces infrastructure: a new
 // host cannot satisfy a binding prerequisite. now is captured at the orchestration
-// boundary and passed in for deterministic policy evaluation. Emitting a VM worker
-// or an ID-less reservation is not eligible, so it is never bounded.
+// boundary and passed in for deterministic policy evaluation. ID-less reservations
+// are ineligible and remain unbounded.
 // A stored RegistrationDeadline is authoritative: it was derived from the observed
 // publication prerequisites, so it keeps counting even if they later regress.
 func (r *Reconciler) checkAgentRegistrationTimeout(

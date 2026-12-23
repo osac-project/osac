@@ -114,7 +114,7 @@ func associateEstablishedAgent(agents []unstructured.Unstructured, co *v1alpha1.
 
 // matchUnboundAgents resolves initial discovery from the observed snapshot: for every eligible
 // waiting worker it returns the unique unbound compatible Agent whose inventory MACs intersect
-// the worker's BMI host NICs. Ambiguity is preserved in both directions — one Agent matching
+// the worker's MAC addresses. Ambiguity is preserved in both directions — one Agent matching
 // several workers and several Agents matching one worker are both ambiguous — and an
 // already-labelled or already-bound Agent is never a MAC fallback. An incompatible candidate is
 // invalid evidence, not absence.

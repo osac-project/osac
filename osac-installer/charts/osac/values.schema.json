@@ -2471,6 +2471,120 @@
       },
       "additionalProperties": false
     },
+    "notifications": {
+      "type": "object",
+      "description": "OSAC Notifications Service configuration",
+      "properties": {
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "pullPolicy": {
+              "type": "string",
+              "enum": [
+                "Always",
+                "IfNotPresent",
+                "Never"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "replicaCount": {
+          "type": "integer",
+          "description": "Number of service replicas; keep 1, the service is a single Kafka consumer group",
+          "minimum": 0,
+          "default": 1
+        },
+        "database": {
+          "type": "object",
+          "description": "Database configuration",
+          "properties": {
+            "urlSecret": {
+              "type": "object",
+              "description": "Secret key read as the DATABASE_URL env var",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "key"
+              ],
+              "additionalProperties": false
+            },
+            "connection": {
+              "type": "array",
+              "description": "Projected volume sources for the client certificate files the database URL references (secret or configMap references)"
+            }
+          },
+          "additionalProperties": false
+        },
+        "fulfillment": {
+          "type": "object",
+          "description": "Fulfillment private API dial and OAuth2 client_credentials auth",
+          "properties": {
+            "address": {
+              "type": "string",
+              "description": "In-cluster address of the fulfillment internal API Service",
+              "default": "fulfillment-internal-api:8001"
+            },
+            "issuerUrl": {
+              "type": "string",
+              "description": "Keycloak issuer URL for the client_credentials token exchange; tpl is applied at render time against global.clusterDomain"
+            },
+            "credentials": {
+              "type": "object",
+              "description": "Secret holding the OAuth2 client credentials",
+              "properties": {
+                "secretName": {
+                  "type": "string"
+                },
+                "clientIdKey": {
+                  "type": "string"
+                },
+                "clientSecretKey": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "secretName",
+                "clientIdKey",
+                "clientSecretKey"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "kafka": {
+          "type": "object",
+          "description": "Kafka connection for the notification topics (subchart default)"
+        },
+        "certs": {
+          "type": "object",
+          "description": "TLS certificate configuration for the notifications service (subchart default)"
+        },
+        "resources": {
+          "type": "object",
+          "description": "Container resource requests and limits for the notifications service (subchart default)"
+        },
+        "global": {
+          "type": "object",
+          "description": "Helm-injected global values (passed automatically to subcharts)"
+        }
+      },
+      "additionalProperties": false
+    },
     "bmfCrds": {
       "type": "object",
       "description": "Bare Metal Fulfillment Operator CRDs configuration"

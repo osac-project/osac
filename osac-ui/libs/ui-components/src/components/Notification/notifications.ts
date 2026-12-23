@@ -11,6 +11,17 @@ import type { UserRole } from '@osac/ui-components/shellTypes';
 
 import { type CelFilter, celRequired } from '../../api/cel';
 
+/**
+ * Route for a role's notification inbox. Roles without an inbox route must not
+ * see the masthead bell or a drawer that links nowhere.
+ */
+export const notificationsPathForRole = (role: UserRole | undefined): string | undefined => {
+  if (role === 'tenant-admin' || role === 'tenant-user') {
+    return '/notifications';
+  }
+  return undefined;
+};
+
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
 
 /** Newest-first ordering supported by the notifications List RPC. */
@@ -23,6 +34,17 @@ export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.METER,
   NotificationKind.BILLING,
 ] as const;
+
+/** PatternFly NotificationDrawerListItem variant per severity; UNSPECIFIED renders as custom. */
+export const severityDrawerVariant: Record<
+  NotificationSeverity,
+  'danger' | 'warning' | 'info' | 'custom'
+> = {
+  [NotificationSeverity.UNSPECIFIED]: 'custom',
+  [NotificationSeverity.INFO]: 'info',
+  [NotificationSeverity.WARNING]: 'warning',
+  [NotificationSeverity.CRITICAL]: 'danger',
+};
 
 /** True for the event-driven kinds that appear in a user's inbox. */
 export const isInboxKind = (kind: NotificationKind | undefined): boolean =>

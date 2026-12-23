@@ -3245,6 +3245,50 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(retried.Status.Jobs[0].JobID).To(Equal(strconv.Itoa(aapFake.last(computeInstanceProvisionTask).id)))
 		})
 
+		It("should supersede an active start before launching Halted with storage context", func() {
+			const tenantName = "tenant-ci-stop-active-start"
+			createStorageTenant(tenantName, []osacv1alpha1.ResolvedStorageClass{goldSC},
+				testTenantCondition(osacv1alpha1.TenantConditionStorageReady, metav1.ConditionTrue, osacv1alpha1.TenantReasonFound))
+			spec := storageSpec("gold")
+			spec.RunStrategy = osacv1alpha1.RunStrategyAlways
+			nn := createStorageCI("test-ci-stop-active-start", tenantName, spec)
+
+			var capture triggerCapture
+			aapFake := capturingAAP(newWLFakeAAP(), &capture)
+			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
+			reconcileCI(reconciler, nn)
+			Expect(capture.count).To(Equal(1))
+			aapFake.finish(computeInstanceProvisionTask, "running", "")
+			startID := strconv.Itoa(aapFake.last(computeInstanceProvisionTask).id)
+
+			ci := getCI(nn)
+			ci.Spec.RunStrategy = osacv1alpha1.RunStrategyHalted
+			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(aapFake.cancelled).To(Equal([]string{startID}))
+			Expect(capture.count).To(Equal(1))
+			Expect(getCI(nn).Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateRunning))
+
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(capture.count).To(Equal(1))
+			Expect(getCI(nn).Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateCancelled))
+
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(capture.count).To(Equal(2))
+			Expect(capture.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{goldSC}))
+			resource := aapFake.last(computeInstanceProvisionTask).vars["resource"]
+			Expect(resource).To(HaveKeyWithValue("spec", HaveKeyWithValue("runStrategy", "Halted")))
+
+			aapFake.finish(computeInstanceProvisionTask, "running", "")
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(aapFake.cancelled).To(Equal([]string{startID}))
+			Expect(capture.count).To(Equal(2))
+		})
+
 		It("should run a failed provision job again for a new spec only once storage is ready, and keep it final for the same spec", func() {
 			const resourceName = "test-ci-failed-rerun-storage"
 			const tenantName = "tenant-ci-failed-rerun-storage"

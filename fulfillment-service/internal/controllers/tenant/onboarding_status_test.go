@@ -277,6 +277,44 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			To(Equal(OnboardingComponentStateSucceeded))
 	})
 
+	It("keeps all-success projection independent of component order", func() {
+		originalComponents := append([]onboardingComponentDefinition{}, onboardingComponents...)
+		DeferCleanup(func() {
+			onboardingComponents = originalComponents
+		})
+		onboardingComponents = []onboardingComponentDefinition{
+			{
+				component:     OnboardingComponentBreakglass,
+				conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+				pendingReason: "CredentialPersistencePending",
+			},
+			{
+				component:     OnboardingComponentSecretStorage,
+				conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+				pendingReason: "VaultProvisioningPending",
+			},
+			{
+				component:     OnboardingComponentWorkloadStorage,
+				conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+				pendingReason: "StorageReadyPending",
+			},
+			{
+				component:     OnboardingComponentNetworking,
+				conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+				pendingReason: "ResourcesPending",
+			},
+		}
+
+		status := projector.Project(tenantWith(successfulConditions()...), nil, time.Now())
+
+		Expect(status.Onboarded).To(BeTrue())
+		Expect(status.State).To(Equal(OnboardingAggregateStateOnBoarded))
+		Expect(componentState(status, OnboardingComponentBreakglass)).
+			To(Equal(OnboardingComponentStateSucceeded))
+		Expect(componentState(status, OnboardingComponentSecretStorage)).
+			To(Equal(OnboardingComponentStateSucceeded))
+	})
+
 	It("gives failure precedence over progress", func() {
 		conditions := successfulConditions()
 		conditions[1] = condition(

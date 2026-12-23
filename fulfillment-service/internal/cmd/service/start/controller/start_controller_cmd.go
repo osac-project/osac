@@ -1127,6 +1127,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Create the tenant reconciler:
 	r.logger.InfoContext(ctx, "Creating tenant reconciler")
+	tenantOnboardingProjector := tenant.NewTenantOnboardingStatusProjector()
 	tenantReconcilerFunction, err := tenant.NewFunction().
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
@@ -1136,6 +1137,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
 		SetProvisioningEnabled(r.args.networkingProvisioningEnabled).
+		SetOnboardingStatusProjector(tenantOnboardingProjector).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create tenant reconciler function: %w", err)

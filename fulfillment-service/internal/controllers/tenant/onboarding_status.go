@@ -81,32 +81,32 @@ type TenantOnboardingStatus struct {
 // Tenant conditions and attempt evidence.
 type TenantOnboardingStatusProjector struct{}
 
-var onboardingComponents = []OnboardingComponent{
-	OnboardingComponentNetworking,
-	OnboardingComponentWorkloadStorage,
-	OnboardingComponentSecretStorage,
-	OnboardingComponentBreakglass,
+type onboardingComponentDefinition struct {
+	component     OnboardingComponent
+	conditionType privatev1.TenantConditionType
+	pendingReason string
 }
 
-var onboardingConditionTypes = map[OnboardingComponent]privatev1.TenantConditionType{
-	OnboardingComponentNetworking:      privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-	OnboardingComponentWorkloadStorage: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
-	OnboardingComponentSecretStorage:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
-	OnboardingComponentBreakglass:      privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
-}
-
-var onboardingPendingReasons = map[OnboardingComponent]map[string]struct{}{
-	OnboardingComponentNetworking: {
-		"ResourcesPending": {},
+var onboardingComponents = []onboardingComponentDefinition{
+	{
+		component:     OnboardingComponentNetworking,
+		conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+		pendingReason: "ResourcesPending",
 	},
-	OnboardingComponentWorkloadStorage: {
-		"StorageReadyPending": {},
+	{
+		component:     OnboardingComponentWorkloadStorage,
+		conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+		pendingReason: "StorageReadyPending",
 	},
-	OnboardingComponentSecretStorage: {
-		"VaultProvisioningPending": {},
+	{
+		component:     OnboardingComponentSecretStorage,
+		conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+		pendingReason: "VaultProvisioningPending",
 	},
-	OnboardingComponentBreakglass: {
-		"CredentialPersistencePending": {},
+	{
+		component:     OnboardingComponentBreakglass,
+		conditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+		pendingReason: "CredentialPersistencePending",
 	},
 }
 
@@ -128,30 +128,22 @@ func (p *TenantOnboardingStatusProjector) Project(
 	}
 
 	components := make([]OnboardingComponentStatus, 0, len(onboardingComponents))
-	var secretStorageState OnboardingComponentState
-	for _, component := range onboardingComponents {
-		condition := findOnboardingCondition(conditions, onboardingConditionTypes[component])
+	for _, definition := range onboardingComponents {
+		condition := findOnboardingCondition(conditions, definition.conditionType)
 		state, reason, message := projectOnboardingComponent(
-			component,
+			definition,
 			condition,
-			attempts[component],
+			attempts[definition.component],
 			now,
 		)
-		if component == OnboardingComponentBreakglass &&
-			state == OnboardingComponentStateSucceeded &&
-			secretStorageState != OnboardingComponentStateSucceeded {
-			state, reason, message = breakglassPrerequisiteState(secretStorageState)
-		}
-		if component == OnboardingComponentSecretStorage {
-			secretStorageState = state
-		}
 		components = append(components, OnboardingComponentStatus{
-			Component: component,
+			Component: definition.component,
 			State:     state,
 			Reason:    reason,
 			Message:   message,
 		})
 	}
+	applyBreakglassPrerequisite(components)
 
 	onboarded, aggregate := aggregateOnboardingComponents(components)
 	return TenantOnboardingStatus{
@@ -174,6 +166,30 @@ func breakglassPrerequisiteState(
 		"Secret Storage did not succeed"
 }
 
+func applyBreakglassPrerequisite(components []OnboardingComponentStatus) {
+	secretStorageIndex := -1
+	breakglassIndex := -1
+	for i, component := range components {
+		switch component.Component {
+		case OnboardingComponentSecretStorage:
+			secretStorageIndex = i
+		case OnboardingComponentBreakglass:
+			breakglassIndex = i
+		}
+	}
+	if secretStorageIndex < 0 || breakglassIndex < 0 {
+		return
+	}
+	if components[breakglassIndex].State != OnboardingComponentStateSucceeded ||
+		components[secretStorageIndex].State == OnboardingComponentStateSucceeded {
+		return
+	}
+	state, reason, message := breakglassPrerequisiteState(components[secretStorageIndex].State)
+	components[breakglassIndex].State = state
+	components[breakglassIndex].Reason = reason
+	components[breakglassIndex].Message = message
+}
+
 func findOnboardingCondition(
 	conditions []*privatev1.TenantCondition,
 	conditionType privatev1.TenantConditionType,
@@ -187,7 +203,7 @@ func findOnboardingCondition(
 }
 
 func projectOnboardingComponent(
-	component OnboardingComponent,
+	definition onboardingComponentDefinition,
 	condition *privatev1.TenantCondition,
 	attempt OnboardingAttemptEvidence,
 	now time.Time,
@@ -207,22 +223,10 @@ func projectOnboardingComponent(
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED {
 		return OnboardingComponentStateFailed, condition.GetReason(), condition.GetMessage()
 	}
-	if isOnboardingPendingReason(component, condition.GetReason()) {
+	if reason := condition.GetReason(); reason == "" || reason == definition.pendingReason {
 		return OnboardingComponentStateInProgress, condition.GetReason(), condition.GetMessage()
 	}
 	return OnboardingComponentStateFailed, condition.GetReason(), condition.GetMessage()
-}
-
-func isOnboardingPendingReason(component OnboardingComponent, reason string) bool {
-	if reason == "" {
-		return true
-	}
-	reasons, ok := onboardingPendingReasons[component]
-	if !ok {
-		return false
-	}
-	_, ok = reasons[reason]
-	return ok
 }
 
 func aggregateOnboardingComponents(

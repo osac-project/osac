@@ -10,7 +10,6 @@ import {
 } from '@patternfly/react-core';
 
 import { NotificationSubscriptions } from '@osac/types';
-
 import InboxTable from '@osac/ui-components/components/Notification/InboxTable';
 import NotificationSubscriptionsPanel from '@osac/ui-components/components/Notification/NotificationSubscriptionsPanel';
 import ListPage from '@osac/ui-components/components/Page/ListPage';

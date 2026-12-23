@@ -53,9 +53,7 @@ service-by-manager matrix gate is tracked by
 
 Consumer coverage uses the same `make run` entrypoint as the cluster and
 networking suites. Scenario identifiers are attached to test reports for
-diagnostics; they do not control profile or suite selection. Current coverage,
-entrypoint mapping, and blocking gaps are tracked in the
-[`networking-scenario-matrix.md`](networking-scenario-matrix.md).
+diagnostics; they do not control profile or suite selection.
 
 ## Fixture boundaries
 

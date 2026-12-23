@@ -27,6 +27,7 @@ CONTAINER_TOOL ?= podman
 override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
 LOG_LEVEL ?= info
 PROCS ?= 4
+CRD_ESTABLISHED_TIMEOUT ?= 60
 GINKGO_LABEL_FILTER ?= caas-it
 TEST_SUITES ?= cluster networking shared bmaas
 export GINKGO_LABEL_FILTER TEST_SUITES
@@ -285,19 +286,43 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	kubectl --namespace $(NS) rollout status deployment/caas-it-netris-fake --timeout=180s
 	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1
 
-# The local CUDN, VTEP and VM API schemas are installed before OSAC starts.
+# The local CDI, CUDN, VTEP and VM API schemas are installed before OSAC starts.
 .PHONY: _networking-fixture-apis
 _networking-fixture-apis: prepare-crds
-	kubectl apply -f charts/bootstrap/crds/datavolumes.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/datavolumes.cdi.kubevirt.io
-	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
-	kubectl apply -f fixtures/ovn/vtep-crd.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/vteps.k8s.ovn.org
-	kubectl apply -f charts/crds-sources/kubevirt-virtualmachines.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
-	kubectl apply -f charts/crds-sources/kubevirt-virtualmachineinstances.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io
+	# The API server may publish CRD status.conditions after create; treat absence as pending.
+	@wait_for_crd_established() { \
+	  local crd_name="$$1" deadline=$$((SECONDS + $(CRD_ESTABLISHED_TIMEOUT))) crd_json conditions='[]' established; \
+	  while (( SECONDS < deadline )); do \
+	    if ! crd_json=$$(kubectl get crd "$$crd_name" -o json); then \
+	      printf 'ERROR: failed to read CRD %s while waiting for establishment\n' "$$crd_name" >&2; \
+	      return 1; \
+	    fi; \
+	    conditions=$$(jq -c '.status.conditions // []' <<<"$$crd_json"); \
+	    established=$$(jq -r '[.[] | select(.type == "Established") | .status][0] // empty' <<<"$$conditions"); \
+	    if [[ "$$established" == True ]]; then \
+	      printf 'customresourcedefinition.apiextensions.k8s.io/%s condition met\n' "$$crd_name"; \
+	      return 0; \
+	    fi; \
+	    if jq -e 'any(.[]; .type == "NamesAccepted" and .status == "False")' <<<"$$conditions" >/dev/null; then \
+	      printf 'ERROR: CRD %s was rejected; status.conditions: %s\n' "$$crd_name" "$$conditions" >&2; \
+	      return 1; \
+	    fi; \
+	    sleep 1; \
+	  done; \
+	  printf 'ERROR: timed out waiting for CRD %s to become Established after %ss; last status.conditions: %s\n' \
+	    "$$crd_name" "$(CRD_ESTABLISHED_TIMEOUT)" "$$conditions" >&2; \
+	  return 1; \
+	}; \
+	kubectl apply -f charts/bootstrap/crds/datavolumes.yaml; \
+	wait_for_crd_established datavolumes.cdi.kubevirt.io; \
+	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml; \
+	wait_for_crd_established clusteruserdefinednetworks.k8s.ovn.org; \
+	kubectl apply -f fixtures/ovn/vtep-crd.yaml; \
+	wait_for_crd_established vteps.k8s.ovn.org; \
+	kubectl apply -f charts/crds-sources/kubevirt-virtualmachines.yaml; \
+	wait_for_crd_established virtualmachines.kubevirt.io; \
+	kubectl apply -f charts/crds-sources/kubevirt-virtualmachineinstances.yaml; \
+	wait_for_crd_established virtualmachineinstances.kubevirt.io; \
 	kubectl apply -f fixtures/ovn/vtep.yaml
 
 # Simulator-only rebuild/load operations use the common Kind loader.

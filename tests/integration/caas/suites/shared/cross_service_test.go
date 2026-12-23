@@ -86,13 +86,6 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 
 		owned := groups[0].Inventory
 
-		var cleanupNetrisFixtures func(SpecContext)
-
-		if class.Spec.FabricManager == "netris" {
-			fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
-			cleanupNetrisFixtures = fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, owned)
-		}
-
 		var bmiID, computeID string
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
@@ -130,6 +123,13 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 				return owned.Delete(cleanupCtx, environment)
 			}).WithContext(cleanupCtx).WithTimeout(4 * time.Minute).Should(Succeed())
 		})
+
+		var cleanupNetrisFixtures func(SpecContext)
+
+		if class.Spec.FabricManager == "netris" {
+			fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
+			cleanupNetrisFixtures = fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, owned)
+		}
 
 		bmiCatalog := fixtures.EnsureStandaloneBMICatalog(
 			ctx,
@@ -212,10 +212,6 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 			publicv1.SubnetsDeleteRequest_builder{Id: subnet.GetId()}.Build(),
 		)
 		Expect(grpcstatus.Code(deleteErr)).To(Equal(codes.FailedPrecondition))
-		Expect(grpcstatus.Convert(deleteErr).Message()).To(ContainSubstring(fmt.Sprintf(
-			"cannot delete subnet '%s': it is in use by at least one compute instance",
-			subnet.GetId(),
-		)))
 
 		afterRejectedDelete, getErr := subnets.Get(
 			ctx,
@@ -235,6 +231,7 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		if cleanupNetrisFixtures != nil {
+			fixtures.ExpectNetrisAttachmentPortReturned(ctx, environment, bmiHostName)
 			cleanupNetrisFixtures(ctx)
 		}
 

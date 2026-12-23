@@ -10,13 +10,13 @@ import {
 } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import ResourceActionsMenu, {
+  type ResourceAction,
+} from '@osac/ui-components/components/Resource/ResourceActionsMenu';
 import {
   ResourceStatusLabel,
   type StatusKind,
 } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
-import ResourceActionsMenu, {
-  type ResourceAction,
-} from '@osac/ui-components/components/Resource/ResourceActionsMenu';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';

@@ -91,6 +91,7 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
+  NotificationKind,
   NotificationSchema,
   NotificationSubscriptionDeliveries,
   NotificationSubscriptionSchema,
@@ -150,7 +151,6 @@ import {
   VolumesGetResponse,
   VolumesListRequest,
   VolumesListResponse,
-  NotificationKind,
 } from '@osac/types';
 import {
   BareMetalInstanceCatalogItems,

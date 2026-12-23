@@ -353,15 +353,13 @@ func (c *NICoClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([
 	return nics, nil
 }
 
-// RequiresHTTPImageSource reports that NICo installs images only from a
-// plain HTTP(S) URL with a SHA-256 checksum.
+// RequiresHTTPImageSource reports that NICo installs only HTTP(S)-source images.
 func (c *NICoClient) RequiresHTTPImageSource() bool {
 	return true
 }
 
-// SkipsMACRecording reports that NICo discovers and assigns host interfaces
-// itself on its Flat VPC (design §4.1.1): OSAC consumes no NIC inventory,
-// and a Machine whose MACs were never reported must not block Ready.
+// SkipsMACRecording reports that NICo assigns host interfaces itself and
+// OSAC consumes no NIC inventory.
 func (c *NICoClient) SkipsMACRecording() bool {
 	return true
 }

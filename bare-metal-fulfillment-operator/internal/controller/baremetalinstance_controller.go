@@ -650,9 +650,7 @@ func (r *BareMetalInstanceReconciler) reconcileManagement(ctx context.Context, b
 		}
 	}
 
-	// MAC recording feeds lease matching and CaaS worker-Agent binding, both
-	// of which read recorded MACs even when provider networking is disabled.
-	// Backends that declare no consumable NIC inventory skip it (OSAC-8777).
+	// Backends with no consumable NIC inventory skip MAC recording.
 	if skipper, ok := r.InventoryClient.(inventory.MACRecordingSkipper); !ok || !skipper.SkipsMACRecording() {
 		if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
 			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
@@ -947,8 +945,7 @@ func (r *BareMetalInstanceReconciler) recordBMIEvent(
 }
 
 func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
-	// Reject an incompatible image before launching the job; the gate is
-	// provider-neutral and terminal (OSAC-8777).
+	// Reject an incompatible image before the job launch.
 	if rejection := r.rejectIncompatibleImage(bareMetalInstance); rejection != "" {
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
 		bareMetalInstance.SetStatusCondition(

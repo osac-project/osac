@@ -1320,10 +1320,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		}
 		imageSpec := diResp.GetObject().GetSpec()
 		params["imageURL"] = imageSpec.GetSourceRef()
-		// The imageSourceType marker is a contract with BMF's image gate
-		// (bare-metal-fulfillment-operator/internal/controller/
-		// baremetalinstance_image.go): backends that require HTTP-URL images
-		// reject any other source, even with a tenant-supplied checksum.
+		// imageSourceType is a contract with BMF's image gate: HTTP-image
+		// backends reject any other source, even with a tenant-supplied checksum.
 		if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
 			params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
 			params["checksumType"] = "sha256"

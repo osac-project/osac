@@ -2477,8 +2477,7 @@ var _ = Describe("syncStatus", func() {
 		Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
 		Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
 
-		// The current BMF shape: the disabled gate writes reason
-		// ProvisioningDisabled on each network condition.
+		// The current BMF shape: reason ProvisioningDisabled on each network condition.
 		t = newTask(0)
 		object.Status.Conditions = []metav1.Condition{
 			networkCondition(bmfov1alpha1.HostConditionNetworkAttachmentsReady, metav1.ConditionTrue,
@@ -2496,7 +2495,7 @@ var _ = Describe("syncStatus", func() {
 		Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 		Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
 		Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
-		// The public BMI omits a tenant IP in the disabled mode (OSAC-8777).
+		// The public BMI omits a tenant IP in the disabled mode.
 		Expect(t.bareMetalInstance.GetStatus().GetNetworkAttachmentStatuses()).To(BeEmpty())
 
 		t = newTask(0)

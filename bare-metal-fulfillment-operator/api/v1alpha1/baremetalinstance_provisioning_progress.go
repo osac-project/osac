@@ -98,8 +98,7 @@ const (
 	// before allocation because the provider cannot honor it (PROVISIONED axis).
 	FailureSecureBootEnforcement FailureClassification = "SecureBootEnforcementFailed"
 	// FailureImageUnsupported means the resolved disk image is not compatible
-	// with the instance's host class; provisioning was rejected before the
-	// provision job was launched (PROVISIONED axis).
+	// with the instance's host class; no provision job was launched (PROVISIONED axis).
 	FailureImageUnsupported FailureClassification = "ImageUnsupported"
 	// FailureProvisionJob means the provision template workflow failed (PROVISIONED axis).
 	FailureProvisionJob FailureClassification = "ProvisionJobFailed"

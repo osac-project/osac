@@ -34,8 +34,8 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 )
 
-// mockHTTPImageInventoryClient implements inventory.ImageSourceRequirer and
-// inventory.MACRecordingSkipper on top of the suite's mock inventory client.
+// mockHTTPImageInventoryClient adds the optional capabilities to the
+// suite's mock inventory client.
 type mockHTTPImageInventoryClient struct {
 	mockInventoryClient
 	requiresHTTPImage bool
@@ -193,8 +193,7 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			condition := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionProvisionTemplateComplete)
 			terminalMessage := condition.Message
 
-			// A later catalog change to a compatible image must not provision
-			// the instance on its own: the tenant already sees the failure.
+			// A later catalog change must not provision the instance on its own.
 			bareMetalInstance.Spec.TemplateParameters = httpURLParams()
 			_, err = reconciler.reconcileProvisioning(ctx, bareMetalInstance)
 
@@ -324,9 +323,8 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 		})
 
 		It("still records MACs for a backend that consumes NIC inventory", func() {
-			// The CaaS worker controller binds Agents by recorded MAC even
-			// with provider networking disabled, so recording must not depend
-			// on the networking flag (regression: it-caas 3x red).
+			// Recording must not depend on the networking flag: CaaS binds
+			// Agents by MAC in disabled mode.
 			reconciler.NetworkingEnabled = false
 			mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 				return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil

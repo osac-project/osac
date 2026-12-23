@@ -77,25 +77,18 @@ type Client interface {
 	GetHostLogicalPortMACs(ctx context.Context, inventoryHostID string) (map[string]string, error)
 }
 
-// ImageSourceRequirer is an optional capability for inventory backends that
-// can only install disk images resolved from a plain HTTP(S) URL with a
-// SHA-256 checksum. Backends that do not implement it accept every image
-// source.
+// ImageSourceRequirer is an optional capability for backends that can only
+// install images from a plain HTTP(S) URL with a SHA-256 checksum; backends
+// that do not implement it accept every image source.
 type ImageSourceRequirer interface {
-	// RequiresHTTPImageSource reports whether the backend can only install
-	// images resolved from an HTTP(S) URL with a SHA-256 checksum.
 	RequiresHTTPImageSource() bool
 }
 
-// MACRecordingSkipper is an optional capability for inventory backends whose
-// NIC inventory OSAC does not consume: MAC recording is skipped for them, so
-// a host whose interfaces the backend does not report cannot block the
-// instance from reaching Ready (OSAC-8777). Backends that do not implement
-// it always record NIC inventory — the CaaS worker controller binds Agents
-// to instances by recorded MAC even when provider networking is disabled.
+// MACRecordingSkipper is an optional capability for backends whose NIC
+// inventory OSAC does not consume, so MAC recording is skipped. All others
+// record unconditionally: the CaaS worker controller binds Agents by
+// recorded MAC even when provider networking is disabled.
 type MACRecordingSkipper interface {
-	// SkipsMACRecording reports whether OSAC consumes no NIC inventory from
-	// the backend.
 	SkipsMACRecording() bool
 }
 

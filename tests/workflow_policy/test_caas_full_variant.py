@@ -265,6 +265,33 @@ def test_mcp_uses_a_separate_pr_workflow_identity() -> None:
     assert policy["e2e-mcp"]["manual_only"] is True
 
 
+def test_mcp_suite_collects_the_secret_browser_journey() -> None:
+    """Keep the standalone MCP marker from silently dropping the Secret journey."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "--collect-only",
+            "-q",
+            "-n",
+            "0",
+            "-m",
+            "mcp",
+            "tests/e2e/mcp",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "tests/e2e/mcp/test_secret_resume.py::test_secret_wizard_and_reference_discovery" in result.stdout
+
+
 @pytest.mark.parametrize("service", SERVICES)
 def test_manual_service_tiers_use_matching_markers(service: str) -> None:
     """Map manually selected service paths to their matching markers."""

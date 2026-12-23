@@ -19,6 +19,8 @@ from tests.e2e.core.sanitize import REDACTED, register_endpoint, sanitize_text
 from tests.e2e.mcp.client import MCPClient
 from tests.e2e.mcp.helpers import discover_id
 
+pytestmark = [pytest.mark.mcp]
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _UI_ROOT = _REPO_ROOT / "osac-ui"
 _BROWSER_TIMEOUT_SECONDS = 300

@@ -62,6 +62,23 @@ describe('EditSubscriptionDialog', () => {
     expect(filter).toHaveValue('this.spec.severity in [2, 3]');
   });
 
+  it('disables Save until something changes, avoiding an empty update mask', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationSubscriptionsUpdateRequest[] = [];
+    renderDialog(updates);
+
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+
+    const target = screen.getByRole('textbox', { name: 'Webhook URL' });
+    await user.type(target, 'x');
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.clear(target);
+    await user.type(target, 'https://hooks.example.com/abc');
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(updates).toHaveLength(0);
+  });
+
   it('saves through the wire with the target and filter mask, carrying channel.type in the object', async () => {
     const user = userEvent.setup();
     const updates: NotificationSubscriptionsUpdateRequest[] = [];

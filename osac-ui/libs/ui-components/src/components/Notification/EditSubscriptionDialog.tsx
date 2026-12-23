@@ -105,65 +105,70 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
           }
         }}
       >
-        {({ values, isSubmitting, isValid, submitForm }) => (
-          <>
-            <ModalHeader title={t('Edit notification preference')} />
-            <ModalBody>
-              <Stack hasGutter>
-                <StackItem>
-                  <OsacForm>
-                    <TextField
-                      name="target"
-                      label={t('Webhook URL')}
-                      fieldId="edit-subscription-target"
-                      isRequired
-                      helperText={t('An https endpoint that receives the webhook POST.')}
-                    />
-                    <ExpandableSection toggleText={t('Filter (CEL)')}>
-                      <TextAreaField
-                        name="filter"
-                        label={t('Filter (CEL)')}
-                        fieldId="edit-subscription-filter"
-                        isRequired
-                        rows={4}
-                        helperText={t(
-                          'CEL expression over a notification, for example this.spec.severity in [2, 3].',
-                        )}
-                      />
-                    </ExpandableSection>
-                  </OsacForm>
-                </StackItem>
-                <StackItem>
-                  {subscriptionSummary(subscriptionValuesFromFilter(values.filter), t)}
-                </StackItem>
-                {updateSubscription.error ? (
+        {({ values, isSubmitting, isValid, submitForm }) => {
+          // An unchanged Save would send an empty spec and an empty update
+          // mask; require an actual change before submitting.
+          const hasChanges = values.target !== channel.target || values.filter !== storedFilter;
+          return (
+            <>
+              <ModalHeader title={t('Edit notification preference')} />
+              <ModalBody>
+                <Stack hasGutter>
                   <StackItem>
-                    <Alert
-                      variant="danger"
-                      isInline
-                      title={t('Failed to update the notification preference')}
-                    >
-                      {getErrorMessage(updateSubscription.error)}
-                    </Alert>
+                    <OsacForm>
+                      <TextField
+                        name="target"
+                        label={t('Webhook URL')}
+                        fieldId="edit-subscription-target"
+                        isRequired
+                        helperText={t('An https endpoint that receives the webhook POST.')}
+                      />
+                      <ExpandableSection toggleText={t('Filter (CEL)')}>
+                        <TextAreaField
+                          name="filter"
+                          label={t('Filter (CEL)')}
+                          fieldId="edit-subscription-filter"
+                          isRequired
+                          rows={4}
+                          helperText={t(
+                            'CEL expression over a notification, for example this.spec.severity in [2, 3].',
+                          )}
+                        />
+                      </ExpandableSection>
+                    </OsacForm>
                   </StackItem>
-                ) : null}
-              </Stack>
-            </ModalBody>
-            <ModalFooter>
-              <Button
-                variant="primary"
-                onClick={() => void submitForm()}
-                isDisabled={!isValid || isSubmitting}
-                isLoading={isSubmitting}
-              >
-                {t('Save')}
-              </Button>
-              <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
-                {t('Cancel')}
-              </Button>
-            </ModalFooter>
-          </>
-        )}
+                  <StackItem>
+                    {subscriptionSummary(subscriptionValuesFromFilter(values.filter), t)}
+                  </StackItem>
+                  {updateSubscription.error ? (
+                    <StackItem>
+                      <Alert
+                        variant="danger"
+                        isInline
+                        title={t('Failed to update the notification preference')}
+                      >
+                        {getErrorMessage(updateSubscription.error)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
+                </Stack>
+              </ModalBody>
+              <ModalFooter>
+                <Button
+                  variant="primary"
+                  onClick={() => void submitForm()}
+                  isDisabled={!isValid || !hasChanges || isSubmitting}
+                  isLoading={isSubmitting}
+                >
+                  {t('Save')}
+                </Button>
+                <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
+                  {t('Cancel')}
+                </Button>
+              </ModalFooter>
+            </>
+          );
+        }}
       </Formik>
     </Modal>
   );

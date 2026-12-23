@@ -24,6 +24,7 @@ const makeNotification = (
   kind: NotificationKind,
   state: NotificationState,
   title: string,
+  recipientId = 'user-1',
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -37,9 +38,7 @@ const makeNotification = (
       severity: NotificationSeverity.WARNING,
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
-      // Announcement rows opened from the inbox or drawer are per-user
-      // copies addressed to the signed-in user, exactly like any other row.
-      recipientId: 'user-1',
+      recipientId,
       scope:
         kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
@@ -199,7 +198,7 @@ describe('NotificationDetailModal', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
   });
 
-  it('warns that dismissing an announcement deletes it for its audience', async () => {
+  it('warns that dismissing a master announcement deletes it for its audience', async () => {
     const user = userEvent.setup();
     const deletes: NotificationsDeleteRequest[] = [];
     renderModal(
@@ -208,6 +207,7 @@ describe('NotificationDetailModal', () => {
         NotificationKind.ANNOUNCEMENT,
         NotificationState.UNSPECIFIED,
         'Planned maintenance',
+        '',
       ),
       vi.fn(),
       undefined,
@@ -228,6 +228,35 @@ describe('NotificationDetailModal', () => {
 
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0].id).toBe('notif-announcement-1');
+  });
+
+  it('warns that dismissing a personal copy only removes it from the inbox', async () => {
+    const user = userEvent.setup();
+    const deletes: NotificationsDeleteRequest[] = [];
+    renderModal(
+      makeNotification(
+        'notif-announcement-copy',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNREAD,
+        'Planned maintenance',
+      ),
+      vi.fn(),
+      undefined,
+      (request) => deletes.push(request),
+      { role: 'tenant-admin' },
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Dismiss notification?/ });
+    expect(
+      within(dialog).getByText('This removes the notification from your inbox.'),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
+
+    await waitFor(() => expect(deletes).toHaveLength(1));
+    expect(deletes[0].id).toBe('notif-announcement-copy');
   });
 
   it('does not let provider admins dismiss tenant-scope announcements', () => {

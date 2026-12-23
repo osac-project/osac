@@ -11,13 +11,12 @@ import {
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import { type Notification, NotificationKind, NotificationScope, Notifications } from '@osac/types';
+import { type Notification, NotificationScope, Notifications } from '@osac/types';
 import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-resource';
 import {
-  ANNOUNCEMENT_LIST_FILTER,
   NEWEST_FIRST_ORDER,
   canDismissAnnouncement,
-  notificationsListFilter,
+  masterAnnouncementsFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
@@ -46,13 +45,12 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
   const [sendOpen, setSendOpen] = useState(false);
   const [dismissing, setDismissing] = useState<Notification>();
 
-  const filter =
-    scope === NotificationScope.PLATFORM
-      ? ANNOUNCEMENT_LIST_FILTER
-      : notificationsListFilter({
-          kinds: [NotificationKind.ANNOUNCEMENT],
-          scope: NotificationScope.TENANT,
-        });
+  // The Broadcasts tab manages master announcements only: recipient empty.
+  // Per-user copies never appear here, so Dismiss always deletes the
+  // audience-wide record the backend cascades on.
+  const filter = masterAnnouncementsFilter(
+    scope === NotificationScope.PLATFORM ? undefined : NotificationScope.TENANT,
+  );
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
     order: NEWEST_FIRST_ORDER,

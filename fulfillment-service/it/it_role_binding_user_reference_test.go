@@ -122,6 +122,21 @@ var _ = Describe("RoleBinding UserReference authorization", Label("area:core"), 
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
 			expectRoleBindingAbsent(ctx, bindingsAdmin, bindingName)
 		}
+
+		bindingName := "admin-role-without-subjects-" + uuid.New()[24:]
+		_, err := publicBindings.Create(ctx, publicv1.RoleBindingsCreateRequest_builder{
+			Object: publicv1.RoleBinding_builder{
+				Metadata: publicv1.Metadata_builder{
+					Name:   bindingName,
+					Tenant: usersGroup,
+				}.Build(),
+				Spec: publicv1.RoleBindingSpec_builder{
+					Role: publicv1.RoleReference_builder{Name: "cloud-provider-admin"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+		expectRoleBindingAbsent(ctx, bindingsAdmin, bindingName)
 	})
 
 	It("rejects a UserReference to a user in another tenant", func(ctx context.Context) {

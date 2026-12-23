@@ -4,17 +4,21 @@ A phased process for contributing a new storage provider to the OSAC CSI
 routing meta-driver (`osac-csi-driver`), from the API contract to a tenant
 consuming a volume.
 
-The process is built around the failure modes this path is known for:
+The process is shaped around the three ways provider onboarding has gone
+wrong in this repository:
 
-- **Drift** — the same provider constant (routing keys, socket paths) is
-  copied in several components; nothing fails when the copies diverge.
-- **Late failure** — a provider advertised in the API or charts before its
-  implementation exists is discovered by a tenant, at provision time.
-- **Reinvention** — a vendor controller or node DaemonSet written from
-  scratch instead of derived from the vendor's official manifests: images,
-  args, mounts and privileges stop matching what the plugin actually needs.
-  Every check in this process runs against fakes, so the mismatch passes
-  all gates and surfaces only at runtime against the real backend.
+- **Copies get out of sync.** The same provider constant (routing keys,
+  socket paths) is repeated in several components, and nothing fails when
+  the copies diverge.
+- **A half-finished provider ships.** A provider listed in the API or charts
+  before its provisioner is written is discovered by a tenant, at provision
+  time.
+- **Vendor deployments are written by hand.** A controller or node DaemonSet
+  written from scratch instead of derived from the vendor's official
+  manifests no longer matches what the plugin needs — images, args, mounts,
+  privileges. Every check in this process runs against fakes, so the
+  mismatch passes all gates and shows up only at runtime against the real
+  backend.
 
 Each phase is an independently mergeable change with a gate. Do not start a
 phase before the previous gate passes; in particular, never advertise a
@@ -301,8 +305,8 @@ Now — and only now — advertise the provider in the charts.
 The socket path is duplicated in four places with no automated sync check:
 the chart values here, the AAP service role (Phase 5), the AAP
 `osac_csi_storage` template role, and the `csi_driver_install`
-integration-target assertions. Keep all four identical by hand until a drift
-check exists.
+integration-target assertions. Keep all four identical by hand — there is
+no automated check that catches a mismatch.
 
 ```bash
 cd osac-csi-driver

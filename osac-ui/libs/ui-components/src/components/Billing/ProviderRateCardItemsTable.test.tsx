@@ -67,10 +67,17 @@ describe('ProviderRateCardItemsTable', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Resource', 'Currency', 'Rate per second', 'Hourly', 'Monthly', 'Catalog items']);
+    ).toEqual([
+      'Resource',
+      'Condition',
+      'Currency',
+      'Rate per second',
+      'Hourly',
+      'Monthly',
+      'Catalog items',
+    ]);
     expect(within(table).getByText('instance_type')).toBeInTheDocument();
-    expect(within(table).getByText('instance_type = m6i.large')).toBeInTheDocument();
-    expect(within(table).getByText('region Any')).toBeInTheDocument();
+    expect(within(table).getByText('instance_type = m6i.large, region Any')).toBeInTheDocument();
     expect(within(table).getByText('$0.0010000000000000001')).toBeInTheDocument();
     expect(within(table).getByText('$3.60')).toBeInTheDocument();
     expect(within(table).getByText('$2,628.00')).toBeInTheDocument();
@@ -141,9 +148,13 @@ describe('ProviderRateCardItemsTable', () => {
       />,
     );
 
-    for (const condition of resourceConditions) {
-      expect(screen.getByText(`${condition.dimension} = ${condition.value}`)).toBeInTheDocument();
-    }
+    expect(
+      screen.getByText(
+        resourceConditions
+          .map((condition) => `${condition.dimension} = ${condition.value}`)
+          .join(', '),
+      ),
+    ).toBeInTheDocument();
     for (const name of catalogItemMatches) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }

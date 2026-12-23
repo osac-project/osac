@@ -17,6 +17,7 @@ const ProviderRateCardItemsTable = ({ items, catalogInputs }: ProviderRateCardIt
   const { t } = useTranslation();
   const columns = {
     resource: t('Resource'),
+    condition: t('Condition'),
     currency: t('Currency'),
     rate: t('Rate per second'),
     hourly: t('Hourly'),
@@ -29,6 +30,7 @@ const ProviderRateCardItemsTable = ({ items, catalogInputs }: ProviderRateCardIt
       <Thead>
         <Tr>
           <Th>{columns.resource}</Th>
+          <Th>{columns.condition}</Th>
           <Th>{columns.currency}</Th>
           <Th>{columns.rate}</Th>
           <Th>{columns.hourly}</Th>
@@ -42,11 +44,9 @@ const ProviderRateCardItemsTable = ({ items, catalogInputs }: ProviderRateCardIt
           const derivedPeriods = ['hourly', 'monthly'] as const;
           return (
             <Tr key={`${item.service}:${item.dimension}:${item.currencyCode}:${index}`}>
-              <Td dataLabel={columns.resource}>
-                <ProviderRateConditions
-                  dimension={item.dimension}
-                  conditions={item.resourceConditions}
-                />
+              <Td dataLabel={columns.resource}>{item.dimension}</Td>
+              <Td dataLabel={columns.condition}>
+                <ProviderRateConditions conditions={item.resourceConditions} />
               </Td>
               <Td dataLabel={columns.currency}>{item.currencyCode || '—'}</Td>
               <Td dataLabel={columns.rate}>

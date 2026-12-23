@@ -11,42 +11,17 @@ import type { UserRole } from '@osac/ui-components/shellTypes';
 
 import { type CelFilter, celRequired } from '../../api/cel';
 
-/**
- * Route for a role's notification inbox. Roles without an inbox route must not
- * see the masthead bell or a drawer that links nowhere.
- */
-export const notificationsPathForRole = (role: UserRole | undefined): string | undefined => {
-  if (role === 'tenant-admin' || role === 'tenant-user') {
-    return '/notifications';
-  }
-  return undefined;
-};
-
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
 
 /** Newest-first ordering supported by the notifications List RPC. */
 export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 
-/**
- * Event-driven notification kinds. The inbox query no longer restricts kinds
- * (announcement copies arrive as normal rows); these gate dismiss rules only.
- */
+/** Kinds that appear in a user's inbox. Announcements are banners, not inbox rows. */
 export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.EVENT,
   NotificationKind.QUOTA,
   NotificationKind.BILLING,
 ] as const;
-
-/** PatternFly NotificationDrawerListItem variant per severity; UNSPECIFIED renders as custom. */
-export const severityDrawerVariant: Record<
-  NotificationSeverity,
-  'danger' | 'warning' | 'info' | 'custom'
-> = {
-  [NotificationSeverity.UNSPECIFIED]: 'custom',
-  [NotificationSeverity.INFO]: 'info',
-  [NotificationSeverity.WARNING]: 'warning',
-  [NotificationSeverity.CRITICAL]: 'danger',
-};
 
 /** True for the event-driven kinds that appear in a user's inbox. */
 export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
@@ -128,9 +103,11 @@ export const notificationsListFilter = (
   });
 };
 
-/** Every unread row for the signed-in user, announcement copies included. */
 export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
-  filter.field('spec.state').equals(NotificationState.UNREAD),
+  filter.and(
+    filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
+    filter.field('spec.state').equals(NotificationState.UNREAD),
+  ),
 );
 
 export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>(

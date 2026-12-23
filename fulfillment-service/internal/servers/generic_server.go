@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -114,6 +115,7 @@ type GenericServerBuilder[O dao.Object] struct {
 	filterDesc        protoreflect.MessageDescriptor
 	secretRefPaths    []string
 	allowOrder        bool
+	orderColumns      map[string]dao.OrderColumn
 }
 
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
@@ -149,6 +151,7 @@ type GenericServer[O dao.Object] struct {
 	secretLookup      references.ReferenceLookupFunc
 	secretBatchLookup secretReferenceBatchLookupFunc
 	allowOrder        bool
+	orderColumns      map[string]dao.OrderColumn
 }
 
 type objectIface interface {
@@ -276,6 +279,18 @@ func (b *GenericServerBuilder[O]) SetAllowOrder(value bool) *GenericServerBuilde
 	return b
 }
 
+// SetOrderColumns adds orderable fields on top of the default id and
+// metadata.creation_timestamp columns. Keys are API field paths, values are
+// the SQL column expressions they order by. Only services that allow the
+// order field use them.
+func (b *GenericServerBuilder[O]) SetOrderColumns(value map[string]dao.OrderColumn) *GenericServerBuilder[O] {
+	if b.orderColumns == nil {
+		b.orderColumns = maps.Clone(dao.DefaultOrderColumns)
+	}
+	maps.Copy(b.orderColumns, value)
+	return b
+}
+
 // Build uses the configuration stored in the builder to create and configure a new generic server.
 func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) {
 	// Check parameters:
@@ -348,6 +363,7 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		secretLookup:      secretLookup,
 		secretBatchLookup: secretBatchLookup,
 		allowOrder:        b.allowOrder,
+		orderColumns:      b.orderColumns,
 	}
 
 	// Create the DAO:
@@ -536,6 +552,9 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 			)
 		}
 		listRequest.SetOrder(orderRequest.GetOrder())
+		if s.orderColumns != nil {
+			listRequest.SetOrderColumns(s.orderColumns)
+		}
 	}
 	daoResponse, err := listRequest.Do(ctx)
 	if err != nil {

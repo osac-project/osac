@@ -835,7 +835,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		provCtx = provisioning.WithAAPExtraVars(provCtx, map[string]any{
 			"osac_storage_tenant": map[string]any{
 				fieldMetadata: map[string]string{
-					"name": tenant.Name, "namespace": tenant.Namespace, "uid": string(tenant.UID),
+					fieldName: tenant.Name, fieldNamespace: tenant.Namespace, "uid": string(tenant.UID),
 				},
 			},
 		})

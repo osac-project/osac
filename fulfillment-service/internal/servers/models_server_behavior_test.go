@@ -228,10 +228,10 @@ var _ = Describe("Models server behavior", func() {
 	)
 
 	Describe("resolvePlacement", func() {
-		var server *ModelsServer
+		var server *PrivateModelsServer
 
 		BeforeEach(func() {
-			server = &ModelsServer{workloadClustersServer: &placementWorkloadClustersServer{
+			server = &PrivateModelsServer{workloadClusters: &placementWorkloadClustersServer{
 				items: []*privatev1.WorkloadCluster{
 					placementWorkloadClusterForServer("id-b", "site-b"),
 					placementWorkloadClusterForServer("id-a", "site-a"),
@@ -241,17 +241,17 @@ var _ = Describe("Models server behavior", func() {
 			}}
 		})
 
-		reference := func(id, name string) *publicv1.PlacementClusterReference {
-			return publicv1.PlacementClusterReference_builder{Id: id, Name: name}.Build()
+		reference := func(id, name string) *privatev1.PlacementClusterReference {
+			return privatev1.PlacementClusterReference_builder{Id: id, Name: name}.Build()
 		}
 
-		specWith := func(references ...*publicv1.PlacementClusterReference) *publicv1.ModelSpec {
-			return publicv1.ModelSpec_builder{
-				Placement: publicv1.ModelPlacement_builder{Clusters: references}.Build(),
+		specWith := func(references ...*privatev1.PlacementClusterReference) *privatev1.ModelSpec {
+			return privatev1.ModelSpec_builder{
+				Placement: privatev1.ModelPlacement_builder{Clusters: references}.Build(),
 			}.Build()
 		}
 
-		pairs := func(spec *publicv1.ModelSpec) []string {
+		pairs := func(spec *privatev1.ModelSpec) []string {
 			var result []string
 			for _, cluster := range spec.GetPlacement().GetClusters() {
 				result = append(result, cluster.GetId()+"/"+cluster.GetName())
@@ -266,7 +266,7 @@ var _ = Describe("Models server behavior", func() {
 		})
 
 		DescribeTable("rejects invalid references",
-			func(ctx SpecContext, message string, references ...*publicv1.PlacementClusterReference) {
+			func(ctx SpecContext, message string, references ...*privatev1.PlacementClusterReference) {
 				err := server.resolvePlacement(ctx, specWith(references...), nil)
 				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 				Expect(err.Error()).To(ContainSubstring(message))
@@ -275,6 +275,7 @@ var _ = Describe("Models server behavior", func() {
 			Entry("unknown name", "not currently an eligible", reference("", "site-z")),
 			Entry("ambiguous name", "specify its id", reference("", "shared")),
 			Entry("duplicate", "appears more than once", reference("id-a", ""), reference("", "site-a")),
+			Entry("empty reference", "must have an id or a name", reference("", "")),
 		)
 
 		It("resolves a shared name when the id is given", func(ctx SpecContext) {
@@ -285,7 +286,7 @@ var _ = Describe("Models server behavior", func() {
 
 		It("keeps an existing reference that is no longer eligible", func(ctx SpecContext) {
 			spec := specWith(reference("", "retired"), reference("", "site-a"))
-			existing := []*publicv1.PlacementClusterReference{reference("id-r", "retired")}
+			existing := []*privatev1.PlacementClusterReference{reference("id-r", "retired")}
 			Expect(server.resolvePlacement(ctx, spec, existing)).To(Succeed())
 			Expect(pairs(spec)).To(Equal([]string{"id-r/retired", "id-a/site-a"}))
 		})

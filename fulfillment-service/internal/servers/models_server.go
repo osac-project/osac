@@ -18,7 +18,6 @@ package servers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -127,6 +126,7 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 			SetTenancyLogic(b.tenancyLogic).
 			SetMetricsRegisterer(b.metricsRegisterer).
 			SetFilterDesc((*publicv1.Model)(nil).ProtoReflect().Descriptor()).
+			SetWorkloadClustersServer(b.workloadClustersServer).
 			Build()
 		if err != nil {
 			return nil, err
@@ -244,9 +244,7 @@ func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreat
 	if err := validateOSACModel(object); err != nil {
 		return nil, err
 	}
-	if err := s.resolvePlacement(ctx, object.GetSpec(), nil); err != nil {
-		return nil, err
-	}
+	// The delegate resolves the placement cluster references against the eligible placement clusters.
 	privateObject := &privatev1.Model{}
 	if err := s.inMapper.Copy(ctx, object, privateObject); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "failed to map Model request: %v", err)
@@ -287,11 +285,6 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 		return nil, err
 	}
 	modelcatalog.DefaultModelResourceLimits(merged)
-	// Clusters already in the placement stay valid even if they are no longer eligible; only added clusters must be
-	// eligible now.
-	if err := s.resolvePlacement(ctx, merged.GetSpec(), current.GetSpec().GetPlacement().GetClusters()); err != nil {
-		return nil, err
-	}
 	if err := validateOSACModel(merged); err != nil {
 		return nil, err
 	}
@@ -322,82 +315,6 @@ func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDelet
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
 	return publicv1.ModelsDeleteResponse_builder{Object: publicObject}.Build(), nil
-}
-
-func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelcatalog.PlacementCluster, error) {
-	return modelcatalog.ListEligibleModelClusters(ctx, s.workloadClustersServer)
-}
-
-// resolvePlacement resolves the cluster references of the placement of the spec, populating the missing `id` or
-// `name` of each one, and sorts them by name. A reference that matches one of the existing references keeps it;
-// any other reference must name a placement cluster that is currently eligible.
-func (s *ModelsServer) resolvePlacement(ctx context.Context, spec *publicv1.ModelSpec,
-	existing []*publicv1.PlacementClusterReference) error {
-	references := spec.GetPlacement().GetClusters()
-	var eligible []modelcatalog.PlacementCluster
-	loaded := false
-	resolved := make([]*publicv1.PlacementClusterReference, 0, len(references))
-	for _, reference := range references {
-		match := func(id, name string) bool {
-			return (reference.GetId() == "" || reference.GetId() == id) &&
-				(reference.GetName() == "" || reference.GetName() == name)
-		}
-		var result *publicv1.PlacementClusterReference
-		for _, old := range existing {
-			if old.GetId() != "" && old.GetName() != "" && match(old.GetId(), old.GetName()) {
-				result = publicv1.PlacementClusterReference_builder{Id: old.GetId(), Name: old.GetName()}.Build()
-				break
-			}
-		}
-		if result == nil {
-			if !loaded {
-				clusters, err := s.listEligibleClusters(ctx)
-				if err != nil {
-					return err
-				}
-				eligible, loaded = clusters, true
-			}
-			for _, cluster := range eligible {
-				if !match(cluster.ID, cluster.Name) {
-					continue
-				}
-				if result != nil {
-					// Several placement clusters can share a name.
-					return status.Errorf(codes.InvalidArgument,
-						"spec.placement cluster %q matches more than one placement cluster; specify its id",
-						reference.GetName())
-				}
-				result = publicv1.PlacementClusterReference_builder{Id: cluster.ID, Name: cluster.Name}.Build()
-			}
-		}
-		if result == nil {
-			return status.Errorf(codes.InvalidArgument,
-				"spec.placement cluster %s is not currently an eligible AI Grid inference placement",
-				describePlacementClusterReference(reference))
-		}
-		if slices.ContainsFunc(resolved, func(other *publicv1.PlacementClusterReference) bool {
-			return other.GetId() == result.GetId() || other.GetName() == result.GetName()
-		}) {
-			return status.Errorf(codes.InvalidArgument, "spec.placement cluster %q appears more than once", result.GetName())
-		}
-		resolved = append(resolved, result)
-	}
-	slices.SortFunc(resolved, func(a, b *publicv1.PlacementClusterReference) int {
-		return strings.Compare(a.GetName(), b.GetName())
-	})
-	spec.GetPlacement().SetClusters(resolved)
-	return nil
-}
-
-func describePlacementClusterReference(reference *publicv1.PlacementClusterReference) string {
-	switch {
-	case reference.GetName() != "" && reference.GetId() != "":
-		return fmt.Sprintf("%q (id %q)", reference.GetName(), reference.GetId())
-	case reference.GetName() != "":
-		return fmt.Sprintf("%q", reference.GetName())
-	default:
-		return fmt.Sprintf("with id %q", reference.GetId())
-	}
 }
 
 func validateOSACModel(model *publicv1.Model) error {

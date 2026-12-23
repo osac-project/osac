@@ -19,6 +19,7 @@ package servers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -41,13 +42,15 @@ type PrivateModelsServerBuilder struct {
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	workloadClusters  modelcatalog.WorkloadClustersLister
 }
 
 var _ privatev1.ModelsServer = (*PrivateModelsServer)(nil)
 
 type PrivateModelsServer struct {
 	privatev1.UnimplementedModelsServer
-	generic *GenericServer[*privatev1.Model]
+	generic          *GenericServer[*privatev1.Model]
+	workloadClusters modelcatalog.WorkloadClustersLister
 }
 
 // The descending Models list reads a mirrored ascending window, so it applies the default and maximum page sizes of
@@ -87,12 +90,23 @@ func (b *PrivateModelsServerBuilder) SetFilterDesc(value protoreflect.MessageDes
 	return b
 }
 
+// SetWorkloadClustersServer sets the server used to list the eligible placement clusters that the
+// `spec.placement.clusters` references are resolved against.
+func (b *PrivateModelsServerBuilder) SetWorkloadClustersServer(
+	value modelcatalog.WorkloadClustersLister) *PrivateModelsServerBuilder {
+	b.workloadClusters = value
+	return b
+}
+
 func (b *PrivateModelsServerBuilder) Build() (*PrivateModelsServer, error) {
 	if b.logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
 	if b.tenancyLogic == nil {
 		return nil, errors.New("tenancy logic is mandatory")
+	}
+	if b.workloadClusters == nil {
+		return nil, errors.New("WorkloadClusters server is mandatory")
 	}
 
 	generic, err := NewGenericServer[*privatev1.Model]().
@@ -108,7 +122,8 @@ func (b *PrivateModelsServerBuilder) Build() (*PrivateModelsServer, error) {
 		return nil, err
 	}
 	return &PrivateModelsServer{
-		generic: generic,
+		generic:          generic,
+		workloadClusters: b.workloadClusters,
 	}, nil
 }
 
@@ -195,9 +210,12 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 		return nil, status.Error(codes.FailedPrecondition, "AI Grid model catalog is not configured; set AI_GRID_GIT_URL")
 	}
 	var response *privatev1.ModelsCreateResponse
-	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(_ context.Context, _, candidate *privatev1.Model) error {
+	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _, candidate *privatev1.Model) error {
 		if candidate.GetId() == "" || candidate.GetId() != candidate.GetMetadata().GetName() {
 			return invalidModelIdentityError()
+		}
+		if err := s.resolvePlacement(ctx, candidate.GetSpec(), nil); err != nil {
+			return err
 		}
 		if main := candidate.GetSpec().GetMain(); main != nil {
 			main.SetLimits(modelcatalog.DefaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
@@ -230,14 +248,19 @@ func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.Mod
 	}
 	var response *privatev1.ModelsUpdateResponse
 	err := s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
-		func(_ context.Context, current, candidate *privatev1.Model) error {
+		func(ctx context.Context, current, candidate *privatev1.Model) error {
 			if err := prepareModelUpdateCandidate(request, current, candidate); err != nil {
 				return err
 			}
-			if privateModelUpdateTouchesSpec(request) {
-				return validatePrivateModelResources(candidate)
+			if !privateModelUpdateTouchesSpec(request) {
+				return nil
 			}
-			return nil
+			// Clusters already in the placement stay valid even if they are no longer eligible; only added
+			// clusters must be eligible now.
+			if err := s.resolvePlacement(ctx, candidate.GetSpec(), current.GetSpec().GetPlacement().GetClusters()); err != nil {
+				return err
+			}
+			return validatePrivateModelResources(candidate)
 		})
 	return response, err
 }
@@ -293,6 +316,84 @@ func privateModelUpdateTouchesSpec(request *privatev1.ModelsUpdateRequest) bool 
 		}
 	}
 	return false
+}
+
+// resolvePlacement resolves the cluster references of the placement of the spec, populating the missing `id` or
+// `name` of each one, and sorts them by name. A reference that matches one of the existing references keeps it;
+// any other reference must name a placement cluster that is currently eligible.
+func (s *PrivateModelsServer) resolvePlacement(ctx context.Context, spec *privatev1.ModelSpec,
+	existing []*privatev1.PlacementClusterReference) error {
+	references := spec.GetPlacement().GetClusters()
+	var eligible []modelcatalog.PlacementCluster
+	loaded := false
+	resolved := make([]*privatev1.PlacementClusterReference, 0, len(references))
+	for _, reference := range references {
+		if reference.GetId() == "" && reference.GetName() == "" {
+			return status.Error(codes.InvalidArgument, "spec.placement clusters must have an id or a name")
+		}
+		match := func(id, name string) bool {
+			return (reference.GetId() == "" || reference.GetId() == id) &&
+				(reference.GetName() == "" || reference.GetName() == name)
+		}
+		var result *privatev1.PlacementClusterReference
+		for _, old := range existing {
+			if old.GetId() != "" && old.GetName() != "" && match(old.GetId(), old.GetName()) {
+				result = privatev1.PlacementClusterReference_builder{Id: old.GetId(), Name: old.GetName()}.Build()
+				break
+			}
+		}
+		if result == nil {
+			if !loaded {
+				clusters, err := modelcatalog.ListEligibleModelClusters(ctx, s.workloadClusters)
+				if err != nil {
+					return err
+				}
+				eligible, loaded = clusters, true
+			}
+			for _, cluster := range eligible {
+				if !match(cluster.ID, cluster.Name) {
+					continue
+				}
+				if result != nil {
+					// Several placement clusters can share a name.
+					return status.Errorf(codes.InvalidArgument,
+						"spec.placement cluster %q matches more than one placement cluster; specify its id",
+						reference.GetName())
+				}
+				result = privatev1.PlacementClusterReference_builder{Id: cluster.ID, Name: cluster.Name}.Build()
+			}
+		}
+		if result == nil {
+			return status.Errorf(codes.InvalidArgument,
+				"spec.placement cluster %s is not currently an eligible AI Grid inference placement",
+				describePlacementClusterReference(reference))
+		}
+		if slices.ContainsFunc(resolved, func(other *privatev1.PlacementClusterReference) bool {
+			return other.GetId() == result.GetId() || other.GetName() == result.GetName()
+		}) {
+			return status.Errorf(codes.InvalidArgument, "spec.placement cluster %q appears more than once", result.GetName())
+		}
+		resolved = append(resolved, result)
+	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	slices.SortFunc(resolved, func(a, b *privatev1.PlacementClusterReference) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+	spec.GetPlacement().SetClusters(resolved)
+	return nil
+}
+
+func describePlacementClusterReference(reference *privatev1.PlacementClusterReference) string {
+	switch {
+	case reference.GetName() != "" && reference.GetId() != "":
+		return fmt.Sprintf("%q (id %q)", reference.GetName(), reference.GetId())
+	case reference.GetName() != "":
+		return fmt.Sprintf("%q", reference.GetName())
+	default:
+		return fmt.Sprintf("with id %q", reference.GetId())
+	}
 }
 
 // validatePrivateModelResources applies the public request and limit rules to

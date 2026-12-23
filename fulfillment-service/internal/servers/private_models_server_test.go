@@ -35,7 +35,10 @@ import (
 )
 
 var _ = ginkgo.Describe("Private models server", func() {
-	var server *PrivateModelsServer
+	var (
+		server           *PrivateModelsServer
+		workloadClusters *placementWorkloadClustersServer
+	)
 
 	ginkgo.BeforeEach(func() {
 		ginkgo.GinkgoT().Setenv("AI_GRID_GIT_URL", "https://example.test/catalog.git")
@@ -44,13 +47,80 @@ var _ = ginkgo.Describe("Private models server", func() {
 		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
 		sharedTenancy.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
 
+		workloadClusters = &placementWorkloadClustersServer{
+			items: []*privatev1.WorkloadCluster{placementWorkloadClusterForServer("id-a", "site-a")},
+		}
 		var err error
 		server, err = NewPrivateModelsServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
 			SetTenancyLogic(sharedTenancy).
+			SetWorkloadClustersServer(workloadClusters).
 			Build()
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
+	ginkgo.Describe("placement cluster references", func() {
+		reference := func(id, name string) *privatev1.PlacementClusterReference {
+			return privatev1.PlacementClusterReference_builder{Id: id, Name: name}.Build()
+		}
+
+		createWithPlacement := func(id string, references ...*privatev1.PlacementClusterReference) (*privatev1.Model, error) {
+			response, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+				Object: privatev1.Model_builder{
+					Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+					Spec: privatev1.ModelSpec_builder{
+						Model:     privatev1.ModelSource_builder{Uri: "hf://" + id}.Build(),
+						Replicas:  proto.Int32(1),
+						Placement: privatev1.ModelPlacement_builder{Clusters: references}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			return response.GetObject(), err
+		}
+
+		ginkgo.It("populates the name of an id-only reference on create", func() {
+			created, err := createWithPlacement("placement-by-id", reference("id-a", ""))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			clusters := created.GetSpec().GetPlacement().GetClusters()
+			gomega.Expect(clusters).To(gomega.HaveLen(1))
+			gomega.Expect(clusters[0].GetId()).To(gomega.Equal("id-a"))
+			gomega.Expect(clusters[0].GetName()).To(gomega.Equal("site-a"),
+				"Git projection selects placement clusters by name, so it must be stored")
+		})
+
+		ginkgo.It("rejects an ineligible cluster on create", func() {
+			_, err := createWithPlacement("placement-ineligible", reference("", "site-z"))
+			gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("not currently an eligible"))
+		})
+
+		ginkgo.It("rejects an ineligible added cluster on a spec update but keeps existing placements", func() {
+			created, err := createWithPlacement("placement-update", reference("", "site-a"))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			// The cluster is retired after the model is placed on it.
+			workloadClusters.items = []*privatev1.WorkloadCluster{placementWorkloadClusterForServer("id-b", "site-b")}
+
+			model := proto.Clone(created).(*privatev1.Model)
+			model.GetSpec().GetPlacement().SetClusters(
+				[]*privatev1.PlacementClusterReference{reference("", "site-a"), reference("", "site-z")})
+			_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+				Object: model, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.placement"}},
+			}.Build())
+			gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+			model.GetSpec().GetPlacement().SetClusters(
+				[]*privatev1.PlacementClusterReference{reference("", "site-a"), reference("id-b", "")})
+			updated, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+				Object: model, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.placement"}},
+			}.Build())
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			var pairs []string
+			for _, cluster := range updated.GetObject().GetSpec().GetPlacement().GetClusters() {
+				pairs = append(pairs, cluster.GetId()+"/"+cluster.GetName())
+			}
+			gomega.Expect(pairs).To(gomega.Equal([]string{"id-a/site-a", "id-b/site-b"}))
+		})
 	})
 
 	ginkgo.It("rejects an empty update mask while accepting a status update", func() {

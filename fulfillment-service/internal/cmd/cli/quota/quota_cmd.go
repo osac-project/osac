@@ -27,6 +27,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(defaultsCmd())
 	result.AddCommand(limitsCmd())
 	result.AddCommand(requestsCmd())
+	result.AddCommand(thresholdsCmd())
 	return result
 }
 
@@ -49,6 +50,12 @@ To list limit overrides:
 
 {{ bt 3 }}shell
 {{ binary }} quota limits list
+{{ bt 3 }}
+
+To list warning thresholds:
+
+{{ bt 3 }}shell
+{{ binary }} quota thresholds list
 {{ bt 3 }}
 
 To list quota increase requests:

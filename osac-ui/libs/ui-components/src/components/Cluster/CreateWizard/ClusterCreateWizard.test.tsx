@@ -422,6 +422,48 @@ describe('ClusterCreateWizard', () => {
     );
   });
 
+  it('retries version lookup on the operator step before checking compatibility', async () => {
+    const incompatibleMetrics = create(AddOnOperatorSchema, {
+      ...METRICS,
+      maxOcpVersion: '4.16.0',
+    });
+    const clusterVersion = create(ClusterVersionSchema, {
+      id: VERSION_ID,
+      metadata: { name: '4-17-0' },
+      spec: { version: '4.17.0', state: ClusterVersionState.ACTIVE, enabled: true },
+    });
+    let attempts = 0;
+    const { user } = renderWithProviders(
+      <ClusterCreateWizard
+        catalogItem={lockedOperatorsEditableVersionCatalogItem}
+        onClosed={vi.fn()}
+      />,
+      {
+        apiFixtures: { addOnOperators: [CORE, incompatibleMetrics] },
+        transportOverrides: {
+          onClusterVersionList: () => {
+            attempts += 1;
+            // Configuration and the operator step each read the active version list.
+            if (attempts <= 2) {
+              throw new ConnectError('version lookup unavailable', Code.Unavailable);
+            }
+            return { items: [clusterVersion], size: 1, total: 1 };
+          },
+        },
+        session: { role: 'tenant-user' },
+      },
+    );
+
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'retry-version');
+    await advanceToOperators(user);
+    expect(await screen.findByText('Could not load cluster version details')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByText('Metrics is incompatible with OpenShift 4.17.0'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeDisabled();
+  });
+
   it('starts an unset policy empty and announces auto-included dependencies', async () => {
     const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
       object: { id: 'cluster-with-operators', spec: req.object?.spec },

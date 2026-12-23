@@ -13,10 +13,11 @@ import {
 } from '@patternfly/react-core';
 import { useField } from 'formik';
 
-import { type AddOnOperator, AddOnOperators } from '@osac/types';
+import { type AddOnOperator, AddOnOperators, ClusterVersions } from '@osac/types';
 
 import { cel } from '../../api/cel';
-import { useListResource } from '../../api/use-resource';
+import { useGetResource, useListResource } from '../../api/use-resource';
+import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../../api/v1/cluster-versions';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import AddOnOperatorPicker from '../AddOnOperator/AddOnOperatorPicker';
@@ -35,7 +36,8 @@ import DebounceSearchInput from '../Primitives/DebounceSearchInput';
 interface AddOnOperatorFieldProps {
   name: string;
   labelInfo?: ReactNode;
-  version?: string;
+  versionId?: string;
+  versionName?: string;
   readOnly?: boolean;
   description?: string;
   serverError?: string;
@@ -49,7 +51,8 @@ const PAGE_SIZE = 10;
 const AddOnOperatorField = ({
   name,
   labelInfo,
-  version,
+  versionId,
+  versionName,
   readOnly = false,
   description,
   serverError,
@@ -63,6 +66,23 @@ const AddOnOperatorField = ({
   const [page, setPage] = useState(1);
   const [announcement, setAnnouncement] = useState('');
   const serverErrorId = useId();
+  const versionById = useGetResource(
+    ClusterVersions,
+    { id: versionId ?? '' },
+    { enabled: Boolean(versionId) },
+  );
+  const versionByName = useListResource(
+    ClusterVersions,
+    { filter: CLUSTER_VERSION_ACTIVE_LIST_FILTER },
+    { enabled: Boolean(versionName) },
+  );
+  const versionError = versionId ? versionById.error : versionByName.error;
+  const version = versionError
+    ? undefined
+    : versionId
+      ? versionById.data?.object?.spec?.version
+      : versionByName.data?.items.find((item) => item.metadata?.name === versionName)?.spec
+          ?.version;
   const filter = search
     ? cel<AddOnOperator>((builder) =>
         builder.or(
@@ -154,6 +174,20 @@ const AddOnOperatorField = ({
       labelInfo={labelInfo}
     >
       <Stack hasGutter>
+        {versionError ? (
+          <StackItem>
+            <Alert variant="warning" isInline title={t('Could not load cluster version details')}>
+              {getErrorMessage(versionError)}{' '}
+              <Button
+                variant="link"
+                isInline
+                onClick={() => void (versionId ? versionById.refetch() : versionByName.refetch())}
+              >
+                {t('Retry')}
+              </Button>
+            </Alert>
+          </StackItem>
+        ) : null}
         <StackItem>
           {orderMode && (readOnly || displayReferences.length > 0) ? (
             <Title headingLevel="h3" size="md">

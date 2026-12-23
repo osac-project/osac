@@ -250,6 +250,12 @@ ifeq ($(PLATFORM),kind)
 GATEWAY_NAMESPACE = envoy-gateway
 GATEWAY_NAME = default
 GATEWAY_CLASS_NAME = default
+# The infra chart installs Gateway/GatewayClass `default` in
+# envoy-gateway; a command-line GATEWAY_NAME/NAMESPACE/CLASS_NAME would
+# silently point the service chart at a Gateway that does not exist.
+ifneq ($(filter command line,$(origin GATEWAY_NAME) $(origin GATEWAY_NAMESPACE) $(origin GATEWAY_CLASS_NAME)),)
+$(error on kind the gateway identity is the Envoy Gateway the infra chart installs (envoy-gateway/default); GATEWAY_NAME, GATEWAY_NAMESPACE and GATEWAY_CLASS_NAME cannot be overridden)
+endif
 endif
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values
@@ -272,6 +278,12 @@ endif
 # --set value, where make word-splitting never sees it as a word. The
 # searches run on a copy with quote characters removed, so a quoted key
 # (--set-string "service.ingress.driver"=gatewayapi) is caught too.
+# The devstack install (install-devstack) renders the UI proxy and the
+# catalog seed hook, which derive their internal-API dial target from the
+# GLOBAL driver values only (the devstack chart has no fulfillment
+# subchart). Same globals the umbrella passes, minus the service.* side.
+GLOBAL_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+
 EXTRA_HELM_ARGS_PLAIN := $(subst ",,$(subst ',,$(EXTRA_HELM_ARGS)))
 ifneq (,$(findstring service.ingress.driver=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error set the ingress driver with INGRESS_DRIVER=, not EXTRA_HELM_ARGS --set service.ingress.driver)
@@ -289,6 +301,11 @@ $(error gatewayAddress (chart-managed static slices) cannot be combined with ING
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
+endif
+ifneq (,$(findstring service.externalHostname=,$(EXTRA_HELM_ARGS_PLAIN))$(findstring service.internalHostname=,$(EXTRA_HELM_ARGS_PLAIN)))
+ifeq ($(PLATFORM),kind)
+$(error set the fulfillment hostnames with the instance values or the kind+gatewayapi hostname variables, not EXTRA_HELM_ARGS --set service.externalHostname/internalHostname: routes attach listeners only when the infra chart receives the same hostname)
+endif
 endif
 endif
 
@@ -1356,6 +1373,7 @@ endif
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS) \
 		--post-renderer $(DEV_FULL_HELM_POST_RENDERER) \
 		$(DEVSTACK_HELM_APPLY_ARGS) \

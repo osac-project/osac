@@ -402,6 +402,46 @@ tests:
           path: spec.ports[0].targetPort
           value: 10443
 
+  - it: renders the legacy API Services selectorless on kind with gatewayapi
+    # A Service selector cannot cross into the gateway namespace, so the
+    # legacy fulfillment-api/fulfillment-internal-api Services carry no
+    # selector under kind+gatewayapi and have no endpoints: every caller
+    # dials the stable Gateway Service instead. Selecting the Envoy proxy
+    # Pods from the release namespace was never possible.
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+    templates:
+      - charts/service/templates/ingress-proxy/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isNull:
+          path: spec.selector
+        documentIndex: 0
+      - isNull:
+          path: spec.selector
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: fulfillment-api
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: fulfillment-internal-api
+        documentIndex: 1
+      - equal:
+          path: spec.ports[0].targetPort
+          value: external-api
+        documentIndex: 0
+      - equal:
+          path: spec.ports[0].targetPort
+          value: internal-api
+        documentIndex: 1
+
   - it: renders no stable-named Gateway Service on OpenShift
     set:
       service.ingress.driver: gatewayapi

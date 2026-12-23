@@ -8,6 +8,13 @@ set -euo pipefail
 
 NS="${1:-${NS:-osac}}"
 INTERNAL_SVC="${INTERNAL_SVC:-fulfillment-internal-api}"
+# Namespace of the port-forward target Service: the release namespace for
+# the legacy internal-API Service, the gateway namespace under the
+# gatewayapi driver (the legacy Service has no selector there).
+INTERNAL_SVC_NS="${INTERNAL_SVC_NS:-${NS}}"
+# SNI hostname for the API dial: under gatewayapi the port-forward lands
+# on the Envoy Gateway, whose internal listener matches this hostname.
+INTERNAL_HOST="${INTERNAL_HOST:-${INTERNAL_SVC}.${NS}.svc.cluster.local}"
 INTERNAL_PORT="${INTERNAL_PORT:-8001}"
 LOCAL_PORT="${LOCAL_PORT:-8001}"
 CA_FILE="${CA_FILE:-/etc/ca-bundle/bundle.pem}"
@@ -42,10 +49,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-kubectl -n "${NS}" port-forward "svc/${INTERNAL_SVC}" "${LOCAL_PORT}:${INTERNAL_PORT}" >/dev/null 2>&1 &
+kubectl -n "${INTERNAL_SVC_NS}" port-forward "svc/${INTERNAL_SVC}" "${LOCAL_PORT}:${INTERNAL_PORT}" >/dev/null 2>&1 &
 pf_pid=$!
 
-INTERNAL_HOST="${INTERNAL_SVC}.${NS}.svc.cluster.local"
 API="https://${INTERNAL_HOST}:${LOCAL_PORT}/api/private/v1"
 CURL=(curl --cacert "${CA_FILE}" --resolve "${INTERNAL_HOST}:${LOCAL_PORT}:127.0.0.1" --noproxy "${INTERNAL_HOST}")
 api_ready=false

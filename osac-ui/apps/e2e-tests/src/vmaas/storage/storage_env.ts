@@ -26,11 +26,10 @@ export const requireStoragePrerequisiteSettings = (): StoragePrerequisiteSetting
     !instanceType ||
     !tier ||
     !username ||
-    !password ||
-    process.env.OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE !== 'true'
+    !password
   ) {
     throw new Error(
-      'Automatic Storage prerequisites require administrator credentials, an LVMS tier and create/delete authorization.',
+      'Storage prerequisites require the run-scoped configuration and administrator credentials.',
     );
   }
   return { runDir, runToken, catalog, image, instanceType, tier, username, password };

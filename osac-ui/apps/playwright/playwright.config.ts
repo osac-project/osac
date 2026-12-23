@@ -91,23 +91,23 @@ if (!/^[a-z0-9]{1,32}$/i.test(catalogTestRunId)) {
 }
 process.env.OSAC_CATALOG_TEST_RUN_ID = catalogTestRunId.toLowerCase();
 
-if (process.env.OSAC_STORAGE_E2E_AUTO_PREREQUISITES === 'true') {
-  const runId = process.env.OSAC_STORAGE_E2E_RUN_ID ?? randomUUID().replace(/-/g, '');
-  if (!/^[a-f0-9]{32}$/.test(runId)) {
-    throw new Error('OSAC_STORAGE_E2E_RUN_ID must be 32 lowercase hexadecimal characters.');
-  }
-  process.env.OSAC_STORAGE_E2E_RUN_ID = runId;
-  process.env.OSAC_STORAGE_E2E_RUN_TOKEN ??= randomUUID();
-  process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(
-    process.env.OSAC_STORAGE_E2E_RUN_DIR_BASE ??
-      process.env.OSAC_E2E_CREDENTIALS_DIR ??
-      tmpdir(),
-    `osac-storage-${runId}`,
-  );
-  process.env.OSAC_STORAGE_E2E_CATALOG = `storage-e2e-catalog-${runId}`;
-  process.env.OSAC_STORAGE_E2E_DISK_IMAGE = `storage-e2e-image-${runId}`;
-  process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE = `storage-e2e-type-${runId}`;
+// Storage E2E run identity: always generated, matching the per-run IDs the
+// other flows use for resource ownership and cleanup.
+const storageRunId = process.env.OSAC_STORAGE_E2E_RUN_ID ?? randomUUID().replace(/-/g, '');
+if (!/^[a-f0-9]{32}$/.test(storageRunId)) {
+  throw new Error('OSAC_STORAGE_E2E_RUN_ID must be 32 lowercase hexadecimal characters.');
 }
+process.env.OSAC_STORAGE_E2E_RUN_ID = storageRunId;
+process.env.OSAC_STORAGE_E2E_RUN_TOKEN ??= randomUUID();
+process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(
+  process.env.OSAC_STORAGE_E2E_RUN_DIR_BASE ??
+    process.env.OSAC_E2E_CREDENTIALS_DIR ??
+    tmpdir(),
+  `osac-storage-${storageRunId}`,
+);
+process.env.OSAC_STORAGE_E2E_CATALOG = `storage-e2e-catalog-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_DISK_IMAGE = `storage-e2e-image-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE = `storage-e2e-type-${storageRunId}`;
 
 if (flowMode !== 'delete' && fullFlowProjectRequested && !process.argv.includes('--list')) {
   writeVmaasFullFlowRunState({

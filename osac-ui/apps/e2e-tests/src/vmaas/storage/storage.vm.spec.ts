@@ -243,27 +243,6 @@ const checkRegisteredStorage = async (
   additionalDisks: number,
   config: StorageConfig = configured(),
 ): Promise<{ vmName: string; vmId: string; tenant: string; volumeIds: string[] }> => {
-  test.skip(
-    [
-      config.username,
-      config.password,
-      config.project,
-      config.catalog,
-      config.instanceType,
-      config.diskImage,
-      config.tier,
-    ].some((value) => !value),
-    'Tenant-user credentials, project, catalog, disk image, instance type and LVMS tier are required.',
-  );
-  test.skip(
-    process.env.OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE !== 'true',
-    'Explicit authorization to create and delete run-owned VMs is required.',
-  );
-  test.skip(
-    additionalDisks > 1 && process.env.OSAC_STORAGE_E2E_ALLOW_SIX_DISKS !== 'true',
-    'A supported six-disk fixture with verified quota and capacity is required.',
-  );
-
   const vmName = `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const ownershipFile = path.join(
     process.env.OSAC_STORAGE_E2E_RUN_DIR ?? tmpdir(),
@@ -482,45 +461,24 @@ test('shows registered VM disks and read-only storage help', async ({ page, brow
 
 test('paginates six registered VM disks', async ({ page, browser }) => {
   test.setTimeout(lifecycleTimeout * 2);
-  test.skip(
-    process.env.OSAC_STORAGE_E2E_ALLOW_SIX_DISKS !== 'true',
-    'A supported six-disk fixture with verified quota and capacity is required.',
-  );
   const config = await prepareConfig(browser, page, configured());
   await checkRegisteredStorage(page, 5, config);
 });
 
 test('keeps registered VM storage isolated between tenants', async ({ page, browser }) => {
   test.setTimeout(1_200_000);
-  const configuredFirst = configured();
-  const configuredSecond = {
-    ...configuredFirst,
-    username: process.env.OSAC_STORAGE_E2E_SECOND_USERNAME ?? '',
-    password: process.env.OSAC_STORAGE_E2E_SECOND_PASSWORD ?? '',
-    project: process.env.OSAC_STORAGE_E2E_SECOND_PROJECT ?? '',
-  };
-  test.skip(
-    process.env.OSAC_STORAGE_E2E_AUTO_TENANTS !== 'true' &&
-      (Object.values(configuredFirst).some((value) => !value) ||
-        Object.values(configuredSecond).some((value) => !value)),
-    'Two independent tenant-user identities and their VM prerequisites are required.',
-  );
-  test.skip(
-    process.env.OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE !== 'true',
-    'Explicit authorization to create and delete run-owned VMs is required.',
-  );
   const baseURL = process.env.OSAC_UI_BASE_URL;
   if (!baseURL) {
     throw new Error('The UI base URL is required for the second browser context.');
   }
 
-  const firstConfig = await prepareConfig(browser, page, configuredFirst);
+  const firstConfig = await prepareConfig(browser, page, configured());
   secondContext = await browser.newContext({
     baseURL,
     ignoreHTTPSErrors: process.env.IGNORE_HTTPS_ERRORS === 'true',
   });
   const secondPage = await secondContext.newPage();
-  const secondConfig = await prepareConfig(browser, secondPage, configuredSecond);
+  const secondConfig = await prepareConfig(browser, secondPage, configured());
   if (firstConfig.username === secondConfig.username) {
     throw new Error('Isolation requires two distinct tenant-user identities.');
   }

@@ -76,10 +76,11 @@ class StorageTagTests(unittest.TestCase):
         self.assertIn("--project=vmaas-all-full-flows", args)
         self.assertIn("--list", args)
 
-    def test_run_refuses_missing_tenant_fixtures(self):
+    def test_run_requires_admin_credentials(self):
+        """The storage flow needs the provider admin password like every other flow."""
         result = self.run_tag()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("OSAC_STORAGE_E2E_USERNAME", result.stderr)
+        self.assertIn("Admin password is required", result.stderr)
         self.assertFalse(self.output.exists())
 
 

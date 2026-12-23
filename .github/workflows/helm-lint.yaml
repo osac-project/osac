@@ -51,7 +51,8 @@ jobs:
             {"component": "osac-aap", "chart": "aap"},
             {"component": "osac-csi-driver", "chart": "csi-driver"},
             {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
-            {"component": "osac-metering", "chart": "osac-metering"}
+            {"component": "osac-metering", "chart": "osac-metering"},
+            {"component": "osac-notifications", "chart": "osac-notifications", "values-file": "ci-values.yaml"}
           ]'
           pick() {
             jq -c --arg c "${CHANGED}" \

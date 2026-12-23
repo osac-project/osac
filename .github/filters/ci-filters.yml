@@ -302,6 +302,8 @@ helm-osac-csi-driver:
   - '{osac-csi-driver/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-metering:
   - '{osac-metering/charts/**,.github/workflows/helm-lint.yaml}'
+helm-osac-notifications:
+  - '{osac-notifications/charts/**,.github/workflows/helm-lint.yaml}'
 # osac-ui's chart has no lint of its own; the filter runs the installer umbrella
 # lint, which merges the chart's defaults into charts/osac/ and checks its schema.
 helm-osac-ui:

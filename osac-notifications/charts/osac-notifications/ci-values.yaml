@@ -1,0 +1,7 @@
+# Standalone chart lint/template fixture: supplies the one value the chart
+# guards with `required`. Through the umbrella installer chart the default
+# notifications.fulfillment.issuerUrl carries the clusterDomain template
+# string instead.
+
+fulfillment:
+  issuerUrl: https://keycloak-keycloak.example.com/realms/osac

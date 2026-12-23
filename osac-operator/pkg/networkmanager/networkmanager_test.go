@@ -18,13 +18,12 @@ package networkmanager_test
 
 import (
 	"context"
+	"maps"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -35,17 +34,15 @@ const ns = "osac-operator"
 
 func registration(cmName string, label string, data map[string]string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: cmName, Namespace: ns, Labels: map[string]string{label: "true"}},
-		Immutable:  ptr.To(true),
-		Data:       data,
+		Name: cmName, Namespace: ns, Labels: map[string]string{label: "true"},
+		Immutable: new(true),
+		Data:      data,
 	}
 }
 
 func fabric(data map[string]string) *corev1.ConfigMap {
 	base := map[string]string{"name": "acme_fabric", "ansible_role": "acme.network.fabric", "network_types": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
+	maps.Copy(base, data)
 	for k, v := range base {
 		if v == "<delete>" {
 			delete(base, k)
@@ -56,9 +53,7 @@ func fabric(data map[string]string) *corev1.ConfigMap {
 
 func k8s(data map[string]string) *corev1.ConfigMap {
 	base := map[string]string{"name": "cudn_evpn", "ansible_role": "osac.service.cudn_evpn", "network_type": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
+	maps.Copy(base, data)
 	for k, v := range base {
 		if v == "<delete>" {
 			delete(base, k)
@@ -113,6 +108,14 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 		Expect(res.Kubernetes.HasCapability(networkmanager.CapabilitySecurityGroupICMP)).To(BeTrue())
 	})
 
+	It("accepts security_group_physical_noop on a Fabric Manager", func() {
+		res, err := resolve(false, "", fabric(map[string]string{
+			"capabilities": "eastWestEthernet,security_group_icmp,security_group_physical_noop",
+		}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Fabric.HasCapability(networkmanager.CapabilitySecurityGroupPhysicalNoop)).To(BeTrue())
+	})
+
 	DescribeTable("SecurityGroupICMP",
 		func(k8sName string, want bool, objs ...client.Object) {
 			res, err := resolve(false, k8sName, objs...)
@@ -131,9 +134,20 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 			fabric(nil), k8s(map[string]string{"capabilities": "security_group_icmp"})),
 	)
 
+	DescribeTable("SecurityGroupPhysicalNoop",
+		func(k8sName string, want bool, objs ...client.Object) {
+			res, err := resolve(false, k8sName, objs...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.SecurityGroupPhysicalNoop()).To(Equal(want))
+		},
+		Entry("Fabric declares it", "", true,
+			fabric(map[string]string{"capabilities": "security_group_physical_noop"})),
+		Entry("Fabric does not declare it", "", false, fabric(nil)),
+	)
+
 	It("rejects a malformed name", func() {
-		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "n", Namespace: ns},
-			Immutable: ptr.To(true), Data: map[string]string{"name": "Acme-Fabric", "ansible_role": "a.b.c"}}
+		cm := &corev1.ConfigMap{Name: "n", Namespace: ns,
+			Immutable: new(true), Data: map[string]string{"name": "Acme-Fabric", "ansible_role": "a.b.c"}}
 		_, err := networkmanager.ParseConfigMap(cm, networkmanager.FabricManager)
 		Expect(err).To(MatchError(`ConfigMap osac-operator/n: name "Acme-Fabric" must start with a lowercase letter and use only lowercase letters, digits, and underscores`))
 	})
@@ -161,15 +175,15 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 			registration("b", networkmanager.LabelFabricManager, map[string]string{"name": "acme_fabric"})),
 		Entry("both manager-type labels", "", false,
 			`ConfigMap osac-operator/both carries both manager-type labels`,
-			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "both", Namespace: ns, Labels: map[string]string{
-				networkmanager.LabelFabricManager: "true", networkmanager.LabelK8sManager: "true"}},
-				Immutable: ptr.To(true), Data: map[string]string{"name": "acme_fabric", "ansible_role": "a.b.c"}}),
+			&corev1.ConfigMap{Name: "both", Namespace: ns, Labels: map[string]string{
+				networkmanager.LabelFabricManager: "true", networkmanager.LabelK8sManager: "true"},
+				Immutable: new(true), Data: map[string]string{"name": "acme_fabric", "ansible_role": "a.b.c"}}),
 		Entry("not immutable", "", false,
 			`ConfigMap osac-operator/network-manager-acme-fabric must set immutable: true`,
 			func() client.Object { cm := fabric(nil); cm.Immutable = nil; return cm }()),
 		Entry("immutable false", "", false,
 			`ConfigMap osac-operator/network-manager-acme-fabric must set immutable: true`,
-			func() client.Object { cm := fabric(nil); cm.Immutable = ptr.To(false); return cm }()),
+			func() client.Object { cm := fabric(nil); cm.Immutable = new(false); return cm }()),
 		Entry("missing ansible_role", "", false,
 			`ConfigMap osac-operator/network-manager-acme-fabric: ansible_role "" is not a fully qualified role name <namespace>.<collection>.<role>`,
 			fabric(map[string]string{"ansible_role": "<delete>"})),
@@ -200,6 +214,9 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 		Entry("capabilities on a Kubernetes Manager", "cudn_evpn", false,
 			`ConfigMap osac-operator/network-manager-cudn-evpn: unknown capability "eastWestEthernet"`,
 			fabric(nil), k8s(map[string]string{"capabilities": "eastWestEthernet"})),
+		Entry("physical noop on a Kubernetes Manager", "cudn_evpn", false,
+			`ConfigMap osac-operator/network-manager-cudn-evpn: unknown capability "security_group_physical_noop"`,
+			fabric(nil), k8s(map[string]string{"capabilities": "security_group_physical_noop"})),
 		Entry("no Kubernetes registration", "cudn_evpn", false,
 			`kubernetes manager "cudn_evpn" matches no ConfigMap labelled osac.openshift.io/network-k8s-manager`,
 			fabric(nil)),

@@ -108,8 +108,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) (runErr error) {
 	vnClient := publicv1.NewVirtualNetworksClient(conn)
 	virtualNetwork, err := lookup.FindScoped(ctx, c.args.virtualNetwork, "virtual network", func(filter string, limit int32) ([]*publicv1.VirtualNetwork, error) {
 		response, err := vnClient.List(ctx, publicv1.VirtualNetworksListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve virtual network %q: %w", c.args.virtualNetwork, err)

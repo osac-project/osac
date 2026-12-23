@@ -531,6 +531,19 @@ jobs:
           fi
         done
 
+        # AAP's storage and CSI install jobs deploy the csi-driver and
+        # csi-backends charts this run publishes (or the already-published
+        # ones of a pinned osac-csi-driver). Stamped with osac-csi-driver's
+        # final version, which promote-and-publish pushes to GHCR after E2E.
+        CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
+        if [[ -n "${CSI_VERSION}" ]]; then
+          stamp_csi_chart_refs "${UMBRELLA_VALUES}" \
+            "oci://ghcr.io/osac-project/charts/csi-driver" \
+            "oci://ghcr.io/osac-project/charts/csi-backends" "${CSI_VERSION}"
+        else
+          echo "::warning::Skipping CSI chart refs — no resolved osac-csi-driver version"
+        fi
+
         # AAP's config-as-code sync pulls osac-aap's own Ansible automation
         # (provisioning/restart/hardware-inventory playbooks, etc.) from
         # aap.configAsCode.projectGitBranch/projectGitUri -- a floating git
@@ -3710,6 +3723,29 @@ jobs:
               yq -i '.metering.image.repository = strenv(TARGET_REPO) | .metering.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           esac
+        done
+
+        # The csi-driver and csi-backends charts AAP's storage and CSI install
+        # jobs deploy (csiCharts in osac-aap's chart, aap.csiCharts in the
+        # umbrella): the staged charts, at osac-csi-driver's version. The
+        # osac-charts-stage/prod ReleasePlanAdmissions publish the
+        # osac-csi-{driver,backends}-chart components as rhce-csi-*-chart.
+        # osac-promote-to-prod.yaml turns registry.stage.redhat.io into
+        # registry.redhat.io in both files.
+        CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
+        if [[ -z "${CSI_VERSION}" ]]; then
+          echo "::error::No resolved version for osac-csi-driver -- refusing to stamp the CSI chart refs" >&2
+          exit 1
+        fi
+        STAGE_CHARTS="oci://registry.stage.redhat.io/cloud-extensions"
+        echo "Stamping CSI chart refs -> ${STAGE_CHARTS}/rhce-csi-{driver,backends}-chart:${CSI_VERSION}"
+        for CSI_VALUES in "osac-aap/charts/aap/values.yaml:.csiCharts" "${UMBRELLA_VALUES}:.aap.csiCharts"; do
+          DRIVER_REF="${STAGE_CHARTS}/rhce-csi-driver-chart" BACKENDS_REF="${STAGE_CHARTS}/rhce-csi-backends-chart" \
+          CHART_VERSION="${CSI_VERSION}" yq -i "
+            ${CSI_VALUES#*:}.driver.ref = strenv(DRIVER_REF) |
+            ${CSI_VALUES#*:}.driver.version = strenv(CHART_VERSION) |
+            ${CSI_VALUES#*:}.backends.ref = strenv(BACKENDS_REF) |
+            ${CSI_VALUES#*:}.backends.version = strenv(CHART_VERSION)" "${CSI_VALUES%%:*}"
         done
 
     - name: Commit and push chart image ref stamps

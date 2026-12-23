@@ -49,8 +49,8 @@ func parseSigningSecret(secret string) ([]byte, error) {
 		return nil, fmt.Errorf("signing secret is required")
 	}
 	const prefix = "whsec_"
-	if strings.HasPrefix(secret, prefix) {
-		encoded := strings.TrimPrefix(secret, prefix)
+	if after, ok := strings.CutPrefix(secret, prefix); ok {
+		encoded := after
 		raw, err := base64.StdEncoding.DecodeString(encoded)
 		if err != nil {
 			raw, err = base64.RawURLEncoding.DecodeString(encoded)

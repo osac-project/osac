@@ -126,6 +126,28 @@ message OidcConfig {
   // The system resolves the referenced Secret to obtain the client secret value. The referenced Secret must exist in
   // the same tenant. The secret data must contain a `value` entry.
   SecretLocalReference client_secret_secret = 11;
+
+  // Optional, case-sensitive name of the top-level claim containing the user's groups in the upstream OIDC ID token.
+  // Configure the upstream provider to emit the claim as an array of strings.
+  // If unset or empty, OSAC does not import groups. Changes take effect the next time a user signs in through
+  // this provider.
+  //
+  // | OIDC provider | Typical `groups_claim` value |
+  // | --- | --- |
+  // | [Microsoft Entra ID][entra-groups] | `groups` when enabled, usually containing group object IDs. |
+  // | [Okta][okta-groups] | `groups` by default for the org server; configurable on a custom server. |
+  // | Keycloak | `groups` is conventional; use the token claim name set in the Group Membership mapper. |
+  // | [Auth0][auth0-claims] | A namespaced custom claim set by an Action, e.g. `https://idp.example.com/groups`. |
+  // | [Google][google-oidc] | None in standard Google ID tokens. |
+  //
+  // The links above are examples. Check your identity provider's documentation for the settings and claim names
+  // that apply to your configuration.
+  //
+  // [entra-groups]: https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-group-claims
+  // [okta-groups]: https://developer.okta.com/docs/guides/customize-tokens-groups-claim/main/
+  // [auth0-claims]: https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims
+  // [google-oidc]: https://developers.google.com/identity/openid-connect/openid-connect#obtainuserinfo
+  optional string groups_claim = 12;
 }
 
 // IdentityProviderPhase represents the current phase of an identity provider.

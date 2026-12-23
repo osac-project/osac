@@ -39,9 +39,8 @@ var _ = Describe("ControlClient", func() {
 		}))
 		defer server.Close()
 		client, err := trustadmission.NewControlClient(&rest.Config{Host: server.URL,
-			BearerToken: "publisher-token", TLSClientConfig: rest.TLSClientConfig{
-				CAData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}),
-			}}, tenantNamespace)
+			BearerToken: "publisher-token",
+			CAData:      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}, tenantNamespace)
 		Expect(err).NotTo(HaveOccurred())
 		record := expectedBundle(certificatePEM(), time.Now().Add(5*time.Minute))
 		Expect(client.Publish(context.Background(), record)).To(Succeed())
@@ -56,9 +55,8 @@ var _ = Describe("ControlClient", func() {
 		}))
 		defer server.Close()
 		client, err := trustadmission.NewControlClient(&rest.Config{Host: server.URL,
-			BearerToken: "publisher-token", TLSClientConfig: rest.TLSClientConfig{
-				CAData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}),
-			}}, tenantNamespace)
+			BearerToken: "publisher-token",
+			CAData:      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}, tenantNamespace)
 		Expect(err).NotTo(HaveOccurred())
 		record := expectedBundle(certificatePEM(), time.Now().Add(5*time.Minute))
 		err = client.Publish(context.Background(), record)

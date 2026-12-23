@@ -659,7 +659,16 @@ def check_nico_inventory() -> None:
         "--set",
         "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
     )
-    assert_helm_failure("nico.machinePoolSelector is required", "osac", OSAC_CHART, *minimal_args)
+    # The management config also requires nico.org, so supply it while checking
+    # the inventory pool selector, then omit it while supplying the selector.
+    assert_helm_failure(
+        "nico.machinePoolSelector is required",
+        "osac",
+        OSAC_CHART,
+        *minimal_args,
+        "--set",
+        "bmf.nico.org=osac",
+    )
     assert_helm_failure(
         "nico.org is required",
         "osac",

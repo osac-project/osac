@@ -185,7 +185,7 @@ func TestPayloadShapeHonoursOmitempty(t *testing.T) {
 		Always string `json:"always"`
 		Maybe  string `json:"maybe,omitempty"`
 	}
-	fields, err := payloadShape(reflect.TypeOf(payload{}))
+	fields, err := payloadShape(reflect.TypeFor[payload]())
 	if err != nil {
 		t.Fatalf("deriving the payload shape: %v", err)
 	}

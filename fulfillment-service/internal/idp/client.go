@@ -226,8 +226,7 @@ func (c *Client) DeleteTenant(ctx context.Context, tenantName string) error {
 
 	org, err := c.GetTenant(ctx, tenantName)
 	if err != nil {
-		var notFoundErr *ErrNotFound
-		if errors.As(err, &notFoundErr) {
+		if _, ok := errors.AsType[*ErrNotFound](err); ok {
 			return nil
 		}
 		return fmt.Errorf("failed to get organization: %w", err)
@@ -391,13 +390,15 @@ func (c *Client) DeleteUserFromOrganization(ctx context.Context, tenantName, use
 func (c *Client) DeleteUserFromRealm(ctx context.Context, userID string) error {
 	response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/admin/realms/%s/users/%s", c.realmName, url.PathEscape(userID)), nil)
 	if err != nil {
+		// OSAC uses a single realm, so its absence also confirms that the
+		// account is gone. Unknown routes and proxy 404s remain errors.
 		var apiErr *apiclient.APIError
 		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
 			var body struct {
 				Error string `json:"error"`
 			}
-			// Keycloak uses a distinct error for a missing user. A generic 404 can indicate a routing problem.
-			if json.Unmarshal([]byte(apiErr.Body), &body) == nil && body.Error == "User not found" {
+			if json.Unmarshal([]byte(apiErr.Body), &body) == nil &&
+				(body.Error == "User not found" || body.Error == "Realm not found.") {
 				return nil
 			}
 		}
@@ -746,7 +747,14 @@ func (c *Client) CreateIdentityProvider(ctx context.Context, tenantName string, 
 		return nil, fmt.Errorf("failed to link identity provider to organization: %w", err)
 	}
 
-	// Step 3: Fetch and return (Keycloak returns empty body on creation)
+	// Step 3: Configure the mapper after linking so the upsert can verify ownership and retry.
+	if idpProvider.Type == "oidc" && idpProvider.GroupsClaim != "" {
+		if err := c.createUpstreamGroupsMapper(ctx, idpProvider); err != nil {
+			return nil, err
+		}
+	}
+
+	// Step 4: Fetch and return (Keycloak returns empty body on creation)
 	result, err := c.GetIdentityProvider(ctx, tenantName, idpProvider.Alias)
 	if err != nil {
 		// IdP was successfully created and linked - treat read failure as non-fatal
@@ -807,6 +815,13 @@ func (c *Client) UpdateIdentityProvider(ctx context.Context, tenantName string, 
 		// 409 = already linked, treat as success
 	}
 
+	// Reconcile the groups mapper for OIDC providers.
+	if idpProvider.Type == "oidc" {
+		if err := c.updateUpstreamGroupsMapper(ctx, idpProvider); err != nil {
+			return nil, err
+		}
+	}
+
 	// Fetch and return the updated representation
 	result, err := c.GetIdentityProvider(ctx, tenantName, idpProvider.Alias)
 	if err != nil {
@@ -825,6 +840,91 @@ func (c *Client) UpdateIdentityProvider(ctx context.Context, tenantName string, 
 		}, nil
 	}
 	return result, nil
+}
+
+func (c *Client) createUpstreamGroupsMapper(ctx context.Context, provider *IdentityProvider) error {
+	// Import the upstream claim as an attribute without changing any realm group memberships.
+	mapper := keycloakIdentityProviderMapper{
+		Name:                   upstreamGroupsMapperName,
+		IdentityProviderAlias:  provider.Alias,
+		IdentityProviderMapper: oidcAttributeImporter,
+		Config: map[string]string{
+			"claim":          c.upstreamGroupsClaim(provider),
+			"user.attribute": "upstream_groups",
+			"syncMode":       "FORCE",
+		},
+	}
+
+	// Create the mapper on the new OIDC provider.
+	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, c.identityProviderMappersPath(provider.Alias), mapper)
+	if err != nil {
+		return fmt.Errorf("failed to create upstream groups mapper: %w", err)
+	}
+	defer c.closeGroupsMapperResponse(ctx, response, provider.Alias)
+	return nil
+}
+
+func (c *Client) updateUpstreamGroupsMapper(ctx context.Context, provider *IdentityProvider) error {
+	// Find the existing mapper for this provider.
+	path := c.identityProviderMappersPath(provider.Alias)
+	response, err := c.httpClient.DoRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return fmt.Errorf("failed to list identity provider mappers: %w", err)
+	}
+	defer c.closeGroupsMapperResponse(ctx, response, provider.Alias)
+	var mappers []keycloakIdentityProviderMapper
+	if err := json.NewDecoder(response.Body).Decode(&mappers); err != nil {
+		return fmt.Errorf("failed to decode identity provider mappers: %w", err)
+	}
+
+	// Keep existing mappers in place when disabled so the next broker login clears stored groups.
+	claim := c.upstreamGroupsClaim(provider)
+	for _, mapper := range mappers {
+		if mapper.Name != upstreamGroupsMapperName || mapper.IdentityProviderMapper != oidcAttributeImporter ||
+			mapper.Config["user.attribute"] != "upstream_groups" {
+			continue
+		}
+		if claim == "" {
+			claim = disabledUpstreamGroupsClaim
+		}
+		if mapper.Config["claim"] == claim {
+			return nil
+		}
+		mapper.Config["claim"] = claim
+		result, err := c.httpClient.DoRequest(ctx, http.MethodPut, path+"/"+url.PathEscape(mapper.ID), mapper)
+		if err != nil {
+			return fmt.Errorf("failed to update upstream groups mapper: %w", err)
+		}
+		defer c.closeGroupsMapperResponse(ctx, result, provider.Alias)
+		return nil
+	}
+
+	// Add a mapper only when the provider opts in to importing groups.
+	if claim != "" {
+		return c.createUpstreamGroupsMapper(ctx, provider)
+	}
+	return nil
+}
+
+func (c *Client) closeGroupsMapperResponse(ctx context.Context, response *http.Response, alias string) {
+	if err := response.Body.Close(); err != nil {
+		c.logger.WarnContext(
+			ctx,
+			"Failed to close upstream groups mapper response body",
+			slog.String("alias", alias),
+			slog.Any("error", err),
+		)
+	}
+}
+
+func (c *Client) identityProviderMappersPath(alias string) string {
+	return fmt.Sprintf("/admin/realms/%s/identity-provider/instances/%s/mappers",
+		url.PathEscape(c.realmName), url.PathEscape(alias))
+}
+
+func (c *Client) upstreamGroupsClaim(provider *IdentityProvider) string {
+	// Keycloak interprets unescaped dots as path separators, but the API accepts a literal claim name.
+	return strings.NewReplacer(`\`, `\\`, `.`, `\.`).Replace(provider.GroupsClaim)
 }
 
 // GetIdentityProvider retrieves an identity provider for a specific organization.
@@ -987,3 +1087,12 @@ func (c *Client) convertRolesToKeycloak(roles []*Role) []keycloakRole {
 	}
 	return kcRoles
 }
+
+const (
+	upstreamGroupsMapperName = "upstream-groups"
+	oidcAttributeImporter    = "oidc-user-attribute-idp-mapper"
+
+	// Keycloak drops blank mapper values. This path cannot match: the JWT's standard
+	// issuer is not a custom claim, and UserInfo claim paths cannot end in a dot.
+	disabledUpstreamGroupsClaim = "iss."
+)

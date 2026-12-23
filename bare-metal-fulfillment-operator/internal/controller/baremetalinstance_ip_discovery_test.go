@@ -44,11 +44,9 @@ var _ = Describe("BareMetalInstance IP Discovery", func() {
 
 	newBMI := func(attachments []v1alpha1.BareMetalNetworkAttachment) *v1alpha1.BareMetalInstance {
 		return &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      bmiID,
-				Namespace: namespace,
-				Labels:    map[string]string{bareMetalInstanceIDLabel: bmiID},
-			},
+			Name:      bmiID,
+			Namespace: namespace,
+			Labels:    map[string]string{bareMetalInstanceIDLabel: bmiID},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID:     "host-ns/host-123",
 				NetworkAttachments: attachments,

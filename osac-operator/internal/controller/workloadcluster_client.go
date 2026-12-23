@@ -25,38 +25,38 @@ import (
 
 func workloadClusterClient(
 	ctx context.Context, secrets privatev1.SecretsClient, secretID string,
-) (int32, [sha256.Size]byte, dynamic.Interface, error) {
+) (int32, [sha256.Size]byte, *rest.Config, dynamic.Interface, error) {
 	if secretID == "" {
-		return 0, [sha256.Size]byte{}, nil, errors.New("WorkloadCluster has no kubeconfig Secret reference")
+		return 0, [sha256.Size]byte{}, nil, nil, errors.New("WorkloadCluster has no kubeconfig Secret reference")
 	}
 	response, err := secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: secretID}.Build())
 	if err != nil {
-		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("read WorkloadCluster kubeconfig Secret: %w", err)
+		return 0, [sha256.Size]byte{}, nil, nil, fmt.Errorf("read WorkloadCluster kubeconfig Secret: %w", err)
 	}
 	secret := response.GetObject()
 	if secret == nil || len(secret.GetData()["kubeconfig"]) == 0 {
-		return 0, [sha256.Size]byte{}, nil, errors.New("WorkloadCluster kubeconfig Secret has no kubeconfig data")
+		return 0, [sha256.Size]byte{}, nil, nil, errors.New("WorkloadCluster kubeconfig Secret has no kubeconfig data")
 	}
 	kubeconfig := secret.GetData()["kubeconfig"]
 	decoded, err := clientcmd.Load(kubeconfig)
 	if err != nil {
-		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("decode WorkloadCluster kubeconfig: %w", err)
+		return 0, [sha256.Size]byte{}, nil, nil, fmt.Errorf("decode WorkloadCluster kubeconfig: %w", err)
 	}
 	if err := rejectWorkloadClusterKubeconfigFileReferences(decoded); err != nil {
-		return 0, [sha256.Size]byte{}, nil, err
+		return 0, [sha256.Size]byte{}, nil, nil, err
 	}
 	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
 	if err != nil {
-		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("parse WorkloadCluster kubeconfig: %w", err)
+		return 0, [sha256.Size]byte{}, nil, nil, fmt.Errorf("parse WorkloadCluster kubeconfig: %w", err)
 	}
 	if err := validateWorkloadClusterKubeconfigCredentials(config); err != nil {
-		return 0, [sha256.Size]byte{}, nil, err
+		return 0, [sha256.Size]byte{}, nil, nil, err
 	}
 	remote, err := dynamic.NewForConfig(config)
 	if err != nil {
-		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("create WorkloadCluster client: %w", err)
+		return 0, [sha256.Size]byte{}, nil, nil, fmt.Errorf("create WorkloadCluster client: %w", err)
 	}
-	return secret.GetMetadata().GetVersion(), sha256.Sum256(kubeconfig), remote, nil
+	return secret.GetMetadata().GetVersion(), sha256.Sum256(kubeconfig), rest.CopyConfig(config), remote, nil
 }
 
 func rejectWorkloadClusterKubeconfigFileReferences(config *clientcmdapi.Config) error {

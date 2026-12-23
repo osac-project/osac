@@ -64,9 +64,7 @@ func Proxy(ctx context.Context,
 	var wg sync.WaitGroup
 
 	// Stream -> Writer.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			resp, err := stream.Recv()
 			if err != nil {
@@ -102,12 +100,10 @@ func Proxy(ctx context.Context,
 				}
 			}
 		}
-	}()
+	})
 
 	// Reader -> Stream.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		buf := make([]byte, bufSize)
 		for {
 			n, err := opts.Reader.Read(buf)
@@ -139,7 +135,7 @@ func Proxy(ctx context.Context,
 				return
 			}
 		}
-	}()
+	})
 
 	// Wait for the first goroutine to signal or context cancellation.
 	var result error

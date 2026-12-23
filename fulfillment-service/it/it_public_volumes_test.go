@@ -214,7 +214,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build()
 		instances := make([]*publicv1.ComputeInstance, 0, count)
-		for i := 0; i < count; i++ {
+		for range count {
 			instance, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), spec)
 			Expect(err).NotTo(HaveOccurred())
 			instances = append(instances, instance)

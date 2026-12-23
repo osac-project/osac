@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	"maps"
+
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 
 	corev1 "k8s.io/api/core/v1"
@@ -59,9 +61,7 @@ func workloadClusterCacheOptions(namespace string) cache.Options {
 func mergeCacheOptions(options ...cache.Options) cache.Options {
 	merged := cache.Options{ByObject: make(map[client.Object]cache.ByObject)}
 	for _, option := range options {
-		for object, config := range option.ByObject {
-			merged.ByObject[object] = config
-		}
+		maps.Copy(merged.ByObject, option.ByObject)
 	}
 	return merged
 }

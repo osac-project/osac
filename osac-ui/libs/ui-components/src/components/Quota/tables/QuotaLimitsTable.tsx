@@ -41,6 +41,7 @@ import {
   describeQuotaDimension,
   describeQuotaDimensions,
   filterQuotaDimensions,
+  formatQuotaValue,
   quotaDimensionCatalog,
   quotaDomainLabel,
   quotaLimitScope,
@@ -249,12 +250,12 @@ const QuotaLimitsTable = ({
                       <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
                       <Td dataLabel={baselineLabel}>
                         {baseline !== undefined
-                          ? `${baseline.toString()} ${info.unit}`
+                          ? formatQuotaValue(baseline, info.unit)
                           : t('Not set (0)')}
                       </Td>
                       <Td dataLabel={limitLabel}>
                         {limit?.spec?.value !== undefined
-                          ? `${limit.spec.value.toString()} ${info.unit}`
+                          ? formatQuotaValue(limit.spec.value, info.unit)
                           : t('Inherit')}
                       </Td>
                       <Td dataLabel={t('Usage')}>

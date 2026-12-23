@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	maps0 "maps"
 	"sort"
 	"strings"
 	"sync"
@@ -145,9 +146,7 @@ func (b *HelperBuilder) AddPackages(values map[string]int) *HelperBuilder {
 	if b.packages == nil {
 		b.packages = make(map[string]int)
 	}
-	for name, order := range values {
-		b.packages[name] = order
-	}
+	maps0.Copy(b.packages, values)
 	return b
 }
 
@@ -479,13 +478,11 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 	}
 	if updateDesc != nil {
 		helper.update = updateInfo{
-			methodInfo: methodInfo{
-				path:     h.makeMethodPath(updateDesc),
-				request:  updateRequestTemplate,
-				response: updateResponseTemplate,
-			},
-			in:  updateRequestObjectFieldDesc,
-			out: updateResponseObjectFieldDesc,
+			path:     h.makeMethodPath(updateDesc),
+			request:  updateRequestTemplate,
+			response: updateResponseTemplate,
+			in:       updateRequestObjectFieldDesc,
+			out:      updateResponseObjectFieldDesc,
 		}
 	}
 	h.helpers = append(h.helpers, helper)

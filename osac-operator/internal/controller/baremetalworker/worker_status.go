@@ -22,8 +22,6 @@ import (
 )
 
 const (
-	workerKindBMI = "BareMetalInstance"
-
 	// pendingTimestamp is the tenant-safe placeholder for a retry or stall time
 	// that has not been recorded yet.
 	pendingTimestamp = "pending"
@@ -48,6 +46,7 @@ const (
 
 var errWorkerObservationChanged = errors.New("worker observation changed; reconcile again")
 var errWorkerRecoveryPending = errors.New("worker recovery pending")
+var errWorkerStatusUpdateFailed = errors.New("worker status update failed")
 
 // patchStatusFromBase applies a single optimistic status patch. The caller must
 // have obtained base from an authoritative read before making its observation or
@@ -58,7 +57,10 @@ func (r *Reconciler) patchStatusFromBase(
 	if reflect.DeepEqual(base.Status, next.Status) {
 		return nil
 	}
-	return r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	if err := r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, err)
+	}
+	return nil
 }
 
 // patchStatus reads the authoritative order before applying a status-only
@@ -69,10 +71,10 @@ func (r *Reconciler) patchStatus(
 ) error {
 	latest := co.DeepCopy()
 	if err := r.readAuthoritativeOrder(ctx, latest); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, err)
 	}
 	if !sameWorkerOrder(co, latest) {
-		return errWorkerObservationChanged
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, errWorkerObservationChanged)
 	}
 	base := latest.DeepCopy()
 	mutate(latest)
@@ -259,7 +261,7 @@ func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerS
 	plan := planWorkerSlotsFor(co, workers)
 	for i := range plan.selected {
 		w := &plan.selected[i]
-		if w.BareMetalInstance.ID == "" {
+		if w.Instance.ID == "" {
 			continue
 		}
 		switch w.Phase {
@@ -332,8 +334,8 @@ func newWorkerStatus(nodeSet, instanceType, name, resourceID, phase string) v1al
 		NodeSet:           nodeSet,
 		InstanceType:      instanceType,
 		Name:              name,
-		Kind:              workerKindBMI,
-		BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: name, ID: resourceID},
+		Kind:              v1alpha1.WorkerKindBareMetalInstance,
+		Instance:          v1alpha1.WorkerInstanceReference{Name: name, ID: resourceID},
 		Phase:             phase,
 		CreationTimestamp: now,
 		// A freshly constructed slot starts its attempt now; the origin is part of
@@ -344,7 +346,7 @@ func newWorkerStatus(nodeSet, instanceType, name, resourceID, phase string) v1al
 
 // workerCreated preserves the slot's history while recording the external identity.
 func workerCreated(w *v1alpha1.WorkerStatus, name, id string) {
-	w.BareMetalInstance = v1alpha1.BareMetalInstanceReference{Name: name, ID: id}
+	w.Instance = v1alpha1.WorkerInstanceReference{Name: name, ID: id}
 	w.Phase = workerPhaseWaitingForAgent
 	w.Agent = nil
 	w.RegistrationDeadline = nil

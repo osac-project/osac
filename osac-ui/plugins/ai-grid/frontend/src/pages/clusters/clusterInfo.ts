@@ -24,6 +24,9 @@ export const hubMessage = (c: ClusterView) =>
  * cluster either way, so it can say the position is not set while Add stays disabled.
  */
 export const cannotAddReason = (c: ClusterView) => {
+  if (c.registration && !c.registration.observedLabels) {
+    return 'Wait for the hub to report the cluster before adding it to the AI grid.';
+  }
   if (c.state === 'Not accepted') {
     return 'The hub has not accepted this cluster. To add it to the AI grid, first accept it in ACM.';
   }
@@ -91,13 +94,17 @@ export const membershipActions = (
   c.aiGridEnabled
     ? [
         { key: 'edit', label: editText.action, onClick: () => onEdit(c) },
-        { key: 'divider', isSpacer: true },
-        {
-          key: 'remove',
-          label: removeText.action,
-          isDanger: true,
-          onClick: () => onChange({ cluster: c, join: false }),
-        },
+        ...(c.registration
+          ? []
+          : [
+              { key: 'divider', isSpacer: true },
+              {
+                key: 'remove',
+                label: removeText.action,
+                isDanger: true,
+                onClick: () => onChange({ cluster: c, join: false }),
+              },
+            ]),
       ]
     : [
         {

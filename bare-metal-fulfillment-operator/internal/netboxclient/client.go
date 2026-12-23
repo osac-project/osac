@@ -20,6 +20,7 @@ package netboxclient
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,7 +48,7 @@ type Device struct {
 	ID           string
 	Name         string
 	Status       string
-	CustomFields map[string]interface{}
+	CustomFields map[string]any
 }
 
 // DeviceInterface contains the native interface fields used for MAC lookup.
@@ -76,7 +77,7 @@ type DeviceSnapshot struct {
 // already-sanitized NetBox changelog message.
 type DevicePatch struct {
 	Status           *string
-	CustomFields     map[string]interface{}
+	CustomFields     map[string]any
 	ChangelogMessage string
 }
 
@@ -398,7 +399,7 @@ func (c *Client) PatchDevice(ctx context.Context, id string, patch DevicePatch, 
 
 func retryGET[T any](ctx context.Context, request func(context.Context) (T, *http.Response, error)) (T, *http.Response, error) {
 	var zero T
-	for attempt := 0; attempt < maxGETAttempts; attempt++ {
+	for attempt := range maxGETAttempts {
 		if err := ctx.Err(); err != nil {
 			return zero, nil, err
 		}
@@ -502,7 +503,7 @@ func toSDKPatch(patch DevicePatch) (*netbox.PatchedWritableDeviceWithConfigConte
 	}
 	if patch.ChangelogMessage != "" {
 		if request.AdditionalProperties == nil {
-			request.AdditionalProperties = make(map[string]interface{})
+			request.AdditionalProperties = make(map[string]any)
 		}
 		request.AdditionalProperties["changelog_message"] = patch.ChangelogMessage
 		hasChanges = true
@@ -551,14 +552,12 @@ func fromSDKInterface(value netbox.Interface) DeviceInterface {
 	return result
 }
 
-func cloneCustomFields(fields map[string]interface{}) map[string]interface{} {
+func cloneCustomFields(fields map[string]any) map[string]any {
 	if fields == nil {
 		return nil
 	}
-	cloned := make(map[string]interface{}, len(fields))
-	for key, value := range fields {
-		cloned[key] = value
-	}
+	cloned := make(map[string]any, len(fields))
+	maps.Copy(cloned, fields)
 	return cloned
 }
 

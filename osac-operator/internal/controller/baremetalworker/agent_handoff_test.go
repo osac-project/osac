@@ -10,7 +10,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -21,13 +20,13 @@ import (
 func handoffFixture() (*v1alpha1.ClusterOrder, *unstructured.Unstructured) {
 	GinkgoHelper()
 	co := &v1alpha1.ClusterOrder{
-		ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"},
+		Name: "order", Namespace: "osac",
 		Status: v1alpha1.ClusterOrderStatus{ClusterReference: &v1alpha1.ClusterOrderClusterReferenceType{
 			HostedClusterName: "hosted", Namespace: "osac-order",
 		}},
 	}
 	a := agentPhaseFixture("worker", false)
-	Expect(unstructured.SetNestedMap(a.Object, map[string]interface{}{
+	Expect(unstructured.SetNestedMap(a.Object, map[string]any{
 		jsonNameField: "hosted", "namespace": "osac-order-hosted",
 	}, "spec", "clusterDeploymentName")).To(Succeed())
 	return co, a
@@ -50,7 +49,7 @@ var _ = Describe("CAP-Agent handoff phase projection", func() {
 			got, err := projectAgentWorkerPhases(co, []v1alpha1.WorkerStatus{worker}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got[0].Phase).To(Equal(want), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
-			Expect(got[0].BareMetalInstance).To(Equal(worker.BareMetalInstance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
+			Expect(got[0].Instance).To(Equal(worker.Instance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
 			Expect(a).To(Equal(before), "projection changed CAP-Agent's binding")
 		})
 	}
@@ -73,7 +72,7 @@ var _ = Describe("CAP-Agent handoff phase projection", func() {
 		_, found, err := unstructured.NestedFieldNoCopy(bound.Object, "spec", "clusterDeploymentName")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse(), "CAP-Agent must own the initial ClusterDeployment binding")
-		Expect(bound.Object["spec"].(map[string]interface{})["approved"]).To(BeTrue())
+		Expect(bound.Object["spec"].(map[string]any)["approved"]).To(BeTrue())
 	})
 })
 

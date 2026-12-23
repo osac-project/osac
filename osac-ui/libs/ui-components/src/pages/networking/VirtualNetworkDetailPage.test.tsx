@@ -78,6 +78,7 @@ const mockSecurityGroups: SecurityGroup[] = [
     status: {
       $typeName: 'osac.public.v1.SecurityGroupStatus',
       state: SecurityGroupState.READY,
+      conditions: [],
     },
   },
 ];

@@ -1553,7 +1553,20 @@ it again. The installer registers `cudn_evpn` itself, and, with
 `global.networking.fabricManager: netris`, also the Netris Fabric Manager
 (`ConfigMap` `osac-network-fabric-manager-netris`: name `netris`, `ansible_role`
 `osac.templates.netris`, `network_types` `evpn`, `capabilities`
-`eastWestEthernet,security_group_icmp`, `immutable`). For `netris`, skip this procedure.
+`eastWestEthernet,security_group_icmp,security_group_physical_noop`, `immutable`). For `netris`, skip this procedure.
+
+A release that changes the `data` of a registration the installer renders
+cannot upgrade in place: the `ConfigMap` is immutable, so `helm upgrade` fails
+on it. Delete the registration first, and the upgrade recreates it with the new
+content. The `NetworkClass` reports `FAILED` with the "matches no ConfigMap"
+message until the recreated registration is read.
+
+```console
+oc delete configmap -n "$NS" osac-network-fabric-manager-netris
+```
+
+With `global.networking.fabricManager: agentless_net`, delete
+`osac-network-fabric-manager-agentless-net` instead.
 
 **Procedure**
 
@@ -1801,6 +1814,7 @@ subchart's own `values.yaml` file.
 | `operator.configSecret.name`, `operator.configSecret.optional` | schema | Additional Operator configuration Secret. |
 | `operator.hubAccess.enabled` | schema | Creates only the hub-access `ClusterRole` that the Fulfillment Service binds to. It is separate from the top-level `hubAccess.enabled`, which creates local hub access resources and registers the local hub. |
 | `operator.stall.preparingInfrastructureThreshold`, `operator.stall.controlPlaneStartingThreshold`, `operator.stall.workersJoiningThreshold` | schema | How long a cluster provisioning phase can wait before the Operator marks it stalled. |
+| `operator.agentRegistration.timeout` | schema | How long a bare-metal worker may wait for its agent to register before the Operator fails the worker (Go duration, default 45m). |
 | `operator.tenants[]` | subchart | Tenants pre-created at installation. `shared` is the built-in tenant. |
 | `operator.networkManagers.enabled` | subchart | Controls legacy operator-subchart registrations. Set `false` in the Netris/CUDN EVPN examples to suppress those registrations. The umbrella chart automatically creates the selected `netris` and `cudn_evpn` registrations from `global.networking`; do not register those managers again here. |
 | `operator.remoteClusterKubeconfig`, `operator.remoteClusterKubeconfigSecretName`, `operator.remoteClusterKubeconfigSecretKey` | schema | Kubeconfig mount for VMaaS on a separate workload cluster. Set the path and Secret name together. The key defaults to `kubeconfig`. This scenario is not fully supported in this release; see [Section 9.4](#94-not-supported). |

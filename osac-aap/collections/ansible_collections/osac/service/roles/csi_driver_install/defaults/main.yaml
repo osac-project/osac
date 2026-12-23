@@ -10,8 +10,15 @@ csi_driver_install_enabled: false
 
 csi_driver_install_chart_registry: "oci://ghcr.io/osac-project/charts"
 
-# The osac-csi-driver/v0.0.1 release publishes this chart to GHCR.
-csi_driver_install_chart_version: "0.0.1"
+# csi-driver chart reference and version. The release pipeline stamps
+# aap.csiCharts.driver into the AAP chart, which sets OSAC_CSI_DRIVER_CHART_REF
+# and OSAC_CSI_DRIVER_CHART_VERSION on the job pods. Without the reference,
+# the chart comes from csi_driver_install_chart_registry. The install fails
+# when no version is set.
+csi_driver_install_chart_ref: >-
+  {{ lookup('env', 'OSAC_CSI_DRIVER_CHART_REF')
+     | default(csi_driver_install_chart_registry ~ '/csi-driver', true) }}
+csi_driver_install_chart_version: "{{ lookup('env', 'OSAC_CSI_DRIVER_CHART_VERSION') }}"
 
 csi_driver_install_namespace: "osac-csi"
 csi_driver_install_backends_namespace: "osac-csi-backends"

@@ -39,6 +39,27 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
 )
 
+func TestPreWriteRejectionObserverRequiresEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, artifact string
+		want           bool
+	}{
+		{name: "absent"},
+		{name: "null", artifact: `,"osac_dns_rejection":null`},
+		{name: "present", artifact: `,"osac_dns_rejection":{"status":"pre_write_rejected"}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			observePreWriteRejection(Request{AcceptPreWriteRejection: func(json.RawMessage) { called = true }},
+				&aap.Job{Status: aapFailed, Artifacts: json.RawMessage(
+					`{"osac_error":{"message":"rejected","retryable":false}` + tc.artifact + `}`)})
+			if called != tc.want {
+				t.Fatalf("observer called = %v, want %v", called, tc.want)
+			}
+		})
+	}
+}
+
 // fakeAAP is an in-memory AAP.
 type fakeAAP struct {
 	mu        sync.Mutex
@@ -213,11 +234,9 @@ var fabricRef = &v1alpha1.NetworkManagerRef{Name: "acme_fabric", AnsibleRole: "a
 
 func subnetObj(name, id, vn string) *v1alpha1.Subnet {
 	return &v1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: "osac-networking", UID: types.UID("uid-" + name),
-			Labels:      map[string]string{"osac.openshift.io/subnet-uuid": id, VirtualNetworkIDLabel: vn},
-			Annotations: map[string]string{TenantAnnotation: "tenant-a"},
-		},
+		Name: name, Namespace: "osac-networking", UID: types.UID("uid-" + name),
+		Labels:      map[string]string{"osac.openshift.io/subnet-uuid": id, VirtualNetworkIDLabel: vn},
+		Annotations: map[string]string{TenantAnnotation: "tenant-a"},
 		Spec: v1alpha1.SubnetSpec{VirtualNetwork: vn, IPv4CIDR: "10.0.1.0/24",
 			AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4}},
 	}
@@ -1064,6 +1083,88 @@ func TestTargetDeletingCancelsRunningJob(t *testing.T) {
 	}
 }
 
+func TestSupersessionWaitsForTerminalJobsEvenAfterIntentChanges(t *testing.T) {
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	req := fabricReq(CreateSubnet)
+	original := h.run("s1", req).Entry
+	h.aap.finish(original.JobID, "running", "", "")
+	duplicateID := strconv.Itoa(h.aap.addJob(h.engine.label(h.get("s1"), req, original.Attempt), "running"))
+
+	req.Supersede = func(*aap.Job) bool { return true }
+	if out := h.run("s1", req); out.Entry.State != v1alpha1.NetworkJobStateRunning {
+		t.Fatalf("superseded job must remain running until AAP confirms completion: %+v", out.Entry)
+	}
+	if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != original.JobID {
+		t.Fatalf("expected cancellation of %s, got %v", original.JobID, h.aap.cancelled)
+	}
+
+	// Restart the engine and remove the supersession predicate, as when the
+	// desired strategy changes after cancellation has already been requested.
+	h.engine = New(h.client, h.client, h.aap, h.engine.cfg).WithClock(h.clock)
+	req.Supersede = nil
+	h.aap.finish(original.JobID, "failed", "", "")
+	if out := h.run("s1", req); out.Entry.State != v1alpha1.NetworkJobStateRunning || len(h.aap.launches) != 1 {
+		t.Fatalf("duplicate job must prevent a new launch: %+v, launches %d", out.Entry, len(h.aap.launches))
+	}
+	if len(h.aap.cancelled) != 2 || h.aap.cancelled[1] != duplicateID {
+		t.Fatalf("expected cancellation of duplicate %s, got %v", duplicateID, h.aap.cancelled)
+	}
+
+	h.aap.finish(duplicateID, "canceled", "", "")
+	if out := h.run("s1", req); out.Entry.State != v1alpha1.NetworkJobStateCancelled || out.Entry.LastFailure != nil {
+		t.Fatalf("superseded attempt must end without a provisioning failure: %+v", out.Entry)
+	}
+	if out := h.run("s1", req); out.Entry.Attempt != original.Attempt+1 || len(h.aap.launches) != 2 {
+		t.Fatalf("expected a single replacement attempt: %+v, launches %d", out.Entry, len(h.aap.launches))
+	}
+}
+
+func TestStopWaitsForLateVisibleAlwaysJob(t *testing.T) {
+	h := newHarness(t, computeInstanceObj("ci"))
+	req := computeInstanceReq()
+	h.aap.launchErr = errors.New("response lost")
+	start := h.runComputeInstance("ci", req)
+	if start.Entry.JobID != "" || start.Entry.Attempt != 1 {
+		t.Fatalf("expected an unresolved Always attempt: %+v", start.Entry)
+	}
+
+	req.HoldLaunch = true
+	req.Supersede = func(*aap.Job) bool { return true }
+	h.clock.Step(LostLaunchTimeout)
+	held := h.runComputeInstance("ci", req)
+	if held.Entry.State != v1alpha1.NetworkJobStateCancelled || held.Entry.JobID != "" {
+		t.Fatalf("expected an expired launch reservation: %+v", held.Entry)
+	}
+
+	oldLabel := h.engine.label(h.getComputeInstance("ci"), req, start.Entry.Attempt)
+	oldID := h.aap.addJobWithVars(oldLabel, "running", map[string]any{
+		"resource": map[string]any{"spec": map[string]any{"runStrategy": "Always"}},
+	})
+
+	req.HoldLaunch = false
+	req.Vars = map[string]any{
+		"resource": map[string]any{"spec": map[string]any{"runStrategy": "Halted"}},
+	}
+	h.aap.launchErr = nil
+	out := h.runComputeInstance("ci", req)
+	if out.Entry.Attempt != start.Entry.Attempt || len(h.aap.launches) != 1 {
+		t.Fatalf("replacement attempt %d launched while prior Always job %d was running", out.Entry.Attempt, oldID)
+	}
+	if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(oldID) {
+		t.Fatalf("expected cancellation of %d, got %v", oldID, h.aap.cancelled)
+	}
+
+	// AAP accepting cancellation does not mean the job has ended.
+	if out := h.runComputeInstance("ci", req); out.Entry.Attempt != start.Entry.Attempt || len(h.aap.launches) != 1 {
+		t.Fatalf("replacement launched before cancellation completed: %+v", out.Entry)
+	}
+	h.aap.finish(strconv.Itoa(oldID), "canceled", "", "")
+	out = h.runComputeInstance("ci", req)
+	if out.Entry.Attempt != start.Entry.Attempt+1 || len(h.aap.launches) != 2 {
+		t.Fatalf("expected one replacement after the old job ended: %+v, launches %d", out.Entry, len(h.aap.launches))
+	}
+}
+
 func TestNotStartedCancelSurvivesRestart(t *testing.T) {
 	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
 	h.run("s1", fabricReq(CreateSubnet))
@@ -1142,9 +1243,9 @@ func TestForgetDropsTheObjectState(t *testing.T) {
 
 func computeInstanceObj(name string) *v1alpha1.ComputeInstance {
 	return &v1alpha1.ComputeInstance{
-		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "ComputeInstance"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "osac-vmaas", UID: types.UID("uid-" + name)},
-		Spec:       v1alpha1.ComputeInstanceSpec{TemplateID: "test"},
+		APIVersion: v1alpha1.GroupVersion.String(), Kind: "ComputeInstance",
+		Name: name, Namespace: "osac-vmaas", UID: types.UID("uid-" + name),
+		Spec: v1alpha1.ComputeInstanceSpec{TemplateID: "test"},
 	}
 }
 

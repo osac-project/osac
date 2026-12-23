@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -31,9 +32,11 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -2111,6 +2114,132 @@ var _ = Describe("Private compute instances server", func() {
 				Expect(object.GetId()).ToNot(BeEmpty())
 				Expect(object.GetSpec().GetTemplate().GetId()).To(Equal("ci-template-id"))
 				Expect(object.GetSpec().GetCatalogItem().GetId()).To(Equal("ci-cat-happy"))
+			})
+
+			It("applies validated protected SSH-key policies for tenant instance creation", func() {
+				seedTenantProject(testTenant, "system")
+				secretName := "catalog-tenant-protected-key"
+				secretID := "catalog-tenant-protected-key"
+				secretDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				_, err = secretDAO.Create().SetObject(privatev1.Secret_builder{
+					Id: secretID,
+					Metadata: privatev1.Metadata_builder{
+						Name: secretName, Tenant: testTenant, Project: "system",
+					}.Build(),
+					Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				catalogServer, err := NewPrivateComputeInstanceCatalogItemsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+					Return(collections.NewSet(testTenant), nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+					Return(testTenant, nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(auth.TotalVisibility(), nil).AnyTimes()
+				secretStore := vault.NewMockSecretStore(ctrl)
+				tenantServer, err := NewPrivateComputeInstancesServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					SetSecretStore(secretStore).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				tenantUserCtx := jwtSubjectContext(ctx, &auth.Subject{
+					User: "tenant-user", Tenants: collections.NewSet(testTenant),
+				})
+
+				protectedReference := privatev1.SecretReference_builder{
+					Id: secretID, Name: secretName, Project: "system",
+				}.Build()
+				for _, policyKind := range []string{"locked", "editable default"} {
+					var keyPolicy *privatev1.FullSecretReferenceFieldPolicy
+					if policyKind == "locked" {
+						keyPolicy = privatev1.FullSecretReferenceFieldPolicy_builder{
+							Locked: cloneMessage(protectedReference),
+						}.Build()
+					} else {
+						keyPolicy = privatev1.FullSecretReferenceFieldPolicy_builder{
+							Editable: privatev1.EditableFullSecretReferenceField_builder{
+								DefaultValue: cloneMessage(protectedReference),
+							}.Build(),
+						}.Build()
+					}
+					catalogItemID := "ci-cat-protected-key-" + strings.ReplaceAll(policyKind, " ", "-")
+					createdCatalogItem, err := catalogServer.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+						Object: privatev1.ComputeInstanceCatalogItem_builder{
+							Metadata:  privatev1.Metadata_builder{Name: catalogItemID, Tenant: testTenant}.Build(),
+							Title:     "Catalog item with a protected SSH key",
+							Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+							Published: true,
+							Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{SshKey: keyPolicy}.Build(),
+						}.Build(),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+
+					secretStore.EXPECT().Fetch(gomock.Any(), testTenant, "system", secretName).
+						Return(map[string][]byte{"public_key": []byte(testSSHPublicKey)}, nil)
+					createdInstance, err := tenantServer.Create(tenantUserCtx, privatev1.ComputeInstancesCreateRequest_builder{
+						Object: privatev1.ComputeInstance_builder{
+							Metadata: privatev1.Metadata_builder{Name: "instance-" + catalogItemID}.Build(),
+							Spec: privatev1.ComputeInstanceSpec_builder{
+								CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{
+									Id: createdCatalogItem.GetObject().GetId(),
+								}.Build(),
+								NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+									privatev1.ComputeNetworkAttachment_builder{
+										Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+									}.Build(),
+								},
+							}.Build(),
+						}.Build(),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred(), "tenant provisioning should use the key configured by the Catalog Item")
+					Expect(createdInstance.GetObject().GetSpec().GetSshKey()).To(Equal(protectedReference))
+				}
+
+				// A caller-supplied protected reference does not inherit the Catalog Item's trust.
+				editablePolicy := privatev1.FullSecretReferenceFieldPolicy_builder{
+					Editable: privatev1.EditableFullSecretReferenceField_builder{
+						DefaultValue: cloneMessage(protectedReference),
+					}.Build(),
+				}.Build()
+				catalogItem, err := catalogServer.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+					Object: privatev1.ComputeInstanceCatalogItem_builder{
+						Metadata:  privatev1.Metadata_builder{Name: "ci-cat-protected-key-caller-supplied", Tenant: testTenant}.Build(),
+						Title:     "Catalog item with an editable protected SSH key",
+						Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+						Published: true,
+						Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{SshKey: editablePolicy}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				_, err = tenantServer.Create(tenantUserCtx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "instance-caller-supplied-protected-key"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{Id: catalogItem.GetObject().GetId()}.Build(),
+							SshKey:      cloneMessage(protectedReference),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
 			})
 
 			It("Materializes a catalog item and user data Secret during dry run without persisting", func() {

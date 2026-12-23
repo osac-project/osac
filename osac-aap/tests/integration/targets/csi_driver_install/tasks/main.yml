@@ -525,6 +525,7 @@
   gather_facts: false
 
   vars:
+    csi_driver_install_chart_version: "0.1.1"
     csi_driver_install_tiers:
       - name: default
         protocol: nfs

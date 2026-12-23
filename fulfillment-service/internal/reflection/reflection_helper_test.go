@@ -798,20 +798,20 @@ var _ = Describe("Reflection helper", func() {
 				}
 			},
 			Entry("absent to declared compatible",
-				nil, proto.Bool(true), []string{"spec.uefi_secure_boot_compatible"}),
+				nil, new(true), []string{"spec.uefi_secure_boot_compatible"}),
 			Entry("absent to declared incompatible",
-				nil, proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
+				nil, new(false), []string{"spec.uefi_secure_boot_compatible"}),
 			Entry("unchanged declaration is not masked",
-				proto.Bool(true), proto.Bool(true), nil),
+				new(true), new(true), nil),
 			Entry("absent in both is not masked",
 				nil, nil, nil),
 			Entry("declared compatible to declared incompatible",
-				proto.Bool(true), proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
+				new(true), new(false), []string{"spec.uefi_secure_boot_compatible"}),
 			// Removing the declaration in the editor masks the path, and the
 			// server records a masked path without a value as an explicit
 			// false: a declared image never returns to "not declared".
 			Entry("declaration removed in the editor is masked",
-				proto.Bool(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
+				new(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
 		)
 
 		It("Invokes delete method", func() {
@@ -1351,14 +1351,14 @@ var _ = Describe("computeUpdateMask", func() {
 			[]string{}),
 		Entry("adds the path when the declaration is set from absent",
 			&publicv1.BareMetalHardwareSpec{},
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
 			[]string{"uefi_secure_boot_supported"}),
 		Entry("adds the path when the declaration changes value",
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(false)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(false)},
 			[]string{"uefi_secure_boot_supported"}),
 		Entry("adds the path when the declaration is explicitly cleared",
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
 			&publicv1.BareMetalHardwareSpec{},
 			[]string{"uefi_secure_boot_supported"}),
 	)

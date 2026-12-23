@@ -14,8 +14,9 @@ storage_provider_csi_backends_enabled: false
 storage_provider_csi_backends_chart_ref: >-
   {{ lookup('env', 'OSAC_CSI_BACKENDS_CHART_REF')
      | default('oci://ghcr.io/osac-project/charts/csi-backends', true) }}
-# Leave unset to install the latest version. Set to pin (e.g., "0.1.0").
-storage_provider_csi_backends_chart_version: ""
+# OSAC_CSI_BACKENDS_CHART_VERSION, which the release pipeline stamps through
+# aap.csiCharts.backends. Empty installs the latest version.
+storage_provider_csi_backends_chart_version: "{{ lookup('env', 'OSAC_CSI_BACKENDS_CHART_VERSION') }}"
 # VAST protocols ensure_csi_backends enables in addition to those already
 # deployed, e.g. {nfs: {enabled: true}}. Protocols are never disabled here.
 # Empty by default: the role enables a protocol only when its caller sets one.

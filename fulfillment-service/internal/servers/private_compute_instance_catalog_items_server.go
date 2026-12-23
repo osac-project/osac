@@ -163,6 +163,7 @@ func (b *PrivateComputeInstanceCatalogItemsServerBuilder) Build() (result *Priva
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		AddServerValidatedPublicSecretReferencePaths("fields.ssh_key").
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {
@@ -246,11 +247,17 @@ func (s *PrivateComputeInstanceCatalogItemsServer) prepareCatalogItemCandidate(
 			return nil, s.validateRetainedBootDiskMinimum(ctx, candidate)
 		}
 	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return nil, err
 	}
 	return validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
-		ctx, candidate, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
+		ctx, candidate, current.GetFields().GetSshKey(), s.generic.tenancyLogic, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
 	)
 }
 
@@ -316,11 +323,10 @@ func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTempla
 
 func (s *PrivateComputeInstanceCatalogItemsServer) Delete(ctx context.Context,
 	request *privatev1.ComputeInstanceCatalogItemsDeleteRequest) (response *privatev1.ComputeInstanceCatalogItemsDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ComputeInstanceCatalogItemsDeleteResponse{Object: object}
 	return
 }
 

@@ -128,6 +128,7 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext).
 		Build()
 	if err != nil {
 		return
@@ -426,11 +427,10 @@ func (s *PrivateTenantsServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.TenantsDeleteResponse{Object: object}
 	return
 }
 

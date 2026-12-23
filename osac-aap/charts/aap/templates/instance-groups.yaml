@@ -9,7 +9,9 @@
 {{- if $ingressDomain }}
 {{- $baseDomain = printf "hosted.%s" ($ingressDomain | trimPrefix "apps.") }}
 {{- end }}
-{{- $cfg := .Values.instanceGroups.clusterFulfillment.config | default dict -}}
+{{- /* csiCharts fills the CSI chart keys; the same keys in config win. */}}
+{{- $csiEnv := include "osac-aap.csiChartEnv" (dict "Values" .Values) | fromYaml -}}
+{{- $cfg := merge (deepCopy (.Values.instanceGroups.clusterFulfillment.config | default dict)) $csiEnv -}}
 {{- $sec := .Values.instanceGroups.clusterFulfillment.secret | default dict -}}
 apiVersion: v1
 kind: ConfigMap
@@ -133,6 +135,9 @@ data: {}
 {{- end }}
 ---
 {{- if .Values.instanceGroups.storageFulfillment.enabled }}
+{{- /* csiCharts fills the CSI chart keys; the same keys in config win. */}}
+{{- $csiEnv := include "osac-aap.csiChartEnv" (dict "Values" .Values "backends" true) | fromYaml -}}
+{{- $cfg := merge (deepCopy (.Values.instanceGroups.storageFulfillment.config | default dict)) $csiEnv -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -142,7 +147,7 @@ metadata:
     {{- include "osac-aap.labels" . | nindent 4 }}
     osac.openshift.io/project: osac-aap
 data:
-  {{- range $key, $val := .Values.instanceGroups.storageFulfillment.config }}
+  {{- range $key, $val := $cfg }}
   {{- if $val }}
   {{ $key }}: {{ $val | quote }}
   {{- end }}

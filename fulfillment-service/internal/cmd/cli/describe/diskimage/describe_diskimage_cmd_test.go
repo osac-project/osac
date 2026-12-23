@@ -18,7 +18,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -214,8 +213,8 @@ var _ = Describe("Disk image rendering", func() {
 				Expect(output).NotTo(ContainSubstring(notWant))
 			}
 		},
-		Entry("declared compatible", proto.Bool(true), "compatible", "incompatible"),
-		Entry("declared incompatible", proto.Bool(false), "incompatible", "not declared"),
+		Entry("declared compatible", new(true), "compatible", "incompatible"),
+		Entry("declared incompatible", new(false), "incompatible", "not declared"),
 		Entry("absent declaration is interpreted as incompatible", nil, "not declared (incompatible)", ""),
 	)
 

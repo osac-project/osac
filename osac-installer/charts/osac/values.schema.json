@@ -466,6 +466,18 @@
           },
           "additionalProperties": false
         },
+        "agentRegistration": {
+          "type": "object",
+          "description": "Bare-metal worker agent registration. A worker that does not register an Agent within this window is failed by the operator. The never-observable-prerequisites cap uses the same window and is not configurable separately.",
+          "properties": {
+            "timeout": {
+              "$ref": "#/$defs/positiveDuration",
+              "description": "How long a bare-metal worker may wait for its agent to register before the operator fails it",
+              "default": "45m"
+            }
+          },
+          "additionalProperties": false
+        },
         "aap": {
           "type": "object",
           "description": "AAP connection settings for the operator",
@@ -1091,6 +1103,88 @@
             }
           }
         },
+        "audit": {
+          "type": "object",
+          "description": "Audit services configuration",
+          "properties": {
+            "producer": {
+              "type": "object",
+              "description": "Dedicated Kafka identity for audit publication; separate from general Fulfillment and audit consumer credentials.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable API audit capture and Kafka publication. Disabling this does not stop the audit consumer."
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {
+                      "type": "array",
+                      "description": "ConfigMap and Secret projections containing brokers, user and password for the audit publisher."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "kafka"],
+              "additionalProperties": false
+            },
+            "consumer": {
+              "type": "object",
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "database": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "CPU and memory requests and limits for the audit consumer",
+                  "required": ["requests", "limits"],
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "database", "kafka"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["consumer"],
+          "additionalProperties": false
+        },
         "certs": {
           "type": "object",
           "description": "TLS certificate configuration",
@@ -1684,6 +1778,47 @@
           },
           "additionalProperties": false
         },
+        "csiCharts": {
+          "type": "object",
+          "description": "OSAC CSI charts the storage and CSI install jobs deploy. The release pipeline stamps the version and registry; set the refs for a mirror. Those jobs fail while a version they need is empty.",
+          "properties": {
+            "driver": {
+              "type": "object",
+              "description": "csi-driver chart, written to OSAC_CSI_DRIVER_CHART_REF and OSAC_CSI_DRIVER_CHART_VERSION",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "csi-driver chart reference, for example oci://ghcr.io/osac-project/charts/csi-driver",
+                  "default": "oci://ghcr.io/osac-project/charts/csi-driver"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "csi-driver chart version",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false
+            },
+            "backends": {
+              "type": "object",
+              "description": "csi-backends chart, written to OSAC_CSI_BACKENDS_CHART_REF and OSAC_CSI_BACKENDS_CHART_VERSION",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "csi-backends chart reference, for example oci://ghcr.io/osac-project/charts/csi-backends",
+                  "default": "oci://ghcr.io/osac-project/charts/csi-backends"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "csi-backends chart version",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "instanceGroups": {
           "type": "object",
           "description": "AAP instance group configuration",
@@ -1703,15 +1838,40 @@
                   "properties": {
                     "DNS_CLASS": {
                       "type": "string",
-                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.noop.dns skips external DNS. Cannot change while any Cluster exists.",
+                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.rfc2136.dns manages records with RFC 2136 dynamic updates signed by a TSIG key; dns.noop.dns skips external DNS. Cannot change while any Cluster exists.",
                       "enum": [
                         "dns.noop.dns",
-                        "dns.route53.dns"
+                        "dns.route53.dns",
+                        "dns.rfc2136.dns"
                       ]
                     },
                     "DNS_ZONE": {
                       "type": "string",
                       "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN). Cannot change while any Cluster exists."
+                    },
+                    "DNS_RFC2136_SERVER": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)"
+                    },
+                    "DNS_RFC2136_PORT": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server port (default 53)"
+                    },
+                    "DNS_RFC2136_PROTOCOL": {
+                      "type": "string",
+                      "description": "RFC 2136 transport protocol: tcp or udp",
+                      "enum": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    "DNS_RFC2136_KEY_NAME": {
+                      "type": "string",
+                      "description": "TSIG key name for RFC 2136 updates"
+                    },
+                    "DNS_RFC2136_KEY_ALGORITHM": {
+                      "type": "string",
+                      "description": "TSIG key algorithm (for example hmac-sha256)"
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -1790,6 +1950,10 @@
                     "AWS_SECRET_ACCESS_KEY": {
                       "type": "string",
                       "description": "AWS secret key for Route 53 DNS backend"
+                    },
+                    "DNS_RFC2136_KEY_SECRET": {
+                      "type": "string",
+                      "description": "Base64 TSIG secret for RFC 2136 dynamic updates"
                     },
                     "SERVER_SSH_KEY": {
                       "type": "string",

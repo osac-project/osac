@@ -10,13 +10,14 @@ osac_csi_vast_nfs_node_label: app.kubernetes.io/name=vast-csi-node-nfs
 # CSI driver name registered with Kubernetes (must match provisioner in StorageClasses).
 osac_csi_driver_name: csi.osac.openshift.io
 
-# OCI registry path for the csi-driver Helm chart.  Matches csi_driver_install_chart_registry
-# used by osac.service.csi_driver_install (OSAC-3290) for consistency.
-osac_csi_driver_chart_ref: oci://ghcr.io/osac-project/charts/csi-driver
-
-# Chart version to deploy.  Pinned to the same version as csi_driver_install_chart_version
-# in osac.service.csi_driver_install so hub and tenant clusters run identical binaries.
-osac_csi_driver_chart_version: "0.0.1"
+# csi-driver Helm chart reference and version. Like osac.service.csi_driver_install,
+# they come from OSAC_CSI_DRIVER_CHART_REF and OSAC_CSI_DRIVER_CHART_VERSION, which
+# the release pipeline stamps through aap.csiCharts.driver, so hub and tenant
+# clusters run identical binaries.
+osac_csi_driver_chart_ref: >-
+  {{ lookup('env', 'OSAC_CSI_DRIVER_CHART_REF')
+     | default('oci://ghcr.io/osac-project/charts/csi-driver', true) }}
+osac_csi_driver_chart_version: "{{ lookup('env', 'OSAC_CSI_DRIVER_CHART_VERSION') }}"
 
 # Helm release name on the tenant cluster.  Matches the hub-side release name used by
 # osac.service.csi_driver_install so tooling, dashboards, and runbooks use a consistent name.

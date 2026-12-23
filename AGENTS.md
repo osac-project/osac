@@ -113,6 +113,8 @@ for control-loop boundaries and cross-component dependencies.
   asserting that a newly added exclusion string appears in YAML. Prefer existing
   coverage or proportionate behavioral validation; do not add a test solely
   because a file changed.
+- When you add, move or rename code or tests, review whether the CI path filters
+  (`.github/filters/ci-filters.yml`) need an update.
 - Keep PR summaries concise: changes, checks performed and relevant limitations.
   Detailed test plans belong to design work that needs them.
 - Check staged changes for secrets. `pre-commit run --all-files` is not a full

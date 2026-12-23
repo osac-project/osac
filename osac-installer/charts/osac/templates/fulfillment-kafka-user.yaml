@@ -59,3 +59,67 @@ spec:
           - IdempotentWrite
         host: "*"
 {{- end }}
+{{- if and (include "osac.provisionFulfillmentKafkaUser" .) .Values.service.audit.producer.enabled }}
+---
+# The audit publisher has no audit-topic read or consumer-group permissions.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ include "osac.auditProducerKafkaUserName" . }}
+  namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: osac.audit.
+          patternType: prefix
+        operations:
+          - Create
+          - Write
+          - Describe
+          - DescribeConfigs
+        host: "*"
+      - resource:
+          type: cluster
+          name: kafka-cluster
+          patternType: literal
+        operations:
+          - IdempotentWrite
+        host: "*"
+{{- end }}
+{{- if and .Values.kafka.enabled .Values.service.enabled .Values.service.audit.consumer.enabled }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ include "osac.auditKafkaUserName" . }}
+  namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+    - resource:
+        type: topic
+        name: osac.audit.
+        patternType: prefix
+      operations: [Read, Describe]
+      host: "*"
+    - resource:
+        type: group
+        name: osac.audit.fulfillment
+        patternType: literal
+      operations: [Read, Describe]
+      host: "*"
+{{- end }}

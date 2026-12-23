@@ -40,6 +40,17 @@
     _csi_driver_install_dispatched_vendors: "{{ _csi_driver_install_unique_providers | intersect(csi_driver_install_supported_vendors) }}"
   when: csi_driver_install_enabled | default(false) | bool
 
+- name: Check the csi-driver chart version
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_vendors | length > 0
+  ansible.builtin.assert:
+    that: csi_driver_install_chart_version | length > 0
+    fail_msg: >-
+      No csi-driver chart version: set aap.csiCharts.driver.version, which sets
+      OSAC_CSI_DRIVER_CHART_VERSION on the job.
+    quiet: true
+
 - name: Warn about dispatched providers the csi-driver chart does not support
   ansible.builtin.debug:
     msg: >-
@@ -384,7 +395,7 @@
     - name: Install/upgrade csi-driver Helm release
       kubernetes.core.helm:
         name: csi-driver
-        chart_ref: "{{ csi_driver_install_chart_registry }}/csi-driver"
+        chart_ref: "{{ csi_driver_install_chart_ref }}"
         chart_version: "{{ csi_driver_install_chart_version }}"
         release_namespace: "{{ csi_driver_install_namespace }}"
         state: present

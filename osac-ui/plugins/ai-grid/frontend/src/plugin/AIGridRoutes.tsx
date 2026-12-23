@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, type PropsWithChildren } from 'react';
 import { Alert, PageSection } from '@patternfly/react-core';
 import { TransportProvider } from '@connectrpc/connect-query';
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ServiceError } from '../api/ConsoleService';
 import { createConsoleTransport } from '../api/connect/transport';
 import { ByParams } from '../components/ByParams';
@@ -12,10 +12,12 @@ import { ErrorState } from '../components/states/ErrorState';
 import { FullPageState } from '../components/states/FullPageState';
 import { NotFoundState } from '../components/states/NotFoundState';
 import { useConsoleSession } from '../context/useConsoleSession';
+import { SUBSCRIPTION_NOTIFICATION_SOURCE } from '../notifications/fulfillmentSubscriptionWatch';
+import { MODEL_NOTIFICATION_SOURCE } from '../notifications/fulfillmentModelWatch';
 import { useBackgroundWrites } from '../notifications/useBackgroundWrites';
 import { CatalogPagesContext } from '../pages/catalogPages';
 import { ClusterPagesContext } from '../pages/clusters/clusterPages';
-import { type ApiRouting, guardApiRouting } from './apiRouting';
+import { type ApiRouting, guardApiRouting, publicSubscriptionsWritable } from './apiRouting';
 import { ensureHubAuth } from './ensureHubAuth';
 import FulfillmentTransportProvider from './FulfillmentTransportProvider';
 import { pluginModelPaths, pluginModelRoutes, pluginSectionPath, pluginSections } from './pluginPaths';
@@ -40,16 +42,6 @@ const ModelEditPage = lazy(() => import('../pages/models/ModelEditPage').then((m
 const ModelDetailsPage = lazy(() =>
   import('../pages/models/ModelDetailsPage').then((m) => ({ default: m.ModelDetailsPage })),
 );
-const FulfillmentModelsPage = import.meta.env.DEV
-  ? lazy(() => import('./fulfillment-models/FulfillmentModelsPage').then((m) => ({ default: m.FulfillmentModelsPage })))
-  : ModelsPage;
-const FulfillmentModelDetailsPage = import.meta.env.DEV
-  ? lazy(() =>
-      import('./fulfillment-models/FulfillmentModelDetailsPage').then((m) => ({
-        default: m.FulfillmentModelDetailsPage,
-      })),
-    )
-  : ModelDetailsPage;
 const SubscriptionsPage = lazy(() =>
   import('../pages/subscriptions/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })),
 );
@@ -66,7 +58,6 @@ const MonitoringPage = lazy(() =>
   import('../pages/monitoring/MonitoringPage').then((m) => ({ default: m.MonitoringPage })),
 );
 const OverviewPage = lazy(() => import('./OverviewPage').then((m) => ({ default: m.OverviewPage })));
-const ClusterOverviewPage = lazy(() => import('./OverviewPage').then((m) => ({ default: m.ClusterOverviewPage })));
 const ClustersPage = lazy(() => import('../pages/clusters/ClustersPage').then((m) => ({ default: m.ClustersPage })));
 const ClusterDetailsPage = lazy(() =>
   import('../pages/clusters/ClusterDetailsPage').then((m) => ({ default: m.ClusterDetailsPage })),
@@ -86,6 +77,25 @@ const PluginRedirect = ({ to }: { to: string }) => {
 const LegacyModelRedirect = ({ pathFor }: { pathFor: (id: string) => string }) => {
   const { id } = useParams<'id'>();
   return id ? <PluginRedirect to={pathFor(id)} /> : <PluginNotFound />;
+};
+
+const ClusterDetailsRoute = () => {
+  const { search } = useLocation();
+  const source = usePluginRouting()?.clusters;
+  if (new URLSearchParams(search).get('clusterSource') === 'fulfillment' && source !== 'fulfillment') {
+    return (
+      <PageSection isFilled>
+        <FullPageState title="Fulfillment cluster source is inactive">
+          This link opens a Fulfillment registration. Switch to the Fulfillment cluster source to view it.
+        </FullPageState>
+      </PageSection>
+    );
+  }
+  return (
+    <ByParams>
+      <ClusterDetailsPage />
+    </ByParams>
+  );
 };
 
 const ProviderAdminRoutes = () => {
@@ -143,7 +153,7 @@ const RouteTransports = ({ children, routing }: PropsWithChildren<{ routing: Api
 
 const ConfiguredRoutes = () => {
   const { configError, reloadConfig } = useConsoleSession();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const routing = usePluginRouting();
   if (configError) {
     return (
@@ -159,7 +169,39 @@ const ConfiguredRoutes = () => {
     );
   }
   if (!routing) return <PageLoading label="Loading AI grid configuration" />;
-  const fulfillmentModelsEnabled = routing.models === 'fulfillment';
+  const modelRoot = pluginSectionPath('models');
+  const subscriptionRoot = pluginSectionPath('subscriptions');
+  const subscriptionSources = `${routing.subscriptions}:${routing.models}:${routing.tenants}`;
+  const isCatalogPath = (root: string) => pathname === root || pathname.startsWith(`${root}/`);
+  const catalog = isCatalogPath(modelRoot)
+    ? ({
+        group: 'models',
+        root: modelRoot,
+        sourceKey: MODEL_NOTIFICATION_SOURCE,
+        object: 'model',
+        name: 'Models',
+      } as const)
+    : isCatalogPath(subscriptionRoot)
+      ? ({
+          group: 'subscriptions',
+          root: subscriptionRoot,
+          sourceKey: SUBSCRIPTION_NOTIFICATION_SOURCE,
+          object: 'subscription',
+          name: 'Subscriptions',
+        } as const)
+      : undefined;
+  const params = new URLSearchParams(search);
+  const source = catalog && params.get(catalog.sourceKey);
+  if (catalog && source !== null && source !== routing[catalog.group]) {
+    return (
+      <PageSection>
+        <FullPageState title={`This ${catalog.object} link uses a different API`}>
+          Select the originating {catalog.name} API to use this link.{' '}
+          <Link to={catalog.root}>Go to {catalog.name}</Link>
+        </FullPageState>
+      </PageSection>
+    );
+  }
 
   return (
     <RouteTransports routing={routing}>
@@ -181,7 +223,7 @@ const ConfiguredRoutes = () => {
                 <Route index element={<PluginRedirect to={OVERVIEW_PATH} />} />
                 <Route
                   path={pluginSections.overview}
-                  element={fulfillmentModelsEnabled ? <ClusterOverviewPage /> : <OverviewPage />}
+                  element={<OverviewPage key={`${routing.models}:${routing.clusters}`} />}
                 />
                 <Route
                   path={pluginSections.monitoring}
@@ -193,71 +235,61 @@ const ConfiguredRoutes = () => {
                     />
                   }
                 />
-                <Route path={pluginSections.clusters} element={<ClustersPage />} />
+                <Route path={pluginSections.clusters} element={<ClustersPage key={routing.clusters} />} />
                 <Route
                   path={`${pluginSections.clusters}/:name`}
+                  element={<ClusterDetailsRoute key={routing.clusters} />}
+                />
+                <Route path={pluginSections.models} element={<ModelsPage key={routing.models} />} />
+                {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
+                  <Route
+                    key={path}
+                    path={path}
+                    element={
+                      <ByParams key={routing.models}>
+                        <ModelDetailsPage />
+                      </ByParams>
+                    }
+                  />
+                ))}
+                <Route path={pluginModelRoutes.deploy} element={<ModelWizard key={routing.models} />} />
+                <Route
+                  path={pluginModelRoutes.edit}
                   element={
-                    <ByParams>
-                      <ClusterDetailsPage />
+                    <ByParams key={routing.models}>
+                      <ModelEditPage />
                     </ByParams>
                   }
                 />
-                {fulfillmentModelsEnabled ? (
-                  <>
-                    <Route path={pluginSections.models} element={<FulfillmentModelsPage />} />
-                    <Route path={pluginModelRoutes.deploy} element={<PluginNotFound />} />
-                    <Route path={pluginModelRoutes.edit} element={<PluginNotFound />} />
-                    {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
-                      <Route
-                        key={path}
-                        path={path}
-                        element={
-                          <ByParams>
-                            <FulfillmentModelDetailsPage />
-                          </ByParams>
-                        }
-                      />
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <Route path={pluginSections.models} element={<ModelsPage />} />
-                    <Route path={pluginModelRoutes.deploy} element={<ModelWizard />} />
-                    {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
-                      <Route
-                        key={path}
-                        path={path}
-                        element={
-                          <ByParams>
-                            <ModelDetailsPage />
-                          </ByParams>
-                        }
-                      />
-                    ))}
-                    <Route
-                      path={pluginModelRoutes.edit}
-                      element={
-                        <ByParams>
-                          <ModelEditPage />
-                        </ByParams>
-                      }
-                    />
-                  </>
-                )}
-                <Route path={pluginSections.subscriptions} element={<SubscriptionsPage />} />
-                <Route path={`${pluginSections.subscriptions}/create`} element={<CreateSubscriptionPage />} />
+                <Route path={pluginSections.subscriptions} element={<SubscriptionsPage key={subscriptionSources} />} />
+                <Route
+                  path={`${pluginSections.subscriptions}/create`}
+                  element={
+                    routing.models !== routing.subscriptions ||
+                    (routing.subscriptions === 'fulfillment' && !publicSubscriptionsWritable(routing)) ? (
+                      <PluginNotFound />
+                    ) : (
+                      <CreateSubscriptionPage key={subscriptionSources} />
+                    )
+                  }
+                />
                 <Route
                   path={`${pluginSections.subscriptions}/edit/:id`}
                   element={
-                    <ByParams>
-                      <EditSubscriptionPage />
-                    </ByParams>
+                    routing.models !== routing.subscriptions ||
+                    (routing.subscriptions === 'fulfillment' && !publicSubscriptionsWritable(routing)) ? (
+                      <PluginNotFound />
+                    ) : (
+                      <ByParams key={subscriptionSources}>
+                        <EditSubscriptionPage />
+                      </ByParams>
+                    )
                   }
                 />
                 <Route
                   path={`${pluginSections.subscriptions}/view/:id`}
                   element={
-                    <ByParams>
+                    <ByParams key={subscriptionSources}>
                       <ViewSubscriptionPage />
                     </ByParams>
                   }

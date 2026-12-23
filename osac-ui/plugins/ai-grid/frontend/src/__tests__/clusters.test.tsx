@@ -23,6 +23,27 @@ import { AI_GRID_SUMMARY } from '../pages/clusters/clusterInfo';
 import { EMPTY_VALUE } from '../utilities/format';
 import { transportFor } from './connectClusters';
 import { deferred, renderAt } from './render';
+import { parseApiRouting } from '../plugin/apiRouting';
+import { PluginRoutingContext } from '../plugin/pluginRoutingContext';
+
+it.each(['/clusters', '/clusters/cluster-a'])('reports the missing Fulfillment connection at %s', async (path) => {
+  const list = vi.fn();
+  const get = vi.fn();
+  const { transport } = fakeClients({ clusters: { list, get } });
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <PluginRoutingContext.Provider value={parseApiRouting('{"clusters":"fulfillment"}')}>
+        <TestApp service={new MockConsoleService()} transport={transport} />
+      </PluginRoutingContext.Provider>
+    </MemoryRouter>,
+  );
+
+  expect(
+    await screen.findByText('Fulfillment cluster routing is configured, but its connection is unavailable.'),
+  ).toBeVisible();
+  expect(list).not.toHaveBeenCalled();
+  expect(get).not.toHaveBeenCalled();
+});
 
 const cluster = (name: string, status: GridCluster['status'], labels: Record<string, string> = {}): GridCluster => {
   const aiGridEnabled = labels['ai-grid/enabled'] === 'true';

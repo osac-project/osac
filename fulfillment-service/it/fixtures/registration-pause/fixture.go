@@ -35,6 +35,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
@@ -106,6 +107,9 @@ func Install(ctx context.Context, options Options) (*Fixture, error) {
 		options.Deployment == "" || options.Container == "" || options.ServiceAccount == "" ||
 		options.RunID == "" || options.Tenant == "" || options.VMName == "" {
 		return nil, errors.New("explicit fixture identities, client, clock and journal are required")
+	}
+	if len(validation.IsValidLabelValue(options.RunID)) != 0 {
+		return nil, errors.New("fixture run ID must be a valid Kubernetes label value")
 	}
 	if options.Lifetime == 0 {
 		options.Lifetime = 5 * time.Minute

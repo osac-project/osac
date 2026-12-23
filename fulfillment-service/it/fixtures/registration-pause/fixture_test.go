@@ -179,6 +179,32 @@ var _ = Describe("Fixture controls", func() {
 		Expect(maps.Items).To(BeEmpty())
 	})
 
+	It("recovers and cleans up an install interrupted after partial setup", func() {
+		var interruptedState State
+		interrupted := options
+		interrupted.Save = func(state State) error { interruptedState = state; return nil }
+		interrupted.Client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+			Create: func(ctx context.Context, c clnt.WithWatch, object clnt.Object, opts ...clnt.CreateOption) error {
+				if _, ok := object.(*rbacv1.Role); ok {
+					return apierrors.NewForbidden(schema.GroupResource{Group: "rbac.authorization.k8s.io", Resource: "roles"}, object.GetName(), errors.New("injected partial failure"))
+				}
+				return c.Create(ctx, object, opts...)
+			},
+		})
+		fixture, err := Install(ctx, interrupted)
+		Expect(err).To(HaveOccurred())
+		Expect(fixture).NotTo(BeNil())
+		Expect(interruptedState.ObjectUIDs).To(HaveKey("ConfigMap"))
+		restorable := options
+		restorable.Save = func(State) error { return nil }
+		restored, err := Restore(restorable, interruptedState)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restored.Cleanup(ctx)).To(Succeed())
+		maps := &corev1.ConfigMapList{}
+		Expect(client.List(ctx, maps)).To(Succeed())
+		Expect(maps.Items).To(BeEmpty())
+	})
+
 	It("preserves a replaced lease during release and cleanup", func() {
 		fixture, err := Install(ctx, options)
 		Expect(err).NotTo(HaveOccurred())
@@ -191,8 +217,8 @@ var _ = Describe("Fixture controls", func() {
 		Expect(client.Create(ctx, object)).To(Succeed())
 		object.UID = "replacement"
 		Expect(client.Update(ctx, object)).To(Succeed())
-		Expect(fixture.Release(ctx)).NotTo(Succeed())
-		Expect(fixture.Cleanup(ctx)).NotTo(Succeed())
+		Expect(fixture.Release(ctx)).To(MatchError(ContainSubstring("fixture lease ownership mismatch")))
+		Expect(fixture.Cleanup(ctx)).To(MatchError(ContainSubstring("fixture lease ownership mismatch")))
 		Expect(client.Get(ctx, clnt.ObjectKeyFromObject(object), object)).To(Succeed())
 	})
 
@@ -213,8 +239,8 @@ var _ = Describe("Fixture controls", func() {
 		Expect(client.Get(ctx, key, deployment)).To(Succeed())
 		deployment.UID = "replacement"
 		Expect(client.Update(ctx, deployment)).To(Succeed())
-		Expect(fixture.Release(ctx)).NotTo(Succeed())
-		Expect(fixture.Cleanup(ctx)).NotTo(Succeed())
+		Expect(fixture.Release(ctx)).To(MatchError(ContainSubstring("fixture controller Deployment identity mismatch")))
+		Expect(fixture.Cleanup(ctx)).To(MatchError(ContainSubstring("fixture controller Deployment identity mismatch")))
 	})
 
 	It("does not clean up a controller whose fixture argument was changed", func() {
@@ -225,7 +251,7 @@ var _ = Describe("Fixture controls", func() {
 		Expect(client.Get(ctx, key, deployment)).To(Succeed())
 		deployment.Spec.Template.Spec.Containers[0].Args = []string{"start", "controller", "--test-volume-registration-hold=other/lease@uid"}
 		Expect(client.Update(ctx, deployment)).To(Succeed())
-		Expect(fixture.Cleanup(ctx)).NotTo(Succeed())
+		Expect(fixture.Cleanup(ctx)).To(MatchError(ContainSubstring("controller fixture argument changed")))
 		Expect(client.Get(ctx, key, deployment)).To(Succeed())
 		Expect(deployment.Spec.Template.Spec.Containers[0].Args).To(ContainElement("--test-volume-registration-hold=other/lease@uid"))
 	})
@@ -311,6 +337,7 @@ var _ = Describe("Fixture controls", func() {
 		Entry("missing deployment", func(o *Options) { o.Deployment = "" }),
 		Entry("missing container", func(o *Options) { o.Container = "" }),
 		Entry("missing ServiceAccount", func(o *Options) { o.ServiceAccount = "" }),
+		Entry("invalid run ID", func(o *Options) { o.RunID = "Not A Label!" }),
 		Entry("missing tenant", func(o *Options) { o.Tenant = "" }),
 		Entry("missing journal", func(o *Options) { o.Save = nil }),
 		Entry("negative lifetime", func(o *Options) { o.Lifetime = -time.Second }),

@@ -45,7 +45,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-setup-be-test"
+            name: "vast-tenant-backend-config-test-setup-be-test"
             namespace: "osac-system"
 
         - name: Call storage_provider role with setup action
@@ -81,7 +81,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-setup-be-test"
+        name: "vast-tenant-backend-config-test-setup-be-test"
         namespace: "osac-system"
       register: _hub_secret
 
@@ -89,7 +89,7 @@
       ansible.builtin.assert:
         that:
           - _hub_secret.resources | length == 1
-        fail_msg: "Hub Secret 'vast-tenant-config-test-setup-be-test' was not created"
+        fail_msg: "Hub Secret 'vast-tenant-backend-config-test-setup-be-test' was not created"
         success_msg: "Hub Secret exists"
 
     - name: Decode hub Secret fields
@@ -365,7 +365,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-setup-tco-be-setup-tco"
+        name: "vast-tenant-backend-config-test-setup-tco-be-setup-tco"
         namespace: "osac-system"
 
     - name: Reset mock VMS server for tenant-credentials-only setup
@@ -390,7 +390,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-setup-tco-be-setup-tco"
+        name: "vast-tenant-backend-config-test-setup-tco-be-setup-tco"
         namespace: "osac-system"
       register: _tco_setup_secret
 
@@ -425,7 +425,7 @@
     tenant_name: "test-setup-tco-b"
     tenant_namespace: "osac-system"
     tenant_uid: "test-uid-setup-tco-b"
-    _tco_b_secret_name: "vast-tenant-config-test-setup-tco-b-be-setup-tco-b"
+    _tco_b_secret_name: "vast-tenant-backend-config-test-setup-tco-b-be-setup-tco-b"
     storage_provider_tiers:
       - name: default
         protocol: nfs
@@ -546,7 +546,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-setup-tco-c-be-setup-tco-c"
+        name: "vast-tenant-backend-config-test-setup-tco-c-be-setup-tco-c"
         namespace: "osac-system"
 
     - name: Reset mock VMS server for setup with unreadable hub secret
@@ -673,8 +673,8 @@
         name: "{{ item }}"
         namespace: "osac-system"
       loop:
-        - "vast-tenant-config-test-setup-mixed-be-mixed-admin"
-        - "vast-tenant-config-test-setup-mixed-be-mixed-tco"
+        - "vast-tenant-backend-config-test-setup-mixed-be-mixed-admin"
+        - "vast-tenant-backend-config-test-setup-mixed-be-mixed-tco"
 
     - name: Reset both mock VMS servers for mixed-mode setup
       ansible.builtin.uri:
@@ -704,8 +704,8 @@
         name: "{{ item }}"
         namespace: "osac-system"
       loop:
-        - "vast-tenant-config-test-setup-mixed-be-mixed-admin"
-        - "vast-tenant-config-test-setup-mixed-be-mixed-tco"
+        - "vast-tenant-backend-config-test-setup-mixed-be-mixed-admin"
+        - "vast-tenant-backend-config-test-setup-mixed-be-mixed-tco"
       register: _mixed_secrets
 
     - name: Assert each backend followed its own mode
@@ -723,6 +723,93 @@
           calls (saw {{ _mixed_tco_calls.json | length }}) and write no hub Secret.
         success_msg: "Mixed-mode setup: admin backend provisioned, credential-less backend skipped"
 
+# ── Test: the alias name is held by another tenant's legacy Secret ──
+# Tenant `test-setup-col` on backend `be` had its Secret under the name that is now
+# the operator alias of tenant `test-setup-col-be`.
+- name: "Storage Provider Setup - Alias name held by another tenant's legacy Secret"
+  hosts: localhost
+  gather_facts: false
+
+  environment:
+    VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
+    OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
+
+  vars:
+    vast_storage_config_namespace: osac-system
+    vast_storage_validate_certs: false
+    tenant_name: "test-setup-col-be"
+    tenant_namespace: "osac-system"
+    tenant_uid: "test-uid-setup-col-be"
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: vast
+        backend_id: be
+    storage_provider_backend_connections:
+      be:
+        endpoint: "127.0.0.1:18443"
+        username: "admin"
+        password: "mock-admin-password"
+
+  tasks:
+    - name: Seed the other tenant's legacy Secret
+      kubernetes.core.k8s:
+        state: present
+        force: true
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "vast-tenant-config-test-setup-col-be"
+            namespace: "osac-system"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: vast
+              osac.openshift.io/storage-backend-id: be
+              osac.openshift.io/tenant: test-setup-col
+          type: Opaque
+          stringData:
+            tenant_manager_username: other-tenant-user
+
+    - name: Run setup for the tenant whose alias has that name
+      block:
+        - name: Call storage_provider role with setup action
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+          vars:
+            storage_provider_action: setup
+        - name: Record that setup did not refuse
+          ansible.builtin.set_fact:
+            _setup_col_error: ""
+      rescue:
+        - name: Record the setup error
+          ansible.builtin.set_fact:
+            _setup_col_error: "{{ ansible_failed_result.msg | default('unknown') }}"
+
+    - name: Run teardown for the same tenant and backend
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+
+    - name: Read the other tenant's legacy Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "vast-tenant-config-test-setup-col-be"
+        namespace: "osac-system"
+      register: _setup_col_secret
+
+    - name: Assert setup refused and the other tenant's Secret survived both runs
+      ansible.builtin.assert:
+        that:
+          - "'is not the alias of tenant' in _setup_col_error"
+          - _setup_col_secret.resources | length == 1
+          - _setup_col_secret.resources[0].metadata.labels['osac.openshift.io/tenant'] == 'test-setup-col'
+          - _setup_col_secret.resources[0].data.tenant_manager_username | b64decode == 'other-tenant-user'
+        fail_msg: "Another tenant's Secret was replaced or deleted (setup error: '{{ _setup_col_error }}')"
+
 # ── Cleanup ──
 - name: "Storage Provider Setup - Cleanup"
   hosts: localhost
@@ -737,10 +824,12 @@
         name: "{{ item }}"
         namespace: "osac-system"
       loop:
-        - "vast-tenant-config-test-setup-be-test"
-        - "vast-tenant-config-test-setup-tco-be-setup-tco"
-        - "vast-tenant-config-test-setup-tco-b-be-setup-tco-b"
-        - "vast-tenant-config-test-setup-tco-c-be-setup-tco-c"
-        - "vast-tenant-config-test-setup-mixed-be-mixed-admin"
-        - "vast-tenant-config-test-setup-mixed-be-mixed-tco"
+        - "vast-tenant-backend-config-test-setup-be-test"
+        - "vast-tenant-backend-config-test-setup-tco-be-setup-tco"
+        - "vast-tenant-backend-config-test-setup-tco-b-be-setup-tco-b"
+        - "vast-tenant-backend-config-test-setup-tco-c-be-setup-tco-c"
+        - "vast-tenant-backend-config-test-setup-mixed-be-mixed-admin"
+        - "vast-tenant-backend-config-test-setup-mixed-be-mixed-tco"
+        - "vast-tenant-config-test-setup-col-be"
+        - "vast-tenant-backend-config-test-setup-col-be-be"
       failed_when: false

@@ -16,7 +16,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-ensuresc-be-test"
+            name: "vast-tenant-backend-config-test-ensuresc-be-test"
             namespace: "osac-system"
           failed_when: false
 
@@ -64,7 +64,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-ensuresc-be-test"
+            name: "vast-tenant-backend-config-test-ensuresc-be-test"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -457,7 +457,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-ensuresc-nosnap-be-test"
+            name: "vast-tenant-backend-config-test-ensuresc-nosnap-be-test"
             namespace: "osac-system"
           failed_when: false
 
@@ -493,7 +493,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-ensuresc-nosnap-be-test"
+            name: "vast-tenant-backend-config-test-ensuresc-nosnap-be-test"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -622,7 +622,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-ensuresc-nosnap-be-test"
+        name: "vast-tenant-backend-config-test-ensuresc-nosnap-be-test"
         namespace: "osac-system"
       failed_when: false
 
@@ -694,7 +694,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-ensuresc-be-test"
+        name: "vast-tenant-backend-config-test-ensuresc-be-test"
         namespace: "osac-system"
       failed_when: false
 
@@ -728,8 +728,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-escmulti-be-one", namespace: osac-system}
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-escmulti-be-two", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-escmulti-be-one", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-escmulti-be-two", namespace: osac-system}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-escmulti-be-one", namespace: osac-system}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-escmulti-be-two", namespace: osac-system}
         - {api_version: storage.k8s.io/v1, kind: StorageClass, name: "vast-nfs-test-escmulti-tier-one"}
@@ -745,7 +745,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-escmulti-be-one"
+            name: "vast-tenant-backend-config-test-escmulti-be-one"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -771,7 +771,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-escmulti-be-two"
+            name: "vast-tenant-backend-config-test-escmulti-be-two"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -951,8 +951,8 @@
         - {api_version: storage.k8s.io/v1, kind: StorageClass, name: "vast-nfs-test-escmulti-tier-two"}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-escmulti-be-one", namespace: osac-system}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-escmulti-be-two", namespace: osac-system}
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-escmulti-be-one", namespace: osac-system}
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-escmulti-be-two", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-escmulti-be-one", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-escmulti-be-two", namespace: osac-system}
       loop_control:
         label: "{{ item.kind }}/{{ item.name }}"
       failed_when: false

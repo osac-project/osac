@@ -34,7 +34,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-retrystate-be-retry
+        name: vast-tenant-backend-config-test-retrystate-be-retry
         namespace: osac-system
       failed_when: false
 
@@ -48,7 +48,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-retrystate-be-retry
+        name: vast-tenant-backend-config-test-retrystate-be-retry
         namespace: osac-system
       register: _setup_secret
 
@@ -88,7 +88,7 @@
 
     - name: Verify get works with limited kubeconfig
       ansible.builtin.shell: |
-        kubectl --kubeconfig=/tmp/osac_limited_kubeconfig get secret vast-tenant-config-test-retrystate-be-retry -n osac-system
+        kubectl --kubeconfig=/tmp/osac_limited_kubeconfig get secret vast-tenant-backend-config-test-retrystate-be-retry -n osac-system
       register: _rbac_get_test
       failed_when: false
       changed_when: false
@@ -156,7 +156,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-retrystate-be-retry
+        name: vast-tenant-backend-config-test-retrystate-be-retry
         namespace: osac-system
       register: _retry_secret
 
@@ -256,7 +256,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-retrystate-be-retry
+        name: vast-tenant-backend-config-test-retrystate-be-retry
         namespace: osac-system
       failed_when: false
 

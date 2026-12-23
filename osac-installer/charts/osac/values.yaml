@@ -188,7 +188,7 @@ operator:
   enabled: true
   image:
     repository: ghcr.io/osac-project/osac-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-8d1b852
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -318,7 +318,7 @@ service:
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+      tag: sha-8d1b852
       pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -468,7 +468,7 @@ aap:
       redisImageVersion: ""
   bootstrap:
     enabled: true
-    image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    image: ghcr.io/osac-project/osac-aap:sha-8d1b852
     backoffLimit: 15
     # The bootstrap job is a post-upgrade hook, so it runs on every upgrade.
     # Skip it when the inputs the last successful run applied are unchanged
@@ -486,9 +486,9 @@ aap:
     secret: "config-as-code-ig"
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
-    eeImage: ""
-    projectGitUri: ""
-    projectGitBranch: ""
+    eeImage: ghcr.io/osac-project/osac-aap:sha-8d1b852
+    projectGitUri: https://github.com/osac-project/osac
+    projectGitBranch: 8d1b852b242e2590b8de6fb2a4b31e87c67d1887
     projectArchiveUri: ""
     # Override with the internal API Route when AAP runs on a separate cluster.
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
@@ -560,7 +560,7 @@ ui:
   log:
     level: info
   images:
-    ui: ghcr.io/osac-project/osac-ui:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    ui: ghcr.io/osac-project/osac-ui:sha-8d1b852
     pullPolicy: auto
 
 # --- Metering ---
@@ -571,7 +571,7 @@ ui:
 metering:
   image:
     repository: ghcr.io/osac-project/metering-service
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-8d1b852
     pullPolicy: Always
   # Outside systems that read every tenant's heartbeat topics with their own
   # credentials. Each entry names one reader and no tenant; the reader name is
@@ -605,7 +605,7 @@ bmfCrds: {}
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-8d1b852
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:

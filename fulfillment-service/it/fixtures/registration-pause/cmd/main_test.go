@@ -50,10 +50,9 @@ var _ = Describe("Private fixture journals", func() {
 		Expect(saveState(path, state)).To(Succeed())
 		_, err = lockJournal(path, false)
 		Expect(err).To(HaveOccurred())
-		unlock()
+		Expect(unlock()).To(Succeed())
 		unlock, err = lockJournal(path, false)
 		Expect(err).NotTo(HaveOccurred())
-		defer unlock()
 		data, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
 		var loaded registrationpause.State
@@ -62,6 +61,17 @@ var _ = Describe("Private fixture journals", func() {
 		info, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0600)))
+		Expect(unlock()).To(Succeed())
+	})
+
+	It("reports a lock that cannot be released", func() {
+		unlock, err := lockJournal(path, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(path + ".lock")).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(path+".lock", "stale"), 0o700)).To(Succeed())
+		Expect(unlock()).NotTo(Succeed())
+		_, err = os.Lstat(path + ".lock")
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("never overwrites an existing run's journal during install", func() {

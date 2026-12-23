@@ -93,7 +93,12 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			_ = unlock()
+		}
+	}()
 	options.Save = func(state registrationpause.State) error { return saveState(*journal, state) }
 	var fixture *registrationpause.Fixture
 	if *action == "install" {
@@ -131,11 +136,15 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	unlocked = true
+	if err = errors.Join(err, unlock()); err != nil {
+		return err
+	}
 	return json.NewEncoder(output).Encode(map[string]string{"action": *action, "result": "ok"})
 }
 
 // A private directory and process lock keep journal replacement/recovery single-writer.
-func lockJournal(path string, create bool) (func(), error) {
+func lockJournal(path string, create bool) (func() error, error) {
 	directory, err := os.Lstat(filepath.Dir(path))
 	if err != nil || !directory.IsDir() || directory.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("journal directory must already exist with mode 0700")
@@ -144,22 +153,23 @@ func lockJournal(path string, create bool) (func(), error) {
 	if err != nil {
 		return nil, errors.New("cannot lock fixture journal; check for an active or interrupted fixture process")
 	}
-	unlock := func() { _ = lock.Close(); _ = os.Remove(path + ".lock") }
+	unlock := func() error {
+		closeErr := lock.Close()
+		removeErr := os.Remove(path + ".lock")
+		return errors.Join(closeErr, removeErr)
+	}
 	if create {
 		file, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if createErr != nil {
-			unlock()
-			return nil, errors.New("install requires a new journal; use existing journals only for recovery")
+			return nil, errors.Join(errors.New("install requires a new journal; use existing journals only for recovery"), unlock())
 		}
 		if file.Close() != nil {
-			unlock()
-			return nil, errors.New("cannot close new fixture journal")
+			return nil, errors.Join(errors.New("cannot close new fixture journal"), unlock())
 		}
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		unlock()
-		return nil, errors.New("fixture journal must be a private regular file")
+		return nil, errors.Join(errors.New("fixture journal must be a private regular file"), unlock())
 	}
 	return unlock, nil
 }

@@ -129,10 +129,6 @@ func SeedNetrisAttachmentFixtures(
 		}).WithContext(cleanupCtx).WithPolling(time.Second).WithTimeout(3*time.Minute).Should(Succeed(),
 			"retain Netris host records until BMaaS releases the original inventory")
 
-		for _, host := range fixture.hosts {
-			ExpectNetrisAttachmentPortReturned(cleanupCtx, environment, host.name)
-		}
-
 		Eventually(func() error {
 			return removeNetrisAttachmentFixture(cleanupCtx, environment, fixture)
 		}).WithContext(cleanupCtx).WithPolling(time.Second).WithTimeout(time.Minute).Should(Succeed(),

@@ -859,6 +859,18 @@
           },
           "additionalProperties": false
         },
+        "vmaasCsiDriverInstall": {
+          "type": "object",
+          "description": "Pass csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs so the OSAC CSI driver is installed during tenant onboarding.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Enable the OSAC CSI driver install in the tenant storage-dispatch flow"
+            }
+          },
+          "additionalProperties": false
+        },
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"

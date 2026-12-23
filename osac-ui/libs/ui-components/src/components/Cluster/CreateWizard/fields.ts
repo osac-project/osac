@@ -26,7 +26,7 @@ export interface ClusterNodeSetRow {
 }
 
 export interface ClusterWizardValues {
-  catalogItemReference: { name: string; id: string };
+  catalogItemReference: { name: string; id: string; tenant?: string };
   metadata: {
     name: string;
     project: string;
@@ -108,6 +108,7 @@ export const getInitialFormValues = (catalogItem?: ClusterCatalogItem): ClusterW
     catalogItemReference: {
       name: catalogItem.metadata?.name ?? '',
       id: catalogItem.id,
+      ...(catalogItem.metadata?.tenant ? { tenant: catalogItem.metadata.tenant } : {}),
     },
 
     spec: {

@@ -250,6 +250,36 @@ describe('VmCreateWizard', () => {
       expect(json).toHaveProperty('object.spec.user_data_source', expected);
     },
   );
+  it('allows VM creation when the estimate is unavailable', async () => {
+    const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+      create(ComputeInstancesCreateResponseSchema, {
+        object: { id: 'vm-created', metadata: request.object?.metadata },
+      }),
+    );
+    const onPriceEstimateCreate = vi.fn(() => {
+      throw new ConnectError('provider response with private ids', Code.Unavailable);
+    });
+    const { user } = renderWithProviders(
+      <VmCreateWizard catalogItem={vmCatalogItem} onClosed={vi.fn()} />,
+      {
+        transportOverrides: {
+          onPriceEstimateCreate,
+          onComputeInstanceCreate,
+        },
+        session: { role: 'tenant-user' },
+      },
+    );
+
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+    await advanceThroughRemainingSteps(user);
+    expect(
+      await screen.findByText(/An estimate is not available for this configuration right now/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+    expect(onPriceEstimateCreate).toHaveBeenCalledTimes(1);
+  });
 
   it('submits a Windows user-data Secret selected through the existing wizard flow', async () => {
     const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>

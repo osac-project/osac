@@ -119,6 +119,22 @@ export const deriveCatalogItemRate = (
 
 const CURRENCY_AMOUNT_PATTERN = /^([+-]?\d+)(?:\.(\d{1,2}))?$/;
 
+export const formatEstimateAmounts = (
+  hourlyAmount: string,
+  monthlyAmount: string,
+  currencyCode: string,
+): { hourly: string; monthly: string } | undefined => {
+  const hourly = parseRate(hourlyAmount);
+  const monthly = parseRate(monthlyAmount);
+  if (!hourly || !monthly) {
+    return undefined;
+  }
+  return {
+    hourly: formatDerivedCurrencyAmount(roundToScale(hourly, HOURLY_DECIMALS), currencyCode),
+    monthly: formatDerivedCurrencyAmount(roundToScale(monthly, MONTHLY_DECIMALS), currencyCode),
+  };
+};
+
 export const formatDerivedCurrencyAmount = (amount: string, currencyCode: string): string => {
   const fallback = currencyCode.trim() === '' ? amount : `${amount} ${currencyCode}`;
   const match = CURRENCY_AMOUNT_PATTERN.exec(amount);

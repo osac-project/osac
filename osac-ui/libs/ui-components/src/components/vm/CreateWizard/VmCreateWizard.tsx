@@ -130,7 +130,12 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
                 {step === 'storage' && <VmStorageStep />}
                 {step === 'networking' && <VmNetworkingStep />}
                 {step === 'access' && <VmAccessStep />}
-                {step === 'review' && <VmReviewStep />}
+                {step === 'review' && (
+                  <VmReviewStep
+                    isActive={activeStep === 'review'}
+                    catalogItem={selectedCatalogItem}
+                  />
+                )}
               </WizardStep>
             ))}
           </Wizard>

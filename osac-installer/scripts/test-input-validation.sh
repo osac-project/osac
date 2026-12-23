@@ -1669,6 +1669,14 @@ gate_failure_matching aap-postgresImage-without-version-gate \
   "${GATE_OSAC_ARGS[@]}" \
   --set aap.aap.instance.postgresImage=registry.example.com/osac-test
 
+gate_failure_matching agent-registration-timeout-gate \
+  '^(operator\.agentRegistration\.timeout|operator/agentRegistration/timeout): violates the values schema$' \
+  "${GATE_OSAC_ARGS[@]}" --set operator.agentRegistration.timeout=0m
+
+gate_failure_matching agent-registration-timeout-unknown-key-gate \
+  '^(operator\.agentRegistration|operator/agentRegistration): violates the values schema$' \
+  "${GATE_OSAC_ARGS[@]}" --set operator.agentRegistration.timeoutByInstanceType.gpu=60m
+
 netbox_gate_err="${TMP_DIR}/netbox-gate.err"
 # The render-only placeholder mirrors the Makefile's runtime-generated
 # NETBOX_OFFLINE_PLACEHOLDER; only its prefix is asserted against the

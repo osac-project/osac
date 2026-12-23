@@ -34,6 +34,7 @@ import (
 	bmfov1alpha1 "github.com/osac-project/osac/bare-metal-fulfillment-operator/api/v1alpha1"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller"
+	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -262,6 +263,30 @@ var _ = Describe("clusterOrderStallThresholdsFromEnv", func() {
 		thresholds := clusterOrderStallThresholdsFromEnv()
 
 		Expect(thresholds).To(Equal(controller.DefaultClusterOrderStallThresholds()))
+	})
+})
+
+var _ = Describe("bare-metal agent registration timeout", func() {
+	BeforeEach(func() {
+		value, set := os.LookupEnv(envClusterWorkersAgentRegistrationTimeout)
+		Expect(os.Unsetenv(envClusterWorkersAgentRegistrationTimeout)).To(Succeed())
+		DeferCleanup(func() {
+			if set {
+				Expect(os.Setenv(envClusterWorkersAgentRegistrationTimeout, value)).To(Succeed())
+			} else {
+				Expect(os.Unsetenv(envClusterWorkersAgentRegistrationTimeout)).To(Succeed())
+			}
+		})
+	})
+
+	It("defaults to 45m and accepts positive duration overrides", func() {
+		Expect(agentRegistrationTimeoutFromEnv()).To(Equal(baremetalworker.DefaultAgentRegistrationTimeout))
+		Expect(os.Setenv(envClusterWorkersAgentRegistrationTimeout, "90m")).To(Succeed())
+		Expect(agentRegistrationTimeoutFromEnv()).To(Equal(90 * time.Minute))
+		Expect(os.Setenv(envClusterWorkersAgentRegistrationTimeout, "0s")).To(Succeed())
+		Expect(agentRegistrationTimeoutFromEnv()).To(Equal(baremetalworker.DefaultAgentRegistrationTimeout))
+		Expect(os.Setenv(envClusterWorkersAgentRegistrationTimeout, "not-a-duration")).To(Succeed())
+		Expect(agentRegistrationTimeoutFromEnv()).To(Equal(baremetalworker.DefaultAgentRegistrationTimeout))
 	})
 })
 

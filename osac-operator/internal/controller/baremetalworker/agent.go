@@ -31,12 +31,12 @@ const (
 	agentInstanceTypeLabel  = "osac.openshift.io/instance_type"
 	agentNodeSetLabel       = "osac.openshift.io/node-set"
 
-	agentRegistrationTimeout = 30 * time.Minute
-	// A CaaS worker must not wait forever when network evidence never becomes
-	// observable. This safety cap is longer than the normal registration window;
-	// once prerequisites are observed, RegistrationDeadline remains authoritative.
-	agentPrerequisiteTimeout = 2 * agentRegistrationTimeout
-	agentRequeueInterval     = 30 * time.Second
+	// DefaultAgentRegistrationTimeout is the default window a bare-metal worker
+	// has to register an Agent before the registration gate fails it. The
+	// Operator chart overrides it through agentRegistration.timeout /
+	// OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT.
+	DefaultAgentRegistrationTimeout = 45 * time.Minute
+	agentRequeueInterval            = 30 * time.Second
 
 	// registrationReasonPrerequisitesNotObservable reports a worker that kept its
 	// host because its prerequisites never became observable before the cap.
@@ -50,6 +50,15 @@ const (
 	eventReasonWorkerRegistrationStalled = "WorkerRegistrationStalled"
 	eventReasonWorkerReady               = "WorkerReady"
 )
+
+// registrationTimeout returns the effective bare-metal agent registration
+// window: AgentRegistrationTimeout when it is positive, otherwise the default.
+func (r *Reconciler) registrationTimeout() time.Duration {
+	if r.AgentRegistrationTimeout > 0 {
+		return r.AgentRegistrationTimeout
+	}
+	return DefaultAgentRegistrationTimeout
+}
 
 var errAgentLeaseChanged = errors.New("agent lease changed before binding")
 
@@ -162,7 +171,7 @@ func (r *Reconciler) extendRegistrationDeadlines(
 			continue
 		}
 		deadline := registrationDeadline(*w, readyAt, managementReady, apiRecordsTime,
-			r.NetworkingProvisioningEnabled)
+			r.NetworkingProvisioningEnabled, r.registrationTimeout())
 		if deadline != nil && (w.RegistrationDeadline == nil || deadline.After(w.RegistrationDeadline.Time)) {
 			w.RegistrationDeadline = deadline
 			changed = true
@@ -503,7 +512,10 @@ func (r *Reconciler) checkAgentRegistrationTimeout(
 					clearWorkerStall(w)
 					continue
 				}
-				deadline = w.AttemptStartedAt.Add(agentPrerequisiteTimeout)
+				// The never-observable-prerequisites cap uses the same
+				// window; once the evidence is observed, the worker's
+				// RegistrationDeadline is authoritative instead.
+				deadline = w.AttemptStartedAt.Add(r.registrationTimeout())
 				prerequisitesNeverObservable = true
 			} else {
 				deadline = w.RegistrationDeadline.Time
@@ -513,7 +525,7 @@ func (r *Reconciler) checkAgentRegistrationTimeout(
 				clearWorkerStall(w)
 				continue
 			}
-			deadline = w.AttemptStartedAt.Add(agentRegistrationTimeout)
+			deadline = w.AttemptStartedAt.Add(r.registrationTimeout())
 		}
 		if now.Before(deadline) {
 			clearWorkerStall(w)
@@ -539,7 +551,7 @@ func (r *Reconciler) checkAgentRegistrationTimeout(
 		w.Phase = workerPhaseFailed
 		clearWorkerStall(w)
 		w.LastFailureReason = eventReasonAgentRegistrationTimeout
-		w.LastFailureMessage = fmt.Sprintf("no agent registered within %s", agentRegistrationTimeout)
+		w.LastFailureMessage = fmt.Sprintf("no agent registered within %s", r.registrationTimeout())
 		failTime := metav1.NewTime(now)
 		w.LastFailureTime = &failTime
 		observeProvisioningFailure(tenantOf(co), *w)

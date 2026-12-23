@@ -145,7 +145,7 @@ describe('ProviderRatesPage', () => {
     });
 
     const table = await screen.findByRole('grid', { name: 'Provider rates' });
-    expect(within(table).getByText('USD 0.001')).toBeInTheDocument();
+    expect(within(table).getByText('$0.001')).toBeInTheDocument();
     expect(within(table).getByText('3.60', { exact: false })).toBeInTheDocument();
     expect(within(table).getByRole('link', { name: 'small-vm' })).toHaveAttribute(
       'href',
@@ -171,7 +171,7 @@ describe('ProviderRatesPage', () => {
     const table = await screen.findByRole('grid', { name: 'Provider rates' });
     expect(within(table).getByText('small-vm')).toBeInTheDocument();
     expect(within(table).queryByRole('link', { name: 'small-vm' })).not.toBeInTheDocument();
-    expect(within(table).getByText('USD 0.001')).toBeInTheDocument();
+    expect(within(table).getByText('$0.001')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(PRIVATE_BODY);
   });
 
@@ -214,10 +214,10 @@ describe('ProviderRatesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Service' }));
     await user.click(await screen.findByRole('option', { name: 'VMaaS' }));
 
-    expect(within(table).getByText('USD 0.002')).toBeInTheDocument();
+    expect(within(table).getByText('$0.002')).toBeInTheDocument();
     expect(within(table).getByText('Not in catalog')).toBeInTheDocument();
-    expect(within(table).queryByText('USD 0.001')).not.toBeInTheDocument();
-    expect(within(table).queryByText('EUR 0.003')).not.toBeInTheDocument();
+    expect(within(table).queryByText('$0.001')).not.toBeInTheDocument();
+    expect(within(table).queryByText('€0.003')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Currency' }));
     await user.click(await screen.findByRole('option', { name: 'EUR' }));
@@ -389,7 +389,7 @@ describe('ProviderRatesPage', () => {
       await screen.findByRole('heading', { name: 'Provider rates are temporarily unavailable' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('grid', { name: 'Provider rates' })).not.toBeInTheDocument();
-    expect(screen.queryByText('USD 0.001')).not.toBeInTheDocument();
+    expect(screen.queryByText('$0.001')).not.toBeInTheDocument();
   });
 
   it('does not call private APIs for a non-admin', async () => {

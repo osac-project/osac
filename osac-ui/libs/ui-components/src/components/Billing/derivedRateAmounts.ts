@@ -51,29 +51,31 @@ export const deriveRateAmounts = (amount: string): DerivedRateAmounts | undefine
   return { hourly: roundToCents(hourly), monthly: roundToCents(monthly) };
 };
 
-export const formatDerivedCurrencyAmount = (amount: string, currencyCode: string): string => {
+export const formatCurrencyAmount = (amount: string, currencyCode: string): string => {
   const fallback = currencyCode.trim() === '' ? amount : `${amount} ${currencyCode}`;
-  const decimal = /^([+-]?\d+)\.(\d{2})$/.exec(amount);
+  const decimal = RATE_DECIMAL_PATTERN.exec(amount);
   if (!decimal) {
     return fallback;
   }
 
-  const [, whole, fraction] = decimal;
+  const [, sign, whole, fraction = ''] = decimal;
+  const fractionDigits = Math.max(2, fraction.length);
   try {
     const formatter = new Intl.NumberFormat(undefined, {
       style: 'currency',
       currency: currencyCode,
       currencyDisplay: 'symbol',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
     });
-    const localizedFraction = new Intl.NumberFormat(undefined, {
-      useGrouping: false,
-      minimumIntegerDigits: 2,
-      maximumFractionDigits: 0,
-    }).format(BigInt(fraction));
+    const digits = new Intl.NumberFormat(undefined, { useGrouping: false });
+    const localizedFraction = fraction
+      .padEnd(fractionDigits, '0')
+      .replace(/\d/g, (digit) => digits.format(Number(digit)));
+    const absolute = BigInt(whole);
+    const value = sign === '-' ? (absolute === 0n ? -0 : -absolute) : absolute;
     return formatter
-      .formatToParts(BigInt(whole))
+      .formatToParts(value)
       .map((part) => (part.type === 'fraction' ? localizedFraction : part.value))
       .join('');
   } catch (error) {

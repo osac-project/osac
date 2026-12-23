@@ -70,7 +70,7 @@ describe('ProviderRateCardItemsTable', () => {
     ).toEqual(['Resource', 'Currency', 'Rate per second', 'Hourly', 'Monthly', 'Catalog items']);
     expect(within(table).getByText('instance_type = m6i.large')).toBeInTheDocument();
     expect(within(table).getByText('region Any')).toBeInTheDocument();
-    expect(within(table).getByText('USD 0.0010000000000000001')).toBeInTheDocument();
+    expect(within(table).getByText('$0.0010000000000000001')).toBeInTheDocument();
     expect(within(table).getByText('$3.60')).toBeInTheDocument();
     expect(within(table).getByText('$2,628.00')).toBeInTheDocument();
     expect(within(table).getByRole('link', { name: 'small-vm' })).toHaveAttribute(
@@ -113,7 +113,7 @@ describe('ProviderRateCardItemsTable', () => {
     expect(screen.getByText('missing-item')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'missing-item' })).not.toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(2);
-    expect(screen.getByText('EUR invalid-amount')).toBeInTheDocument();
+    expect(screen.getByText('invalid-amount EUR')).toBeInTheDocument();
   });
 
   it('renders many matches and long condition lists without dropping entries', () => {
@@ -145,6 +145,6 @@ describe('ProviderRateCardItemsTable', () => {
     for (const name of catalogItemMatches) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
-    expect(screen.getByText('XYZ9 2')).toBeInTheDocument();
+    expect(screen.getByText('2 XYZ9')).toBeInTheDocument();
   });
 });

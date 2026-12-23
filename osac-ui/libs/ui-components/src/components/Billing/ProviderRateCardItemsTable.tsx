@@ -3,7 +3,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { CatalogPricingInput, ProviderRateCardItem } from '@osac/types/private';
 
-import { deriveRateAmounts, formatDerivedCurrencyAmount } from './derivedRateAmounts';
+import { deriveRateAmounts, formatCurrencyAmount } from './derivedRateAmounts';
 import ProviderRateCatalogMatches from './ProviderRateCatalogMatches';
 import ProviderRateConditions from './ProviderRateConditions';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -50,13 +50,13 @@ const ProviderRateCardItemsTable = ({ items, catalogInputs }: ProviderRateCardIt
               </Td>
               <Td dataLabel={columns.currency}>{item.currencyCode || '—'}</Td>
               <Td dataLabel={columns.rate}>
-                {item.rate ? `${item.currencyCode} ${item.rate.amount}` : '—'}
+                {item.rate ? formatCurrencyAmount(item.rate.amount, item.currencyCode) : '—'}
               </Td>
               {derivedPeriods.map((period) => (
                 <Td key={period} dataLabel={columns[period]}>
                   {amounts ? (
                     <>
-                      <div>{formatDerivedCurrencyAmount(amounts[period], item.currencyCode)}</div>
+                      <div>{formatCurrencyAmount(amounts[period], item.currencyCode)}</div>
                       <Content component="small">{t('Derived by OSAC')}</Content>
                     </>
                   ) : (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { deriveRateAmounts, formatDerivedCurrencyAmount } from './derivedRateAmounts';
+import { deriveRateAmounts, formatCurrencyAmount } from './derivedRateAmounts';
 
 describe('deriveRateAmounts', () => {
   it('derives hourly and fixed 730-hour monthly values with exact decimal arithmetic', () => {
@@ -37,11 +37,11 @@ describe('deriveRateAmounts', () => {
   );
 });
 
-describe('formatDerivedCurrencyAmount', () => {
+describe('formatCurrencyAmount', () => {
   it.each(['USD', 'INR', 'ZAR', 'AUD'])(
     'formats %s with its currency sign and two decimals',
     (currency) => {
-      const formatted = formatDerivedCurrencyAmount('3.60', currency);
+      const formatted = formatCurrencyAmount('3.60', currency);
       const currencyPart = new Intl.NumberFormat(undefined, {
         style: 'currency',
         currency,
@@ -57,12 +57,18 @@ describe('formatDerivedCurrencyAmount', () => {
     },
   );
 
-  it('falls back to amount and code for an invalid ISO code without throwing', () => {
-    expect(formatDerivedCurrencyAmount('3.60', 'XYZ9')).toBe('3.60 XYZ9');
+  it('keeps every fraction digit of per-second amounts with the currency sign', () => {
+    expect(formatCurrencyAmount('0.0000123', 'USD')).toBe('$0.0000123');
+    expect(formatCurrencyAmount('-0.0000123', 'USD')).toBe('-$0.0000123');
+    expect(formatCurrencyAmount('5', 'USD')).toBe('$5.00');
   });
 
-  it('preserves non-derived amounts and omits blank currency codes', () => {
-    expect(formatDerivedCurrencyAmount('5', 'USD')).toBe('5 USD');
-    expect(formatDerivedCurrencyAmount('3.60', '  ')).toBe('3.60');
+  it('falls back to amount and code for an invalid ISO code without throwing', () => {
+    expect(formatCurrencyAmount('3.60', 'XYZ9')).toBe('3.60 XYZ9');
+  });
+
+  it('preserves unparseable amounts and omits blank currency codes', () => {
+    expect(formatCurrencyAmount('1e-3', 'USD')).toBe('1e-3 USD');
+    expect(formatCurrencyAmount('3.60', '  ')).toBe('3.60');
   });
 });

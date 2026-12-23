@@ -98,7 +98,12 @@ if (process.env.OSAC_STORAGE_E2E_AUTO_PREREQUISITES === 'true') {
   }
   process.env.OSAC_STORAGE_E2E_RUN_ID = runId;
   process.env.OSAC_STORAGE_E2E_RUN_TOKEN ??= randomUUID();
-  process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(tmpdir(), `osac-storage-${runId}`);
+  process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(
+    process.env.OSAC_STORAGE_E2E_RUN_DIR_BASE ??
+      process.env.OSAC_E2E_CREDENTIALS_DIR ??
+      tmpdir(),
+    `osac-storage-${runId}`,
+  );
   process.env.OSAC_STORAGE_E2E_CATALOG = `storage-e2e-catalog-${runId}`;
   process.env.OSAC_STORAGE_E2E_DISK_IMAGE = `storage-e2e-image-${runId}`;
   process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE = `storage-e2e-type-${runId}`;

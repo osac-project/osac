@@ -82,8 +82,7 @@ func (s subscriptionTestModelsServer) getModelForSubscriptionReference(ctx conte
 
 type subscriptionTestDelegate struct {
 	privatev1.UnimplementedSubscriptionsServer
-	objects               map[string]*privatev1.Subscription
-	deleteResourceVersion int32
+	objects map[string]*privatev1.Subscription
 }
 
 func newSubscriptionTestDelegate() *subscriptionTestDelegate {
@@ -140,7 +139,7 @@ func (s *subscriptionTestDelegate) Create(_ context.Context, request *privatev1.
 	object := proto.Clone(request.GetObject()).(*privatev1.Subscription)
 	object.GetMetadata().SetVersion(1)
 	if object.GetStatus() == nil {
-		object.SetStatus(&privatev1.SubscriptionStatus{Phase: "Pending"})
+		object.SetStatus(&privatev1.SubscriptionStatus{State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING})
 	}
 	s.objects[object.GetId()] = object
 	return privatev1.SubscriptionsCreateResponse_builder{Object: proto.Clone(object).(*privatev1.Subscription)}.Build(), nil
@@ -170,16 +169,13 @@ func (s *subscriptionTestDelegate) Update(_ context.Context, request *privatev1.
 }
 
 func (s *subscriptionTestDelegate) Delete(_ context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
-	s.deleteResourceVersion = request.GetResourceVersion()
 	current := s.objects[request.GetId()]
 	if current == nil {
 		return nil, status.Error(codes.NotFound, "not found")
 	}
-	if request.GetResourceVersion() != 0 && request.GetResourceVersion() != current.GetMetadata().GetVersion() {
-		return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", request.GetId())
-	}
+	deleted := proto.Clone(current).(*privatev1.Subscription)
 	delete(s.objects, request.GetId())
-	return privatev1.SubscriptionsDeleteResponse_builder{}.Build(), nil
+	return privatev1.SubscriptionsDeleteResponse_builder{Object: deleted}.Build(), nil
 }
 
 func testSubscription(id string) *publicv1.Subscription {
@@ -218,8 +214,8 @@ func TestSubscriptionsAPIDelegatesDesiredStateToPrivateService(t *testing.T) {
 	if created.GetObject().GetMetadata().GetVersion() != 1 {
 		t.Fatalf("created version = %d, want 1", created.GetObject().GetMetadata().GetVersion())
 	}
-	if created.GetAuthPolicy().GetId() != "tenant-a-access-policy" {
-		t.Fatalf("managed policy ID = %q", created.GetAuthPolicy().GetId())
+	if got := created.GetObject().GetStatus().GetAuthPolicies(); len(got) != 1 || got[0].GetId() != "tenant-a-access-policy" {
+		t.Fatalf("managed policy status = %v", got)
 	}
 	if got := delegate.objects["tenant-a-access"].GetMetadata().GetTenant(); got != auth.SharedTenant {
 		t.Fatalf("stored tenant = %q, want shared tenant", got)
@@ -245,17 +241,12 @@ func TestSubscriptionsAPIDelegatesDesiredStateToPrivateService(t *testing.T) {
 	if response.GetObject().GetSpec().GetPriority() != 8 || response.GetObject().GetMetadata().GetVersion() != 2 {
 		t.Fatalf("updated priority=%d version=%d", response.GetObject().GetSpec().GetPriority(), response.GetObject().GetMetadata().GetVersion())
 	}
-	if _, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 1}); status.Code(err) != codes.Aborted {
-		t.Fatalf("stale Delete error = %v, want Aborted", err)
-	}
-	if delegate.deleteResourceVersion != 1 {
-		t.Fatalf("stale Delete resource version = %d, want 1", delegate.deleteResourceVersion)
-	}
-	if _, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 2}); err != nil {
+	deleted, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access"})
+	if err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if delegate.deleteResourceVersion != 2 {
-		t.Fatalf("Delete resource version = %d, want 2", delegate.deleteResourceVersion)
+	if deleted.GetObject().GetId() != "tenant-a-access" {
+		t.Fatalf("deleted object ID = %q, want tenant-a-access", deleted.GetObject().GetId())
 	}
 }
 

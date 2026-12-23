@@ -205,8 +205,6 @@ func local_request_Subscriptions_Update_0(ctx context.Context, marshaler runtime
 	return msg, metadata, err
 }
 
-var filter_Subscriptions_Delete_0 = &utilities.DoubleArray{Encoding: map[string]int{"id": 0}, Base: []int{1, 1, 0}, Check: []int{0, 1, 2}}
-
 func request_Subscriptions_Delete_0(ctx context.Context, marshaler runtime.Marshaler, client SubscriptionsClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
 		protoReq SubscriptionsDeleteRequest
@@ -220,12 +218,6 @@ func request_Subscriptions_Delete_0(ctx context.Context, marshaler runtime.Marsh
 	protoReq.Id, err = runtime.String(val)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "id", err)
-	}
-	if err := req.ParseForm(); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_Subscriptions_Delete_0); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	msg, err := client.Delete(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
 	return msg, metadata, err
@@ -244,12 +236,6 @@ func local_request_Subscriptions_Delete_0(ctx context.Context, marshaler runtime
 	protoReq.Id, err = runtime.String(val)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "id", err)
-	}
-	if err := req.ParseForm(); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_Subscriptions_Delete_0); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	msg, err := server.Delete(ctx, &protoReq)
 	return msg, metadata, err
@@ -299,7 +285,7 @@ func RegisterSubscriptionsHandlerServer(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_Subscriptions_Get_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_Subscriptions_Get_0(annotatedContext, mux, outboundMarshaler, w, req, response_Subscriptions_Get_0{resp.(*SubscriptionsGetResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_Subscriptions_Create_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -319,7 +305,7 @@ func RegisterSubscriptionsHandlerServer(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_Subscriptions_Create_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_Subscriptions_Create_0(annotatedContext, mux, outboundMarshaler, w, req, response_Subscriptions_Create_0{resp.(*SubscriptionsCreateResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPatch, pattern_Subscriptions_Update_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -359,7 +345,7 @@ func RegisterSubscriptionsHandlerServer(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_Subscriptions_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_Subscriptions_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_Subscriptions_Delete_0{resp.(*SubscriptionsDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 
 	return nil
@@ -433,7 +419,7 @@ func RegisterSubscriptionsHandlerClient(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_Subscriptions_Get_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_Subscriptions_Get_0(annotatedContext, mux, outboundMarshaler, w, req, response_Subscriptions_Get_0{resp.(*SubscriptionsGetResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_Subscriptions_Create_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -450,7 +436,7 @@ func RegisterSubscriptionsHandlerClient(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_Subscriptions_Create_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_Subscriptions_Create_0(annotatedContext, mux, outboundMarshaler, w, req, response_Subscriptions_Create_0{resp.(*SubscriptionsCreateResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPatch, pattern_Subscriptions_Update_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -484,9 +470,25 @@ func RegisterSubscriptionsHandlerClient(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_Subscriptions_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_Subscriptions_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_Subscriptions_Delete_0{resp.(*SubscriptionsDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	return nil
+}
+
+type response_Subscriptions_Get_0 struct {
+	*SubscriptionsGetResponse
+}
+
+func (m response_Subscriptions_Get_0) XXX_ResponseBody() interface{} {
+	return m.Object
+}
+
+type response_Subscriptions_Create_0 struct {
+	*SubscriptionsCreateResponse
+}
+
+func (m response_Subscriptions_Create_0) XXX_ResponseBody() interface{} {
+	return m.Object
 }
 
 type response_Subscriptions_Update_0 struct {
@@ -494,6 +496,14 @@ type response_Subscriptions_Update_0 struct {
 }
 
 func (m response_Subscriptions_Update_0) XXX_ResponseBody() interface{} {
+	return m.Object
+}
+
+type response_Subscriptions_Delete_0 struct {
+	*SubscriptionsDeleteResponse
+}
+
+func (m response_Subscriptions_Delete_0) XXX_ResponseBody() interface{} {
 	return m.Object
 }
 

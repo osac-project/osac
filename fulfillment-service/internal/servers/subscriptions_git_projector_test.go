@@ -61,10 +61,10 @@ func TestSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(t *
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
 		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
-	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != "Mirrored" || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
+	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
 		t.Fatalf("Mirrored condition = %v, want False/ObservationsUnavailable", mirrored)
 	}
 }
@@ -82,7 +82,7 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t *testing
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Pending" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
+	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
 		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
 	}
 }
@@ -100,7 +100,7 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Pending" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
+	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
 		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
 	}
 }
@@ -115,7 +115,7 @@ func TestSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(t *test
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
 		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
 }
@@ -135,7 +135,7 @@ func TestSubscriptionsStatusObserverDropsStaleModelRefStatuses(t *testing.T) {
 			}
 			subscription := testPrivateSubscription()
 			subscription.SetStatus(privatev1.SubscriptionStatus_builder{
-				Phase: "Active",
+				State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE,
 				ModelRefStatuses: []*privatev1.ResourceRefStatus{privatev1.ResourceRefStatus_builder{
 					Name: "granite-3b", Ready: true,
 				}.Build()},
@@ -171,10 +171,10 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
 		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
-	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != "Mirrored" || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
+	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
 		t.Fatalf("Mirrored condition = %v, want False/ObservationsUnavailable", mirrored)
 	}
 	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetId() != "tenant-a-access-policy" {
@@ -298,13 +298,13 @@ func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Active" {
-		t.Fatalf("Subscription phase = %q, want Active", statusValue.GetPhase())
+	if statusValue.GetState() != publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE {
+		t.Fatalf("Subscription state = %q, want Active", statusValue.GetState())
 	}
-	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetPhase() != "Active" {
+	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetPhase() != publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE {
 		t.Fatalf("AuthPolicy status = %v, want one Active policy", statusValue.GetAuthPolicies())
 	}
-	if len(statusValue.GetModelRegistrations()) != 1 || statusValue.GetModelRegistrations()[0].GetPhase() != "Ready" {
+	if len(statusValue.GetModelRegistrations()) != 1 || statusValue.GetModelRegistrations()[0].GetPhase() != publicv1.ModelRegistrationPhase_MODEL_REGISTRATION_PHASE_READY {
 		t.Fatalf("ModelRegistration status = %v, want one Ready registration", statusValue.GetModelRegistrations())
 	}
 	conditions := statusValue.GetModelRegistrations()[0].GetConditions()

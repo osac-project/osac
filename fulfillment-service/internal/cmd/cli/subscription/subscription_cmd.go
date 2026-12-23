@@ -169,7 +169,6 @@ func editCmd() *cobra.Command {
 }
 
 func deleteCmd() *cobra.Command {
-	var version int32
 	result := &cobra.Command{Use: "subscription ID", Short: "Delete a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, ctx, done, err := connect(cmd)
@@ -177,18 +176,13 @@ func deleteCmd() *cobra.Command {
 				return err
 			}
 			defer done()
-			request := &publicv1.SubscriptionsDeleteRequest{Id: args[0]}
-			if cmd.Flags().Changed("resource-version") {
-				request.ResourceVersion = version
-			}
-			if _, err := client.Delete(ctx, request); err != nil {
+			response, err := client.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: args[0]})
+			if err != nil {
 				return fmt.Errorf("failed to delete subscription %q: %w", args[0], err)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted subscription %q; MaaS access revocation is asynchronous (target: 5 minutes).\n", args[0])
-			return err
+			return writeJSON(cmd.OutOrStdout(), response.GetObject())
 		},
 	}
-	result.Flags().Int32Var(&version, "resource-version", 0, "_VERSION_ - Expected metadata.version; reject a stale delete.")
 	return result
 }
 
@@ -241,13 +235,23 @@ func renderList(w io.Writer, items []*publicv1.Subscription) error {
 		for _, ref := range item.GetSpec().GetModelRefs() {
 			names = append(names, ref.GetName())
 		}
-		phase := item.GetStatus().GetPhase()
-		if phase == "" {
-			phase = "-"
-		}
+		phase := subscriptionStateLabel(item.GetStatus().GetState())
 		if _, err := fmt.Fprintf(writer, "%s\t%s\t%d\t%s\t%s\n", item.GetId(), item.GetSpec().GetOrganization().GetId(), item.GetSpec().GetPriority(), phase, strings.Join(names, ",")); err != nil {
 			return err
 		}
 	}
 	return writer.Flush()
+}
+
+func subscriptionStateLabel(state publicv1.SubscriptionState) string {
+	switch state {
+	case publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING:
+		return "Pending"
+	case publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE:
+		return "Active"
+	case publicv1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED:
+		return "Degraded"
+	default:
+		return "-"
+	}
 }

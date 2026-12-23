@@ -132,7 +132,7 @@ func testControllerSubscription() *privatev1.Subscription {
 				Name: "granite-3b", TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{Limit: 1000, Window: "1m"}.Build()},
 			}.Build()},
 		}.Build(),
-		Status: privatev1.SubscriptionStatus_builder{Phase: "Pending"}.Build(),
+		Status: privatev1.SubscriptionStatus_builder{State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING}.Build(),
 	}.Build()
 }
 

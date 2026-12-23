@@ -121,10 +121,6 @@ func (s *PrivateSubscriptionsServer) Get(ctx context.Context, request *privatev1
 	if err := s.generic.Get(ctx, request, &response); err != nil {
 		return nil, err
 	}
-	if statusValue := response.GetObject().GetStatus(); statusValue != nil {
-		response.SetAuthPolicies(statusValue.GetAuthPolicies())
-		response.SetModelRegistrations(statusValue.GetModelRegistrations())
-	}
 	return response, nil
 }
 
@@ -141,7 +137,7 @@ func (s *PrivateSubscriptionsServer) Create(ctx context.Context, request *privat
 		if !slices.Contains(metadata.GetFinalizers(), SubscriptionGitFinalizer) {
 			metadata.SetFinalizers(append(metadata.GetFinalizers(), SubscriptionGitFinalizer))
 		}
-		candidate.SetStatus(&privatev1.SubscriptionStatus{Phase: "Pending"})
+		candidate.SetStatus(&privatev1.SubscriptionStatus{State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING})
 		return nil
 	})
 	return response, err
@@ -156,16 +152,6 @@ func (s *PrivateSubscriptionsServer) Update(ctx context.Context, request *privat
 func (s *PrivateSubscriptionsServer) Delete(ctx context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
 	if err := validateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
-	}
-	if request.GetResourceVersion() != 0 {
-		// Keep the row lock through deletion so an update cannot land between this check and Delete.
-		current, err := s.generic.dao.Get().SetId(request.GetId()).SetLock(true).Do(ctx)
-		if err != nil {
-			return nil, ConvertDAOErrorToGRPC(err, "get", request.GetId())
-		}
-		if request.GetResourceVersion() != current.GetObject().GetMetadata().GetVersion() {
-			return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", request.GetId())
-		}
 	}
 	var response *privatev1.SubscriptionsDeleteResponse
 	err := s.generic.Delete(ctx, request, &response)

@@ -30,8 +30,7 @@ option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
 message SubscriptionsListRequest {
   // Index of the first result. Defaults to zero.
   optional int32 offset = 1;
-  // Maximum number of results to return. When omitted, all matches are
-  // returned.
+  // Maximum number of results to return. Defaults to 100 when omitted.
   optional int32 limit = 2;
   // CEL expression over `this` (a Subscription, proto field names) and `now`.
   // An empty filter matches all subscriptions.
@@ -59,12 +58,10 @@ message SubscriptionsGetRequest {
 
 // Response containing the subscription and related MaaS state.
 message SubscriptionsGetResponse {
+  reserved 2, 3;
+  reserved "auth_policies", "model_registrations";
+
   Subscription object = 1;
-  // AuthPolicies in the subscription namespace whose modelRefs intersect this
-  // subscription's models, including its managed policy when present.
-  repeated AuthPolicy auth_policies = 2;
-  // MaaSModelRef status for each referenced model that exists.
-  repeated ModelRegistration model_registrations = 3;
 }
 
 // Request to add a subscription.
@@ -75,11 +72,10 @@ message SubscriptionsCreateRequest {
 
 // Response containing the persisted subscription and its managed AuthPolicy.
 message SubscriptionsCreateResponse {
+  reserved 2;
+  reserved "auth_policy";
+
   Subscription object = 1;
-  // Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
-  // desired policy before MaaS applies it. Its presence does not confirm that
-  // the entitlement is active.
-  AuthPolicy auth_policy = 2;
 }
 
 // Request to update selected subscription fields.
@@ -100,15 +96,17 @@ message SubscriptionsUpdateResponse {
 
 // Request to remove a subscription.
 message SubscriptionsDeleteRequest {
+  reserved 2;
+  reserved "resource_version";
+
   // Subscription ID (equal to metadata.name).
   string id = 1;
-  // Expected version. When nonzero, delete fails with Aborted unless it
-  // matches the current metadata.version. Zero skips the check.
-  int32 resource_version = 2;
 }
 
-// Empty response returned after the subscription is removed.
-message SubscriptionsDeleteResponse {}
+// Response containing the subscription as it was when deletion was requested.
+message SubscriptionsDeleteResponse {
+  Subscription object = 1;
+}
 
 // Request to signal a Subscription after an asynchronous operation changes its
 // state. Controllers can include observed catalog status for Fulfillment to
@@ -141,7 +139,10 @@ service Subscriptions {
 
   // Retrieves a subscription, covering auth policies, and model registrations.
   rpc Get(SubscriptionsGetRequest) returns (SubscriptionsGetResponse) {
-    option (google.api.http) = {get: "/api/private/v1/subscriptions/{id}"};
+    option (google.api.http) = {
+      get: "/api/private/v1/subscriptions/{id}"
+      response_body: "object"
+    };
   }
 
   // Adds a subscription and its managed <id>-policy.
@@ -149,6 +150,7 @@ service Subscriptions {
     option (google.api.http) = {
       post: "/api/private/v1/subscriptions"
       body: "object"
+      response_body: "object"
     };
   }
 
@@ -165,7 +167,10 @@ service Subscriptions {
   // asynchronously; API access granted only by this subscription is revoked
   // within the five-minute target.
   rpc Delete(SubscriptionsDeleteRequest) returns (SubscriptionsDeleteResponse) {
-    option (google.api.http) = {delete: "/api/private/v1/subscriptions/{id}"};
+    option (google.api.http) = {
+      delete: "/api/private/v1/subscriptions/{id}"
+      response_body: "object"
+    };
   }
 
   // Signals the subscription after an asynchronous operation changes its state.

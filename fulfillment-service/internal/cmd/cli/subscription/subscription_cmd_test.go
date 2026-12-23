@@ -34,7 +34,7 @@ func TestRenderList(t *testing.T) {
 			Priority:     7,
 			ModelRefs:    []*publicv1.SubscriptionModelRef{{Name: "granite-3b"}, {Name: "llama-8b"}},
 		},
-		Status: &publicv1.SubscriptionStatus{Phase: "Active"},
+		Status: &publicv1.SubscriptionStatus{State: publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE},
 	}
 	var output strings.Builder
 	if err := renderList(&output, []*publicv1.Subscription{item}); err != nil {

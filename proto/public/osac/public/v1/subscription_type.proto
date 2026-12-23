@@ -58,17 +58,17 @@ message Subscription {
 // Desired state of a MaaS Subscription.
 message SubscriptionSpec {
   // Identity subjects entitled by this subscription.
-  SubscriptionOwner owner = 1;
+  SubscriptionOwner owner = 1 [(buf.validate.field).required = true];
 
   // Models this subscription applies to, with optional per-model rate limits.
-  repeated SubscriptionModelRef model_refs = 2;
+  repeated SubscriptionModelRef model_refs = 2 [(buf.validate.field).repeated.min_items = 1];
 
   // Relative priority among subscriptions (higher wins when policies conflict).
   int32 priority = 3;
 
   // The OSAC Tenant that scopes this subscription's users and groups. Required
   // on create and immutable once set.
-  SubscriptionOrganization organization = 4;
+  SubscriptionOrganization organization = 4 [(buf.validate.field).required = true];
 
   // Metadata for token attribution and metering.
   TokenMetadata token_metadata = 5;
@@ -86,20 +86,36 @@ message SubscriptionSpec {
 // subscription.
 message SubscriptionOrganization {
   // Tenant identifier. It is required and immutable once set.
-  string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 253}];
+  string id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+  }];
 }
 
 // SubscriptionOwner names the groups and users that own the entitlement.
 message SubscriptionOwner {
   // External identity provider or Kubernetes group names.
-  repeated string groups = 1;
+  repeated string groups = 1 [(buf.validate.field).repeated.items.string.min_len = 1];
 
   // User identifiers, for example service account names.
-  repeated string users = 2;
+  repeated string users = 2 [(buf.validate.field).repeated.items.string.min_len = 1];
+
+  option (buf.validate.message).cel = {
+    id: "subscription_owner.has_subject"
+    message: "at least one group or user is required"
+    expression: "size(this.groups) > 0 || size(this.users) > 0"
+  };
 }
 
 // SubscriptionModelRef references a model and optional token rate limits.
 message SubscriptionModelRef {
+  option (buf.validate.message).cel = {
+    id: "subscription_model_ref.rate_limits_match_unlimited"
+    message: "token_rate_limits must be empty when unlimited is true and nonempty otherwise"
+    expression: "this.unlimited ? size(this.token_rate_limits) == 0 : size(this.token_rate_limits) > 0"
+  };
+
   // Model name (DNS-1123 label).
   string name = 1 [(buf.validate.field).string = {
     min_len: 1
@@ -109,7 +125,13 @@ message SubscriptionModelRef {
 
   // Model namespace. Empty means the subscription's MaaS namespace. Reads
   // return the effective namespace.
-  string namespace = 2;
+  string namespace = 2 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {
+      max_len: 63
+      pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    }
+  }];
 
   // Token rate limits for this model. Required unless unlimited is true.
   // Must be empty when unlimited is true.
@@ -125,20 +147,23 @@ message SubscriptionModelRef {
   repeated GuardrailAttachment guardrails = 6;
 
   // Output enrichment from MaaSModelRef annotations. Ignored on write.
-  string display_name = 7;
+  string display_name = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Output enrichment from MaaSModelRef annotations. Ignored on write.
-  string description = 8;
+  string description = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Output-only ID of the Models API object this reference names, when it
   // matches the model's MaaSModelRef in the subscription namespace.
-  string model_id = 9 [(buf.validate.field) = {
-    ignore: IGNORE_IF_ZERO_VALUE
-    string: {
-      max_len: 63
-      pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+  string model_id = 9 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (buf.validate.field) = {
+      ignore: IGNORE_IF_ZERO_VALUE
+      string: {
+        max_len: 63
+        pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      }
     }
-  }];
+  ];
 }
 
 // TokenRateLimit caps token usage over a time window.
@@ -173,15 +198,18 @@ message TokenMetadata {
 // GuardrailAttachment attaches an AIGuardrail policy by name.
 message GuardrailAttachment {
   // Name of the AIGuardrail in the tenant namespace.
-  string ref_name = 1;
+  string ref_name = 1 [(buf.validate.field).string.min_len = 1];
   // Selected check names; empty means all checks in the policy.
   repeated string checks = 2;
 }
 
 // Observed state of a MaaS Subscription.
 message SubscriptionStatus {
-  // Controller-reported phase (for example "Active"). Empty until reconciled.
-  string phase = 1;
+  reserved 1;
+  reserved "phase";
+
+  // Controller-reported lifecycle state. Unspecified until reconciled.
+  SubscriptionState state = 7 [(buf.validate.field).enum.defined_only = true];
   // Controller conditions (Ready, SpecPriorityDuplicate, ...).
   repeated SubscriptionCondition conditions = 2;
   // Per referenced model reconciliation status.
@@ -189,12 +217,53 @@ message SubscriptionStatus {
   // Per generated TokenRateLimitPolicy status.
   repeated TokenRateLimitStatus token_rate_limit_statuses = 4;
 
+  // Observed managed AuthPolicy details returned by the private Get API.
+  repeated AuthPolicy auth_policies = 5;
+
+  // Observed model registration details returned by the private Get API.
+  repeated ModelRegistration model_registrations = 6;
+}
+
+// SubscriptionState is the lifecycle state of a MaaS entitlement.
+enum SubscriptionState {
+  SUBSCRIPTION_STATE_UNSPECIFIED = 0;
+  SUBSCRIPTION_STATE_PENDING = 1;
+  SUBSCRIPTION_STATE_ACTIVE = 2;
+  SUBSCRIPTION_STATE_DEGRADED = 3;
+}
+
+// SubscriptionConditionType identifies a Subscription lifecycle condition.
+enum SubscriptionConditionType {
+  SUBSCRIPTION_CONDITION_TYPE_UNSPECIFIED = 0;
+  SUBSCRIPTION_CONDITION_TYPE_READY = 1;
+  SUBSCRIPTION_CONDITION_TYPE_MIRRORED = 2;
+  SUBSCRIPTION_CONDITION_TYPE_SPEC_PRIORITY_DUPLICATE = 3;
+}
+
+// AuthPolicyPhase is the lifecycle state of a managed MaaS AuthPolicy.
+enum AuthPolicyPhase {
+  AUTH_POLICY_PHASE_UNSPECIFIED = 0;
+  AUTH_POLICY_PHASE_PENDING = 1;
+  AUTH_POLICY_PHASE_ACTIVE = 2;
+  AUTH_POLICY_PHASE_DEGRADED = 3;
+}
+
+// ModelRegistrationPhase is the catalog state of a model in MaaS.
+enum ModelRegistrationPhase {
+  MODEL_REGISTRATION_PHASE_UNSPECIFIED = 0;
+  MODEL_REGISTRATION_PHASE_PENDING = 1;
+  MODEL_REGISTRATION_PHASE_READY = 2;
+  MODEL_REGISTRATION_PHASE_UNHEALTHY = 3;
+  MODEL_REGISTRATION_PHASE_FAILED = 4;
+  MODEL_REGISTRATION_PHASE_INVALID = 5;
 }
 
 // One entry of a Kubernetes-style status.conditions list.
 message SubscriptionCondition {
+  reserved 1;
+
   // Condition type as defined by the owning controller.
-  string type = 1;
+  SubscriptionConditionType type = 7 [(buf.validate.field).enum.defined_only = true];
   // Whether the object is in the condition.
   ConditionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
   // Last time the condition changed from one status to another.
@@ -224,6 +293,8 @@ message TokenRateLimitStatus {
 
 // AuthPolicy is a MaaSAuthPolicy managed with a subscription.
 message AuthPolicy {
+  reserved 6;
+
   // Resource name (equals metadata.name on the CR).
   string id = 1;
   Metadata metadata = 2;
@@ -234,7 +305,7 @@ message AuthPolicy {
   // Models this policy grants.
   repeated AuthPolicyModelRef model_refs = 5;
   // Controller phase (for example "Active").
-  string phase = 6;
+  AuthPolicyPhase phase = 8 [(buf.validate.field).enum.defined_only = true];
   // Controller conditions.
   repeated SubscriptionCondition conditions = 7;
 }
@@ -247,10 +318,12 @@ message AuthPolicyModelRef {
 
 // ModelRegistration is a MaaSModelRef's catalog status for a referenced model.
 message ModelRegistration {
+  reserved 3;
+
   string name = 1;
   string namespace = 2;
   // Pending, Ready, Unhealthy, Failed, or Invalid.
-  string phase = 3;
+  ModelRegistrationPhase phase = 6 [(buf.validate.field).enum.defined_only = true];
   // Endpoint when Ready; empty otherwise.
   string endpoint = 4;
   repeated SubscriptionCondition conditions = 5;

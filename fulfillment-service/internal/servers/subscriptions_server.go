@@ -39,7 +39,10 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-const defaultSubscriptionNamespace = "models-as-a-service"
+const (
+	defaultSubscriptionNamespace       = "models-as-a-service"
+	defaultSubscriptionListLimit int32 = 100
+)
 
 type subscriptionModelsServer interface {
 	privatev1.ModelsServer
@@ -53,15 +56,13 @@ var _ publicv1.SubscriptionsServer = (*SubscriptionsServer)(nil)
 // catalog.
 type SubscriptionsServer struct {
 	publicv1.UnimplementedSubscriptionsServer
-	logger             *slog.Logger
-	delegate           privatev1.SubscriptionsServer
-	tenantsServer      privatev1.TenantsServer
-	modelsServer       subscriptionModelsServer
-	inMapper           *GenericMapper[*publicv1.Subscription, *privatev1.Subscription]
-	outMapper          *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
-	policyMapper       *GenericMapper[*privatev1.AuthPolicy, *publicv1.AuthPolicy]
-	registrationMapper *GenericMapper[*privatev1.ModelRegistration, *publicv1.ModelRegistration]
-	namespace          string
+	logger        *slog.Logger
+	delegate      privatev1.SubscriptionsServer
+	tenantsServer privatev1.TenantsServer
+	modelsServer  subscriptionModelsServer
+	inMapper      *GenericMapper[*publicv1.Subscription, *privatev1.Subscription]
+	outMapper     *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
+	namespace     string
 }
 
 type SubscriptionsServerBuilder struct {
@@ -170,20 +171,6 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	policyMapper, err := NewGenericMapper[*privatev1.AuthPolicy, *publicv1.AuthPolicy]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
-	if err != nil {
-		return nil, err
-	}
-	registrationMapper, err := NewGenericMapper[*privatev1.ModelRegistration, *publicv1.ModelRegistration]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
-	if err != nil {
-		return nil, err
-	}
 	namespace := b.namespace
 	if namespace == "" {
 		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
@@ -191,7 +178,6 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 	return &SubscriptionsServer{
 		logger: b.logger, delegate: delegate, tenantsServer: b.tenantsServer,
 		modelsServer: b.modelsServer, inMapper: inMapper, outMapper: outMapper,
-		policyMapper: policyMapper, registrationMapper: registrationMapper,
 		namespace: namespace,
 	}, nil
 }
@@ -272,6 +258,10 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 	if request.GetLimit() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "limit must be non-negative")
 	}
+	limit := request.GetLimit()
+	if !request.HasLimit() {
+		limit = defaultSubscriptionListLimit
+	}
 	privateItems, err := s.listAllSubscriptions(ctx)
 	if err != nil {
 		return nil, err
@@ -285,6 +275,7 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 		if err := s.enrichSubscription(ctx, item); err != nil {
 			return nil, err
 		}
+		s.ensureSubscriptionStatusDetails(item)
 		items = append(items, item)
 	}
 	filter, err := compileSubscriptionFilter(request.GetFilter())
@@ -313,10 +304,7 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 		return nil, status.Error(codes.ResourceExhausted, "subscription collection is too large for an int32 response")
 	}
 	start := min(int(request.GetOffset()), len(items))
-	end := len(items)
-	if request.HasLimit() {
-		end = min(start+int(request.GetLimit()), end)
-	}
+	end := min(start+int(limit), len(items))
 	page := items[start:end]
 	size, ok := int32FromInt64(int64(len(page)))
 	if !ok {
@@ -371,31 +359,8 @@ func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.Subscri
 	if err := s.enrichSubscription(ctx, object); err != nil {
 		return nil, err
 	}
-	policies := make([]*publicv1.AuthPolicy, 0, len(privateResponse.GetAuthPolicies()))
-	for _, privatePolicy := range privateResponse.GetAuthPolicies() {
-		policy := &publicv1.AuthPolicy{}
-		if err := s.policyMapper.Copy(ctx, privatePolicy, policy); err != nil {
-			return nil, status.Errorf(codes.Internal, "failed to map AuthPolicy response: %v", err)
-		}
-		policies = append(policies, policy)
-	}
-	if len(policies) == 0 {
-		policies = []*publicv1.AuthPolicy{desiredSubscriptionAuthPolicy(object, s.namespace)}
-	}
-	registrations := make([]*publicv1.ModelRegistration, 0, len(privateResponse.GetModelRegistrations()))
-	for _, privateRegistration := range privateResponse.GetModelRegistrations() {
-		registration := &publicv1.ModelRegistration{}
-		if err := s.registrationMapper.Copy(ctx, privateRegistration, registration); err != nil {
-			return nil, status.Errorf(codes.Internal, "failed to map ModelRegistration response: %v", err)
-		}
-		registrations = append(registrations, registration)
-	}
-	if len(registrations) == 0 {
-		registrations = subscriptionModelRegistrations(object, s.namespace, nil)
-	}
-	return publicv1.SubscriptionsGetResponse_builder{
-		Object: object, AuthPolicies: policies, ModelRegistrations: registrations,
-	}.Build(), nil
+	s.ensureSubscriptionStatusDetails(object)
+	return publicv1.SubscriptionsGetResponse_builder{Object: object}.Build(), nil
 }
 
 func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.SubscriptionsCreateRequest) (*publicv1.SubscriptionsCreateResponse, error) {
@@ -442,15 +407,8 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, created); err != nil {
 		return nil, err
 	}
-	policy := &publicv1.AuthPolicy{}
-	if privateResponse.GetAuthPolicy() != nil {
-		if err := s.policyMapper.Copy(ctx, privateResponse.GetAuthPolicy(), policy); err != nil {
-			return nil, status.Errorf(codes.Internal, "failed to map AuthPolicy response: %v", err)
-		}
-	} else {
-		policy = desiredSubscriptionAuthPolicy(created, s.namespace)
-	}
-	return publicv1.SubscriptionsCreateResponse_builder{Object: created, AuthPolicy: policy}.Build(), nil
+	s.ensureSubscriptionStatusDetails(created)
+	return publicv1.SubscriptionsCreateResponse_builder{Object: created}.Build(), nil
 }
 
 func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.SubscriptionsUpdateRequest) (*publicv1.SubscriptionsUpdateResponse, error) {
@@ -526,6 +484,7 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, updated); err != nil {
 		return nil, err
 	}
+	s.ensureSubscriptionStatusDetails(updated)
 	return publicv1.SubscriptionsUpdateResponse_builder{Object: updated}.Build(), nil
 }
 
@@ -533,13 +492,27 @@ func (s *SubscriptionsServer) Delete(ctx context.Context, request *publicv1.Subs
 	if err := validateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
-	_, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{
-		Id: request.GetId(), ResourceVersion: request.GetResourceVersion(),
-	})
+	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{Id: request.GetId()})
 	if err != nil {
 		return nil, err
 	}
-	return publicv1.SubscriptionsDeleteResponse_builder{}.Build(), nil
+	deleted := &publicv1.Subscription{}
+	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), deleted); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to map deleted Subscription response: %v", err)
+	}
+	return publicv1.SubscriptionsDeleteResponse_builder{Object: deleted}.Build(), nil
+}
+
+func (s *SubscriptionsServer) ensureSubscriptionStatusDetails(object *publicv1.Subscription) {
+	if object.Status == nil {
+		object.Status = &publicv1.SubscriptionStatus{}
+	}
+	if len(object.GetStatus().GetAuthPolicies()) == 0 {
+		object.GetStatus().AuthPolicies = []*publicv1.AuthPolicy{desiredSubscriptionAuthPolicy(object, s.namespace)}
+	}
+	if len(object.GetStatus().GetModelRegistrations()) == 0 {
+		object.GetStatus().ModelRegistrations = subscriptionModelRegistrations(object, s.namespace, nil)
+	}
 }
 
 func cleanSubscriptionOutputFields(object *publicv1.Subscription) *publicv1.Subscription {

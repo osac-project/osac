@@ -714,7 +714,7 @@ func subscriptionFromUnstructured(item *unstructured.Unstructured) *publicv1.Sub
 	}
 	statusValue := &publicv1.SubscriptionStatus{}
 	if phase, found, _ := unstructured.NestedString(item.Object, "status", "phase"); found {
-		statusValue.Phase = phase
+		statusValue.State = subscriptionStateFromString(phase)
 	}
 	if conditions, found, _ := unstructured.NestedSlice(item.Object, "status", "conditions"); found {
 		statusValue.Conditions = subscriptionConditionsFromMap(conditions)
@@ -759,12 +759,51 @@ func authPolicyFromUnstructured(item *unstructured.Unstructured) *publicv1.AuthP
 		}
 	}
 	if phase, found, _ := unstructured.NestedString(item.Object, "status", "phase"); found {
-		policy.Phase = phase
+		policy.Phase = authPolicyPhaseFromString(phase)
 	}
 	if conditions, found, _ := unstructured.NestedSlice(item.Object, "status", "conditions"); found {
 		policy.Conditions = subscriptionConditionsFromMap(conditions)
 	}
 	return policy
+}
+
+func subscriptionStateFromString(value string) publicv1.SubscriptionState {
+	switch strings.ToLower(value) {
+	case "pending":
+		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING
+	case "active":
+		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE
+	case "degraded":
+		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED
+	default:
+		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_UNSPECIFIED
+	}
+}
+
+func authPolicyPhaseFromString(value string) publicv1.AuthPolicyPhase {
+	switch strings.ToLower(value) {
+	case "pending":
+		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_PENDING
+	case "active":
+		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE
+	case "degraded":
+		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_DEGRADED
+	default:
+		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_UNSPECIFIED
+	}
+}
+
+func subscriptionConditionTypeFromString(value string) publicv1.SubscriptionConditionType {
+	switch strings.ToLower(value) {
+	case "ready":
+		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_READY
+	case "mirrored":
+		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED
+	case "specpriorityduplicate", "spec_priority_duplicate":
+		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_SPEC_PRIORITY_DUPLICATE
+	default:
+		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_UNSPECIFIED
+	}
 }
 
 func ownerFromSubscriptionMap(object map[string]any) *publicv1.SubscriptionOwner {
@@ -836,7 +875,7 @@ func subscriptionConditionsFromMap(raw []any) []*publicv1.SubscriptionCondition 
 		if !ok {
 			continue
 		}
-		c := &publicv1.SubscriptionCondition{Type: subscriptionString(m, "type"), Reason: optionalSubscriptionString(m, "reason"), Message: optionalSubscriptionString(m, "message"), ObservedGeneration: unstructuredInt64(m, "observedGeneration")}
+		c := &publicv1.SubscriptionCondition{Type: subscriptionConditionTypeFromString(subscriptionString(m, "type")), Reason: optionalSubscriptionString(m, "reason"), Message: optionalSubscriptionString(m, "message"), ObservedGeneration: unstructuredInt64(m, "observedGeneration")}
 		if state := subscriptionString(m, "status"); state == "True" {
 			c.Status = publicv1.ConditionStatus_CONDITION_STATUS_TRUE
 		} else if state == "False" {

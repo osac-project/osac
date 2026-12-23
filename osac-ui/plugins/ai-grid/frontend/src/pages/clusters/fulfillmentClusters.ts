@@ -10,6 +10,7 @@ export const fulfillmentClustersKey = ['ai-grid', 'fulfillment', 'clusters'];
 
 const isSpoke = (object: WorkloadCluster) => object.spec?.clusterTypes.includes(ClusterType.MAAS_SPOKE);
 const labelsPath = 'spec.maas_spoke_config.managed_cluster.labels';
+const SPOKE_RPC_TIMEOUT_MS = 30_000;
 const nonEmpty = (values: Record<string, string> | undefined) =>
   values && Object.keys(values).length > 0 ? values : undefined;
 
@@ -143,7 +144,10 @@ export const listSpokes = async (transport: Transport, signal?: AbortSignal): Pr
 };
 
 export const getSpoke = async (transport: Transport, id: string, signal?: AbortSignal) => {
-  const { object } = await createClient(WorkloadClusters, transport).get({ id }, { signal });
+  const { object } = await createClient(WorkloadClusters, transport).get(
+    { id },
+    { signal, timeoutMs: SPOKE_RPC_TIMEOUT_MS },
+  );
   if (object?.id !== id) throw new ConnectError(`Invalid response for cluster registration ${id}.`, Code.DataLoss);
   if (!isSpoke(object)) throw new ConnectError('MaaS spoke registration not found.', Code.NotFound);
   return toSpokeView(object);
@@ -168,11 +172,14 @@ export const updateSpokeLabels = async (transport: Transport, cluster: ClusterVi
       Code.FailedPrecondition,
     );
   }
-  const { object } = await createClient(WorkloadClusters, transport).update({
-    object: { id, metadata: { version: cluster.version }, spec: { maasSpokeConfig: { managedCluster: { labels } } } },
-    updateMask: { paths: [labelsPath] },
-    lock: true,
-  });
+  const { object } = await createClient(WorkloadClusters, transport).update(
+    {
+      object: { id, metadata: { version: cluster.version }, spec: { maasSpokeConfig: { managedCluster: { labels } } } },
+      updateMask: { paths: [labelsPath] },
+      lock: true,
+    },
+    { timeoutMs: SPOKE_RPC_TIMEOUT_MS },
+  );
   if (object?.id !== id || !isSpoke(object)) {
     throw new ConnectError(`Unable to confirm the update for cluster registration ${id}.`, Code.Unavailable);
   }

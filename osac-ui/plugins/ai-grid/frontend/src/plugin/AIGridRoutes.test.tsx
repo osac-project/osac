@@ -1185,7 +1185,7 @@ it('disambiguates registrations with the same ACM name and keeps unambiguous leg
     return unexpectedRequest(path);
   });
   expect(await screen.findByText(/matches more than one hub/)).toBeVisible();
-  expect(requests).toEqual([`${workloadRpc}/Get`, `${workloadRpc}/List`]);
+  expect(requests).toEqual([`${workloadRpc}/List`]);
 
   cleanup();
   items.pop();
@@ -1201,6 +1201,24 @@ it('disambiguates registrations with the same ACM name and keeps unambiguous leg
   });
   expect(await screen.findByRole('heading', { level: 1, name: 'shared' })).toBeVisible();
   expect(screen.getByText('hub-a')).toBeVisible();
+});
+
+it('resolves a legacy name before an unrelated registration ID that matches it', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const matchingName = spokeFixture('id-a', 'shared', 'hub-a');
+  const matchingId = spokeFixture('shared', 'different-name', 'hub-b');
+  const requests = setup(`${gridClustersUrl}/shared`, true, async (path, init, search) => {
+    if (path === `${workloadRpc}/List`) return Response.json({ items: [matchingName, matchingId] });
+    if (path === `${workloadRpc}/Get`) {
+      const { id } = JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()));
+      return Response.json({ object: id === 'shared' ? matchingId : matchingName });
+    }
+    return unexpectedRequest(path);
+  });
+
+  expect(await screen.findByRole('heading', { name: 'shared', level: 1 })).toBeVisible();
+  expect(requests[0]).toBe(`${workloadRpc}/List`);
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(`${gridClustersUrl}/id-a?clusterSource=fulfillment`);
 });
 
 it.each([
@@ -1333,7 +1351,7 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
     }
     return unexpectedRequest(path);
   };
-  setup(`${gridClustersUrl}/id-a`, true, reply);
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, reply);
 
   expect(await screen.findByText('observed-west')).toBeVisible();
   expect(screen.getByText('Capacity is not reported for this cluster.')).toBeVisible();
@@ -1372,7 +1390,7 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
       lastTransitionTime: '2026-12-18T18:06:00Z',
     },
   ];
-  setup(`${gridClustersUrl}/id-a`, true, reply);
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, reply);
   expect(await screen.findByText('Unable to apply requested cluster settings')).toBeVisible();
   expect(
     within(
@@ -1390,7 +1408,7 @@ it('uses the requested location when re-enrolling after a conflicting edit', asy
   labels['ai-grid/enabled'] = 'false';
   spoke.status.maasSpokeStatus.managedCluster.aiGridMember = false;
   let writes = 0;
-  setup(`${gridClustersUrl}/id-a`, true, async (path, init) => {
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, async (path, init) => {
     if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
     if (path === `${workloadRpc}/Update`) {
       const { object } = JSON.parse(await new Response(init?.body).text());
@@ -1428,7 +1446,7 @@ it('dismisses an open edit when refreshing a deleted registration', async () => 
   apiRouting = '{"clusters":"fulfillment"}';
   const spoke = spokeFixture('id-a', 'registered', 'hub-a');
   let deleted = false;
-  const requests = setup(`${gridClustersUrl}/id-a`, true, (path) => {
+  const requests = setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, (path) => {
     if (path === `${workloadRpc}/Get`) {
       return deleted ? Response.json({ code: 'not_found' }, { status: 404 }) : Response.json({ object: spoke });
     }
@@ -1512,13 +1530,14 @@ it('verifies an unanswered label update through Fulfillment after rolling back t
   apiRouting = '{"clusters":"fulfillment"}';
   const spoke = spokeFixture('id-a', 'registered', 'hub-a');
   const user = userEvent.setup();
-  const before = setup(`${gridClustersUrl}/id-a`, true, (path) => {
+  const before = setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, (path, init) => {
     if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
     if (path === `${workloadRpc}/Update`) {
+      expect(new Headers(init?.headers).get('connect-timeout-ms')).toBe('30000');
       expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
         expect.objectContaining({ origin: 'fulfillment', stage: 'sent', id: 'id-a', version: 7 }),
       ]);
-      return Response.json({ code: 'unavailable' }, { status: 503 });
+      return Response.json({ code: 'deadline_exceeded' }, { status: 504 });
     }
     return unexpectedRequest(path);
   });

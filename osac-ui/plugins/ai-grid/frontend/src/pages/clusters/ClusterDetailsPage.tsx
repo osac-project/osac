@@ -315,8 +315,8 @@ export const ClusterDetailsPage: React.FC = () => {
   const { name = '' } = useParams();
   const { search, hash, state } = useLocation();
   const routeState: { registrationId?: string } | null = state;
-  const registrationId =
-    new URLSearchParams(search).get('clusterSource') === 'fulfillment' ? name : routeState?.registrationId;
+  const markedRegistration = new URLSearchParams(search).get('clusterSource') === 'fulfillment';
+  const registrationId = markedRegistration ? name : routeState?.registrationId;
   const { followWrite } = useBackgroundWrites();
   const { data: loadedCluster, loaded, error, refresh } = useCluster({ name, registrationId });
   const writes = useMembershipWrites();
@@ -494,7 +494,7 @@ export const ClusterDetailsPage: React.FC = () => {
     );
   };
 
-  if (loadedCluster?.registration && identity !== name) {
+  if (loadedCluster?.registration && (!markedRegistration || identity !== name)) {
     return (
       <Navigate
         replace

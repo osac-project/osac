@@ -212,23 +212,15 @@ export const useCluster = ({
   const { user } = useConsoleSession();
   const provider = createQueryOptions(get, { id: name }, { transport: providerTransport });
   const options = useLoadOptions<ClusterAnswer>();
-  const isDirectRegistration = (answer: ClusterAnswer | undefined) =>
-    !!registrationId || (!!answer && 'name' in answer && clusterId(answer) === name);
   const query = useQuery<ClusterAnswer>({
     ...(routesToFulfillment
       ? {
           queryKey: [...fulfillmentClustersKey, user?.username, 'route', name, registrationId],
           queryFn: async ({ signal, client, queryKey }) => {
             if (!transport) throw missingFulfillmentTransport();
+            if (registrationId) return getSpoke(transport, registrationId, signal);
             const previous = client.getQueryData<ClusterView>(queryKey);
             const previousId = previous?.registration?.id;
-            if (!previousId || previousId === name) {
-              try {
-                return await getSpoke(transport, name, signal);
-              } catch (error) {
-                if (ConnectError.from(error).code !== Code.NotFound || registrationId || previousId) throw error;
-              }
-            }
             const matches = (await listSpokes(transport, signal)).filter((cluster) => cluster.name === name);
             if (matches.length > 1) {
               throw new ConnectError(
@@ -236,8 +228,10 @@ export const useCluster = ({
                 Code.FailedPrecondition,
               );
             }
-            if (!matches.length) throw new ConnectError('Cluster registration not found.', Code.NotFound);
-            const resolvedId = clusterId(matches[0]);
+            if (!matches.length && previousId && previousId !== name) {
+              throw new ConnectError('Cluster registration not found.', Code.NotFound);
+            }
+            const resolvedId = matches.length ? clusterId(matches[0]) : name;
             if (previousId && previousId !== resolvedId) {
               throw new ConnectError(
                 'This cluster name now points to a different registration. Select the cluster from Grid clusters.',
@@ -245,21 +239,20 @@ export const useCluster = ({
               );
             }
             const resolved = await getSpoke(transport, resolvedId, signal);
-            if (resolved.name !== name) throw new ConnectError('Cluster registration not found.', Code.NotFound);
+            if (matches.length && resolved.name !== name) {
+              throw new ConnectError('Cluster registration not found.', Code.NotFound);
+            }
             return resolved;
           },
-          refetchOnWindowFocus: ({ state }) => isDirectRegistration(state.data),
-          refetchOnReconnect: ({ state }) => isDirectRegistration(state.data),
+          refetchOnWindowFocus: !!registrationId,
+          refetchOnReconnect: !!registrationId,
         }
       : {
           ...provider,
           queryFn: (context) => provider.queryFn({ ...context, queryKey: provider.queryKey }),
         }),
     ...options,
-    refetchInterval:
-      routesToFulfillment && options.refetchInterval !== false
-        ? ({ state }) => (isDirectRegistration(state.data) ? POLL_MS : false)
-        : options.refetchInterval,
+    refetchInterval: routesToFulfillment && !registrationId ? false : options.refetchInterval,
     enabled: !routesToFulfillment || !!transport,
   });
   const spoke = useLoaded(query, clusterView);
@@ -273,7 +266,7 @@ export const useCluster = ({
       error: toServiceError(missingFulfillmentTransport()),
     };
   }
-  const legacy = spoke.data && clusterId(spoke.data) !== name;
+  const legacy = !registrationId;
   const code = query.error && ConnectError.from(query.error).code;
   if (code === Code.NotFound || code === Code.FailedPrecondition || code === Code.DataLoss || (legacy && spoke.error)) {
     return { ...spoke, data: undefined, updatedAt: undefined };

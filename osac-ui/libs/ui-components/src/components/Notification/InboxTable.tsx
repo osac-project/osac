@@ -332,9 +332,7 @@ const InboxTable = () => {
                           </Button>
                         </Flex>
                       </Td>
-                      <Td dataLabel={t('Source')}>
-                        {source ?? '—'}
-                      </Td>
+                      <Td dataLabel={t('Source')}>{source ?? '—'}</Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />
                       </Td>

@@ -33,11 +33,14 @@ const NotificationBell = ({ isExpanded, onToggle }: NotificationBellProps) => {
   // keepPreviousData means a failed refetch keeps the last known count; only
   // mask a total failure (nothing cached yet) with no badge at all.
   const unread = data?.total ?? 0;
-  const label = error
-    ? t('Notifications, unavailable')
-    : unread > 0
-      ? t('Notifications, {{unread}} unread', { unread })
-      : t('Notifications');
+  let label: string;
+  if (error) {
+    label = t('Notifications, unavailable');
+  } else if (unread > 0) {
+    label = t('Notifications, {{unread}} unread', { unread });
+  } else {
+    label = t('Notifications');
+  }
   const badge = (
     <NotificationBadge
       aria-label={label}

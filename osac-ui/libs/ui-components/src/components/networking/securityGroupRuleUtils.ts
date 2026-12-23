@@ -118,17 +118,6 @@ export const buildRulesValidationSchema = (t: TFunction) =>
     egress: Yup.array().of(ruleValidationSchema(t)),
   });
 
-// Mirrors the backend isAutomatic predicate: creator system and both auto-created
-// labels. Labels that a tenant sets never make a group automatic.
-const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean => {
-  const metadata = securityGroup.metadata;
-  return (
-    metadata?.creator === 'system' &&
-    metadata?.labels?.['osac.openshift.io/auto-created'] === 'true' &&
-    Boolean(metadata?.labels?.['osac.openshift.io/auto-created-for'])
-  );
-};
-
 /**
  * True while a rule update is being applied on a READY group. The Save
  * transaction clears the READY condition and the feedback sync repopulates
@@ -162,7 +151,7 @@ export const securityGroupRulesEditingDisabledReason = (
     return undefined;
   }
 
-  if (isAutomaticSecurityGroup(securityGroup)) {
+  if (networkingResourceOrigin(securityGroup) === 'auto') {
     return t('Automatic security group rules cannot be edited.');
   }
 
@@ -196,7 +185,7 @@ export const securityGroupDeleteDisabledReason = (
     return t('System managed');
   }
 
-  if (isAutomaticSecurityGroup(securityGroup)) {
+  if (networkingResourceOrigin(securityGroup) === 'auto') {
     return t('Automatic security groups cannot be deleted.');
   }
 

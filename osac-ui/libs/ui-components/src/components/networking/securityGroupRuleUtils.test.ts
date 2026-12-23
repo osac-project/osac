@@ -312,7 +312,7 @@ describe('securityGroupRuleUtils', () => {
             labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
           },
         }),
-        undefined,
+        'Automatic security group rules cannot be edited.',
       ],
       [
         'system-created group without the auto-created marker',
@@ -323,7 +323,7 @@ describe('securityGroupRuleUtils', () => {
             labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
           },
         }),
-        undefined,
+        'Automatic security group rules cannot be edited.',
       ],
     ])('reports the reason for %s', (_label, sg, expected) => {
       expect(securityGroupRulesEditingDisabledReason(sg, tIdentity)).toBe(expected);

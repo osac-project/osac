@@ -30,6 +30,10 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// quotaRequestDecisionTypeName is the <name> segment of the quota request
+// decision event type.
+const quotaRequestDecisionTypeName = "request_decision"
+
 type PrivateQuotaLimitRequestsServerBuilder struct {
 	logger            *slog.Logger
 	attributionLogic  auth.AttributionLogic
@@ -297,7 +301,7 @@ func (s *PrivateQuotaLimitRequestsServer) validateRequestUpdate(
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'metadata.name' is immutable")
 	}
 	if candidate.GetStatus().GetState() != current.GetStatus().GetState() {
-		return s.reviewRequest(ctx, candidate)
+		return s.reviewRequest(ctx, candidate, current)
 	}
 	return nil
 }
@@ -305,9 +309,10 @@ func (s *PrivateQuotaLimitRequestsServer) validateRequestUpdate(
 // reviewRequest applies the review, the change of a pending request's state. Only a cloud
 // provider admin may review: an approval sets the requested limit in the same transaction as the
 // state change, so a client can never see an approved request whose limit didn't land, and a
-// denial writes nothing but the state.
+// denial writes nothing but the state. Both decisions notify the request's creator from the
+// same transaction, so a failed notify rolls the review back with it.
 func (s *PrivateQuotaLimitRequestsServer) reviewRequest(
-	ctx context.Context, candidate *privatev1.QuotaLimitRequest) error {
+	ctx context.Context, candidate, current *privatev1.QuotaLimitRequest) error {
 	state := candidate.GetStatus().GetState()
 	if state != privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_APPROVED &&
 		state != privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_DENIED {
@@ -325,7 +330,7 @@ func (s *PrivateQuotaLimitRequestsServer) reviewRequest(
 			"the review of a quota limit request is a cloud provider admin's to make")
 	}
 	if state == privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_DENIED {
-		return nil
+		return s.enqueueRequestDecision(ctx, candidate, current)
 	}
 	// An approval under a dry run is refused: the update would save the state and skip the
 	// limit, and a dry run can't preview the change, so it refuses instead of saving half of
@@ -354,12 +359,51 @@ func (s *PrivateQuotaLimitRequestsServer) reviewRequest(
 	}
 	// The approval and its limit roll back with the failed warning, so a client never sees an
 	// approved request whose warning didn't land:
-	return warnOrRollback(ctx, s.logger,
+	if err := warnOrRollback(ctx, s.logger,
 		"Failed to write the quota warnings of an approval",
 		"failed to write the quota warnings",
 		func() error {
 			return s.generic.quota.warnScopeAtOrAbove(ctx,
 				candidate.GetMetadata().GetTenant(), "", candidate.GetSpec().GetDimension(),
 				oldLimit)
-		})
+		}); err != nil {
+		return err
+	}
+	return s.enqueueRequestDecision(ctx, candidate, current)
+}
+
+// enqueueRequestDecision writes the request_decision event of a review: kind quota,
+// info when the request was approved, warning when it was denied, addressed to the
+// stored creator. The reviewed request is the object of the event, carried in the
+// details because notifications have no quota request reference arm.
+func (s *PrivateQuotaLimitRequestsServer) enqueueRequestDecision(
+	ctx context.Context, candidate, current *privatev1.QuotaLimitRequest) error {
+	decision := "approved"
+	severity := notificationSeverityInfo
+	title := "Quota request approved"
+	description := fmt.Sprintf(
+		"Your quota request for %s was approved.", candidate.GetSpec().GetDimension())
+	if candidate.GetStatus().GetState() == privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_DENIED {
+		decision = "denied"
+		severity = notificationSeverityWarning
+		title = "Quota request denied"
+		description = fmt.Sprintf(
+			"Your quota request for %s was denied.", candidate.GetSpec().GetDimension())
+	}
+	return enqueueNotificationOutbox(ctx, current.GetMetadata().GetTenant(), notificationOutboxPayload{
+		Kind:               notificationKindQuota,
+		TypeName:           quotaRequestDecisionTypeName,
+		Severity:           severity,
+		Title:              title,
+		Description:        description,
+		Recipients:         []string{current.GetMetadata().GetCreator()},
+		MatchSubscriptions: true,
+		Details: map[string]string{
+			"decision":        decision,
+			"dimension":       candidate.GetSpec().GetDimension(),
+			"requested_value": strconv.FormatInt(candidate.GetSpec().GetRequestedValue(), 10),
+			"request_id":      current.GetId(),
+			"request_name":    current.GetMetadata().GetName(),
+		},
+	})
 }

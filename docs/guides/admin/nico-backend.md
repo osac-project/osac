@@ -10,7 +10,6 @@ Installation values and prerequisites are covered by the
 
 - [Overview](#overview)
 - [Release flow](#release-flow)
-- [Outstanding power requests](#outstanding-power-requests)
 - [Recovering an uncertain create](#recovering-an-uncertain-create)
 - [References](#references)
 
@@ -38,9 +37,7 @@ deletion finalizers — and the NICo claim on the Machine — until it completes
    deletes the NICo Instance and its Operating System and waits for NICo to
    sanitize the Machine (the job template arrives with OSAC-8775, see
    [below](#recovering-an-uncertain-create)).
-4. **Outstanding power requests.** BMF waits until a recorded power request
-   can no longer act on the Machine (see [below](#outstanding-power-requests)).
-5. **Claim release.** BMF clears the Machine's
+4. **Claim release.** BMF clears the Machine's
    `osac.openshift.io/bmi-uid` claim label — only if it still carries this
    BMI's UID — and the BMI is deleted. The Machine is available for reuse once
    NICo reports it Ready.
@@ -48,45 +45,6 @@ deletion finalizers — and the NICo claim on the Machine — until it completes
 The saved Machine ID in `spec.externalHostID` drives every step, so release
 resumes after a BMF restart, after a failed installation, and after the
 Machine pool selector changed.
-
-## Outstanding power requests
-
-Power writes go through the NICo Machine power endpoint, which only
-acknowledges a command (HTTP 202): NICo stores the accepted change as a power
-policy and converges the hardware afterwards. If BMF's request times out, the
-command may therefore have been accepted and still apply later. BMF records
-the outstanding target on the BMI as the `osac.openshift.io/pending-power`
-annotation; the annotation survives controller restarts and is cleared — by
-normal power reconciliation or by the release flow — only once the
-observation is settled and the stored policy has converged.
-
-While the annotation is present, deletion holds at step 4 and re-observes the
-tray power endpoint on every reconcile. That endpoint reports the observation
-and the stored policy as independent sections that can describe different
-instants, so release waits for both to agree:
-
-- A **transitional** observation (`PoweringOn`/`PoweringOff`) or an
-  **unavailable** one keeps the release waiting.
-- A **settled** observation with a stored `On`/`Off` policy that disagrees
-  with it keeps the release waiting: the accepted change has not applied yet.
-- A **settled** observation with a **converged** policy — the stored `On`/`Off`
-  policy matches the observation, or the policy cannot queue changes
-  (`PowerManagerDisabled`, `NotApplicable`) — means the request has drained.
-  BMF clears the annotation and completes the release.
-- A policy the endpoint **cannot read** is treated as pending: release waits
-  rather than assuming the command drained.
-
-If deletion is stuck in `Deleting` phase and the BMI carries the annotation,
-the `PowerSynced` condition reports `Waiting for the outstanding power
-request to settle before release`, and the operator logs carry the same
-waiting message with the reason. A reading that stays unavailable points at
-the NICo site (tray reachability); once NICo reports a settled, converged
-state again, the next reconcile completes the release. An administrator can
-also confirm the Machine's state in NICo and, when certain no request is
-outstanding, remove the annotation from the BMI to let release proceed. The
-same hold and recovery apply to every backend's release flow: a recorded
-power request keeps deletion waiting until the provider reports it settled,
-and removing the annotation is the escape hatch for each backend.
 
 ## Recovering an uncertain create
 

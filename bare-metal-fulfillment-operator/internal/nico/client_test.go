@@ -497,11 +497,9 @@ var _ = Describe("NICo client", func() {
 			client, err := New(testConfig(server.URL))
 			Expect(err).NotTo(HaveOccurred())
 
-			tray, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
+			state, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(tray.State).To(Equal(TrayPowerStateOn))
-			Expect(tray.DesiredStatus).To(Equal(PowerPolicyStatusAvailable))
-			Expect(tray.DesiredState).To(Equal(TrayPowerStateOn))
+			Expect(state).To(Equal(TrayPowerStateOn))
 			Expect(query).To(Equal("siteId=site-1"))
 			Expect(authorization).To(Equal("Bearer test-token"))
 		})
@@ -523,9 +521,9 @@ var _ = Describe("NICo client", func() {
 				client, err := New(testConfig(server.URL))
 				Expect(err).NotTo(HaveOccurred())
 
-				tray, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
+				state, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
 				Expect(err).NotTo(HaveOccurred())
-				Expect(tray.State).To(Equal(expected))
+				Expect(state).To(Equal(expected))
 			},
 			Entry("settled On", TrayPowerStateOn, TrayPowerStateOn),
 			Entry("settled Off", TrayPowerStateOff, TrayPowerStateOff),

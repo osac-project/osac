@@ -41,7 +41,7 @@ type rebootCall struct {
 type fakeNICoPowerAPI struct {
 	machines      map[string]*nico.Machine
 	instances     map[string]*nico.Instance
-	trayPower     map[string]*nico.TrayPower
+	trayPower     map[string]string
 	trayErr       error
 	powerCalls    []powerCall
 	powerErr      error
@@ -66,7 +66,7 @@ func newFakeNICoPowerAPI(machine *nico.Machine) *fakeNICoPowerAPI {
 	return &fakeNICoPowerAPI{
 		machines:  machines,
 		instances: map[string]*nico.Instance{},
-		trayPower: map[string]*nico.TrayPower{},
+		trayPower: map[string]string{},
 	}
 }
 
@@ -86,16 +86,16 @@ func (f *fakeNICoPowerAPI) MachinePowerControl(_ context.Context, org, machineID
 	return nil
 }
 
-func (f *fakeNICoPowerAPI) GetTrayPower(_ context.Context, org, controllerMachineID, _ string) (*nico.TrayPower, error) {
+func (f *fakeNICoPowerAPI) GetTrayPower(_ context.Context, org, controllerMachineID, _ string) (string, error) {
 	f.trayCallOrgs = append(f.trayCallOrgs, org)
 	if f.trayErr != nil {
-		return nil, f.trayErr
+		return "", f.trayErr
 	}
-	tray, ok := f.trayPower[controllerMachineID]
+	state, ok := f.trayPower[controllerMachineID]
 	if !ok {
-		return nil, errors.New("tray not found")
+		return "", errors.New("tray not found")
 	}
-	return tray, nil
+	return state, nil
 }
 
 func (f *fakeNICoPowerAPI) GetInstance(_ context.Context, org, instanceID string) (*nico.Instance, error) {
@@ -162,7 +162,7 @@ var _ = Describe("NICo Management Adapter", func() {
 	Describe("GetPowerState", func() {
 		DescribeTable("maps tray observations to PowerStatus",
 			func(trayState string, expectedState PowerState, expectedTransitioning bool) {
-				fake.trayPower[testControllerID] = &nico.TrayPower{State: trayState, DesiredStatus: nico.PowerPolicyStatusUnavailable}
+				fake.trayPower[testControllerID] = trayState
 				status, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(status.State).To(Equal(expectedState))
@@ -174,56 +174,8 @@ var _ = Describe("NICo Management Adapter", func() {
 			Entry("PoweringOff is transitioning", nico.TrayPowerStatePoweringOff, PowerOff, true),
 		)
 
-		DescribeTable("reports a pending change while the stored policy disagrees with the observation",
-			func(actual, desiredState string, expected bool) {
-				fake.trayPower[testControllerID] = &nico.TrayPower{
-					State: actual, DesiredStatus: nico.PowerPolicyStatusAvailable, DesiredState: desiredState,
-				}
-				status, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(status.PendingChange).NotTo(BeNil())
-				Expect(*status.PendingChange).To(Equal(expected))
-			},
-			Entry("accepted ForceOff not yet applied", nico.TrayPowerStateOn, nico.TrayPowerStateOff, true),
-			Entry("accepted On not yet applied", nico.TrayPowerStateOff, nico.TrayPowerStateOn, true),
-			Entry("policy converged Off", nico.TrayPowerStateOff, nico.TrayPowerStateOff, false),
-			Entry("policy converged On", nico.TrayPowerStateOn, nico.TrayPowerStateOn, false),
-		)
-
-		DescribeTable("reports no pending change when the policy cannot queue one",
-			func(policyStatus, desiredState string) {
-				fake.trayPower[testControllerID] = &nico.TrayPower{
-					State: nico.TrayPowerStateOn, DesiredStatus: policyStatus, DesiredState: desiredState,
-				}
-				status, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(status.PendingChange).NotTo(BeNil())
-				Expect(*status.PendingChange).To(BeFalse())
-			},
-			Entry("disabled power management", nico.PowerPolicyStatusAvailable, nico.PowerPolicyStatePowerManagerDisabled),
-			Entry("non-compute policy", nico.PowerPolicyStatusNotApplicable, ""),
-		)
-
-		It("treats an unrecognized policy state as pending", func() {
-			fake.trayPower[testControllerID] = &nico.TrayPower{
-				State: nico.TrayPowerStateOn, DesiredStatus: nico.PowerPolicyStatusAvailable, DesiredState: "SomethingElse",
-			}
-			status, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(status.PendingChange).NotTo(BeNil())
-			Expect(*status.PendingChange).To(BeTrue())
-		})
-
-		It("treats an unreadable policy as pending", func() {
-			fake.trayPower[testControllerID] = &nico.TrayPower{State: nico.TrayPowerStateOff, DesiredStatus: nico.PowerPolicyStatusUnavailable}
-			status, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(status.PendingChange).NotTo(BeNil())
-			Expect(*status.PendingChange).To(BeTrue())
-		})
-
 		It("returns unconfirmed for an unknown tray state", func() {
-			fake.trayPower[testControllerID] = &nico.TrayPower{State: "SomethingElse"}
+			fake.trayPower[testControllerID] = "SomethingElse"
 			_, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
 			Expect(err).To(MatchError(ErrPowerUnconfirmed))
 		})
@@ -469,7 +421,7 @@ var _ = Describe("NICo Management Adapter", func() {
 		})
 
 		It("reads the tray from the provider org, not the tenant org", func() {
-			fake.trayPower[testControllerID] = &nico.TrayPower{State: nico.TrayPowerStateOn}
+			fake.trayPower[testControllerID] = nico.TrayPowerStateOn
 			_, err := testAdapter(fake, tenantOrg).GetPowerState(context.Background(), testMachineID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.trayCallOrgs).To(HaveLen(1))

@@ -1175,6 +1175,8 @@ ifeq ($(PROFILE),dev-full)
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
+		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-devstack; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 endif
@@ -1465,6 +1467,7 @@ endif
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
 		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS) \
 		--post-renderer $(DEV_FULL_HELM_POST_RENDERER) \
@@ -1597,6 +1600,8 @@ ifeq ($(PROFILE),dev-full)
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
+		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS)
 endif
 

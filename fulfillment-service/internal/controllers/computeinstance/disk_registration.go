@@ -61,7 +61,7 @@ func (t *task) diskRegistrationOwners(ctx context.Context) (map[string]bool, err
 	for _, input := range diskRegistrationInputs(t.computeInstance.GetSpec()) {
 		tierID := input.disk.GetStorageTier().GetId()
 		if tierID == "" {
-			return nil, fmt.Errorf("disk %q has no resolved StorageTier ID", input.key)
+			return nil, fmt.Errorf("registration for all disks is blocked because disk %q has no resolved StorageTier ID", input.key)
 		}
 		register, found := tiers[tierID]
 		if !found {

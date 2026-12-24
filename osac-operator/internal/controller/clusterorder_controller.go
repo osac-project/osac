@@ -1806,7 +1806,7 @@ const sshKeyResolutionRetry = time.Minute
 // is supplied as a trigger-only AAP variable and never persisted. A nil or
 // empty reference yields no variable so the provider default remains
 // available. A resolution failure holds provisioning with a recoverable
-// condition; the message identifies the Secret by ID only.
+// condition. Tenant-visible status omits Secret IDs; details stay in operator logs.
 func (r *ClusterOrderReconciler) prepareSSHKeyLaunch(ctx context.Context, instance *v1alpha1.ClusterOrder) provisioning.PrepareTriggerFunc {
 	return func() (map[string]any, bool, time.Duration) {
 		orderReference := instance.Spec.SSHKey
@@ -1843,18 +1843,19 @@ func (r *ClusterOrderReconciler) prepareSSHKeyLaunch(ctx context.Context, instan
 		}
 		secret, err := r.resolveClusterOrderSSHKey(ctx, tenant, ref)
 		if err != nil {
-			r.setSSHKeyResolutionPending(instance, err.Error())
+			ctrllog.FromContext(ctx).Error(err, "failed to resolve SSH key Secret", "secretID", ref.GetId())
+			r.setSSHKeyResolutionPending(instance, "the SSH key Secret could not be resolved")
 			return nil, false, sshKeyResolutionRetry
 		}
 		key := strings.TrimSpace(string(secret.GetData()["public_key"]))
 		if key == "" {
-			r.setSSHKeyResolutionPending(instance,
-				fmt.Sprintf("SSH key Secret %q has no public_key data", ref.GetId()))
+			ctrllog.FromContext(ctx).Info("SSH key Secret has no public_key data", "secretID", ref.GetId())
+			r.setSSHKeyResolutionPending(instance, "the SSH key Secret has no public_key data")
 			return nil, false, sshKeyResolutionRetry
 		}
 		if err := operatorSSHKey.ValidateOpenSSHPublicKey(key); err != nil {
-			r.setSSHKeyResolutionPending(instance,
-				fmt.Sprintf("SSH key Secret %q contains invalid public_key data", ref.GetId()))
+			ctrllog.FromContext(ctx).Error(err, "SSH key Secret contains invalid public_key data", "secretID", ref.GetId())
+			r.setSSHKeyResolutionPending(instance, "the SSH key Secret contains invalid public_key data")
 			return nil, false, sshKeyResolutionRetry
 		}
 		return map[string]any{"ssh_public_key": key}, true, 0

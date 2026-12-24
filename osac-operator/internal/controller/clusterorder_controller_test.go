@@ -2717,7 +2717,14 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
-			Expect(progressing.Message).To(ContainSubstring("missing-key"))
+			Expect(progressing.Message).To(Equal("the SSH key Secret could not be resolved"))
+			remoteCluster := privatev1.Cluster_builder{}.Build()
+			syncClusterOrderConditions(context.Background(), instance, remoteCluster)
+			publicProgressing := findClusterCondition(
+				remoteCluster, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING)
+			Expect(publicProgressing).NotTo(BeNil())
+			Expect(publicProgressing.GetMessage()).To(Equal("the SSH key Secret could not be resolved"))
+			Expect(publicProgressing.GetMessage()).NotTo(ContainSubstring("missing-key"))
 		})
 
 		It("holds provisioning when the resolved Secret has no public key", func() {
@@ -2732,7 +2739,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
-			Expect(progressing.Message).To(ContainSubstring("empty-key"))
+			Expect(progressing.Message).To(Equal("the SSH key Secret has no public_key data"))
 		})
 
 		It("holds provisioning when the resolved public key is malformed", func() {
@@ -2748,7 +2755,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
-			Expect(progressing.Message).To(ContainSubstring("invalid-key"))
+			Expect(progressing.Message).To(Equal("the SSH key Secret contains invalid public_key data"))
 			Expect(progressing.Message).NotTo(ContainSubstring("not-a-valid-public-key"))
 		})
 

@@ -688,19 +688,58 @@ def _assert_cluster_deleted(
 
 
 def _assert_catalog_created_cluster(
-    *, grpc: GRPCClient, uuid: str, catalog_item_id: str, pull_secret_name: str, ssh_key_secret: str
-) -> None:
+    *,
+    grpc: GRPCClient,
+    private_grpc: GRPCClient,
+    uuid: str,
+    catalog_item_id: str,
+    pull_secret_name: str,
+    ssh_key_secret: str,
+    tenant: str,
+) -> dict[str, Any]:
     """Check that the catalog offering, not caller input, materialized the cluster spec."""
     spec = grpc.get_cluster(cluster_id=uuid)["object"]["spec"]
     catalog_ref = spec.get("catalog_item", spec.get("catalogItem", {}))
     assert catalog_ref.get("id") == catalog_item_id
     template_ref = spec.get("template", {})
     assert template_ref.get("id"), "Catalog-created cluster must materialize its template reference"
-    ssh_key_ref = spec.get("ssh_key", spec.get("sshKey", {}))
-    assert ssh_key_ref.get("name") == ssh_key_secret, "the cluster must carry the registered Secret reference"
-    assert ssh_key_ref.get("id"), "the reference must be canonicalized to the Secret ID"
+    public_ssh_key_ref = spec.get("ssh_key", spec.get("sshKey"))
+    assert isinstance(public_ssh_key_ref, dict), "the public Cluster response must preserve the SSH-key reference"
+    for field in ("id", "name", "project", "tenant"):
+        assert not public_ssh_key_ref.get(field), f"the public Cluster response must redact SSH-key {field}"
+    assert not public_ssh_key_ref.get("shared", False), "the public Cluster response must not expose a shared selector"
+
+    private_cluster = private_grpc.call(service=f"{PRIVATE_API}.Clusters/Get", data={"id": uuid})["object"]
+    assert private_cluster["metadata"]["tenant"] == tenant
+    private_spec = private_cluster["spec"]
+    private_ssh_key_ref = private_spec.get("ssh_key", private_spec.get("sshKey", {}))
+    assert private_ssh_key_ref.get("name") == ssh_key_secret
+    assert private_ssh_key_ref.get("project") == "system"
+    assert private_ssh_key_ref.get("id"), "the private reference must be canonicalized to the Secret ID"
     pull_secret_ref = spec.get("pull_secret_secret", spec.get("pullSecretSecret", {}))
     assert pull_secret_ref.get("name") == pull_secret_name
+    return private_ssh_key_ref
+
+
+def _assert_protected_ssh_key_inherited(
+    *, private_grpc: GRPCClient, ssh_key_ref: dict[str, Any], worker_bmi_ids: set[str], tenant: str
+) -> None:
+    """Verify each CaaS worker keeps the exact protected reference selected by its Cluster."""
+    assert worker_bmi_ids, "the available Cluster must own workers"
+    fields = ("id", "name", "project", "tenant", "shared")
+
+    def identity(reference: dict[str, Any]) -> tuple[Any, ...]:
+        return tuple(reference.get(field, False if field == "shared" else "") for field in fields)
+
+    expected = identity(ssh_key_ref)
+    for bmi_id in worker_bmi_ids:
+        worker = private_grpc.call(service=f"{PRIVATE_API}.BareMetalInstances/Get", data={"id": bmi_id})["object"]
+        assert worker["metadata"]["tenant"] == tenant
+        spec = worker["spec"]
+        worker_ssh_key_ref = spec.get("ssh_key", spec.get("sshKey", {}))
+        assert identity(worker_ssh_key_ref) == expected, (
+            "worker SSH-key reference must exactly match its tenant Cluster reference"
+        )
 
 
 @pytest.mark.metering
@@ -714,7 +753,7 @@ def test_cluster_create(
     cluster_template: str,
     caas_cluster_version: dict[str, str],
     pull_secret_name: str,
-    ssh_key_secret: str,
+    protected_ssh_key_secret: str,
     ssh_public_key_path: str,
     metering: MeteringCollector,
     networking_provisioning_enabled: bool,
@@ -734,15 +773,16 @@ def test_cluster_create(
     try:
         worker_instance_type_id = private_grpc.ensure_bare_metal_instance_type(name="ci-worker-bm")
         logger.info("CaaS: creating ClusterCatalogItem")
-        # The shared offering locks every tenant-independent input (version, node sets, SSH
-        # key, and add-on operators); the pull secret stays caller-supplied because a
-        # shared catalog item cannot fix a tenant-local secret for every tenant.
+        # This tenant-owned offering locks the protected SSH key alongside the version,
+        # node sets, and add-on operators. The pull secret stays caller-supplied because
+        # it belongs to a project and can vary across callers in the tenant.
         catalog_item_id = private_grpc.create_cluster_catalog_item(
             name=unique_name("e2e-caas-catalog"),
             template=cluster_template,
+            tenant=jwt_tenant,
             fields={
                 "version": {"locked": {"id": caas_cluster_version["id"]}},
-                "ssh_key": {"editable": {}},
+                "ssh_key": {"locked": {"name": protected_ssh_key_secret, "project": "system"}},
                 "pull_secret_secret": {"editable": {}},
                 "add_on_operators": {
                     "locked": {"items": [{"id": operator_id, "shared": True} for operator_id in operator_ids]}
@@ -767,19 +807,21 @@ def test_cluster_create(
         name = unique_name("e2e-cluster")
         logger.info("CaaS: creating cluster from catalog item")
         uuid = cli.create_cluster_with_catalog_item(
-            catalog_item=catalog_item_id, name=name, pull_secret=pull_secret_name, ssh_key=ssh_key_secret
+            catalog_item=catalog_item_id, name=name, pull_secret=pull_secret_name
         )
         logger.info("CaaS: cluster created")
         usage, limit = _host_usage(private_grpc, jwt_tenant, host_dimension)
         assert usage == baseline_usage + 1, f"the ask must count immediately: usage {usage}, want {baseline_usage + 1}"
         assert limit == baseline_usage + 1, "the tenant's override is the limit in force"
 
-        _assert_catalog_created_cluster(
+        protected_ssh_key_ref = _assert_catalog_created_cluster(
             grpc=grpc,
+            private_grpc=private_grpc,
             uuid=uuid,
             catalog_item_id=catalog_item_id,
             pull_secret_name=pull_secret_name,
-            ssh_key_secret=ssh_key_secret,
+            ssh_key_secret=protected_ssh_key_secret,
+            tenant=jwt_tenant,
         )
         cluster = assert_cluster_available(
             grpc=grpc,
@@ -790,6 +832,12 @@ def test_cluster_create(
             networking_provisioning_enabled=networking_provisioning_enabled,
             cluster_template=cluster_template,
             expected_ssh_key=Path(ssh_public_key_path).read_text().strip(),
+        )
+        _assert_protected_ssh_key_inherited(
+            private_grpc=private_grpc,
+            ssh_key_ref=protected_ssh_key_ref,
+            worker_bmi_ids=cluster.owned_bmi_ids,
+            tenant=jwt_tenant,
         )
         hosts = _cluster_hosts(grpc, uuid)
         assert len(hosts) == 1, f"the cluster must own exactly its ask of hosts: {len(hosts)}"
@@ -817,7 +865,6 @@ def test_cluster_create(
                             "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
                         },
                         "pull_secret_secret": {"name": pull_secret_name},
-                        "ssh_key": {"name": ssh_key_secret},
                     },
                 }
             },

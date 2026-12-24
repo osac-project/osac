@@ -3,6 +3,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ClustersListRequest } from '@osac/types';
 import {
   AddOnOperatorSchema as PrivateAddOnOperatorSchema,
   type AddOnOperatorsListRequest as PrivateAddOnOperatorsListRequest,
@@ -311,35 +312,44 @@ describe('AddOnOperatorsPage', () => {
   });
 });
 
-it('shows a server-counted fleet summary on the existing operator card', async () => {
+it('loads the server-counted status breakdown when the operator card is expanded', async () => {
   const operator = create(PrivateAddOnOperatorSchema, {
     id: 'gpu-id',
     title: 'GPU Operator',
     metadata: { name: 'gpu-operator' },
   });
-  renderWithProviders(<AddOnOperatorsPage />, {
+  const onClusterList = vi.fn(({ filter, limit }: ClustersListRequest) => {
+    expect(limit).toBe(0);
+    expect(filter).toContain('ref.id == "gpu-id"');
+    return {
+      items: [],
+      total: filter?.includes('status.state == 4')
+        ? 12
+        : filter?.includes('status.state == 3')
+          ? 32
+          : filter?.includes('status.state')
+            ? 0
+            : 44,
+    };
+  });
+  const { user } = renderWithProviders(<AddOnOperatorsPage />, {
     apiFixtures: { privateAddOnOperators: [operator] },
-    transportOverrides: {
-      onClusterList: ({ filter, limit }) => {
-        expect(limit).toBe(0);
-        expect(filter).toContain('ref.id == "gpu-id"');
-        return {
-          items: [],
-          total: filter?.includes('status.state == 4')
-            ? 12
-            : filter?.includes('status.state == 3')
-              ? 32
-              : filter?.includes('status.state')
-                ? 0
-                : 44,
-        };
-      },
-    },
+    transportOverrides: { onClusterList },
   });
 
   expect(await screen.findByRole('link', { name: 'GPU Operator' })).toBeInTheDocument();
+  expect(await screen.findByText(/44 clusters/)).toBeInTheDocument();
+  expect(onClusterList).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('12 Failed')).not.toBeInTheDocument();
+
+  const breakdown = screen.getByRole('button', {
+    name: 'Installation status counts for GPU Operator',
+  });
+  breakdown.focus();
+  await user.keyboard('{Enter}');
+
   expect(await screen.findByText('12 Failed')).toBeInTheDocument();
   expect(screen.getByText('32 Installed')).toBeInTheDocument();
-  expect(screen.getByText(/44 clusters/)).toBeInTheDocument();
+  expect(onClusterList).toHaveBeenCalledTimes(5);
   expect(screen.getAllByRole('switch', { name: 'Publish GPU Operator' })).toHaveLength(1);
 });

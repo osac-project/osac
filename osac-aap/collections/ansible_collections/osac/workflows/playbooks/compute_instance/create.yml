@@ -45,6 +45,14 @@
     - osac.templates
 
   pre_tasks:
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: ComputeInstance
+        osac_provisioning_resource: "{{ compute_instance }}"
+
     # HOOK: Workflow start
     - name: Hook - Workflow start
       ansible.builtin.include_role:

@@ -12,6 +12,14 @@
       {{ admin_kubeconfig | default((osac_job_vars | default({})).get('admin_kubeconfig', ''), true) }}
 
   pre_tasks:
+    - name: Verify the ClusterOrder is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: ClusterOrder
+        osac_provisioning_resource: "{{ cluster_order }}"
+
     - name: Validate add-on operator job inputs
       ansible.builtin.assert:
         that:

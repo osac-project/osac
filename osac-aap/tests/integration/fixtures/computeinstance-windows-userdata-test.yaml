@@ -12,6 +12,7 @@ spec:
   guestOSFamily: "windows"
   vcpus: 4
   memoryGiB: 8
+  runStrategy: Halted
   networkAttachments:
     - subnetRef: test-subnet
   bootDisk:

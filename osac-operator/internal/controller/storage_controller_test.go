@@ -558,6 +558,62 @@ var _ = Describe("Storage Controller", func() {
 		}
 	})
 
+	DescribeTable("retries a failed hub guard through tenant storage",
+		func(stage string, backend bool) {
+			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
+				Name: "hub-read-retry-" + stage, Namespace: testNamespace,
+			}}
+			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
+			})
+
+			version, err := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+			Expect(err).NotTo(HaveOccurred())
+			jobs := &tenant.Status.ClusterStorageJobs
+			if backend {
+				jobs = &tenant.Status.StorageBackendJobs
+			}
+			*jobs = []v1alpha1.JobStatus{{
+				JobID: "original", Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateRunning,
+				Timestamp: metav1.NewTime(time.Now().Add(-provisioning.BackoffMaxDelay)), ConfigVersion: version,
+			}}
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+
+			provider := &mockProvisioningProvider{
+				getProvisionStatusFunc: func(context.Context, client.Object, string) (provisioning.ProvisionStatus, error) {
+					return provisioning.ProvisionStatus{
+						State: v1alpha1.JobStateFailed, Message: "failed",
+						Outputs: map[string]any{"osac_error": map[string]any{
+							"message": provisioning.HubLookupFailureMessage, "retryable": true,
+						}},
+					}, nil
+				},
+				triggerProvisionFunc: func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+					return &provisioning.ProvisionResult{JobID: "retry", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(testMcManager, testNamespace, mcmanager.LocalCluster,
+				provider, provider, pollInterval, provisioning.DefaultMaxJobHistory)
+			reconcile := func() (ctrl.Result, error) {
+				if backend {
+					return r.handleBackendProvisioning(ctx, tenant)
+				}
+				return r.handleClusterStorageProvisioning(ctx, tenant, false)
+			}
+			result, err := reconcile()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(provisioning.IsRetryableHubLookupJob(&(*jobs)[0])).To(BeTrue())
+			_, err = reconcile()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(*jobs).To(HaveLen(2))
+			Expect((*jobs)[1].JobID).To(Equal("retry"))
+		},
+		Entry("backend provisioning", "backend", true),
+		Entry("cluster provisioning without a hub Secret", "cluster", false),
+	)
+
 	Context("Stage 1: Backend provisioning", func() {
 		It("should skip reconciliation when Tenant is not Ready", func() {
 			name := "storage-test-not-ready"

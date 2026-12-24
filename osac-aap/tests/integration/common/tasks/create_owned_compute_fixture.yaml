@@ -1,0 +1,22 @@
+---
+- name: Require the ComputeInstance fixture runner
+  ansible.builtin.assert:
+    that: _compute_fixture_run | length > 0
+    fail_msg: Run this target through common/run_compute_instance_fixture.py to enable cleanup.
+  vars:
+    _compute_fixture_run: "{{ lookup('ansible.builtin.env', 'OSAC_COMPUTE_FIXTURE_RUN') }}"
+
+- name: Create and label a new ComputeInstance fixture
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig
+      - "{{ lookup('ansible.builtin.env', 'K8S_AUTH_KUBECONFIG') | default(lookup('ansible.builtin.env', 'KUBECONFIG'), true) }}"
+      - create
+      - -f
+      - "-"
+    stdin: >-
+      {{ test_compute_instance | combine({'metadata': {'labels': {
+         'osac.openshift.io/test-fixture-run': lookup('ansible.builtin.env', 'OSAC_COMPUTE_FIXTURE_RUN')
+         }}}, recursive=true) | to_json }}
+  changed_when: true

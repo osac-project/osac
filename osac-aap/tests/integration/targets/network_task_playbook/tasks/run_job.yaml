@@ -21,11 +21,15 @@
       - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
       - -i
       - localhost,
+      - -c
+      - local
       - playbook_osac_network_task.yml
       - -e
       - "@{{ ntp.root }}/{{ ntp_label | regex_replace('[^A-Za-z0-9_.-]', '_') }}.json"
     chdir: "{{ ntp.repo }}"
   environment:
+    ANSIBLE_COLLECTIONS_PATH: >-
+      {{ [ntp.repo ~ '/tests/mocks/collections', ntp.repo ~ '/collections', ntp.repo ~ '/vendor'] | join(':') }}
     ANSIBLE_STDOUT_CALLBACK: ansible.posix.json
     ANSIBLE_SHOW_CUSTOM_STATS: "true"
     ANSIBLE_PYTHON_INTERPRETER: "{{ ansible_playbook_python }}"

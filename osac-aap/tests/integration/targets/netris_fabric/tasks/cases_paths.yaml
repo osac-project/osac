@@ -232,7 +232,8 @@
       - label: stop-vn-cidr
         task: create_virtual_network
         job: nf_vn_job
-        merge: {resource: {kind: VirtualNetwork, id: "{{ nf_ids.vn }}", spec: {ipv4Cidr: 10.20.0.1/16}}}
+        merge:
+          resource: "{{ nf_vn_res | combine({'spec': {'ipv4Cidr': '10.20.0.1/16'}}) }}"
         expect: final
         search: "Netris invalid task input: VirtualNetwork spec.ipv4Cidr '10.20.0.1/16' must be a canonical IPv4 CIDR"
         writes: []
@@ -342,7 +343,8 @@
       - label: stop-pool-input
         task: create_external_ip_pool
         job: nf_pool_job
-        merge: {resource: {kind: ExternalIPPool, id: "{{ nf_ids.pool }}", spec: {cidrs: []}}}
+        merge:
+          resource: "{{ nf_pool_res | combine({'spec': {'cidrs': []}}) }}"
         expect: final
         search: "resource.spec.cidrs must hold exactly one canonical IPv4 CIDR"
         writes: []
@@ -414,7 +416,12 @@
       - label: stop-fd-servers
         task: create_fabric_domain
         job: nf_fd_job
-        merge: {resource: {kind: FabricDomain, id: "{{ nf_ids.fd }}", spec: {servers: []}}}
+        merge:
+          resource:
+            kind: FabricDomain
+            id: "{{ nf_ids.fd }}"
+            metadata: {name: fd, namespace: osac-networking, uid: "{{ nf_uid }}"}
+            spec: {servers: []}
         expect: final
         search: "resource.spec.servers must be a non-empty list of host names"
         writes: []

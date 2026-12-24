@@ -64,6 +64,13 @@
         state: touch
         mode: "0600"
 
+    - name: Create the active Tenant job fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_active_provisioning_resource.yaml
+      vars:
+        provisioning_fixture_kind: Tenant
+        provisioning_fixture_namespace: osac-system
+        provisioning_fixture_name: test-csi-wiring
+
     - name: Set test variables (Tenant dispatch, csi_driver_install stubbed)
       ansible.builtin.set_fact:
         osac_job_vars:
@@ -73,7 +80,7 @@
             metadata:
               name: test-csi-wiring
               namespace: osac-system
-              uid: test-uid-csi-wiring
+              uid: "{{ active_provisioning_fixture.result.metadata.uid }}"
             spec: {}
           storage_tier_definitions:
             - name: default

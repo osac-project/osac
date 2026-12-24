@@ -1139,12 +1139,22 @@ def test_netapp_integration_runner_reports_sanitized_failure_outside_log_tail(tm
         stub.write_text("#!/bin/sh\nexit 0\n")
         stub.chmod(0o700)
 
-    # The runner invokes the discovered interpreter directly for this check.
+    # The runner invokes the discovered interpreter for both Python helpers.
     python_stub = tmp_path / "python-stub"
     python_stub.write_text(
-        "#!/bin/sh\n"
-        '[ "$#" -eq 1 ] && '
-        '[ "$1" = targets/compute_instance_create/files/user_data_api.py ]\n'
+        f'''#!/bin/sh
+case "$1" in
+  targets/compute_instance_create/files/user_data_api.py)
+    [ "$#" -eq 1 ]
+    ;;
+  {shlex.quote(str(tmp_path / "common/run_compute_instance_fixture.py"))})
+    [ "$2" = -e ] && [ "$3" = ansible_python_interpreter={shlex.quote(str(python_stub))} ]
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+'''
     )
     python_stub.chmod(0o700)
 

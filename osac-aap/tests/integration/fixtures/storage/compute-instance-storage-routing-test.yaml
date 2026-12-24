@@ -6,6 +6,7 @@ osac_job_vars:
     metadata:
       name: "{{ routing_test_tenant_name }}"
       namespace: osac-system
+      uid: "{{ routing_test_compute_instance_uid }}"
     spec:
       templateID: osac.test_overrides.storage_target_routing
       bootDisk:

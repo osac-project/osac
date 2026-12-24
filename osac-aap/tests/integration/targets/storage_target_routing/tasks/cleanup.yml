@@ -29,3 +29,44 @@
         kind: Namespace
         name: "{{ routing_test_marker_namespace }}"
       failed_when: false
+
+
+    - name: Read the compute-routing ComputeInstance fixture
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: "{{ routing_test_tenant_name }}"
+        namespace: osac-system
+      register: _routing_compute_instance
+      failed_when: false
+
+    - name: Clear its finalizer before fixture deletion
+      when: _routing_compute_instance.resources | default([]) | length > 0
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: osac.openshift.io/v1alpha1
+          kind: ComputeInstance
+          metadata:
+            name: "{{ routing_test_tenant_name }}"
+            namespace: osac-system
+            finalizers: []
+      failed_when: false
+
+    - name: Delete the compute-routing ComputeInstance fixture
+      kubernetes.core.k8s:
+        state: absent
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: "{{ routing_test_tenant_name }}"
+        namespace: osac-system
+      failed_when: false
+
+    - name: Delete the routing Tenant fixture
+      kubernetes.core.k8s:
+        state: absent
+        api_version: osac.openshift.io/v1alpha1
+        kind: Tenant
+        name: "{{ routing_test_tenant_name }}"
+        namespace: osac-system
+      when: routing_test_tenant_uid is defined

@@ -47,11 +47,6 @@
     # injected by the operator from its own namespace. Defaults to osac.
     csi_driver_install_fulfillment_credentials_namespace: "{{ osac_job_vars.fulfillment_credentials_namespace | default('osac') }}"
   pre_tasks:
-    - name: Show resource metadata
-      tags: [always]
-      ansible.builtin.debug:
-        var: osac_job_vars.resource.metadata
-
     - name: Validate tenant payload is present
       tags: [always]
       ansible.builtin.fail:
@@ -72,6 +67,28 @@
         fail_msg: >-
           osac_job_vars.resource.kind must be 'Tenant' (hub storage) or 'ClusterOrder'
           (guest-cluster storage). Got: {{ osac_job_vars.resource.kind | default('') | to_json }}
+
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: "{{ osac_job_vars.resource.kind }}"
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+
+    - name: Verify the Tenant is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: Tenant
+        osac_provisioning_resource: "{{ osac_storage_tenant }}"
+      when: osac_job_vars.resource.kind == 'ClusterOrder'
+
+    - name: Show resource metadata
+      tags: [always]
+      ansible.builtin.debug:
+        var: osac_job_vars.resource.metadata
 
     - name: Validate storage_tier_definitions is a non-empty array in the EDA event
       tags: [always]

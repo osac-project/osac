@@ -97,6 +97,17 @@ spec:
     {{- with .Values.envoygateway.fulfillmentListeners.gatewayServiceHost }}
     {{- $listeners = append $listeners (dict "name" "ext-gw-svc" "hostname" .) }}
     {{- end }}
+    {{- /* Gateway API leaves listeners that share port, protocol and hostname
+         unaccepted (Conflicted), so the rendered set must be unique: a custom
+         hostname equal to another listener's -- for example the Gateway
+         Service host -- silently disables that listener's route. */}}
+    {{- $hostnames := list }}
+    {{- range $l := $listeners }}
+    {{- if has $l.hostname $hostnames }}
+    {{- fail (printf "envoygateway.fulfillmentListeners hostnames must be unique: %s is set on more than one listener" $l.hostname) }}
+    {{- end }}
+    {{- $hostnames = append $hostnames $l.hostname }}
+    {{- end }}
     {{- range $l := $listeners }}
     - name: {{ $l.name }}
       hostname: {{ $l.hostname | quote }}

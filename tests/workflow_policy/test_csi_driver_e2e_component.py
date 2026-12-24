@@ -147,7 +147,7 @@ def test_fails_when_every_read_fails(tmp_path):
     assert "choice" not in values
 
 
-@pytest.mark.parametrize("schema_text", ["{not json", "[1, 2]"])
+@pytest.mark.parametrize("schema_text", ["{not json", "[1, 2]", "null", '"schema"'])
 def test_fails_when_the_schema_is_not_readable(tmp_path, schema_text):
     returncode, output, values, _ = decide(tmp_path, schema_text)
 

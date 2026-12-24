@@ -97,7 +97,8 @@ jobs:
             sleep $((attempt * 2))
           done
           if ! accepts=$(jq '
-              (.properties.aap.properties.csiCharts.properties.driver.properties // {})
+              if type != "object" then error("not a schema object") else . end
+              | (.properties.aap.properties.csiCharts.properties.driver.properties // {})
               | has("image")' <<<"${schema}") || [[ "${accepts}" != true && "${accepts}" != false ]]; then
             echo "::error::${SCHEMA_PATH} of ${REPO}@${SHA} is not a readable JSON schema" >&2
             exit 1

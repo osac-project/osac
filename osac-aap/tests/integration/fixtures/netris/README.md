@@ -34,7 +34,7 @@ admin controls. It runs the supplied command with these environment variables:
 |---|---|
 | `NETRIS_CONTROLLER_URL` | HTTPS service DNS name reachable by AWX job pods |
 | `NETRIS_USERNAME` | Per-run test username (`osac`) |
-| `NETRIS_PASSWORD` | Random per-run test password |
+| `NETRIS_PASSWORD` | Fixed dummy password accepted by the fake |
 | `NETRIS_FAKE_ADMIN_URL` | Loopback URL for fixture state and fault controls |
 | `NETRIS_FAKE_ADMIN_CA` | Per-run certificate used to verify the fixture admin endpoint |
 | `NETRIS_FAKE_NAME` | Kubernetes resource name for this run |
@@ -61,6 +61,9 @@ configure faults, and inspect provider requests. Available endpoints include:
 - `GET /__admin/state` and `GET /__admin/calls`
 - `POST /__admin/reset`, `/__admin/seed`, `/__admin/update`, `/__admin/remove`
 - `POST /__admin/set`, `/__admin/faults`, `/__admin/faults/clear`
+
+For `server_ports` and `ipam_hosts`, `/__admin/remove` treats `id` as the map
+key, allowing a test to remove only its seeded host or lease collection.
 
 For example, a smoke command can read the recorded requests after an AWX job
 finishes:

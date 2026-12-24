@@ -27,15 +27,15 @@ CONTAINER_TOOL ?= podman
 override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
 LOG_LEVEL ?= info
 PROCS ?= 4
+CRD_ESTABLISHED_TIMEOUT ?= 60
 GINKGO_LABEL_FILTER ?= caas-it
-TEST_SUITES ?= cluster networking
+TEST_SUITES ?= cluster networking shared bmaas
 export GINKGO_LABEL_FILTER TEST_SUITES
-# Optional JUnit output: one file per Ginkgo suite (<dir>/<prepare|cluster|networking>.xml),
-# written only when the directory is set. CI passes it in and merges the files
-# into the run's single junit.xml log bundle.
+# Optional JUnit output: one file per Ginkgo suite. CI passes the directory
+# and merges suite files into the run's single junit.xml log bundle.
 JUNIT_REPORT_DIR ?=
-# The ginkgo command of the cluster and networking suites. CI wraps it in .github/scripts/quarantine_gate.py so a failed
-# spec on the quarantine list of osac-test-infra does not fail the run. Needs the JUnit report above.
+# The ginkgo command for CaaS suites. CI wraps it in .github/scripts/quarantine_gate.py
+# so a quarantined spec does not fail the run. Needs the JUnit report above.
 GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
 ifeq ($(origin PROJECT_URL),undefined)
@@ -62,9 +62,6 @@ BASE_KIND_CONFIG := $(value KIND_CONFIG)
 endif
 AGENTLESS_FIXTURE_ROOT := $(CURDIR)/.tmp/$(KIND_CLUSTER_NAME)/agentless-net
 AGENTLESS_FIXTURE_NODE_PATH := /osac-agentless-fixture
-NETRIS_SECRET_VALUES_FILE := $(AGENTLESS_FIXTURE_ROOT)/netris-secret-values.yaml
-NETRIS_SECRET_VALUES_ARG := -f "$(NETRIS_SECRET_VALUES_FILE)"
-NETRIS_SECRET_VALUES_DEP := _netris-secret-values
 export AGENTLESS_FIXTURE_NODE_PATH
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
@@ -73,12 +70,17 @@ BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPo
 EXTRA_VALUES ?=
 EXTRA_VALUE_FILES := $(strip $(EXTRA_VALUES))
 $(foreach values_file,$(EXTRA_VALUE_FILES),$(if $(wildcard $(values_file)),,$(error EXTRA_VALUES file does not exist: $(values_file))))
+ifneq ($(filter %agentless-net.yaml,$(EXTRA_VALUE_FILES)),)
+ifneq ($(shell test "$(PROCS)" -ge 1 -a "$(PROCS)" -le 4 2>/dev/null && echo valid),valid)
+$(error AgentlessNet maps fixture inventory for PROCS=1 through 4; set PROCS to at most 4)
+endif
+endif
 EXTRA_VALUE_ARGS = $(foreach values_file,$(EXTRA_VALUE_FILES),-f "$(values_file)")
 
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string networking.agentlessFixtureNodePath=$(AGENTLESS_FIXTURE_NODE_PATH) \
   --set-string "project.url=$$PROJECT_URL" --set-string "project.commit=$$PROJECT_COMMIT"
-OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) $(NETRIS_SECRET_VALUES_ARG) \
+OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) \
   --set-string global.osacDeploymentId=$(NS)/osac
 OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) \
   --namespace $(NS) --create-namespace --wait --timeout 40m
@@ -94,9 +96,9 @@ help:
 	@printf '%s\n' \
 	  'Workflow:' \
 	  '  prepare       Create infrastructure, build/load images, deploy and prepare fixtures' \
-	  '  test          Prepare the installation, then run cluster and networking suites' \
+	  '  test          Prepare the installation, then run the default CaaS suites' \
 	  '  fixtures      Prepare persistent users, tenants and hub on an existing deployment' \
-	  '  run           Run selected cluster and networking suites against the prepared installation' \
+	  '  run           Run selected cluster, networking, shared, BMaaS, or VMaaS suites against the prepared installation' \
 	  '' \
 	  'Host CLI (replaces the current login and prints whoami):' \
 	  '  Requires /etc/hosts entries from fulfillment-service/README.md (Running integration tests).' \
@@ -157,18 +159,26 @@ endif
 
 run: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
-	rm -f "$(abspath $(JUNIT_REPORT_DIR)/cluster.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networking.xml)"
+	rm -f "$(abspath $(JUNIT_REPORT_DIR)/cluster.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networking.xml)" \
+	  "$(abspath $(JUNIT_REPORT_DIR)/shared.xml)" "$(abspath $(JUNIT_REPORT_DIR)/bmaas.xml)" \
+	  "$(abspath $(JUNIT_REPORT_DIR)/vmaas.xml)"
 endif
 	@set -euo pipefail; \
-	read -r -a suites <<<"$$TEST_SUITES"; \
+	  provider="$$(kubectl --namespace $(NS) get networkclasses.osac.openshift.io -o json | jq -er '.items | if length == 1 then .[0].spec.fabricManager else error("expected exactly one NetworkClass") end')"; \
+	  if [[ "$$provider" == agentless_net ]] && ! [[ "$(PROCS)" =~ ^[1-4]$$ ]]; then \
+	    echo 'ERROR: AgentlessNet maps fixture inventory for PROCS=1 through 4; set PROCS to at most 4.' >&2; exit 2; \
+	  fi; \
+	  read -r -a suites <<<"$$TEST_SUITES"; \
 	if (( $${#suites[@]} == 0 )); then echo 'ERROR: TEST_SUITES must select at least one suite.' >&2; exit 2; fi; \
 	for suite in "$${suites[@]}"; do \
-	  case "$$suite" in cluster|networking) ;; *) echo "ERROR: unsupported CaaS suite '$$suite'" >&2; exit 2 ;; esac; \
+	    case "$$suite" in cluster|networking|shared|bmaas|vmaas) ;; *) echo "ERROR: unsupported CaaS suite '$$suite'" >&2; exit 2 ;; esac; \
 	  report_args=(); \
 	  if [[ -n "$(JUNIT_REPORT_DIR)" ]]; then report_args+=(--junit-report="$(abspath $(JUNIT_REPORT_DIR))/$$suite.xml"); fi; \
-	  NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	    $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" \
-	      --label-filter="$$GINKGO_LABEL_FILTER" ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
+	    label_args=(); \
+	    if [[ -n "$$GINKGO_LABEL_FILTER" ]]; then label_args+=(--label-filter="$$GINKGO_LABEL_FILTER"); fi; \
+	    NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	      $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" "$${label_args[@]}" \
+	        ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
 	done
 
 # Log the host CLI into the prepared test installation as either seeded user.
@@ -247,7 +257,7 @@ _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))
 
 # Native APIs, AWX inputs and provider infrastructure precede application controller startup.
-_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentless-fixture-prepare $(NETRIS_SECRET_VALUES_DEP)
+_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentless-fixture-prepare
 	$(MAKE) _networking-fixture-apis
 	kubectl --namespace $(NS) create configmap caas-it-netris-fake \
 	  --from-file=fake_netris.py=$(ROOT_DIR)/osac-aap/tests/integration/fixtures/netris/fake_netris.py \
@@ -276,17 +286,43 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	kubectl --namespace $(NS) rollout status deployment/caas-it-netris-fake --timeout=180s
 	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1
 
-# The local CUDN, VTEP and VM API schemas are installed before OSAC starts.
+# The local CDI, CUDN, VTEP and VM API schemas are installed before OSAC starts.
 .PHONY: _networking-fixture-apis
 _networking-fixture-apis: prepare-crds
-	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
-	kubectl apply -f fixtures/ovn/vtep-crd.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/vteps.k8s.ovn.org
-	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachines.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
-	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml
-	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io
+	# The API server may publish CRD status.conditions after create; treat absence as pending.
+	@wait_for_crd_established() { \
+	  local crd_name="$$1" deadline=$$((SECONDS + $(CRD_ESTABLISHED_TIMEOUT))) crd_json conditions='[]' established; \
+	  while (( SECONDS < deadline )); do \
+	    if ! crd_json=$$(kubectl get crd "$$crd_name" -o json); then \
+	      printf 'ERROR: failed to read CRD %s while waiting for establishment\n' "$$crd_name" >&2; \
+	      return 1; \
+	    fi; \
+	    conditions=$$(jq -c '.status.conditions // []' <<<"$$crd_json"); \
+	    established=$$(jq -r '[.[] | select(.type == "Established") | .status][0] // empty' <<<"$$conditions"); \
+	    if [[ "$$established" == True ]]; then \
+	      printf 'customresourcedefinition.apiextensions.k8s.io/%s condition met\n' "$$crd_name"; \
+	      return 0; \
+	    fi; \
+	    if jq -e 'any(.[]; .type == "NamesAccepted" and .status == "False")' <<<"$$conditions" >/dev/null; then \
+	      printf 'ERROR: CRD %s was rejected; status.conditions: %s\n' "$$crd_name" "$$conditions" >&2; \
+	      return 1; \
+	    fi; \
+	    sleep 1; \
+	  done; \
+	  printf 'ERROR: timed out waiting for CRD %s to become Established after %ss; last status.conditions: %s\n' \
+	    "$$crd_name" "$(CRD_ESTABLISHED_TIMEOUT)" "$$conditions" >&2; \
+	  return 1; \
+	}; \
+	kubectl apply -f charts/bootstrap/crds/datavolumes.yaml; \
+	wait_for_crd_established datavolumes.cdi.kubevirt.io; \
+	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml; \
+	wait_for_crd_established clusteruserdefinednetworks.k8s.ovn.org; \
+	kubectl apply -f fixtures/ovn/vtep-crd.yaml; \
+	wait_for_crd_established vteps.k8s.ovn.org; \
+	kubectl apply -f charts/crds-sources/kubevirt-virtualmachines.yaml; \
+	wait_for_crd_established virtualmachines.kubevirt.io; \
+	kubectl apply -f charts/crds-sources/kubevirt-virtualmachineinstances.yaml; \
+	wait_for_crd_established virtualmachineinstances.kubevirt.io; \
 	kubectl apply -f fixtures/ovn/vtep.yaml
 
 # Simulator-only rebuild/load operations use the common Kind loader.
@@ -304,23 +340,30 @@ _simulator-image-load: _kubeconfig-check
 	fi
 
 # Internal check helpers; unit execution stays separate from static/chart checks.
-.PHONY: _agentless-fixture-prepare _netris-secret-values _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
+.PHONY: _agentless-fixture-prepare _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
 
 # Initialize the Kind-node provider workspace once and preserve it on reruns.
+# AgentlessNet's read-only lease query requires its fixture directory to be private.
 _agentless-fixture-prepare:
 	@set -euo pipefail; \
+  mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
+  staging_root=$$(mktemp -d "$(AGENTLESS_FIXTURE_ROOT)/prepare.XXXXXX"); \
+  trap 'rm -rf -- "$$staging_root"' EXIT; \
   node="$(KIND_CLUSTER_NAME)-control-plane"; \
   node_path="$(AGENTLESS_FIXTURE_NODE_PATH)"; \
   marker="$$node_path/caas/.agentless-net-awx-fixture"; \
   if $(CONTAINER_TOOL) exec --user 0 "$$node" test -f "$$marker"; then \
-    echo 'Preserving the existing AgentlessNet fixture state.'; \
+    echo 'Upgrading the existing AgentlessNet fixture switch ports.'; \
+    $(CONTAINER_TOOL) cp "$$node:$$node_path/caas/switch.json" "$$staging_root/switch.json"; \
+    python3 "$(ROOT_DIR)/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
+      --upgrade-switch-state "$$staging_root/switch.json"; \
+    $(CONTAINER_TOOL) cp "$$staging_root/switch.json" "$$node:$$node_path/caas/switch.json"; \
   elif $(CONTAINER_TOOL) exec --user 0 "$$node" test -e "$$node_path/caas"; then \
     echo 'ERROR: AgentlessNet workspace exists without its fixture ownership marker.' >&2; \
     exit 1; \
   else \
-    mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
-    staging_dir=$$(mktemp -d "$(AGENTLESS_FIXTURE_ROOT)/seed.XXXXXX"); \
-    trap 'rm -rf -- "$$staging_dir"' EXIT; \
+    staging_dir="$$staging_root/seed"; \
+    mkdir -p "$$staging_dir"; \
     python3 "$(ROOT_DIR)/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
       --workspace "$$staging_dir" --job-workspace "$$node_path" \
       --project-root-in-job /runner/project/osac-aap --tenant caas-it --fixture-name caas >/dev/null; \
@@ -337,24 +380,9 @@ _agentless-fixture-prepare:
     chmod 0700 "$$root/caas"; \
     chmod 0600 "$$root/caas/network.sqlite3"; \
     chmod 0640 "$$root/caas/switch.json"; \
-    chmod 2770 "$$root/caas/dhcp" \
+    chmod 0700 "$$root/caas/dhcp" \
   ' _ "$$node_path"
 
-# Keep one generated, private test credential per cluster across reruns.
-_netris-secret-values:
-	@set -euo pipefail; \
-	  umask 077; \
-	  mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
-	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)"; \
-	  if [[ ! -f "$(NETRIS_SECRET_VALUES_FILE)" ]]; then \
-	    secret_file=$$(mktemp "$(AGENTLESS_FIXTURE_ROOT)/.netris-secret-values.XXXXXX"); \
-	    trap 'rm -f -- "$$secret_file"' EXIT; \
-	    python3 -c 'import json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"networkFulfillment":{"secret":{"NETRIS_PASSWORD":secrets.token_urlsafe(32)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8")' \
-	      "$$secret_file"; \
-	    chmod 0600 "$$secret_file"; \
-	    mv -n "$$secret_file" "$(NETRIS_SECRET_VALUES_FILE)"; \
-	  fi; \
-	  chmod 0600 "$(NETRIS_SECRET_VALUES_FILE)"
 _namespace-check:
 	@if [[ "$(NS)" != "osac" ]]; then \
 	  echo 'ERROR: CaaS integration requires NS=osac; Fulfillment IT and AWX setup use the fixed osac namespace.' >&2; \
@@ -367,7 +395,7 @@ _mod-check:
 
 _chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string project.commit=0000000000000000000000000000000000000000 --set bootstrap.enabled=true
-_chart-check: _helm-check prepare-crds $(NETRIS_SECRET_VALUES_DEP)
+_chart-check: _helm-check prepare-crds
 	helm lint charts/bootstrap --strict $(BOOTSTRAP_CHECK_ARGS)
 	helm template caas-it charts/bootstrap --namespace $(NS) --include-crds $(BOOTSTRAP_CHECK_ARGS) >/dev/null
 	helm lint charts/providers --strict

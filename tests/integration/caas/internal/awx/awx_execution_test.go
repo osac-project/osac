@@ -75,17 +75,12 @@ var _ = Describe("Observed AWX execution evidence", func() {
 			"osac-aap/playbook_osac_delete_hosted_cluster.yml", 4),
 	)
 
-	It("selects the networking operations group only when networking is enabled", func() {
-		selected.NetworkingEnabled = true
+	It("selects the networking operations group", func() {
 		selected.instanceGroupIDs["osac-networking-operations-ig"] = 5
 
 		actual, err := selected.executionGroupID("osac-aap/playbook_osac_network_task.yml")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual).To(Equal(5))
-
-		selected.NetworkingEnabled = false
-		_, err = selected.executionGroupID("osac-aap/playbook_osac_network_task.yml")
-		Expect(err).To(MatchError("networking execution is disabled"))
 	})
 
 	DescribeTable(

@@ -39,12 +39,11 @@ type AWXExecutionEvidence struct {
 // execution environment and instance group IDs let each job check confirm
 // that it used the installed configuration.
 type Installation struct {
-	Client            *aap.Client       `json:"-"`
-	ProjectURL        string            `json:"projectURL"`
-	ProjectCommit     string            `json:"projectCommit"`
-	EEImage           string            `json:"eeImage"`
-	EEPullPolicy      corev1.PullPolicy `json:"eePullPolicy"`
-	NetworkingEnabled bool              `json:"-"`
+	Client        *aap.Client       `json:"-"`
+	ProjectURL    string            `json:"projectURL"`
+	ProjectCommit string            `json:"projectCommit"`
+	EEImage       string            `json:"eeImage"`
+	EEPullPolicy  corev1.PullPolicy `json:"eePullPolicy"`
 
 	projectID              int
 	executionEnvironmentID int
@@ -142,6 +141,7 @@ func checkConfiguration(
 func (selected *Installation) checkInstanceGroups(ctx context.Context) error {
 	requiredGroups := []string{
 		"osac-bare-metal-fulfillment-ig",
+		"osac-compute-instance-operations-ig",
 		"osac-cluster-fulfillment-ig",
 		"osac-networking-operations-ig",
 	}
@@ -356,14 +356,13 @@ func (selected *Installation) executionGroupID(playbook string) (int, error) {
 	case "osac-aap/playbook_osac_create_bare_metal_instance.yml",
 		"osac-aap/playbook_osac_delete_bare_metal_instance.yml":
 		name = "osac-bare-metal-fulfillment-ig"
+	case "osac-aap/playbook_osac_create_compute_instance.yml",
+		"osac-aap/playbook_osac_delete_compute_instance.yml":
+		name = "osac-compute-instance-operations-ig"
 	case "osac-aap/playbook_osac_create_hosted_cluster.yml",
 		"osac-aap/playbook_osac_delete_hosted_cluster.yml":
 		name = "osac-cluster-fulfillment-ig"
 	case "osac-aap/playbook_osac_network_task.yml":
-		if !selected.NetworkingEnabled {
-			return 0, fmt.Errorf("networking execution is disabled")
-		}
-
 		name = "osac-networking-operations-ig"
 	default:
 		return 0, fmt.Errorf("unsupported execution playbook %q", playbook)

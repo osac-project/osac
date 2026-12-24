@@ -17,10 +17,11 @@ import (
 // Environment holds Kubernetes clients for a dedicated installation.
 // Application connections and provider controls have separate owners.
 type Environment struct {
-	Namespace string
-	Kube      kubernetes.Interface
-	WatchKube kubernetes.Interface
-	Client    client.Client
+	Namespace         string
+	NetworkingEnabled bool
+	Kube              kubernetes.Interface
+	WatchKube         kubernetes.Interface
+	Client            client.Client
 }
 
 // Open uses the selected kubeconfig context without changing installed resources.

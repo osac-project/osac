@@ -49,7 +49,15 @@ func EnsureClusterCatalog(
 		return err
 	}
 
-	// Register the production bare-metal template used by worker provisioning.
+	if err := ensureBareMetalHostTemplate(ctx, admin); err != nil {
+		return err
+	}
+
+	return ensureClusterTemplate(ctx, admin, user, tenant)
+}
+
+// ensureBareMetalHostTemplate registers the production bm_host provisioning template.
+func ensureBareMetalHostTemplate(ctx context.Context, admin *grpc.ClientConn) error {
 	bmTemplates := privatev1.NewBareMetalInstanceTemplatesClient(admin)
 
 	bmTemplate, err := ensure(func() ([]*privatev1.BareMetalInstanceTemplate, error) {
@@ -80,12 +88,11 @@ func EnsureClusterCatalog(
 		return fmt.Errorf("caas-it-bm-host selects a different template")
 	}
 
-	return ensureClusterTemplate(ctx, admin, user, tenant)
+	return nil
 }
 
-// ensureWorkerRelease shares one release and its Metal3-compatible worker image.
-// Cluster versions are platform catalog entries and must belong to the shared tenant.
-func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
+// ensureWorkerDiskImage shares the Metal3-compatible image without requiring CaaS APIs.
+func ensureWorkerDiskImage(ctx context.Context, admin *grpc.ClientConn) error {
 	const (
 		imageName = "caas-it-worker-image"
 		source    = "oci://quay.io/containerdisks/fedora:42"
@@ -127,6 +134,17 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 		imageSpec.GetLifecycle() != privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE {
 		return fmt.Errorf("%s has incompatible ownership, source, architecture or lifecycle", imageName)
 	}
+
+	return nil
+}
+
+// ensureWorkerRelease creates the shared ClusterVersion used by CaaS catalogs.
+func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
+	if err := ensureWorkerDiskImage(ctx, admin); err != nil {
+		return err
+	}
+
+	const imageName = "caas-it-worker-image"
 
 	versions := privatev1.NewClusterVersionsClient(admin)
 

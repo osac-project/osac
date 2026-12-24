@@ -59,7 +59,7 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ""
       test_suites:
-        description: Optional space-separated CaaS suites to run
+        description: Optional space-separated CaaS suites (cluster, networking, shared, bmaas, vmaas)
         required: false
         type: string
         default: ""
@@ -307,7 +307,7 @@ jobs:
         run: |
           make -C tests/integration/caas run \
             EXTRA_VALUES="${EXTRA_VALUES}" \
-            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking shared bmaas}" \
             GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()

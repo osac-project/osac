@@ -34,6 +34,7 @@ fake while it runs as a background process:
   POST /__admin/update         {"collection", "id", "fields": {...}, "drop": [keys]}
                                change one object
   POST /__admin/remove         {"collection", "id"} drop one without a request
+                               (for map collections, id is the entry key)
   POST /__admin/set            {"values": {...}} set top-level knobs, e.g.
                                assign_vni, list_omit, vanish_after_list
   POST /__admin/faults         add a fault: {"key": "METHOD path", "status",
@@ -355,7 +356,11 @@ class Handler(BaseHTTPRequestHandler):
             for key in body.get("drop", []):
                 found.pop(key, None)
         elif action == "remove":
-            st[body["collection"]] = [o for o in st[body["collection"]] if str(o["id"]) != str(body["id"])]
+            collection = st[body["collection"]]
+            if isinstance(collection, dict):
+                collection.pop(str(body["id"]), None)
+            else:
+                st[body["collection"]] = [o for o in collection if str(o["id"]) != str(body["id"])]
         elif action == "set":
             st.update(copy.deepcopy(body["values"]))
         elif action == "faults":

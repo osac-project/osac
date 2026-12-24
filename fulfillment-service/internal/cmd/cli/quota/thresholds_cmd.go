@@ -26,6 +26,7 @@ func thresholdsCmd() *cobra.Command {
 		Long:    thresholdsLongHelp,
 	}
 	result.AddCommand(thresholdsListCmd())
+	result.AddCommand(thresholdsSetCmd())
 	return result
 }
 
@@ -36,5 +37,11 @@ List and set usage warning thresholds for a tenant or project.
 
 {{ bt 3 }}shell
 {{ binary }} quota thresholds list
+{{ bt 3 }}
+
+To set a threshold:
+
+{{ bt 3 }}shell
+{{ binary }} --tenant my-tenant quota thresholds set --dimension compute.vcpus --percent 80
 {{ bt 3 }}
 `

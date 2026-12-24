@@ -39,6 +39,23 @@ func parseQuotaValue(raw string) (int64, error) {
 	return int64(parsed), nil
 }
 
+// parseQuotaPercent parses a warning threshold percent between 1 and 100.
+func parseQuotaPercent(raw string) (int32, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, fmt.Errorf("percent is required")
+	}
+	parsed, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("percent must be a whole number from 1 to 100")
+	}
+	percent := int32(parsed)
+	if percent < 1 || percent > 100 {
+		return 0, fmt.Errorf("percent must be between 1 and 100")
+	}
+	return percent, nil
+}
+
 // projectQuotaCeilings returns the effective ceiling per dimension for a project.
 func projectQuotaCeilings(report *publicv1.QuotaUsageReport, project string) map[string]int64 {
 	ceilings := make(map[string]int64)

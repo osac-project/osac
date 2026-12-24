@@ -681,6 +681,13 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 		Expect(accepted.GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
 		waitForNodeSetImages(order, payload, "compute", "gpu")
+		Eventually(func(g Gomega) {
+			projected := &osacv1alpha1.ClusterOrder{}
+			pollCtx, cancel := context.WithTimeout(ctx, pollRequestTimeout)
+			defer cancel()
+			g.Expect(kube.Get(pollCtx, crclient.ObjectKeyFromObject(order), projected)).To(Succeed())
+			g.Expect(projected.Annotations[osacv1alpha1.UpgradeAttemptIDAnnotation]).To(Equal(accepted.GetUpgradeAttemptId()))
+		}, time.Minute, time.Second).Should(Succeed())
 		Expect(unstructured.SetNestedField(lagging.Object, payload, "spec", "release", "image")).To(Succeed())
 		Expect(kube.Update(ctx, lagging)).To(Succeed())
 		poolStatus(lagging, semver)

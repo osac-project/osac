@@ -483,5 +483,12 @@ func (s *NotificationsServer) isRecipientVisible(ctx context.Context,
 	if !ok {
 		return false
 	}
+	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		spec.GetRecipientId() == "" {
+		if !subject.Tenants.Finite() {
+			return true
+		}
+		return auth.IsTenantAdmin(ctx, notification.GetMetadata().GetTenant())
+	}
 	return spec.GetRecipientId() == subject.User
 }

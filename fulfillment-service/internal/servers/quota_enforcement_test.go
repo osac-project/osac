@@ -15,9 +15,11 @@ package servers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -196,24 +198,57 @@ var _ = Describe("Quota enforcement", func() {
 		return count
 	}
 
+	// outboxRows returns one entry per quota warning waiting in the
+	// notification outbox: the tenant plus the decoded CloudEvent payload. The
+	// details carry the scope and the numbers the warning reports.
 	outboxRows := func() []map[string]any {
 		tx, err := database.TxFromContext(ctx)
 		Expect(err).ToNot(HaveOccurred())
-		rows, err := tx.Query(ctx,
-			`select tenant, project::text, dimension, data from quota_outbox order by dimension`)
+		rows, err := tx.Query(ctx, `
+			select tenant, data from notification_outbox
+			where data ->> 'kind' = 'quota'
+			order by id`)
 		Expect(err).ToNot(HaveOccurred())
 		defer rows.Close()
 		var result []map[string]any
 		for rows.Next() {
-			var tenant, project, dimension string
+			var tenant string
 			var data []byte
-			Expect(rows.Scan(&tenant, &project, &dimension, &data)).To(Succeed())
+			Expect(rows.Scan(&tenant, &data)).To(Succeed())
+			var payload map[string]any
+			Expect(json.Unmarshal(data, &payload)).To(Succeed())
+			details, ok := payload["details"].(map[string]any)
+			if !ok {
+				details = map[string]any{}
+			}
 			result = append(result, map[string]any{
-				"tenant": tenant, "project": project, "dimension": dimension, "data": data,
+				"tenant": tenant, "project": details["project"], "dimension": details["dimension"],
+				"payload": data,
 			})
 		}
 		Expect(rows.Err()).To(Succeed())
 		return result
+	}
+
+	// quotaWarningPayload is the full outbox payload one warning carries.
+	quotaWarningPayload := func(dimension, project string, percent, usage, limit int64) string {
+		return fmt.Sprintf(`{
+			"kind": "quota",
+			"type_name": "warning",
+			"severity": "warning",
+			"title": "Quota usage of %s is at %d%%",
+			"description": "Usage is %d of the %d limit.",
+			"match_subscriptions": true,
+			"details": {
+				"dimension": %q,
+				"percent": %q,
+				"usage": %q,
+				"limit": %q,
+				"project": %q
+			}
+		}`, dimension, percent, usage, limit,
+			dimension, strconv.FormatInt(percent, 10), strconv.FormatInt(usage, 10),
+			strconv.FormatInt(limit, 10), project)
 	}
 
 	firstInstanceId := func() string {
@@ -1323,7 +1358,8 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows[0]["tenant"]).To(Equal(testTenant))
 			Expect(rows[0]["project"]).To(Equal("team"))
 			Expect(rows[0]["dimension"]).To(Equal("storage.fast.gib"))
-			Expect(rows[0]["data"]).To(MatchJSON(`{"dimension":"storage.fast.gib","percent":20,"usage":2,"limit":10}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "team", 20, 2, 10)))
 		})
 
 		It("writes one outbox row when a request crosses a tenant-scoped threshold", func() {
@@ -1340,7 +1376,8 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows[0]["tenant"]).To(Equal(testTenant))
 			Expect(rows[0]["project"]).To(Equal(""))
 			Expect(rows[0]["dimension"]).To(Equal("storage.fast.gib"))
-			Expect(rows[0]["data"]).To(MatchJSON(`{"dimension":"storage.fast.gib","percent":30,"usage":3,"limit":10}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "", 30, 3, 10)))
 		})
 
 		It("warns against the ancestor's limit for a project with no limit of its own", func() {
@@ -1359,8 +1396,8 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows).To(HaveLen(1))
 			Expect(rows[0]["project"]).To(Equal("team.web"))
 			// The warning carries the parent's limit of five, not the tenant's ten:
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.fast.gib","percent":50,"usage":3,"limit":5}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "team.web", 50, 3, 5)))
 		})
 
 		It("writes no outbox row for a dry run that crosses a threshold", func() {
@@ -1504,10 +1541,10 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows).To(HaveLen(2))
 			payloads := []any{}
 			for _, row := range rows {
-				payloads = append(payloads, row["data"])
+				payloads = append(payloads, row["payload"])
 			}
 			Expect(payloads).To(ContainElement(
-				MatchJSON(`{"dimension":"storage.fast.gib","percent":20,"usage":3,"limit":5}`)))
+				MatchJSON(quotaWarningPayload("storage.fast.gib", "team", 20, 3, 5))))
 		})
 
 		It("writes a warning when a created limit is tighter than the usage it applies to", func() {
@@ -1522,8 +1559,8 @@ var _ = Describe("Quota enforcement", func() {
 			createLimit("team", 5)
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.fast.gib","percent":40,"usage":3,"limit":5}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "team", 40, 3, 5)))
 		})
 
 		It("writes a warning when a lowered tenant override puts descendant projects at or above their thresholds", func() {
@@ -1544,8 +1581,8 @@ var _ = Describe("Quota enforcement", func() {
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))
 			Expect(rows[0]["project"]).To(Equal("team.web"))
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.fast.gib","percent":40,"usage":3,"limit":5}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "team.web", 40, 3, 5)))
 		})
 
 		It("writes a warning when a limit request approval tightens the approved scope", func() {
@@ -1585,8 +1622,8 @@ var _ = Describe("Quota enforcement", func() {
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))
 			Expect(rows[0]["project"]).To(Equal("team"))
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.fast.gib","percent":40,"usage":3,"limit":5}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "team", 40, 3, 5)))
 		})
 
 		It("writes a warning when a threshold update lowers it below the usage", func() {
@@ -1612,8 +1649,8 @@ var _ = Describe("Quota enforcement", func() {
 
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.fast.gib","percent":20,"usage":3,"limit":10}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.fast.gib", "team", 20, 3, 10)))
 		})
 
 		It("writes no warning when a threshold is deleted", func() {
@@ -1637,15 +1674,15 @@ var _ = Describe("Quota enforcement", func() {
 		It("rolls a limit create back when its warning fails to land", func() {
 			// Fail the outbox insert of this transaction only, with a real database trigger
 			// gated by a session setting, the way the metering suites force failures:
-			_, err := testPool.Exec(ctx, `create function fail_quota_outbox_insert() returns trigger language plpgsql as $$
+			_, err := testPool.Exec(ctx, `create function fail_notification_outbox_insert() returns trigger language plpgsql as $$
 			begin
-				if current_setting('osac.fail_quota_outbox', true) = 'on' then
+				if current_setting('osac.fail_notification_outbox', true) = 'on' then
 					raise exception 'test outbox failure';
 				end if;
 				return new;
 			end $$;
-			create trigger fail_quota_outbox_insert before insert on quota_outbox
-			for each row execute function fail_quota_outbox_insert()`)
+			create trigger fail_notification_outbox_insert before insert on notification_outbox
+			for each row execute function fail_notification_outbox_insert()`)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Usage above the threshold, so a limit that tightens the scope warns:
@@ -1654,7 +1691,7 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(outboxRows()).To(HaveLen(1))
 
 			// Fail every later outbox insert of the suite's transaction:
-			_, err = suiteTx.Exec(ctx, `select set_config('osac.fail_quota_outbox', 'on', true)`)
+			_, err = suiteTx.Exec(ctx, `select set_config('osac.fail_notification_outbox', 'on', true)`)
 			Expect(err).ToNot(HaveOccurred())
 
 			deleteRow("quota_limits", "limit-storage.fast.gib-team")
@@ -1693,15 +1730,15 @@ var _ = Describe("Quota enforcement", func() {
 		It("rolls a threshold create back when its warning fails to land", func() {
 			// Fail the outbox insert of this transaction only, with a real database trigger
 			// gated by a session setting, the way the metering suites force failures:
-			_, err := testPool.Exec(ctx, `create function fail_quota_outbox_insert() returns trigger language plpgsql as $$
+			_, err := testPool.Exec(ctx, `create function fail_notification_outbox_insert() returns trigger language plpgsql as $$
 			begin
-				if current_setting('osac.fail_quota_outbox', true) = 'on' then
+				if current_setting('osac.fail_notification_outbox', true) = 'on' then
 					raise exception 'test outbox failure';
 				end if;
 				return new;
 			end $$;
-			create trigger fail_quota_outbox_insert before insert on quota_outbox
-			for each row execute function fail_quota_outbox_insert()`)
+			create trigger fail_notification_outbox_insert before insert on notification_outbox
+			for each row execute function fail_notification_outbox_insert()`)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Usage at thirty percent of the limit, so creating the threshold warns:
@@ -1709,7 +1746,7 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(outboxRows()).To(BeEmpty())
 
 			// Fail every later outbox insert of the suite's transaction:
-			_, err = suiteTx.Exec(ctx, `select set_config('osac.fail_quota_outbox', 'on', true)`)
+			_, err = suiteTx.Exec(ctx, `select set_config('osac.fail_notification_outbox', 'on', true)`)
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = thresholds.Create(ctx, publicv1.QuotaThresholdsCreateRequest_builder{
@@ -1834,8 +1871,8 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows[0]["project"]).To(Equal("team"))
 			// The lowered default of one is now the tightest bound of team, below its
 			// own limit of ten, the way the usage report resolves the project's limit:
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.slow.gib","percent":20,"usage":3,"limit":1}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.slow.gib", "team", 20, 3, 1)))
 		})
 
 		It("writes no warning for a tenant whose override keeps its limit", func() {
@@ -1897,8 +1934,8 @@ var _ = Describe("Quota enforcement", func() {
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))
 			Expect(rows[0]["tenant"]).To(Equal("acme"))
-			Expect(rows[0]["data"]).To(MatchJSON(
-				`{"dimension":"storage.slow.gib","percent":20,"usage":3,"limit":1}`))
+			Expect(rows[0]["payload"]).To(MatchJSON(
+				quotaWarningPayload("storage.slow.gib", "team", 20, 3, 1)))
 		})
 
 		It("keeps walking when a tenant is deleted mid-scan", func() {

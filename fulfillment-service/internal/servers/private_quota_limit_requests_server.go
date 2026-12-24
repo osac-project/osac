@@ -392,7 +392,7 @@ func (s *PrivateQuotaLimitRequestsServer) enqueueRequestDecision(
 	}
 	// Attribution stores the creator as a user id whenever a User row backs the
 	// requester, so resolve to the login username the inbox matches.
-	recipient, err := resolveCreatorUsername(ctx, current.GetMetadata().GetCreator())
+	recipient, err := auth.ResolveUsername(ctx, current.GetMetadata().GetCreator())
 	if err != nil {
 		return err
 	}

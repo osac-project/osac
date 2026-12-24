@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -52,7 +53,7 @@ func enqueueLifecycleOutbox(
 	// The inbox matches recipient_id against the login username, while
 	// attribution stores the creator as a user id whenever a User row backs
 	// the caller, so resolve before addressing the event.
-	recipient, err := resolveCreatorUsername(ctx, creator)
+	recipient, err := auth.ResolveUsername(ctx, creator)
 	if err != nil {
 		return err
 	}

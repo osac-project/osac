@@ -447,7 +447,10 @@ func (t *tool) CheckSchema(ctx context.Context) error {
 }
 
 // listObjectTables returns the sorted list of object table names from the public schema, excluding active companion
-// tables, archive tables, and internal storage tables.
+// tables, archive tables, and internal storage tables. quota_outbox stays listed until every
+// database reached the migration that drops it: the schema check runs against databases at any
+// migration version, and the table exists between the migration that creates it and the one that
+// drops it.
 func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result []string, err error) {
 	rows, err := pool.Query(
 		ctx,

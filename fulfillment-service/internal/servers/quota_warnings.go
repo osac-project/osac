@@ -15,7 +15,6 @@ package servers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 
@@ -28,45 +27,18 @@ import (
 // convention the publisher tests pin.
 const quotaWarningTypeName = "warning"
 
-// quotaWarning is the payload of one outbox row.
-type quotaWarning struct {
-	Dimension string `json:"dimension"`
-	Percent   int32  `json:"percent"`
-	Usage     int64  `json:"usage"`
-	Limit     int64  `json:"limit"`
-}
-
-// writeQuotaWarning writes one warning to the quota outbox and one notification
-// event to the notification outbox, both in the request's transaction. The event
-// is addressed to the tenant's admins; a tenant with none still records the event
-// with no recipients so subscriptions can match it.
+// writeQuotaWarning writes one warning event to the notification outbox, in the
+// request's transaction. The event is addressed to the tenant's admins; a
+// tenant with none still records the event with no recipients so subscriptions
+// can match it.
 func (e *quotaEnforcer) writeQuotaWarning(
 	ctx context.Context, tenant, project, dimension string, percent int32, usage, limit int64,
 ) error {
-	tx, err := database.TxFromContext(ctx)
+	recipients, err := auth.TenantAdminUsernames(ctx, tenant)
 	if err != nil {
-		return err
-	}
-	data, err := json.Marshal(quotaWarning{
-		Dimension: dimension,
-		Percent:   percent,
-		Usage:     usage,
-		Limit:     limit,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx,
-		`insert into quota_outbox (tenant, project, dimension, data) values ($1, $2::ltree, $3, $4)`,
-		tenant, project, dimension, data,
-	); err != nil {
 		return err
 	}
 	e.metrics.recordOutboxInsert()
-	recipients, err := tenantAdminRecipients(ctx, tenant)
-	if err != nil {
-		return err
-	}
 	return enqueueNotificationOutbox(ctx, tenant, notificationOutboxPayload{
 		Kind:     notificationKindQuota,
 		TypeName: quotaWarningTypeName,

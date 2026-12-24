@@ -164,6 +164,16 @@ literal string argument.
 
 `this.metadata.name.contains("test")` is `true` when the name contains `test` anywhere.
 
+String matching in List filters is case-insensitive for every object type: `contains`,
+`startsWith`, and `endsWith` translate to case-insensitive SQL matches, so
+`this.metadata.name.contains("TEST")` matches a row named `test-vm`. Equality comparisons of
+strings stay exact.
+
+Notification subscription filters are the one exception: the subscription engine evaluates
+`contains`, `startsWith`, and `endsWith` case-sensitively for now, so a subscription filter
+`this.spec.title.contains("quota")` does not match a row titled `Quota usage at 90%` that the
+same List filter would return.
+
 ## The `has` macro
 
 The `has` macro tests whether a field is present in the object. For most fields it checks whether

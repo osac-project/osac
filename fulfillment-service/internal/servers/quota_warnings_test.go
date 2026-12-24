@@ -124,23 +124,16 @@ var _ = Describe("Quota warnings", func() {
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
 	}
 
-	outbox := func() []map[string]any {
-		tx, err := database.TxFromContext(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		rows, err := tx.Query(ctx,
-			`select tenant, project::text, data from quota_outbox order by created_at, id`)
-		Expect(err).ToNot(HaveOccurred())
-		defer rows.Close()
-		var result []map[string]any
-		for rows.Next() {
-			var tenant, project, data string
-			Expect(rows.Scan(&tenant, &project, &data)).To(Succeed())
-			result = append(result, map[string]any{
-				"tenant": tenant, "project": project, "data": data,
-			})
-		}
-		Expect(rows.Err()).To(Succeed())
-		return result
+	// quotaWarningDetails returns the details of the single quota warning
+	// waiting in the notification outbox.
+	quotaWarningDetails := func() map[string]any {
+		rows := notificationOutbox()
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0]["kind"]).To(Equal("quota"))
+		Expect(rows[0]["type_name"]).To(Equal("warning"))
+		details, ok := rows[0]["details"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		return details
 	}
 
 	It("warns the project a new default tightens below its own limit", func() {
@@ -152,12 +145,12 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
 
-		rows := outbox()
-		Expect(rows).To(HaveLen(1))
-		Expect(rows[0]["tenant"]).To(Equal(testTenant))
-		Expect(rows[0]["project"]).To(Equal("team"))
-		Expect(rows[0]["data"]).To(MatchJSON(
-			`{"dimension":"` + dimension + `","percent":80,"usage":16,"limit":10}`))
+		details := quotaWarningDetails()
+		Expect(details["project"]).To(Equal("team"))
+		Expect(details["dimension"]).To(Equal(dimension))
+		Expect(details["percent"]).To(Equal("80"))
+		Expect(details["usage"]).To(Equal("16"))
+		Expect(details["limit"]).To(Equal("10"))
 	})
 
 	It("writes no warning when the new default is looser than the project's own limit", func() {
@@ -168,7 +161,7 @@ var _ = Describe("Quota warnings", func() {
 		enforcer, err := newQuotaEnforcer(logger, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
-		Expect(outbox()).To(BeEmpty())
+		Expect(notificationOutbox()).To(BeEmpty())
 	})
 
 	It("writes no warning for a tenant whose override keeps its limit", func() {
@@ -184,7 +177,7 @@ var _ = Describe("Quota warnings", func() {
 		enforcer, err := newQuotaEnforcer(logger, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
-		Expect(outbox()).To(BeEmpty())
+		Expect(notificationOutbox()).To(BeEmpty())
 	})
 
 	It("warns when a lowered default tightens a scope it already bound", func() {
@@ -196,10 +189,11 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 10)).To(Succeed())
 
-		rows := outbox()
-		Expect(rows).To(HaveLen(1))
-		Expect(rows[0]["data"]).To(MatchJSON(
-			`{"dimension":"` + dimension + `","percent":80,"usage":16,"limit":5}`))
+		details := quotaWarningDetails()
+		Expect(details["dimension"]).To(Equal(dimension))
+		Expect(details["percent"]).To(Equal("80"))
+		Expect(details["usage"]).To(Equal("16"))
+		Expect(details["limit"]).To(Equal("5"))
 	})
 
 	It("notifies the tenant admins, and only them, when a threshold is crossed", func() {
@@ -237,7 +231,7 @@ var _ = Describe("Quota warnings", func() {
 		Expect(rows[0]).ToNot(HaveKey("recipients"))
 	})
 
-	Describe("tenantAdminRecipients", func() {
+	Describe("TenantAdminUsernames", func() {
 		It("returns the login usernames bound to the tenant-admin role in the tenant", func() {
 			seedTenantAdmin("helper-binding-a", "helper-admin-user-a", "tenant1-admin", "tenant1_admin")
 			seedTenantAdmin("helper-binding-b", "helper-admin-user-b", "bob", "bob")
@@ -265,7 +259,7 @@ var _ = Describe("Quota warnings", func() {
 				"helper-gone-user")
 			Expect(err).ToNot(HaveOccurred())
 
-			recipients, err := tenantAdminRecipients(ctx, testTenant)
+			recipients, err := auth.TenantAdminUsernames(ctx, testTenant)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(recipients).To(Equal([]string{"bob", "tenant1_admin"}))
 		})

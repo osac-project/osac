@@ -86,6 +86,46 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		Expect(event.Kind).To(Equal(notificationKindEvent))
 	})
 
+	It("folds the legacy single-recipient key into the recipient list", func() {
+		// Rows the previous writer wrote carry one recipient under the
+		// "recipient" key instead of the "recipients" list.
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000005")
+		data := []byte(`{
+			"type_name": "resource_ready",
+			"severity": "info",
+			"title": "Compute instance vm-1 is ready",
+			"recipient": "alice"
+		}`)
+
+		event, err := notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(event.Recipients).To(Equal([]NotificationRecipient{{Type: "user", ID: "alice"}}))
+	})
+
+	It("rejects a row carrying both the legacy and the current recipient keys", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000006")
+		data := []byte(`{
+			"type_name": "resource_ready",
+			"severity": "info",
+			"title": "Compute instance vm-1 is ready",
+			"recipient": "alice",
+			"recipients": ["bob"]
+		}`)
+
+		_, err := notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).To(MatchError(ContainSubstring("both recipient and recipients")))
+	})
+
 	It("rejects a row with an unsupported kind", func() {
 		id := uuid.MustParse("019a0000-0000-7000-8000-000000000004")
 		data, err := json.Marshal(notificationOutboxPayload{
@@ -250,6 +290,22 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 		Expect(json.Unmarshal(mustEncode(sender.messages[0].Value), &body)).To(Succeed())
 		Expect(body.Kind).To(Equal("event"))
 		Expect(body.Type).To(Equal("osac.notification.event.resource_ready"))
+	})
+
+	It("publishes a legacy single-recipient row to its recipient", func() {
+		// Rows the previous writer wrote carry one recipient under the
+		// "recipient" key; the drain still delivers it.
+		_, err := pool.Exec(drainCtx, `
+			insert into notification_outbox (tenant, data)
+			values ($1, '{"type_name":"resource_ready","severity":"info","title":"Compute instance vm-1 is ready","recipient":"alice","match_subscriptions":true}')
+		`, tenant)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
+		Expect(sender.messages).To(HaveLen(1))
+		var body notificationCloudEvent
+		Expect(json.Unmarshal(mustEncode(sender.messages[0].Value), &body)).To(Succeed())
+		Expect(body.Data.Recipients).To(Equal([]NotificationRecipient{{Type: "user", ID: "alice"}}))
 	})
 
 	It("retains the row when Kafka publish fails so a later drain can retry", func() {

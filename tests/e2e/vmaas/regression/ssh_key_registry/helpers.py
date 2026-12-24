@@ -83,12 +83,15 @@ def _create_owned_secret(
     field: str,
     path: Path,
     captured: list[str] | None = None,
+    project: str | None = None,
 ) -> str:
     __tracebackhide__ = True
     already_uncertain = name in uncertain
     uncertain.add(name)
     try:
         args = ("create", "secret", "--name", name, "--type", secret_type, "--from-file", f"{field}={path}")
+        if project is not None:
+            args = ("--project", project, *args)
         if captured is None:
             output = cli._run(*args)
         else:

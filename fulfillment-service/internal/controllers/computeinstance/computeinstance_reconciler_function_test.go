@@ -1129,8 +1129,32 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			Expect(stored.object.GetStatus().GetVolumes()).To(BeEmpty())
 			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
 		}
+	},
+		Entry("CSP-managed tier alongside OSAC CSI tiers", true, false),
+		Entry("LVMS tier alongside OSAC CSI tiers", false, true),
+		Entry("OSAC CSI only", false, false),
+	)
 
-		// A Volume owned by the VM contributes its ID without an operator status update.
+	It("refreshes the owned Volume IDs and preserves the registered boot disk mapping", func() {
+		By("creating a workload with a CSP-managed boot disk and OSAC CSI additional disks")
+		ctx := context.Background()
+		instance := newInstance()
+		volumes := &registrationVolumesClient{}
+		f, stored, _ := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+		f.storageBackendsClient = diskRegistrationTestBackendsClient{specs: map[string]*privatev1.StorageBackendSpec{
+			"boot-tier-id":     {Provider: "netapp", CspManaged: true},
+			"fast-tier-id":     {Provider: "pure"},
+			"capacity-tier-id": {Provider: "pure"},
+		}}
+		volumes.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			return privatev1.VolumesCreateResponse_builder{
+				Object: registrationTestVolume(request, "volume-boot", "system"),
+			}.Build(), nil
+		}
+		Expect(f.run(ctx, instance)).To(Succeed())
+		Expect(volumes.createRequests).To(HaveLen(1))
+
+		By("listing the compute instance's volumes across multiple pages without operator feedback")
 		owner := privatev1.ComputeInstanceLocalReference_builder{Id: instance.GetId()}.Build()
 		csiVolume := privatev1.Volume_builder{
 			Id:       "volume-csi",
@@ -1139,13 +1163,15 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		}.Build()
 		secondCSI := proto.Clone(csiVolume).(*privatev1.Volume)
 		secondCSI.SetId("volume-csi-2")
+		items := []*privatev1.Volume{
+			csiVolume, secondCSI, registrationTestVolume(volumes.createRequests[0], "volume-boot", "system"),
+		}
 		volumes.list = func(_ context.Context, request *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
 			Expect(request.GetFilter()).To(Equal(fmt.Sprintf(
 				"this.spec.compute_instance.id == %q && this.metadata.tenant == %q && this.metadata.project == %q",
 				instance.GetId(), instance.GetMetadata().GetTenant(), instance.GetMetadata().GetProject())))
-			items := []*privatev1.Volume{csiVolume, secondCSI}
-			if cspManaged || lvms {
-				items = append(items, registrationTestVolume(volumes.createRequests[0], "volume-boot", "system"))
+			if len(items) == 0 {
+				return registrationTestListResponse(nil, 0), nil
 			}
 			offset := int(request.GetOffset())
 			Expect(offset).To(BeNumerically("<", len(items)))
@@ -1154,29 +1180,20 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		volumeEntry := func(volume *privatev1.ComputeInstanceVolume) [2]string {
 			return [2]string{volume.GetDiskKey(), volume.GetVolumeId()}
 		}
-		observed := WithTransform(volumeEntry, Equal([2]string{"", "volume-csi"}))
-		secondObserved := WithTransform(volumeEntry, Equal([2]string{"", "volume-csi-2"}))
+		bootMapping := WithTransform(volumeEntry, Equal([2]string{"boot", "volume-boot"}))
 		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
-		if cspManaged || lvms {
-			Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(
-				WithTransform(volumeEntry, Equal([2]string{"boot", "volume-boot"})), observed, secondObserved,
-			))
-			Expect(volumes.createRequests).To(HaveLen(1))
-		} else {
-			Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(observed, secondObserved))
-			Expect(volumes.createRequests).To(BeEmpty())
-		}
-		volumes.list = func(_ context.Context, _ *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
-			return registrationTestListResponse(nil, 0), nil
-		}
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(
+			bootMapping,
+			WithTransform(volumeEntry, Equal([2]string{"", "volume-csi"})),
+			WithTransform(volumeEntry, Equal([2]string{"", "volume-csi-2"})),
+		))
+
+		By("removing the CSI IDs after the list becomes empty and preserving the boot disk mapping")
+		items = nil
 		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
-		Expect(stored.object.GetStatus().GetVolumes()).NotTo(ContainElement(observed))
-		Expect(stored.object.GetStatus().GetVolumes()).NotTo(ContainElement(secondObserved))
-	},
-		Entry("CSP-managed tier alongside OSAC CSI tiers", true, false),
-		Entry("LVMS tier alongside OSAC CSI tiers", false, true),
-		Entry("OSAC CSI only", false, false),
-	)
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+		Expect(volumes.createRequests).To(HaveLen(1))
+	})
 
 	It("reads the parent once after the last resolution write", func() {
 		registrationTask, computeClient, _ := newWorkloadRegistrationTask()
@@ -2243,22 +2260,23 @@ func (c *volumeCleanupTestClient) Create(
 
 func newVolumeCleanupTask(
 	volumes []*privatev1.ComputeInstanceVolume,
-	registrations []*privatev1.ComputeInstanceVolumeRegistration,
+	registrationIntents []*privatev1.ComputeInstanceVolumeRegistration,
 ) (*task, *registrationComputeInstancesClient, *volumeCleanupTestClient) {
 	instance := diskRegistrationTestInstance()
 	instance.GetMetadata().SetFinalizers([]string{finalizers.Controller})
 	instance.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
 	instance.GetStatus().SetHub("")
 	instance.GetStatus().SetVolumes(volumes)
-	if registrations == nil {
+	// Default to resolved registration intents for the pre-seeded volumes.
+	if registrationIntents == nil {
 		for _, volume := range volumes {
-			registrations = append(registrations, privatev1.ComputeInstanceVolumeRegistration_builder{
+			registrationIntents = append(registrationIntents, privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: volume.GetDiskKey(),
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
 			}.Build())
 		}
 	}
-	instance.GetStatus().SetVolumeRegistration(registrations)
+	instance.GetStatus().SetVolumeRegistration(registrationIntents)
 	computeInstancesClient := &registrationComputeInstancesClient{
 		object: proto.Clone(instance).(*privatev1.ComputeInstance),
 	}

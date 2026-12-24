@@ -485,6 +485,7 @@ var _ = Describe("Private volumes server", func() {
 				return response.GetObject().GetId()
 			}
 
+			By("creating two compute instances with separate volume sets and an unowned volume")
 			first := createInstance("first-vm")
 			second := createInstance("second-vm")
 			firstIDs := []string{createOwnedVolume("first-volume-a", first), createOwnedVolume("first-volume-b", first)}
@@ -496,11 +497,13 @@ var _ = Describe("Private volumes server", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			for _, expected := range []struct {
+				name      string
 				ownerID   string
 				volumeIDs []string
-			}{{first, firstIDs}, {second, secondIDs}} {
+			}{{"first-vm", first, firstIDs}, {"second-vm", second, secondIDs}} {
 				filter := fmt.Sprintf("this.spec.compute_instance.id == %q && this.metadata.tenant == %q && this.metadata.project == ''",
 					expected.ownerID, testTenant)
+				By("listing the volumes owned by " + expected.name + " through the private API")
 				private, err := server.List(ctx, privatev1.VolumesListRequest_builder{Filter: &filter}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				var privateIDs []string
@@ -508,6 +511,7 @@ var _ = Describe("Private volumes server", func() {
 					privateIDs = append(privateIDs, volume.GetId())
 				}
 				Expect(privateIDs).To(ConsistOf(expected.volumeIDs))
+				By("listing the volumes owned by " + expected.name + " through the public API")
 				public, err := publicServer.List(ctx, publicv1.VolumesListRequest_builder{Filter: &filter}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				var ids []string

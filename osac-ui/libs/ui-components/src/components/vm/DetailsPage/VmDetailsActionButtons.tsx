@@ -26,8 +26,7 @@ const VmDetailsActionButtons = ({ vm, onOpenConsole }: VmDetailsActionButtonsPro
   const { runPowerAction } = useVmPowerAction();
 
   const state = vm.status?.state;
-  const isStopped = state === ComputeInstanceState.STOPPED;
-  const canStart = isStopped;
+  const canStart = state === ComputeInstanceState.STOPPED;
   const canStop = state === ComputeInstanceState.RUNNING || state === ComputeInstanceState.PAUSED;
   const canRestart =
     state === ComputeInstanceState.RUNNING ||
@@ -43,8 +42,8 @@ const VmDetailsActionButtons = ({ vm, onOpenConsole }: VmDetailsActionButtonsPro
     <Button
       variant="secondary"
       icon={<SyncAltIcon />}
-      isDisabled={!canRestart && !isStopped}
-      isAriaDisabled={isStopped}
+      isDisabled={!canRestart && !canStart}
+      isAriaDisabled={canStart}
       onClick={() => {
         if (canRestart) {
           runPowerAction(vm.id, vm.metadata?.name ?? vm.id, 'restart');
@@ -58,7 +57,7 @@ const VmDetailsActionButtons = ({ vm, onOpenConsole }: VmDetailsActionButtonsPro
   // Flex's spaceItems margins apply to direct children. Keep the Tooltip's
   // display-contents wrapper inside a FlexItem so it doesn't collapse the
   // spacing between Stop and Restart.
-  const restartAction = isStopped ? (
+  const restartAction = canStart ? (
     <Tooltip content={restartDisabledReason}>{restartButton}</Tooltip>
   ) : (
     restartButton

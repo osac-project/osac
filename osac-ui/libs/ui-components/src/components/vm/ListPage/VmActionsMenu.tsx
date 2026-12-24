@@ -30,8 +30,7 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
   const { runPowerAction } = useVmPowerAction();
 
   const state = vm.status?.state;
-  const isStopped = state === ComputeInstanceState.STOPPED;
-  const canStart = isStopped;
+  const canStart = state === ComputeInstanceState.STOPPED;
   const canStop = state === ComputeInstanceState.RUNNING || state === ComputeInstanceState.PAUSED;
   const canRestart =
     state === ComputeInstanceState.RUNNING ||
@@ -120,9 +119,9 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
                 {t('Stop')}
               </DropdownItem>
               <DropdownItem
-                isDisabled={!canRestart && !isStopped}
-                isAriaDisabled={isStopped}
-                tooltipProps={isStopped ? { content: restartDisabledReason } : undefined}
+                isDisabled={!canRestart && !canStart}
+                isAriaDisabled={canStart}
+                tooltipProps={canStart ? { content: restartDisabledReason } : undefined}
                 onClick={onRestart}
               >
                 {t('Restart')}

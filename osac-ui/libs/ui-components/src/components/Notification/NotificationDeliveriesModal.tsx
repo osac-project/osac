@@ -14,10 +14,6 @@ import {
   NotificationSubscriptionDeliveries,
   NotificationSubscriptionDeliveryState,
 } from '@osac/types';
-import {
-  ResourceStatusLabel,
-  type StatusKind,
-} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
   NEWEST_FIRST_ORDER,
@@ -25,6 +21,10 @@ import {
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import {
+  ResourceStatusLabel,
+  type StatusKind,
+} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 const DELIVERY_LIMIT = 20;

@@ -18,8 +18,8 @@ convert it to a draft. The queue runs `CI` and
 
 ## BMaaS Netris
 
-The BMaaS Netris end-to-end test (a real Netris lab on an AWS box) runs for networking changes only: the policy gives it
-the `connectivity` filter of `filters/ci-filters.yml` (the networking paths, kept by hand). For such a change the
+The BMaaS Netris end-to-end test (a real Netris lab on an AWS box) runs only for changes that can affect it: the policy gives it
+the `networking`, `shared`, `bmaas` and `netris` filters of `filters/ci-filters.yml` (paths kept by hand). For such a change the
 decision chooses it like any suite, the `E2E` check waits for it and counts it, and the merge queue runs it
 (`e2e-queue.yml`); any other change does not run it.
 Start it by hand on any pull request with the comment `/test bmaas-netris` (any member of the organization, any approval state), or by
@@ -90,8 +90,8 @@ scheduled suites.
 
 The VMaaS Netris suite uses the `vmaas-ci` profile with `values/vmaas-ci/netris.yaml`
 (which sets the operator's AAP status poll interval to 5s) and the Netris backend of
-osac-test-infra. Like the BMaaS Netris suite it runs for networking changes (the `connectivity`
-filter), counts in `E2E` and runs in the merge queue; start it by hand with `/test vmaas-netris` or its checkbox in
+osac-test-infra. Like the BMaaS Netris suite it runs only for changes that can affect it (the
+`networking`, `shared`, `vmaas`, `netris` and `cudn-evpn` filters), counts in `E2E` and runs in the merge queue; start it by hand with `/test vmaas-netris` or its checkbox in
 the pull request comment. The job runs `test_vmaas_networking.py` with `-x`, so it stops at
 the first failed test: `test_00`..`test_13`, and
 the single teardown test `test_14`. Its NAT and ExternalIP tests always run and fail with a

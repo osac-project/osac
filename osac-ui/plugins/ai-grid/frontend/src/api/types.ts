@@ -63,7 +63,7 @@ export type ClusterStatus = 'Ready' | 'Unavailable' | 'Unknown';
 /** The ACM console's word for a cluster that is neither ready, unavailable, nor unknown. */
 export type ClusterState = 'Pending import' | 'Importing' | 'Import failed' | 'Detaching' | 'Not accepted';
 
-export type ProvisioningStatus = 'Provisioned' | 'Provisioning' | 'Not provisioned';
+export type ProvisioningStatus = 'Unknown' | 'Provisioned' | 'Provisioning' | 'Not provisioned';
 
 /** How a node's GPUs are shared: none, time-slicing, mps, or mig (with migStrategy single or mixed). */
 export type GPUSharing = { strategy: string; replicas: number; migCapable: boolean; migStrategy?: string };

@@ -90,15 +90,16 @@ jobs:
     suite: bmaas-netbox-full
     workflow: e2e-pr-bmaas-netbox-full.yml
     manual_only: true
-  # The BMaaS and VMaaS Netris suites (a real lab) run for networking changes only: the `connectivity` filter of
-  # ci-filters.yml. Like the others they count in the E2E check and run in the merge queue; any other change does not
-  # run them (`/test bmaas-netris` still does). The stretched suite is started only by hand.
+  # The BMaaS and VMaaS Netris suites (a real lab) run only for changes that can affect them: the `networking` and `shared`
+  # filters of ci-filters.yml and the filters of their service and of the network managers of their lab. Like the others
+  # they count in the E2E check and run in the merge queue; any other change does not run them (`/test bmaas-netris` still does).
+  # The stretched suite is started only by hand.
   e2e-bmaas-netris:
     kind: e2e
     check: "E2E / BMaaS Netris Full Install"
     suite: bmaas-netris
     workflow: e2e-pr-bmaas-netris.yml
-    filters: [connectivity]
+    filters_any: [networking, shared, bmaas, netris]
   # AgentlessNet provisions a dedicated BMaaS lab and runs only when requested with /test bmaas-agentless.
   e2e-bmaas-agentless:
     kind: e2e
@@ -111,4 +112,16 @@ jobs:
     check: "E2E / VMaaS Netris Full Install"
     suite: vmaas-netris
     workflow: e2e-pr-vmaas-netris.yml
-    filters: [connectivity]
+    filters_any: [networking, shared, vmaas, netris, cudn-evpn]
+  # The Gateway API ingress-driver suite (OSAC-8548): installs with INGRESS_DRIVER=gatewayapi
+  # instead of the bundled Envoy and runs the ingress-facing sanity selection (JWT auth chain,
+  # API contract, self-subject access review) through the gateway. Runs when the change matches
+  # a path in the `gatewayapi-ingress` filter of ci-filters.yml, the same way the Netris lab
+  # suites run for networking changes: it counts in the E2E check and runs in the merge queue;
+  # a change that matches no path in the filter does not run it (`/test gatewayapi` still does).
+  e2e-gatewayapi:
+    kind: e2e
+    check: "E2E / Gateway API Full Install"
+    suite: gatewayapi
+    workflow: e2e-pr-gatewayapi.yml
+    filters: [gatewayapi-ingress]

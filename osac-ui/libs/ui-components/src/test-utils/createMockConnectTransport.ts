@@ -244,6 +244,8 @@ import type {
   TenantBillingAssignmentsUpdateRequest,
   TenantsCreateRequest,
   TenantsCreateResponse,
+  TenantsDeleteRequest,
+  TenantsDeleteResponse,
   TenantsListRequest,
   TenantsUpdateRequest,
   TenantsUpdateResponse,
@@ -721,6 +723,7 @@ export type MockTransportOverrides = {
   ) => IdentityProvidersUpdateResponse;
   onTenantCreate?: (req: TenantsCreateRequest) => TenantsCreateResponse;
   onTenantUpdate?: (req: TenantsUpdateRequest) => TenantsUpdateResponse;
+  onTenantDelete?: (req: TenantsDeleteRequest) => TenantsDeleteResponse;
   onTenantList?: (
     req: TenantsListRequest,
   ) =>
@@ -1797,7 +1800,7 @@ export const createMockConnectTransport = (
         },
         update: (req) =>
           overrides.onTenantUpdate?.(req) ?? ({ object: req.object } as TenantsUpdateResponse),
-        delete: () => ({}),
+        delete: (req) => overrides.onTenantDelete?.(req) ?? {},
       });
 
       router.service(Clusters, {

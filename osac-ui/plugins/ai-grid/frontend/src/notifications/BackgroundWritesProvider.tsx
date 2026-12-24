@@ -22,6 +22,7 @@ import { callUnaryMethod } from '@connectrpc/connect-query';
 import { Subscriptions, SubscriptionsCreateRequestSchema } from '../gen/ai_grid/v1/subscriptions_service_pb';
 import { create as createSubscription } from '../gen/ai_grid/v1/subscriptions_service-Subscriptions_connectquery';
 import { get as getSubscription } from '../gen/ai_grid/v1/subscriptions_service-Subscriptions_connectquery';
+import { fulfillmentClustersKey, getSpoke } from '../pages/clusters/fulfillmentClusters';
 import { noteUserAction } from '../pages/clusters/useClusters';
 import { get as getFulfillmentModel } from '../gen-fulfillment/osac/public/v1/models_service-Models_connectquery';
 import { Models as FulfillmentModels } from '../gen-fulfillment/osac/public/v1/models_service_pb';
@@ -80,6 +81,7 @@ import {
   watchActive,
   watchChanges,
   watchCluster,
+  watchSpoke,
   watchReady,
   watchSubscriptionChanges,
   type ReadAnswer,
@@ -123,6 +125,7 @@ type WatchRecord = WriteTarget & {
   key: string;
   stage: 'sent' | FulfillmentModelStage;
   since: number;
+  reconciliationSince?: number;
   notificationId?: string;
   unconfirmed?: boolean;
   status?: string;
@@ -206,6 +209,8 @@ const isRecord = (value: unknown): value is WatchRecord =>
   (value.origin === undefined || value.origin === 'provider' || value.origin === 'fulfillment') &&
   typeof value.since === 'number' &&
   Number.isFinite(value.since) &&
+  (value.reconciliationSince === undefined ||
+    (typeof value.reconciliationSince === 'number' && Number.isFinite(value.reconciliationSince))) &&
   (value.version === undefined || typeof value.version === 'number') &&
   (value.initialStatus === undefined || typeof value.initialStatus === 'string') &&
   (value.expected === undefined || isFields(value.expected)) &&
@@ -248,7 +253,10 @@ const isRecord = (value: unknown): value is WatchRecord =>
     ? true
     : value.subject === 'cluster' &&
       (value.op === 'add' || value.op === 'update' || value.op === 'remove') &&
-      value.stage === 'ready');
+      (value.stage === 'ready' ||
+        (value.origin === 'fulfillment' &&
+          (value.op === 'add' || value.op === 'update') &&
+          (value.stage === 'sent' || value.stage === 'readback'))));
 
 /**
  * A watch's read through the query cache, where it joins a fetch of the same query already in
@@ -291,6 +299,7 @@ type Props = {
    */
   owner?: string;
   fulfillmentStatusTransport?: Transport;
+  fulfillmentTransport?: Transport;
   recoveryPolicy?: {
     canReplayCreate: (subject: WriteSubject) => boolean | undefined;
     canRecordVerifiedOutcome: (subject: WriteSubject) => boolean;
@@ -305,6 +314,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   children,
   storage,
   owner,
+  fulfillmentTransport,
   recoveryPolicy,
   fulfillmentStatusTransport,
   formWait = defaultFormWait,
@@ -377,8 +387,29 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
 
   // Reads go through the query cache, so a watch and a page showing the same object share them.
   const read = useCallback(
-    async (subject: WriteSubject, id: string, signal: AbortSignal): Promise<ReadAnswer | undefined> => {
+    async (
+      subject: WriteSubject,
+      id: string,
+      signal: AbortSignal,
+      origin?: WriteTarget['origin'],
+    ): Promise<ReadAnswer | undefined> => {
       try {
+        if (origin === 'fulfillment') {
+          if (subject !== 'cluster' || !fulfillmentTransport) {
+            throw new ConnectError('Fulfillment verification is unavailable.', Code.FailedPrecondition);
+          }
+          const spoke = await getSpoke(fulfillmentTransport, id, signal);
+          return {
+            version: spoke.version,
+            fields: spoke.labels,
+            cluster: { member: spoke.aiGridEnabled, provisioning: spoke.registration?.provisioning ?? '' },
+            spoke: {
+              observed: spoke.registration?.observedLabels,
+              labels: spoke.labels,
+              condition: spoke.registration?.reconciliation,
+            },
+          };
+        }
         if (subject === 'cluster') {
           const { object } = await fetchLatest(
             () =>
@@ -446,7 +477,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         throw err;
       }
     },
-    [queryClient, transport],
+    [queryClient, transport, fulfillmentTransport],
   );
 
   // A lost create's retry with its request_token (retryCreate).
@@ -582,6 +613,8 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           startFulfillmentWatch(record);
           return;
         }
+      }
+      if (record.origin === 'fulfillment' && !fulfillmentTransport) {
         notify({
           id: record.notificationId ?? outcomeId(record),
           variant: 'warning',
@@ -613,7 +646,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           const observe: ReadObject = async (subject, id) => {
             let answer: ReadAnswer | undefined;
             try {
-              answer = await read(subject, id, signal);
+              answer = await read(subject, id, signal, record.origin);
             } catch (err) {
               seen.failed = true;
               throw err;
@@ -631,22 +664,25 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           const replay = recoveryPolicy ? recoveryPolicy.canReplayCreate(target.subject) : true;
           // Routing must distinguish a paused create from an unresolved configuration.
           if (tokenizedCreate && replay === undefined) return { status: NotificationResponseStatus.REPOLL };
-          const response = isCluster
-            ? await watchCluster(target, since, observe, now, history)
-            : stage === 'ready'
-              ? isModel
-                ? await watchReady(target, since, observe, now)
-                : await watchActive(target, since, observe, now, history)
-              : stage === 'changes'
+          const response =
+            isCluster && followsStatus
+              ? target.origin === 'fulfillment'
+                ? await watchSpoke(target, since, observe, now, record.reconciliationSince)
+                : await watchCluster(target, since, observe, now, history)
+              : stage === 'ready'
                 ? isModel
-                  ? await watchChanges(target, since, observe, now, before)
-                  : await watchSubscriptionChanges(target, since, observe, now, history)
-                : tokenizedCreate && replay && (!recoveryPolicy || now() < since + READBACK_MS)
-                  ? await retryCreate({ ...target, resend: request }, since, resend, now).then((r) => {
-                      if (r.landed) landedAs = r.landed;
-                      return r.response;
-                    })
-                  : await readBack(target, since, observe, now);
+                  ? await watchReady(target, since, observe, now)
+                  : await watchActive(target, since, observe, now, history)
+                : stage === 'changes'
+                  ? isModel
+                    ? await watchChanges(target, since, observe, now, before)
+                    : await watchSubscriptionChanges(target, since, observe, now, history)
+                  : tokenizedCreate && replay && (!recoveryPolicy || now() < since + READBACK_MS)
+                    ? await retryCreate({ ...target, resend: request }, since, resend, now).then((r) => {
+                        if (r.landed) landedAs = r.landed;
+                        return r.response;
+                      })
+                    : await readBack(target, since, observe, now);
           if (signal.aborted) return response;
           const final = response.status !== NotificationResponseStatus.REPOLL;
           // A status watch that sees the object's status change (a model's phase or any cluster's,
@@ -675,7 +711,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
               });
             }
           }
-          if (final || changed) refreshFn(target.subject);
+          if (final || changed) refreshFn(target);
           if (final) {
             // The outcome goes to the notification center, which keeps it in storage at once,
             // before the watch's record goes: a reload in between resumes the watch, which comes to
@@ -755,8 +791,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
     function landedFn(target: WriteTarget, notificationId?: string, noOp = false) {
       // The user's write landed: the pages poll what it changes fast again (useLoadOptions).
       noteUserAction();
-      if (target.origin === 'fulfillment') {
-        if (target.subject === 'cluster') return;
+      if (target.origin === 'fulfillment' && target.subject !== 'cluster') {
         const isModel = target.subject === 'model';
         refreshFulfillment(target.subject);
         if (noOp) {
@@ -782,9 +817,9 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         startWatchFn({ ...record, notificationId: id });
         return;
       }
-      refreshFn(target.subject);
+      refreshFn(target);
       const isCluster = target.subject === 'cluster';
-      if (isCluster && target.op === 'update' && !target.role) return;
+      if (isCluster && target.origin !== 'fulfillment' && target.op === 'update' && !target.role) return;
       const watches = records.current.filter(
         (r) =>
           (r.origin ?? 'provider') === (target.origin ?? 'provider') &&
@@ -805,13 +840,30 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       }
       if (target.op === 'delete') return;
       const stage = target.op === 'create' || isCluster ? 'ready' : 'changes';
-      startWatchFn({ ...target, key: newKey(), stage, since: now() });
+      const provisioning =
+        isCluster && target.origin === 'fulfillment' && target.op === 'update' && !target.role ? ready : undefined;
+      const acceptedAt = now();
+      startWatchFn({
+        ...target,
+        ...(provisioning?.role && {
+          reconciliationSince: acceptedAt,
+          role: provisioning.role,
+          expected: { ...provisioning.expected, ...target.expected },
+        }),
+        key: newKey(),
+        stage,
+        since: provisioning?.role ? provisioning.since : acceptedAt,
+      });
     }
     /**
      * Every page showing objects of this kind refetches them: the lists and each one's Get (for
      * clusters, the Clusters list, a cluster's page and the AI grid map).
      */
-    function refreshFn(subject: WriteTarget['subject']) {
+    function refreshFn({ subject, origin }: WriteTarget) {
+      if (subject === 'cluster' && origin === 'fulfillment') {
+        void queryClient.invalidateQueries({ queryKey: fulfillmentClustersKey });
+        return;
+      }
       const schema = { model: Models, subscription: Subscriptions, cluster: Clusters }[subject];
       void queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema, cardinality: undefined }) });
     }
@@ -820,6 +872,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
     keep,
     drop,
     read,
+    fulfillmentTransport,
     resend,
     now,
     notify,
@@ -877,8 +930,8 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
     (key) => {
       const record = records.current.find((candidate) => candidate.key === key && isHeldWrite(candidate));
       if (!owner || ownerRef.current !== owner || !record || registered.current.has(key)) return;
-      if (record.origin === 'fulfillment') {
-        if (record.subject !== 'cluster') startWatch(record);
+      if (record.origin === 'fulfillment' && record.subject !== 'cluster') {
+        startWatch(record);
         return;
       }
       const target = targetOf(record);
@@ -888,9 +941,9 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         id: key,
         callback: async (signal) => {
           const readOriginal: ReadObject = async (subject, id) => {
-            const answer = await read(subject, id, signal);
-            if (answer && target.op === 'update' && answer.version <= 0) {
-              throw new ConnectError(`Provider did not return a version for ${subject} ${id}.`, Code.DataLoss);
+            const answer = await read(subject, id, signal, target.origin);
+            if (answer && (target.op === 'update' || target.op === 'add') && answer.version <= 0) {
+              throw new ConnectError(`The original API did not return a version for ${subject} ${id}.`, Code.DataLoss);
             }
             return answer;
           };
@@ -911,7 +964,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
               id: notificationId,
               variant: 'warning',
               title: `Unable to confirm ${record.subject} ${record.name}`,
-              message: 'The provider read did not confirm the outcome. The write hold is still in effect.',
+              message: `The ${record.origin ?? 'provider'} read did not confirm the outcome. The write hold is still in effect.`,
             });
           }
           return { status: NotificationResponseStatus.STOP };
@@ -955,8 +1008,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           (record.stage === 'sent' ||
             record.stage === 'readback' ||
             record.stage === 'deleting' ||
-            isHeldWrite(record) ||
-            (record.origin === 'fulfillment' && record.subject === 'cluster')),
+            isHeldWrite(record)),
       ),
     [],
   );
@@ -964,6 +1016,16 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   const submitWrite = useCallback<BackgroundWritesValue['submitWrite']>(
     async ({ draft, ...target }, send, idOf, versionOf) => {
       const origin = target.origin ?? 'provider';
+      if (
+        origin === 'fulfillment' &&
+        target.subject === 'cluster' &&
+        (!fulfillmentTransport || !['add', 'update'].includes(target.op) || target.resend)
+      ) {
+        throw new ConnectError(
+          'Fulfillment write recovery is unavailable for this operation.',
+          Code.FailedPrecondition,
+        );
+      }
       if ((recoveryPolicy || origin === 'fulfillment') && hasUnconfirmedWrite(target.subject)) {
         const held = records.current.filter(
           (record) =>
@@ -976,8 +1038,8 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         for (const record of held) startWatch(record);
         throw new ConnectError(unconfirmedWriteBlock(target.subject), Code.FailedPrecondition);
       }
-      const publicWrite = origin === 'fulfillment';
-      const uncertain = publicWrite ? isUnknownFulfillmentOutcome : isUnknownOutcome;
+      const publicWrite = origin === 'fulfillment' && target.subject !== 'cluster';
+      const uncertain = origin === 'fulfillment' ? isUnknownFulfillmentOutcome : isUnknownOutcome;
       const sentAt = now();
       const key = newKey();
       const started = generation.current;
@@ -1071,16 +1133,29 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       });
       return 'pending';
     },
-    [now, formWait, notify, startWatch, landed, keep, drop, keepDraft, recoveryPolicy, hasUnconfirmedWrite],
+    [
+      now,
+      formWait,
+      notify,
+      startWatch,
+      landed,
+      keep,
+      drop,
+      keepDraft,
+      recoveryPolicy,
+      hasUnconfirmedWrite,
+      fulfillmentTransport,
+    ],
   );
 
   const followWrite = useCallback<BackgroundWritesValue['followWrite']>(
     (target) => {
+      if (owner !== ownerRef.current) return;
       // In answer to the user's own click: kept in the drawer as read, as a fast submitWrite's.
       notify({ variant: 'success', ...succeededText(target), read: true });
       landed(target);
     },
-    [notify, landed],
+    [notify, landed, owner],
   );
 
   const draftOf = useCallback((id: string) => drafts.current.find((d) => d.key === id), []);

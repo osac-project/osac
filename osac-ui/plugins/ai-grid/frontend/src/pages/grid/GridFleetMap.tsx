@@ -1,3 +1,4 @@
+import { clusterDisplayName, clusterId } from '../clusters/clusterView';
 // Adapted from ai-grid-prototype's VisionFleetMap: same Leaflet pin styling.
 // Ported from krisv/ai-grid-cloud-provider-poc src/app/pages/grid/GridFleetMap.tsx at 62319b8.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -38,7 +39,7 @@ const statusRank: Record<FleetCluster['status'], number> = { Ready: 0, Unknown: 
 /** "Site name · cluster name": the site's name, else the cloud region, else the cluster's name alone. */
 const pinLabel = (c: FleetCluster) => {
   const site = c.siteName || c.region || c.site;
-  return site ? `${site} · ${c.name}` : c.name;
+  return site ? `${site} · ${clusterDisplayName(c)}` : clusterDisplayName(c);
 };
 
 const isMapped = (c: FleetCluster) => c.latitude !== undefined && c.longitude !== undefined;
@@ -49,7 +50,18 @@ const isMapped = (c: FleetCluster) => c.latitude !== undefined && c.longitude !=
  */
 const pinsSignature = (clusters: FleetCluster[]) =>
   JSON.stringify(
-    clusters.filter(isMapped).map((c) => [c.name, c.latitude, c.longitude, c.status, c.siteName, c.region, c.site]),
+    clusters
+      .filter(isMapped)
+      .map((c) => [
+        clusterId(c),
+        clusterDisplayName(c),
+        c.latitude,
+        c.longitude,
+        c.status,
+        c.siteName,
+        c.region,
+        c.site,
+      ]),
   );
 
 export const GridFleetMap: React.FC<Props> = ({ clusters, selected, onSelect, tiles, isFiltered }) => {
@@ -170,7 +182,7 @@ export const GridFleetMap: React.FC<Props> = ({ clusters, selected, onSelect, ti
       const here = [...unsorted].sort((x, y) => x.name.localeCompare(y.name));
       const [first] = here;
       const latLng: L.LatLngExpression = [first.latitude!, first.longitude!];
-      const focusedCluster = here.find((c) => c.name === selected);
+      const focusedCluster = here.find((c) => clusterId(c) === selected);
       const focused = focusedCluster !== undefined;
       const worst = here.reduce((w, c) => (statusRank[c.status] > statusRank[w.status] ? c : w), first);
       const color = pinColor(worst);
@@ -208,7 +220,7 @@ export const GridFleetMap: React.FC<Props> = ({ clusters, selected, onSelect, ti
           button.textContent = `${pinLabel(c)} · ${c.status}`;
           button.addEventListener('click', () => {
             marker.closePopup();
-            select.current(c.name);
+            select.current(clusterId(c));
           });
           item.appendChild(button);
           list.appendChild(item);
@@ -223,11 +235,11 @@ export const GridFleetMap: React.FC<Props> = ({ clusters, selected, onSelect, ti
           if (focused && map.current?.hasLayer(marker)) marker.openTooltip();
         });
       } else {
-        marker.on('click', () => select.current(first.name));
+        marker.on('click', () => select.current(clusterId(first)));
       }
       bounds.extend(latLng);
     });
-    const signature = mapped.map((c) => `${c.name}:${c.latitude}:${c.longitude}`).join('|');
+    const signature = mapped.map((c) => `${clusterDisplayName(c)}:${c.latitude}:${c.longitude}`).join('|');
     if (signature !== lastBounds.current) {
       if (mapped.length) {
         map.current.fitBounds(bounds.pad(0.35), { maxZoom: maxFitZoom, animate: false });

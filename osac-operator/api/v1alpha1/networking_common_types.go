@@ -124,6 +124,14 @@ type NetworkManagerRef struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	AnsibleRole string `json:"ansibleRole"`
+
+	// Cluster is the registered management hub that hosts the Kubernetes Manager
+	// objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+	// hub is the only VM-hosting cluster: every task of that manager receives it as
+	// cluster.id, which selects the hub's per-cluster credential.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=63
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // NetworkManagers records the managers of a resource at create (contract §4.1).

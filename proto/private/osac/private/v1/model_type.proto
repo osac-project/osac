@@ -1,0 +1,513 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "osac/private/v1/condition_status_type.proto";
+import "osac/private/v1/metadata_type.proto";
+import "osac/private/v1/placement_cluster_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// Model is an LLM inference deployment of the AI Grid model catalog. The model is deployed to the clusters named in
+// its placement and published through Models-as-a-Service (MaaS), where clients request it by its `id`.
+message Model {
+  // Unique identifier of the model. It must be equal to `metadata.name`, and it is the model name that clients send
+  // in their inference requests.
+  string id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+  }];
+
+  Metadata metadata = 2;
+  ModelSpec spec = 3;
+  ModelStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Desired state of a model.
+message ModelSpec {
+  // Where the model artifact comes from.
+  ModelSource model = 1;
+
+  // Fixed number of replicas, from 0 to 99. Can't be used together with `scaling`.
+  optional int32 replicas = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 99
+  }];
+
+  // Names of the inference service configuration presets applied to the deployment, in order. Each name must be
+  // non-empty and contain no whitespace.
+  repeated string base_refs = 3 [(buf.validate.field).repeated.items = {
+    string: {pattern: "^\\S+$"}
+  }];
+
+  // Name of the serving runtime. When empty the runtime of the presets is used.
+  string runtime = 4;
+
+  // Gateway and routing configuration.
+  ModelRouter router = 5;
+
+  // Main container of the deployment.
+  ModelContainer main = 6;
+
+  // Autoscaling configuration. Can't be used together with `replicas`.
+  ModelScaling scaling = 7;
+
+  // Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
+  // match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be the
+  // `metadata.name` of one of the clusters returned by the `PlacementClusters.List` method, otherwise the request is
+  // rejected with an `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can
+  // be kept.
+  ModelPlacement placement = 8;
+
+  // Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
+  ModelRollout rollout = 9;
+}
+
+// Source of the model artifact.
+message ModelSource {
+  // URI of the model artifact. The supported schemes are `hf://`, `oci://`, `s3://`, `pvc://`, `http://` and
+  // `https://`.
+  string uri = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 2048
+  }];
+}
+
+// Gateway and routing configuration of a model.
+message ModelRouter {
+  // Gateways that expose the model. When empty the default inference gateway is used.
+  repeated ModelGatewayRef gateway_refs = 1;
+
+  // When true the system manages the HTTP route of the model.
+  bool managed_route = 2;
+
+  // When true an inference scheduler is created for the model.
+  bool scheduler = 3;
+}
+
+// Reference to a gateway.
+message ModelGatewayRef {
+  // Name of the gateway.
+  string name = 1;
+
+  // Namespace of the gateway.
+  string namespace = 2;
+
+  // Name of the gateway listener. When empty all the listeners of the gateway are used.
+  string section_name = 3;
+}
+
+// Main container of a model deployment.
+message ModelContainer {
+  // Container image of the model server. When empty the image of the presets is used, or the default model server
+  // image of the cluster when there are no presets. It must not contain whitespace.
+  string image = 1;
+
+  // Resource requests, for example `cpu`, `memory` or `nvidia.com/gpu`. The values are Kubernetes quantities, and
+  // they must not be negative. Extended resources, like `nvidia.com/gpu`, must be whole numbers. A request must not be
+  // larger than its limit. For resources that can't be overcommitted, like extended resources and `hugepages-*`, the
+  // request and the limit must be equal; when only the request is given the limit is set to the same value. When an
+  // update replaces the requests but not the limits, those limits follow the new requests.
+  map<string, string> requests = 2 [(buf.validate.field).map = {
+    keys: {
+      string: {min_len: 1}
+    }
+    values: {
+      // A Kubernetes quantity without a minus sign.
+      string: {pattern: "^\\+?[0-9.]+[eEinumkKMGTP]*[-+]?[0-9]*$"}
+    }
+  }];
+
+  // Resource limits. The values are Kubernetes quantities, as in `requests`.
+  map<string, string> limits = 3 [(buf.validate.field).map = {
+    keys: {
+      string: {min_len: 1}
+    }
+    values: {
+      string: {pattern: "^\\+?[0-9.]+[eEinumkKMGTP]*[-+]?[0-9]*$"}
+    }
+  }];
+
+  // Environment variables of the container, for example `VLLM_ADDITIONAL_ARGS`.
+  repeated ModelEnvVar env = 4;
+}
+
+// Environment variable of a model container.
+message ModelEnvVar {
+  // Name of the variable.
+  string name = 1;
+
+  // Value of the variable.
+  string value = 2;
+}
+
+// Autoscaling configuration of a model.
+message ModelScaling {
+  option (buf.validate.message).cel = {
+    id: "model_scaling.min_replicas_not_above_max"
+    message: "min_replicas cannot exceed max_replicas"
+    expression: "this.min_replicas <= this.max_replicas"
+  };
+
+  // Minimum number of replicas. When zero or not set the minimum is one.
+  int32 min_replicas = 1 [(buf.validate.field).int32.gte = 0];
+
+  // Maximum number of replicas. It is required and must be at least one.
+  int32 max_replicas = 2 [(buf.validate.field).int32.gte = 1];
+
+  // Enables event driven autoscaling. It must be true.
+  bool keda = 3 [(buf.validate.field).bool.const = true];
+
+  // Triggers that drive the scaling. At least one is required.
+  repeated ModelKedaTrigger triggers = 4 [(buf.validate.field).repeated.min_items = 1];
+}
+
+// Trigger of event driven autoscaling.
+message ModelKedaTrigger {
+  // Type of the trigger, for example `prometheus`.
+  string type = 1;
+
+  // Configuration of the trigger. The supported keys depend on the type of the trigger.
+  map<string, string> metadata = 2;
+}
+
+// Placement of a model.
+message ModelPlacement {
+  // Clusters to deploy the model to, from the placement clusters returned by the `PlacementClusters.List` method.
+  // Each cluster may appear only once.
+  repeated PlacementClusterReference clusters = 1;
+}
+
+// Rollout configuration of a model.
+message ModelRollout {
+  // Rollout strategy. When not specified `MODEL_ROLLOUT_STRATEGY_ALL` is used.
+  ModelRolloutStrategy strategy = 1 [(buf.validate.field).enum.defined_only = true];
+}
+
+// Rollout strategy of a model.
+enum ModelRolloutStrategy {
+  // Not specified.
+  MODEL_ROLLOUT_STRATEGY_UNSPECIFIED = 0;
+
+  // The model is deployed to all the clusters of its placement at once.
+  MODEL_ROLLOUT_STRATEGY_ALL = 1;
+}
+
+// Observed state of a model.
+message ModelStatus {
+  // Rollout state of the model, summarized over the clusters of its placement. It doesn't consider MaaS: see the
+  // conditions and `maas` for that.
+  //
+  // - `MODEL_STATE_SAVED_TO_GIT` while no cluster has reported the model.
+  // - `MODEL_STATE_READY` when it is ready on all the clusters.
+  // - `MODEL_STATE_PARTIALLY_READY` when it is ready on some clusters but not all.
+  // - Otherwise `MODEL_STATE_FAILED` when it failed on any cluster, `MODEL_STATE_STOPPED` when it is stopped on all
+  //   of them, `MODEL_STATE_STARTING` when it is starting on any of them, `MODEL_STATE_SYNCING` while any of them
+  //   hasn't received the latest desired state, and `MODEL_STATE_SYNCED` when all of them have it but none reports
+  //   the deployment yet.
+  ModelState state = 1 [(buf.validate.field).enum.defined_only = true];
+
+  // Conditions of the model, including its publication in MaaS. See `ModelConditionType` for how they are
+  // calculated.
+  repeated ModelCondition conditions = 2;
+
+  // Clusters selected by the placement.
+  ModelPlacementStatus placement = 3;
+
+  // State of the model on each cluster of its placement, sorted by cluster name. A cluster that hasn't reported the
+  // model yet has the reason `NoReport`.
+  repeated ModelClusterStatus clusters = 4;
+
+  // Deployment state of the model, summarized over the clusters of its placement:
+  //
+  // - `MODEL_DEPLOYMENT_STATE_FAILED` when it failed on any cluster.
+  // - `MODEL_DEPLOYMENT_STATE_STARTING` when it is starting on any cluster, or a cluster hasn't reported it yet.
+  // - `MODEL_DEPLOYMENT_STATE_STOPPED` when it is stopped on all the clusters.
+  // - `MODEL_DEPLOYMENT_STATE_RUNNING` when it is running or stopped on every cluster, and running on at least one.
+  // - `MODEL_DEPLOYMENT_STATE_UNSPECIFIED` while no cluster has reported it.
+  //
+  // It doesn't consider MaaS: see `maas`.
+  ModelDeploymentState deployment = 5 [(buf.validate.field).enum.defined_only = true];
+
+  // State of the model in MaaS, summarized over the ingress clusters, worst first: `MODEL_MAAS_STATE_FAILED`,
+  // `MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND`, `MODEL_MAAS_STATE_CONFIGURING_ROUTING` (also while a cluster
+  // hasn't reported), `MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION` and `MODEL_MAAS_STATE_AVAILABLE`. It is
+  // `MODEL_MAAS_STATE_UNAVAILABLE` instead of available or configuring routing when the model isn't running on any
+  // cluster of its placement; `maas_message` explains why. `MODEL_MAAS_STATE_UNSPECIFIED` while no cluster has
+  // reported.
+  ModelMaasState maas = 6 [(buf.validate.field).enum.defined_only = true];
+
+  // State of the model in MaaS on each ingress cluster, sorted by cluster name. A `combined` cluster appears both
+  // here and in `clusters`.
+  repeated ModelIngressStatus ingress = 7;
+
+  // Explanation of why `maas` is `MODEL_MAAS_STATE_UNAVAILABLE`, for example "The model isn't running on any cluster
+  // it's placed on. It's starting on site-a.". Empty for other values of `maas`.
+  string maas_message = 8;
+}
+
+// Deployment state of a model.
+enum ModelDeploymentState {
+  // The cluster hasn't reported the deployment yet.
+  MODEL_DEPLOYMENT_STATE_UNSPECIFIED = 0;
+
+  // The deployment exists but isn't serving yet. This includes deployments that can't make progress, for example
+  // because a pod keeps crashing, can't pull its image or finds no GPU; the cluster message explains the problem.
+  MODEL_DEPLOYMENT_STATE_STARTING = 1;
+
+  // The deployment is serving. While the cluster hasn't applied the latest desired state this is the previous
+  // revision.
+  MODEL_DEPLOYMENT_STATE_RUNNING = 2;
+
+  // The deployment failed.
+  MODEL_DEPLOYMENT_STATE_FAILED = 3;
+
+  // The deployment is stopped and runs no pods.
+  MODEL_DEPLOYMENT_STATE_STOPPED = 4;
+}
+
+// Rollout state of a model.
+enum ModelState {
+  // No report.
+  MODEL_STATE_UNSPECIFIED = 0;
+
+  // The desired state is saved; no cluster has reported the model yet.
+  MODEL_STATE_SAVED_TO_GIT = 1;
+
+  // The cluster hasn't applied the latest desired state yet, or is retrying. A model that is running stays
+  // `MODEL_STATE_READY` meanwhile, because its previous revision keeps serving.
+  MODEL_STATE_SYNCING = 2;
+
+  // The cluster applied the latest desired state, but hasn't reported the deployment yet.
+  MODEL_STATE_SYNCED = 3;
+
+  // The deployment isn't serving yet.
+  MODEL_STATE_STARTING = 4;
+
+  // The deployment is serving.
+  MODEL_STATE_READY = 5;
+
+  // The model is serving on some clusters of its placement, but not all. Only used in `ModelStatus.state`.
+  MODEL_STATE_PARTIALLY_READY = 6;
+
+  // The deployment failed, or the cluster couldn't apply the desired state.
+  MODEL_STATE_FAILED = 7;
+
+  // The deployment is stopped.
+  MODEL_STATE_STOPPED = 8;
+}
+
+// Whether a cluster has applied the latest desired state of a model.
+enum ModelSyncState {
+  // The cluster hasn't reported.
+  MODEL_SYNC_STATE_UNSPECIFIED = 0;
+
+  // The cluster applied the latest desired state.
+  MODEL_SYNC_STATE_SYNCED = 1;
+
+  // The cluster hasn't applied the latest desired state yet, or is retrying; `sync_message` explains why.
+  MODEL_SYNC_STATE_OUT_OF_SYNC = 2;
+
+  // The cluster failed to apply the latest desired state and stopped retrying; `sync_message` explains why.
+  MODEL_SYNC_STATE_FAILED = 3;
+}
+
+// State of a model in MaaS.
+enum ModelMaasState {
+  // The cluster hasn't reported.
+  MODEL_MAAS_STATE_UNSPECIFIED = 0;
+
+  // MaaS is still configuring the route to the model.
+  MODEL_MAAS_STATE_CONFIGURING_ROUTING = 1;
+
+  // The model is published, and clients with a subscription can use it.
+  MODEL_MAAS_STATE_AVAILABLE = 2;
+
+  // The model is routed, but no subscription covers it yet, so no client can use it.
+  MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION = 3;
+
+  // MaaS failed to publish the model.
+  MODEL_MAAS_STATE_FAILED = 4;
+
+  // No subscription covers the model and its route isn't ready either.
+  MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND = 5;
+
+  // MaaS publishes or routes the model, but the model isn't running on any cluster of its placement. Only used in
+  // `ModelStatus.maas`; `ModelStatus.maas_message` explains why.
+  MODEL_MAAS_STATE_UNAVAILABLE = 6;
+}
+
+// Kind of page opened by the view link of a cluster.
+enum ModelViewTarget {
+  // There is no view link.
+  MODEL_VIEW_TARGET_UNSPECIFIED = 0;
+
+  // The model deployments page of the OpenShift AI dashboard.
+  MODEL_VIEW_TARGET_OPENSHIFT_AI = 1;
+
+  // The model deployment in the OpenShift console, for clusters without the OpenShift AI dashboard.
+  MODEL_VIEW_TARGET_OPENSHIFT_CONSOLE = 2;
+}
+
+// State of a model in MaaS on one ingress cluster.
+message ModelIngressStatus {
+  // Name of the cluster.
+  string cluster = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+  }];
+
+  // State reported by the cluster.
+  ModelMaasState state = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [6]
+  }];
+
+  // Message reported by the cluster, for example "Awaiting governance pairing".
+  string message = 3;
+}
+
+// Condition of a model.
+message ModelCondition {
+  // Type of the condition.
+  ModelConditionType type = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+
+  // Status of the condition.
+  ConditionStatus status = 2;
+
+  // Time of the last transition of the condition.
+  google.protobuf.Timestamp last_transition_time = 3;
+
+  // Machine readable reason of the status of the condition, in CamelCase. See `ModelConditionType` for the values.
+  optional string reason = 4;
+
+  // Human readable description of the status, for example the clusters where the model is ready, not ready or
+  // failed.
+  optional string message = 5;
+}
+
+// Type of a model condition. The status always contains the four conditions, and exactly one of them is true. Before
+// any cluster has reported the model, `MODEL_CONDITION_TYPE_PROGRESSING` is true with the reason `SavedToGit`. Once a
+// cluster has, the true condition is, in this order of precedence:
+//
+// - `MODEL_CONDITION_TYPE_READY`: every ingress cluster publishes the model and it is ready on every cluster of its
+//   placement.
+// - `MODEL_CONDITION_TYPE_DEGRADED`: every ingress cluster publishes the model and it is ready on some clusters of
+//   its placement but not all.
+// - `MODEL_CONDITION_TYPE_FAILED`: the model, or its publication, failed on a cluster.
+// - `MODEL_CONDITION_TYPE_PROGRESSING`: otherwise, including when the model is stopped and while an ingress cluster
+//   hasn't published it yet.
+//
+// A model that only waits for a subscription counts as published: `maas` tells the difference. At least one ingress
+// cluster must publish the model for it to be ready or degraded. The reason of the true condition is one of:
+//
+// - `SavedToGit`: the desired state is saved; no cluster has reported the model yet.
+// - `Ready`, `PartiallyAvailable` or `Failed`: the model is ready, degraded or failed.
+// - `NotReady`: the model is pending on a cluster, or MaaS hasn't published it yet.
+// - `Unplaced`: the placement doesn't name any cluster.
+// - `StatusUnavailable`, `HubUnreachable` or `HubUnavailable`: the deployment status can't be read now.
+enum ModelConditionType {
+  // Not specified. This value doesn't appear in `status.conditions`.
+  MODEL_CONDITION_TYPE_UNSPECIFIED = 0;
+
+  // The model isn't ready yet, isn't published yet, or is stopped.
+  MODEL_CONDITION_TYPE_PROGRESSING = 1;
+
+  // The model is ready on all the clusters of its placement and published.
+  MODEL_CONDITION_TYPE_READY = 2;
+
+  // The model, or its publication, failed.
+  MODEL_CONDITION_TYPE_FAILED = 3;
+
+  // The model is published and ready on some of the clusters of its placement, but not all.
+  MODEL_CONDITION_TYPE_DEGRADED = 4;
+}
+
+// State of a model on one cluster of its placement.
+message ModelClusterStatus {
+  option (buf.validate.message).cel = {
+    id: "model_cluster_status.view_link_paired"
+    message: "view_url must be set exactly when view_target is specified"
+    expression: "(this.view_url == '') == (this.view_target == 0)"
+  };
+
+  // Name of the cluster.
+  string cluster = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+  }];
+
+  // Rollout state of the model on this cluster.
+  ModelState state = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [6]
+  }];
+
+  // Reason of the state of the model on this cluster, in CamelCase: `Ready`, `Failed`, `NotReady`, `Stopped`, or
+  // `NoReport` when the cluster hasn't reported the model yet.
+  string reason = 3 [(buf.validate.field).string.min_len = 1];
+
+  // Human readable description of what the cluster reported.
+  string message = 4;
+
+  // Deployment state of the model on this cluster.
+  ModelDeploymentState deployment = 5 [(buf.validate.field).enum.defined_only = true];
+
+  // Message about the deployment, for example "Deployment does not have minimum availability.". Empty when it is
+  // running or hasn't reported.
+  string deployment_message = 6;
+
+  // Whether the cluster has applied the latest desired state of the model.
+  ModelSyncState sync = 7 [(buf.validate.field).enum.defined_only = true];
+
+  // Message about applying the desired state, while it failed or is being retried.
+  string sync_message = 8;
+
+  // Link to the model on this cluster, in the OpenShift AI dashboard or the OpenShift console. Empty when the
+  // cluster doesn't advertise a console URL.
+  string view_url = 9 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {
+      uri: true
+      pattern: "^https://[^/?#@]+([/?#].*)?$"
+    }
+  }];
+
+  // Kind of page opened by `view_url`.
+  ModelViewTarget view_target = 10 [(buf.validate.field).enum.defined_only = true];
+}
+
+// Clusters selected by the placement of a model.
+message ModelPlacementStatus {
+  // Number of selected clusters.
+  int32 number_of_selected_clusters = 1;
+
+  // Names of the selected clusters.
+  repeated string selected_clusters = 2;
+}

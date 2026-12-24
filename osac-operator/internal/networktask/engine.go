@@ -98,7 +98,7 @@ const (
 	LostLaunchTimeout = 2 * time.Minute
 	// DefaultPollInterval is how often a running job is read.
 	DefaultPollInterval = 30 * time.Second
-	// cancelPollInterval is how often a job cancelled for a delete is read.
+	// cancelPollInterval is how often a job being cancelled is read.
 	cancelPollInterval = 10 * time.Second
 
 	// MessageTimedOut is the entry message of a job AAP ended at its timeout.
@@ -108,7 +108,8 @@ const (
 	// canceled status is not taken for a cancel by hand, even after a restart.
 	MessageNotStarted = "AAP did not start the job within 30 minutes"
 	// MessageRerun is the message of an entry marked for a run with a new input.
-	MessageRerun = "waiting to run with the updated input"
+	MessageRerun      = "waiting to run with the updated input"
+	messageSuperseded = "cancelling job for the updated input"
 )
 
 // AAPClient is the part of the AAP client the engine uses.
@@ -243,6 +244,11 @@ type Request struct {
 	// would be launched again from Running becomes Cancelled, so that LaunchDue
 	// reports it and the caller can launch it with complete Vars on its next Run.
 	HoldLaunch bool
+	// Supersede identifies an attempt whose launch input must be replaced.
+	// Run waits for cancellation before making the next attempt launchable.
+	// Callers that opt in also recheck expired reservations before replacement,
+	// including after a subsequent change in desired input.
+	Supersede func(*aap.Job) bool
 }
 
 // Outcome is the state of a task after Run.
@@ -313,7 +319,18 @@ func (e *Engine) Run(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Re
 			}
 			return Outcome{Entry: current, Blocked: true}, nil
 		}
-		// Cancelled with no delete pending (for example by hand in AAP): run again at once.
+		// A reservation can expire before AAP exposes its job. Recheck its
+		// label immediately before replacing it, as there is no known job ID
+		// whose terminal status would establish that the attempt ended.
+		if req.Supersede != nil && current.JobID == "" && !req.HoldLaunch {
+			done, err := e.cancelDuplicateJobs(ctx, obj, req, current.Attempt, "")
+			if err != nil {
+				return Outcome{}, fmt.Errorf("check expired AAP attempt %d before replacement: %w", current.Attempt, err)
+			}
+			if !done {
+				return Outcome{Entry: current, RequeueAfter: cancelPollInterval}, nil
+			}
+		}
 		return e.launch(ctx, obj, req, current.Attempt+1)
 	case v1alpha1.NetworkJobStateRetrying:
 		if e.blocked(obj, req) {
@@ -477,6 +494,12 @@ func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, 
 	vars["task"] = req.Task
 	if req.Manager != v1alpha1.NetworkJobManagerNone {
 		vars["manager"] = ManagerVars(req.ManagerRef, req.Manager)
+		// A Kubernetes Manager that runs without a Fabric Manager records the
+		// management hub it targets; its tasks select that hub's per-cluster
+		// credential with cluster.id (contract §4.5).
+		if req.Manager == v1alpha1.NetworkJobManagerKubernetes && req.ManagerRef != nil && req.ManagerRef.Cluster != "" {
+			vars["cluster"] = map[string]any{"id": req.ManagerRef.Cluster}
+		}
 	}
 	resp, err := e.aap.LaunchJobTemplate(ctx, aap.LaunchJobTemplateRequest{
 		TemplateName: template,
@@ -575,10 +598,36 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 				entry.LastFailure = nil
 				return e.write(ctx, obj, entry, 0)
 			}
+			if entry.Message == messageSuperseded {
+				return e.finishSuperseded(ctx, obj, req, entry)
+			}
 			return e.fail(ctx, obj, req, entry, true, fmt.Sprintf("AAP has no record of job %s", entry.JobID), failureJobLost)
 		}
 		log.Error(err, "Failed to read the AAP job", "jobID", entry.JobID)
 		return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
+	}
+	return e.pollJob(ctx, obj, req, entry, job, now.Sub(t.observedAt))
+}
+
+// pollJob handles a tracked job whose status AAP returned successfully.
+func (e *Engine) pollJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, job *aap.Job, waited time.Duration) (Outcome, error) {
+	log := ctrllog.FromContext(ctx)
+	if !e.blocked(obj, req) && (entry.Message == messageSuperseded || (req.Supersede != nil && req.Supersede(job))) {
+		switch job.Status {
+		case aapSuccessful, aapFailed, aapError, aapCanceled:
+			return e.finishSuperseded(ctx, obj, req, entry)
+		default:
+			if entry.Message != messageSuperseded {
+				// Persist the intent before requesting cancellation. A restart
+				// or a later spec change may occur while AAP is stopping the job.
+				entry.Message = messageSuperseded
+				if _, err := e.write(ctx, obj, entry, cancelPollInterval); err != nil {
+					return Outcome{}, err
+				}
+			}
+			e.cancelJob(ctx, entry.JobID)
+			return Outcome{Entry: entry, RequeueAfter: cancelPollInterval}, nil
+		}
 	}
 	switch job.Status {
 	case aapNew, aapPending, aapWaiting, aapRunning:
@@ -592,7 +641,7 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 		if job.Status == aapRunning {
 			return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
 		}
-		return e.cancelNotStarted(ctx, obj, entry, now.Sub(t.observedAt))
+		return e.cancelNotStarted(ctx, obj, entry, waited)
 	}
 	// The job ended.
 	observePreWriteRejection(req, job)
@@ -640,6 +689,21 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 	default:
 		return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
 	}
+}
+
+// finishSuperseded makes the replacement launchable on the next reconcile.
+func (e *Engine) finishSuperseded(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus) (Outcome, error) {
+	done, err := e.cancelDuplicateJobs(ctx, obj, req, entry.Attempt, entry.JobID)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if !done {
+		return Outcome{Entry: entry, RequeueAfter: cancelPollInterval}, nil
+	}
+	entry.State = v1alpha1.NetworkJobStateCancelled
+	entry.Message = ""
+	entry.LastFailure = nil
+	return e.write(ctx, obj, entry, time.Second)
 }
 
 func (e *Engine) recordRecoveredJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, job *aap.Job) (Outcome, error) {

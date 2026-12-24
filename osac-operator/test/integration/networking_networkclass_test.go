@@ -448,8 +448,12 @@ var _ = Describe("NetworkClass resolution "+
 		Entry(
 			"a Kubernetes Manager without network_type",
 			invalidCase{k8s: map[string]string{"network_type": "<delete>"}, k8sName: true,
-				message: func(_, k8s, _, _ string) string {
-					return fmt.Sprintf("Kubernetes Manager %q has no network_type", k8s)
+				message: func(fabric, k8s, _, _ string) string {
+					return fmt.Sprintf(
+						"Kubernetes Manager %q has no network_type to pair with Fabric Manager %q",
+						k8s,
+						fabric,
+					)
 				}},
 		),
 		Entry(

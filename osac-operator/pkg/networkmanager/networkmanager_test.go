@@ -71,6 +71,34 @@ func resolve(eastWest bool, k8sName string, objs ...client.Object) (*networkmana
 	return d.Resolve(context.Background(), "acme_fabric", k8sName, eastWest)
 }
 
+// standalone resolves a NetworkClass that selects no Fabric Manager.
+func standalone(k8sName string, objs ...client.Object) (*networkmanager.Resolution, error) {
+	scheme := runtime.NewScheme()
+	Expect(corev1.AddToScheme(scheme)).To(Succeed())
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+	d, err := networkmanager.NewDiscovery(c, ns)
+	Expect(err).NotTo(HaveOccurred())
+	return d.Resolve(context.Background(), "", k8sName, false)
+}
+
+// standaloneK8s is a Kubernetes Manager registration that permits standalone
+// operation: it needs no Fabric Manager and omits the network type.
+func standaloneK8s(data map[string]string) *corev1.ConfigMap {
+	base := map[string]string{
+		"name": "k8s_only", "ansible_role": "osac.templates.k8s_only", "network_type": "<delete>",
+		"fabric_manager_required": "false", "egress_guard_required": "true",
+	}
+	for k, v := range data {
+		base[k] = v
+	}
+	for k, v := range base {
+		if v == "<delete>" {
+			delete(base, k)
+		}
+	}
+	return registration("network-manager-k8s-only", networkmanager.LabelK8sManager, base)
+}
+
 var _ = Describe("Resolve (TC-REG-01)", func() {
 	It("resolves a valid Fabric and Kubernetes Manager and records the network type", func() {
 		res, err := resolve(false, "cudn_evpn", fabric(nil), k8s(nil))
@@ -221,7 +249,7 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 			`kubernetes manager "cudn_evpn" matches no ConfigMap labelled osac.openshift.io/network-k8s-manager`,
 			fabric(nil)),
 		Entry("Kubernetes Manager without network_type", "cudn_evpn", false,
-			`Kubernetes Manager "cudn_evpn" has no network_type`,
+			`Kubernetes Manager "cudn_evpn" has no network_type to pair with Fabric Manager "acme_fabric"`,
 			fabric(nil), k8s(map[string]string{"network_type": ""})),
 		Entry("Kubernetes Manager with an unknown network_type", "cudn_evpn", false,
 			`ConfigMap osac-operator/network-manager-cudn-evpn: unknown network type "vlan"`,
@@ -236,4 +264,79 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 			`east-west Ethernet is enabled but Fabric Manager "acme_fabric" does not declare eastWestEthernet`,
 			fabric(nil)),
 	)
+})
+
+var _ = Describe("Resolve a standalone Kubernetes Manager (OSAC-7848)", func() {
+	It("resolves the Kubernetes Manager alone and records its guard requirement", func() {
+		res, err := standalone("k8s_only", standaloneK8s(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Fabric).To(BeNil())
+		Expect(res.Kubernetes.Name).To(Equal("k8s_only"))
+		Expect(res.Kubernetes.AnsibleRole).To(Equal("osac.templates.k8s_only"))
+		Expect(res.Kubernetes.FabricManagerRequired).To(BeFalse())
+		Expect(res.Kubernetes.EgressGuardRequired).To(BeTrue())
+		Expect(res.NetworkType).To(BeEmpty())
+	})
+
+	It("publishes no network type even when the registration declares one", func() {
+		// The network type is the pairing with a Fabric Manager: without one it
+		// describes nothing the class can use.
+		res, err := standalone("k8s_only", standaloneK8s(map[string]string{"network_type": "evpn"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Kubernetes.NetworkType).To(Equal("evpn"))
+		Expect(res.NetworkType).To(BeEmpty())
+	})
+
+	It("defaults the guard requirement to false", func() {
+		res, err := standalone("k8s_only", standaloneK8s(map[string]string{"egress_guard_required": "<delete>"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Kubernetes.EgressGuardRequired).To(BeFalse())
+	})
+
+	It("derives SecurityGroup ICMP support without a Fabric Manager", func() {
+		res, err := standalone("k8s_only", standaloneK8s(map[string]string{"capabilities": "security_group_icmp"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.SecurityGroupICMP()).To(BeTrue())
+		res, err = standalone("k8s_only", standaloneK8s(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.SecurityGroupICMP()).To(BeFalse())
+	})
+
+	DescribeTable("fails with the reason",
+		func(k8sName string, message string, objs ...client.Object) {
+			_, err := standalone(k8sName, objs...)
+			Expect(err).To(MatchError(message))
+		},
+		Entry("no manager at all", "", `a NetworkClass needs a Fabric Manager or a Kubernetes Manager`),
+		Entry("fabric_manager_required defaults to true", "k8s_only",
+			`Kubernetes Manager "k8s_only" requires a Fabric Manager but the NetworkClass has none; its registration must set fabric_manager_required: false to run without one`,
+			standaloneK8s(map[string]string{"fabric_manager_required": "<delete>"})),
+		Entry("fabric_manager_required set to true", "k8s_only",
+			`Kubernetes Manager "k8s_only" requires a Fabric Manager but the NetworkClass has none; its registration must set fabric_manager_required: false to run without one`,
+			standaloneK8s(map[string]string{"fabric_manager_required": "true"})),
+		Entry("fabric_manager_required is not a boolean", "k8s_only",
+			`ConfigMap osac-operator/network-manager-k8s-only: fabric_manager_required "nope" is not true or false`,
+			standaloneK8s(map[string]string{"fabric_manager_required": "nope"})),
+		Entry("egress_guard_required is not a boolean", "k8s_only",
+			`ConfigMap osac-operator/network-manager-k8s-only: egress_guard_required "yes" is not true or false`,
+			standaloneK8s(map[string]string{"egress_guard_required": "yes"})),
+		Entry("no Kubernetes registration", "k8s_only",
+			`kubernetes manager "k8s_only" matches no ConfigMap labelled osac.openshift.io/network-k8s-manager`),
+	)
+
+	It("rejects east-west Ethernet without a Fabric Manager", func() {
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(standaloneK8s(nil)).Build()
+		d, err := networkmanager.NewDiscovery(c, ns)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = d.Resolve(context.Background(), "", "k8s_only", true)
+		Expect(err).To(MatchError(`east-west Ethernet needs a Fabric Manager, and the NetworkClass selects none`))
+	})
+
+	It("rejects the standalone properties on a Fabric Manager registration", func() {
+		cm := fabric(map[string]string{"fabric_manager_required": "false"})
+		_, err := networkmanager.ParseConfigMap(cm, networkmanager.FabricManager)
+		Expect(err).To(MatchError(`ConfigMap osac-operator/network-manager-acme-fabric: unknown data key "fabric_manager_required" for a fabric manager registration`))
+	})
 })

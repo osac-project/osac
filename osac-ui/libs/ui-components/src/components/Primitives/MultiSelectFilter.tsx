@@ -20,6 +20,7 @@ export interface FilterOption<T extends string> {
   value: T;
   label: string | ToolbarLabel;
   chipLabel?: string;
+  isDisabled?: boolean;
 }
 
 interface MultiSelectFilterProps<T extends string> {
@@ -122,6 +123,7 @@ const MultiSelectFilter = <T extends string>({
                 value={option.value}
                 hasCheckbox
                 isSelected={selected.includes(option.value)}
+                isDisabled={option.isDisabled}
               >
                 {typeof option.label === 'string' ? option.label : option.label.node}
               </SelectOption>

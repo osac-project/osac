@@ -99,6 +99,13 @@ func (p *DefaultTenancyLogic) DetermineDefaultTenant(ctx context.Context) (resul
 // current user has permission to see for each visible tenant. The returned visibility is frozen and must not be
 // modified.
 func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *Visibility, err error) {
+	if reference, ok := authorizedSystemProjectReferenceFromContext(ctx); ok {
+		// This context is used only for a server-side, owner/project-scoped
+		// reference lookup. Give that DAO request the referenced scope alone;
+		// the caller still verifies the loaded object's exact tenant and project.
+		return NewVisibility().AddVisibleProject(reference.tenant, reference.project).Build()
+	}
+
 	subject := SubjectFromContext(ctx)
 	hideSystemProjects := HideSystemProjects(ctx)
 

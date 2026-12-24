@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AIGridContextProvider from './AIGridContextProvider';
 import AIGridRoutes from './AIGridRoutes';
+import { clusterId, type ClusterView } from '../pages/clusters/clusterView';
 import './OverviewPage';
 import '../pages/models/ModelDetailsPage';
 
@@ -20,10 +21,19 @@ const clusters = [
 ];
 
 vi.mock('../pages/grid/GridFleetMap', () => ({
-  GridFleetMap: ({ clusters, onSelect }: { clusters: { name: string }[]; onSelect: (name: string) => void }) => (
+  GridFleetMap: ({
+    clusters,
+    onSelect,
+  }: {
+    clusters: Pick<ClusterView, 'name' | 'registration'>[];
+    onSelect: (name: string) => void;
+  }) => (
     <div aria-label="AI grid map of clusters">
-      {clusters.map(({ name }) => (
-        <button key={name} onClick={() => onSelect(name)}>{`Map pin ${name}`}</button>
+      {clusters.map((cluster) => (
+        <button
+          key={clusterId(cluster)}
+          onClick={() => onSelect(clusterId(cluster))}
+        >{`Map pin ${cluster.name}`}</button>
       ))}
     </div>
   ),
@@ -51,6 +61,28 @@ const setup = (initialPath: string, listModels = () => Response.json({ items: [m
         return Response.json({ data: { username: 'tester', groups: [], isProviderAdmin: true } });
       case `${prefix}/api/v1/provider-config`:
         return Response.json({ data: { fakeBackend: true, apiRouting } });
+      case '/api/fulfillment/osac.private.v1.WorkloadClusters/List':
+        return Response.json({
+          items: [
+            {
+              id: 'registration-1',
+              spec: {
+                clusterTypes: ['CLUSTER_TYPE_MAAS_SPOKE'],
+                maasSpokeConfig: { managedCluster: { name: 'site-a', labels: { location: 'desired-site' } } },
+              },
+              status: {
+                maasSpokeStatus: {
+                  managedCluster: {
+                    aiGridMember: true,
+                    state: 'MANAGED_CLUSTER_STATE_READY',
+                    locationLabel: 'observed-site',
+                    location: { siteName: 'Observed site', latitude: 30, longitude: 70, source: 'ANNOTATIONS' },
+                  },
+                },
+              },
+            },
+          ],
+        });
       case `${prefix}/ai_grid.v1.Clusters/List`:
         return Response.json({ items: clusters });
       case `${prefix}/ai_grid.v1.Models/List`:
@@ -164,4 +196,16 @@ it('recovers the same bookmarked model from Fulfillment without losing cluster p
   expect(screen.queryByRole('button', { name: 'Map pin site-b' })).toBeNull();
   await userEvent.click(screen.getByRole('link', { name: 'View model details' }));
   expect(await screen.findByRole('heading', { level: 1, name: 'Vision model' })).toBeVisible();
+});
+
+it('uses observed Fulfillment cluster inventory on Overview and links by registration ID', async () => {
+  setup(overview, undefined, '{"clusters":"fulfillment"}');
+  await userEvent.click(await screen.findByRole('button', { name: 'Map pin site-a' }));
+  expect(screen.getByRole('link', { name: 'View cluster details' })).toHaveAttribute(
+    'href',
+    '/extensions/ai-grid/clusters/registration-1?clusterSource=fulfillment',
+  );
+  expect(screen.getAllByText('Observed site')[0]).toBeVisible();
+  expect(screen.queryByText('desired-site')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Map pin site-b' })).not.toBeInTheDocument();
 });

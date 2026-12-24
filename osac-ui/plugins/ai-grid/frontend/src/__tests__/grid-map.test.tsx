@@ -17,6 +17,9 @@ import { toManagedCluster } from './connectClusters';
 import { modelsOf } from './connectModels';
 import { GridFleetSkeleton } from '../pages/grid/GridFleetSkeleton';
 import { GridPage } from '../pages/grid/GridPage';
+import { GridFleetView, type FleetCluster } from '../pages/grid/GridFleetView';
+import { clusterDisplayName, clusterId, uniqueClustersByName } from '../pages/clusters/clusterView';
+import { toModelView } from '../pages/models/modelView';
 import { deferred, renderAt } from './render';
 // The routes load these pages lazily; loaded here, their import does not run inside a test's findBy.
 import '../pages/grid/AiGridPage';
@@ -34,10 +37,20 @@ const placeOn = (service: MockConsoleService, id: string, clusters: string[], di
 
 // Exercise the page and drawer without a browser map renderer or external tiles.
 vi.mock('../pages/grid/GridFleetMap', () => ({
-  GridFleetMap: ({ clusters, onSelect }: { clusters: Array<{ name: string }>; onSelect: (name: string) => void }) => (
+  GridFleetMap: ({
+    clusters,
+    selected,
+    onSelect,
+  }: {
+    clusters: FleetCluster[];
+    selected: string | null;
+    onSelect: (name: string) => void;
+  }) => (
     <div aria-label="AI grid map of clusters">
       {clusters.map((c) => (
-        <button key={c.name} onClick={() => onSelect(c.name)}>{`Map pin ${c.name}`}</button>
+        <button key={clusterId(c)} aria-pressed={selected === clusterId(c)} onClick={() => onSelect(clusterId(c))}>
+          {`Map pin ${clusterDisplayName(c)}`}
+        </button>
       ))}
     </div>
   ),
@@ -46,11 +59,17 @@ vi.mock('../pages/grid/GridFleetMap', () => ({
 it('reserves the Overview summary, map and drawer during loading and keeps data visible during refresh', async () => {
   const reload = deferred<void>();
   const refresh = vi.fn(() => reload.promise);
+  const cluster = new MockConsoleService().clusters[1];
   const overview = (loaded: boolean) => (
     <MemoryRouter>
       <GridPage
         title="Overview"
-        map={{ loaded, clusters: loaded ? [new MockConsoleService().clusters[1]] : undefined, refresh }}
+        map={{
+          loaded,
+          clusters: loaded ? [cluster] : undefined,
+          clustersByName: new Map([[cluster.name, cluster]]),
+          refresh,
+        }}
         loadingContent={<GridFleetSkeleton />}
         nextPage={{ to: '/clusters', label: 'View Grid clusters' }}
       />
@@ -181,6 +200,65 @@ it('places a model on the clusters its placement chose, by name, when they share
   await user.click(screen.getByRole('button', { name: 'Clusters' }));
   await user.click(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: 'Models' }));
   expect(screen.getByText('Clusters: site-b')).toBeVisible();
+});
+
+it.each([false, true])('opens a legacy drawer bookmark only for a unique name (duplicate: %s)', (duplicate) => {
+  const [first, second] = new MockConsoleService().clusters;
+  const primary = { ...first, name: 'edge', registration: { id: 'reg-a', hubId: 'hub-a', monitoringClaims: {} } };
+  const other = { ...second, name: 'edge', registration: { id: 'reg-b', hubId: 'hub-b', monitoringClaims: {} } };
+  const clusters = duplicate ? [primary, other] : [primary];
+
+  render(
+    <MemoryRouter initialEntries={['/ai-grid?cluster=edge']}>
+      <GridFleetView
+        clusters={clusters}
+        clustersByName={uniqueClustersByName(clusters)}
+        models={[]}
+        tiles={undefined}
+      />
+    </MemoryRouter>,
+  );
+  const details = screen.queryByRole('link', { name: 'View cluster details' });
+  if (duplicate) expect(details).not.toBeInTheDocument();
+  else expect(details).toHaveAttribute('href', '/clusters/reg-a?clusterSource=fulfillment');
+});
+
+it('links uniquely placed models and keeps shared placement names without linking a registration', async () => {
+  const user = userEvent.setup();
+  const service = new MockConsoleService();
+  const [first, second, third] = service.clusters;
+  const shared = { ...first, name: 'shared', registration: { id: 'id-a', hubId: 'hub-a', monitoringClaims: {} } };
+  const other = { ...second, name: 'shared', registration: { id: 'id-b', hubId: 'hub-b', monitoringClaims: {} } };
+  const unique = { ...third, name: 'unique', registration: { id: 'id-c', hubId: 'hub-c', monitoringClaims: {} } };
+  const clusters = [shared, unique];
+  placeOn(service, 'granite-3-8b', ['shared', 'unique'], 'Granite 8B Instruct');
+  render(
+    <MemoryRouter>
+      <GridFleetView
+        clusters={clusters}
+        clustersByName={uniqueClustersByName([shared, other, unique])}
+        models={[toModelView(modelsOf(service).find('granite-3-8b'))]}
+        tiles={undefined}
+      />
+    </MemoryRouter>,
+  );
+
+  const pin = screen.getByRole('button', { name: 'Map pin shared (hub-a)' });
+  await user.click(pin);
+  expect(pin).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('heading', { name: 'shared (hub-a)' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'View cluster details' })).toHaveAttribute(
+    'href',
+    '/clusters/id-a?clusterSource=fulfillment',
+  );
+  expect(screen.getByText('No models on this cluster.')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Clusters' }));
+  await user.click(screen.getByRole('button', { name: 'Map pin unique (hub-c)' }));
+  await user.click(screen.getByRole('button', { name: 'Granite 8B Instruct' }));
+  expect(screen.getByText('shared')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'shared (hub-a)' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'unique (hub-c)' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Map pin shared (hub-a)' })).not.toBeInTheDocument();
 });
 
 it('uses the configured tile URL, or none for the bundled land outline', () => {

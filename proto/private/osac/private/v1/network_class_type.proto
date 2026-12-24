@@ -30,6 +30,17 @@ option (cleanapi.file).private = true;
 //
 // buf:lint:ignore OSAC_OBJECT_SHAPE
 message NetworkClass {
+  option (buf.validate.message).cel = {
+    id: "network_class_manager_pair"
+    message: "fabric_manager is required unless a k8s_manager is selected"
+    expression: "this.fabric_manager != '' || (has(this.k8s_manager) && this.k8s_manager != '')"
+  };
+  option (buf.validate.message).cel = {
+    id: "network_class_standalone_external_ip_protocol_ports"
+    message: "a network class without a fabric_manager needs at least one external IP protocol and port pair"
+    expression: "this.fabric_manager != '' || this.spec.external_ip_protocol_ports.size() > 0"
+  };
+
   // Unique identifier of the network class.
   string id = 1;
 
@@ -50,8 +61,10 @@ message NetworkClass {
   // Current operational status of the network class.
   NetworkClassStatus status = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Name of the registered Fabric Manager that handles every networking resource. Required.
-  string fabric_manager = 10 [(buf.validate.field).string.min_len = 1];
+  // Name of the registered Fabric Manager that handles every networking resource. Required unless a
+  // Kubernetes-only deployment selects a k8s_manager that permits standalone operation; such a
+  // deployment has no physical fabric.
+  string fabric_manager = 10;
 
   // Name of the OSAC Kubernetes Manager (for example "cudn_evpn"). Required to run VMs; unset when VMaaS is
   // disabled.
@@ -203,6 +216,11 @@ message NetworkClassStatus {
   // false when it is not, and unset while the managers are not resolved, for example with provider networking
   // disabled.
   optional bool security_group_physical_noop = 9;
+
+  // Whether the resolved Kubernetes Manager requires the OSAC egress guard: no VM traffic may leave the
+  // VirtualNetwork when no NATGateway path is available. Derived by the operator from the registration's
+  // egress_guard_required property, which defaults to false. Unset while the managers are not resolved.
+  optional bool egress_guard_required = 10;
 }
 
 // The managers of a NetworkClass as the operator resolved them from their registrations.
@@ -221,6 +239,11 @@ message NetworkManager {
 
   // Ansible role that implements the manager's tasks.
   string ansible_role = 2;
+
+  // Name of the registered management hub that hosts the manager's objects. Set for a Kubernetes Manager
+  // that runs without a Fabric Manager: every task of that manager receives it as cluster.id, which selects
+  // the hub's per-cluster credential. Unset otherwise.
+  string cluster = 3;
 }
 
 // Lifecycle states for NetworkClass resources.

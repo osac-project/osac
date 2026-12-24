@@ -227,6 +227,23 @@ var _ = Describe("Default tenancy logic", Ordered, func() {
 			Expect(result.IsTotal()).To(BeTrue())
 		})
 
+		It("limits an authorized system-project reference lookup to its tenant and project", func(ctx context.Context) {
+			ctx = ContextWithSubject(ctx, &Subject{
+				User:    "tenant_user",
+				Tenants: collections.NewSet("tenant-a"),
+			})
+			Expect(HideSystemProjects(ctx)).To(BeTrue())
+
+			lookupCtx := ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "system")
+			result, err := logic.DetermineVisibility(lookupCtx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.GrantsAllProjects()).To(BeFalse())
+			Expect(result.IsProjectVisible("tenant-a", "system")).To(BeTrue())
+			Expect(result.IsProjectVisible("tenant-a", "system.child")).To(BeTrue())
+			Expect(result.IsProjectVisible("tenant-a", "apps")).To(BeFalse())
+			Expect(result.IsProjectVisible("tenant-b", "system")).To(BeFalse())
+		})
+
 		It("Total visibility grants access to any tenant and project", func(ctx context.Context) {
 			subject := &Subject{
 				User:    "my_admin",

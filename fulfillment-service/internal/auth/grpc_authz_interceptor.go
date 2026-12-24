@@ -253,7 +253,8 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
 	result = ContextWithSubject(ctx, &subject)
 	result = ContextWithAuthenticationMethod(result, authContext.AuthMethod)
-	result = withRoleMutationDecision(result, method, decision.TenantGrants)
+	result = withRoleMutationDecision(result, method, decision.TenantGrants,
+		decision.AllowSystemRoleBindingMutation)
 
 	logger.DebugContext(
 		result,
@@ -302,12 +303,23 @@ var roleMutationMethods = collections.NewSet(
 	privatev1.RoleBindings_Delete_FullMethodName,
 )
 
+var systemRoleBindingMutationMethods = collections.NewSet(
+	publicv1.RoleBindings_Create_FullMethodName,
+	publicv1.RoleBindings_Update_FullMethodName,
+	publicv1.RoleBindings_Delete_FullMethodName,
+	privatev1.RoleBindings_Create_FullMethodName,
+	privatev1.RoleBindings_Update_FullMethodName,
+	privatev1.RoleBindings_Delete_FullMethodName,
+)
+
 func withRoleMutationDecision(ctx context.Context, method string,
-	tenantGrants map[string]*authz.Grants) context.Context {
-	if tenantGrants == nil || !roleMutationMethods.Contains(method) {
+	tenantGrants map[string]*authz.Grants, allowSystemRoleBindingMutation bool) context.Context {
+	if (tenantGrants == nil && !allowSystemRoleBindingMutation) || !roleMutationMethods.Contains(method) {
 		return ctx
 	}
-	return ContextWithRoleMutationDecision(ctx, RoleMutationDecision{Grants: tenantGrants})
+	return ContextWithRoleMutationDecision(ctx, RoleMutationDecision{
+		Grants: tenantGrants, AllowSystemRoleBindingMutation: allowSystemRoleBindingMutation,
+	})
 }
 
 // extractId tries to extract the identifier of the object from the incoming request message. For get and delete

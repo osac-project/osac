@@ -256,7 +256,7 @@ it('returns to Models from a Fulfillment response for an absent ID', async () =>
   expect(screen.getByRole('link', { name: 'Go to Models' })).toHaveAttribute('href', modelsUrl);
 });
 
-it.each(['{"models":"other"}', '{"clusters":"fulfillment"}', '{"perses":"fulfillment"}'])(
+it.each(['{"models":"other"}', '{"perses":"fulfillment"}'])(
   'rejects unusable API routing %s before a model request',
   async (routing) => {
     apiRouting = routing;
@@ -1047,4 +1047,544 @@ it('keeps an open public model notification pinned through rollback and reload',
   const afterReload = setup(openUrl, true, reply);
   expect(await screen.findByRole('heading', { name: title })).toBeVisible();
   expect(afterReload).not.toContain(providerGet);
+});
+
+it('lists registered spokes by Fulfillment ID and opens the matching details', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const rpc = '/api/fulfillment/osac.private.v1.WorkloadClusters';
+  const spoke = {
+    id: 'spoke-123',
+    spec: {
+      clusterTypes: ['CLUSTER_TYPE_MAAS_SPOKE'],
+      maasSpokeConfig: { maasHub: { id: 'hub-a' }, managedCluster: { name: 'registered-cluster' } },
+    },
+    status: { maasSpokeStatus: { managedCluster: { capacity: { cpu: '8' } } } },
+  };
+  const requests = setup('/extensions/ai-grid/clusters', true, async (path, init, search) => {
+    if (path === `${rpc}/List`) {
+      expect(new Headers(init?.headers).get('connect-timeout-ms')).toBe('30000');
+      expect(JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()))).toEqual({
+        offset: 0,
+        limit: 100,
+        filter: '2 in this.spec.cluster_types',
+      });
+      return Response.json({ items: [spoke] });
+    }
+    if (path === `${rpc}/Get`) {
+      expect(JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()))).toEqual({
+        id: 'spoke-123',
+      });
+      return Response.json({ object: spoke });
+    }
+    return unexpectedRequest(path);
+  });
+
+  expect(await screen.findByText(/Use the provider cluster source for first enrollment/)).toBeVisible();
+  const link = await screen.findByRole('link', { name: 'registered-cluster' });
+  expect(within(link.closest('tr')!).getByText('No GPUs')).toBeVisible();
+  expect(link).toHaveAttribute('href', '/extensions/ai-grid/clusters/spoke-123?clusterSource=fulfillment');
+  await userEvent.click(link);
+  expect(await screen.findByRole('heading', { name: 'registered-cluster' })).toBeVisible();
+  expect(requests).not.toContain(clustersList);
+});
+
+const workloadRpc = '/api/fulfillment/osac.private.v1.WorkloadClusters';
+const gridClustersUrl = '/extensions/ai-grid/clusters';
+const spokeFixture = (id: string, name: string, hub: string, location = 'desired-east') => ({
+  id,
+  metadata: { version: 7 },
+  spec: {
+    clusterTypes: ['CLUSTER_TYPE_MAAS_SPOKE'],
+    maasSpokeConfig: {
+      maasHub: { id: hub },
+      managedCluster: {
+        name,
+        labels: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', 'ai-grid/team': 'blue', location },
+      },
+    },
+  },
+  status: {
+    conditions: [
+      {
+        type: 'LabelsReconciled',
+        status: 'True',
+        reason: 'LabelsApplied',
+        message: '',
+        lastTransitionTime: '2026-12-18T18:00:00Z',
+      },
+    ],
+    maasSpokeStatus: {
+      managedCluster: {
+        aiGridMember: true,
+        state: 'MANAGED_CLUSTER_STATE_READY',
+        role: 'inference',
+        locationLabel: 'observed-west',
+        provisioning: 'Compliant',
+        location: { siteName: 'West site', region: 'west-1', source: 'ANNOTATIONS', latitude: 0, longitude: 1 },
+      },
+    },
+  },
+});
+
+it('keeps copied registration links scoped to Fulfillment after deletion and rollback', async () => {
+  const url = `${gridClustersUrl}/deleted-id?clusterSource=fulfillment`;
+  apiRouting = '{"clusters":"fulfillment"}';
+  const fulfillmentRequests = setup(url, true, (path) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ code: 'not_found' }, { status: 404 });
+    return unexpectedRequest(path);
+  });
+  expect(await screen.findByText('Cluster not found')).toBeVisible();
+  expect(fulfillmentRequests).toEqual([`${workloadRpc}/Get`]);
+
+  cleanup();
+  apiRouting = '{"clusters":"provider"}';
+  const providerRequests = setup(url, true, unexpectedRequest);
+  expect(await screen.findByText('Fulfillment cluster source is inactive')).toBeVisible();
+  expect(providerRequests).toEqual([]);
+});
+
+it('shows an unreachable hub instead of the last ready health and preserves observed location', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  spoke.status.conditions.push({
+    type: 'Unreachable',
+    status: 'True',
+    reason: 'MaaSHubUnreachable',
+    message: 'The MaaS hub is unreachable.',
+    lastTransitionTime: '2026-12-18T19:00:00Z',
+  });
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, (path) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    return unexpectedRequest(path);
+  });
+
+  expect(await screen.findByText('Unknown', { exact: true })).toBeVisible();
+  expect(screen.getByText('observed-west')).toBeVisible();
+  expect(screen.queryByText('Ready', { exact: true })).not.toBeInTheDocument();
+});
+
+it('disambiguates registrations with the same ACM name and keeps unambiguous legacy links', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const items = [spokeFixture('id-a', 'shared', 'hub-a'), spokeFixture('id-b', 'shared', 'hub-b')];
+  setup(gridClustersUrl, true, (path) => {
+    if (path === `${workloadRpc}/List`) return Response.json({ items });
+    return unexpectedRequest(path);
+  });
+
+  const links = await screen.findAllByRole('link', { name: 'shared' });
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    `${gridClustersUrl}/id-a?clusterSource=fulfillment`,
+    `${gridClustersUrl}/id-b?clusterSource=fulfillment`,
+  ]);
+  expect(screen.getByText('Hub: hub-a')).toBeVisible();
+  expect(screen.getByText('Hub: hub-b')).toBeVisible();
+
+  cleanup();
+  const requests = setup(`${gridClustersUrl}/shared`, true, (path) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ code: 'not_found' }, { status: 404 });
+    if (path === `${workloadRpc}/List`) return Response.json({ items });
+    return unexpectedRequest(path);
+  });
+  expect(await screen.findByText(/matches more than one hub/)).toBeVisible();
+  expect(requests).toEqual([`${workloadRpc}/List`]);
+
+  cleanup();
+  items.pop();
+  setup(`${gridClustersUrl}/shared`, true, async (path, init, search) => {
+    if (path === `${workloadRpc}/List`) return Response.json({ items });
+    if (path === `${workloadRpc}/Get`) {
+      const body = JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()));
+      return body.id === 'id-a'
+        ? Response.json({ object: items[0] })
+        : Response.json({ code: 'not_found' }, { status: 404 });
+    }
+    return unexpectedRequest(path);
+  });
+  expect(await screen.findByRole('heading', { level: 1, name: 'shared' })).toBeVisible();
+  expect(screen.getByText('hub-a')).toBeVisible();
+});
+
+it('resolves a legacy name before an unrelated registration ID that matches it', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const matchingName = spokeFixture('id-a', 'shared', 'hub-a');
+  const matchingId = spokeFixture('shared', 'different-name', 'hub-b');
+  const requests = setup(`${gridClustersUrl}/shared`, true, async (path, init, search) => {
+    if (path === `${workloadRpc}/List`) return Response.json({ items: [matchingName, matchingId] });
+    if (path === `${workloadRpc}/Get`) {
+      const { id } = JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()));
+      return Response.json({ object: id === 'shared' ? matchingId : matchingName });
+    }
+    return unexpectedRequest(path);
+  });
+
+  expect(await screen.findByRole('heading', { name: 'shared', level: 1 })).toBeVisible();
+  expect(requests[0]).toBe(`${workloadRpc}/List`);
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(`${gridClustersUrl}/id-a?clusterSource=fulfillment`);
+});
+
+it.each([
+  { items: ['id-a', 'id-b'], error: /matches more than one hub/ },
+  { items: [], error: 'Cluster not found' },
+  { items: ['id-b'], error: /now points to a different registration/ },
+])('hides cached legacy details when inventory refresh returns $items', async ({ items, error }) => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const first = spokeFixture('id-a', 'shared', 'hub-a');
+  const second = spokeFixture('id-b', 'shared', 'hub-b');
+  const legacy = `${gridClustersUrl}/shared?tab=overview#details`;
+  const refreshedList = deferred<Response>();
+  let readCachedLink = false;
+  const OpenLegacyLink = () => {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(legacy)}>Open legacy link</button>;
+  };
+  setup(
+    legacy,
+    true,
+    async (path, init, search) => {
+      if (path === `${workloadRpc}/List`) {
+        return readCachedLink ? refreshedList.promise : Response.json({ items: [first] });
+      }
+      if (path === `${workloadRpc}/Get`) {
+        const body = JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()));
+        return body.id === 'id-a'
+          ? Response.json({ object: first })
+          : Response.json({ code: 'not_found' }, { status: 404 });
+      }
+      return unexpectedRequest(path);
+    },
+    <OpenLegacyLink />,
+  );
+
+  const openLegacyLink = screen.getByRole('button', { name: 'Open legacy link' });
+  const action = await screen.findByRole('button', { name: 'Actions for shared' });
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(
+    `${gridClustersUrl}/id-a?tab=overview&clusterSource=fulfillment#details`,
+  );
+  await userEvent.click(action);
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  expect(await screen.findByRole('dialog', { name: 'Edit AI grid cluster' })).toBeVisible();
+
+  readCachedLink = true;
+  await userEvent.click(openLegacyLink);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Actions for shared' })).not.toBeInTheDocument();
+  expect(screen.queryByText('hub-a')).not.toBeInTheDocument();
+
+  refreshedList.resolve(
+    Response.json({ items: [first, second].filter((spoke) => items.some((id) => id === spoke.id)) }),
+  );
+  expect(await screen.findByText(error)).toBeVisible();
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(legacy);
+  expect(screen.queryByRole('button', { name: 'Actions for shared' })).not.toBeInTheDocument();
+});
+
+it('keeps first enrollment available on the default provider source', async () => {
+  const cluster = { id: 'provider-candidate', status: { state: 'MANAGED_CLUSTER_STATE_READY', aiGridMember: false } };
+  const requests = setup(gridClustersUrl, true, (path) => {
+    if (path === clustersList) return Response.json({ items: [cluster] });
+    return unexpectedRequest(path);
+  });
+  const row = (await screen.findByRole('link', { name: cluster.id })).closest('tr');
+  if (!row) throw new Error('Provider candidate row is missing.');
+  const add = within(row).getByRole('button', { name: 'Add provider-candidate to AI grid' });
+  expect(add).not.toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(add);
+  expect(await screen.findByRole('dialog', { name: 'Add cluster to AI grid' })).toBeVisible();
+  expect(requests).toEqual([clustersList]);
+});
+
+it('locks desired-label updates, reloads a conflict, and shows pending and failed reconciliation across reloads', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const user = userEvent.setup();
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  const labels = spoke.spec.maasSpokeConfig.managedCluster.labels;
+  spoke.status.maasSpokeStatus.managedCluster.provisioning = 'Pending';
+  const since = Date.now();
+  window.sessionStorage.setItem(
+    watchesKey('tester'),
+    JSON.stringify([
+      {
+        key: 'pending-spoke',
+        id: 'id-a',
+        name: 'registered',
+        subject: 'cluster',
+        op: 'update',
+        origin: 'fulfillment',
+        stage: 'ready',
+        since,
+        role: 'inference',
+        expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', location: labels.location },
+      },
+    ]),
+  );
+  let writes = 0;
+  let rejectReads = false;
+  let failedReads = 0;
+  const reply = async (path: string, init?: RequestInit) => {
+    if (path === `${workloadRpc}/Get`) {
+      if (rejectReads) {
+        failedReads++;
+        return Response.json({ code: 'unavailable' }, { status: 503 });
+      }
+      return Response.json({ object: spoke });
+    }
+    if (path === `${workloadRpc}/Update`) {
+      writes++;
+      const body = JSON.parse(await new Response(init?.body).text());
+      expect(body).toEqual({
+        object: {
+          id: 'id-a',
+          metadata: { version: writes === 1 ? 7 : 8 },
+          spec: { maasSpokeConfig: { managedCluster: { labels: { ...labels, location: 'new-location' } } } },
+        },
+        updateMask: 'spec.maasSpokeConfig.managedCluster.labels',
+        lock: true,
+      });
+      if (writes === 1) {
+        labels['ai-grid/team'] = 'red';
+        spoke.metadata.version = 8;
+        return Response.json({ code: 'aborted', message: 'stale version' }, { status: 409 });
+      }
+      labels.location = 'new-location';
+      spoke.metadata.version = 9;
+      rejectReads = true;
+      spoke.status.conditions = [
+        {
+          type: 'LabelsReconciled',
+          status: 'Unknown',
+          reason: 'ObservationPending',
+          message: '',
+          lastTransitionTime: '2026-12-18T18:05:00Z',
+        },
+      ];
+      return Response.json({ object: spoke });
+    }
+    return unexpectedRequest(path);
+  };
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, reply);
+
+  expect(await screen.findByText('observed-west')).toBeVisible();
+  expect(screen.getByText('Capacity is not reported for this cluster.')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Actions for registered' }));
+  expect(screen.queryByRole('menuitem', { name: 'Remove from AI grid' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit AI grid cluster' });
+  const location = within(dialog).getByRole('textbox', { name: 'Location label' });
+  expect(location).toHaveValue('desired-east');
+  await user.clear(location);
+  await user.type(location, 'new-location');
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  await user.click(save);
+  expect(await within(dialog).findByText(/latest version is now shown/)).toBeVisible();
+  await user.click(save);
+  expect(await screen.findByText('Changes to cluster registered accepted')).toBeVisible();
+  expect(screen.getByText('Waiting for the hub to confirm the requested cluster settings')).toBeVisible();
+  expect(screen.getByText('observed-west')).toBeVisible();
+  expect(writes).toBe(2);
+  expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
+    expect.objectContaining({
+      since,
+      reconciliationSince: expect.any(Number),
+      role: 'inference',
+      expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', location: 'new-location' },
+    }),
+  ]);
+
+  await waitFor(() => expect(failedReads).toBeGreaterThan(0));
+  rejectReads = false;
+  spoke.metadata.version++;
+  spoke.status.maasSpokeStatus.managedCluster.locationLabel = 'new-location';
+  spoke.status.conditions[0].status = 'True';
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  expect(await screen.findByText('The hub applied the requested cluster settings')).toBeVisible();
+  expect(screen.queryByText('observed-west')).not.toBeInTheDocument();
+
+  cleanup();
+  spoke.status.conditions = [
+    {
+      type: 'LabelsReconciled',
+      status: 'False',
+      reason: 'ManagedClusterPatchFailed',
+      message: 'Hub refused the label patch.',
+      lastTransitionTime: '2026-12-18T18:06:00Z',
+    },
+  ];
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, reply);
+  expect(await screen.findByText('Unable to apply requested cluster settings')).toBeVisible();
+  expect(
+    within(
+      screen.getByText('Unable to apply requested cluster settings').closest('.pf-v6-c-alert') as HTMLElement,
+    ).getByText('Hub refused the label patch.'),
+  ).toBeVisible();
+  expect(writes).toBe(2);
+});
+
+it('uses the requested location when re-enrolling after a conflicting edit', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const user = userEvent.setup();
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  const labels = spoke.spec.maasSpokeConfig.managedCluster.labels;
+  labels['ai-grid/enabled'] = 'false';
+  spoke.status.maasSpokeStatus.managedCluster.aiGridMember = false;
+  let writes = 0;
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, async (path, init) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    if (path === `${workloadRpc}/Update`) {
+      const { object } = JSON.parse(await new Response(init?.body).text());
+      expect(object.spec.maasSpokeConfig.managedCluster.labels.location).toBe(labels.location);
+      expect(object.metadata.version).toBe(spoke.metadata.version);
+      if (++writes === 1) {
+        labels.location = 'another-requested-location';
+        spoke.metadata.version++;
+        return Response.json({ code: 'aborted', message: 'stale version' }, { status: 409 });
+      }
+      labels['ai-grid/enabled'] = 'true';
+      spoke.metadata.version++;
+      return Response.json({ object: spoke });
+    }
+    return unexpectedRequest(path);
+  });
+
+  await user.click(await screen.findByRole('button', { name: 'Add to AI grid' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add cluster to AI grid' });
+  const location = within(dialog).getByRole('textbox', { name: 'Location label' });
+  expect(location).toHaveValue('desired-east');
+  const add = within(dialog).getByRole('button', { name: 'Add' });
+  await user.click(add);
+  expect(await within(dialog).findByText(/Their values are now shown/)).toBeVisible();
+  expect(location).toHaveValue('another-requested-location');
+  await user.click(add);
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(writes).toBe(2);
+  expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
+    expect.objectContaining({ op: 'add', origin: 'fulfillment', stage: 'ready' }),
+  ]);
+});
+
+it('dismisses an open edit when refreshing a deleted registration', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  let deleted = false;
+  const requests = setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, (path) => {
+    if (path === `${workloadRpc}/Get`) {
+      return deleted ? Response.json({ code: 'not_found' }, { status: 404 }) : Response.json({ object: spoke });
+    }
+    return unexpectedRequest(path);
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'Actions for registered' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit AI grid cluster' });
+  deleted = true;
+  act(() => focusManager.setFocused(true));
+
+  expect(await screen.findByText('Cluster not found')).toBeVisible();
+  expect(dialog).not.toBeInTheDocument();
+  expect(screen.queryByTestId('cluster-actions')).not.toBeInTheDocument();
+  expect(requests).toEqual([`${workloadRpc}/Get`, `${workloadRpc}/Get`]);
+});
+
+it('resumes a Fulfillment provisioning watch at its origin after switching the pages to provider', async () => {
+  window.sessionStorage.setItem(
+    watchesKey('tester'),
+    JSON.stringify([
+      {
+        key: 'pending-spoke',
+        id: 'id-a',
+        name: 'registered',
+        subject: 'cluster',
+        op: 'add',
+        origin: 'fulfillment',
+        stage: 'ready',
+        since: Date.now(),
+        role: 'inference',
+        expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference' },
+      },
+    ]),
+  );
+  const requests = setup(gridClustersUrl, true, (path) => {
+    if (path === clustersList) return Response.json({ items: [] });
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spokeFixture('id-a', 'registered', 'hub-a') });
+    return unexpectedRequest(path);
+  });
+  expect(await screen.findByText('Cluster registered is provisioned')).toBeVisible();
+  expect(requests.sort()).toEqual([clustersList, `${workloadRpc}/Get`].sort());
+});
+
+it('clears Fulfillment inventory when the session expires', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  let expired = false;
+  const requests = setup(
+    gridClustersUrl,
+    true,
+    (path) => {
+      if (path === `${workloadRpc}/List`)
+        return expired
+          ? Response.json({ code: 'unauthenticated' }, { status: 401 })
+          : Response.json({ items: [spokeFixture('id-a', 'registered', 'hub-a')] });
+      return unexpectedRequest(path);
+    },
+    undefined,
+    false,
+    () =>
+      expired
+        ? Response.json({ error: 'Session expired' }, { status: 401 })
+        : Response.json({ data: { username: 'tester', groups: [], isProviderAdmin: true } }),
+  );
+  expect(await screen.findByRole('link', { name: 'registered' })).toBeVisible();
+  expired = true;
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('heading', { name: 'Session expired' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'registered' })).not.toBeInTheDocument();
+  expect(requests).not.toContain(clustersList);
+});
+
+it('does not read Fulfillment cluster registrations for a tenant user', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const requests = setup(gridClustersUrl, false, unexpectedRequest);
+  expect(await screen.findByRole('heading', { name: 'No access' })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+it('verifies an unanswered label update through Fulfillment after rolling back to provider', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  const user = userEvent.setup();
+  const before = setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, (path, init) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    if (path === `${workloadRpc}/Update`) {
+      expect(new Headers(init?.headers).get('connect-timeout-ms')).toBe('30000');
+      expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
+        expect.objectContaining({ origin: 'fulfillment', stage: 'sent', id: 'id-a', version: 7 }),
+      ]);
+      return Response.json({ code: 'deadline_exceeded' }, { status: 504 });
+    }
+    return unexpectedRequest(path);
+  });
+  await user.click(await screen.findByRole('button', { name: 'Actions for registered' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit AI grid cluster' });
+  const location = within(dialog).getByRole('textbox', { name: 'Location label' });
+  await user.clear(location);
+  await user.type(location, 'new-location');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Waiting for Fulfillment to confirm changes to cluster registered')).toBeVisible();
+  expect(before.filter((request) => request.endsWith('/Update'))).toEqual([`${workloadRpc}/Update`]);
+
+  cleanup();
+  apiRouting = undefined;
+  spoke.metadata.version = 8;
+  spoke.spec.maasSpokeConfig.managedCluster.labels.location = 'new-location';
+  spoke.status.maasSpokeStatus.managedCluster.locationLabel = 'new-location';
+  const after = setup(gridClustersUrl, true, (path) => {
+    if (path === clustersList) return Response.json({ items: [] });
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    return unexpectedRequest(path);
+  });
+  expect(await screen.findByText('Cluster registered labels reconciled')).toBeVisible();
+  await waitFor(() => expect(after).toContain(clustersList));
+  expect(after).toContain(`${workloadRpc}/Get`);
+  expect(after.every((request) => !request.endsWith('/Update'))).toBe(true);
 });

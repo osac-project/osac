@@ -501,8 +501,9 @@ func (t *task) buildSpec(ctx context.Context, includeAutomaticSecurityGroup bool
 	if err != nil {
 		return osacv1alpha1.ClusterOrderSpec{}, err
 	}
-	operatorNames := make([]string, 0, len(t.cluster.GetSpec().GetAddOnOperators()))
-	for _, operator := range t.cluster.GetSpec().GetAddOnOperators() {
+	operators := t.cluster.GetSpec().GetAddOnOperators().GetItems()
+	operatorNames := make([]string, 0, len(operators))
+	for _, operator := range operators {
 		operatorNames = append(operatorNames, operator.GetName())
 	}
 	spec := osacv1alpha1.ClusterOrderSpec{

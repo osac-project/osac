@@ -15,8 +15,8 @@ import { ServiceError } from '../../api/ConsoleService';
 import { DeleteModal } from '../../components/DeleteModal';
 import { changedMessage, ClusterChangedError } from './ClusterChangedError';
 import { AI_GRID_SUMMARY, removeText } from './clusterInfo';
-import type { ClusterView } from './clusterView';
-import { locationError } from './gridSettings';
+import { observedLabels, type ClusterView } from './clusterView';
+import { locationError, settingsOf } from './gridSettings';
 import { LocationLabelField, ReadOnlyRoleField, RoleField } from './MembershipFields';
 import { roleOf } from './roles';
 
@@ -28,16 +28,13 @@ type Props = MembershipChange & {
   onClose: () => void;
 };
 
-/** The cluster's role label when it's one of ours; otherwise combined for the hub itself. */
-const defaultRole = (cluster: ClusterView): ClusterRole | '' => {
-  return roleOf(cluster.labels)?.value ?? (cluster.name === 'local-cluster' ? 'combined' : '');
-};
+const keptRole = (cluster: ClusterView) => roleOf(cluster.labels)?.value ?? roleOf(observedLabels(cluster))?.value;
 
-/**
- * The role a cluster kept when it was removed from AI grid (Remove drops only `ai-grid/enabled`),
- * which Add shows read-only, as Edit shows the role of a cluster that has one (canSetRole).
- */
-const keptRole = (cluster: ClusterView) => roleOf(cluster.labels)?.value;
+const defaultRole = (cluster: ClusterView): ClusterRole | '' =>
+  keptRole(cluster) ?? (cluster.name === 'local-cluster' ? 'combined' : '');
+
+const membershipLocation = (cluster: ClusterView) =>
+  cluster.registration ? settingsOf(cluster).location : (cluster.location ?? '');
 
 /** An Ingress or Combined cluster, which holds the subscriptions' copies (removeText). */
 const receivesRequests = (cluster: ClusterView) => {
@@ -57,7 +54,7 @@ const errorMessage = (err: unknown, join: boolean) => {
 export const MembershipModal: React.FC<Props> = ({ cluster, join, onConfirm, onClose }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [location, setLocation] = useState(cluster.location ?? '');
+  const [location, setLocation] = useState(() => membershipLocation(cluster));
   const [role, setRole] = useState<ClusterRole | ''>(defaultRole(cluster));
   const [fixedRole, setFixedRole] = useState(keptRole(cluster));
   const [touched, setTouched] = useState({ location: false, role: false });
@@ -81,11 +78,11 @@ export const MembershipModal: React.FC<Props> = ({ cluster, join, onConfirm, onC
       if (
         join &&
         current &&
-        ((current.location ?? '') !== (cluster.location ?? '') || defaultRole(current) !== defaultRole(cluster))
+        (membershipLocation(current) !== membershipLocation(cluster) || keptRole(current) !== fixedRole)
       ) {
         // Someone else set the location or role meanwhile: show theirs rather than send this
         // dialog's choices over them without the user seeing what changed.
-        setLocation(current.location ?? '');
+        setLocation(membershipLocation(current));
         setRole(defaultRole(current));
         setFixedRole(keptRole(current));
         setTouched({ location: false, role: false });

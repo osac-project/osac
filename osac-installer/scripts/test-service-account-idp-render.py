@@ -167,7 +167,7 @@ def check():
     expected = {
         "manage-realm", "manage-users", "view-realm", "view-users",
         "manage-identity-providers", "view-identity-providers",
-        "create-client", "view-clients",
+        "create-client", "view-clients", "manage-clients",
     }
     assert set(controller["clientRoles"]["realm-management"]) == expected
     assert controller["serviceAccountClientId"] == "osac-controller"
@@ -197,13 +197,14 @@ def check():
             "oidc-usersessionmodel-note-mapper",
         }.intersection(set(anonymous["allowed-protocol-mappers"]["config"]["allowed-protocol-mapper-types"]))
         assert "service_account" not in anonymous["allowed-client-templates"]["config"].get("allowed-client-scopes", [])
+        assert candidate["attributes"]["allowedProtocolMapperTypesForClientAdministrators"] == \
+            "oidc-hardcoded-claim-mapper,oidc-audience-mapper"
     setup_documents = [d for d in documents if "kind: ConfigMap\n" in d and "  name: keycloak-password-setup\n" in d]
     assert len(setup_documents) == 1
     setup_document = setup_documents[0]
     setup_script = textwrap.dedent(setup_document.split("  set-passwords.sh: |\n", 1)[1])
     assert "ensure_controller_idp_roles" in setup_script
     assert "role-mappings/clients/${realm_management_id}" in setup_script
-    assert 'keycloak_curl -sf -X DELETE' in setup_script
     assert 'roles/view-clients' in setup_script
     assert 'roles/manage-clients' in setup_script
     assert "ensure_service_account_registration_policies" in setup_script

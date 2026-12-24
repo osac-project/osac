@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ProgressStep, type ProgressStepProps, ProgressStepVariant } from '@patternfly/react-core';
 import { RhUiInProgressIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-in-progress-icon';
 
@@ -6,10 +7,16 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface ResourceProgressStepProps {
   stepId: string;
   title: string;
+  titleContent?: ReactNode;
   stepStatus?: Pick<ProgressStepProps, 'variant' | 'description' | 'isCurrent'>;
 }
 
-const ResourceProgressStep = ({ stepId, title, stepStatus }: ResourceProgressStepProps) => {
+const ResourceProgressStep = ({
+  stepId,
+  title,
+  titleContent,
+  stepStatus,
+}: ResourceProgressStepProps) => {
   const { t } = useTranslation();
   const variant = stepStatus?.variant ?? ProgressStepVariant.default;
   const statusLabel =
@@ -38,7 +45,7 @@ const ResourceProgressStep = ({ stepId, title, stepStatus }: ResourceProgressSte
       description={stepStatus?.description || statusLabel}
       icon={variant === ProgressStepVariant.pending ? <RhUiInProgressIcon /> : undefined}
     >
-      {title}
+      {titleContent ?? title}
     </ProgressStep>
   );
 };

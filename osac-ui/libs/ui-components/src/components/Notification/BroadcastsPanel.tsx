@@ -177,6 +177,7 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
           errorLabel={t('Failed to dismiss the broadcast')}
           title={t('Dismiss broadcast?')}
           confirmLabel={t('Dismiss')}
+          confirmVariant="primary"
           mutation={deleteNotification}
           variables={{ id: dismissing.id }}
           onClose={() => setDismissing(undefined)}

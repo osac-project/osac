@@ -225,6 +225,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
       {confirmDismiss ? (
         <DeleteResourceModal
           resourceName={spec?.title ?? t('Notification')}
+          confirmVariant="primary"
           label={
             isMasterAnnouncement(notification)
               ? t(

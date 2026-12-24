@@ -338,16 +338,16 @@ const InboxTable = () => {
                             isInline
                             onClick={() => setDetailTarget(notification)}
                           >
+                            {/* Truncate measures its parent for the tooltip:
+                                keep the button as the direct parent and carry
+                                the unread weight in a class, not a <strong>. */}
+                            <Truncate
+                              content={title}
+                              className={isUnread ? 'pf-v6-u-font-weight-bold' : undefined}
+                            />
                             {isUnread ? (
-                              <>
-                                <strong>
-                                  <Truncate content={title} />
-                                </strong>
-                                <span className="pf-v6-screen-reader">{t('Unread')}</span>
-                              </>
-                            ) : (
-                              <Truncate content={title} />
-                            )}
+                              <span className="pf-v6-screen-reader">{t('Unread')}</span>
+                            ) : null}
                           </Button>
                           {isAnnouncement ? (
                             <Label color="purple" isCompact>
@@ -388,6 +388,7 @@ const InboxTable = () => {
         <DeleteResourceModal
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
           title={t('Dismiss notification?')}
+          confirmVariant="primary"
           label={
             isMasterAnnouncement(dismissTarget)
               ? t(

@@ -252,8 +252,11 @@ describe('NotificationDetailModal', () => {
     expect(
       within(dialog).getByText('This removes the notification from your inbox.'),
     ).toBeInTheDocument();
+    const confirm = within(dialog).getByRole('button', { name: 'Dismiss' });
+    expect(confirm).toHaveClass('pf-m-primary');
+    expect(confirm).not.toHaveClass('pf-m-danger');
 
-    await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
+    await user.click(confirm);
 
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0].id).toBe('notif-announcement-copy');

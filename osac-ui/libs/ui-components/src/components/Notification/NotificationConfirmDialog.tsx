@@ -20,6 +20,8 @@ interface NotificationConfirmDialogProps {
   errorTitle?: string;
   error?: string;
   confirmLabel: string;
+  /** Confirm-button styling. Real deletes stay danger; dismissals pass primary. */
+  confirmVariant?: 'primary' | 'danger';
   isPending: boolean;
   confirmDisabled?: boolean;
   onConfirm: () => void;
@@ -33,6 +35,7 @@ export const NotificationConfirmDialog = ({
   errorTitle,
   error,
   confirmLabel,
+  confirmVariant = 'danger',
   isPending,
   confirmDisabled = false,
   onConfirm,
@@ -63,7 +66,7 @@ export const NotificationConfirmDialog = ({
       </ModalBody>
       <ModalFooter>
         <Button
-          variant="danger"
+          variant={confirmVariant}
           onClick={onConfirm}
           isDisabled={isPending || confirmDisabled}
           isLoading={isPending}

@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -128,6 +128,19 @@ describe('NotificationSubscriptionsPanel', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for pagerduty-prod' }));
     const deleteItem = await screen.findByRole('menuitem', { name: 'Delete' });
     expect(deleteItem.closest('li')).not.toHaveClass('pf-m-danger');
+  });
+
+  it('keeps the delete-preference confirm danger', async () => {
+    const user = userEvent.setup();
+    renderPanel([makeSubscription()]);
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for pagerduty-prod' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' });
+    expect(confirm).toHaveClass('pf-m-danger');
+    expect(confirm).not.toHaveClass('pf-m-primary');
   });
 
   it('shows the empty state with an add call to action', async () => {

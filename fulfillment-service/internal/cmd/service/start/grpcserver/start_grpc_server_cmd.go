@@ -56,6 +56,7 @@ import (
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/metrics"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
@@ -256,6 +257,7 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs: comma separated canonical IPv4 CIDRs that the "+
 			"provider's infrastructure uses.",
 	)
+	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	billing.AddFlags(flags)
 	pricing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
@@ -296,6 +298,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		subscriptionNamespace         string
 	}
 }
 
@@ -332,6 +335,9 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	catalogOptions, err := pricing.LoadOptions(cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to load catalog pricing options: %w", err)
+	}
+	if err := modelcatalog.ValidateSubscriptionNamespace(c.args.subscriptionNamespace); err != nil {
+		return err
 	}
 	networkingSettings := servers.NetworkingSettings{
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
@@ -1035,6 +1041,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		Services:                  c.args.services,
 		NetworkingSettings:        networkingSettings,
 		QuotaDefaultLimitScanner:  quotaDefaultLimitScanner,
+		SubscriptionNamespace:     c.args.subscriptionNamespace,
 	})
 	if err != nil {
 		return err

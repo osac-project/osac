@@ -52,6 +52,16 @@ func NewModelsGitProjector(writer gitops.Writer, logger *slog.Logger) (*ModelsGi
 	}, nil
 }
 
+// SetSubscriptionNamespace sets the namespace of the objects that the catalog
+// projects for models and subscriptions. Empty keeps
+// DefaultSubscriptionNamespace.
+func (p *ModelsGitProjector) SetSubscriptionNamespace(namespace string) *ModelsGitProjector {
+	if namespace != "" {
+		p.backend.subscriptionNamespace = namespace
+	}
+	return p
+}
+
 func (p *ModelsGitProjector) SetWorkloadClustersClient(client privatev1.WorkloadClustersClient) *ModelsGitProjector {
 	if client == nil {
 		p.backend.workloadClusters = nil

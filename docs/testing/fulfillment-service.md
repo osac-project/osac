@@ -328,6 +328,12 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   Argo CD delivery, and status feedback. Existing models in the Git catalog are
   not imported into the new PostgreSQL table; a populated deployment needs a
   cutover import before switching the Models API to the database-backed path.
+- Subscription GitOps projection follows the same PostgreSQL-backed API and
+  reconciler flow, with unit coverage using private gRPC stubs and a
+  `MemoryWriter`. It has no deployed real-Git, Argo CD, and status-feedback
+  coverage. Existing subscriptions in the Git catalog are not imported into
+  PostgreSQL; populated deployments need a cutover import before switching the
+  Subscriptions API to the database-backed path.
 - Provider-enabled networking and FabricDomain-to-Netris lifecycle need their
   deployed environments. The latter is owned by
   [OSAC-4786](https://redhat.atlassian.net/browse/OSAC-4786).

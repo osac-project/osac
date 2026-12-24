@@ -73,6 +73,12 @@ type ResourceServerDeps struct {
 	// startup publishes them before it builds any server. Set them; a zero
 	// value means networking and BMaaS are off, not that defaults apply.
 	NetworkingSettings servers.NetworkingSettings
+
+	// SubscriptionNamespace is the namespace of the objects that the AI Grid
+	// catalog projects for subscriptions, from the
+	// --ai-grid-subscription-namespace flag. Empty means
+	// modelcatalog.DefaultSubscriptionNamespace.
+	SubscriptionNamespace string
 }
 
 // ResourceServers exposes the constructed servers and shared infrastructure that code outside the
@@ -132,6 +138,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	deps ResourceServerDeps) (*ResourceServers, error) {
 	var privateModelsServer *servers.PrivateModelsServer
 	var privatePlacementClustersServer *servers.PrivatePlacementClustersServer
+	var privateSubscriptionsServer *servers.PrivateSubscriptionsServer
 
 	// The catalog pricing component serves only the catalog servers, so it is built only when one of them is enabled.
 	var catalogPricing *servers.CatalogPricing
@@ -1300,6 +1307,39 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	privatev1.RegisterTenantsServer(registrar, privateTenantsServer)
 	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating private subscriptions server")
+		privateSubscriptionsServer, err = servers.NewPrivateSubscriptionsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Subscription)(nil).ProtoReflect().Descriptor()).
+			SetModelsServer(privateModelsServer).
+			SetTenantsServer(privateTenantsServer).
+			SetNamespace(deps.SubscriptionNamespace).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private subscriptions server: %w", err)
+		}
+		privatev1.RegisterSubscriptionsServer(registrar, privateSubscriptionsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public subscriptions server")
+		subscriptionsServer, err := servers.NewSubscriptionsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			// No delegate: the builder creates a private server with the public
+			// attribution logic, so public creates record the calling user.
+			SetTenantsServer(privateTenantsServer).
+			SetModelsServer(privateModelsServer).
+			SetNamespace(deps.SubscriptionNamespace).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create subscriptions server: %w", err)
+		}
+		publicv1.RegisterSubscriptionsServer(registrar, subscriptionsServer)
+
 		deps.Logger.InfoContext(ctx, "Creating public models server")
 		modelsServer, err := servers.NewModelsServer().
 			SetLogger(deps.Logger).

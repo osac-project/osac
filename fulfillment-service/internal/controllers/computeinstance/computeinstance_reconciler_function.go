@@ -340,28 +340,28 @@ func (t *task) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if object != nil {
+	workloadExists := object != nil
+	if workloadExists {
 		// SSH-key injection is initial-only. Preserve the key already materialized
 		// on the immutable CR instead of depending on the registry entry forever.
 		t.materializedSSHKey = object.Spec.SSHKey
 	}
-	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
+	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, !workloadExists)
 	if err != nil {
 		return err
 	}
 	if !ready {
 		return nil
 	}
-	workloadExists := object != nil
 
 	// Prepare the changes to the spec:
-	spec, err := t.buildSpecWithNetworkAttachments(ctx, object == nil)
+	spec, err := t.buildSpecWithNetworkAttachments(ctx, !workloadExists)
 	if err != nil {
 		return err
 	}
 
 	// Create or update the Kubernetes object:
-	if object == nil {
+	if !workloadExists {
 		objectLabels := map[string]string{
 			labels.ComputeInstanceUuid: t.computeInstance.GetId(),
 		}

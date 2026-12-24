@@ -445,6 +445,21 @@ stamp_ci_overlay_if_present() {
     fi
 }
 
+# Usage: stamp_ci_overlay_csi_driver <values_yaml> <needs_build> <provisional_tag> <final_version> <chart_ref>
+# A rebuilt csi-driver keeps the overlay's source chart and runs this run's
+# provisional image. A pinned one has no source build to match, so it runs
+# its published chart (chart_ref at final_version) and image together.
+stamp_ci_overlay_csi_driver() {
+    local values_yaml="$1" needs_build="$2" provisional_tag="$3" final_version="$4" chart_ref="$5"
+    if [[ "${needs_build}" == "true" ]]; then
+        stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${provisional_tag}"
+        return
+    fi
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.ref' "${chart_ref}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.version' "${final_version}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${final_version}"
+}
+
 # Usage: _chart_slack_rank <chart_name>
 _chart_slack_rank() {
     local chart_name="$1"

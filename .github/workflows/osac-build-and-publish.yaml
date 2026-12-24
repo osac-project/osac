@@ -536,9 +536,10 @@ jobs:
         # ones of a pinned osac-csi-driver). Stamped with osac-csi-driver's
         # final version, which promote-and-publish pushes to GHCR after E2E.
         CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
+        CSI_DRIVER_CHART_REF="oci://ghcr.io/osac-project/charts/csi-driver"
         if [[ -n "${CSI_VERSION}" ]]; then
           stamp_csi_chart_refs "${UMBRELLA_VALUES}" \
-            "oci://ghcr.io/osac-project/charts/csi-driver" \
+            "${CSI_DRIVER_CHART_REF}" \
             "oci://ghcr.io/osac-project/charts/csi-backends" "${CSI_VERSION}"
         else
           echo "::warning::Skipping CSI chart refs — no resolved osac-csi-driver version"
@@ -631,13 +632,13 @@ jobs:
             NB=$(needs_build_for osac-ui)
             stamp_ci_overlay_if_present "${overlay}" '.ui.images.ui' "$(ref_for ghcr.io/osac-project/osac-ui osac-ui "${NB}" "${UI_VER}")"
           fi
-          # The hub csi-driver install in E2E takes its chart from AAP's
-          # project checkout (aap.csiCharts.driver.ref in the overlay), which
-          # is not yet published; only its image needs this run's tag.
+          # The hub csi-driver install in E2E runs a chart and image that
+          # match: a rebuilt driver keeps the overlay's source chart from
+          # AAP's project checkout with this run's image; a pinned one runs
+          # its published chart and image.
           if [[ -n "${CSI_DRIVER_VER}" ]]; then
             NB=$(needs_build_for osac-csi-driver)
-            [[ "${NB}" == "true" ]] && CSI_DRIVER_TAG="${PROVISIONAL_TAG}" || CSI_DRIVER_TAG="${CSI_DRIVER_VER}"
-            stamp_ci_overlay_if_present "${overlay}" '.aap.csiCharts.driver.image.tag' "${CSI_DRIVER_TAG}"
+            stamp_ci_overlay_csi_driver "${overlay}" "${NB}" "${PROVISIONAL_TAG}" "${CSI_DRIVER_VER}" "${CSI_DRIVER_CHART_REF}"
           fi
           echo "Stamped ${overlay} (fields present in that file only)"
         done

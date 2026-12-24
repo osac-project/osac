@@ -626,9 +626,10 @@ unit-tests-osac-metering-schema:
   - '{osac-metering/schema/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The selector policy tests read this repository's workflow callers and the
 # companion runner/decision implementations used by those callers, and render
-# the csi-driver chart the E2E tests select containers from.
+# the csi-driver chart the E2E tests select containers from and the nightly
+# stamping of its vmaas-ci overlay.
 unit-tests-e2e-policy:
-  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/workflows/integration-tests.yml,.github/actions/setup-python/**,pyproject.toml,osac-csi-driver/charts/csi-driver/**,tests/e2e/vmaas/**,tests/integration/maas/**,tests/workflow_policy/**,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
+  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/workflows/integration-tests.yml,.github/actions/setup-python/**,pyproject.toml,osac-csi-driver/charts/csi-driver/**,osac-installer/scripts/nightly-charts.sh,osac-installer/values/vmaas-ci/source-csi-driver.yaml,tests/e2e/vmaas/**,tests/integration/maas/**,tests/workflow_policy/**,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:

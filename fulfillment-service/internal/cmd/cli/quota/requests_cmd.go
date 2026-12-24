@@ -27,6 +27,7 @@ func requestsCmd() *cobra.Command {
 	}
 	result.AddCommand(requestsListCmd())
 	result.AddCommand(requestsCreateCmd())
+	result.AddCommand(requestsDeleteCmd())
 	return result
 }
 
@@ -43,5 +44,11 @@ To request an increase:
 
 {{ bt 3 }}shell
 {{ binary }} --tenant my-tenant quota requests create --dimension compute.vcpus --requested-value 20
+{{ bt 3 }}
+
+To withdraw a pending request:
+
+{{ bt 3 }}shell
+{{ binary }} --tenant my-tenant quota requests delete REQUEST_ID
 {{ bt 3 }}
 `

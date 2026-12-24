@@ -91,6 +91,10 @@ attempt the wrong issuer.
 
 ### What the chart renders
 
+This is the shared-mode topology (the default single-Gateway shape).
+[Split mode](#the-private-gateway-for-the-internal-hostname-osac-8612) moves the internal hostname
+and the private-API listeners to a dedicated private Gateway instead.
+
 * A `Gateway` with six HTTPS listeners on port 443: the external and
   internal hostnames, and the Service names in both spellings —
   `fulfillment-api`, `fulfillment-internal-api`,
@@ -138,9 +142,11 @@ with credentials. Verified live in both directions on OSAC-7867.
 
 ### The installer bridge
 
-In-cluster callers (the UI, the operator, CLI pods) reach the APIs
-through the well-known Service DNS names, so the selectorless Services
-must still resolve to something. The installer's
+In shared mode, in-cluster callers (the UI, the operator, CLI pods)
+reach the APIs through the well-known Service DNS names, so the
+selectorless Services must still resolve to something. In split mode
+the callers dial the private Gateway's own Service instead and the
+bridge serves only the public names. The installer's
 `scripts/gateway-bridge.sh` runs alongside `helm install --wait`, as the
 installing admin, and maintains `EndpointSlice`s that point those
 Services at the ready gateway Pod IPs.

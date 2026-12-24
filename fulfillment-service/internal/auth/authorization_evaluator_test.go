@@ -391,6 +391,104 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(decision.Allowed).To(BeFalse())
 		})
 
+		It("classifies the notifications client as a service account even with administrator claims", func(ctx context.Context) {
+			const issuer = "https://keycloak.example/realms/osac"
+			evaluator, err := newTestEvaluator().SetNotificationsIssuer(issuer).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			// The administrator group does not change the verified notifications client identity.
+			identity := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+			decision, err := evaluateAs(evaluator, ctx, identity, "/osac.private.v1.Notifications/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.ServiceAccountName).To(Equal(identity.Username))
+			Expect(decision.SubjectTenants).To(ContainElement("*"))
+
+			// Without the realm role the client is denied.
+			denied := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, denied, "/osac.private.v1.Notifications/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+		})
+
+		It("grants the notifications client the runtime and signing-secret permissions it calls", func(ctx context.Context) {
+			const issuer = "https://keycloak.example/realms/osac"
+			evaluator, err := newTestEvaluator().SetNotificationsIssuer(issuer).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			identity := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+
+			// Every private method the runtime calls: inbox fan-out, the
+			// matcher's subscription listing and delivery creation, and the
+			// worker's status writes.
+			for _, method := range []string{
+				privatev1.Notifications_Create_FullMethodName,
+				privatev1.NotificationSubscriptions_List_FullMethodName,
+				privatev1.NotificationSubscriptions_Get_FullMethodName,
+				privatev1.NotificationSubscriptions_Update_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_Create_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_List_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_Update_FullMethodName,
+				privatev1.Secrets_Get_FullMethodName,
+			} {
+				decision, err := evaluateAs(evaluator, ctx, identity, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), method)
+			}
+
+			// The signing-secret read is method-scoped: the dedicated reader
+			// role adds no other Secrets access.
+			decision, err := evaluateAs(evaluator, ctx, identity, privatev1.Secrets_List_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+
+			// And the ingest role carries no Secret permissions on its own:
+			// without the realm role no role is assigned at all.
+			withoutRole := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, withoutRole, privatev1.Secrets_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+
+			// A token from another trusted issuer never receives the grants
+			// or the platform scope, even with matching client claims.
+			foreign := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          "https://another-keycloak.example/realms/osac",
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, foreign, privatev1.Secrets_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+			Expect(decision.SubjectTenants).NotTo(ContainElement("*"))
+		})
+
 		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())

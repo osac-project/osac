@@ -51,7 +51,8 @@ jobs:
             {"component": "osac-aap", "chart": "aap"},
             {"component": "osac-csi-driver", "chart": "csi-driver"},
             {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
-            {"component": "osac-metering", "chart": "osac-metering"}
+            {"component": "osac-metering", "chart": "osac-metering"},
+            {"component": "osac-notifications", "chart": "osac-notifications", "values-file": "ci-values.yaml"}
           ]'
           pick() {
             jq -c --arg c "${CHANGED}" \
@@ -227,6 +228,10 @@ jobs:
     - name: Test fulfillment trust rendering
       working-directory: osac-installer
       run: uv run --project .. make fulfillment-trust-render-test
+
+    - name: Test notifications security context rendering
+      working-directory: osac-installer
+      run: make notifications-security-context-test
 
     - name: Test chart name independence
       working-directory: osac-installer

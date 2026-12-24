@@ -628,6 +628,53 @@ metering:
         - key: ca.crt
           param: sslrootcert
 
+# --- Notifications ---
+# Always deployed, like metering: the fulfillment event publisher writes
+# lifecycle notification CloudEvents to the osac.notifications.<tenant>
+# topics unconditionally, so an install without the notifications service
+# silently loses inbox and webhook fan-out. The database wiring points at
+# the secrets this chart's workload-db-secrets template creates: a limited
+# role on the fulfillment service database, not a database of its own.
+notifications:
+  image:
+    repository: ghcr.io/osac-project/osac-notifications
+    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    pullPolicy: Always
+  # Pod security context for the notifications Deployment. The client-secret
+  # volume mounts group-readable (0440) and the image runs as 65532:65532, so
+  # platforms that assign no fsGroup (kind has no SCC) must override this
+  # with fsGroup: 65532; OpenShift's restricted SCC assigns its own.
+  podSecurityContext: {}
+  database:
+    # The URL is read from this Secret key; the service mounts the client
+    # certificate files the URL references from the connection below.
+    urlSecret:
+      name: osac-db-notifications-config
+      key: url
+    connection:
+    - secret:
+        name: osac-db-notifications-client-cert
+        items:
+        - key: tls.crt
+          param: sslcert
+        - key: tls.key
+          param: sslkey
+        - key: ca.crt
+          param: sslrootcert
+  fulfillment:
+    # In-cluster address of the fulfillment internal API Service.
+    address: "fulfillment-internal-api:8001"
+    # tpl is applied at render time -- {{ .Values.global.clusterDomain }}
+    # expands via global.clusterDomain. Platforms that don't set it (e.g.
+    # kind) must override this explicitly, like the other service clients.
+    issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
+    # Created in the OSAC namespace by the osac-infra create-credentials
+    # hook from the Keycloak client osac-notifications.
+    credentials:
+      secretName: osac-notifications-credentials
+      clientIdKey: client-id
+      clientSecretKey: client-secret
+
 # --- Bare Metal Fulfillment Operator CRDs ---
 bmfCrds: {}
 

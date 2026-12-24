@@ -38,6 +38,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/credentials/oauth"
 
+	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/consumer"
 	"github.com/osac-project/osac/osac-notifications/internal/dlq"
 	"github.com/osac-project/osac/osac-notifications/internal/drain"
@@ -65,6 +66,8 @@ func main() {
 			"SASL/SCRAM-SHA-512 username")
 		kafkaSASLPassFile = flag.String("kafka-sasl-password-file", envOr("KAFKA_SASL_PASSWORD_FILE", ""),
 			"Path to file containing the SASL password")
+		kafkaTopicPrefix = flag.String("kafka-topic-prefix", envOr("KAFKA_TOPIC_PREFIX", cevent.DefaultTopicPrefix),
+			"Ingest topic prefix; must match the KafkaUser ACLs and the fulfillment event publisher")
 		dbURL         = flag.String("db-url", os.Getenv("DATABASE_URL"), "Postgres URL for notification_intent")
 		grpcAddr      = flag.String("fulfillment-grpc", envOr("FULFILLMENT_GRPC", "localhost:8000"), "Private fulfillment gRPC address")
 		grpcPlaintext = flag.Bool("fulfillment-grpc-plaintext", envOr("FULFILLMENT_GRPC_PLAINTEXT", "false") == "true", "Use insecure gRPC")
@@ -83,6 +86,10 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := cevent.SetTopicPrefix(*kafkaTopicPrefix); err != nil {
+		logger.Error("kafka topic prefix", slog.Any("error", err))
+		os.Exit(1)
+	}
 	if *dbURL == "" {
 		logger.Error("db-url / DATABASE_URL is required")
 		os.Exit(1)

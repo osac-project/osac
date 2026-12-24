@@ -264,6 +264,9 @@ func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 	if err = s.validateUpdatePaths(ctx, object, mask); err != nil {
 		return nil, err
 	}
+	if err = s.rejectNotificationsSpecChanges(ctx, mask); err != nil {
+		return nil, err
+	}
 	// Clear auto_paused from the merged candidate.
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
 		func(_ context.Context, _, candidate *privatev1.NotificationSubscription) error {
@@ -409,6 +412,27 @@ func (s *PrivateNotificationSubscriptionsServer) deleteSigningSecret(ctx context
 			slog.Any("error", err),
 		)
 		return err
+	}
+	return nil
+}
+
+// rejectNotificationsSpecChanges holds the osac-notifications client to
+// status-only subscription Updates. The seeded role grants the whole Update
+// method; the worker only writes status.auto_paused and
+// status.last_delivery_status, so every other path is denied here to keep the
+// client from changing webhook targets, filters, or pause state in any tenant.
+func (s *PrivateNotificationSubscriptionsServer) rejectNotificationsSpecChanges(
+	ctx context.Context, mask *fieldmaskpb.FieldMask) error {
+	if !auth.IsNotificationsClient(ctx) {
+		return nil
+	}
+	for _, path := range mask.GetPaths() {
+		switch normalizeFieldMaskPath(path) {
+		case "status.auto_paused", "status.last_delivery_status":
+		default:
+			return grpcstatus.Errorf(grpccodes.PermissionDenied,
+				"the notifications client can only update subscription status")
+		}
 	}
 	return nil
 }

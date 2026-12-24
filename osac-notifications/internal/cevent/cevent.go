@@ -31,7 +31,11 @@ const (
 	extSeverity           = "severity"
 	extMatchSubscriptions = "osacmatchsubscriptions"
 
-	TopicPrefix = "osac.notifications."
+	// DefaultTopicPrefix is the ingest topic prefix shared with the
+	// fulfillment event publisher and the KafkaUser ACLs. Installations that
+	// override the chart's global.notificationTopicPrefix must pass the same
+	// value to the process (KAFKA_TOPIC_PREFIX).
+	DefaultTopicPrefix = "osac.notifications."
 
 	// Bound id/source so intent inserts stay within the Postgres index limit.
 	MaxIDLen     = 1024
@@ -40,10 +44,32 @@ const (
 
 var (
 	typePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
-	// TopicPattern matches ingest topics and excludes DLQ topics
+	// topicPattern matches ingest topics and excludes DLQ topics
 	// (e.g. osac.notifications.dlq.<tenant>).
-	TopicPattern = regexp.MustCompile(`^osac\.notifications\.[^.]+$`)
+	topicPattern = regexp.MustCompile(`^` + regexp.QuoteMeta(DefaultTopicPrefix) + `[^.]+$`)
+	// topicPrefix is the configurable ingest topic prefix.
+	topicPrefix = DefaultTopicPrefix
 )
+
+// SetTopicPrefix overrides the ingest topic prefix used for topic matching,
+// tenant extraction, and DLQ topic names. It must be called before the
+// consumer, ingest, or DLQ publishers start. The prefix must end with a dot.
+func SetTopicPrefix(prefix string) error {
+	if prefix == "" {
+		prefix = DefaultTopicPrefix
+	}
+	if !strings.HasSuffix(prefix, ".") {
+		return fmt.Errorf("topic prefix %q must end with a dot", prefix)
+	}
+	topicPrefix = prefix
+	topicPattern = regexp.MustCompile(`^` + regexp.QuoteMeta(prefix) + `[^.]+$`)
+	return nil
+}
+
+// TopicPrefix returns the configured ingest topic prefix.
+func TopicPrefix() string {
+	return topicPrefix
+}
 
 // Recipient is an inbox target from CE data.recipients.
 type Recipient struct {
@@ -92,15 +118,16 @@ type Accepted struct {
 
 // TopicMatches reports whether topic is an ingest topic (not DLQ).
 func TopicMatches(topic string) bool {
-	return TopicPattern.MatchString(topic)
+	return topicPattern.MatchString(topic)
 }
 
-// TenantFromTopic extracts the tenant suffix from osac.notifications.<tenant>.
+// TenantFromTopic extracts the tenant suffix from <prefix><tenant>.
 func TenantFromTopic(topic string) (string, error) {
-	if !strings.HasPrefix(topic, TopicPrefix) {
-		return "", fmt.Errorf("topic %q does not use prefix %q", topic, TopicPrefix)
+	prefix := TopicPrefix()
+	if !strings.HasPrefix(topic, prefix) {
+		return "", fmt.Errorf("topic %q does not use prefix %q", topic, prefix)
 	}
-	tenant := strings.TrimPrefix(topic, TopicPrefix)
+	tenant := strings.TrimPrefix(topic, prefix)
 	if tenant == "" || strings.Contains(tenant, ".") {
 		return "", fmt.Errorf("topic %q is not a single-tenant ingest topic", topic)
 	}

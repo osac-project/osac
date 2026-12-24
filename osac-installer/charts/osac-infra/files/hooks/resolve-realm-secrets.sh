@@ -21,7 +21,8 @@ if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}"; then
         --from-literal=osac-admin="$(openssl rand -base64 18)" \
         --from-literal=osac-csi-driver="$(openssl rand -base64 18)" \
         --from-literal=osac-ui-backend="$(openssl rand -base64 18)" \
-        --from-literal=osac-mcp-exchange="$(openssl rand -base64 18)"
+        --from-literal=osac-mcp-exchange="$(openssl rand -base64 18)" \
+        --from-literal=osac-notifications="$(openssl rand -base64 18)"
 else
     # Upgrade path: add osac-csi-driver key if the Secret exists but predates
     # this client (i.e. was created before OSAC-4261).
@@ -38,6 +39,17 @@ else
         oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
             -p "{\"data\":{\"osac-ui-backend\":\"$(printf '%s' "${UI_BACKEND_NEW}" | base64 -w0)\"}}"
     fi
+    # Upgrade path: add osac-notifications key if the Secret predates this
+    # client. A failed read aborts instead of patching: a transient API
+    # error must not rotate a live client credential.
+    NOTIFICATIONS_KEY=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-notifications}') \
+        || { echo "ERROR: failed to read ${SECRET_NAME}" >&2; exit 1; }
+    if [[ -z "${NOTIFICATIONS_KEY}" ]]; then
+        echo "Patching ${SECRET_NAME} to add osac-notifications key..."
+        NOTIFICATIONS_NEW=$(openssl rand -base64 18)
+        oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
+            -p "{\"data\":{\"osac-notifications\":\"$(printf '%s' "${NOTIFICATIONS_NEW}" | base64 -w0)\"}}"
+    fi
     ensure_mcp_exchange_secret "${NAMESPACE}" "${SECRET_NAME}"
 fi
 
@@ -47,11 +59,13 @@ CONTROLLER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath
 ADMIN_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-admin}' | base64 -d)
 CSI_DRIVER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-csi-driver}' | base64 -d)
 UI_BACKEND_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-ui-backend}' | base64 -d)
+NOTIFICATIONS_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-notifications}' | base64 -d)
 
 [[ -n "${CONTROLLER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-controller key" >&2; exit 1; }
 [[ -n "${ADMIN_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-admin key" >&2; exit 1; }
 [[ -n "${CSI_DRIVER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-csi-driver key" >&2; exit 1; }
 [[ -n "${UI_BACKEND_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-ui-backend key" >&2; exit 1; }
+[[ -n "${NOTIFICATIONS_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-notifications key" >&2; exit 1; }
 
 REALM_ADMIN_USERNAME="${REALM_ADMIN_USERNAME:-admin}"
 REALM_ADMIN_PASSWORD="${REALM_ADMIN_PASSWORD:?REALM_ADMIN_PASSWORD must be set}"
@@ -109,6 +123,7 @@ sed \
     -e "s#__OSAC_ADMIN_CLIENT_SECRET__#${ADMIN_SECRET}#" \
     -e "s#__OSAC_CSI_DRIVER_CLIENT_SECRET__#${CSI_DRIVER_SECRET}#" \
     -e "s#__OSAC_UI_BACKEND_CLIENT_SECRET__#${UI_BACKEND_SECRET}#" \
+    -e "s#__OSAC_NOTIFICATIONS_CLIENT_SECRET__#${NOTIFICATIONS_SECRET}#" \
     -e "s#__OSAC_REALM_ADMIN_USERNAME__#$(escape_sed_replacement "$(json_escape_string "${REALM_ADMIN_USERNAME}")")#" \
     -e "s#__OSAC_REALM_ADMIN_PASSWORD__#$(escape_sed_replacement "$(json_escape_string "${REALM_ADMIN_PASSWORD}")")#" \
     -e "s#__OSAC_UI_URL__#$(escape_sed_replacement "${OSAC_UI_URL}")#g" \

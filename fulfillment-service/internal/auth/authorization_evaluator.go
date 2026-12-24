@@ -33,6 +33,7 @@ type EvaluatorBuilder struct {
 	roleLoader               RoleLoader
 	permissionCatalog        *catalog.Catalog
 	aapSecretReaderIssuer    string
+	notificationsIssuer      string
 }
 
 // RoleLoader reads the live Roles with the specified IDs and owning tenants.
@@ -135,6 +136,7 @@ type RoleEvaluator struct {
 	roleLoader               RoleLoader
 	permissionCatalog        *catalog.Catalog
 	aapSecretReaderIssuer    string
+	notificationsIssuer      string
 }
 
 // NewEvaluator creates a new Evaluator that can be used to evaluate authorization decisions.
@@ -173,10 +175,24 @@ func (b *EvaluatorBuilder) SetAAPSecretReaderIssuer(value string) *EvaluatorBuil
 	return b
 }
 
+// SetNotificationsIssuer binds the osac-notifications grants to the deployment
+// issuer. An empty value disables the grants.
+func (b *EvaluatorBuilder) SetNotificationsIssuer(value string) *EvaluatorBuilder {
+	b.notificationsIssuer = value
+	return b
+}
+
 // ResolveAAPSecretReaderIssuer selects a configured OIDC issuer for the reader
 // grant. An empty result disables the grant when there is no unique default.
 func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
 	return resolveGrantIssuer(trustedIssuers, configuredIssuer, "AAP Secret reader")
+}
+
+// ResolveNotificationsIssuer selects a configured OIDC issuer for the
+// osac-notifications grants. An empty result disables the grants when there is
+// no unique default.
+func ResolveNotificationsIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	return resolveGrantIssuer(trustedIssuers, configuredIssuer, "notifications client")
 }
 
 // ResolveControllerOAuthIssuer selects the trusted issuer used by the
@@ -255,6 +271,7 @@ func (b *EvaluatorBuilder) Build() (*RoleEvaluator, error) {
 		roleLoader:               loader,
 		permissionCatalog:        permissions,
 		aapSecretReaderIssuer:    b.aapSecretReaderIssuer,
+		notificationsIssuer:      b.notificationsIssuer,
 	}, nil
 }
 

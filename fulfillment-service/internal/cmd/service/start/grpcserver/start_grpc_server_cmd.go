@@ -186,6 +186,13 @@ func Cmd() *cobra.Command {
 			"With multiple trusted issuers, the grant requires an explicit selection.",
 	)
 	flags.StringVar(
+		&runner.args.notificationsIssuer,
+		"notifications-issuer",
+		"",
+		"Trusted OIDC issuer for the osac-notifications client grants. Defaults to the sole trusted issuer. "+
+			"With multiple trusted issuers, the grants require an explicit selection.",
+	)
+	flags.StringVar(
 		&runner.args.controllerOAuthIssuer,
 		"controller-oauth-issuer",
 		"",
@@ -281,6 +288,7 @@ type runnerContext struct {
 		externalAuthAddress      string
 		trustedTokenIssuers      []string
 		aapSecretReaderIssuer    string
+		notificationsIssuer      string
 		controllerOAuthIssuer    string
 		bootstrapAdminIssuer     string
 		tenancyLogic             string
@@ -312,6 +320,12 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	)
 	if err != nil {
 		return fmt.Errorf("failed to resolve AAP Secret reader issuer: %w", err)
+	}
+	notificationsIssuer, err := auth.ResolveNotificationsIssuer(
+		c.args.trustedTokenIssuers, c.args.notificationsIssuer,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to resolve notifications client issuer: %w", err)
 	}
 	controllerOAuthIssuer, err := auth.ResolveControllerOAuthIssuer(
 		c.args.trustedTokenIssuers, c.args.controllerOAuthIssuer,
@@ -348,6 +362,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if bootstrapAdminIssuer == "" {
 		c.logger.WarnContext(ctx, "User RoleBinding authorization and cloud provider admin bootstrap are disabled because no trusted issuer was selected",
 			slog.String("issuer_flag", "--bootstrap-admin-issuer"))
+	}
+	if notificationsIssuer == "" {
+		c.logger.WarnContext(ctx, "osac-notifications client authorization is disabled because no trusted issuer was selected",
+			slog.String("issuer_flag", "--notifications-issuer"))
 	}
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
@@ -614,6 +632,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetUserRoleBindings(bootstrapAdminIssuer, database.LoadUserRoleBindings).
 		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
+		SetNotificationsIssuer(notificationsIssuer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create authorization evaluator: %w", err)

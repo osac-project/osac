@@ -6,6 +6,7 @@ echo "Creating per-instance databases for prefix '${INSTANCE_PREFIX}'..."
 SERVICE_DB="${INSTANCE_PREFIX}_service"
 METERING_DB="${INSTANCE_PREFIX}_metering"
 AUDIT_CONSUMER_ROLE="${INSTANCE_PREFIX}_audit_consumer"
+NOTIFICATIONS_ROLE="${INSTANCE_PREFIX}_notifications"
 
 for db in "$SERVICE_DB" "$METERING_DB"; do
     echo "Ensuring role and database: ${db}"
@@ -36,6 +37,22 @@ DO \$\$ BEGIN
 END \$\$;
 
 GRANT CONNECT ON DATABASE ${SERVICE_DB} TO ${AUDIT_CONSUMER_ROLE};
+SQL
+
+# The notifications service shares the fulfillment service database with
+# its own limited login role; the table grants live in a fulfillment
+# migration, like the audit consumer's.
+psql -v ON_ERROR_STOP=1 -d postgres <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='${NOTIFICATIONS_ROLE}') THEN
+    CREATE ROLE ${NOTIFICATIONS_ROLE} LOGIN;
+    RAISE NOTICE 'Created role ${NOTIFICATIONS_ROLE}';
+  ELSE
+    RAISE NOTICE 'Role ${NOTIFICATIONS_ROLE} already exists';
+  END IF;
+END \$\$;
+
+GRANT CONNECT ON DATABASE ${SERVICE_DB} TO ${NOTIFICATIONS_ROLE};
 SQL
 
 echo "Database initialization complete."

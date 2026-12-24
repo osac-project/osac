@@ -51,7 +51,6 @@ gatewayapi:
 
 keycloak:
   enabled: true
-  realmOverwrite: true
   hostname: "keycloak.keycloak.svc.cluster.local"
   # uiUrl is the browser-facing base URL of the OSAC UI (scheme://host[:port],
   # no trailing path). It is substituted into the osac-ui client's rootUrl,

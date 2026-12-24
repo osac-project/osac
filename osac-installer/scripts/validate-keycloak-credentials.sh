@@ -126,6 +126,7 @@ case "${args}" in
   *"-o jsonpath="*osac-admin*)      printf '%s' "$(printf 'admin-secret' | base64)" ;;
   *"-o jsonpath="*osac-csi-driver*) printf '%s' "$(printf 'csi-driver-secret' | base64)" ;;
   *"-o jsonpath="*osac-ui-backend*) printf '%s' "$(printf 'ui-backend-secret' | base64)" ;;
+  *"-o jsonpath="*osac-notifications*) printf '%s' "$(printf 'notifications-secret' | base64)" ;;
   *"-o jsonpath={.metadata.resourceVersion}"*osac-aap-secret-reader*) printf '1|%s' "$(printf 'aap-reader-fixture' | base64)" ;;
   *"-o jsonpath="*osac-aap-secret-reader*) printf '%s' "$(printf 'aap-reader-fixture' | base64)" ;;
   *"create secret"*)                exit 0 ;;
@@ -169,6 +170,115 @@ sys.exit(0 if decoded == os.environ['EXPECTED_REALM_PASSWORD'] else 1)
 else
     fail "resolve-realm-secrets.sh did not produce ${TMP_DIR}/realm-resolved.json"
 fi
+
+echo "=== Test 4b: resolve-realm-secrets upgrade path patches only after a successful read ==="
+# The upgrade path must separate a failed Secret read from a successful read
+# of an empty key: a transient API error used to fall through to the patch
+# branch and rotate a live client credential. The stub oc reports an existing
+# Secret, serves fixed values for every key except osac-notifications (driven
+# by the scenario env vars below), records patch payloads, and logs calls.
+mkdir -p "${TMP_DIR}/upgradebin" "${TMP_DIR}/ocstate"
+cat >"${TMP_DIR}/upgradebin/oc" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"${OC_CALL_LOG}"
+args="$*"
+if [[ "${args}" == *"-o jsonpath="* ]]; then
+  case "${args}" in
+    *osac-controller*)       printf '%s' "$(printf 'controller-secret' | base64)"; exit 0 ;;
+    *osac-admin*)            printf '%s' "$(printf 'admin-secret' | base64)"; exit 0 ;;
+    *osac-csi-driver*)
+      if [[ -n "${CSI_READ_FAIL:-}" ]]; then
+        echo "The connection to the server 127.0.0.1:1 was refused" >&2
+        exit 1
+      fi
+      printf '%s' "$(printf 'csi-driver-secret' | base64)"; exit 0 ;;
+    *osac-ui-backend*)      printf '%s' "$(printf 'ui-backend-secret' | base64)"; exit 0 ;;
+    *osac-aap-secret-reader*) printf '%s' "$(printf 'aap-reader-fixture' | base64)"; exit 0 ;;
+    *osac-mcp-exchange*)     printf 'resourceVersion=42 osac-mcp-exchange=%s' "$(printf 'mcp-fixture' | base64)"; exit 0 ;;
+    *osac-notifications*)
+      if [[ -n "${NOTIFICATIONS_READ_FAIL:-}" ]]; then
+        echo "The connection to the server 127.0.0.1:1 was refused" >&2
+        exit 1
+      fi
+      if [[ -f "${OC_STATE_DIR}/patched-notifications" ]]; then
+        cat "${OC_STATE_DIR}/patched-notifications"; exit 0
+      fi
+      [[ -n "${NOTIFICATIONS_PRESENT:-}" ]] && printf '%s' "$(printf 'notifications-secret' | base64)"
+      exit 0
+      ;;
+  esac
+fi
+if [[ "${args}" == *"patch secret"* ]]; then
+  prev=""
+  for a in "$@"; do
+    if [[ "${prev}" == "-p" && "${a}" == *'"osac-notifications"'* ]]; then
+      value="${a##*\"osac-notifications\":\"}"
+      value="${value%%\"*}"
+      printf '%s' "${value}" >"${OC_STATE_DIR}/patched-notifications"
+    fi
+    prev="${a}"
+  done
+fi
+exit 0
+EOF
+chmod +x "${TMP_DIR}/upgradebin/oc"
+
+cat >"${TMP_DIR}/realm-upgrade-raw.json" <<'EOF'
+{"client": "__OSAC_NOTIFICATIONS_CLIENT_SECRET__"}
+EOF
+
+# scenario: "" (key missing), "present", "read-fail"
+run_chart_upgrade_resolver() {
+    local scenario="$1"
+    local env_prefix=""
+    if [[ "${scenario}" == present ]]; then env_prefix="NOTIFICATIONS_PRESENT=1"; fi
+    if [[ "${scenario}" == read-fail ]]; then env_prefix="NOTIFICATIONS_READ_FAIL=1"; fi
+    rm -f "${TMP_DIR}/realm-upgrade-resolved.json" "${TMP_DIR}/ocstate/patched-notifications"
+    : >"${TMP_DIR}/upgrade-calls.log"
+    # The scenario prefix stays unquoted: it is either empty or one VAR=1 word.
+    # shellcheck disable=SC2086
+    env ${env_prefix} \
+        OC_CALL_LOG="${TMP_DIR}/upgrade-calls.log" \
+        OC_STATE_DIR="${TMP_DIR}/ocstate" \
+        PATH="${TMP_DIR}/upgradebin:${PATH}" \
+        REALM_RAW_PATH="${TMP_DIR}/realm-upgrade-raw.json" \
+        REALM_OUTPUT_PATH="${TMP_DIR}/realm-upgrade-resolved.json" \
+        REALM_ADMIN_USERNAME="demo-admin" \
+        REALM_ADMIN_PASSWORD="admin-pw" \
+        OSAC_UI_URL="https://osac-ui-osac.apps.example.com" \
+        bash "${CHART_DIR}/files/hooks/resolve-realm-secrets.sh" 2>&1
+}
+
+patches() { grep -c 'patch secret' "${TMP_DIR}/upgrade-calls.log" || true; }
+
+# 4b.1: the key exists -- nothing is patched and the stored value is used.
+if out="$(run_chart_upgrade_resolver present)"; then
+    [[ -f "${TMP_DIR}/realm-upgrade-resolved.json" ]] || fail "upgrade: resolver wrote no realm with an existing key"
+    [[ "$(patches)" == 0 ]] || fail "upgrade: patched the Secret although the key exists"
+    grep -qF 'notifications-secret' "${TMP_DIR}/realm-upgrade-resolved.json" \
+        || fail "upgrade: resolved realm does not carry the stored notifications secret"
+else
+    fail "upgrade: resolver failed with an existing notifications key: ${out}"
+fi
+
+# 4b.2: the key is missing after a successful read -- exactly one patch.
+if out="$(run_chart_upgrade_resolver missing)"; then
+    [[ "$(patches)" == 1 ]] || fail "upgrade: expected exactly one patch for a missing key, got $(patches)"
+    [[ -f "${TMP_DIR}/ocstate/patched-notifications" ]] || fail "upgrade: patch was not recorded"
+    patched=$(base64 -d <"${TMP_DIR}/ocstate/patched-notifications")
+    grep -qF "${patched}" "${TMP_DIR}/realm-upgrade-resolved.json" \
+        || fail "upgrade: resolved realm does not carry the patched notifications secret"
+else
+    fail "upgrade: resolver failed for a missing notifications key: ${out}"
+fi
+
+# 4b.3: the read fails -- the resolver aborts without patching.
+if out="$(run_chart_upgrade_resolver read-fail)"; then
+    fail "upgrade: a failed notifications read did not fail the resolver"
+fi
+grep -q 'failed to read keycloak-client-secrets' <<<"${out}" \
+    || fail "upgrade: a failed read does not say why: ${out}"
+[[ "$(patches)" == 0 ]] || fail "upgrade: a failed read patched the Secret anyway"
 
 echo "=== Test 5: demo-user reset-password JSON body handles quote/backslash chars ==="
 # Extracts and executes the ACTUAL embedded set-passwords.sh scripts (not a
@@ -332,6 +442,77 @@ sys.exit(0 if decoded == os.environ['EXPECTED_REALM_PASSWORD'] else 1)
     else
         fail "Static reference manifest's resolve-realm-secrets script did not produce a resolved realm.json"
     fi
+fi
+
+echo "=== Test 6b: static resolver upgrade path patches only after a successful read ==="
+# Same upgrade-path contract as the chart copy, against the extracted static
+# script: a failed read of an existing Secret must abort the init container
+# without patching, for both the osac-csi-driver and osac-notifications keys,
+# and a successful read of a missing key still patches.
+if [[ -n "${STATIC_RESOLVE_SCRIPT}" ]]; then
+    cp "${TMP_DIR}/realm-upgrade-raw.json" "${TMP_DIR}/static-upgrade-raw.json"
+    STATIC_UPGRADE_REDIRECTED=$(printf '%s' "${STATIC_RESOLVE_SCRIPT}" | sed \
+        -e "s#/realm-raw/realm\.json#${TMP_DIR}/static-upgrade-raw.json#g" \
+        -e "s#/realm/realm\.json#${TMP_DIR}/static-upgrade-resolved.json#g")
+    echo "${STATIC_UPGRADE_REDIRECTED}" > "${TMP_DIR}/extracted-static-upgrade.sh"
+
+    # scenario: "" (key missing), "present", "read-fail", "csi-read-fail"
+    run_static_upgrade_resolver() {
+        local scenario="$1"
+        local env_prefix=""
+        if [[ "${scenario}" == present ]]; then env_prefix="NOTIFICATIONS_PRESENT=1"; fi
+        if [[ "${scenario}" == read-fail ]]; then env_prefix="NOTIFICATIONS_READ_FAIL=1"; fi
+        if [[ "${scenario}" == csi-read-fail ]]; then env_prefix="CSI_READ_FAIL=1"; fi
+        rm -f "${TMP_DIR}/static-upgrade-resolved.json" "${TMP_DIR}/ocstate/patched-notifications"
+        : >"${TMP_DIR}/upgrade-calls.log"
+        # The scenario prefix stays unquoted: it is either empty or one VAR=1 word.
+        # shellcheck disable=SC2086
+        env ${env_prefix} \
+            OC_CALL_LOG="${TMP_DIR}/upgrade-calls.log" \
+            OC_STATE_DIR="${TMP_DIR}/ocstate" \
+            PATH="${TMP_DIR}/upgradebin:${PATH}" \
+            REALM_ADMIN_USERNAME="demo-admin" \
+            REALM_ADMIN_PASSWORD="admin-pw" \
+            OSAC_UI_URL="https://osac-ui-osac.apps.example.com" \
+            bash "${TMP_DIR}/extracted-static-upgrade.sh" 2>&1
+    }
+
+    # 6b.1: both keys exist -- nothing is patched and the stored value is used.
+    if out="$(run_static_upgrade_resolver present)"; then
+        [[ -f "${TMP_DIR}/static-upgrade-resolved.json" ]] || fail "static upgrade: resolver wrote no realm with existing keys"
+        [[ "$(patches)" == 0 ]] || fail "static upgrade: patched the Secret although the keys exist"
+        grep -qF 'notifications-secret' "${TMP_DIR}/static-upgrade-resolved.json" \
+            || fail "static upgrade: resolved realm does not carry the stored notifications secret"
+    else
+        fail "static upgrade: resolver failed with existing keys: ${out}"
+    fi
+
+    # 6b.2: the notifications key is missing after a successful read -- one patch.
+    if out="$(run_static_upgrade_resolver missing)"; then
+        [[ "$(patches)" == 1 ]] || fail "static upgrade: expected exactly one patch for a missing key, got $(patches)"
+        [[ -f "${TMP_DIR}/ocstate/patched-notifications" ]] || fail "static upgrade: patch was not recorded"
+        patched=$(base64 -d <"${TMP_DIR}/ocstate/patched-notifications")
+        grep -qF "${patched}" "${TMP_DIR}/static-upgrade-resolved.json" \
+            || fail "static upgrade: resolved realm does not carry the patched notifications secret"
+    else
+        fail "static upgrade: resolver failed for a missing notifications key: ${out}"
+    fi
+
+    # 6b.3: the notifications read fails -- abort without patching.
+    if out="$(run_static_upgrade_resolver read-fail)"; then
+        fail "static upgrade: a failed notifications read did not fail the resolver"
+    fi
+    grep -q 'failed to read keycloak-client-secrets' <<<"${out}" \
+        || fail "static upgrade: a failed read does not say why: ${out}"
+    [[ "$(patches)" == 0 ]] || fail "static upgrade: a failed notifications read patched the Secret anyway"
+
+    # 6b.4: the csi-driver read fails -- abort without patching.
+    if out="$(run_static_upgrade_resolver csi-read-fail)"; then
+        fail "static upgrade: a failed csi-driver read did not fail the resolver"
+    fi
+    grep -q 'failed to read keycloak-client-secrets' <<<"${out}" \
+        || fail "static upgrade: a failed csi-driver read does not say why: ${out}"
+    [[ "$(patches)" == 0 ]] || fail "static upgrade: a failed csi-driver read patched the Secret anyway"
 fi
 
 echo "=== Test 7: static deployment.yaml sources credentials via secretKeyRef, not literals ==="

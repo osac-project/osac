@@ -277,6 +277,7 @@ jobs:
             fulfillment-service/Containerfile \
             osac-operator/Containerfile \
             osac-metering/metering-service/Containerfile \
+            osac-notifications/Containerfile \
             bare-metal-fulfillment-operator/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
       - name: Prepare CaaS integration environment
@@ -496,6 +497,7 @@ jobs:
             fulfillment-service/Containerfile \
             osac-operator/Containerfile \
             osac-metering/metering-service/Containerfile \
+            osac-notifications/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Configure the billing integration stub
@@ -655,6 +657,7 @@ jobs:
           osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
             osac-operator/Containerfile \
             osac-metering/metering-service/Containerfile \
+            osac-notifications/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Run integration tests
@@ -774,6 +777,7 @@ jobs:
             bare-metal-fulfillment-operator/Containerfile \
             osac-operator/Containerfile \
             osac-metering/metering-service/Containerfile \
+            osac-notifications/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Download BMF test images
@@ -996,6 +1000,7 @@ jobs:
             fulfillment-service/Containerfile \
             osac-operator/Containerfile \
             osac-metering/metering-service/Containerfile \
+            osac-notifications/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Build fulfillment-service image from PR
@@ -1022,6 +1027,14 @@ jobs:
           docker build --build-arg GODEBUG=http2client=0 -t localhost/metering-service:it -f osac-metering/metering-service/Containerfile .
           kind load docker-image localhost/metering-service:it --name osac-dev
 
+      - name: Build osac-notifications image from PR
+        if: inputs.kind == 'it-osac-installer'
+        env:
+          CONTAINER_TOOL: docker
+        run: |
+          docker build --build-arg GODEBUG=http2client=0 -t localhost/osac-notifications:it -f osac-notifications/Containerfile .
+          kind load docker-image localhost/osac-notifications:it --name osac-dev
+
       - name: Deploy charts
         if: inputs.kind == 'it-osac-installer'
         env:
@@ -1036,7 +1049,10 @@ jobs:
           --set operator.image.pullPolicy=IfNotPresent
           --set metering.image.repository=localhost/metering-service
           --set metering.image.tag=it
-          --set metering.image.pullPolicy=Never"
+          --set metering.image.pullPolicy=Never
+          --set notifications.image.repository=localhost/osac-notifications
+          --set notifications.image.tag=it
+          --set notifications.image.pullPolicy=Never"
 
       # Networking installation checks (NetworkClass step and private API,
       # admission policy, provider networking flag):
@@ -1109,7 +1125,10 @@ jobs:
           --set operator.image.pullPolicy=IfNotPresent
           --set metering.image.repository=localhost/metering-service
           --set metering.image.tag=it
-          --set metering.image.pullPolicy=Never"
+          --set metering.image.pullPolicy=Never
+          --set notifications.image.repository=localhost/osac-notifications
+          --set notifications.image.tag=it
+          --set notifications.image.pullPolicy=Never"
 
       # The rerun of the NetworkClass step must leave the networking
       # installation exactly as the first install did.

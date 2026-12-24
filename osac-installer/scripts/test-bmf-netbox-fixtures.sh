@@ -26,6 +26,19 @@ if [[ -z "$oauth_credentials" ]]; then
         --dry-run=client -o yaml | annotate_fixture_resource | kubectl create -n "$NS" -f -
 fi
 
+# This suite runs without Keycloak (netbox-infra-values.yaml disables it), so
+# the osac-infra credentials hook never creates the client Secret the always
+# deployed notifications service mounts. Stub it the same way: the service
+# only has to start here, and its token exchange against the fixture issuer
+# stays lazy. Existing secrets survive, as for the controller above.
+notifications_credentials=$(kubectl get secret -n "$NS" osac-notifications-credentials --ignore-not-found -o name)
+if [[ -z "$notifications_credentials" ]]; then
+    notifications_secret=$(openssl rand -hex 24)
+    kubectl create secret generic osac-notifications-credentials -n "$NS" \
+        --from-literal=client-id=osac-notifications --from-literal=client-secret="$notifications_secret" \
+        --dry-run=client -o yaml | annotate_fixture_resource | kubectl create -n "$NS" -f -
+fi
+
 descriptors=$(mktemp)
 trap 'rm -f -- "$descriptors"' EXIT
 go -C "$bmf_dir" run ./test/integration/testdata/secretapifixture > "$descriptors"

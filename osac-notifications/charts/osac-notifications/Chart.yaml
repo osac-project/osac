@@ -1,0 +1,6 @@
+apiVersion: v2
+name: osac-notifications
+description: OSAC Notifications Service — consumes notification CloudEvents from Kafka and fans them out to tenant inboxes and webhooks
+type: application
+version: 0.0.0
+appVersion: "0.0.0"

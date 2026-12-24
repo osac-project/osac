@@ -292,7 +292,6 @@ keycloak:
   adminUsername: admin
   adminPassword: ""          # Generated randomly by init container (OSAC-2115)
   defaultUserPassword: ""    # Set on all test/demo users
-  realmOverwrite: false      # Set to true to force-overwrite realm on restart
   images:
     keycloak: quay.io/keycloak/keycloak:26.8.4
     postgres: quay.io/sclorg/postgresql-18-c10s:c10s
@@ -325,14 +324,18 @@ oc get secret keycloak-admin-credentials -n keycloak \
 
 The realm is imported at startup via `--import-realm`. An init container
 (`resolve-realm-secrets.sh`) runs first to inject randomized client secrets
-into the realm.json before Keycloak starts.
+into the realm.json before Keycloak starts. Keycloak skips the import when
+the `osac` realm already exists, so upgrades never overwrite a live realm's
+configuration.
 
 The realm source is bundled in the chart at
 `osac-installer/charts/osac-prereqs/files/realm.json`.
 
-To force a re-import of the realm (e.g. after config changes), set
-`keycloak.realmOverwrite: true` and run `helm upgrade`, then set it back to
-`false`.
+Bundled-realm changes that must reach existing installs are applied by
+`osac-infra` reconcile hooks on every install and upgrade, not by
+re-importing the realm — for example the `osac-api` client scope and the
+`osac-notifications` client. For any other realm change, edit the existing
+realm through the Keycloak administration console or CLI.
 
 ### Upgrade (Helm)
 

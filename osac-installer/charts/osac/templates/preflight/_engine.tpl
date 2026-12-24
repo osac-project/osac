@@ -124,6 +124,8 @@ Release Secrets are read by name, newest first, instead of listing the namespace
 {{- end -}}
 {{/* The metering service is always deployed. */}}
 {{- $_ := set $features "metering" true -}}
+{{/* The notifications service is always deployed. */}}
+{{- $_ := set $features "notifications" true -}}
 {{/*
 Secrets the release creates itself (directly or through its Certificates). The
 database ones are named off osac.pgPrefix, a fixed literal, and not off
@@ -131,7 +133,7 @@ osac.fullname, which changes with the release and chart names; the db-init
 certificate follows the fullname.
 */}}
 {{- $pg := include "osac.pgPrefix" $root -}}
-{{- $owned := list (printf "%s-db-config" $pg) (printf "%s-db-client-cert" $pg) (printf "%s-db-metering-config" $pg) (printf "%s-db-metering-client-cert" $pg) (printf "%s-db-init-cert" (include "osac.fullname" $root)) -}}
+{{- $owned := list (printf "%s-db-config" $pg) (printf "%s-db-client-cert" $pg) (printf "%s-db-metering-config" $pg) (printf "%s-db-metering-client-cert" $pg) (printf "%s-db-notifications-config" $pg) (printf "%s-db-notifications-client-cert" $pg) (printf "%s-db-init-cert" (include "osac.fullname" $root)) -}}
 {{- if include "osac.provisionFulfillmentKafkaUser" $root -}}
   {{- $owned = append $owned (include "osac.fulfillmentKafkaSecretName" $root) -}}
 {{- end -}}

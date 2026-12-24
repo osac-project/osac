@@ -2209,6 +2209,104 @@ var _ = Describe("Private secrets server", func() {
 				Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(credentialData))
 			})
 
+			It("limits the notifications client to signing Secrets and denies everything else", func() {
+				const clientID = "osac-notifications"
+				const issuer = "https://keycloak.example/realms/osac"
+				evaluator, err := auth.NewEvaluator().SetNotificationsIssuer(issuer).Build()
+				Expect(err).NotTo(HaveOccurred())
+				interceptor, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
+				Expect(err).NotTo(HaveOccurred())
+				readTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+				Expect(err).NotTo(HaveOccurred())
+				reader, err := NewPrivateSecretsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(readTenancy).
+					SetSecretStore(mockStore).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				notificationsCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+					"iss":                issuer,
+					"azp":                clientID,
+					"client_id":          clientID,
+					"preferred_username": "service-account-" + clientID,
+					"realm_access":       map[string]any{"roles": []any{clientID}},
+				}})
+
+				create := func(tenant, name string, secretType privatev1.SecretType, data map[string][]byte) *privatev1.Secret {
+					mockStore.EXPECT().Store(gomock.Any(), tenant, "", name, data).Return(nil)
+					created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+						Object: privatev1.Secret_builder{
+							Metadata: privatev1.Metadata_builder{Tenant: tenant, Name: name}.Build(),
+							Type:     secretType,
+							Data:     data,
+						}.Build(),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					return created.GetObject()
+				}
+				get := func(callerCtx context.Context, secret *privatev1.Secret) (any, error) {
+					identity, err := auth.ExtractAuthContext(auth.TokenFromContext(callerCtx))
+					Expect(err).NotTo(HaveOccurred())
+					subject, err := evaluator.ResolveSubject(callerCtx, identity, privatev1.Secrets_Get_FullMethodName)
+					Expect(err).NotTo(HaveOccurred())
+					callerCtx = auth.ContextWithSubject(callerCtx, subject)
+					request := privatev1.SecretsGetRequest_builder{Id: secret.GetId()}.Build()
+					return interceptor.UnaryServer(callerCtx, request,
+						&grpc.UnaryServerInfo{FullMethod: privatev1.Secrets_Get_FullMethodName},
+						func(ctx context.Context, _ any) (any, error) { return reader.Get(ctx, request) })
+				}
+
+				// The webhook signing Secrets the worker reads are ordinary
+				// VALUE Secrets in each subscription's tenant, readable
+				// only while a live subscription references them.
+				signingData := map[string][]byte{"value": []byte("whsec-fixture")}
+				signing := create(testTenant, "whsec-fixture-subscription", privatev1.SecretType_SECRET_TYPE_VALUE, signingData)
+				tx, txErr := database.TxFromContext(ctx)
+				Expect(txErr).NotTo(HaveOccurred())
+				_, err = tx.Exec(ctx,
+					`insert into notification_subscriptions (id, name, tenant, data) values ($1, $2, $3, $4)`,
+					"sub-fixture-1", "fixture-subscription", testTenant,
+					fmt.Sprintf(`{"spec":{},"status":{"signing_secret":{"id":%q}}}`, signing.GetId()))
+				Expect(err).NotTo(HaveOccurred())
+				mockStore.EXPECT().Fetch(gomock.Any(), testTenant, "", "whsec-fixture-subscription").Return(signingData, nil)
+				response, err := get(notificationsCtx, signing)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(signingData))
+
+				// An unrelated VALUE Secret in the same tenant is denied:
+				// the grant covers only referenced signing Secrets.
+				unreferencedData := map[string][]byte{"value": []byte("opaque-fixture")}
+				unreferenced := create(testTenant, "unreferenced-value", privatev1.SecretType_SECRET_TYPE_VALUE, unreferencedData)
+				_, err = get(notificationsCtx, unreferenced)
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+				// The scoped reader grant must not expose protected classes,
+				// like the AAP reader.
+				credentialData := map[string][]byte{"client_secret": []byte("fixture")}
+				for _, protected := range []*privatev1.Secret{
+					create(testTenant, breakGlassCredentialsSecretName,
+						privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						map[string][]byte{"password": []byte("fixture")}),
+					create(auth.SharedTenant, "service-account-credential",
+						privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, credentialData),
+				} {
+					// No Vault fetch is expected for any denied read.
+					_, err := get(notificationsCtx, protected)
+					Expect(status.Code(err)).To(Equal(codes.PermissionDenied), "secret %s", protected.GetMetadata().GetName())
+				}
+
+				// Without the realm role the client has no Secrets access.
+				withoutRoleCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+					"iss":                issuer,
+					"azp":                clientID,
+					"preferred_username": "service-account-" + clientID,
+					"realm_access":       map[string]any{"roles": []any{"tenant-user"}},
+				}})
+				_, err = get(withoutRoleCtx, signing)
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			})
+
 			It("Fetches data from vault", func() {
 				mockStore.EXPECT().
 					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).

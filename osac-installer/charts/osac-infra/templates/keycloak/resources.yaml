@@ -156,6 +156,8 @@ data:
 {{ $.Files.Get "files/hooks/ensure-mcp-exchange-secret.sh" | indent 4 }}
   reconcile-aap-reader-client.sh: |
 {{ $.Files.Get "files/hooks/reconcile-aap-reader-client.sh" | indent 4 }}
+  reconcile-notifications-client.sh: |
+{{ $.Files.Get "files/hooks/reconcile-notifications-client.sh" | indent 4 }}
   keycloak-json.py: |
 {{ $.Files.Get "files/hooks/keycloak-json.py" | indent 4 }}
 ---
@@ -500,10 +502,6 @@ spec:
         {{- if .Values.certs.caBundle.configMap }}
         - name: KC_TRUSTSTORE_PATHS
           value: "/etc/keycloak/truststore/ca-bundle.pem"
-        {{- end }}
-        {{- if .Values.keycloak.realmOverwrite }}
-        - name: KC_SPI_IMPORT_REALM_FILE_STRATEGY
-          value: OVERWRITE
         {{- end }}
         {{- range .Values.keycloak.extraEnv }}
         - name: {{ .name | quote }}

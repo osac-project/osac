@@ -39,6 +39,17 @@ def main() -> None:
                     sys.exit(f"Required client scope {name} is missing from the realm.")
                 additions.append(f"PUT {kind} {scope_ids[name]}")
         print("\n".join(removals + additions))
+    elif action == "role-definition":
+        path, role_name = args
+        with open(path, encoding="utf-8") as source:
+            role = next(r for r in json.load(source)["roles"]["realm"] if r["name"] == role_name)
+        json.dump(role, sys.stdout, separators=(",", ":"))
+    elif action == "user-id":
+        print(json.load(sys.stdin)["id"])
+    elif action == "has-realm-role":
+        role_name = args[0]
+        names = {role["name"] for role in json.load(sys.stdin)}
+        sys.exit(0 if role_name in names else 1)
     elif action == "escape-string":
         print(json.dumps(args[0])[1:-1])
     else:

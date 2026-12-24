@@ -45,6 +45,7 @@ jobs:
           osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
             bare-metal-fulfillment-operator/Containerfile \
             osac-metering/metering-service/Containerfile \
+            osac-notifications/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Build and save images
@@ -52,7 +53,7 @@ jobs:
         run: |
           make -C osac-installer bmf-test-images PLATFORM=kind PROFILE=dev CONTAINER_TOOL=docker SUITE=bmf-netbox
           docker save -o "$RUNNER_TEMP/bmf-integration-images.tar" \
-            localhost/bmf-operator:it localhost/metering-service:it
+            localhost/bmf-operator:it localhost/metering-service:it localhost/osac-notifications:it
       - name: Upload integration test images
         id: upload
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

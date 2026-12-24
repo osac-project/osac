@@ -639,6 +639,7 @@ from PostgreSQL, and expands each Role's permission rules against the permission
 | Platform service client | The Keycloak `osac-admin` and `osac-controller` clients select the system `platform-service` Role. The authorized client and service-account username must match. |
 | Kubernetes service account | An account listed by `--emergency-service-accounts` in the server namespace selects the system `kubernetes-emergency` Role. Other Kubernetes service accounts have standard permissions scoped to their namespace. |
 | AAP Secret reader | The dedicated Keycloak client selects the system `aap-secret-reader` Role for private `Secrets/Get`. Fulfillment verifies the issuer, audience, client claims, and service-account username. The Secret server enforces its type and ownership restrictions. |
+| OSAC notifications | The `osac-notifications` service client with the `osac-notifications` realm role selects the system `osac-notifications` Role for private inbox fan-out and subscription/delivery access across tenants. `Secrets/Get` alone also selects the dedicated `osac-notifications-secret-reader` Role for reading webhook signing Secrets; the Secret server denies it protected credential classes, like the AAP reader. |
 | Platform CSI driver | The matching `osac-csi-driver` service client with the `osac-csi-driver` realm role selects the system `osac-csi-driver` Role with private Volume permissions across tenants. |
 | Managed service account | The live account, credential Secret, and RoleBindings determine the Role assignment and tenant. |
 

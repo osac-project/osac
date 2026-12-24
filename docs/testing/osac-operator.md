@@ -55,6 +55,16 @@ same fixtures as osac-aap; the DHCP lease result is parsed against the input
 MAC and Subnet IPAM. NetworkAttachment overlay delete/detach, other
 delete/detach tasks, SecurityGroup and FabricDomain shapes remain unbound.
 
+Physical NetworkAttachment tasks run one at a time per Fabric Manager. Unit
+tests cover the Lease (a restart, an abandoned Lease, a stalled holder),
+Envtest the controller and two engines that contend for the Lease through the
+real API server, and the Kind `SUITE=bmf` phase two applies with an operator
+restart while a job runs. AAP and Fabric outcomes are simulated in all of them.
+Unresolved: deletes on the deployed operator, two leader-electing replicas (no
+follow-up yet), and concurrent port moves on a live Fabric Manager
+([OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843),
+[OSAC-7604](https://redhat.atlassian.net/browse/OSAC-7604)).
+
 ExternalIP Envtest specs verify that allocation sends the stable Fulfillment API
 ID separately from Kubernetes `metadata.uid`, and that a failed release retains
 the address and finalizer until a retry succeeds. They use the in-memory AAP;

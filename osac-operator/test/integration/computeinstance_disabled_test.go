@@ -77,6 +77,7 @@ type aapCapture struct {
 					Labels     map[string]string `json:"labels"`
 				} `json:"vm_network"`
 				Resource struct {
+					ID       string `json:"id"`
 					Metadata struct {
 						Labels map[string]string `json:"labels"`
 					} `json:"metadata"`

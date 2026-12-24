@@ -103,6 +103,49 @@ describe('OSACWizardFooter', () => {
     expect(alert).toHaveTextContent(expectedMessage);
   });
 
+  it('does not rerun the reset effect when the callback identity changes', () => {
+    const onErrorReset = vi.fn();
+    const footer = (callback: () => void) => (
+      <Formik<FormValues> initialValues={{ name: '' }} onSubmit={() => Promise.resolve()}>
+        <FieldValidationProvider>
+          <Wizard
+            navAriaLabel="Wizard steps"
+            footer={
+              <OSACWizardFooter
+                onCancel={vi.fn()}
+                stepHasErrors={() => false}
+                error={undefined}
+                onErrorReset={callback}
+              />
+            }
+          >
+            <WizardStep id="review" name="Review">
+              <div />
+            </WizardStep>
+          </Wizard>
+        </FieldValidationProvider>
+      </Formik>
+    );
+
+    const { rerender } = renderWithProviders(
+      footer(() => {
+        onErrorReset();
+      }),
+      {
+        routerEntries: ['/'],
+      },
+    );
+    expect(onErrorReset).toHaveBeenCalledTimes(1);
+
+    rerender(
+      footer(() => {
+        onErrorReset();
+      }),
+    );
+
+    expect(onErrorReset).toHaveBeenCalledTimes(1);
+  });
+
   it('disables the create button while Formik submission is pending', async () => {
     let resolveSubmit!: () => void;
     const onSubmit = vi.fn(

@@ -24,6 +24,8 @@ const makeNotification = (
   kind: NotificationKind,
   state: NotificationState,
   title: string,
+  recipientId = 'user-1',
+  scope?: NotificationScope,
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -37,11 +39,12 @@ const makeNotification = (
       severity: NotificationSeverity.WARNING,
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
-      recipientId: kind === NotificationKind.ANNOUNCEMENT ? '' : 'user-1',
+      recipientId,
       scope:
-        kind === NotificationKind.ANNOUNCEMENT
+        scope ??
+        (kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
-          : NotificationScope.UNSPECIFIED,
+          : NotificationScope.UNSPECIFIED),
       title,
       description: `${title} description`,
       state,
@@ -135,21 +138,68 @@ describe('NotificationDetailModal', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('does not offer read actions for announcements', () => {
+  it('shows the State row for an announcement copy like any other row', () => {
     renderModal(
       makeNotification(
         'notif-announcement-1',
         NotificationKind.ANNOUNCEMENT,
-        NotificationState.UNSPECIFIED,
+        NotificationState.UNREAD,
         'Planned maintenance',
       ),
     );
 
-    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Mark as unread' })).not.toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: /Planned maintenance/ });
+    expect(within(dialog).getByText('State')).toBeInTheDocument();
+    expect(within(dialog).getByText('Unread')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark as read' })).toBeInTheDocument();
   });
 
-  it('warns that dismissing an announcement deletes it for its audience', async () => {
+  it('marks an unread announcement copy as read from the footer', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    const onClose = vi.fn();
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNREAD,
+        'Planned maintenance',
+      ),
+      onClose,
+      (request) => updates.push(request),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0].object?.id).toBe('notif-announcement-1');
+    expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
+    expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('offers mark as unread for a read announcement copy', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.READ,
+        'Planned maintenance',
+      ),
+      vi.fn(),
+      (request) => updates.push(request),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark as unread' }));
+
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0].object?.spec?.state).toBe(NotificationState.UNREAD);
+    expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
+  });
+
+  it('warns that dismissing a master announcement deletes it for its audience', async () => {
     const user = userEvent.setup();
     const deletes: NotificationsDeleteRequest[] = [];
     renderModal(
@@ -158,6 +208,7 @@ describe('NotificationDetailModal', () => {
         NotificationKind.ANNOUNCEMENT,
         NotificationState.UNSPECIFIED,
         'Planned maintenance',
+        '',
       ),
       vi.fn(),
       undefined,
@@ -178,5 +229,53 @@ describe('NotificationDetailModal', () => {
 
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0].id).toBe('notif-announcement-1');
+  });
+
+  it('warns that dismissing a personal copy only removes it from the inbox', async () => {
+    const user = userEvent.setup();
+    const deletes: NotificationsDeleteRequest[] = [];
+    renderModal(
+      makeNotification(
+        'notif-announcement-copy',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNREAD,
+        'Planned maintenance',
+        'user-1',
+        NotificationScope.PLATFORM,
+      ),
+      vi.fn(),
+      undefined,
+      (request) => deletes.push(request),
+      { role: 'tenant-user' },
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Dismiss notification?/ });
+    expect(
+      within(dialog).getByText('This removes the notification from your inbox.'),
+    ).toBeInTheDocument();
+    const confirm = within(dialog).getByRole('button', { name: 'Dismiss' });
+    expect(confirm).toHaveClass('pf-m-primary');
+    expect(confirm).not.toHaveClass('pf-m-danger');
+
+    await user.click(confirm);
+
+    await waitFor(() => expect(deletes).toHaveLength(1));
+    expect(deletes[0].id).toBe('notif-announcement-copy');
+  });
+
+  it('does not let provider admins dismiss tenant-scope announcements', () => {
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNSPECIFIED,
+        'Planned maintenance',
+        '',
+      ),
+    );
+
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
   });
 });

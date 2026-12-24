@@ -28,7 +28,7 @@ import {
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import {
   canDismiss,
-  isInboxKind,
+  isMasterAnnouncement,
   notificationResourcePath,
 } from '@osac/ui-components/components/Notification/notifications';
 import {
@@ -86,7 +86,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
   const kind = spec?.kind ?? NotificationKind.UNSPECIFIED;
   const presentation = severityPresentation[severity];
-  const isInbox = isInboxKind(kind);
   const isAnnouncement = kind === NotificationKind.ANNOUNCEMENT;
   const resourcePath = notificationResourcePath(spec?.object);
   const resourceKind = spec?.object?.object?.case;
@@ -161,12 +160,10 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                     <Timestamp value={notification.metadata?.creationTimestamp} />
                   </DescriptionListDescription>
                 </DescriptionListGroup>
-                {isInbox ? (
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('State')}</DescriptionListTerm>
-                    <DescriptionListDescription>{state}</DescriptionListDescription>
-                  </DescriptionListGroup>
-                ) : null}
+                <DescriptionListGroup>
+                  <DescriptionListTerm>{t('State')}</DescriptionListTerm>
+                  <DescriptionListDescription>{state}</DescriptionListDescription>
+                </DescriptionListGroup>
                 {isAnnouncement ? (
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Scope')}</DescriptionListTerm>
@@ -195,7 +192,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
           </Stack>
         </ModalBody>
         <ModalFooter>
-          {isInbox && spec?.state === NotificationState.UNREAD ? (
+          {spec?.state === NotificationState.UNREAD ? (
             <Button
               variant="secondary"
               isDisabled={updateResource.isPending}
@@ -205,7 +202,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
               {t('Mark as read')}
             </Button>
           ) : null}
-          {isInbox && spec?.state === NotificationState.READ ? (
+          {spec?.state === NotificationState.READ ? (
             <Button
               variant="secondary"
               isDisabled={updateResource.isPending}
@@ -216,7 +213,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
             </Button>
           ) : null}
           {canDismiss(notification, role) ? (
-            <Button variant="danger" onClick={() => setConfirmDismiss(true)}>
+            <Button variant="secondary" onClick={() => setConfirmDismiss(true)}>
               {t('Dismiss')}
             </Button>
           ) : null}
@@ -228,8 +225,9 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
       {confirmDismiss ? (
         <DeleteResourceModal
           resourceName={spec?.title ?? t('Notification')}
+          confirmVariant="primary"
           label={
-            isAnnouncement
+            isMasterAnnouncement(notification)
               ? t(
                   'This deletes the announcement for everyone in its audience. This cannot be undone.',
                 )

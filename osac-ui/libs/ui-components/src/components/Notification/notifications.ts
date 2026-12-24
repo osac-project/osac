@@ -9,13 +9,16 @@ import {
 } from '@osac/types';
 import type { UserRole } from '@osac/ui-components/shellTypes';
 
-import { type CelFilter, celRequired } from '../../api/cel';
+import { type CelBuilder, type CelFilter, celRequired } from '../../api/cel';
 
 /**
  * Route for a role's notification inbox. Roles without an inbox route must not
  * see the masthead bell or a drawer that links nowhere.
  */
 export const notificationsPathForRole = (role: UserRole | undefined): string | undefined => {
+  if (role === 'admin') {
+    return '/admin/notifications';
+  }
   if (role === 'tenant-admin' || role === 'tenant-user') {
     return '/notifications';
   }
@@ -66,31 +69,41 @@ export const canDismissAnnouncement = (
   return false;
 };
 
-/** Inbox items may be dismissed by their reader; announcements follow the scope role rules. */
+/**
+ * Inbox items may be dismissed by their reader, and so may a per-user
+ * announcement copy: it is an ordinary personal row, so its owner dismisses
+ * it whatever the scope. Masters keep the scope role rules.
+ */
 export const canDismiss = (notification: Notification, role: UserRole): boolean => {
-  if (isInboxKind(notification.spec?.kind)) {
+  if (isInboxKind(notification.spec?.kind) || notification.spec?.recipientId !== '') {
     return true;
   }
   return canDismissAnnouncement(role, notification.spec?.scope);
 };
 
+/** True for the master announcement row: the audience-wide management record with no recipient. */
+export const isMasterAnnouncement = (notification: Notification): boolean =>
+  notification.spec?.kind === NotificationKind.ANNOUNCEMENT && !notification.spec?.recipientId;
+
+/**
+ * CEL clause matching rows that are content for the caller. Master
+ * announcements are management records; the server still returns them to
+ * platform and tenant admins, so every "my rows" surface excludes them
+ * explicitly by recipient id (absent reads as the empty string).
+ */
+export const ownRowClause = (filter: CelBuilder<Notification>): CelFilter<Notification> =>
+  filter.or(
+    filter.field('spec.kind').notEquals(NotificationKind.ANNOUNCEMENT),
+    filter.field('spec.recipientId').notEquals(''),
+  );
+
 type NotificationsListFilterCriteria = {
-  kind?: NotificationKind;
+  kinds?: NotificationKind[];
+  scope?: NotificationScope;
   severity?: NotificationSeverity[];
   state?: NotificationState[];
   search?: string;
 };
-
-/** Inbox list filter: only kinds that appear in a user's inbox (announcements are banners). */
-export const inboxListFilter = (
-  criteria: NotificationsListFilterCriteria,
-): CelFilter<Notification> =>
-  celRequired<Notification>((filter) =>
-    filter.and(
-      filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
-      notificationsListFilter(criteria),
-    ),
-  );
 
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
@@ -101,7 +114,11 @@ export const notificationsListFilter = (
 ): CelFilter<Notification> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,
+    criteria.kinds?.length ||
+    criteria.scope !== undefined ||
+    criteria.severity?.length ||
+    criteria.state?.length ||
+    search,
   );
 
   if (!hasCriteria) {
@@ -111,8 +128,11 @@ export const notificationsListFilter = (
   return celRequired<Notification>((filter) => {
     const clauses: CelFilter<Notification>[] = [];
 
-    if (criteria.kind !== undefined) {
-      clauses.push(filter.field('spec.kind').equals(criteria.kind));
+    if (criteria.kinds?.length) {
+      clauses.push(filter.field('spec.kind').isIn(criteria.kinds));
+    }
+    if (criteria.scope !== undefined) {
+      clauses.push(filter.field('spec.scope').equals(criteria.scope));
     }
     if (criteria.severity?.length) {
       clauses.push(filter.field('spec.severity').isIn(criteria.severity));
@@ -123,18 +143,38 @@ export const notificationsListFilter = (
     if (search) {
       clauses.push(filter.field('spec.title').contains(search));
     }
-
     return filter.and(...clauses);
   });
 };
 
-/** Every unread row for the signed-in user, announcement copies included. */
-export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
-  filter.field('spec.state').equals(NotificationState.UNREAD),
-);
+/**
+ * List filter for the "my rows" surfaces (inbox page and bell drawer): the
+ * caller's own rows, master announcements excluded, plus the usual criteria.
+ * Both surfaces use this, so their content stays identical by construction.
+ */
+export const myRowsListFilter = (
+  criteria: NotificationsListFilterCriteria,
+): CelFilter<Notification> =>
+  celRequired<Notification>((filter) =>
+    filter.and(ownRowClause(filter), notificationsListFilter(criteria)),
+  );
 
-export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>(
-  (filter) => filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+/**
+ * List filter for the Broadcasts tab: master announcement rows only (empty
+ * recipient id). An optional scope pins platform or tenant masters.
+ */
+export const masterAnnouncementsFilter = (scope?: NotificationScope): CelFilter<Notification> =>
+  celRequired<Notification>((filter) =>
+    filter.and(
+      filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+      filter.field('spec.recipientId').equals(''),
+      scope === undefined ? undefined : filter.field('spec.scope').equals(scope),
+    ),
+  );
+
+/** Every unread row for the signed-in user: announcement copies in, masters out. */
+export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
+  filter.and(ownRowClause(filter), filter.field('spec.state').equals(NotificationState.UNREAD)),
 );
 
 /** Matches deliveries for one subscription. `spec.subscription.id` is a message chain, and cel() types it. */
@@ -151,6 +191,9 @@ export const severityInFilter = (
 ): CelFilter<Notification> =>
   celRequired<Notification>((filter) => filter.field('spec.severity').isIn(severities));
 
+export const kindInFilter = (kinds: readonly NotificationKind[]): CelFilter<Notification> =>
+  celRequired<Notification>((filter) => filter.field('spec.kind').isIn(kinds));
+
 // Oneof case names as generated by protobuf-es (camelCase).
 export const notificationResourcePath = (
   ref: NotificationObjectReference | undefined,
@@ -158,19 +201,15 @@ export const notificationResourcePath = (
   const object = ref?.object;
   switch (object?.case) {
     case 'cluster':
-      return object.value.id ? `/clusters/${encodeURIComponent(object.value.id)}` : undefined;
+      return `/clusters/${encodeURIComponent(object.value.id)}`;
     case 'computeInstance':
-      return object.value.id ? `/vms/${encodeURIComponent(object.value.id)}` : undefined;
+      return `/vms/${encodeURIComponent(object.value.id)}`;
     case 'bareMetalInstance':
-      return object.value.id ? `/bare-metal/${encodeURIComponent(object.value.id)}` : undefined;
+      return `/bare-metal/${encodeURIComponent(object.value.id)}`;
     case 'subnet':
-      return object.value.id
-        ? `/networking/subnets/${encodeURIComponent(object.value.id)}`
-        : undefined;
+      return `/networking/subnets/${encodeURIComponent(object.value.id)}`;
     case 'virtualNetwork':
-      return object.value.id
-        ? `/networking/virtual-networks/${encodeURIComponent(object.value.id)}`
-        : undefined;
+      return `/networking/virtual-networks/${encodeURIComponent(object.value.id)}`;
     // No external-IP details route exists yet; the list page is the only navigable destination, so the id is unused.
     case 'externalIp':
       return '/networking/external-ips';

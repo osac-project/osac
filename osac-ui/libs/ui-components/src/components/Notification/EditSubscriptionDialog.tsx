@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   Alert,
   Button,
+  ExpandableSection,
   Modal,
   ModalBody,
   ModalFooter,
@@ -13,11 +14,7 @@ import {
 import { Formik } from 'formik';
 import * as Yup from 'yup';
 
-import {
-  type NotificationSubscription,
-  NotificationSubscriptionChannelType,
-  NotificationSubscriptions,
-} from '@osac/types';
+import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
 import { useUpdateResource } from '@osac/ui-components/api/use-resource';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
@@ -26,10 +23,8 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
-
-/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
-const MAX_FILTER_LENGTH = 2048;
+import { subscriptionSummary, subscriptionValuesFromFilter } from './CreateWizard/utils';
+import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
 
 interface EditSubscriptionDialogProps {
   subscription: NotificationSubscription;
@@ -62,9 +57,17 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
     [t],
   );
 
+  const channel = subscription.spec?.channel;
+  const storedFilter = subscription.spec?.filter;
+  if (!channel || storedFilter === undefined) {
+    // The server contract stores a spec/channel on every subscription; a
+    // missing one is a bug, not a state to paper over.
+    throw new Error('notification subscription is missing its spec/channel');
+  }
+
   const initialValues = {
-    target: subscription.spec?.channel?.target ?? '',
-    filter: subscription.spec?.filter ?? '',
+    target: channel.target,
+    filter: storedFilter,
   };
 
   return (
@@ -72,89 +75,100 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
       variant={ModalVariant.medium}
       isOpen
       onClose={onClose}
-      aria-label={t('Edit notification rule')}
+      aria-label={t('Edit notification preference')}
     >
       <Formik
         initialValues={initialValues}
         validationSchema={validationSchema}
         onSubmit={async (values) => {
-          // channel.type must travel with the update object; the server validates it.
+          // channel.type travels with the update object because the server
+          // validates the mask; only changed spec props are sent.
+          const spec: { channel?: { type: typeof channel.type; target: string }; filter?: string } =
+            {};
+          if (values.target !== channel.target) {
+            spec.channel = { type: channel.type, target: values.target };
+          }
+          if (values.filter !== storedFilter) {
+            spec.filter = values.filter;
+          }
           try {
             await updateSubscription.mutateAsync({
               object: {
                 id: subscription.id,
-                spec: {
-                  channel: {
-                    type:
-                      subscription.spec?.channel?.type ??
-                      NotificationSubscriptionChannelType.WEBHOOK,
-                    target: values.target,
-                  },
-                  filter: values.filter,
-                },
+                spec,
               },
             });
-            addToast({ title: t('Notification rule updated'), variant: 'success' });
+            addToast({ title: t('Notification preference updated'), variant: 'success' });
             onClose();
           } catch {
             // The mutation error is rendered between the form and the footer.
           }
         }}
       >
-        {({ isSubmitting, isValid, submitForm }) => (
-          <>
-            <ModalHeader title={t('Edit notification rule')} />
-            <ModalBody>
-              <Stack hasGutter>
-                <StackItem>
-                  <OsacForm>
-                    <TextField
-                      name="target"
-                      label={t('Webhook URL')}
-                      fieldId="edit-subscription-target"
-                      isRequired
-                      helperText={t('An https endpoint that receives the webhook POST.')}
-                    />
-                    <TextAreaField
-                      name="filter"
-                      label={t('Filter (CEL)')}
-                      fieldId="edit-subscription-filter"
-                      isRequired
-                      rows={4}
-                      helperText={t(
-                        'CEL expression over a notification, for example this.spec.severity in [2, 3].',
-                      )}
-                    />
-                  </OsacForm>
-                </StackItem>
-                {updateSubscription.error ? (
+        {({ values, isSubmitting, isValid, submitForm }) => {
+          // An unchanged Save would send an empty spec and an empty update
+          // mask; require an actual change before submitting.
+          const hasChanges = values.target !== channel.target || values.filter !== storedFilter;
+          return (
+            <>
+              <ModalHeader title={t('Edit notification preference')} />
+              <ModalBody>
+                <Stack hasGutter>
                   <StackItem>
-                    <Alert
-                      variant="danger"
-                      isInline
-                      title={t('Failed to update the notification rule')}
-                    >
-                      {getErrorMessage(updateSubscription.error)}
-                    </Alert>
+                    <OsacForm>
+                      <TextField
+                        name="target"
+                        label={t('Webhook URL')}
+                        fieldId="edit-subscription-target"
+                        isRequired
+                        helperText={t('An https endpoint that receives the webhook POST.')}
+                      />
+                      <ExpandableSection toggleText={t('Filter (CEL)')}>
+                        <TextAreaField
+                          name="filter"
+                          label={t('Filter (CEL)')}
+                          fieldId="edit-subscription-filter"
+                          isRequired
+                          rows={4}
+                          helperText={t(
+                            'CEL expression over a notification, for example this.spec.severity in [2, 3].',
+                          )}
+                        />
+                      </ExpandableSection>
+                    </OsacForm>
                   </StackItem>
-                ) : null}
-              </Stack>
-            </ModalBody>
-            <ModalFooter>
-              <Button
-                variant="primary"
-                onClick={() => void submitForm()}
-                isDisabled={!isValid || isSubmitting}
-                isLoading={isSubmitting}
-              >
-                {t('Save')}
-              </Button>
-              <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
-                {t('Cancel')}
-              </Button>
-            </ModalFooter>
-          </>
-        )}
+                  <StackItem>
+                    {subscriptionSummary(subscriptionValuesFromFilter(values.filter), t)}
+                  </StackItem>
+                  {updateSubscription.error ? (
+                    <StackItem>
+                      <Alert
+                        variant="danger"
+                        isInline
+                        title={t('Failed to update the notification preference')}
+                      >
+                        {getErrorMessage(updateSubscription.error)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
+                </Stack>
+              </ModalBody>
+              <ModalFooter>
+                <Button
+                  variant="primary"
+                  onClick={() => void submitForm()}
+                  isDisabled={!isValid || !hasChanges || isSubmitting}
+                  isLoading={isSubmitting}
+                >
+                  {t('Save')}
+                </Button>
+                <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
+                  {t('Cancel')}
+                </Button>
+              </ModalFooter>
+            </>
+          );
+        }}
       </Formik>
     </Modal>
   );

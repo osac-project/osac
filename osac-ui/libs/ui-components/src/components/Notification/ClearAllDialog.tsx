@@ -19,18 +19,15 @@ const ClearAllDialog = ({
     <NotificationConfirmDialog
       title={t('Dismiss all?')}
       error={error}
-      errorTitle={t('Failed to load notifications')}
+      errorTitle={t('Failed to dismiss notifications')}
       confirmLabel={t('Dismiss all')}
+      confirmVariant="primary"
       confirmDisabled={isPending}
       isPending={isPending}
       onConfirm={onConfirm}
       onClose={onClose}
     >
-      <p>
-        {t(
-          'This dismisses every notification in your inbox and any announcements you can manage. This cannot be undone.',
-        )}
-      </p>
+      <p>{t('This dismisses every notification in your inbox. This cannot be undone.')}</p>
     </NotificationConfirmDialog>
   );
 };

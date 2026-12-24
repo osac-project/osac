@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActionList,
   ActionListGroup,
@@ -27,6 +27,8 @@ interface OSACWizardFooterProps {
   isNextDisabled?: boolean;
   /** Disables the submit button on the last step while the form has no changes. */
   disableSubmitWhenPristine?: boolean;
+  /** Steps with their own inline error alert can silence the generic one. */
+  suppressValidationAlert?: boolean;
   submitLabel?: string;
   errorTitle?: string;
 }
@@ -39,6 +41,7 @@ export const OSACWizardFooter = ({
   onErrorReset,
   isNextDisabled = false,
   disableSubmitWhenPristine = false,
+  suppressValidationAlert = false,
   submitLabel,
   errorTitle,
 }: OSACWizardFooterProps) => {
@@ -47,6 +50,10 @@ export const OSACWizardFooter = ({
   const { submitForm, validateForm, isSubmitting, dirty } = useFormikContext();
   const { setShowErrors } = useFieldValidation();
   const [validationAlert, setValidationAlert] = useState(false);
+  const onErrorResetRef = useRef(onErrorReset);
+  useEffect(() => {
+    onErrorResetRef.current = onErrorReset;
+  });
 
   const stepIndex = activeStep?.index ?? 1;
   const isFirst = stepIndex <= 1;
@@ -55,8 +62,8 @@ export const OSACWizardFooter = ({
   useEffect(() => {
     setValidationAlert(false);
     setShowErrors(false);
-    onErrorReset?.();
-  }, [activeStep.id, onErrorReset, setShowErrors]);
+    onErrorResetRef.current?.();
+  }, [activeStep.id, setShowErrors]);
 
   const handleBack = useCallback(() => {
     if (isFirst || isSubmitting) {
@@ -106,7 +113,7 @@ export const OSACWizardFooter = ({
   return (
     <WizardFooterWrapper>
       <Stack hasGutter>
-        {validationAlert && (
+        {validationAlert && !suppressValidationAlert && (
           <StackItem>
             <Alert
               variant="danger"

@@ -43,16 +43,40 @@ const renderDialog = (
     </TestProviders>,
   );
 
+const openFilter = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'Filter (CEL)' }));
+  return screen.getByRole('textbox', { name: 'Filter (CEL)' });
+};
+
 describe('EditSubscriptionDialog', () => {
-  it('prefills the target and filter from the subscription', () => {
+  it('prefills the target and filter from the subscription', async () => {
+    const user = userEvent.setup();
     renderDialog([]);
 
     expect(screen.getByRole('textbox', { name: 'Webhook URL' })).toHaveValue(
       'https://hooks.example.com/abc',
     );
-    expect(screen.getByRole('textbox', { name: 'Filter (CEL)' })).toHaveValue(
-      'this.spec.severity in [2, 3]',
-    );
+    expect(screen.getByText('Custom expression')).toBeInTheDocument();
+    const filter = await openFilter(user);
+    await waitFor(() => expect(filter).toBeVisible());
+    expect(filter).toHaveValue('this.spec.severity in [2, 3]');
+  });
+
+  it('disables Save until something changes, avoiding an empty update mask', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationSubscriptionsUpdateRequest[] = [];
+    renderDialog(updates);
+
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+
+    const target = screen.getByRole('textbox', { name: 'Webhook URL' });
+    await user.type(target, 'x');
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.clear(target);
+    await user.type(target, 'https://hooks.example.com/abc');
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(updates).toHaveLength(0);
   });
 
   it('saves through the wire with the target and filter mask, carrying channel.type in the object', async () => {
@@ -73,12 +97,7 @@ describe('EditSubscriptionDialog', () => {
       NotificationSubscriptionChannelType.WEBHOOK,
     );
     expect(updates[0].object?.spec?.channel?.target).toBe('https://hooks.example.com/def');
-    expect(updates[0].object?.spec?.filter).toBe('this.spec.severity in [2, 3]');
-    expect(updates[0].updateMask?.paths).toEqual([
-      'spec.channel.type',
-      'spec.channel.target',
-      'spec.filter',
-    ]);
+    expect(updates[0].updateMask?.paths).toEqual(['spec.channel.type', 'spec.channel.target']);
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -88,28 +107,25 @@ describe('EditSubscriptionDialog', () => {
 
     renderDialog(updates);
 
-    const filter = screen.getByRole('textbox', { name: 'Filter (CEL)' });
+    const filter = await openFilter(user);
     fireEvent.change(filter, { target: { value: 'this.spec.severity in [3]' } });
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0].object?.spec?.channel?.target).toBe('https://hooks.example.com/abc');
+    expect(updates[0].object?.spec?.channel).toBeUndefined();
     expect(updates[0].object?.spec?.filter).toBe('this.spec.severity in [3]');
-    expect(updates[0].updateMask?.paths).toEqual([
-      'spec.channel.type',
-      'spec.channel.target',
-      'spec.filter',
-    ]);
+    expect(updates[0].updateMask?.paths).toEqual(['spec.filter']);
   });
 });
 
 describe('EditSubscriptionDialog filter syntax', () => {
   it('blocks a structurally broken CEL filter inline and does not submit', async () => {
+    const user = userEvent.setup();
     const updates: NotificationSubscriptionsUpdateRequest[] = [];
 
     renderDialog(updates);
 
-    const filter = screen.getByRole('textbox', { name: 'Filter (CEL)' });
+    const filter = await openFilter(user);
     fireEvent.change(filter, { target: { value: 'this.spec.severity in [' } });
     fireEvent.blur(filter);
 

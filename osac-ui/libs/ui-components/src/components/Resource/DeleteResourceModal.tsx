@@ -27,6 +27,8 @@ interface DeleteResourceModalProps<TVariables> {
   errorLabel: string;
   title?: string;
   confirmLabel?: string;
+  /** Confirm-button styling. Real deletes stay danger; notification dismissals pass primary. */
+  confirmVariant?: 'primary' | 'danger';
   onClose: () => void;
   onSuccess?: () => void;
   mutation: DeleteMutation<TVariables>;
@@ -39,6 +41,7 @@ const DeleteResourceModal = <TVariables,>({
   errorLabel,
   title,
   confirmLabel,
+  confirmVariant = 'danger',
   onClose,
   onSuccess,
   mutation,
@@ -78,7 +81,7 @@ const DeleteResourceModal = <TVariables,>({
       </ModalBody>
       <ModalFooter>
         <Button
-          variant="danger"
+          variant={confirmVariant}
           onClick={() => {
             reset();
             mutate(variables, { onSuccess: () => handleClosing(onSuccess) });

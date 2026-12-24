@@ -1,18 +1,18 @@
 .list-page-card__header {
-    --pf-v6-c-card__actions--MarginBlockStart: 0;
+  --pf-v6-c-card__actions--MarginBlockStart: 0;
 }
 
 .list-page-card__icon {
-    border-radius: var(--pf-t--global--border--radius--medium);
-    background-color: var(--pf-t--global--background--color--secondary--default);
-    padding: var(--pf-t--global--spacer--sm);
-    justify-content: center;
-    align-items: center;
-    display: inline-flex;
+  border-radius: var(--pf-t--global--border--radius--medium);
+  background-color: var(--pf-t--global--background--color--secondary--default);
+  padding: var(--pf-t--global--spacer--sm);
+  justify-content: center;
+  align-items: center;
+  display: inline-flex;
 }
 
 .list-page-card__icon .pf-v6-icon-rh-standard {
-    color: var(--pf-t--global--icon--color--regular);
-    width: 1em;
-    height: 1em;
+  color: var(--pf-t--global--icon--color--regular);
+  width: 1em;
+  height: 1em;
 }

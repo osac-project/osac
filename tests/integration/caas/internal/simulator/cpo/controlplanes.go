@@ -9,12 +9,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"time"
 
 	routev1 "github.com/openshift/api/route/v1"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -39,6 +41,10 @@ type HostedControlPlaneReconciler struct {
 	APIReader            client.Reader
 	Scope                kube.Scope
 	DefaultIngressDomain string
+	GuestAPIAddress      string
+	GuestAPICABundle     []byte
+	SimulatorPodIP       string
+	RouteTLS             *RouteTLSServer
 	Availability         func(context.Context, *hypershiftv1.HostedControlPlane) (bool, error)
 }
 
@@ -61,6 +67,7 @@ func (r *HostedControlPlaneReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	if controlPlane.DeletionTimestamp != nil {
 		// None-platform cleanup finishes without cloud-provider work.
+		r.removePublishedRouteCertificates(controlPlane)
 		return ctrl.Result{}, kube.RemoveFinalizer(ctx, r.Client, controlPlane, controlPlaneFinalizer)
 	}
 
@@ -111,6 +118,18 @@ func (r *HostedControlPlaneReconciler) ensureOutputs(
 ) (*corev1.Service, *hypershiftv1.KubeconfigSecretRef, error) {
 	service, err := r.ensureAPIService(ctx, cp, service)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := r.ensureGuestAPIEndpoint(ctx, cp, service); err != nil {
+		return nil, nil, err
+	}
+
+	if err := r.ensureServiceNetworkKubeconfig(ctx, cp); err != nil {
+		return nil, nil, err
+	}
+
+	if err := r.ensureManagementRoutes(ctx, cp); err != nil {
 		return nil, nil, err
 	}
 
@@ -280,7 +299,10 @@ func publishingStrategy(
 	return nil
 }
 
-const apiServiceName = "kube-apiserver"
+const (
+	apiServiceName            = "kube-apiserver"
+	guestAPIEndpointSliceName = "kube-apiserver-guest-api"
+)
 
 // readAPIService observes the Service for this control plane's incarnation, or nil while absent.
 func (r *HostedControlPlaneReconciler) readAPIService(
@@ -337,6 +359,82 @@ func (r *HostedControlPlaneReconciler) ensureAPIService(
 	}
 
 	return service, r.Client.Patch(ctx, service, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+}
+
+// ensureGuestAPIEndpoint publishes the simulator's TLS listener as a ready API Service backend.
+func (r *HostedControlPlaneReconciler) ensureGuestAPIEndpoint(
+	ctx context.Context, controlPlane *hypershiftv1.HostedControlPlane, service *corev1.Service,
+) error {
+	address, err := netip.ParseAddr(r.GuestAPIAddress)
+	if err != nil || !address.Is4() {
+		return fmt.Errorf("guest API address must be an IPv4 address")
+	}
+
+	key := client.ObjectKey{Namespace: service.Namespace, Name: guestAPIEndpointSliceName}
+
+	endpointSlice := &discoveryv1.EndpointSlice{}
+	err = r.APIReader.Get(ctx, key, endpointSlice)
+	if apierrors.IsNotFound(err) {
+		endpointSlice = &discoveryv1.EndpointSlice{Namespace: key.Namespace, Name: key.Name}
+		if err := controllerutil.SetControllerReference(controlPlane, endpointSlice, r.Client.Scheme()); err != nil {
+			return err
+		}
+
+		setGuestAPIEndpointSlice(endpointSlice, service, address.String())
+
+		return r.Client.Create(ctx, endpointSlice)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if !kube.MatchesController(endpointSlice, controlPlane, hypershiftv1.GroupVersion.WithKind("HostedControlPlane")) {
+		return fmt.Errorf("EndpointSlice %s/%s belongs to another HostedControlPlane", key.Namespace, key.Name)
+	}
+
+	before := endpointSlice.DeepCopy()
+	setGuestAPIEndpointSlice(endpointSlice, service, address.String())
+
+	if equality.Semantic.DeepEqual(before.Labels, endpointSlice.Labels) &&
+		equality.Semantic.DeepEqual(before.OwnerReferences, endpointSlice.OwnerReferences) &&
+		before.AddressType == endpointSlice.AddressType &&
+		equality.Semantic.DeepEqual(before.Ports, endpointSlice.Ports) &&
+		equality.Semantic.DeepEqual(before.Endpoints, endpointSlice.Endpoints) {
+		return nil
+	}
+
+	return r.Client.Patch(ctx, endpointSlice, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+}
+
+// setGuestAPIEndpointSlice converges only the EndpointSlice fields owned by this simulator.
+func setGuestAPIEndpointSlice(endpointSlice *discoveryv1.EndpointSlice, service *corev1.Service, address string) {
+	if endpointSlice.Labels == nil {
+		endpointSlice.Labels = make(map[string]string)
+	}
+
+	endpointSlice.Labels[discoveryv1.LabelServiceName] = service.Name
+	endpointSlice.Labels[discoveryv1.LabelManagedBy] = "osac-provider-simulator"
+	endpointSlice.AddressType = discoveryv1.AddressTypeIPv4
+
+	servicePort := service.Spec.Ports[0]
+
+	protocol := servicePort.Protocol
+	if protocol == "" {
+		protocol = corev1.ProtocolTCP
+	}
+
+	port := servicePort.Port
+	endpointPort := discoveryv1.EndpointPort{Protocol: &protocol, Port: &port}
+	if servicePort.Name != "" {
+		endpointPort.Name = &servicePort.Name
+	}
+
+	endpointSlice.Ports = []discoveryv1.EndpointPort{endpointPort}
+	endpointSlice.Endpoints = []discoveryv1.Endpoint{{
+		Addresses:  []string{address},
+		Conditions: discoveryv1.EndpointConditions{Ready: new(true)},
+	}}
 }
 
 // apiEndpoint applies configured hostname precedence to the observed Service address.
@@ -433,6 +531,6 @@ func apiServiceSpec(service *corev1.Service, controlPlane *hypershiftv1.HostedCo
 func (r *HostedControlPlaneReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).Named("simulated-cpo-hostedcontrolplane").
 		For(&hypershiftv1.HostedControlPlane{}).
-		Owns(&corev1.Service{}).Owns(&corev1.Secret{}).Owns(&routev1.Route{}).
+		Owns(&corev1.Service{}).Owns(&corev1.Secret{}).Owns(&routev1.Route{}).Owns(&discoveryv1.EndpointSlice{}).
 		WithOptions(kube.ControllerOptions()).Complete(r)
 }

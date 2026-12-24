@@ -208,6 +208,8 @@ operator:
     templatePrefix: "osac"
   ignition:
     trustIngressCA: false
+  endpointDNS:
+    markerAware: false
   stall:
     preparingInfrastructureThreshold: "15m"
     controlPlaneStartingThreshold: "30m"
@@ -532,6 +534,8 @@ aap:
         # The installer blocks changes to these DNS settings while Clusters exist.
         DNS_CLASS: "dns.route53.dns"
         DNS_ZONE: ""
+        # Optional resolver for AAP DNS readiness checks; empty uses the system resolver.
+        DNS_SERVER: ""
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: ""
         # Provider-reserved IPv4 range (first-last) for guest ingress VIPs.

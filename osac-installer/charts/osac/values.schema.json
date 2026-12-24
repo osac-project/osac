@@ -444,6 +444,18 @@
           },
           "additionalProperties": false
         },
+        "endpointDNS": {
+          "type": "object",
+          "description": "Automatic CaaS endpoint DNS behavior",
+          "properties": {
+            "markerAware": {
+              "type": "boolean",
+              "description": "Use the generation-aware RFC 2136 lifecycle for automatic CaaS endpoints",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
         "upgradeTimeouts": {
           "type": "object",
           "description": "Cluster upgrade deadlines. Each value is a positive Go duration string.",
@@ -1943,6 +1955,10 @@
                     "DNS_ZONE": {
                       "type": "string",
                       "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN). Cannot change while any Cluster exists."
+                    },
+                    "DNS_SERVER": {
+                      "type": "string",
+                      "description": "Optional recursive resolver for AAP DNS readiness checks; empty uses the execution environment system resolver."
                     },
                     "DNS_RFC2136_SERVER": {
                       "type": "string",

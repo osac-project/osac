@@ -173,7 +173,7 @@ func (environment *Scenario) Create(ctx context.Context, profile Profile, discov
 
 	endpoint, err := url.Parse(discoveryURL)
 	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return fmt.Errorf("discovery ignition URL must be an absolute HTTP URL")
+		return fmt.Errorf("discovery ignition URL must be an absolute HTTP or HTTPS URL")
 	}
 
 	entry := caseSettings{ID: uuid.NewUUID(), Profile: profile, DiscoveryURL: discoveryURL}

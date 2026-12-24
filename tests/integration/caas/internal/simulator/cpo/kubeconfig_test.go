@@ -12,28 +12,38 @@ import (
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/guestapi"
 )
 
 var _ = Describe("Control-plane kubeconfig publication", func() {
-	DescribeTable("encodes the observed endpoint without guest credentials", func(name, host, server string) {
-		data, err := guestKubeconfig(name, host, 6443)
-		Expect(err).NotTo(HaveOccurred())
-		config, err := clientcmd.Load(data)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(clientcmd.Validate(*config)).To(Succeed())
-		current := config.Contexts[config.CurrentContext]
-		Expect(current).NotTo(BeNil())
-		Expect(current.Cluster).To(Equal(name))
-		Expect(config.Clusters[current.Cluster].Server).To(Equal(server))
-		Expect(config.Clusters[current.Cluster].InsecureSkipTLSVerify).To(BeFalse())
-		credentials, err := json.Marshal(config.AuthInfos[current.AuthInfo])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(credentials)).To(Equal("{}"))
-	},
+	DescribeTable(
+		"encodes the observed endpoint and guest API trust without credentials",
+		func(name, host, server string) {
+			apiServer, err := guestapi.NewServer()
+			Expect(err).NotTo(HaveOccurred())
+
+			caBundle := apiServer.CertificateAuthority()
+			data, err := guestKubeconfig(name, host, 6443, caBundle)
+			Expect(err).NotTo(HaveOccurred())
+			config, err := clientcmd.Load(data)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(clientcmd.Validate(*config)).To(Succeed())
+			current := config.Contexts[config.CurrentContext]
+			Expect(current).NotTo(BeNil())
+			Expect(current.Cluster).To(Equal(name))
+			Expect(config.Clusters[current.Cluster].Server).To(Equal(server))
+			Expect(config.Clusters[current.Cluster].InsecureSkipTLSVerify).To(BeFalse())
+			Expect(config.Clusters[current.Cluster].CertificateAuthorityData).To(Equal(caBundle))
+			credentials, err := json.Marshal(config.AuthInfos[current.AuthInfo])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(credentials)).To(Equal("{}"))
+		},
 		Entry("a first control plane", "first", "192.0.2.10", "https://192.0.2.10:6443"),
 		Entry("a distinct control plane", "second", "api.example.invalid", "https://api.example.invalid:6443"),
 		Entry("an IPv6 endpoint", "ipv6", "2001:db8::10", "https://[2001:db8::10]:6443"),
@@ -112,4 +122,58 @@ var _ = Describe("Control-plane kubeconfig publication", func() {
 			Expect(c.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
 			Expect(secret).To(Equal(before))
 		}, Entry("NodePort", hypershiftv1.NodePort), Entry("LoadBalancer", hypershiftv1.LoadBalancer))
+})
+
+var _ = Describe("Service-network kubeconfig publication", func() {
+	It("publishes the in-cluster API endpoint with CA trust and no credentials", func(ctx SpecContext) {
+		apiServer, err := guestapi.NewServer()
+		Expect(err).NotTo(HaveOccurred())
+
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		Expect(hypershiftv1.AddToScheme(scheme)).To(Succeed())
+
+		controlPlane := &hypershiftv1.HostedControlPlane{
+			Namespace: "cp", Name: "cluster", UID: "hcp-uid",
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.CreateOption) error {
+				object.SetUID("service-kubeconfig-uid")
+				return c.Create(ctx, object, opts...)
+			},
+		}).Build()
+		r := &HostedControlPlaneReconciler{
+			Client: c, APIReader: c, GuestAPICABundle: apiServer.CertificateAuthority(),
+		}
+
+		By("publishing the CPO service-network kubeconfig")
+		Expect(r.ensureServiceNetworkKubeconfig(ctx, controlPlane)).To(Succeed())
+
+		secret := &corev1.Secret{}
+		key := client.ObjectKey{Namespace: controlPlane.Namespace, Name: serviceNetworkKubeconfigName}
+		Expect(c.Get(ctx, key, secret)).To(Succeed())
+		Expect(secret.Labels["hypershift.openshift.io/kubeconfig"]).To(Equal("service"))
+		Expect(secret.OwnerReferences).To(HaveLen(1))
+		Expect(secret.OwnerReferences[0].UID).To(Equal(controlPlane.UID))
+		Expect(secret.UID).To(Equal(types.UID("service-kubeconfig-uid")))
+
+		config, err := clientcmd.Load(secret.Data["kubeconfig"])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config.Clusters[controlPlane.Name].Server).To(Equal("https://kube-apiserver:6443"))
+		Expect(config.Clusters[controlPlane.Name].InsecureSkipTLSVerify).To(BeFalse())
+		Expect(config.Clusters[controlPlane.Name].CertificateAuthorityData).To(Equal(apiServer.CertificateAuthority()))
+
+		credentials, err := json.Marshal(config.AuthInfos[controlPlane.Name])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(credentials)).To(Equal("{}"))
+
+		By("preserving the Secret identity and unrelated data on later reconciles")
+
+		secret.Data["unrelated"] = []byte("preserved")
+		Expect(c.Update(ctx, secret)).To(Succeed())
+		Expect(r.ensureServiceNetworkKubeconfig(ctx, controlPlane)).To(Succeed())
+		Expect(c.Get(ctx, key, secret)).To(Succeed())
+		Expect(secret.UID).To(Equal(types.UID("service-kubeconfig-uid")))
+		Expect(secret.Data["unrelated"]).To(Equal([]byte("preserved")))
+	})
 })

@@ -88,6 +88,16 @@ var _ = Describe("Native component response inputs", func() {
 			responses = Responses{Reader: c, Namespace: "settings"}
 		})
 
+		It("returns an HTTPS discovery URL from the bound InfraEnv case", func(ctx SpecContext) {
+			a.DiscoveryURL = "https://ignition.release.svc/p1/ignition.json"
+			Expect(setCase(settings, "case-a", a)).To(Succeed())
+			Expect(c.Update(ctx, settings)).To(Succeed())
+
+			endpoint, err := responses.DiscoveryURL(ctx, infra)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(endpoint).To(Equal(a.DiscoveryURL))
+		})
+
 		DescribeTable(
 			"rejects a mismatched control-plane reference",
 			func(ctx SpecContext, change func(*corev1.ObjectReference)) {

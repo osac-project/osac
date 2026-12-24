@@ -6,6 +6,7 @@ package cpo
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"strconv"
 
@@ -21,6 +22,14 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 )
 
+const (
+	serviceNetworkKubeconfigName = "service-network-admin-kubeconfig"
+	serviceNetworkKubeconfigHost = "kube-apiserver"
+	serviceNetworkKubeconfigPort = int32(6443)
+	kubeconfigDataKey            = "kubeconfig"
+	kubeconfigScopeLabel         = "hypershift.openshift.io/kubeconfig"
+)
+
 // ensureKubeconfig publishes the observed API endpoint without guest credentials.
 // Allocation waits preserve existing data; updates retain Secret identity and unrelated fields.
 func (r *HostedControlPlaneReconciler) ensureKubeconfig(
@@ -33,7 +42,7 @@ func (r *HostedControlPlaneReconciler) ensureKubeconfig(
 		return nil, nil
 	}
 
-	data, err := guestKubeconfig(controlPlane.Name, host, port)
+	data, err := guestKubeconfig(controlPlane.Name, host, port, r.GuestAPICABundle)
 	if err != nil {
 		return nil, err
 	}
@@ -50,26 +59,55 @@ func (r *HostedControlPlaneReconciler) ensureKubeconfig(
 		return nil, fmt.Errorf("control-plane kubeconfig conflicts with ignition CA Secret %s", ref.Name)
 	}
 
+	return &ref, r.ensureKubeconfigSecret(ctx, controlPlane, &ref, data, nil)
+}
+
+// ensureServiceNetworkKubeconfig publishes the CPO in-cluster kubeconfig used by
+// the ClusterOrder controller to probe the guest API and configure ingress.
+func (r *HostedControlPlaneReconciler) ensureServiceNetworkKubeconfig(
+	ctx context.Context, controlPlane *hypershiftv1.HostedControlPlane,
+) error {
+	data, err := guestKubeconfig(controlPlane.Name, serviceNetworkKubeconfigHost,
+		serviceNetworkKubeconfigPort, r.GuestAPICABundle)
+	if err != nil {
+		return err
+	}
+
+	ref := &hypershiftv1.KubeconfigSecretRef{Name: serviceNetworkKubeconfigName, Key: kubeconfigDataKey}
+
+	return r.ensureKubeconfigSecret(ctx, controlPlane, ref, data,
+		map[string]string{kubeconfigScopeLabel: "service"})
+}
+
+// ensureKubeconfigSecret updates only the kubeconfig and the supplied managed
+// labels while preserving Secret identity and unrelated fields.
+func (r *HostedControlPlaneReconciler) ensureKubeconfigSecret(
+	ctx context.Context,
+	controlPlane *hypershiftv1.HostedControlPlane,
+	ref *hypershiftv1.KubeconfigSecretRef,
+	data []byte,
+	managedLabels map[string]string,
+) error {
 	key := client.ObjectKey{Namespace: controlPlane.Namespace, Name: ref.Name}
 	secret := &corev1.Secret{}
 
-	err = r.APIReader.Get(ctx, key, secret)
+	err := r.APIReader.Get(ctx, key, secret)
 	create := apierrors.IsNotFound(err)
 	if err != nil && !create {
-		return nil, err
+		return err
 	}
 
 	if create {
 		secret.Namespace, secret.Name = key.Namespace, key.Name
 		if err := controllerutil.SetControllerReference(controlPlane, secret, r.Client.Scheme()); err != nil {
-			return nil, err
+			return err
 		}
 	} else if !kube.MatchesController(secret, controlPlane, hypershiftv1.GroupVersion.WithKind("HostedControlPlane")) {
-		return nil, fmt.Errorf("secret %s/%s belongs to another control plane", key.Namespace, key.Name)
+		return fmt.Errorf("secret %s/%s belongs to another control plane", key.Namespace, key.Name)
 	}
 
 	if secret.DeletionTimestamp != nil {
-		return nil, fmt.Errorf("control-plane kubeconfig Secret is terminating")
+		return fmt.Errorf("control-plane kubeconfig Secret is terminating")
 	}
 
 	before := secret.DeepCopy()
@@ -78,26 +116,35 @@ func (r *HostedControlPlaneReconciler) ensureKubeconfig(
 	}
 
 	secret.Data[ref.Key] = data
+	if len(managedLabels) > 0 {
+		if secret.Labels == nil {
+			secret.Labels = make(map[string]string)
+		}
+
+		maps.Copy(secret.Labels, managedLabels)
+	}
+
 	if create {
-		err = r.Client.Create(ctx, secret)
-	} else if !equality.Semantic.DeepEqual(before.Data, secret.Data) {
-		err = r.Client.Patch(ctx, secret,
-			client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+		return r.Client.Create(ctx, secret)
 	}
 
-	if err != nil {
-		return nil, err
+	if equality.Semantic.DeepEqual(before.Data, secret.Data) &&
+		equality.Semantic.DeepEqual(before.Labels, secret.Labels) {
+		return nil
 	}
 
-	return &ref, nil
+	return r.Client.Patch(ctx, secret,
+		client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
-// guestKubeconfig encodes endpoint-consistent access data with empty authentication.
-// The simulator models native publication without providing a guest API or credentials.
-func guestKubeconfig(name, host string, port int32) ([]byte, error) {
+// guestKubeconfig encodes the published endpoint, trusted API root and empty authentication.
+func guestKubeconfig(name, host string, port int32, caBundle []byte) ([]byte, error) {
 	return clientcmd.Write(clientcmdapi.Config{
 		Clusters: map[string]*clientcmdapi.Cluster{
-			name: {Server: "https://" + net.JoinHostPort(host, strconv.Itoa(int(port)))},
+			name: {
+				Server:                   "https://" + net.JoinHostPort(host, strconv.Itoa(int(port))),
+				CertificateAuthorityData: caBundle,
+			},
 		},
 		AuthInfos: map[string]*clientcmdapi.AuthInfo{name: {}},
 		Contexts: map[string]*clientcmdapi.Context{

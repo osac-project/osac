@@ -55,6 +55,10 @@ agentRegistration:
 ignition:
   trustIngressCA: false
 
+# Enable generation-aware BIND DNS for automatic CaaS endpoints.
+endpointDNS:
+  markerAware: false
+
 fulfillment:
   serverAddress: ""
   credentials:

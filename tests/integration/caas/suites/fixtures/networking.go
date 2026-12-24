@@ -56,6 +56,21 @@ type cudnStatusResource struct {
 	} `json:"status"`
 }
 
+// RFC2136FixtureState exposes observed DNS records and signed update count from the local primary.
+type RFC2136FixtureState struct {
+	Zone    string             `json:"zone"`
+	Updates int                `json:"updates"`
+	Records []RFC2136DNSRecord `json:"records"`
+}
+
+// RFC2136DNSRecord is one authoritative record set held by the CaaS DNS fixture.
+type RFC2136DNSRecord struct {
+	Name   string   `json:"name"`
+	Type   string   `json:"type"`
+	TTL    int      `json:"ttl"`
+	Values []string `json:"values"`
+}
+
 type cudnStatusList struct {
 	Items []cudnStatusResource `json:"items"`
 }
@@ -2077,9 +2092,24 @@ func requestNetrisFixtureAdmin(
 
 // startNetrisAdminPortForward forwards the installed fixture Service to a free loopback port.
 func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, func(), error) {
+	return startFixtureAdminPortForward(ctx, namespace, "caas-it-netris-fake", 8080)
+}
+
+// startRFC2136AdminPortForward forwards the local authoritative DNS fixture's observation API.
+func startRFC2136AdminPortForward(ctx context.Context, namespace string) (int, func(), error) {
+	return startFixtureAdminPortForward(ctx, namespace, "caas-it-rfc2136-fake", 8080)
+}
+
+// startFixtureAdminPortForward forwards one installed fixture Service to a loopback port.
+func startFixtureAdminPortForward(
+	ctx context.Context,
+	namespace string,
+	service string,
+	servicePort uint16,
+) (int, func(), error) {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
-		return 0, nil, fmt.Errorf("select local port for Netris fixture: %w", err)
+		return 0, nil, fmt.Errorf("select local port for %s fixture: %w", service, err)
 	}
 
 	port := listener.Addr().(*net.TCPAddr).Port
@@ -2090,7 +2120,7 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 	forwardCtx, cancel := context.WithCancel(ctx)
 	// #nosec G204 -- exec passes fixed kubectl arguments without a shell.
 	command := exec.CommandContext(forwardCtx, "kubectl", "--namespace", namespace,
-		"port-forward", "--address", "127.0.0.1", "service/caas-it-netris-fake", fmt.Sprintf("%d:8080", port))
+		"port-forward", "--address", "127.0.0.1", "service/"+service, fmt.Sprintf("%d:%d", port, servicePort))
 
 	command.Stdout = io.Discard
 
@@ -2099,7 +2129,7 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		cancel()
-		return 0, nil, fmt.Errorf("start kubectl port-forward: %w", err)
+		return 0, nil, fmt.Errorf("start %s fixture port-forward: %w", service, err)
 	}
 
 	waitCh := make(chan error, 1)
@@ -2139,14 +2169,14 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 
 			stderrText := strings.TrimSpace(stderr.String())
 			if stderrText != "" {
-				return 0, nil, fmt.Errorf("netris fixture port-forward exited: %w: %s", waitErr, stderrText)
+				return 0, nil, fmt.Errorf("%s fixture port-forward exited: %w: %s", service, waitErr, stderrText)
 			}
 
 			if waitErr != nil {
-				return 0, nil, fmt.Errorf("netris fixture port-forward exited: %w", waitErr)
+				return 0, nil, fmt.Errorf("%s fixture port-forward exited: %w", service, waitErr)
 			}
 
-			return 0, nil, fmt.Errorf("netris fixture port-forward exited before becoming ready")
+			return 0, nil, fmt.Errorf("%s fixture port-forward exited before becoming ready", service)
 		case <-ctx.Done():
 			stop()
 			return 0, nil, ctx.Err()
@@ -2155,13 +2185,57 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 
 			stderrText := strings.TrimSpace(stderr.String())
 			if stderrText != "" {
-				return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready: %s", stderrText)
+				return 0, nil, fmt.Errorf("%s fixture port-forward did not become ready: %s", service, stderrText)
 			}
 
-			return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready")
+			return 0, nil, fmt.Errorf("%s fixture port-forward did not become ready", service)
 		case <-ticker.C:
 		}
 	}
+}
+
+// ReadRFC2136FixtureState returns the local authoritative server's observed record sets.
+func ReadRFC2136FixtureState(
+	ctx context.Context,
+	environment *harness.Environment,
+) (*RFC2136FixtureState, error) {
+	port, stop, err := startRFC2136AdminPortForward(ctx, environment.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer stop()
+
+	endpoint := (&url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Path:   "/__admin/state",
+	}).String()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+
+	// #nosec G704 -- endpoint is reconstructed as a loopback-only port-forward URL.
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("RFC 2136 fixture admin request returned HTTP %d", response.StatusCode)
+	}
+
+	state := &RFC2136FixtureState{}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(state); err != nil {
+		return nil, fmt.Errorf("decode RFC 2136 fixture state: %w", err)
+	}
+
+	return state, nil
 }
 
 // localNetrisAdminURL accepts only loopback port-forward URLs and fixed admin paths.

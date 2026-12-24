@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: caas-it-rfc2136-fake
+data:
+  fake_rfc2136.py: |-
+{{ .Files.Get "files/fake_rfc2136.py" | indent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: caas-it-rfc2136-fake
+spec:
+  type: ClusterIP
+  clusterIP: {{ .Values.dns.clusterIP | quote }}
+  selector:
+    app: caas-it-rfc2136-fake
+  ports:
+    - name: dns-tcp
+      port: 53
+      targetPort: dns-tcp
+      protocol: TCP
+    - name: dns-udp
+      port: 53
+      targetPort: dns-udp
+      protocol: UDP
+    - name: admin
+      port: 8080
+      targetPort: admin
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: caas-it-rfc2136-fake
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: caas-it-rfc2136-fake
+  template:
+    metadata:
+      labels:
+        app: caas-it-rfc2136-fake
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rfc2136-fake
+          image: {{ .Values.dns.image | quote }}
+          imagePullPolicy: {{ .Values.dns.imagePullPolicy }}
+          command: [/usr/bin/python3.14, /fixture/fake_rfc2136.py]
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: DNS_ZONE
+              value: {{ .Values.dns.zone | quote }}
+            - name: DNS_RFC2136_KEY_NAME
+              value: {{ .Values.dns.keyName | quote }}
+            - name: DNS_RFC2136_KEY_ALGORITHM
+              value: {{ .Values.dns.keyAlgorithm | quote }}
+            - name: DNS_RFC2136_KEY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: cluster-fulfillment-ig
+                  key: DNS_RFC2136_KEY_SECRET
+          ports:
+            - name: dns-tcp
+              containerPort: 1053
+              protocol: TCP
+            - name: dns-udp
+              containerPort: 1053
+              protocol: UDP
+            - name: admin
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /__admin/state
+              port: admin
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: fixture
+              mountPath: /fixture
+              readOnly: true
+      volumes:
+        - name: fixture
+          configMap:
+            name: caas-it-rfc2136-fake
+            defaultMode: 292
+            items:
+              - key: fake_rfc2136.py
+                path: fake_rfc2136.py
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: caas-it-rfc2136-fake
+spec:
+  podSelector:
+    matchLabels:
+      app: caas-it-rfc2136-fake
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: ansible-awx-job-id
+                operator: Exists
+      ports:
+        - protocol: TCP
+          port: 1053
+        - protocol: UDP
+          port: 1053
+        - protocol: TCP
+          port: 8080

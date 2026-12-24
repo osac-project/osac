@@ -251,7 +251,6 @@
               hosted_cluster_modify_definition_hook:
                 name: osac.test_overrides.cluster_hooks
                 tasks_from: kind_publishing
-              cluster_hooks_nodeport_address: "{{ lookup('env', 'CAAS_NODEPORT_ADDRESS') }}"
               install_step_external_access_override: "{{ external_access_override }}"
               install_step_wait_for_nodes_override: "{{ external_access_override }}"
               install_step_wait_for_cluster_operators_override: "{{ external_access_override }}"

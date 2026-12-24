@@ -23,6 +23,7 @@ import (
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/host"
 	scenario "github.com/osac-project/osac/tests/integration/caas/internal/simulator/scenario"
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
@@ -40,6 +41,7 @@ type clusterWorker struct {
 	externalHostID string
 	agent          *assistedv1.Agent
 	machineClaim   client.ObjectKey
+	dhcpLeases     []host.DHCPLease
 }
 
 // clusterFixture retains the identities and execution evidence of one cluster request.
@@ -72,6 +74,9 @@ type clusterFixture struct {
 	userDataSecrets              map[types.NamespacedName]struct{}
 	managedAPIExternalIP         *osacv1.ExternalIP
 	managedAPIAttachment         *osacv1.ExternalIPAttachment
+	managedIngressExternalIP     *osacv1.ExternalIP
+	managedIngressAttachment     *osacv1.ExternalIPAttachment
+	managedIngressFabricManager  string
 	managedEndpointFabricManager string
 	beforeRegisterHosts          func(context.Context)
 	cleanupFinished              bool
@@ -105,7 +110,7 @@ func newClusterFixture(
 
 	By("configuring provider responses for this cluster request")
 	s.settings = &scenario.Scenario{Client: environment.Client, Namespace: environment.Namespace, Name: s.runID}
-	Expect(s.settings.Create(ctx, profile, s.ignition.URL())).To(Succeed())
+	Expect(s.settings.Create(ctx, profile, s.ignition.DiscoveryURL())).To(Succeed())
 	AddReportEntry("Provider profile", profile)
 	AddReportEntry("Inventory group", group.Name)
 	DeferCleanup(func(ctx context.Context) {

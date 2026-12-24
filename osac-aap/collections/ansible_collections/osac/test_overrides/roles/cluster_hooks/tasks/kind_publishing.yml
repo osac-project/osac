@@ -1,10 +1,16 @@
 ---
-- name: Require the Kind node address
+- name: Require HostedCluster identity for local management Routes
   ansible.builtin.assert:
     that:
-      - cluster_hooks_nodeport_address | default('') | length > 0
-    fail_msg: Kind HostedCluster publishing requires a node address.
+      - hosted_cluster_definition.metadata.name | default('') | length > 0
+      - hosted_cluster_definition.metadata.namespace | default('') | length > 0
+    fail_msg: Kind HostedCluster publishing requires a name and namespace.
     quiet: true
+
+- name: Set the Kind HostedControlPlane namespace
+  ansible.builtin.set_fact:
+    cluster_hooks_hcp_namespace: >-
+      {{ hosted_cluster_definition.metadata.namespace }}-{{ hosted_cluster_definition.metadata.name }}
 
 - name: Start the Kind service publishing list
   ansible.builtin.set_fact:
@@ -15,9 +21,11 @@
     cluster_hooks_services: >-
       {{ cluster_hooks_services + [item | combine({'servicePublishingStrategy': cluster_hooks_strategy})] }}
   vars:
+    cluster_hooks_route_service: >-
+      {{ {'OAuthServer': 'oauth-openshift', 'Konnectivity': 'konnectivity-server', 'Ignition': 'ignition-server-proxy'}.get(item.service, '') }}
     cluster_hooks_strategy: >-
-      {{ {'type': 'NodePort', 'nodePort': {'address': cluster_hooks_nodeport_address}}
-         if item.service in ['Ignition', 'OAuthServer', 'Konnectivity']
+      {{ {'type': 'Route', 'route': {'hostname': cluster_hooks_route_service ~ '.' ~ cluster_hooks_hcp_namespace ~ '.localhost'}}
+         if cluster_hooks_route_service | length > 0
          else {'type': 'None'} if item.service == 'OIDC'
          else item.servicePublishingStrategy }}
   loop: "{{ hosted_cluster_definition.spec.services }}"

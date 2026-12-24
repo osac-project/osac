@@ -60,10 +60,6 @@ spec:
               value: {{ .Values.networking.enabled | quote }}
             - name: AGENTLESS_FIXTURE_NODE_PATH
               value: {{ .Values.networking.agentlessFixtureNodePath | default "" | quote }}
-            - name: CAAS_NODEPORT_ADDRESS
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.hostIP
             - name: AAP_EE_IMAGE
               value: {{ required "images.ee is required" .Values.images.ee | quote }}
             - name: AAP_EE_IMAGE_PULL

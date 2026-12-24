@@ -13,11 +13,13 @@ import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
 
 interface SecurityGroupsMultiSelectFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;
+  project: string;
 }
 
 const SecurityGroupsMultiSelectField = ({
   name,
   virtualNetworkName,
+  project,
   isDisabled = false,
 }: SecurityGroupsMultiSelectFieldProps) => {
   const { t } = useTranslation();
@@ -26,7 +28,7 @@ const SecurityGroupsMultiSelectField = ({
   const virtualNetworkId = virtualNetwork.value?.id ?? '';
 
   const securityGroupFilter = virtualNetworkId
-    ? securityGroupFilterForVirtualNetworkList(virtualNetworkId)
+    ? securityGroupFilterForVirtualNetworkList(virtualNetworkId, project)
     : undefined;
   const {
     data: securityGroupsData,

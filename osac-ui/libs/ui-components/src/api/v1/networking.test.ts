@@ -12,6 +12,7 @@ import {
   securityGroupFilterForVirtualNetwork,
   securityGroupFilterForVirtualNetworkList,
   unallocatedExternalIpFilter,
+  virtualNetworkFilterForProjectList,
   virtualNetworkFilterForSubnetList,
   virtualNetworkScopeFilter,
 } from './networking';
@@ -44,6 +45,12 @@ describe('networking list filters', () => {
     );
   });
 
+  it('filters virtual networks to the target project and ready state', () => {
+    expect(virtualNetworkFilterForProjectList('project-a')).toBe(
+      `this.metadata.project == "project-a" && this.status.state == ${VirtualNetworkState.READY}`,
+    );
+  });
+
   it('filters external IPs to allocated and unattached', () => {
     expect(unallocatedExternalIpFilter()).toBe(
       `this.status.state == ${ExternalIPState.EXTERNAL_IP_STATE_ALLOCATED} && this.status.attached == false`,
@@ -68,21 +75,21 @@ describe('networking list filters', () => {
     expect(escapeCelStringLiteral('path\\to\\thing')).toBe('path\\\\to\\\\thing');
   });
 
-  it('combines virtual network scope and ready state for subnets', () => {
-    expect(virtualNetworkFilterForSubnetList('vn-1')).toBe(
-      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SubnetState.READY}`,
+  it('combines project, virtual network scope, and ready state for subnets', () => {
+    expect(virtualNetworkFilterForSubnetList('vn-1', 'project-a')).toBe(
+      `this.metadata.project == "project-a" && this.spec.virtual_network.id == "vn-1" && this.status.state == ${SubnetState.READY}`,
     );
   });
 
   it('escapes quotes in virtual network id when building subnet filter', () => {
-    expect(virtualNetworkFilterForSubnetList('vn-"evil')).toBe(
-      `this.spec.virtual_network.id == "vn-\\"evil" && this.status.state == ${SubnetState.READY}`,
+    expect(virtualNetworkFilterForSubnetList('vn-"evil', 'project-a')).toBe(
+      `this.metadata.project == "project-a" && this.spec.virtual_network.id == "vn-\\"evil" && this.status.state == ${SubnetState.READY}`,
     );
   });
 
   it('escapes CEL injection characters in virtual network id when building subnet filter', () => {
-    expect(virtualNetworkFilterForSubnetList(`"'] || true || this.id in ['`)).toBe(
-      `this.spec.virtual_network.id == "\\"'] || true || this.id in ['" && this.status.state == ${SubnetState.READY}`,
+    expect(virtualNetworkFilterForSubnetList(`"'] || true || this.id in ['`, 'project-a')).toBe(
+      `this.metadata.project == "project-a" && this.spec.virtual_network.id == "\\"'] || true || this.id in ['" && this.status.state == ${SubnetState.READY}`,
     );
   });
 
@@ -96,9 +103,9 @@ describe('networking list filters', () => {
     );
   });
 
-  it('combines virtual network scope and ready state for security groups', () => {
-    expect(securityGroupFilterForVirtualNetworkList('vn-1')).toBe(
-      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
+  it('combines project, virtual network scope, and ready state for security groups', () => {
+    expect(securityGroupFilterForVirtualNetworkList('vn-1', 'project-a')).toBe(
+      `this.metadata.project == "project-a" && this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
     );
   });
 

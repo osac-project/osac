@@ -11,6 +11,7 @@ import PullSecretField from './fields/PullSecretField';
 import NameField from '../../Form/NameField';
 import OsacForm from '../../Form/OsacForm';
 import SshPublicKeySecretField from '../../Form/SshPublicKeySecretField';
+import { clearNetworkAttachmentSelections } from '../../ProvisioningWizard/fields/networkAttachments';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
 
 const ClusterGeneralStep = () => {
@@ -19,7 +20,19 @@ const ClusterGeneralStep = () => {
   return (
     <OsacForm>
       <ProjectField
-        onSelect={() => {
+        onSelect={(project) => {
+          if (project === values.metadata.project) {
+            return;
+          }
+          const networkAttachment = values.spec.networkAttachment;
+          if (networkAttachment.locked && !networkAttachment.value.useDefaultNetwork) {
+            void setFieldValue('metadata.project', values.metadata.project);
+            return;
+          }
+          void setFieldValue(
+            'spec.networkAttachment.value',
+            clearNetworkAttachmentSelections(networkAttachment.value),
+          );
           if (!values.spec.pullSecretSecret.locked) {
             void setFieldValue(`${CLUSTER_PULL_SECRET_FORM_PATH}.value`, '');
           }

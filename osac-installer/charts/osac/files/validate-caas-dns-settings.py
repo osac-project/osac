@@ -93,9 +93,9 @@ def resolve_fulfillment_url() -> str:
                 return base_url
         except (urllib.error.URLError, TimeoutError, ValueError) as err:
             last_error = err
-    raise RuntimeError(
-        "no reachable Fulfillment API endpoint among: " + ", ".join(candidates)
-    ) from last_error
+    # The candidate URLs are internal cluster hostnames; keep them out of
+    # the message so hook logs stay free of internal endpoints.
+    raise RuntimeError("no reachable Fulfillment API endpoint") from last_error
 
 
 def caas_enabled() -> bool:

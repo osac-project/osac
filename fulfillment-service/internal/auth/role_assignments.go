@@ -164,7 +164,7 @@ func (e *RoleEvaluator) assignJWT(ctx context.Context, subject *authorizationSub
 			subject.addRole(csiRoleID, SystemTenant)
 			subject.addReflectionRole(method)
 		}
-	case matchesClient(identity, notificationsClientID):
+	case e.isNotificationsClient(identity):
 		realmRoles, _ := identity.RealmAccess["roles"].([]any)
 		if slices.Contains(realmRoles, any(notificationsClientID)) {
 			subject.addRole(notificationsRoleID, SystemTenant)
@@ -196,6 +196,14 @@ func (e *RoleEvaluator) isAAPReader(identity *AuthContext) bool {
 	return !identity.ManagedServiceAccountCandidate && e.aapSecretReaderIssuer != "" &&
 		identity.Issuer == e.aapSecretReaderIssuer && identity.ClientID == aapSecretReaderClientID &&
 		matchesClient(identity, aapSecretReaderClientID) && slices.Contains(identity.Audiences, Audience)
+}
+
+// isNotificationsClient validates the deployment issuer behind the
+// notifications grants, so a token from another trusted issuer cannot claim
+// the platform-scoped notifications identity.
+func (e *RoleEvaluator) isNotificationsClient(identity *AuthContext) bool {
+	return e.notificationsIssuer != "" && identity.Issuer == e.notificationsIssuer &&
+		matchesClient(identity, notificationsClientID)
 }
 
 // matchesClient ties a service-account username to the authorized Keycloak client.

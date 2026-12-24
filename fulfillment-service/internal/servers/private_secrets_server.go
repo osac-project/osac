@@ -168,6 +168,9 @@ func (s *PrivateSecretsServer) Get(ctx context.Context,
 	if err = s.authorizeProtectedSecret(ctx, obj, false); err != nil {
 		return
 	}
+	if err = authorizeNotificationsSigningSecret(ctx, obj); err != nil {
+		return
+	}
 	if obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		tenant := obj.GetMetadata().GetTenant()
 		project := obj.GetMetadata().GetProject()
@@ -520,6 +523,35 @@ func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context)
 		return true, nil
 	}
 	return s.canManagePlatformSecrets(ctx)
+}
+
+// authorizeNotificationsSigningSecret limits the notifications client's
+// Secrets/Get to the webhook signing Secret referenced by a live
+// NotificationSubscription. Every other Secret in every tenant is denied,
+// including unprotected VALUE Secrets.
+func authorizeNotificationsSigningSecret(ctx context.Context, secret *privatev1.Secret) error {
+	if secret == nil || !auth.IsNotificationsClient(ctx) {
+		return nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return grpcstatus.Error(grpccodes.Internal, "failed to authorize the signing Secret read")
+	}
+	var exists bool
+	err = tx.QueryRow(ctx,
+		`select exists(
+			select 1 from notification_subscriptions
+			where deletion_timestamp = 'epoch'
+				and data #>> '{status,signing_secret,id}' = $1
+		)`, secret.GetId()).Scan(&exists)
+	if err != nil {
+		return grpcstatus.Error(grpccodes.Internal, "failed to authorize the signing Secret read")
+	}
+	if !exists {
+		return grpcstatus.Error(grpccodes.PermissionDenied,
+			"the notifications client can only read webhook signing Secrets")
+	}
+	return nil
 }
 
 // filterProtectedSecrets removes all secret classes that ordinary callers must

@@ -2209,9 +2209,10 @@ var _ = Describe("Private secrets server", func() {
 				Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(credentialData))
 			})
 
-			It("limits the notifications client to ordinary Secrets and denies protected credentials", func() {
+			It("limits the notifications client to signing Secrets and denies everything else", func() {
 				const clientID = "osac-notifications"
-				evaluator, err := auth.NewEvaluator().Build()
+				const issuer = "https://keycloak.example/realms/osac"
+				evaluator, err := auth.NewEvaluator().SetNotificationsIssuer(issuer).Build()
 				Expect(err).NotTo(HaveOccurred())
 				interceptor, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 				Expect(err).NotTo(HaveOccurred())
@@ -2225,7 +2226,9 @@ var _ = Describe("Private secrets server", func() {
 					Build()
 				Expect(err).NotTo(HaveOccurred())
 				notificationsCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
-					"azp": clientID, "client_id": clientID,
+					"iss":                issuer,
+					"azp":                clientID,
+					"client_id":          clientID,
 					"preferred_username": "service-account-" + clientID,
 					"realm_access":       map[string]any{"roles": []any{clientID}},
 				}})
@@ -2255,13 +2258,28 @@ var _ = Describe("Private secrets server", func() {
 				}
 
 				// The webhook signing Secrets the worker reads are ordinary
-				// VALUE Secrets in each subscription's tenant.
+				// VALUE Secrets in each subscription's tenant, readable
+				// only while a live subscription references them.
 				signingData := map[string][]byte{"value": []byte("whsec-fixture")}
 				signing := create(testTenant, "whsec-fixture-subscription", privatev1.SecretType_SECRET_TYPE_VALUE, signingData)
+				tx, txErr := database.TxFromContext(ctx)
+				Expect(txErr).NotTo(HaveOccurred())
+				_, err = tx.Exec(ctx,
+					`insert into notification_subscriptions (id, name, tenant, data) values ($1, $2, $3, $4)`,
+					"sub-fixture-1", "fixture-subscription", testTenant,
+					fmt.Sprintf(`{"spec":{},"status":{"signing_secret":{"id":%q}}}`, signing.GetId()))
+				Expect(err).NotTo(HaveOccurred())
 				mockStore.EXPECT().Fetch(gomock.Any(), testTenant, "", "whsec-fixture-subscription").Return(signingData, nil)
 				response, err := get(notificationsCtx, signing)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(signingData))
+
+				// An unrelated VALUE Secret in the same tenant is denied:
+				// the grant covers only referenced signing Secrets.
+				unreferencedData := map[string][]byte{"value": []byte("opaque-fixture")}
+				unreferenced := create(testTenant, "unreferenced-value", privatev1.SecretType_SECRET_TYPE_VALUE, unreferencedData)
+				_, err = get(notificationsCtx, unreferenced)
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 
 				// The scoped reader grant must not expose protected classes,
 				// like the AAP reader.
@@ -2280,8 +2298,10 @@ var _ = Describe("Private secrets server", func() {
 
 				// Without the realm role the client has no Secrets access.
 				withoutRoleCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
-					"azp": clientID, "preferred_username": "service-account-" + clientID,
-					"realm_access": map[string]any{"roles": []any{"tenant-user"}},
+					"iss":                issuer,
+					"azp":                clientID,
+					"preferred_username": "service-account-" + clientID,
+					"realm_access":       map[string]any{"roles": []any{"tenant-user"}},
 				}})
 				_, err = get(withoutRoleCtx, signing)
 				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))

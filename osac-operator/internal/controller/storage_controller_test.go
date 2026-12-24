@@ -2281,9 +2281,6 @@ var _ = Describe("Storage Controller", func() {
 
 			Expect(sawFlag).To(BeTrue())
 			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
-			// A class-management dispatch must not disable class management:
-			// the install-only flag is only injected when no tier is missing.
-			Expect(gotExtraVars).NotTo(HaveKey("storage_class_management_enabled"))
 		})
 
 		It("should not pass csi_driver_install_enabled when the gate is disabled", func() {

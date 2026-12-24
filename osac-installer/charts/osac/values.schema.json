@@ -2125,6 +2125,10 @@
                     "VAST_VIP_POOL_GW_IP": {
                       "type": "string",
                       "description": "Gateway for self-created VAST VIP pools"
+                    },
+                    "VAST_VIP_POOL_GW_IPV6": {
+                      "type": "string",
+                      "description": "IPv6 gateway for self-created VAST VIP pools"
                     }
                   },
                   "additionalProperties": false

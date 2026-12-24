@@ -416,6 +416,11 @@
              or not ((_vendors.get(_vendor) or {}).get('enabled', false)) -%}
           {% set _ns.ok = false -%}
           {% endif -%}
+          {% if _vendor == 'vast' and csi_driver_install_vast_validate_certs | string | length > 0
+             and (((_vendors.get('vast') or {}).get('config') or {}).get('verifySsl', 'true') | bool)
+                 != (csi_driver_install_vast_validate_certs | bool) -%}
+          {% set _ns.ok = false -%}
+          {% endif -%}
           {% endfor -%}
           {% endif -%}
           {{ _ns.ok | bool }}
@@ -698,7 +703,13 @@
             fulfillment: "{{ _csi_driver_install_expected_fulfillment }}"
           node:
             vendorSockets: "{{ _csi_driver_install_node_vendor_sockets }}"
-          vendors: "{{ _csi_driver_install_vendors_enabled }}"
+          vendors: >-
+            {{ _csi_driver_install_vendors_enabled
+               | combine({'vast': {'config': {'verifySsl':
+                          csi_driver_install_vast_validate_certs | bool | ternary('true', 'false')}}}
+                         if 'vast' in _csi_driver_install_dispatched_vendors
+                            and csi_driver_install_vast_validate_certs | string | length > 0
+                         else {}, recursive=True) }}
 
     # state: present is Helm's own required-state idempotency (an upgrade -i that
     # no-ops when nothing changed) — not a manual existence-only skip. reuse_values

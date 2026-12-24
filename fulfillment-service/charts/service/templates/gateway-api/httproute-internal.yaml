@@ -27,7 +27,7 @@ spec:
        kind only when internalHostname differs from the service FQDN form. */}}
   {{- $intFqdn := printf "fulfillment-internal-api.%s.svc.cluster.local" .Release.Namespace }}
   {{- $sections := list "int-svc" "int-svc-fqdn" }}
-  {{- if or (eq .Values.variant "openshift") (ne (include "fulfillment-internal-api.hostname" .) $intFqdn) }}
+  {{- if or (eq .Values.variant "openshift") (not (has (include "fulfillment-internal-api.hostname" .) (list $intFqdn "fulfillment-internal-api"))) }}
   {{- $sections = prepend $sections "internal" }}
   {{- end }}
   parentRefs:

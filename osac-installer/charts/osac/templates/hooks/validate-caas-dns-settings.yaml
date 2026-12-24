@@ -131,8 +131,22 @@ spec:
               value: {{ (get $settings "DNS_CLASS" | default "dns.route53.dns") | quote }}
             - name: PROPOSED_CAAS_ENABLED
               value: {{ .Values.global.services.caas.enabled | quote }}
+            {{- /* Pre-upgrade and pre-rollback hooks run against the
+                 RUNNING release, before Helm applies the pending one, so
+                 the dial target must resolve from the cluster as it is
+                 now: a legacy internal-API Service that still carries a
+                 selector (envoy mode) is reachable; under gatewayapi it
+                 is selectorless and the Gateway's own Service serves the
+                 API. A pending driver switch therefore never points the
+                 hook at a Service this upgrade has not created yet. */}}
+            {{- $legacySvc := lookup "v1" "Service" .Release.Namespace "fulfillment-internal-api" }}
+            {{- if and $legacySvc ($legacySvc.spec.selector | default dict) }}
+            - name: FULFILLMENT_URL
+              value: "https://fulfillment-internal-api:8001"
+            {{- else }}
             - name: FULFILLMENT_URL
               value: {{ include "osac.fulfillmentInternalUrl" . }}
+            {{- end }}
             - name: FULFILLMENT_CA_FILE
               value: /etc/ca-bundle/bundle.pem
             {{- include "osac.fulfillmentAuthEnvOptional" . | nindent 12 }}

@@ -304,7 +304,7 @@ $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATE
 endif
 ifneq (,$(findstring service.externalHostname=,$(EXTRA_HELM_ARGS_PLAIN))$(findstring service.internalHostname=,$(EXTRA_HELM_ARGS_PLAIN)))
 ifeq ($(PLATFORM),kind)
-$(error set the fulfillment hostnames with the instance values or the kind+gatewayapi hostname variables, not EXTRA_HELM_ARGS --set service.externalHostname/internalHostname: routes attach listeners only when the infra chart receives the same hostname)
+$(error set the fulfillment hostnames with the instance values (on kind with INGRESS_DRIVER=gatewayapi, set FULFILLMENT_EXTERNAL_HOSTNAME and FULFILLMENT_INTERNAL_HOSTNAME instead; the installer overrides instance values there), not EXTRA_HELM_ARGS --set service.externalHostname/internalHostname: routes attach listeners only when the infra chart receives the same hostname)
 endif
 endif
 endif

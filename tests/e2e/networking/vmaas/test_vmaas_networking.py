@@ -750,9 +750,11 @@ def _billing_project(grpc: GRPCClient) -> Iterator[str]:
     """A project the billed ExternalIP is attributed to, so the project dimension is a real attribution check."""
     name = f"netris-vm-billing-{uuid4().hex[:8]}"
     project_id = grpc.create_project(name=name)
-    yield name
-    with contextlib.suppress(Exception):
-        grpc.delete_project(project_id=project_id)
+    try:
+        yield name
+    finally:
+        with contextlib.suppress(Exception):
+            grpc.delete_project(project_id=project_id)
 
 
 @contextlib.contextmanager

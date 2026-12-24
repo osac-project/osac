@@ -290,6 +290,7 @@ vmaas:
     osac-operator/config/crd/bases/*computeinstances.yaml,\
     osac-operator/internal/controller/computeinstance_*.go,\
     proto/*/osac/*/v1/*compute_instance*.proto,\
+    tests/e2e/core/background.py,\
     tests/e2e/networking/vmaas/**,\
     tests/e2e/vmaas/conftest.py,\
     tests/e2e/vmaas/networking_lifecycle_helpers.py}"

@@ -103,6 +103,7 @@ const NotificationSubscriptionWizard = () => {
       parentLabel={t('Notifications')}
       title={t('Notification preferences')}
       navAriaLabel={t('Notification preference steps')}
+      blockWhileSubmitting
       onStepChange={setCurrentStep}
       footer={
         <OSACWizardFooter
@@ -119,7 +120,7 @@ const NotificationSubscriptionWizard = () => {
       <WizardStep id="general" name={t('General')}>
         {currentStep === 'general' && <DetailsStep />}
       </WizardStep>
-      <WizardStep id="match" name={t('Match')}>
+      <WizardStep id="match" name={t('Applies to')}>
         {currentStep === 'match' && <MatchStep />}
       </WizardStep>
       <WizardStep id="review" name={t('Review')}>

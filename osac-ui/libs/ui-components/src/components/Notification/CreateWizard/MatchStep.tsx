@@ -14,6 +14,7 @@ import { useField } from 'formik';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
 import { CheckboxField } from '@osac/ui-components/components/Form/CheckboxField';
+import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { RadioButtonField } from '@osac/ui-components/components/Form/RadioButtonField';
 import { SelectField } from '@osac/ui-components/components/Form/SelectField';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -77,88 +78,80 @@ const MatchStep = () => {
   ];
 
   return (
-    <Stack hasGutter>
-      <StackItem>
-        {/* No intro copy: the three modes below are the whole question. */}
-        <RadioButtonField
-          name="mode"
-          label={t('Match')}
-          fieldId="subscription-mode"
-          options={[
-            { value: 'category', label: t('Category') },
-            { value: 'resource', label: t('Specific resource') },
-            { value: 'custom', label: t('Custom expression (CEL)') },
-          ]}
+    <OsacForm>
+      {/* No intro copy: the three modes below are the whole question. */}
+      <RadioButtonField
+        name="mode"
+        label={t('Applies to')}
+        fieldId="subscription-mode"
+        options={[
+          { value: 'category', label: t('Category') },
+          { value: 'resource', label: t('Specific resource') },
+          { value: 'custom', label: t('Custom expression (CEL)') },
+        ]}
+      />
+      {mode === 'category' ? (
+        <SelectField
+          name="category"
+          label={t('Category')}
+          fieldId="subscription-category"
+          options={categoryOptions}
+          isRequired
+          placeholder={t('Select a category')}
         />
-        {mode === 'category' ? (
+      ) : null}
+      {mode === 'resource' ? (
+        <>
           <SelectField
-            name="category"
-            label={t('Category')}
-            fieldId="subscription-category"
-            options={categoryOptions}
+            name="resourceType"
+            label={t('Resource type')}
+            fieldId="subscription-resource-type"
+            options={resourceTypeOptions}
             isRequired
-            placeholder={t('Select a category')}
+            placeholder={t('Select a resource type')}
           />
-        ) : null}
-        {mode === 'resource' ? (
-          <>
-            <SelectField
-              name="resourceType"
-              label={t('Resource type')}
-              fieldId="subscription-resource-type"
-              options={resourceTypeOptions}
-              isRequired
-              placeholder={t('Select a resource type')}
-            />
-            <TextField
-              name="resourceId"
-              label={t('Resource ID')}
-              fieldId="subscription-resource-id"
-              isRequired
-            />
-          </>
-        ) : null}
-        {mode === 'custom' ? (
+          <TextField
+            name="resourceId"
+            label={t('Resource ID')}
+            fieldId="subscription-resource-id"
+            isRequired
+          />
+        </>
+      ) : null}
+      {mode === 'custom' ? (
+        <>
+          <TextAreaField
+            name="advancedFilter"
+            label={t('Custom expression (CEL)')}
+            fieldId="subscription-advanced-filter"
+            rows={4}
+          />
+          <CelExamples />
+          <CelFieldReference />
+        </>
+      ) : null}
+      {mode !== 'custom' ? (
+        <FormGroup label={t('Severity')} fieldId="subscription-severities" role="group">
           <Stack hasGutter>
-            <StackItem>
-              <TextAreaField
-                name="advancedFilter"
-                label={t('Custom expression (CEL)')}
-                fieldId="subscription-advanced-filter"
-                rows={4}
-              />
-            </StackItem>
-            <StackItem>
-              <CelExamples />
-            </StackItem>
-            <StackItem>
-              <CelFieldReference />
-            </StackItem>
+            <CheckboxField
+              name="severityInfo"
+              label={t('Info')}
+              fieldId="subscription-severity-info"
+            />
+            <CheckboxField
+              name="severityWarning"
+              label={t('Warning')}
+              fieldId="subscription-severity-warning"
+            />
+            <CheckboxField
+              name="severityCritical"
+              label={t('Critical')}
+              fieldId="subscription-severity-critical"
+            />
           </Stack>
-        ) : null}
-        {mode !== 'custom' ? (
-          <FormGroup label={t('Severity')} fieldId="subscription-severities" role="group">
-            <Stack hasGutter>
-              <CheckboxField
-                name="severityInfo"
-                label={t('Info')}
-                fieldId="subscription-severity-info"
-              />
-              <CheckboxField
-                name="severityWarning"
-                label={t('Warning')}
-                fieldId="subscription-severity-warning"
-              />
-              <CheckboxField
-                name="severityCritical"
-                label={t('Critical')}
-                fieldId="subscription-severity-critical"
-              />
-            </Stack>
-          </FormGroup>
-        ) : null}
-      </StackItem>
-    </Stack>
+        </FormGroup>
+      ) : null}
+    </OsacForm>
   );
 };
 

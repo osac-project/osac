@@ -159,7 +159,7 @@ const NotificationSubscriptionsPanel = () => {
                   <Th>{t('Name')}</Th>
                   <Th>{t('Status')}</Th>
                   <Th>{t('Webhook URL')}</Th>
-                  <Th>{t('Match')}</Th>
+                  <Th>{t('Applies to')}</Th>
                   <Th>{t('Last delivery')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -199,7 +199,7 @@ const NotificationSubscriptionsPanel = () => {
                         <SubscriptionStatusLabel subscription={subscription} />
                       </Td>
                       <Td dataLabel={t('Webhook URL')}>{target}</Td>
-                      <Td dataLabel={t('Match')}>
+                      <Td dataLabel={t('Applies to')}>
                         <SubscriptionMatchCell subscription={subscription} />
                       </Td>
                       <Td dataLabel={t('Last delivery')}>

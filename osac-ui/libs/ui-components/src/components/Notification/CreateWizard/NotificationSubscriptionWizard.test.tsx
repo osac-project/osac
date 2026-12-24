@@ -90,7 +90,7 @@ describe('NotificationSubscriptionWizard', () => {
     expect(custom).not.toBeChecked();
   });
 
-  it('blocks the Match step until a category is picked', async () => {
+  it('blocks the Applies to step until a category is picked', async () => {
     const user = userEvent.setup();
     renderWizard();
 
@@ -139,7 +139,7 @@ describe('NotificationSubscriptionWizard', () => {
     expect(await screen.findByText('Enter a CEL expression.')).toBeInTheDocument();
   });
 
-  it('keeps an overlong custom expression on the Match step', async () => {
+  it('keeps an overlong custom expression on the Applies to step', async () => {
     const user = userEvent.setup();
     renderWizard();
 

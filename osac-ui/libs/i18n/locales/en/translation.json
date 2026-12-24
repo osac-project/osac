@@ -107,6 +107,7 @@
   "Announcement": "Announcement",
   "API endpoint": "API endpoint",
   "API URL": "API URL",
+  "Applies to": "Applies to",
   "Apply {{percent}}% to all dimensions?": "Apply {{percent}}% to all dimensions?",
   "Apply to all": "Apply to all",
   "Apply to all dimensions warning threshold percent": "Apply to all dimensions warning threshold percent",
@@ -933,7 +934,6 @@
   "Marked {{succeeded}} as read, {{failed}} failed": "Marked {{succeeded}} as read, {{failed}} failed",
   "Marked as read": "Marked as read",
   "Marked as unread": "Marked as unread",
-  "Match": "Match",
   "Max read bandwidth": "Max read bandwidth",
   "Max write bandwidth": "Max write bandwidth",
   "Maximum {{max}} allowed by the current ceiling.": "Maximum {{max}} allowed by the current ceiling.",
@@ -1359,6 +1359,7 @@
   "Save a preference to send matching notifications to a webhook.": "Save a preference to send matching notifications to a webhook.",
   "Save without billing now and link an account later.": "Save without billing now and link an account later.",
   "Save your signing secret": "Save your signing secret",
+  "Saving in progress": "Saving in progress",
   "Saving replaces every rule of the group on each workload that uses it.": "Saving replaces every rule of the group on each workload that uses it.",
   "Saving updates this catalog item right away.": "Saving updates this catalog item right away.",
   "Scope": "Scope",
@@ -1654,6 +1655,7 @@
   "This permanently releases the external IP back to its pool. This action cannot be undone.": "This permanently releases the external IP back to its pool. This action cannot be undone.",
   "This removes outbound internet access provided by {{name}} from the virtual network.": "This removes outbound internet access provided by {{name}} from the virtual network.",
   "This removes the notification from your inbox.": "This removes the notification from your inbox.",
+  "This step is incomplete. Go back to Applies to and finish it to review the filter.": "This step is incomplete. Go back to Applies to and finish it to review the filter.",
   "This subnet is being deleted.": "This subnet is being deleted.",
   "This tenant already has a billing account. Edit the tenant to change it.": "This tenant already has a billing account. Edit the tenant to change it.",
   "This value contains binary data and cannot be displayed as text.": "This value contains binary data and cannot be displayed as text.",
@@ -1825,5 +1827,6 @@
   "You are all caught up.": "You are all caught up.",
   "You are not authorized to access this resource.": "You are not authorized to access this resource.",
   "You do not have permission to check billing setup. You can register without billing and set it up later.": "You do not have permission to check billing setup. You can register without billing and set it up later.",
-  "You do not have permission to check billing setup. You can save without billing.": "You do not have permission to check billing setup. You can save without billing."
+  "You do not have permission to check billing setup. You can save without billing.": "You do not have permission to check billing setup. You can save without billing.",
+  "Your changes are still being saved. Wait for the save to finish.": "Your changes are still being saved. Wait for the save to finish."
 }

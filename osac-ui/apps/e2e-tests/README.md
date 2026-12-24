@@ -459,6 +459,10 @@ pnpm --filter @osac/playwright exec playwright test --project=vmaas-storage --li
 pnpm --filter @osac/playwright exec playwright test --project=vmaas-storage --reporter=line
 ```
 
+Direct Playwright invocations bypass `run-ui-e2e.sh` and therefore do not
+read the extravars tier default. Set `OSAC_STORAGE_E2E_TIER` explicitly
+(or use the runner) when invoking Playwright directly.
+
 Cleanup verifies recorded identities before deleting resources. If creation or
 ownership is uncertain, the suite retains resources and prints an ownership
 record path for manual recovery; it does not delete by name alone. Traces and

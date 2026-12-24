@@ -55,6 +55,15 @@ const fixture = (conflict = false) => {
       if (path.endsWith('/reset-password') || path.endsWith('/members')) {
         return Promise.resolve(response(204));
       }
+      if (path.endsWith('/groups') && options.method === 'POST') {
+        return Promise.resolve(response(201, { id: 'group-id', name: '/members' }));
+      }
+      if (path.endsWith('/groups') && options.method === 'GET') {
+        return Promise.resolve(response(200, [{ id: 'group-id', name: '/members' }]));
+      }
+      if (path.includes('/groups/') && path.endsWith(`/members/${userId}`)) {
+        return Promise.resolve(response(204));
+      }
       throw new Error(`Unexpected identity request: ${options.method} ${path}`);
     },
   };
@@ -82,7 +91,7 @@ test('journals an acknowledged identity and deletes only that identity', async (
   expect(requests.filter((request) => request.startsWith('DELETE '))).toEqual([
     `DELETE /admin/realms/osac/users/${userId}`,
   ]);
-  expect(requests.some((request) => request.includes('/groups'))).toBe(false);
+  expect(requests.some((request) => request.includes('/groups'))).toBe(true);
 });
 
 test('refuses cleanup when a recorded user no longer matches', async () => {

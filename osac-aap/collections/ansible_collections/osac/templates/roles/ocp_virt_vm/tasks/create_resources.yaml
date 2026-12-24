@@ -54,6 +54,8 @@
         namespace: "{{ compute_instance_target_namespace }}"
         annotations:
           osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
+          osac.openshift.io/compute-instance-id: >-
+            {{ default_vm_labels['osac.openshift.io/compute-instance-id'] | default(omit, true) }}
       spec:
         source: "{{ vm_root_disk_source }}"
         pvc:
@@ -78,6 +80,8 @@
         namespace: "{{ compute_instance_target_namespace }}"
         annotations:
           osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
+          osac.openshift.io/compute-instance-id: >-
+            {{ default_vm_labels['osac.openshift.io/compute-instance-id'] | default(omit, true) }}
       spec:
         source:
           blank: {}

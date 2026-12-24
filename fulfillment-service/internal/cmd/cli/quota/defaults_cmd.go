@@ -27,6 +27,7 @@ func defaultsCmd() *cobra.Command {
 	}
 	result.AddCommand(defaultsListCmd())
 	result.AddCommand(defaultsSetCmd())
+	result.AddCommand(defaultsClearCmd())
 	return result
 }
 
@@ -43,5 +44,11 @@ To set a default limit:
 
 {{ bt 3 }}shell
 {{ binary }} quota defaults set --dimension compute.vcpus --value 8
+{{ bt 3 }}
+
+To clear a default limit:
+
+{{ bt 3 }}shell
+{{ binary }} quota defaults clear --dimension compute.vcpus
 {{ bt 3 }}
 `

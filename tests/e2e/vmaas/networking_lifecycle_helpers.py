@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
-from contextlib import suppress
 from uuid import uuid4
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    _GRPCURL_NOT_FOUND_EXIT_CODE,
     wait_for_grpc_absence,
     wait_for_grpc_virtual_network_ready,
     wait_for_security_group_deletion,
@@ -21,12 +22,23 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 
 
 class SubnetCreationError(RuntimeError):
-    def __init__(self, subnet_id: str, subnet_cr_name: str | None, rollback_confirmed: bool, cause: Exception) -> None:
+    def __init__(
+        self,
+        subnet_id: str,
+        subnet_cr_name: str | None,
+        rollback_confirmed: bool,
+        cause: Exception,
+        rollback_error: Exception | None = None,
+    ) -> None:
         rollback = "succeeded" if rollback_confirmed else "failed"
-        super().__init__(f"Subnet creation failed and rollback {rollback}: {cause}")
+        message = f"Subnet creation failed and rollback {rollback}: {cause}"
+        if rollback_error is not None:
+            message = f"{message}; rollback error: {rollback_error}"
+        super().__init__(message)
         self.subnet_id = subnet_id
         self.subnet_cr_name = subnet_cr_name
         self.rollback_confirmed = rollback_confirmed
+        self.rollback_error = rollback_error
 
 
 def create_and_wait_for_virtual_network(
@@ -39,9 +51,11 @@ def create_and_wait_for_virtual_network(
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
         return virtual_network_id, virtual_network_cr_name
-    except Exception:
-        with suppress(Exception):
+    except Exception as readiness_error:
+        try:
             delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, virtual_network_cr_name)
+        except Exception as rollback_error:
+            readiness_error.add_note(f"Virtual network rollback failed: {rollback_error}")
         raise
 
 
@@ -66,17 +80,26 @@ def create_and_wait_for_subnet(
         wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_cr_name)
         return subnet_id, subnet_cr_name
     except Exception as exc:
-        rollback_confirmed = True
+        rollback_confirmed = False
+        rollback_error: Exception | None = None
         try:
             delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
-        except Exception:
-            rollback_confirmed = False
-        raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc) from exc
+            rollback_confirmed = True
+        except Exception as rollback_failure:
+            rollback_error = rollback_failure
+        raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc, rollback_error) from exc
 
 
 def delete_and_wait_for_subnet(
     grpc: GRPCClient, k8s_hub_client: K8sClient, subnet_id: str, subnet_cr_name: str | None
 ) -> None:
+    def delete_subnet() -> None:
+        try:
+            grpc.delete_subnet(subnet_id=subnet_id)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != _GRPCURL_NOT_FOUND_EXIT_CODE:
+                raise
+
     wait_for_cr_deletion: Callable[[], None] | None = None
     if subnet_cr_name is not None:
 
@@ -87,7 +110,7 @@ def delete_and_wait_for_subnet(
     _delete_and_wait_for_network_resource(
         resource_id=subnet_id,
         resource_kind=WaitResourceKind.SUBNET,
-        delete=lambda: grpc.delete_subnet(subnet_id=subnet_id),
+        delete=delete_subnet,
         wait_for_cr_deletion=wait_for_cr_deletion,
         get_resource=lambda: grpc.get_subnet(subnet_id=subnet_id),
     )

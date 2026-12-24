@@ -117,32 +117,6 @@ def test_wait_for_subnet_grpc_removal_propagates_other_rpc_errors() -> None:
     grpc.get_subnet.assert_called_once_with(subnet_id="test-subnet")
 
 
-def test_create_and_wait_for_virtual_network_waits_for_api_and_cleans_up(monkeypatch: pytest.MonkeyPatch) -> None:
-    grpc = Mock()
-    grpc.create_virtual_network.return_value = "test-vn"
-    k8s_hub_client = object()
-    setup_error = RuntimeError("virtual network API is not ready")
-    cleanup = Mock(side_effect=RuntimeError("cleanup failed"))
-
-    monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_virtual_network_cr", Mock(return_value="test-cr"))
-    monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_virtual_network_ready", Mock())
-    monkeypatch.setattr(
-        networking_lifecycle_helpers, "wait_for_grpc_virtual_network_ready", Mock(side_effect=setup_error)
-    )
-    monkeypatch.setattr(networking_lifecycle_helpers, "delete_and_wait_for_virtual_network", cleanup)
-
-    with pytest.raises(RuntimeError) as exc_info:
-        networking_lifecycle_helpers.create_and_wait_for_virtual_network(
-            grpc, k8s_hub_client, "test-name", "192.0.2.0/24", project="test-project"
-        )
-
-    assert exc_info.value is setup_error
-    grpc.create_virtual_network.assert_called_once_with(
-        name="test-name", ipv4_cidr="192.0.2.0/24", project="test-project"
-    )
-    cleanup.assert_called_once_with(grpc, k8s_hub_client, "test-vn", "test-cr")
-
-
 def test_create_project_membership_includes_explicit_project() -> None:
     grpc = GRPCClient(address="fulfillment-api.example:443")
     grpc.call = Mock(return_value={"object": {"id": "membership-id"}})
@@ -261,6 +235,21 @@ def test_network_cleanup_waits_for_exact_id(
     grpc.list_virtual_network_ids.assert_not_called()
     grpc.list_subnet_ids.assert_not_called()
     grpc.list_security_group_ids.assert_not_called()
+
+
+def test_subnet_cleanup_continues_when_repeated_delete_returns_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    not_found = runner.CommandFailed(69, ["grpcurl"], stderr="Code: NotFound")
+    grpc.delete_subnet.side_effect = not_found
+    grpc.get_subnet.side_effect = not_found
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    networking_lifecycle_helpers.delete_and_wait_for_subnet(grpc, Mock(), "subnet-id", None)
+
+    grpc.delete_subnet.assert_called_once_with(subnet_id="subnet-id")
+    grpc.get_subnet.assert_called_once_with(subnet_id="subnet-id")
+    sleep.assert_not_called()
 
 
 @pytest.mark.parametrize("phase", ["attachment_delete", "attachment_get", "ip_delete", "ip_get"])

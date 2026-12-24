@@ -752,6 +752,18 @@ def wait_for_nat_gateway_ready(*, k8s: K8sClient, name: str) -> None:
     )
 
 
+def wait_for_nat_gateway_cr(*, k8s: K8sClient, uuid: str) -> str:
+    return poll_until(
+        fn=lambda: k8s.get_nat_gateway_name(uuid=uuid, checked=False),
+        until=lambda name: name != "",
+        retries=30,
+        delay=2,
+        description=f"NATGateway CR for {uuid} to appear",
+        resource_kind=WaitResourceKind.NAT_GATEWAY,
+        resource_id=uuid,
+    )
+
+
 def wait_for_nat_gateway_deletion(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.is_absent(resource="natgateways.osac.openshift.io", name=name),

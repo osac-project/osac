@@ -19,6 +19,7 @@ package subscriptions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"google.golang.org/grpc/codes"
@@ -33,10 +34,16 @@ import (
 // SubscriptionsStatusObserver reads catalog application observations from the
 // registered MAAS_HUB WorkloadCluster and converts them into Subscription status.
 type SubscriptionsStatusObserver struct {
-	workloadClusters models.WorkloadClustersLister
-	logger           *slog.Logger
-	namespace        string
+	workloadClusters        models.WorkloadClustersLister
+	logger                  *slog.Logger
+	namespace               string
+	organizationIDForTenant func(context.Context, string) (string, error)
 }
+
+// ErrStatusUnavailable reports that MaaS Hub status could not be read. Observe
+// still returns the status to store, which reports HubUnavailable, and callers
+// should retry the observation later.
+var ErrStatusUnavailable = errors.New("MaaS Hub Subscription status is unavailable")
 
 type workloadClustersClientLister struct {
 	client privatev1.WorkloadClustersClient
@@ -73,9 +80,30 @@ func NewSubscriptionsStatusObserverWithClient(
 	return NewSubscriptionsStatusObserver(workloadClustersClientLister{client: client}, logger, namespace)
 }
 
+// SetOrganizationIDForTenant sets the resolver that maps an OSAC Tenant ID to
+// the organization ID the Git projector uses to qualify owner groups, so the
+// observed AuthPolicy matches the managed one. Without it the Tenant ID is
+// used.
+func (o *SubscriptionsStatusObserver) SetOrganizationIDForTenant(value func(context.Context, string) (string, error)) *SubscriptionsStatusObserver {
+	o.organizationIDForTenant = value
+	return o
+}
+
 // Observe gathers the current Subscription, AuthPolicy and ModelRegistration
 // status from catalog Application observations stored by Fulfillment.
 func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID string, subscription *privatev1.Subscription) (*privatev1.SubscriptionStatus, error) {
+	return o.ObserveAtRevision(ctx, maasHubID, "", subscription)
+}
+
+// ObserveAtRevision is Observe for desired state projected at the given catalog
+// revision: reports for an older revision cannot attest that it is applied. An
+// empty revision skips that check.
+//
+// When MaaS Hub status cannot be read, it returns the status to store together
+// with an error wrapping ErrStatusUnavailable.
+func (o *SubscriptionsStatusObserver) ObserveAtRevision(
+	ctx context.Context, maasHubID, revision string, subscription *privatev1.Subscription,
+) (*privatev1.SubscriptionStatus, error) {
 	if subscription == nil || subscription.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
 	}
@@ -84,10 +112,23 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		return nil, status.Errorf(codes.Internal, "map stored Subscription for status observation: %v", err)
 	}
 	object = CleanOutputFields(object)
-	reports, reportErr := o.statusReports(ctx, maasHubID)
+	groupOrganizationID, err := o.groupOrganizationID(ctx, object)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := desiredAuthPolicyForOrganization(object, o.namespace, groupOrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	reports, reportErr := o.statusReports(ctx, maasHubID, revision)
+	if reportErr != nil {
+		// Partial reports are not a consistent observation.
+		reports = nil
+	}
 	observed := proto.Clone(object).(*publicv1.Subscription)
-	observed = withSubscriptionStatus(observed, reports["subscriptions"])
-	policy := DesiredAuthPolicy(object, o.namespace)
+	if reportErr == nil {
+		observed = withSubscriptionStatus(observed, reports["subscriptions"], reports["models"], o.namespace)
+	}
 	policy = withAuthPolicyStatus(policy, reports["policies"])
 	registrations := subscriptionModelRegistrations(object, o.namespace, reports["models"])
 	statusValue := observed.GetStatus()
@@ -151,7 +192,25 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		privateRegistrations = append(privateRegistrations, mapped)
 	}
 	privateStatus.SetModelRegistrations(privateRegistrations)
+	if reportErr != nil && !isSoftStatusErr(reportErr) {
+		return privateStatus, fmt.Errorf("%w: %w", ErrStatusUnavailable, reportErr)
+	}
 	return privateStatus, nil
+}
+
+func (o *SubscriptionsStatusObserver) groupOrganizationID(ctx context.Context, object *publicv1.Subscription) (string, error) {
+	tenantID := object.GetSpec().GetOrganization().GetId()
+	if o.organizationIDForTenant == nil {
+		return tenantID, nil
+	}
+	organizationID, err := o.organizationIDForTenant(ctx, tenantID)
+	if err != nil {
+		return "", fmt.Errorf("resolve Keycloak organization for Subscription %q tenant %q: %w", ID(object), tenantID, err)
+	}
+	if organizationID == "" {
+		return "", fmt.Errorf("resolve Keycloak organization for Subscription %q tenant %q: organization ID is empty", ID(object), tenantID)
+	}
+	return organizationID, nil
 }
 
 // errMaaSHubUnavailable reports that no MaaS Hub WorkloadCluster is registered
@@ -167,10 +226,14 @@ func isSoftStatusErr(err error) bool {
 	return err != nil && (errors.Is(err, models.ErrCatalogObservationsUnavailable) || errors.Is(err, errMaaSHubUnavailable))
 }
 
-func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID string) (map[string]models.ObjectReports, error) {
+func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID, revision string) (map[string]models.ObjectReports, error) {
 	if o.workloadClusters == nil {
 		return nil, errMaaSHubUnavailable
 	}
+	// Bound the hub lookups as well as the reads: a WorkloadClusters call
+	// that never answers must not block reconciliation.
+	ctx, cancel := context.WithTimeout(ctx, models.CatalogStatusTimeout)
+	defer cancel()
 	// Callers pass an empty ID when they could not resolve the hub. Resolve it
 	// again so that only "no hub registered" is soft; a failure to list hubs
 	// is a real read failure.
@@ -191,8 +254,9 @@ func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHub
 	if err != nil {
 		return nil, err
 	}
-	statusCtx, cancel := context.WithTimeout(ctx, models.CatalogStatusTimeout)
-	defer cancel()
+	if revision != "" {
+		reader.AtRevision(revision)
+	}
 	result := map[string]models.ObjectReports{}
 	for _, request := range []struct {
 		key  string
@@ -203,7 +267,7 @@ func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHub
 		{"policies", models.SubscriptionsSet, "MaaSAuthPolicy"},
 		{"models", models.IngressSet, "MaaSModelRef"},
 	} {
-		reports, err := reader.Read(statusCtx, request.set, request.kind)
+		reports, err := reader.Read(ctx, request.set, request.kind)
 		if err != nil {
 			return result, err
 		}

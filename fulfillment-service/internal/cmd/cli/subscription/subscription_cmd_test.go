@@ -17,10 +17,14 @@ limitations under the License.
 package subscription
 
 import (
-	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
+
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"github.com/spf13/cobra"
@@ -60,4 +64,45 @@ var _ = Describe("Subscription CLI", func() {
 			Expect(normalized).To(ContainSubstring(want))
 		}
 	})
+
+	It("reads back the response that get prints", func() {
+		response := publicv1.SubscriptionsGetResponse_builder{
+			Object: &publicv1.Subscription{
+				Id:       "tenant-a-access",
+				Metadata: &publicv1.Metadata{Name: "tenant-a-access", Version: 3},
+				Spec:     &publicv1.SubscriptionSpec{Priority: 7},
+			},
+			AuthPolicies: []*publicv1.AuthPolicy{{Id: "tenant-a-access-policy"}},
+		}.Build()
+		var output strings.Builder
+		Expect(writeJSON(&output, response)).To(Succeed())
+		filename := filepath.Join(GinkgoT().TempDir(), "subscription.json")
+		Expect(os.WriteFile(filename, []byte(output.String()), 0o600)).To(Succeed())
+
+		object := &publicv1.Subscription{}
+		Expect(readSubscription(filename, object)).To(Succeed())
+		Expect(object.GetId()).To(Equal("tenant-a-access"))
+		Expect(object.GetMetadata().GetVersion()).To(BeEquivalentTo(3))
+		Expect(object.GetSpec().GetPriority()).To(BeEquivalentTo(7))
+	})
+
+	It("reads a bare subscription object", func() {
+		filename := filepath.Join(GinkgoT().TempDir(), "subscription.json")
+		Expect(os.WriteFile(filename, []byte(`{"id": "tenant-a-access", "spec": {"priority": 7}}`), 0o600)).To(Succeed())
+
+		object := &publicv1.Subscription{}
+		Expect(readSubscription(filename, object)).To(Succeed())
+		Expect(object.GetId()).To(Equal("tenant-a-access"))
+		Expect(object.GetSpec().GetPriority()).To(BeEquivalentTo(7))
+	})
+
+	DescribeTable("scopes the list filter to the selected tenant",
+		func(tenant, filter, want string) {
+			Expect(tenantFilter(tenant, filter)).To(Equal(want))
+		},
+		Entry("without a tenant", "", "this.spec.priority > 1", "this.spec.priority > 1"),
+		Entry("with only a tenant", "tenant-a", "", `this.spec.organization.id == "tenant-a"`),
+		Entry("with a tenant and a filter", "tenant-a", "this.spec.priority > 1",
+			`this.spec.organization.id == "tenant-a" && (this.spec.priority > 1)`),
+	)
 })

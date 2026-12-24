@@ -35,6 +35,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -153,6 +154,8 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 			SetTenancyLogic(b.tenancyLogic).
 			SetMetricsRegisterer(b.metricsRegisterer).
 			SetFilterDesc(filterDesc).
+			SetModelsServer(b.modelsServer).
+			SetTenantsServer(b.tenantsServer).
 			Build()
 		if err != nil {
 			return nil, err
@@ -185,42 +188,11 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 }
 
 func (s *SubscriptionsServer) validateSubscriptionTenant(ctx context.Context, tenantID string) error {
-	if !validModelID(tenantID) {
-		return status.Errorf(codes.InvalidArgument, "spec.organization.id %q is not a valid Tenant id", tenantID)
-	}
-	response, err := s.tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
-	if status.Code(err) == codes.NotFound {
-		return status.Errorf(codes.FailedPrecondition, "Tenant %q does not exist", tenantID)
-	}
-	if err != nil {
-		return err
-	}
-	if response == nil || response.GetObject() == nil {
-		return status.Errorf(codes.Internal, "Tenant lookup for %q returned no object", tenantID)
-	}
-	return nil
+	return validateSubscriptionTenantExists(ctx, s.tenantsServer, tenantID)
 }
 
 func (s *SubscriptionsServer) validateSubscriptionModels(ctx context.Context, object *publicv1.Subscription) error {
-	for index, ref := range object.GetSpec().GetModelRefs() {
-		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
-			continue
-		}
-		model, err := s.modelsServer.getModelForSubscriptionReference(withPublicAPIView(ctx), ref.GetName())
-		if status.Code(err) == codes.NotFound {
-			return status.Errorf(codes.FailedPrecondition, "spec.model_refs[%d]: Model %q does not exist", index, ref.GetName())
-		}
-		if err != nil {
-			return err
-		}
-		if model == nil {
-			return status.Errorf(codes.Internal, "Model lookup for %q returned no object", ref.GetName())
-		}
-		if model.GetMetadata().GetDeletionTimestamp() != nil {
-			return status.Errorf(codes.FailedPrecondition, "spec.model_refs[%d]: Model %q is being deleted", index, ref.GetName())
-		}
-	}
-	return nil
+	return validateSubscriptionModelReferences(ctx, s.modelsServer, s.namespace, object.GetSpec().GetModelRefs())
 }
 
 func (s *SubscriptionsServer) enrichSubscription(ctx context.Context, object *publicv1.Subscription) error {
@@ -264,6 +236,12 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 	if !request.HasLimit() {
 		limit = defaultSubscriptionListLimit
 	}
+	// Reject an invalid filter before reading, so that the outcome does not
+	// depend on the stored objects.
+	filter, err := compileSubscriptionFilter(request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
 	if subscriptionListPageInDatabase(request, limit) {
 		return s.listSubscriptionsPage(ctx, request.GetOffset(), limit)
 	}
@@ -272,10 +250,6 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 		return nil, err
 	}
 	items, err := s.toPublicSubscriptions(ctx, privateItems)
-	if err != nil {
-		return nil, err
-	}
-	filter, err := compileSubscriptionFilter(request.GetFilter())
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +340,9 @@ func (s *SubscriptionsServer) toPublicSubscriptions(ctx context.Context, private
 		if err := s.enrichSubscription(ctx, item); err != nil {
 			return nil, err
 		}
-		s.ensureSubscriptionStatusDetails(item)
+		if err := s.ensureSubscriptionStatusDetails(ctx, item); err != nil {
+			return nil, err
+		}
 		items = append(items, item)
 	}
 	return items, nil
@@ -418,7 +394,9 @@ func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.Subscri
 	if err := s.enrichSubscription(ctx, object); err != nil {
 		return nil, err
 	}
-	s.ensureSubscriptionStatusDetails(object)
+	if err := s.ensureSubscriptionStatusDetails(ctx, object); err != nil {
+		return nil, err
+	}
 	// Existing clients read the policies and registrations from the response
 	// rather than from the status.
 	return publicv1.SubscriptionsGetResponse_builder{
@@ -437,7 +415,7 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if err := validateSubscriptionID(id); err != nil {
 		return nil, err
 	}
-	if err := validateSubscriptionSpec(object.GetSpec()); err != nil {
+	if err := validateSubscriptionSchema(object.GetSpec()); err != nil {
 		return nil, err
 	}
 	if object.GetMetadata() == nil || object.GetMetadata().GetName() != id {
@@ -474,7 +452,9 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, created); err != nil {
 		return nil, err
 	}
-	s.ensureSubscriptionStatusDetails(created)
+	if err := s.ensureSubscriptionStatusDetails(ctx, created); err != nil {
+		return nil, err
+	}
 	// Existing clients read the managed policy from the response.
 	return publicv1.SubscriptionsCreateResponse_builder{
 		Object:     created,
@@ -515,7 +495,7 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 		return nil, err
 	}
 	if paths.AnySpec() {
-		if err := validateSubscriptionSpec(candidate.GetSpec()); err != nil {
+		if err := validateSubscriptionSchema(candidate.GetSpec()); err != nil {
 			return nil, err
 		}
 		if _, err := qualifiedSubscriptionGroups(candidate.GetSpec()); err != nil {
@@ -555,7 +535,9 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, updated); err != nil {
 		return nil, err
 	}
-	s.ensureSubscriptionStatusDetails(updated)
+	if err := s.ensureSubscriptionStatusDetails(ctx, updated); err != nil {
+		return nil, err
+	}
 	return publicv1.SubscriptionsUpdateResponse_builder{Object: updated}.Build(), nil
 }
 
@@ -576,16 +558,29 @@ func (s *SubscriptionsServer) Delete(ctx context.Context, request *publicv1.Subs
 	return publicv1.SubscriptionsDeleteResponse_builder{Object: deleted}.Build(), nil
 }
 
-func (s *SubscriptionsServer) ensureSubscriptionStatusDetails(object *publicv1.Subscription) {
+// ensureSubscriptionStatusDetails fills in the desired AuthPolicy and model
+// registrations until the controller has observed them. These are only shown
+// to the client, so owner groups that cannot be qualified are logged and left
+// out instead of failing the read.
+func (s *SubscriptionsServer) ensureSubscriptionStatusDetails(ctx context.Context, object *publicv1.Subscription) error {
 	if object.Status == nil {
 		object.Status = &publicv1.SubscriptionStatus{}
 	}
 	if len(object.GetStatus().GetAuthPolicies()) == 0 {
-		object.GetStatus().AuthPolicies = []*publicv1.AuthPolicy{desiredSubscriptionAuthPolicy(object, s.namespace)}
+		policy, err := desiredSubscriptionAuthPolicy(object, s.namespace)
+		if err != nil {
+			s.logger.WarnContext(ctx, "Owner groups of stored Subscription cannot be qualified",
+				slog.String("id", subscriptionID(object)), slog.Any("error", err))
+		}
+		if policy == nil {
+			return status.Errorf(codes.Internal, "build AuthPolicy of stored Subscription %q: %s", subscriptionID(object), status.Convert(err).Message())
+		}
+		object.GetStatus().AuthPolicies = []*publicv1.AuthPolicy{policy}
 	}
 	if len(object.GetStatus().GetModelRegistrations()) == 0 {
 		object.GetStatus().ModelRegistrations = subscriptionModelRegistrations(object, s.namespace, nil)
 	}
+	return nil
 }
 
 type subscriptionFilter struct {
@@ -606,6 +601,10 @@ func compileSubscriptionFilter(src string) (*subscriptionFilter, error) {
 	ast, issues := env.Compile(src)
 	if issues.Err() != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "filter %s is not a valid CEL expression: %v", src, issues.Err())
+	}
+	// Public filters must not probe reserved metadata, see FILTER.md.
+	if dao.ContainsReservedMetadataReference(ast.NativeRep().Expr()) {
+		return nil, status.Errorf(codes.InvalidArgument, "filter %s references reserved metadata", src)
 	}
 	if out := ast.OutputType(); !out.IsExactType(cel.BoolType) && !out.IsExactType(cel.DynType) {
 		return nil, status.Errorf(codes.InvalidArgument, "filter %s must evaluate to a bool, not %s", src, out)
@@ -635,14 +634,34 @@ func (f *subscriptionFilter) Match(ctx context.Context, object *publicv1.Subscri
 	return matched, nil
 }
 
-func orderSubscriptions(items []*publicv1.Subscription, order string) error {
-	key := strings.TrimSpace(order)
-	desc := strings.HasPrefix(key, "-")
-	if desc {
-		key = strings.TrimPrefix(key, "-")
-	}
+const (
+	subscriptionOrderID       = "id"
+	subscriptionOrderPriority = "priority"
+)
+
+// parseSubscriptionOrder returns the sort key, id or priority, and whether the
+// order is descending. metadata.name sorts as id because the two are equal.
+func parseSubscriptionOrder(order string) (key string, descending bool, err error) {
+	key = strings.TrimSpace(order)
+	descending = strings.HasPrefix(key, "-")
+	key = strings.TrimPrefix(key, "-")
 	switch key {
 	case "", "id", "metadata.name":
+		return subscriptionOrderID, descending, nil
+	case "priority":
+		return subscriptionOrderPriority, descending, nil
+	default:
+		return "", false, status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, priority, -priority, metadata.name, -metadata.name", order)
+	}
+}
+
+func orderSubscriptions(items []*publicv1.Subscription, order string) error {
+	key, desc, err := parseSubscriptionOrder(order)
+	if err != nil {
+		return err
+	}
+	switch key {
+	case subscriptionOrderID:
 		sort.SliceStable(items, func(i, j int) bool {
 			a, b := subscriptionID(items[i]), subscriptionID(items[j])
 			if desc {
@@ -650,7 +669,7 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 			}
 			return a < b
 		})
-	case "priority":
+	case subscriptionOrderPriority:
 		sort.SliceStable(items, func(i, j int) bool {
 			a, b := items[i].GetSpec().GetPriority(), items[j].GetSpec().GetPriority()
 			if a != b {
@@ -661,8 +680,6 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 			}
 			return subscriptionID(items[i]) < subscriptionID(items[j])
 		})
-	default:
-		return status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, priority, -priority, metadata.name, -metadata.name", order)
 	}
 	return nil
 }

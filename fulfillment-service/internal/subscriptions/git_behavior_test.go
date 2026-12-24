@@ -18,7 +18,6 @@ package subscriptions
 
 import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
-	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -55,7 +54,7 @@ var _ = Describe("Subscription persistence behavior", func() {
 
 	It("applies selected update paths independently and replaces selected maps", func() {
 		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
-			"metadata.labels.team", "spec.owner", "spec.priority",
+			"metadata.labels", "spec.owner", "spec.priority",
 		}}, incoming)
 		Expect(err).NotTo(HaveOccurred())
 		merged := mergeSubscription(stored, incoming, paths)
@@ -65,6 +64,28 @@ var _ = Describe("Subscription persistence behavior", func() {
 		Expect(merged.GetSpec().GetOwner().GetUsers()).To(Equal([]string{"user@example.test"}))
 		Expect(merged.GetSpec().GetPriority()).To(Equal(int32(9)))
 		Expect(merged.GetSpec().GetModelRefs()[0].GetName()).To(Equal("granite-3b"))
+	})
+
+	It("changes only the selected keys of a map", func() {
+		stored.GetMetadata().SetLabels(map[string]string{"keep": "yes", "team": "a", "stale": "x"})
+		incoming.GetMetadata().SetLabels(map[string]string{"team": "b", "ignored": "y"})
+		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
+			"metadata.labels.team", "metadata.labels.stale", "metadata.annotations.new",
+		}}, incoming)
+		Expect(err).NotTo(HaveOccurred())
+		merged := mergeSubscription(stored, incoming, paths)
+		Expect(merged.GetMetadata().GetLabels()).To(Equal(map[string]string{"keep": "yes", "team": "b"}))
+		Expect(merged.GetMetadata().GetAnnotations()).To(Equal(map[string]string{"old": "value", "new": "annotation"}))
+	})
+
+	It("clears inference_priority when the update omits the spec", func() {
+		stored.GetSpec().SetInferencePriority(10)
+		incoming.ClearSpec()
+		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.inference_priority"}}, incoming)
+		Expect(err).NotTo(HaveOccurred())
+		merged := mergeSubscription(stored, incoming, paths)
+		Expect(merged.GetSpec().HasInferencePriority()).To(BeFalse())
+		Expect(merged.GetSpec().GetPriority()).To(Equal(int32(5)))
 	})
 
 	It("uses present writable fields when the update mask is empty", func() {
@@ -98,20 +119,6 @@ var _ = Describe("Subscription persistence behavior", func() {
 		Expect(doc.policy).NotTo(BeNil())
 		Expect(doc.policy.GetId()).To(Equal(subscriptionPolicyName(subscription.GetId())))
 	})
-
-	DescribeTable("parses token windows",
-		func(window string, want int64, ok bool) {
-			got, gotOK := tokenWindowSeconds(window)
-			Expect(got).To(Equal(want))
-			Expect(gotOK).To(Equal(ok))
-		},
-		Entry("seconds", "1s", int64(1), true),
-		Entry("minutes", "15m", int64(900), true),
-		Entry("hours", "2h", int64(7200), true),
-		Entry("rejects zero", "0s", int64(0), false),
-		Entry("rejects days", "1d", int64(0), false),
-		Entry("rejects whitespace", " 1m", int64(0), false),
-	)
 })
 
 func publicTestSubscription(id string) *publicv1.Subscription {

@@ -17,6 +17,7 @@ limitations under the License.
 package subscriptions
 
 import (
+	"slices"
 	"sort"
 
 	"google.golang.org/protobuf/proto"
@@ -46,18 +47,31 @@ const (
 	ConditionSpecPriorityDuplicate = "SpecPriorityDuplicate"
 )
 
-func withSubscriptionStatus(object *publicv1.Subscription, reports models.ObjectReports) *publicv1.Subscription {
-	state := subscriptionState(reports, ID(object))
-	if state == "" {
-		return object
-	}
+// withSubscriptionStatus applies a successful observation. The Subscription
+// phase comes from the MaaSSubscription reports and each model reference's
+// readiness from the MaaSModelRef reports. Ready and Mirrored conditions
+// describe an earlier observation, so they are dropped.
+func withSubscriptionStatus(object *publicv1.Subscription, subscriptionReports, modelReports models.ObjectReports, namespace string) *publicv1.Subscription {
 	if object.Status == nil {
 		object.Status = &publicv1.SubscriptionStatus{}
 	}
+	object.Status.Conditions = slices.DeleteFunc(object.Status.Conditions, func(condition *publicv1.SubscriptionCondition) bool {
+		return condition.GetType() == ConditionReady || condition.GetType() == ConditionMirrored
+	})
+	object.Status.ModelRefStatuses = nil
+	state := subscriptionState(subscriptionReports, ID(object))
+	if state == "" {
+		// No cluster reports this Subscription, so earlier readiness can no
+		// longer be confirmed.
+		object.Status.Phase = PhasePending
+		return object
+	}
 	object.Status.Phase = state
-	object.Status.ModelRefStatuses = object.Status.ModelRefStatuses[:0]
 	for _, ref := range object.GetSpec().GetModelRefs() {
-		ready, pending, failed, missing := subscriptionObjectClusters(reports, ref.GetName())
+		if ref.GetNamespace() != "" && ref.GetNamespace() != namespace {
+			continue
+		}
+		ready, pending, failed, missing := subscriptionObjectClusters(modelReports, ref.GetName())
 		if len(ready)+len(pending)+len(failed)+len(missing) == 0 {
 			continue
 		}
@@ -109,19 +123,40 @@ func ModelRegistrations(sub *publicv1.Subscription, namespace string, reports mo
 	return subscriptionModelRegistrations(sub, namespace, reports)
 }
 
-// DesiredAuthPolicy builds the AuthPolicy represented by a Subscription.
-func DesiredAuthPolicy(sub *publicv1.Subscription, namespace string) *publicv1.AuthPolicy {
-	qualified := proto.Clone(sub).(*publicv1.Subscription)
-	groups, err := qualifiedSubscriptionGroups(qualified.GetSpec())
+// DesiredAuthPolicy builds the AuthPolicy represented by a Subscription, with
+// owner groups qualified by its Tenant ID. When the owner groups cannot be
+// qualified it returns the error together with a policy that has no subject
+// groups, for callers that only display it.
+func DesiredAuthPolicy(sub *publicv1.Subscription, namespace string) (*publicv1.AuthPolicy, error) {
+	policy, err := desiredAuthPolicyForOrganization(sub, namespace, sub.GetSpec().GetOrganization().GetId())
 	if err == nil {
-		qualified.GetSpec().GetOwner().Groups = groups
+		return policy, nil
 	}
+	withoutGroups := proto.Clone(sub).(*publicv1.Subscription)
+	if owner := withoutGroups.GetSpec().GetOwner(); owner != nil {
+		owner.SetGroups(nil)
+	}
+	policy, buildErr := desiredAuthPolicyForOrganization(withoutGroups, namespace, "")
+	if buildErr != nil {
+		return nil, err
+	}
+	return policy, err
+}
+
+// desiredAuthPolicyForOrganization builds the AuthPolicy with owner groups
+// qualified by groupOrganizationID, as the Git projector writes it.
+func desiredAuthPolicyForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) (*publicv1.AuthPolicy, error) {
+	qualified := proto.Clone(sub).(*publicv1.Subscription)
 	for _, ref := range qualified.GetSpec().GetModelRefs() {
 		if ref.GetNamespace() == "" {
 			ref.Namespace = namespace
 		}
 	}
-	return authPolicyFromUnstructured(authPolicyToUnstructured(qualified, namespace))
+	policy, err := authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	return authPolicyFromUnstructured(policy), nil
 }
 
 // CleanOutputFields removes MaaS-derived fields before persisting or projecting a Subscription.

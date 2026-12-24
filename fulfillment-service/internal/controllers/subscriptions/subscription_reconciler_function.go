@@ -40,6 +40,9 @@ import (
 
 const (
 	subscriptionRetryDelay = 30 * time.Second
+	// maasHubLookupTimeout bounds the lookup of the registered MaaS Hub so an
+	// unanswered call cannot block reconciliation.
+	maasHubLookupTimeout = 15 * time.Second
 )
 
 type FunctionBuilder struct {
@@ -116,30 +119,47 @@ func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription
 
 	// Project desired state before observing the MaaS Hub so a status outage does not
 	// block Git reconciliation.
-	if err := f.projector.Reconcile(ctx, subscription); err != nil {
+	revision, err := f.projector.ReconcileRevision(ctx, subscription)
+	if err != nil {
 		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
 	}
-	maasHubID, err := models.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
+	maasHubID, err := f.registeredMaaSHubID(ctx)
 	if err != nil {
 		f.logger.WarnContext(ctx, "cannot resolve registered MaaS Hub for Subscription status", "error", err)
 		maasHubID = ""
 	}
-	statusValue, err := f.observer.Observe(ctx, maasHubID, subscription)
-	if err != nil {
-		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
+	statusValue, observeErr := f.observer.ObserveAtRevision(ctx, maasHubID, revision, subscription)
+	if statusValue == nil {
+		return controllers.RequeueAtInterval(observeErr, subscriptionRetryDelay)
 	}
-	if proto.Equal(subscription.GetStatus(), statusValue) {
-		return nil
+	if !proto.Equal(subscription.GetStatus(), statusValue) {
+		// Lock on the version that was observed, so a status computed from an
+		// older spec is rejected and the next pass observes the new one.
+		_, err = f.subscriptionsClient.Update(ctx, privatev1.SubscriptionsUpdateRequest_builder{
+			Object: privatev1.Subscription_builder{
+				Id:       subscription.GetId(),
+				Metadata: privatev1.Metadata_builder{Version: subscription.GetMetadata().GetVersion()}.Build(),
+				Status:   statusValue,
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+			Lock:       true,
+		}.Build())
+		if err != nil {
+			return controllers.RequeueAtInterval(fmt.Errorf("report observed Subscription status: %w", err), subscriptionRetryDelay)
+		}
 	}
-	_, err = f.subscriptionsClient.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{
-		Id:              subscription.GetId(),
-		ObservedStatus:  statusValue,
-		ResourceVersion: subscription.GetMetadata().GetVersion(),
-	}.Build())
-	if err != nil {
-		return controllers.RequeueAtInterval(fmt.Errorf("report observed Subscription status: %w", err), subscriptionRetryDelay)
+	// The status read failed: the stored status reports it, and the next
+	// attempt observes the MaaS Hub again.
+	if observeErr != nil {
+		return controllers.RequeueAtInterval(observeErr, subscriptionRetryDelay)
 	}
 	return nil
+}
+
+func (f *function) registeredMaaSHubID(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, maasHubLookupTimeout)
+	defer cancel()
+	return models.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
 }
 
 func (f *function) removeGitFinalizer(ctx context.Context, subscription *privatev1.Subscription) error {

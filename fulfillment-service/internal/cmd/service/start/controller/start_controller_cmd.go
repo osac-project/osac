@@ -1454,6 +1454,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
 		}
+		subscriptionStatusObserver.SetOrganizationIDForTenant(organizationIDForTenant)
 		subscriptionFunction, err := subscriptionscontroller.NewFunction().
 			SetLogger(r.logger).
 			SetConnection(r.client).

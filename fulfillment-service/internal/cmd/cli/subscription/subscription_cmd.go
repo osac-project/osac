@@ -18,6 +18,7 @@ package subscription
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -63,7 +64,7 @@ func listCmd() *cobra.Command {
 			if cmd.Flags().Changed("limit") {
 				request.Limit = proto.Int32(limit)
 			}
-			if filter != "" {
+			if filter := tenantFilter(config.TenantFromContext(ctx), filter); filter != "" {
 				request.Filter = proto.String(filter)
 			}
 			if order != "" {
@@ -199,6 +200,22 @@ func connect(cmd *cobra.Command) (publicv1.SubscriptionsClient, context.Context,
 	return publicv1.NewSubscriptionsClient(connection), ctx, func() { _ = connection.Close() }, nil
 }
 
+// tenantFilter scopes a list filter to the selected Tenant. Subscriptions are
+// stored in the shared tenant, so the Tenant is spec.organization.id rather
+// than metadata.tenant.
+func tenantFilter(tenant, filter string) string {
+	if tenant == "" {
+		return filter
+	}
+	result := fmt.Sprintf("this.spec.organization.id == %q", tenant)
+	if filter != "" {
+		result = fmt.Sprintf("%s && (%s)", result, filter)
+	}
+	return result
+}
+
+// readSubscription decodes a Subscription, either bare or inside the "object"
+// field of a response that get or create printed.
 func readSubscription(filename string, object *publicv1.Subscription) error {
 	var data []byte
 	var err error
@@ -209,6 +226,13 @@ func readSubscription(filename string, object *publicv1.Subscription) error {
 	} // #nosec G304 -- CLI caller explicitly selects this local file
 	if err != nil {
 		return fmt.Errorf("failed to read subscription file %q: %w", filename, err)
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(data, &envelope) == nil {
+		// A Subscription has no "object" field, so its presence marks a response.
+		if inner, ok := envelope["object"]; ok {
+			data = inner
+		}
 	}
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(data, object); err != nil {
 		return fmt.Errorf("failed to decode subscription JSON: %w", err)

@@ -1308,6 +1308,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetFilterDesc((*publicv1.Subscription)(nil).ProtoReflect().Descriptor()).
+			SetModelsServer(privateModelsServer).
+			SetTenantsServer(privateTenantsServer).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create private subscriptions server: %w", err)
@@ -1321,7 +1323,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetAttributionLogic(deps.PublicAttributionLogic).
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
-			SetDelegate(privateSubscriptionsServer).
+			// No delegate: the builder creates a private server with the public
+			// attribution logic, so public creates record the calling user.
 			SetTenantsServer(privateTenantsServer).
 			SetModelsServer(privateModelsServer).
 			Build()
@@ -1337,6 +1340,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			// Public deletes check Subscription references like private ones.
+			SetSubscriptionsServer(privateSubscriptionsServer).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create public models server: %w", err)

@@ -404,9 +404,13 @@ var _ = Describe("CLI MaaS verb-first commands", func() {
 			{"edit", "subscription"},
 			{"delete", "subscription"},
 		} {
-			if _, _, err := cmd.Find(path); err != nil {
-				Expect(err).NotTo(HaveOccurred(), "command path %v should be registered", path)
-			}
+			// Find returns the deepest registered command and the arguments it
+			// did not match, so check that it reached the requested leaf.
+			found, remaining, err := cmd.Find(path)
+			Expect(err).NotTo(HaveOccurred(), "command path %v should be registered", path)
+			Expect(found.Name()).To(Equal(path[len(path)-1]), "command path %v should be registered", path)
+			Expect(found.Parent().Name()).To(Equal(path[0]), "command path %v should be registered", path)
+			Expect(remaining).To(BeEmpty(), "command path %v should be registered", path)
 		}
 		var names []string
 		for _, sub := range cmd.Commands() {

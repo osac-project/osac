@@ -19,6 +19,10 @@ package servers
 import (
 	"os"
 
+	"buf.build/go/protovalidate"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -50,8 +54,17 @@ func subscriptionID(object *publicv1.Subscription) string { return subscriptions
 
 func validateSubscriptionID(id string) error { return subscriptions.ValidateSubscriptionID(id) }
 
-func validateSubscriptionSpec(spec *publicv1.SubscriptionSpec) error {
-	return subscriptions.ValidateSubscriptionSpec(spec)
+// validateSubscriptionSchema applies the proto validation rules of the spec,
+// so the public server rejects an invalid spec before it looks up the Tenant
+// and models. The private server validates the stored object again.
+func validateSubscriptionSchema(spec *publicv1.SubscriptionSpec) error {
+	if spec == nil {
+		return status.Error(codes.InvalidArgument, "spec is required")
+	}
+	if err := protovalidate.Validate(spec); err != nil {
+		return status.Errorf(codes.InvalidArgument, "validation failed: %s", err)
+	}
+	return nil
 }
 
 func validateSubscriptionMetadata(meta *publicv1.Metadata) error {
@@ -78,7 +91,7 @@ func cleanSubscriptionOutputFields(object *publicv1.Subscription) *publicv1.Subs
 	return subscriptions.CleanOutputFields(object)
 }
 
-func desiredSubscriptionAuthPolicy(sub *publicv1.Subscription, namespace string) *publicv1.AuthPolicy {
+func desiredSubscriptionAuthPolicy(sub *publicv1.Subscription, namespace string) (*publicv1.AuthPolicy, error) {
 	return subscriptions.DesiredAuthPolicy(sub, namespace)
 }
 

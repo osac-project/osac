@@ -24,9 +24,13 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/gomega"
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -167,8 +171,8 @@ func testSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t subscrip
 		t.Fatalf("create status observer: %v", err)
 	}
 	statusValue, err := observer.Observe(ctx, "hub-id", testPrivateSubscription())
-	if err != nil {
-		t.Fatalf("observe Subscription status: %v", err)
+	if !errors.Is(err, ErrStatusUnavailable) {
+		t.Fatalf("observe Subscription status error = %v, want ErrStatusUnavailable", err)
 	}
 	if statusValue.GetPhase() != PhasePending || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
 		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
@@ -185,8 +189,8 @@ func testSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved
 		t.Fatalf("create status observer: %v", err)
 	}
 	statusValue, err := observer.Observe(ctx, "", testPrivateSubscription())
-	if err != nil {
-		t.Fatalf("observe Subscription status: %v", err)
+	if !errors.Is(err, ErrStatusUnavailable) {
+		t.Fatalf("observe Subscription status error = %v, want ErrStatusUnavailable", err)
 	}
 	if statusValue.GetPhase() != PhasePending || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
 		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
@@ -228,7 +232,7 @@ func testSubscriptionsStatusObserverDropsStaleModelRefStatuses(t subscriptionTes
 			}.Build()},
 		}.Build())
 		statusValue, err := observer.Observe(ctx, "hub-id", subscription)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrStatusUnavailable) {
 			t.Fatalf("observe Subscription status: %v", err)
 		}
 		if len(statusValue.GetModelRefStatuses()) != 0 {
@@ -413,3 +417,158 @@ func testSubscriptionsStatusObserverCollectsCatalogApplications(t subscriptionTe
 		t.Fatalf("Fulfillment WorkloadClusters list calls = %d, want one hub lookup", len(workloadClusters.filters))
 	}
 }
+
+type notFreshSnapshot struct{ gitops.Snapshot }
+
+func (notFreshSnapshot) Fresh() bool { return false }
+
+func healthyCatalogResource(kind, name string) *privatev1.CatalogResourceObservation {
+	return privatev1.CatalogResourceObservation_builder{
+		Kind: kind, Name: name,
+		SyncStatus:   privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED,
+		HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
+	}.Build()
+}
+
+func catalogApplication(appSet, revision string, resources ...*privatev1.CatalogResourceObservation) *privatev1.CatalogApplicationObservation {
+	return privatev1.CatalogApplicationObservation_builder{
+		Name: appSet + "-cluster-a", ApplicationSet: appSet, Cluster: "cluster-a",
+		DesiredRevision: revision, Resources: resources,
+	}.Build()
+}
+
+func observerForApplications(apps ...*privatev1.CatalogApplicationObservation) *SubscriptionsStatusObserver {
+	hub := subscriptionHubWithObservations("hub-id", privatev1.CatalogApplicationsObservation_builder{
+		ObservedAt: timestamppb.Now(), Applications: apps,
+	}.Build())
+	observer, err := NewSubscriptionsStatusObserver(subscriptionStaticWorkloadClustersLister{
+		items: []*privatev1.WorkloadCluster{hub},
+	}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	Expect(err).NotTo(HaveOccurred())
+	return observer
+}
+
+var _ = Describe("Subscription status observation", func() {
+	var healthyApps []*privatev1.CatalogApplicationObservation
+
+	BeforeEach(func() {
+		healthyApps = []*privatev1.CatalogApplicationObservation{
+			catalogApplication(modelcatalog.DefaultCatalogSubscriptionsAppSet, "rev-2",
+				healthyCatalogResource(testMaaSSubscriptionKind, "tenant-a-access"),
+				healthyCatalogResource(testMaaSAuthPolicyKind, "tenant-a-access-policy"),
+			),
+			catalogApplication(modelcatalog.DefaultCatalogIngressAppSet, "rev-2",
+				healthyCatalogResource(testMaaSModelRefKind, "granite-3b"),
+			),
+		}
+	})
+
+	It("reads model reference readiness from the MaaSModelRef reports", func() {
+		statusValue, err := observerForApplications(healthyApps...).Observe(context.Background(), "hub-id", testPrivateSubscription())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusValue.GetPhase()).To(Equal(PhaseActive))
+		Expect(statusValue.GetModelRefStatuses()).To(HaveLen(1))
+		Expect(statusValue.GetModelRefStatuses()[0].GetName()).To(Equal("granite-3b"))
+		Expect(statusValue.GetModelRefStatuses()[0].GetReady()).To(BeTrue())
+	})
+
+	It("drops outage conditions after a successful observation", func() {
+		subscription := testPrivateSubscription()
+		subscription.SetStatus(privatev1.SubscriptionStatus_builder{
+			Phase: PhasePending,
+			Conditions: []*privatev1.SubscriptionCondition{
+				privatev1.SubscriptionCondition_builder{
+					Type: ConditionReady, Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE, Reason: proto.String("HubUnavailable"),
+				}.Build(),
+				privatev1.SubscriptionCondition_builder{
+					Type: ConditionMirrored, Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE, Reason: proto.String("ObservationsUnavailable"),
+				}.Build(),
+				privatev1.SubscriptionCondition_builder{Type: ConditionSpecPriorityDuplicate}.Build(),
+			},
+		}.Build())
+		statusValue, err := observerForApplications(healthyApps...).Observe(context.Background(), "hub-id", subscription)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusValue.GetPhase()).To(Equal(PhaseActive))
+		Expect(statusValue.GetConditions()).To(HaveLen(1))
+		Expect(statusValue.GetConditions()[0].GetType()).To(Equal(ConditionSpecPriorityDuplicate))
+	})
+
+	It("does not keep earlier readiness when no cluster reports the Subscription", func() {
+		subscription := testPrivateSubscription()
+		subscription.SetStatus(privatev1.SubscriptionStatus_builder{
+			Phase: PhaseActive,
+			ModelRefStatuses: []*privatev1.ResourceRefStatus{privatev1.ResourceRefStatus_builder{
+				Name: "granite-3b", Ready: true,
+			}.Build()},
+		}.Build())
+		statusValue, err := observerForApplications().Observe(context.Background(), "hub-id", subscription)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusValue.GetPhase()).To(Equal(PhasePending))
+		Expect(statusValue.GetModelRefStatuses()).To(BeEmpty())
+	})
+
+	It("does not accept readiness reported for an older catalog revision", func() {
+		statusValue, err := observerForApplications(healthyApps...).ObserveAtRevision(
+			context.Background(), "hub-id", "rev-3", testPrivateSubscription(),
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusValue.GetPhase()).To(Equal(PhasePending))
+
+		statusValue, err = observerForApplications(healthyApps...).ObserveAtRevision(
+			context.Background(), "hub-id", "rev-2", testPrivateSubscription(),
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusValue.GetPhase()).To(Equal(PhaseActive))
+	})
+
+	It("qualifies policy groups with the projected organization ID", func() {
+		observer := observerForApplications(healthyApps...)
+		observer.SetOrganizationIDForTenant(func(_ context.Context, tenantID string) (string, error) {
+			Expect(tenantID).To(Equal("tenant-a"))
+			return "org-b", nil
+		})
+		statusValue, err := observer.Observe(context.Background(), "hub-id", testPrivateSubscription())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusValue.GetAuthPolicies()).To(HaveLen(1))
+		Expect(statusValue.GetAuthPolicies()[0].GetSubjectGroups()).To(ConsistOf("org-b/developers"))
+	})
+
+	It("reports owner groups that cannot be qualified instead of dropping them", func() {
+		subscription := testPrivateSubscription()
+		subscription.GetSpec().GetOwner().SetGroups([]string{"other-tenant/developers"})
+		_, err := observerForApplications(healthyApps...).Observe(context.Background(), "hub-id", subscription)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+	})
+})
+
+var _ = Describe("Subscription Git projection freshness", func() {
+	It("restores a manifest that a cached head still shows", func() {
+		ctx := context.Background()
+		writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
+		resolver := func(_ context.Context, tenantID string) (string, error) { return tenantID, nil }
+		projector, err := NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, resolver)
+		Expect(err).NotTo(HaveOccurred())
+		subscription := testPrivateSubscription()
+		_, err = projector.ReconcileRevision(ctx, subscription)
+		Expect(err).NotTo(HaveOccurred())
+		cached, err := writer.Head(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		// Another writer removes the manifest after the cached snapshot.
+		_, err = writer.Commit(ctx, cached.Revision(), gitops.Change{
+			Delete: []string{GitPath(subscription.GetId())}, Message: "remove subscription out of band",
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		projector, err = NewSubscriptionsGitProjector(&staleHeadWriter{Writer: writer, stale: notFreshSnapshot{cached}},
+			slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, resolver)
+		Expect(err).NotTo(HaveOccurred())
+		revision, err := projector.ReconcileRevision(ctx, subscription)
+		Expect(err).NotTo(HaveOccurred())
+		head, err := writer.Head(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(revision).To(Equal(head.Revision()))
+		_, err = head.Read(GitPath(subscription.GetId()))
+		Expect(err).NotTo(HaveOccurred())
+	})
+})

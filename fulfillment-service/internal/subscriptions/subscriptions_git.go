@@ -18,7 +18,6 @@ package subscriptions
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -77,25 +76,6 @@ func envOrDefault(name, fallback string) string {
 	return fallback
 }
 
-var subscriptionTokenWindowPattern = regexp.MustCompile(`^[1-9]\d{0,3}(s|m|h)$`)
-
-func tokenWindowSeconds(window string) (int64, bool) {
-	if !subscriptionTokenWindowPattern.MatchString(window) {
-		return 0, false
-	}
-	value, err := strconv.ParseInt(window[:len(window)-1], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	switch window[len(window)-1] {
-	case 'm':
-		value *= 60
-	case 'h':
-		value *= 3600
-	}
-	return value, true
-}
-
 type subscriptionDoc struct {
 	object *publicv1.Subscription
 	policy *publicv1.AuthPolicy
@@ -139,69 +119,38 @@ func validateSubscriptionID(id string) error {
 
 func ValidateSubscriptionID(id string) error { return validateSubscriptionID(id) }
 
-func validateSubscriptionSpec(spec *publicv1.SubscriptionSpec) error {
-	if spec == nil {
-		return status.Error(codes.InvalidArgument, "spec is required")
+// projectedMetadataKeyPrefixes and projectedMetadataKeys name the label and
+// annotation keys that the Git projector or Argo CD interpret on the projected
+// MaaSSubscription. Callers may not set them; other DNS-qualified keys follow
+// the shared metadata rules.
+var (
+	projectedMetadataKeyPrefixes = []string{"ai-grid/", "argocd.argoproj.io/"}
+	projectedMetadataKeys        = map[string]struct{}{
+		"app.kubernetes.io/instance":   {},
+		"app.kubernetes.io/managed-by": {},
 	}
-	owner := spec.GetOwner()
-	if owner == nil || (len(owner.GetGroups()) == 0 && len(owner.GetUsers()) == 0) {
-		return status.Error(codes.InvalidArgument, "spec.owner must include at least one group or user")
+)
+
+func validateProjectedMetadataKey(field, key string) error {
+	_, reserved := projectedMetadataKeys[key]
+	for _, prefix := range projectedMetadataKeyPrefixes {
+		reserved = reserved || strings.HasPrefix(key, prefix)
 	}
-	if spec.GetOrganization() == nil || strings.TrimSpace(spec.GetOrganization().GetId()) == "" {
-		return status.Error(codes.InvalidArgument, "spec.organization.id is required")
-	}
-	if !validModelID(spec.GetOrganization().GetId()) {
-		return status.Errorf(codes.InvalidArgument, "spec.organization.id %q is not a valid Tenant id", spec.GetOrganization().GetId())
-	}
-	if len(spec.GetModelRefs()) == 0 {
-		return status.Error(codes.InvalidArgument, "spec.model_refs must include at least one model")
-	}
-	for i, ref := range spec.GetModelRefs() {
-		if ref == nil || ref.GetName() == "" {
-			return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d].name is required", i)
-		}
-		if !validModelID(ref.GetName()) {
-			return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d].name %q is not a valid RFC 1123 DNS label", i, ref.GetName())
-		}
-		if ns := ref.GetNamespace(); ns != "" && !validModelID(ns) {
-			return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d].namespace %q is not a valid RFC 1123 DNS label", i, ns)
-		}
-		limits := ref.GetTokenRateLimits()
-		if ref.GetUnlimited() {
-			if len(limits) > 0 {
-				return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d]: token_rate_limits must not be set when unlimited is true", i)
-			}
-			continue
-		}
-		if len(limits) == 0 {
-			return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d]: token_rate_limits is required unless unlimited is true", i)
-		}
-		for j, limit := range limits {
-			if limit == nil || limit.GetLimit() < 1 || limit.GetLimit() > 1_000_000_000 {
-				return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d].token_rate_limits[%d].limit must be between 1 and 1000000000", i, j)
-			}
-			seconds, ok := tokenWindowSeconds(limit.GetWindow())
-			if !ok || seconds > 366*24*3600 {
-				return status.Errorf(codes.InvalidArgument, "spec.model_refs[%d].token_rate_limits[%d].window %q is invalid: use 1 to 9999 followed by s, m or h, at most 8784h", i, j, limit.GetWindow())
-			}
-		}
+	if reserved {
+		return status.Errorf(codes.InvalidArgument, "%s key %q is managed by the AI Grid catalog and cannot be set", field, key)
 	}
 	return nil
 }
 
-func ValidateSubscriptionSpec(spec *publicv1.SubscriptionSpec) error {
-	return validateSubscriptionSpec(spec)
-}
-
 func validateSubscriptionMetadata(meta *publicv1.Metadata) error {
 	for key := range meta.GetLabels() {
-		if strings.Contains(key, "/") {
-			return status.Errorf(codes.InvalidArgument, "metadata.labels key %q is not allowed: only keys without a prefix", key)
+		if err := validateProjectedMetadataKey("metadata.labels", key); err != nil {
+			return err
 		}
 	}
 	for key := range meta.GetAnnotations() {
-		if strings.Contains(key, "/") && key != subscriptionDisplayName && key != subscriptionDescription {
-			return status.Errorf(codes.InvalidArgument, "metadata.annotations key %q is not allowed: only keys without a prefix, %s and %s", key, subscriptionDisplayName, subscriptionDescription)
+		if err := validateProjectedMetadataKey("metadata.annotations", key); err != nil {
+			return err
 		}
 	}
 	for key, value := range meta.GetLabels() {
@@ -246,10 +195,22 @@ func QualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, err
 // group qualification. Accepting either scope also makes projection
 // idempotent when the stored subscription already contains qualified groups.
 func qualifiedSubscriptionGroupsForOrganization(spec *publicv1.SubscriptionSpec, organizationID, sourceOrganizationID string) ([]string, error) {
+	return qualifyOwnerGroups(spec.GetOwner().GetGroups(), organizationID, sourceOrganizationID)
+}
+
+// QualifyOwnerGroups checks that owner groups can be projected for a Tenant
+// and returns them qualified with that Tenant's organization.
+func QualifyOwnerGroups(groups []string, organizationID string) ([]string, error) {
+	return qualifyOwnerGroups(groups, organizationID, organizationID)
+}
+
+func qualifyOwnerGroups(groups []string, organizationID, sourceOrganizationID string) ([]string, error) {
+	if len(groups) == 0 {
+		return []string{}, nil
+	}
 	if organizationID == "" || sourceOrganizationID == "" {
 		return nil, status.Error(codes.InvalidArgument, "organization id is required to qualify subscription groups")
 	}
-	groups := spec.GetOwner().GetGroups()
 	out := make([]string, 0, len(groups))
 	seen := make(map[string]struct{}, len(groups))
 	for i, group := range groups {
@@ -288,7 +249,11 @@ func QualifiedSubscriptionGroupsForOrganization(spec *publicv1.SubscriptionSpec,
 
 func subscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subscription) (subscriptionPaths, error) {
 	if mask == nil || len(mask.GetPaths()) == 0 {
-		return subscriptionPaths{labels: len(object.GetMetadata().GetLabels()) > 0, annotations: len(object.GetMetadata().GetAnnotations()) > 0, wholeSpec: object.GetSpec() != nil}, nil
+		labels, annotations := len(object.GetMetadata().GetLabels()) > 0, len(object.GetMetadata().GetAnnotations()) > 0
+		return subscriptionPaths{
+			labels: labels, allLabels: labels, annotations: annotations, allAnnotations: annotations,
+			wholeSpec: object.GetSpec() != nil,
+		}, nil
 	}
 	var paths subscriptionPaths
 	for _, raw := range mask.GetPaths() {
@@ -297,10 +262,25 @@ func subscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subsc
 		case p == "id":
 		case p == "metadata":
 			paths.labels, paths.annotations = true, true
-		case p == "metadata.labels" || strings.HasPrefix(p, "metadata.labels."):
+			paths.allLabels, paths.allAnnotations = true, true
+		case p == "metadata.labels":
+			paths.labels, paths.allLabels = true, true
+		case strings.HasPrefix(p, "metadata.labels."):
+			key := strings.TrimPrefix(p, "metadata.labels.")
+			if key == "" {
+				return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q has no label key", raw)
+			}
 			paths.labels = true
-		case p == "metadata.annotations" || strings.HasPrefix(p, "metadata.annotations."):
+			paths.labelKeys = append(paths.labelKeys, key)
+		case p == "metadata.annotations":
+			paths.annotations, paths.allAnnotations = true, true
+		case strings.HasPrefix(p, "metadata.annotations."):
+			key := strings.TrimPrefix(p, "metadata.annotations.")
+			if key == "" {
+				return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q has no annotation key", raw)
+			}
 			paths.annotations = true
+			paths.annotationKeys = append(paths.annotationKeys, key)
 		case p == "spec":
 			paths.wholeSpec = true
 		case p == "spec.owner":
@@ -334,7 +314,30 @@ func subscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subsc
 	return paths, nil
 }
 
-type subscriptionPaths struct{ labels, annotations, wholeSpec, owner, modelRefs, priority, organization, tokenMetadata, inferencePriority, guardrails bool }
+type subscriptionPaths struct {
+	labels, annotations, wholeSpec, owner, modelRefs, priority, organization, tokenMetadata, inferencePriority, guardrails bool
+	// allLabels and allAnnotations select the whole map. Otherwise only the
+	// keys named by metadata.labels.KEY or metadata.annotations.KEY change.
+	allLabels, allAnnotations bool
+	labelKeys, annotationKeys []string
+}
+
+// mergeStringMapKeys replaces the whole map, or sets and removes only the
+// selected keys and keeps the others.
+func mergeStringMapKeys(stored, incoming map[string]string, whole bool, keys []string) map[string]string {
+	if whole {
+		return cloneStringMap(incoming)
+	}
+	out := cloneStringMap(stored)
+	for _, key := range keys {
+		if value, ok := incoming[key]; ok {
+			out[key] = value
+		} else {
+			delete(out, key)
+		}
+	}
+	return out
+}
 
 func cloneStringMap(in map[string]string) map[string]string {
 	if in == nil {
@@ -390,10 +393,14 @@ func mergeSubscription(stored, incoming *publicv1.Subscription, paths subscripti
 			out.Metadata = &publicv1.Metadata{}
 		}
 		if paths.labels {
-			out.GetMetadata().Labels = cloneStringMap(incoming.GetMetadata().GetLabels())
+			out.GetMetadata().Labels = mergeStringMapKeys(
+				out.GetMetadata().GetLabels(), incoming.GetMetadata().GetLabels(), paths.allLabels, paths.labelKeys,
+			)
 		}
 		if paths.annotations {
-			out.GetMetadata().Annotations = cloneStringMap(incoming.GetMetadata().GetAnnotations())
+			out.GetMetadata().Annotations = mergeStringMapKeys(
+				out.GetMetadata().GetAnnotations(), incoming.GetMetadata().GetAnnotations(), paths.allAnnotations, paths.annotationKeys,
+			)
 		}
 	}
 	if !paths.anySpec() {
@@ -439,7 +446,12 @@ func mergeSubscription(stored, incoming *publicv1.Subscription, paths subscripti
 		}
 	}
 	if paths.inferencePriority {
-		out.GetSpec().InferencePriority = in.InferencePriority
+		// An omitted spec clears the optional field.
+		if in == nil {
+			out.GetSpec().InferencePriority = nil
+		} else {
+			out.GetSpec().InferencePriority = in.InferencePriority
+		}
 	}
 	if paths.guardrails {
 		out.GetSpec().Guardrails = cloneGuardrails(in.GetGuardrails())
@@ -521,24 +533,6 @@ func (s *subscriptionGitStore) ensureSubscriptionModelsExist(head gitops.Snapsho
 	return read, nil
 }
 
-func (s *subscriptionGitStore) commitSubscription(ctx context.Context, head gitops.Snapshot, operation string, object *publicv1.Subscription, version int32, read []string, associationOrganizationID, groupOrganizationID string) (*subscriptionDoc, error) {
-	data, err := renderSubscriptionDocForOrganizations(object, s.namespace, version, associationOrganizationID, groupOrganizationID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.writer.Commit(ctx, head.Revision(), gitops.Change{Put: map[string][]byte{subscriptionGitPath(subscriptionID(object)): data}, Read: read, Message: "subscriptions: " + operation + " " + subscriptionID(object)}); err != nil {
-		if errors.Is(err, gitops.ErrConflict) {
-			return nil, err
-		}
-		return nil, subscriptionGitError(operation, subscriptionID(object), err)
-	}
-	doc, err := parseSubscriptionDocForOrganization(subscriptionID(object), data, groupOrganizationID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%s Subscription %q: %v", operation, subscriptionID(object), err)
-	}
-	return doc, nil
-}
-
 func renderSubscriptionDoc(object *publicv1.Subscription, namespace string, version int32) ([]byte, error) {
 	organizationID := object.GetSpec().GetOrganization().GetId()
 	return renderSubscriptionDocForOrganizations(object, namespace, version, organizationID, organizationID)
@@ -568,7 +562,11 @@ func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namesp
 	// Do not set retain-api-keys-on-delete: pruning a removed subscription must
 	// revoke grants made only by it within the five-minute access-removal target.
 	subscription.SetAnnotations(annotations)
-	data, err := marshalSubscriptionYAML(subscription, authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID))
+	policy, err := authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := marshalSubscriptionYAML(subscription, policy)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "render Subscription %q: %v", subscriptionID(object), err)
 	}
@@ -718,12 +716,13 @@ func subscriptionSpecToMap(spec *publicv1.SubscriptionSpec) map[string]any {
 	return out
 }
 
-func authPolicyToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {
-	organizationID := sub.GetSpec().GetOrganization().GetId()
-	return authPolicyToUnstructuredForOrganization(sub, namespace, organizationID)
-}
-
-func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) *unstructured.Unstructured {
+func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) (*unstructured.Unstructured, error) {
+	groups, err := qualifiedSubscriptionGroupsForOrganization(
+		sub.GetSpec(), groupOrganizationID, sub.GetSpec().GetOrganization().GetId(),
+	)
+	if err != nil {
+		return nil, err
+	}
 	id := subscriptionID(sub)
 	labels := map[string]any{"app.kubernetes.io/managed-by": subscriptionManagedByValue, subscriptionLabelKey: id}
 	meta := map[string]any{"name": subscriptionPolicyName(id), "namespace": namespace, "labels": labels}
@@ -740,9 +739,6 @@ func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespa
 	for _, ref := range sub.GetSpec().GetModelRefs() {
 		modelRefs = append(modelRefs, map[string]any{"name": ref.GetName(), "namespace": ref.GetNamespace()})
 	}
-	groups, _ := qualifiedSubscriptionGroupsForOrganization(
-		sub.GetSpec(), groupOrganizationID, sub.GetSpec().GetOrganization().GetId(),
-	)
 	groupObjects := make([]any, 0, len(groups))
 	for _, group := range groups {
 		groupObjects = append(groupObjects, map[string]any{"name": group})
@@ -754,7 +750,7 @@ func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespa
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "maas.opendatahub.io/v1alpha1", "kind": maasAuthPolicyKind, "metadata": meta,
 		"spec": map[string]any{"modelRefs": modelRefs, "subjects": map[string]any{"groups": groupObjects, "users": users}},
-	}}
+	}}, nil
 }
 
 func guardrailsToMap(items []*publicv1.GuardrailAttachment) []any {

@@ -25,11 +25,14 @@ import (
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	subscriptiondomain "github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -38,12 +41,16 @@ import (
 type subscriptionAPIStub struct {
 	privatev1.UnimplementedSubscriptionsServer
 	updates              []*privatev1.SubscriptionsUpdateRequest
-	signals              []*privatev1.SubscriptionsSignalRequest
+	statusUpdates        []*privatev1.SubscriptionsUpdateRequest
 	writer               gitops.Writer
 	finalizerAfterDelete bool
 }
 
 func (s *subscriptionAPIStub) Update(ctx context.Context, request *privatev1.SubscriptionsUpdateRequest) (*privatev1.SubscriptionsUpdateResponse, error) {
+	if request.GetUpdateMask().GetPaths()[0] == "status" {
+		s.statusUpdates = append(s.statusUpdates, proto.Clone(request).(*privatev1.SubscriptionsUpdateRequest))
+		return privatev1.SubscriptionsUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
+	}
 	s.updates = append(s.updates, proto.Clone(request).(*privatev1.SubscriptionsUpdateRequest))
 	if request.GetUpdateMask().GetPaths()[0] == "metadata.finalizers" {
 		head, err := s.writer.Head(ctx)
@@ -56,11 +63,6 @@ func (s *subscriptionAPIStub) Update(ctx context.Context, request *privatev1.Sub
 	return privatev1.SubscriptionsUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
 }
 
-func (s *subscriptionAPIStub) Signal(_ context.Context, request *privatev1.SubscriptionsSignalRequest) (*privatev1.SubscriptionsSignalResponse, error) {
-	s.signals = append(s.signals, proto.Clone(request).(*privatev1.SubscriptionsSignalRequest))
-	return privatev1.SubscriptionsSignalResponse_builder{}.Build(), nil
-}
-
 type subscriptionWorkloadClustersAPIStub struct {
 	privatev1.UnimplementedWorkloadClustersServer
 }
@@ -69,7 +71,36 @@ func (subscriptionWorkloadClustersAPIStub) List(context.Context, *privatev1.Work
 	return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
 }
 
+type failingWorkloadClustersLister struct{}
+
+func (failingWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return nil, status.Error(codes.Unavailable, "hub list failed")
+}
+
 var _ = Describe("Subscription reconciler function", func() {
+	It("stores HubUnavailable and retries when the hub status cannot be read", func() {
+		ctx := context.Background()
+		writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
+		projector, err := subscriptiondomain.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service",
+			func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
+		Expect(err).NotTo(HaveOccurred())
+		observer, err := subscriptiondomain.NewSubscriptionsStatusObserver(failingWorkloadClustersLister{}, slog.New(slog.DiscardHandler), "models-as-a-service")
+		Expect(err).NotTo(HaveOccurred())
+		api := &subscriptionAPIStub{writer: writer}
+		connection, cleanup, err := newSubscriptionReconcilerConnection(api, subscriptionWorkloadClustersAPIStub{})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(cleanup)
+		function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
+			SetProjector(projector).SetStatusObserver(observer).Build()
+		Expect(err).NotTo(HaveOccurred())
+
+		err = function.Run(ctx, testControllerSubscription())
+		Expect(errors.Is(err, subscriptiondomain.ErrStatusUnavailable)).To(BeTrue())
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(api.statusUpdates).To(HaveLen(1))
+		Expect(api.statusUpdates[0].GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal("HubUnavailable"))
+	})
+
 	It("projects subscription state and removes Git before releasing its finalizer", func() {
 		ctx := context.Background()
 		writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
@@ -88,12 +119,14 @@ var _ = Describe("Subscription reconciler function", func() {
 
 		subscription := testControllerSubscription()
 		Expect(function.Run(ctx, subscription)).To(Succeed())
-		Expect(api.signals).To(HaveLen(1))
-		Expect(api.signals[0].GetObservedStatus()).NotTo(BeNil())
+		Expect(api.statusUpdates).To(HaveLen(1))
+		statusUpdate := api.statusUpdates[0]
+		Expect(statusUpdate.GetLock()).To(BeTrue())
+		Expect(statusUpdate.GetUpdateMask().GetPaths()).To(ConsistOf("status"))
 		// No MAAS_HUB WorkloadCluster is registered, which is the soft case:
 		// desired state is in Git, so status reports SavedToGit.
-		Expect(api.signals[0].GetObservedStatus().GetConditions()[0].GetReason()).To(Equal("SavedToGit"))
-		Expect(api.signals[0].GetResourceVersion()).To(Equal(subscription.GetMetadata().GetVersion()))
+		Expect(statusUpdate.GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal("SavedToGit"))
+		Expect(statusUpdate.GetObject().GetMetadata().GetVersion()).To(Equal(subscription.GetMetadata().GetVersion()))
 
 		subscription.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
 		Expect(function.Run(ctx, subscription)).To(Succeed())

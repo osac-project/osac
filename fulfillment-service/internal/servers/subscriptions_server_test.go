@@ -299,6 +299,30 @@ var _ = Describe("Public subscriptions server", func() {
 		Expect(delegate.lastDelete.GetResourceVersion()).To(BeEquivalentTo(1), "the delete forwards the expected version")
 	})
 
+	It("accepts DNS-qualified metadata keys but not keys the catalog manages", func(specCtx SpecContext) {
+		subscriptionsServer := newTestSubscriptionsServer(newSubscriptionTestDelegate(), subscriptionTestModelsServer{object: testSubscriptionModel()})
+		object := testSubscription("tenant-a-access")
+		object.GetMetadata().SetLabels(map[string]string{"example.com/team": "a"})
+		object.GetMetadata().SetAnnotations(map[string]string{"example.com/owner": "b"})
+		_, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
+		Expect(err).ToNot(HaveOccurred())
+
+		for _, labels := range []map[string]string{
+			{"argocd.argoproj.io/instance": "x"},
+			{"app.kubernetes.io/instance": "x"},
+			{"ai-grid/subscription": "x"},
+		} {
+			object := testSubscription("tenant-a-other")
+			object.GetMetadata().SetLabels(labels)
+			_, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "%v", labels)
+		}
+		object = testSubscription("tenant-a-other")
+		object.GetMetadata().SetAnnotations(map[string]string{"argocd.argoproj.io/hook": "PreSync"})
+		_, err = subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+	})
+
 	It("requires an existing model", func(specCtx SpecContext) {
 		subscriptionsServer := newTestSubscriptionsServer(newSubscriptionTestDelegate(),
 			subscriptionTestModelsServer{err: status.Error(codes.NotFound, "not found")})
@@ -377,6 +401,22 @@ var _ = Describe("Public subscriptions server", func() {
 			Expect(response.GetTotal()).To(BeEquivalentTo(3))
 			Expect(response.GetSize()).To(BeZero())
 			Expect(response.GetItems()).To(BeEmpty())
+		})
+
+		It("rejects a filter on reserved metadata even when only counting", func(specCtx SpecContext) {
+			delegate := newSubscriptionTestDelegate()
+			storeTestSubscriptions(delegate, numberedTestSubscriptions(3)...)
+			subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+
+			for _, filter := range []string{
+				`this.metadata.labels['admin.osac.openshift.io/managed'] == 'true'`,
+				`'controller.admin.osac.openshift.io/source' in this.metadata.annotations`,
+			} {
+				_, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{
+					Filter: proto.String(filter), Limit: proto.Int32(0),
+				})
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument), filter)
+			}
 		})
 
 		It("fetches every private page when the order needs the whole collection", func(specCtx SpecContext) {

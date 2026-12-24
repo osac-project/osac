@@ -572,7 +572,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 				Expect(object.GetFields().GetSshKey().GetLocked().GetName()).To(Equal(secret.GetMetadata().GetName()))
 			})
 
-			It("preserves a protected SSH-key policy when a tenant writer replaces it", func() {
+			It("preserves a protected SSH-key policy after unauthorized reference or mode changes", func() {
 				By("creating the protected key in the tenant system project")
 				seedTenantProject(testTenant, "system")
 				const secretID = "cluster-catalog-protected-key"
@@ -600,6 +600,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 					}.Build(),
 				}.Build())
 				Expect(err).NotTo(HaveOccurred())
+				originalPolicy := proto.Clone(created.GetObject().GetFields().GetSshKey()).(*privatev1.FullSecretReferenceFieldPolicy)
 
 				By("preparing a tenant-scoped writer without a platform grant")
 				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
@@ -636,6 +637,27 @@ var _ = Describe("Private cluster catalog items server", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stored.GetObject().GetFields().GetSshKey().GetLocked().GetId()).To(Equal(secretID))
 				Expect(stored.GetObject().GetFields().GetSshKey().GetLocked().GetProject()).To(Equal("system"))
+
+				By("rejecting a locked-to-editable change that keeps the protected reference")
+				sameReference := proto.Clone(originalPolicy.GetLocked()).(*privatev1.SecretReference)
+				_, err = restrictedServer.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Id: created.GetObject().GetId(),
+						Fields: privatev1.ClusterCatalogItemFields_builder{
+							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+								Editable: privatev1.EditableFullSecretReferenceField_builder{DefaultValue: sameReference}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+				stored, err = server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetFields().GetSshKey(), originalPolicy)).To(BeTrue())
 			})
 
 			It("rejects a locked policy reference to a shared Secret", func() {

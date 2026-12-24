@@ -120,8 +120,8 @@ func configuredCatalogItemSSHKey(policy *privatev1.FullSecretReferenceFieldPolic
 }
 
 // authorizeProtectedCatalogItemSSHKeyPolicyChange prevents tenant-scoped
-// callers from removing or replacing a previously configured protected key.
-// New protected references are authorized by validateCatalogItemSSHKeyPolicyWithAuthorization.
+// callers from changing a protected SSH-key policy. New protected references
+// are authorized by validateCatalogItemSSHKeyPolicyWithAuthorization.
 func authorizeProtectedCatalogItemSSHKeyPolicyChange(
 	ctx context.Context,
 	tenancyLogic auth.TenancyLogic,
@@ -131,7 +131,7 @@ func authorizeProtectedCatalogItemSSHKeyPolicyChange(
 ) error {
 	currentReference := configuredCatalogItemSSHKey(current)
 	if currentReference == nil || !auth.IsInReservedSystemProjectScope(ownerTenant, currentReference.GetProject()) ||
-		proto.Equal(currentReference, configuredCatalogItemSSHKey(candidate)) {
+		proto.Equal(current, candidate) {
 		return nil
 	}
 	if isPublicAPIView(ctx) {

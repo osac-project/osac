@@ -2718,7 +2718,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
 			Expect(progressing.Message).To(Equal("the SSH key Secret could not be resolved"))
-			remoteCluster := privatev1.Cluster_builder{}.Build()
+			remoteCluster := &privatev1.Cluster{Status: &privatev1.ClusterStatus{}}
 			syncClusterOrderConditions(context.Background(), instance, remoteCluster)
 			publicProgressing := findClusterCondition(
 				remoteCluster, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING)

@@ -35,7 +35,11 @@ const defaultNotificationOutboxBatch = 50
 type notificationOutboxPayload struct {
 	// Kind is the CloudEvent kind. Empty means event, preserving rows written
 	// before the field existed.
-	Kind               string                `json:"kind,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	// LegacyRecipient is the single-recipient key rows written before the
+	// field became a list carry. The reader folds it into Recipients; new
+	// rows never set it.
+	LegacyRecipient    string                `json:"recipient,omitempty"`
 	TypeName           string                `json:"type_name"`
 	Severity           string                `json:"severity"`
 	Title              string                `json:"title"`
@@ -310,6 +314,15 @@ func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, 
 	}
 	if _, ok := notificationProducerKinds[kind]; !ok {
 		return NotificationEvent{}, fmt.Errorf("unsupported notification kind %q", kind)
+	}
+	// Rows written by the previous writer carry the recipient in a single
+	// legacy string key; fold it into the recipient list.
+	if body.LegacyRecipient != "" {
+		if len(body.Recipients) > 0 {
+			return NotificationEvent{}, fmt.Errorf(
+				"notification outbox row %s carries both recipient and recipients", row.id)
+		}
+		body.Recipients = append(body.Recipients, body.LegacyRecipient)
 	}
 	event := NotificationEvent{
 		ID:                 row.id.String(),

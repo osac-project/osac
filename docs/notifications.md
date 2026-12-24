@@ -15,9 +15,11 @@ and [`../osac-notifications/`](../osac-notifications/README.md).
 
 ## The model
 
-A Notification is one row. Its `spec.kind` is one of EVENT, QUOTA, METER,
-BILLING, or ANNOUNCEMENT. METER and BILLING have no producers yet; the kind
-exists so metering and billing can publish without another contract change.
+A Notification is one row. Its `spec.kind` is one of EVENT, QUOTA, BILLING, or
+ANNOUNCEMENT. The event type string follows the pattern
+`osac.notification.<kind>.<name>`: the `<kind>` segment matches `spec.kind`
+(for example `osac.notification.quota.warning`), and `<name>` is the producer's
+event name.
 
 Severity carries meaning, not urgency theater:
 
@@ -36,11 +38,10 @@ Producers decide recipients. Nobody configures their way into an inbox.
 
 | Event | Recipients |
 |---|---|
-| Resource lifecycle (provisioning, ready, failed) | The resource's creator |
+| Object lifecycle (provisioning, ready, failed) | The object's creator |
 | Quota threshold crossed | The tenant's tenant-admins |
 | Quota request decided (approved or denied) | The request's creator |
 | Announcement | Every existing user of the scope (see below) |
-| Billing failure | No producer yet |
 
 A recipient is always a login username. The inbox matches `spec.recipient_id`
 against the caller's login, so producers resolve user ids to logins before
@@ -74,8 +75,11 @@ The CloudEvent on the wire:
 ```json
 {
   "specversion": "1.0",
-  "type": "osac.notification.quota.warning",
+  "id": "019a3f2e-8b1c-7c5a-9f0b-3a2b1c4d5e6f",
   "source": "osac-fulfillment",
+  "type": "osac.notification.quota.warning",
+  "time": "2026-12-24T09:30:00Z",
+  "datacontenttype": "application/json",
   "osactenant": "acme",
   "kind": "quota",
   "severity": "warning",
@@ -88,32 +92,26 @@ The CloudEvent on the wire:
 }
 ```
 
-Four event types are published today:
-
-- `osac.notification.event.resource_provisioning`, `resource_ready`, and
-  `resource_failed` — lifecycle of compute instances, clusters, and bare metal
-  instances.
-- `osac.notification.quota.warning` — a threshold was crossed.
-- `osac.notification.quota.request_decision` — a limit request was approved
-  (`info`) or denied (`warning`).
-- `osac.notification.announcement.<name>` — announcements, which enter through
-  the admin API only and never through Kafka.
+The `id`, `time`, and `datacontenttype` attributes are required: ingest
+validation rejects a CloudEvent without them.
 
 ## Announcements
 
 An announcement is a master row plus one copy per user. An admin creates the
 master through the public API: tenant admins manage tenant announcements,
-platform admins manage platform announcements. The master has no recipient and
-appears only in admin lists; every recipient sees their copy.
+platform admins manage platform announcements. A master requires a
+`metadata.name`, so a retried create lands on the same row instead of
+duplicating the announcement. The master has no recipient and appears only in
+admin lists; every recipient sees their copy.
 
 On create, the server fans out in the same transaction: tenant scope reaches
 every user of the tenant, platform scope reaches every user of the platform.
 Each copy is a normal inbox row with `spec.recipient_id` set to the user's
-username, `spec.state = UNREAD`, and the internal annotation
-`osac.notifications/source-announcement` naming the master. The copy lives in
-the recipient's tenant, so reading and dismissing it stays inside the
-recipient's own visibility; only the master is shared-tenant. The annotation
-is internal; create strips it from caller input.
+username, `spec.state = UNREAD`, and `spec.source_announcement` naming the
+master. The copy lives in the recipient's tenant, so reading and dismissing it
+stays inside the recipient's own visibility; only the master is shared-tenant.
+The link is set by the fan-out alone; create rejects a caller-supplied
+`spec.source_announcement`.
 
 Consequences:
 
@@ -128,7 +126,9 @@ Consequences:
 Today a preference is a tenant webhook route: a NotificationSubscription with
 a webhook channel, a CEL filter, and a paused flag. Matching events are POSTed
 to the target with a Standard Webhooks signature; the signing secret is
-returned once on create. Failures pause the route automatically.
+returned once on create. Failures retry with a growing backoff (5s, 30s, 2m,
+10m, 30m, 1h, then hourly); a route whose deliveries keep failing pauses
+automatically after five sustained days of failure.
 
 Preferences are tenant-scoped. User-scoped preferences and Slack or email
 channels are future work; the name anticipates them.
@@ -145,8 +145,8 @@ Available fields include `this.spec.kind`, `this.spec.severity`,
 fields. Kind and severity compare as enum integers. Only lifecycle events
 carry `spec.object`.
 
-The environment has no `has()` macro, and an unset oneof arm reads as a zero
-value:
+Subscription matching has no `has()` macro, and an unset oneof arm reads as a
+zero value. The List translator supports `has()`.
 
 ```cel
 // Every cluster of the tenant, any severity:

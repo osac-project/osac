@@ -135,8 +135,6 @@ var _ = Describe("Inbox fan-out", func() {
 			privatev1.NotificationKind_NOTIFICATION_KIND_EVENT),
 		Entry("quota", "quota", "osac.notification.quota.warning",
 			privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA),
-		Entry("meter", "meter", "osac.notification.meter.threshold",
-			privatev1.NotificationKind_NOTIFICATION_KIND_METER),
 		Entry("billing", "billing", "osac.notification.billing.low_balance",
 			privatev1.NotificationKind_NOTIFICATION_KIND_BILLING),
 	)

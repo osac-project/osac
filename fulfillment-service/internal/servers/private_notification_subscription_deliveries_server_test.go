@@ -122,6 +122,61 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 			Expect(ascending.GetItems()[2].GetId()).To(Equal(createdIDs[2]))
 		})
 
+		It("Places unscheduled deliveries by their epoch sentinel in both directions", func() {
+			// Unscheduled deliveries carry no next attempt time, so the
+			// registered order expression coalesces the NULL to the epoch
+			// sentinel: unscheduled rows sort before every scheduled time
+			// ascending and after it descending.
+			createdIDs := make([]string, 0, 3)
+			for i := range 3 {
+				created, err := server.Create(ctx, privatev1.NotificationSubscriptionDeliveriesCreateRequest_builder{
+					Object: deliveryObject(
+						fmt.Sprintf("delivery-attempt-%02d", i), fmt.Sprintf("evt-attempt-%02d", i)),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				createdIDs = append(createdIDs, created.GetObject().GetId())
+			}
+			base := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+			for i, id := range createdIDs[:2] {
+				tag, err := suiteTx.Exec(ctx, `
+					update notification_subscription_deliveries
+					set data = jsonb_set(data, '{status}',
+						jsonb_build_object(
+							'state', 'NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING',
+							'next_attempt_time', $1::text))
+					where id = $2`,
+					base.Add(time.Duration(i)*time.Minute).Format(time.RFC3339Nano), id)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(tag.RowsAffected()).To(Equal(int64(1)))
+			}
+
+			listIDs := func(order string) []string {
+				list, err := server.List(ctx, privatev1.NotificationSubscriptionDeliveriesListRequest_builder{
+					Order: new(order),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				ids := make([]string, 0, len(list.GetItems()))
+				for _, item := range list.GetItems() {
+					ids = append(ids, item.GetId())
+				}
+				return ids
+			}
+
+			// Ascending: the unscheduled row first (epoch), then the scheduled
+			// times in order:
+			ascending := listIDs("status.next_attempt_time asc")
+			Expect(ascending).To(Equal([]string{
+				createdIDs[2], createdIDs[0], createdIDs[1],
+			}))
+
+			// Descending mirrors it exactly, so NULL placement is
+			// direction-symmetric:
+			descending := listIDs("status.next_attempt_time desc")
+			Expect(descending).To(Equal([]string{
+				createdIDs[1], createdIDs[0], createdIDs[2],
+			}))
+		})
+
 		It("Rejects an invalid List order", func() {
 			_, err := server.List(ctx, privatev1.NotificationSubscriptionDeliveriesListRequest_builder{
 				Order: new("metadata.creation_timestamp sideways"),

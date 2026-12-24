@@ -60,9 +60,9 @@ func (i *Inbox) FanOut(ctx context.Context, accepted *cevent.Accepted) error {
 	if i == nil || i.client == nil {
 		return fmt.Errorf("inbox fan-out is not configured")
 	}
-	kind, err := kindFromSegment(accepted.Kind)
+	kind, err := cevent.KindFromSegment(accepted.Kind)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNonRetryable, err)
 	}
 	severity, err := cevent.SeverityFromSegment(accepted.Severity)
 	if err != nil {
@@ -146,19 +146,4 @@ func permanentGRPC(err error) bool {
 // Permanent reports whether fan-out should stop retrying (failed status + DLQ).
 func Permanent(err error) bool {
 	return err != nil && errors.Is(err, ErrNonRetryable)
-}
-
-func kindFromSegment(segment string) (privatev1.NotificationKind, error) {
-	switch segment {
-	case "event":
-		return privatev1.NotificationKind_NOTIFICATION_KIND_EVENT, nil
-	case "quota":
-		return privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA, nil
-	case "meter":
-		return privatev1.NotificationKind_NOTIFICATION_KIND_METER, nil
-	case "billing":
-		return privatev1.NotificationKind_NOTIFICATION_KIND_BILLING, nil
-	default:
-		return 0, fmt.Errorf("%w: unsupported kind %q", ErrNonRetryable, segment)
-	}
 }

@@ -1141,8 +1141,27 @@ func publicFinalizerCases() []publicFinalizerCase {
 			server, err := NewNotificationsServer().
 				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
+			// The fixture row is a master announcement, and masters are
+			// visible to admins only, so the finalizer walk reads and updates
+			// it as a platform admin.
+			adminCtx := func(ctx context.Context) context.Context {
+				return auth.ContextWithSubject(ctx, &auth.Subject{
+					User:    "finalizer-admin",
+					Tenants: auth.AllTenants,
+				})
+			}
 			return newPublicFinalizerOps(
-				server.Get, server.Update, (*publicv1.NotificationsGetResponse).GetObject,
+				func(ctx context.Context, request *publicv1.NotificationsGetRequest) (
+					*publicv1.NotificationsGetResponse, error,
+				) {
+					return server.Get(adminCtx(ctx), request)
+				},
+				func(ctx context.Context, request *publicv1.NotificationsUpdateRequest) (
+					*publicv1.NotificationsUpdateResponse, error,
+				) {
+					return server.Update(adminCtx(ctx), request)
+				},
+				(*publicv1.NotificationsGetResponse).GetObject,
 			)
 		}},
 		{privatev1.NotificationSubscriptions_ServiceDesc.ServiceName, func() publicFinalizerOps {

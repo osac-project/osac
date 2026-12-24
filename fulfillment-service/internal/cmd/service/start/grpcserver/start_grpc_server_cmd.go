@@ -706,19 +706,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return err
 	}
 
-	// Create the collector that reports the depth of the quota outbox. It counts on the pool
-	// the process already has, at scrape time, so a stuck outbox is visible in the metrics
-	// before the publisher exists:
-	c.logger.InfoContext(ctx, "Creating quota outbox collector")
-	_, err = metrics.NewQuotaOutboxCollector().
-		SetLogger(c.logger).
-		SetPool(dbPool).
-		SetRegisterer(metricsRegisterer).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create quota outbox collector: %w", err)
-	}
-
 	// Fail provider-dependent billing methods with the stable availability error before reference
 	// resolution. A disabled deployment must report BILLING_NOT_CONFIGURED even when the request names
 	// an account that cannot be resolved.

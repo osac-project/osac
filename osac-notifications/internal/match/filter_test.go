@@ -71,8 +71,6 @@ var _ = Describe("EvalFilter", func() {
 		},
 		Entry("quota", "quota", "osac.notification.quota.threshold",
 			`this.spec.kind == NOTIFICATION_KIND_QUOTA`),
-		Entry("meter", "meter", "osac.notification.meter.threshold",
-			`this.spec.kind == NOTIFICATION_KIND_METER`),
 		Entry("billing", "billing", "osac.notification.billing.low_balance",
 			`this.spec.kind == NOTIFICATION_KIND_BILLING`),
 	)

@@ -36,14 +36,11 @@ enum NotificationKind {
   // A quota threshold or quota lifecycle notification.
   NOTIFICATION_KIND_QUOTA = 2;
 
-  // A metering notification.
-  NOTIFICATION_KIND_METER = 3;
-
   // A billing notification.
-  NOTIFICATION_KIND_BILLING = 4;
+  NOTIFICATION_KIND_BILLING = 3;
 
   // An announcement banner.
-  NOTIFICATION_KIND_ANNOUNCEMENT = 5;
+  NOTIFICATION_KIND_ANNOUNCEMENT = 4;
 }
 
 // Severity of a notification.
@@ -112,7 +109,8 @@ message NotificationObjectReference {
 
 // Desired configuration for a Notification.
 message NotificationSpec {
-  // EVENT, QUOTA, METER, or BILLING for a per-user inbox item, or ANNOUNCEMENT for a tenant/platform banner.
+  // EVENT, QUOTA, or BILLING for a per-user inbox item, or ANNOUNCEMENT for a
+  // tenant/platform banner.
   NotificationKind kind = 1 [
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).enum = {
@@ -138,12 +136,14 @@ message NotificationSpec {
     }
   ];
 
-  // Producer of an EVENT notification. Example: `osac-fulfillment`,
-  // `osac-metering`. Empty for ANNOUNCEMENT.
+  // Producer of an EVENT notification. Example: `osac-fulfillment`.
+  // Empty for ANNOUNCEMENT.
   string source = 4 [(google.api.field_behavior) = IMMUTABLE];
 
-  // OSAC user id of the inbox recipient. Empty for ANNOUNCEMENT.
-  // Example: recipient_id = "user-123".
+  // Login username of the inbox recipient; the inbox matches it against the
+  // caller's login. Empty for master announcements; announcement copies carry
+  // the recipient's username here.
+  // Example: recipient_id = "alice".
   string recipient_id = 5 [(google.api.field_behavior) = IMMUTABLE];
 
   // Scope of an announcement.

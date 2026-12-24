@@ -18,6 +18,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
@@ -148,7 +150,9 @@ var _ = Describe("Private quota limit request decisions", func() {
 			privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_APPROVED)).To(Succeed())
 		err := review("decision-terminal",
 			privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_DENIED)
-		Expect(err).To(HaveOccurred())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+		Expect(grpcstatus.Convert(err).Message()).To(
+			ContainSubstring("only a pending request can be changed"))
 		Expect(decisionEvents()).To(HaveLen(1))
 	})
 })

@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -491,6 +492,14 @@ var _ = Describe("Notifications server", func() {
 				Expect(err).ToNot(HaveOccurred())
 			}
 
+			// insertTenant seeds the tenants row another tenant's objects need.
+			insertTenant := func(name string) {
+				_, err := suiteTx.Exec(ctx,
+					`insert into tenants (id, name, tenant, creator, data)
+					values ($1, $1, $1, 'system', '{}')`, name)
+				Expect(err).ToNot(HaveOccurred())
+			}
+
 			userContext := func(username string) context.Context {
 				return auth.ContextWithSubject(ctx, &auth.Subject{
 					User:    username,
@@ -515,11 +524,41 @@ var _ = Describe("Notifications server", func() {
 				return created.GetObject()
 			}
 
+			// adminContextOf builds a caller who administers the given tenants
+			// and, when memberOf names more, is a plain member of those.
+			adminContextOf := func(adminTenants, memberTenants []string) context.Context {
+				tenants := append(slices.Clone(adminTenants), memberTenants...)
+				return auth.ContextWithSubject(ctx, &auth.Subject{
+					User:               callerUser,
+					Tenants:            collections.NewSet(tenants...),
+					TenantAdminTenants: adminTenants,
+				})
+			}
+
+			// announcementIn stores a tenant announcement in the given tenant,
+			// the way a tenant admin of that tenant would.
+			announcementIn := func(tenant, name string) *privatev1.Notification {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:    "Maintenance",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return created.GetObject()
+			}
+
 			copyIDFor := func(masterID, username string) string {
 				rows, err := suiteTx.Query(ctx, `
 					select id from notifications
 					where deletion_timestamp = 'epoch'
-					  and annotations ->> 'osac.notifications/source-announcement' = $1
+					  and data -> 'spec' -> 'source_announcement' ->> 'id' = $1
 					  and data -> 'spec' ->> 'recipient_id' = $2`, masterID, username)
 				Expect(err).ToNot(HaveOccurred())
 				defer rows.Close()
@@ -607,6 +646,42 @@ var _ = Describe("Notifications server", func() {
 					Id: tenantMaster.GetId(),
 				}.Build())
 				Expect(status.Code(err)).To(Equal(codes.NotFound))
+			})
+
+			It("Agrees between Get and List on who may read a master", func() {
+				insertUser("agree-user-a", "alice", testTenant)
+				insertTenant("agree-other-tenant")
+				tenantMaster := announcement(
+					privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "agree-tenant")
+				otherMaster := announcementIn("agree-other-tenant", "agree-other")
+				platformMaster := announcement(
+					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "agree-platform")
+
+				adminCtx := adminContextOf([]string{testTenant}, []string{"agree-other-tenant"})
+				_, err := server.Get(adminCtx, publicv1.NotificationsGetRequest_builder{
+					Id: tenantMaster.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				_, err = server.Get(adminCtx, publicv1.NotificationsGetRequest_builder{
+					Id: otherMaster.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+				_, err = server.Get(adminCtx, publicv1.NotificationsGetRequest_builder{
+					Id: platformMaster.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+				// A regular user reads no master at all:
+				_, err = server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
+					Id: tenantMaster.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+				// A platform admin reads every master:
+				_, err = server.Get(platformAdminContext(), publicv1.NotificationsGetRequest_builder{
+					Id: platformMaster.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
 			})
 
 			It("Lets a recipient mark their copy read and dismiss it", func() {

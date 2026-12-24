@@ -41,6 +41,7 @@ OSAC_HUB_KUBECONFIG="${DEMO_DIR}/osac-hub-internal.kubeconfig"
 MAAS_OPERATOR_KUBECONFIG="${DEMO_DIR}/maas-hub-internal.kubeconfig"
 FULFILLMENT_IMAGE="localhost/osac-fulfillment-service:maas-demo"
 OPERATOR_IMAGE="localhost/osac-operator:maas-demo"
+NOTIFICATIONS_IMAGE="localhost/osac-notifications:maas-demo"
 
 export KIND_EXPERIMENTAL_PROVIDER=podman
 
@@ -213,8 +214,13 @@ EOF
     IMG="$FULFILLMENT_IMAGE" CONTAINER_TOOL=podman
   make -C "${OSAC_ROOT}/osac-operator" image-build \
     IMG="$OPERATOR_IMAGE" CONTAINER_TOOL=podman
+  # No released osac-notifications image exists yet, so the demo build makes
+  # its own from the repo root, the same context its Containerfile requires.
+  podman build -t "$NOTIFICATIONS_IMAGE" \
+    -f "${OSAC_ROOT}/osac-notifications/Containerfile" "${OSAC_ROOT}"
   load_image "$FULFILLMENT_IMAGE"
   load_image "$OPERATOR_IMAGE"
+  load_image "$NOTIFICATIONS_IMAGE"
 
   mkdir -p "${DEMO_DIR}/bin"
   (cd "${OSAC_ROOT}/fulfillment-service" && go build -o "${DEMO_DIR}/bin/osac" ./cmd/osac)
@@ -228,7 +234,10 @@ EOF
 --set service.images.service.pullPolicy=IfNotPresent \
 --set operator.image.repository=localhost/osac-operator \
 --set operator.image.tag=maas-demo \
---set operator.image.pullPolicy=IfNotPresent"
+--set operator.image.pullPolicy=IfNotPresent \
+--set notifications.image.repository=localhost/osac-notifications \
+--set notifications.image.tag=maas-demo \
+--set notifications.image.pullPolicy=IfNotPresent"
   KIND_EXPERIMENTAL_PROVIDER=podman make -C "${OSAC_ROOT}/osac-installer" install \
     PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME="$OSAC_CLUSTER_NAME" \
     KIND_KUBECONFIG="$OSAC_HOST_KUBECONFIG" \

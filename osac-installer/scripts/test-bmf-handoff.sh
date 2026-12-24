@@ -63,7 +63,7 @@ handoff_helm_args=(
     --set operator.controllers.clusterOrder=false
     --set operator.networkManagers.enabled=true
 )
-handoff_helm_args="${handoff_helm_args[*]} ${METERING_IT_IMAGE_ARGS:-}"
+handoff_helm_args="${handoff_helm_args[*]} ${METERING_IT_IMAGE_ARGS:-} ${NOTIFICATIONS_IT_IMAGE_ARGS:-}"
 
 enabled_report_args=()
 disabled_report_args=()

@@ -80,6 +80,11 @@ metering:
     repository: localhost/metering-service
     tag: it
     pullPolicy: Never
+notifications:
+  image:
+    repository: localhost/osac-notifications
+    tag: it
+    pullPolicy: Never
 # Production validation expects real BMO/Provisioning; this suite provides
 # strict APIs and native BMH reactions without BMO/Ironic.
 validation:

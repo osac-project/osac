@@ -552,10 +552,16 @@ func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 			return grpcstatus.Error(grpccodes.InvalidArgument,
 				"CaaS worker ownership metadata can only be changed by the controller")
 		}
+		updatingUserDataSource := updateIncludesField(request.GetUpdateMask(), "spec.user_data_source")
+		if err := rejectBareMetalUserDataSecretAddition(
+			current.GetSpec(), candidate.GetSpec(), updatingUserDataSource,
+		); err != nil {
+			return err
+		}
 		if err := s.validateAndResolveUserDataSecret(
 			ctx,
 			candidate.GetSpec(),
-			updateIncludesField(request.GetUpdateMask(), "spec.user_data_source"),
+			updatingUserDataSource,
 		); err != nil {
 			return err
 		}
@@ -1159,10 +1165,33 @@ func validateBareMetalSecureBootImmutability(
 	return nil
 }
 
+// rejectBareMetalUserDataSecretAddition refuses adding a Secret user-data
+// source to an instance whose stored source is absent or selects no branch.
+// It runs before Secret resolution so a prohibited addition fails with
+// InvalidArgument even when resolution itself would fail, for example a
+// Vault-backed Secret without a configured store.
+func rejectBareMetalUserDataSecretAddition(
+	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
+	updatingUserDataSource bool,
+) error {
+	if !updatingUserDataSource || newSpec.GetUserDataSource().GetSecret() == nil {
+		return nil
+	}
+	if existing := existingSpec.GetUserDataSource(); existing != nil &&
+		(existing.HasInline() || existing.GetSecret() != nil) {
+		return nil
+	}
+	return grpcstatus.Errorf(grpccodes.InvalidArgument,
+		"cannot add spec.user_data_source.secret: user_data_source is immutable after creation")
+}
+
 func validateBareMetalUserDataImmutability(
 	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
 	updatingUserDataSource bool,
 ) error {
+	if err := rejectBareMetalUserDataSecretAddition(existingSpec, newSpec, updatingUserDataSource); err != nil {
+		return err
+	}
 	isAtomicMigration := updatingUserDataSource &&
 		existingSpec.GetUserDataSource().HasInline() && newSpec.GetUserDataSource().GetSecret() != nil
 	if updatingUserDataSource && existingSpec.GetUserDataSource().GetInline() != newSpec.GetUserDataSource().GetInline() && !isAtomicMigration {

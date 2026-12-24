@@ -195,3 +195,17 @@ export const cel = <T>(
   const expression = build(createCelBuilder<T>());
   return expression === undefined || expression === '' ? undefined : expression;
 };
+
+/**
+ * Like {@link cel}, but throws when the builder yields nothing. Use when the
+ * predicates are static and known to be non-empty.
+ */
+export const celRequired = <T>(
+  build: (filter: CelBuilder<T>) => CelFilter<T> | EmptyCelFilter | undefined,
+): CelFilter<T> => {
+  const built = cel(build);
+  if (built === undefined) {
+    throw new Error('celRequired: the predicate builder produced an empty filter');
+  }
+  return built;
+};

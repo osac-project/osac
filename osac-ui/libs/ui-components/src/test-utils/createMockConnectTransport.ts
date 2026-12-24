@@ -4,6 +4,11 @@ import { Code, ConnectError, type Transport, createRouterTransport } from '@conn
 import type {
   ComputeInstance,
   ComputeInstancesListRequest,
+  Notification,
+  NotificationsCreateRequest,
+  NotificationsDeleteRequest,
+  NotificationsListRequest,
+  NotificationsUpdateRequest,
   QuotaDefaultLimit,
   QuotaDefaultLimitsListRequest,
   QuotaLimit,
@@ -83,6 +88,9 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
+  NotificationKind,
+  NotificationSchema,
+  Notifications,
   Project,
   ProjectMembership,
   ExternalIPPool as PublicExternalIPPool,
@@ -328,6 +336,7 @@ export type MockApiFixtures = {
   externalIps?: ExternalIP[];
   externalIpAttachments?: ExternalIPAttachment[];
   volumes?: Volume[];
+  notifications?: Notification[];
   quotaDefaultLimits?: QuotaDefaultLimit[];
   quotaLimits?: QuotaLimit[];
   quotaLimitRequests?: QuotaLimitRequest[];
@@ -624,6 +633,18 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof AddOnOperatorsListResponseSchema>
     | Promise<MessageInitShape<typeof AddOnOperatorsListResponseSchema>>;
+  onNotificationList?: (
+    req: NotificationsListRequest,
+  ) =>
+    | { items: Notification[]; size: number; total: number }
+    | Promise<{ items: Notification[]; size: number; total: number }>;
+  onNotificationCreate?: (
+    req: NotificationsCreateRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationUpdate?: (
+    req: NotificationsUpdateRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationDelete?: (req: NotificationsDeleteRequest) => object | Promise<object>;
   onPrivateAddOnOperatorGet?: (
     req: PrivateAddOnOperatorsGetRequest,
   ) =>
@@ -961,6 +982,34 @@ export const createMockConnectTransport = (
   const externalIps = [...(fixtures.externalIps ?? [])];
   const externalIpAttachments = [...(fixtures.externalIpAttachments ?? [])];
   const volumes = [...(fixtures.volumes ?? [])];
+  const notifications = [...(fixtures.notifications ?? [])];
+  let notificationIdCounter = 0;
+  const allocateNotificationId = () => {
+    let id: string;
+    do {
+      notificationIdCounter += 1;
+      id = `notification-${notificationIdCounter}`;
+    } while (notifications.some((notification) => notification.id === id));
+    return id;
+  };
+  // Numeric CEL matchers must not see text inside string literals, otherwise a
+  // title search for "this.spec.kind == 1" would filter on the kind.
+  const withoutStringLiterals = (filter: string) => filter.replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const compareNotifications = (left: Notification, right: Notification) => {
+    const leftTimestamp = left.metadata?.creationTimestamp;
+    const rightTimestamp = right.metadata?.creationTimestamp;
+    const leftSeconds = leftTimestamp?.seconds ?? 0n;
+    const rightSeconds = rightTimestamp?.seconds ?? 0n;
+    if (leftSeconds !== rightSeconds) {
+      return leftSeconds < rightSeconds ? -1 : 1;
+    }
+    const leftNanos = leftTimestamp?.nanos ?? 0;
+    const rightNanos = rightTimestamp?.nanos ?? 0;
+    if (leftNanos !== rightNanos) {
+      return leftNanos - rightNanos;
+    }
+    return left.id.localeCompare(right.id);
+  };
   const quotaDefaultLimits = [...(fixtures.quotaDefaultLimits ?? [])];
   const quotaLimits = [...(fixtures.quotaLimits ?? [])];
   const quotaLimitRequests = [...(fixtures.quotaLimitRequests ?? [])];
@@ -1027,6 +1076,177 @@ export const createMockConnectTransport = (
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
+      });
+
+      router.service(Notifications, {
+        list: (req) => {
+          if (overrides.onNotificationList) {
+            return overrides.onNotificationList(req);
+          }
+          let items = notifications.filter((notification) => {
+            const rawFilter = req.filter;
+            if (!rawFilter) {
+              return true;
+            }
+            const filter = withoutStringLiterals(rawFilter);
+            const matchesNumber = (field: string, actual: number | undefined) => {
+              const equals = filter.match(new RegExp(`${field} == (\\d+)`));
+              if (equals && actual !== Number(equals[1])) {
+                return false;
+              }
+              const notEquals = filter.match(new RegExp(`${field} != (\\d+)`));
+              if (notEquals && actual === Number(notEquals[1])) {
+                return false;
+              }
+              const inList = filter.match(new RegExp(`${field} in \\[([^\\]]*)\\]`));
+              if (
+                inList &&
+                !inList[1]
+                  .split(',')
+                  .map((value) => Number(value.trim()))
+                  .includes(actual ?? -1)
+              ) {
+                return false;
+              }
+              return true;
+            };
+            if (!matchesNumber('this\\.spec\\.kind', notification.spec?.kind)) {
+              return false;
+            }
+            if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
+              return false;
+            }
+            if (!matchesNumber('this\\.spec\\.severity', notification.spec?.severity)) {
+              return false;
+            }
+            const search = rawFilter.match(/this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\)/);
+            if (
+              search &&
+              !(notification.spec?.title ?? '').includes(JSON.parse(search[1]) as string)
+            ) {
+              return false;
+            }
+            return true;
+          });
+          const applyOrder = (value: string) => {
+            const tokens = value.toLowerCase().split(/\s+/).filter(Boolean);
+            const [column, direction] = tokens;
+            if (
+              tokens.length > 2 ||
+              (column !== 'id' && column !== 'metadata.creation_timestamp') ||
+              (direction !== undefined && direction !== 'asc' && direction !== 'desc')
+            ) {
+              throw new ConnectError(`unsupported order ${value}`, Code.InvalidArgument);
+            }
+            const descending = direction === 'desc';
+            const compare =
+              column === 'id'
+                ? (left: Notification, right: Notification) => left.id.localeCompare(right.id)
+                : compareNotifications;
+            return [...items].sort((left, right) =>
+              descending ? compare(right, left) : compare(left, right),
+            );
+          };
+          const rawOrder = req.order?.trim();
+          items = applyOrder(
+            rawOrder === '' || rawOrder === undefined
+              ? 'metadata.creation_timestamp desc'
+              : rawOrder,
+          );
+          const total = items.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          if (req.limit !== undefined && req.limit < 0) {
+            throw new ConnectError(
+              `limit must be a non-negative integer, but it is ${req.limit}`,
+              Code.InvalidArgument,
+            );
+          }
+          const offset = Math.max(req.offset ?? 0, 0);
+          const limit = Math.min(req.limit ?? 100, 1000);
+          items = items.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => {
+          const notification = notifications.find((item) => item.id === req.id);
+          if (!notification) {
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
+          }
+          return { object: notification };
+        },
+        create: (req) => {
+          if (overrides.onNotificationCreate) {
+            return overrides.onNotificationCreate(req);
+          }
+          if (req.object?.spec?.kind !== NotificationKind.ANNOUNCEMENT) {
+            throw new ConnectError(
+              'public Create only accepts announcements',
+              Code.InvalidArgument,
+            );
+          }
+          if (!req.object?.spec?.title?.trim()) {
+            throw new ConnectError("field 'spec.title' is required", Code.InvalidArgument);
+          }
+          if (!req.object?.spec?.scope) {
+            throw new ConnectError(
+              "field 'spec.scope' is required for announcements",
+              Code.InvalidArgument,
+            );
+          }
+          const object = create(NotificationSchema, {
+            ...req.object,
+            id: req.object?.id || allocateNotificationId(),
+          });
+          notifications.push(object);
+          return { object };
+        },
+        update: (req) => {
+          if (overrides.onNotificationUpdate) {
+            return overrides.onNotificationUpdate(req);
+          }
+          const index = notifications.findIndex(
+            (notification) => notification.id === req.object?.id,
+          );
+          if (index === -1) {
+            throw new ConnectError(
+              `object with identifier '${req.object?.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          const existing = notifications[index];
+          if (existing.spec?.kind === NotificationKind.ANNOUNCEMENT) {
+            throw new ConnectError('announcements do not support update', Code.InvalidArgument);
+          }
+          if (
+            req.updateMask?.paths?.includes('spec.state') &&
+            (req.object?.spec?.state === undefined || req.object?.spec?.state === 0)
+          ) {
+            throw new ConnectError("field 'spec.state' is required", Code.InvalidArgument);
+          }
+          const updated = create(NotificationSchema, notifications[index]);
+          for (const path of req.updateMask?.paths ?? []) {
+            if (path !== 'spec.state') {
+              throw new ConnectError(`field '${path}' is immutable`, Code.InvalidArgument);
+            }
+            if (updated.spec && req.object?.spec) {
+              updated.spec.state = req.object.spec.state;
+            }
+          }
+          notifications[index] = updated;
+          return { object: updated };
+        },
+        delete: (req) => {
+          if (overrides.onNotificationDelete) {
+            return overrides.onNotificationDelete(req);
+          }
+          const index = notifications.findIndex((notification) => notification.id === req.id);
+          if (index === -1) {
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
+          }
+          notifications.splice(index, 1);
+          return {};
+        },
       });
 
       router.service(AddOnOperators, {

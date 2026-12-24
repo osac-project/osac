@@ -175,6 +175,22 @@ var _ = Describe("Resolver.ListServiceRateCardItems", func() {
 		Expect(skipped).To(BeEmpty())
 	})
 
+	It("reads every current card and keeps each row's currency when the currency is empty", func() {
+		scenario := baseScenario()
+		scenario.Services[0].Rates["EUR"] = billingfake.RateCardSpec{
+			Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.5"}},
+		}
+		resolver := pricing.NewResolver(billingfake.New(scenario))
+		items, skipped, err := resolver.ListServiceRateCardItems(ctx, "compute_instance", "")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(skipped).To(BeEmpty())
+		var currencies []string
+		for _, item := range items {
+			currencies = append(currencies, item.Currency)
+		}
+		Expect(currencies).To(ConsistOf("USD", "EUR"))
+	})
+
 	It("returns a classified provider error for an ambiguous service name match, never a guessed row", func() {
 		scenario := baseScenario()
 		scenario.Services = append(scenario.Services, scenario.Services[0])

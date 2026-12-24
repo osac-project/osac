@@ -202,6 +202,50 @@ var _ = Describe("Private provider rate card items server", func() {
 		Expect(fake.Succeeded("ListServiceRateCards")).To(Equal(2))
 	})
 
+	It("keeps the rows of provider services that share a display name separate in an unfiltered List", func() {
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{ID: "svc-a", Name: "GPU Compute", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}}},
+				}},
+			{ID: "svc-b", Name: "GPU Compute", Attributes: []billing.PriceableAttribute{{ID: "d2", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "2"}}},
+				}},
+		}}
+		server := build(billingfake.New(scenario).Provider(), prometheus.NewRegistry())
+		response, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+			CurrencyCode: proto.String("USD"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		var amounts []string
+		for _, item := range response.GetItems() {
+			Expect(item.GetService()).To(Equal("GPU Compute"))
+			amounts = append(amounts, item.GetRate().GetAmount())
+		}
+		Expect(amounts).To(ConsistOf("1", "2"))
+	})
+
+	DescribeTable("keys provider rate-card reads so that distinct reads never share a singleflight key",
+		func(a, b rateCardKey, same bool) {
+			if same {
+				Expect(flightKey(a)).To(Equal(flightKey(b)))
+			} else {
+				Expect(flightKey(a)).ToNot(Equal(flightKey(b)))
+			}
+		},
+		Entry("identical reads share a key", rateCardKey{service: "x", serviceID: "y", currency: "z"},
+			rateCardKey{service: "x", serviceID: "y", currency: "z"}, true),
+		Entry("same service name with different provider IDs", rateCardKey{service: "GPU", serviceID: "svc-a", currency: "USD"},
+			rateCardKey{service: "GPU", serviceID: "svc-b", currency: "USD"}, false),
+		Entry("a NUL byte in one field cannot imitate a field boundary",
+			rateCardKey{service: "x", serviceID: "y\x00z", currency: "w"},
+			rateCardKey{service: "x", serviceID: "y", currency: "z\x00w"}, false),
+		Entry("the same text in different fields stays distinct",
+			rateCardKey{service: "a", serviceID: "b", currency: ""},
+			rateCardKey{service: "a", serviceID: "", currency: "b"}, false),
+	)
+
 	It("allows provider service and currency to be filtered independently", func() {
 		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
 			{ID: "svc-a", Name: "VMaaS", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "instance_type"}},

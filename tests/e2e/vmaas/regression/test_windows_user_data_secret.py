@@ -27,15 +27,14 @@ from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message, uni
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.conftest import DEFAULT_DISK_IMAGE_SOURCE_REF
 from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _assert_tenant_user,
     _create_owned_secret,
-    _definite_create_rejection,
-    _delete_owned_membership,
-    _owned_project_ids_named,
+    _OwnedProjectLifecycle,
     _project_ids_named,
     _project_secrets,
-    _recover_owned_membership,
+    _refreshed_tenant1_client,
     _require_tenant1_fixture_profile,
     _rpc_status,
     _shared_secrets,
@@ -54,21 +53,24 @@ def _encode_userdata(value: bytes) -> str:
     return base64.b64encode(value).decode("ascii")
 
 
-def _create_windows_user_data_secret(grpc: GRPCClient, *, name: str, userdata: bytes) -> str:
-    """Create a WINDOWS_USER_DATA Secret through the public API and return its id."""
+def _create_windows_user_data_secret(
+    grpc: GRPCClient, *, name: str, userdata: bytes, api: str = PUBLIC_API, tenant: str = ""
+) -> dict[str, Any]:
+    """Create a WINDOWS_USER_DATA Secret through *api* and return its object."""
     __tracebackhide__ = True
-    return str(
-        grpc.call(
-            service=f"{PUBLIC_API}.Secrets/Create",
-            data={
-                "object": {
-                    "metadata": {"name": name},
-                    "type": WINDOWS_USER_DATA_TYPE,
-                    "data": {USER_DATA_KEY: _encode_userdata(userdata)},
-                }
-            },
-        )["object"]["id"]
-    )
+    metadata: dict[str, str] = {"name": name}
+    if tenant:
+        metadata["tenant"] = tenant
+    return grpc.call(
+        service=f"{api}.Secrets/Create",
+        data={
+            "object": {
+                "metadata": metadata,
+                "type": WINDOWS_USER_DATA_TYPE,
+                "data": {USER_DATA_KEY: _encode_userdata(userdata)},
+            }
+        },
+    )["object"]
 
 
 def _secrets_named(grpc: GRPCClient, name: str) -> list[dict[str, Any]]:
@@ -157,7 +159,7 @@ def test_windows_user_data_secret_size_boundary(jwt_grpc_tenant1: GRPCClient, us
     _require_unused_name(grpc, name)
     try:
         if accepted:
-            secret_id = _create_windows_user_data_secret(grpc, name=name, userdata=userdata)
+            secret_id = str(_create_windows_user_data_secret(grpc, name=name, userdata=userdata)["id"])
             fetched = grpc.call(service=f"{PUBLIC_API}.Secrets/Get", data={"id": secret_id})
             stored = (fetched.get("object") or {}).get("data") or {}
             matches = base64.b64decode(stored.get(USER_DATA_KEY, "")) == userdata
@@ -235,25 +237,6 @@ def _windows_xml(sentinel: str) -> bytes:
     ).encode()
 
 
-def _create_windows_secret(
-    grpc: GRPCClient, *, api: str, name: str, payload: bytes, tenant: str = ""
-) -> dict[str, Any]:
-    """Create a WINDOWS_USER_DATA Secret through *api* and return its object."""
-    metadata: dict[str, str] = {"name": name}
-    if tenant:
-        metadata["tenant"] = tenant
-    return grpc.call(
-        service=f"{api}.Secrets/Create",
-        data={
-            "object": {
-                "metadata": metadata,
-                "type": WINDOWS_USER_DATA_TYPE,
-                "data": {USER_DATA_KEY: _encode_userdata(payload)},
-            }
-        },
-    )["object"]
-
-
 def _assert_windows_secret(secret: dict[str, Any], *, secret_id: str, payload: bytes) -> None:
     """A WINDOWS_USER_DATA Secret still carries its original userdata bytes."""
     __tracebackhide__ = True
@@ -311,12 +294,11 @@ def test_windows_user_data_secret_updates_are_restricted(jwt_grpc_tenant1: GRPCC
     replacement_sentinel = unique_name("e2e-win-replacement")
     payload = _windows_xml(sentinel)
     replacement = _windows_xml(replacement_sentinel)
-    if _secrets_named(jwt_grpc_tenant1, name):
-        raise AssertionError("Test Secret name already exists")
+    _require_unused_name(jwt_grpc_tenant1, name)
     create_attempted = False
     try:
         create_attempted = True
-        secret = _create_windows_secret(jwt_grpc_tenant1, api=PUBLIC_API, name=name, payload=payload)
+        secret = _create_windows_user_data_secret(jwt_grpc_tenant1, name=name, userdata=payload)
         secret_id = str(secret["id"])
         hidden_material = (
             ("the original sentinel", sentinel),
@@ -370,21 +352,35 @@ def test_windows_user_data_secret_updates_are_restricted(jwt_grpc_tenant1: GRPCC
         assert_grpc_rejected(exc_info, "NotFound")
     finally:
         if create_attempted:
-            for item in _secrets_named(jwt_grpc_tenant1, name):
-                try:
-                    jwt_grpc_tenant1.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": item["id"]})
-                except subprocess.CalledProcessError as exc:
-                    if _rpc_status(f"{exc.stdout or ''} {exc.stderr or ''}") != "notfound":
-                        raise
-            poll_until(
-                fn=lambda: not _secrets_named(jwt_grpc_tenant1, name),
-                until=bool,
-                retries=30,
-                delay=2,
-                description=f"Secret {name} removal",
-                resource_kind=WaitResourceKind.SECRET,
-                resource_id=name,
-            )
+            _cleanup_secrets_named(jwt_grpc_tenant1, name)
+
+
+@pytest.fixture(scope="module")
+def windows_disk_image(grpc: GRPCClient, test_run_id: str) -> Iterator[str]:
+    """Create a default AVAILABLE Windows-family DiskImage for VM specs.
+
+    Mirrors ``default_disk_image`` but declares ``GUEST_OS_FAMILY_WINDOWS`` so
+    a VM spec that selects it genuinely reads as a Windows instance; the
+    rejected creates never boot the image, so the shared registry source ref
+    is enough. DiskImages/Create is a PUBLIC API and a DiskImage carries its
+    own UUID, so capture the id returned at create and delete by id while
+    yielding the name the VM spec's ``disk_image`` reference needs.
+    """
+    di_name = f"e2e-win-di-{test_run_id}"
+    di_id = grpc.create_disk_image(
+        name=di_name,
+        source_ref=DEFAULT_DISK_IMAGE_SOURCE_REF,
+        guest_os_family="GUEST_OS_FAMILY_WINDOWS",
+        architecture=["ARCHITECTURE_AMD64"],
+    )
+    yield di_name
+    try:
+        grpc.delete_disk_image(disk_image_id=di_id)
+    except subprocess.CalledProcessError as e:
+        output = ((e.stdout or "") + (e.stderr or "")).lower()
+        # Tolerate only an already-deleted DiskImage; surface in-use/failedprecondition (leaked CI).
+        if "not found" not in output:
+            raise
 
 
 @pytest.fixture(scope="module")
@@ -422,10 +418,6 @@ def windows_reference_targets(
         "payloads": payloads,
         "vm_names": [],
     }
-    project_id: str | None = None
-    uncertain_project = False
-    membership_id: str | None = None
-    uncertain_membership = False
     project_secret_id: str | None = None
     project_secret_attempted = False
     shared_secret_id: str | None = None
@@ -435,59 +427,11 @@ def windows_reference_targets(
         raise AssertionError("Test project name already exists")
     if _shared_secrets(private_grpc, secret_names["shared"]):
         raise AssertionError("Test Secret name already exists in the shared tenant")
+    lifecycle = _OwnedProjectLifecycle(jwt_grpc_tenant1_admin, private_grpc, owner)
     try:
-        uncertain_project = True
-        try:
-            response = jwt_grpc_tenant1_admin.call(
-                service=f"{PUBLIC_API}.Projects/Create",
-                data={"object": {"metadata": {"name": project, "labels": {"e2e-owner": owner}}}},
-            )
-        except subprocess.CalledProcessError as exc:
-            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
-                uncertain_project = False
-            raise
-        project_id = str(response["object"]["id"])
-        uncertain_project = False
-
-        uncertain_membership = True
-        try:
-            response = private_grpc.call(
-                service=f"{PRIVATE_API}.ProjectMemberships/Create",
-                data={
-                    "object": {
-                        "metadata": {
-                            "name": membership_name,
-                            "tenant": "tenant1",
-                            "project": project,
-                            "labels": {"e2e-owner": owner},
-                        },
-                        "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_MANAGER", "users": [{"name": "tenant1-user"}]},
-                    }
-                },
-            )
-        except subprocess.CalledProcessError as exc:
-            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
-                uncertain_membership = False
-            raise
-        membership_id = str(response["object"]["id"])
-        uncertain_membership = False
-        poll_until(
-            fn=lambda: (
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})["object"]
-                .get("status", {})
-                .get("state", "")
-            ),
-            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-            retries=60,
-            delay=2,
-            description=f"Project membership {membership_name} ready",
-            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-            resource_id=membership_id,
-        )
-        jwt_cli_user.relogin()
-        if jwt_grpc_tenant1._token_factory is None:
-            raise AssertionError("A refreshable tenant1 token is required")
-        targets["tenant1"] = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
+        lifecycle.create_project(project)
+        lifecycle.create_membership(name=membership_name, project=project)
+        targets["tenant1"] = _refreshed_tenant1_client(jwt_cli_user, jwt_grpc_tenant1)
 
         project_secret_attempted = True
         xml_path = tmp_path_factory.mktemp("windows-user-data") / f"{secret_names['project']}.xml"
@@ -506,14 +450,14 @@ def windows_reference_targets(
         )
         targets["project_secret_id"] = project_secret_id
 
-        shared_secret = _create_windows_secret(
-            private_grpc, api=PRIVATE_API, name=secret_names["shared"], payload=payloads["shared"], tenant="shared"
+        shared_secret = _create_windows_user_data_secret(
+            private_grpc, name=secret_names["shared"], userdata=payloads["shared"], api=PRIVATE_API, tenant="shared"
         )
         shared_secret_id = str(shared_secret["id"])
         targets["shared_secret_id"] = shared_secret_id
 
-        tenant2_secret = _create_windows_secret(
-            jwt_grpc_tenant2_admin, api=PUBLIC_API, name=secret_names["tenant"], payload=payloads["tenant"]
+        tenant2_secret = _create_windows_user_data_secret(
+            jwt_grpc_tenant2_admin, name=secret_names["tenant"], userdata=payloads["tenant"]
         )
         tenant2_secret_id = str(tenant2_secret["id"])
         tenant2_project_id = str((tenant2_secret.get("metadata") or {}).get("project") or "")
@@ -564,63 +508,15 @@ def windows_reference_targets(
         except Exception as exc:
             errors.append(exc)
         try:
-            for item in _secrets_named(jwt_grpc_tenant2_admin, secret_names["tenant"]):
-                try:
-                    jwt_grpc_tenant2_admin.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": item["id"]})
-                except subprocess.CalledProcessError as exc:
-                    if _rpc_status(f"{exc.stdout or ''} {exc.stderr or ''}") != "notfound":
-                        raise
-            poll_until(
-                fn=lambda: not _secrets_named(jwt_grpc_tenant2_admin, secret_names["tenant"]),
-                until=bool,
-                retries=30,
-                delay=2,
-                description=f"Tenant2 Secret {secret_names['tenant']} removal",
-                resource_kind=WaitResourceKind.SECRET,
-                resource_id=tenant2_secret_id or secret_names["tenant"],
-            )
+            _cleanup_secrets_named(jwt_grpc_tenant2_admin, secret_names["tenant"])
         except Exception as exc:
             errors.append(exc)
-        if uncertain_membership:
-            try:
-                membership_id = _recover_owned_membership(private_grpc, membership_name, project, owner)
-            except Exception as exc:
-                errors.append(exc)
-        if membership_id is not None:
-            try:
-                _delete_owned_membership(private_grpc, membership_id)
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.recover_uncertain_membership(errors)
+        lifecycle.delete_memberships(errors)
         if errors:
             raise ExceptionGroup("Could not clean up Secret isolation resources; preserving the project", errors)
-        if uncertain_project:
-            try:
-                recovered = poll_until(
-                    fn=lambda: _owned_project_ids_named(jwt_grpc_tenant1_admin, project, owner),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Recover project {project}",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=project,
-                )
-                project_id = recovered[0]
-            except Exception as exc:
-                errors.append(exc)
-        if project_id is not None:
-            try:
-                jwt_grpc_tenant1_admin.delete_project(project_id=project_id)
-                poll_until(
-                    fn=lambda: project_id not in _project_ids_named(jwt_grpc_tenant1_admin, project),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Project {project} removal",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=project_id,
-                )
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.recover_uncertain_projects(errors)
+        lifecycle.delete_projects(errors)
         if errors:
             raise ExceptionGroup("Could not clean up the test project", errors)
 
@@ -632,7 +528,7 @@ def test_vm_create_rejects_foreign_windows_user_data_secret_references(
     jwt_grpc_tenant2_admin: GRPCClient,
     private_grpc: GRPCClient,
     vm_template: str,
-    default_disk_image: str,
+    windows_disk_image: str,
     default_instance_type: str,
     default_storage_tier: str,
     default_subnet: str,
@@ -679,7 +575,7 @@ def test_vm_create_rejects_foreign_windows_user_data_secret_references(
     targets["vm_names"].append(vm_name)
     spec: dict[str, Any] = {
         "template": {"name": vm_template, "shared": True},
-        "disk_image": {"name": default_disk_image},
+        "disk_image": {"name": windows_disk_image},
         "instance_type": {"name": default_instance_type},
         "boot_disk": {"storage_tier": {"name": default_storage_tier}},
         "network_attachments": [

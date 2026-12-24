@@ -1,6 +1,14 @@
-import { screen } from '@testing-library/react';
+import { create } from '@bufbuild/protobuf';
+import { screen, waitFor } from '@testing-library/react';
 import { Formik } from 'formik';
 import { describe, expect, it } from 'vitest';
+
+import {
+  SecurityGroupSchema,
+  SecurityGroupState,
+  VirtualNetworkSchema,
+  VirtualNetworkState,
+} from '@osac/types';
 
 import { createEmptyComputeInstanceValues } from './fields';
 import { VmNetworkingStep } from './VmNetworkingStep';
@@ -22,10 +30,52 @@ describe('VmNetworkingStep', () => {
     expect(screen.getByText('Virtual network')).toBeInTheDocument();
     expect(screen.getByText('Subnet')).toBeInTheDocument();
     expect(screen.getByText('Security groups')).toBeInTheDocument();
+    expect(screen.getByText('Security groups').closest('label')).toHaveTextContent('*');
 
     await user.click(screen.getByRole('switch', { name: 'Auto-attach external IP' }));
     expect(
       screen.getByText('Automatically provision an external IP for this virtual machine.'),
     ).toBeInTheDocument();
+  });
+
+  it('auto-selects the sole eligible security group for a custom network', async () => {
+    const { user } = renderWithProviders(
+      <Formik initialValues={createEmptyComputeInstanceValues()} onSubmit={() => undefined}>
+        <VmNetworkingStep />
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-1',
+              metadata: { name: 'vn-prod' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-only',
+              metadata: { name: 'sole-group', project: '' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-other',
+              metadata: { name: 'other-project-group', project: 'project-b' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+      },
+    );
+
+    await user.click(screen.getByRole('radio', { name: /Custom network/ }));
+    await user.click(screen.getByLabelText(/^Virtual network/));
+    await user.click(await screen.findByRole('option', { name: 'vn-prod' }));
+
+    await waitFor(() => expect(screen.getByText('sole-group')).toBeInTheDocument());
+    expect(screen.queryByText('other-project-group')).not.toBeInTheDocument();
   });
 });

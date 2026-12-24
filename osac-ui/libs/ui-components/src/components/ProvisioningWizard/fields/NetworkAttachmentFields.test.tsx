@@ -84,6 +84,7 @@ describe('NetworkAttachmentFields', () => {
     expect(screen.getByText('Virtual network')).toBeInTheDocument();
     expect(screen.getByText('Subnet')).toBeInTheDocument();
     expect(screen.getByText('Security groups')).toBeInTheDocument();
+    expect(screen.getByText('Security groups').closest('label')).toHaveTextContent('*');
   });
 
   it('hides pickers when switching back to tenant default', async () => {

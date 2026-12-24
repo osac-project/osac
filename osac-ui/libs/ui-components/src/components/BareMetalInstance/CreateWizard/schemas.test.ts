@@ -181,6 +181,7 @@ describe('Bare Metal networking validation', () => {
           value: {
             virtualNetwork: { id: 'Virtual network is required' },
             subnet: { id: 'Subnet is required' },
+            securityGroups: 'At least one security group is required',
           },
         },
       },
@@ -192,6 +193,7 @@ describe('Bare Metal networking validation', () => {
     values.spec.networkAttachment.value.useDefaultNetwork = false;
     values.spec.networkAttachment.value.virtualNetwork = { id: 'vn-1', name: 'vn-1' };
     values.spec.networkAttachment.value.subnet = { id: 'subnet-1', name: 'subnet-1' };
+    values.spec.networkAttachment.value.securityGroups = [{ id: 'sg-1', name: 'sg-1' }];
 
     const errors = await validateNetworking(values);
     expect(errors).toEqual({});

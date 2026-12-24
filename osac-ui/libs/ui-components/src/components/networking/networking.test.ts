@@ -96,9 +96,21 @@ describe('networking list filters', () => {
     );
   });
 
-  it('combines virtual network scope and ready state for security groups', () => {
-    expect(securityGroupFilterForVirtualNetworkList('vn-1')).toBe(
-      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
+  it('combines virtual network scope, ready state, and project scope for security groups', () => {
+    expect(securityGroupFilterForVirtualNetworkList('vn-1', 'team-a')).toBe(
+      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY} && (this.metadata.project == "team-a" || (this.metadata.project == "" && this.metadata.labels["osac.openshift.io/default"] == "true"))`,
+    );
+  });
+
+  it('scopes security groups to the default project when Root is selected', () => {
+    expect(securityGroupFilterForVirtualNetworkList('vn-1', '')).toBe(
+      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY} && this.metadata.project == ""`,
+    );
+  });
+
+  it('escapes quotes in the project when filtering security groups', () => {
+    expect(securityGroupFilterForVirtualNetworkList('vn-1', 'team-"evil')).toBe(
+      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY} && (this.metadata.project == "team-\\"evil" || (this.metadata.project == "" && this.metadata.labels["osac.openshift.io/default"] == "true"))`,
     );
   });
 

@@ -42,6 +42,15 @@ on:
         required: false
         type: string
         default: ""
+      # A string, not a boolean: inputs are null on schedule and dispatch, and
+      # those runs test main, which takes the image.
+      csi-driver-image:
+        description: >-
+          "skip" for a commit whose umbrella schema has no aap.csiCharts.driver.image (e2e-pr-vmaas.yml decides);
+          anything else builds the csi-driver image from the commit under test for the hub csi-driver install
+        required: false
+        type: string
+        default: build
     secrets:
       # Passed by a caller (the merge queue, for its ci-observe capture).
       # Empty when the workflow runs on its own schedule; a run without the
@@ -88,6 +97,8 @@ on:
         default: "main"
 
 jobs:
+  # The only job: the merge queue follows this suite by its deepest jobs, and a
+  # job that ended before this one is listed would read as a passed suite.
   e2e-vmaas-full-install:
     permissions:
       contents: read
@@ -140,7 +151,7 @@ jobs:
         { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.configAsCode.eeImage", "buildType": "ansible-builder" },
         { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "bare-metal-fulfillment-operator/Containerfile", "context": ".", "imageKey": "bmf.image.repository" },
         { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/metering-service/Containerfile", "context": ".", "imageKey": "metering.image.repository" },
-        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }${{ inputs.csi-driver-image != 'skip' && format(', {{ "repo": "{0}", "ref": "{1}", "containerfile": "osac-csi-driver/Containerfile", "context": ".", "imageKey": "aap.csiCharts.driver.image.repository" }}', inputs.repo || github.repository, inputs.sha || github.sha) || '' }}
         ]
       pr-number: ${{ inputs.pr-number }}
       # A fork pull request is authorized by the suite (an org member, or the ok-to-test label) before it gets any

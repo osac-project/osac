@@ -49,6 +49,7 @@ service-specific `netris.yaml` after the base instance values:
 | `values/full-ci/` | All services enabled |
 | `values/dev/` | Local dev (Kind) |
 | `values/vmaas-ci/netris.yaml` | Netris + CUDN EVPN overlay for VMaaS CI |
+| `values/source-csi-charts.yaml` | CSI charts from the installed checkout; the Makefile adds it to `*-ci` source installs, not `OSAC_CHART_OCI_REF` ones |
 | `values/bmaas-ci/netris.yaml` | Netris overlay for BMaaS CI (no Kubernetes Manager) |
 | `values/full-ci/netris.yaml` | Netris + CUDN EVPN overlay for full and stretched CI |
 

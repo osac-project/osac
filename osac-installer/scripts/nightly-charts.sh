@@ -46,6 +46,7 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
 readonly NIGHTLY_CI_OVERLAY_VALUES=(
     osac-installer/values/dev/instance.yaml
     osac-installer/values/vmaas-ci/instance.yaml
+    osac-installer/values/source-csi-charts.yaml
     osac-installer/values/bmaas-ci/instance.yaml
     osac-installer/values/full-ci/instance.yaml
     osac-installer/values/full-ci/netris.yaml
@@ -442,6 +443,23 @@ stamp_ci_overlay_if_present() {
     if yq -e "${yq_path}" "${values_yaml}" > /dev/null 2>&1; then
         VALUE="${new_value}" yq -i "${yq_path} = strenv(VALUE)" "${values_yaml}"
     fi
+}
+
+# Usage: stamp_ci_overlay_csi_driver <values_yaml> <needs_build> <provisional_tag> <final_version> <driver_ref> <backends_ref>
+# A rebuilt csi-driver keeps the overlay's source charts and runs this run's
+# provisional image. A pinned one has no source build to match, so it runs
+# its published charts (the refs at final_version) and image together.
+stamp_ci_overlay_csi_driver() {
+    local values_yaml="$1" needs_build="$2" provisional_tag="$3" final_version="$4" driver_ref="$5" backends_ref="$6"
+    if [[ "${needs_build}" == "true" ]]; then
+        stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${provisional_tag}"
+        return
+    fi
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.ref' "${driver_ref}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.version' "${final_version}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${final_version}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.backends.ref' "${backends_ref}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.backends.version' "${final_version}"
 }
 
 # Usage: _chart_slack_rank <chart_name>

@@ -20,13 +20,25 @@ cluster_csi_install_backends_chart_version: "{{ lookup('env', 'OSAC_CSI_BACKENDS
 cluster_csi_install_controller_release: osac-csi-controller
 # Wait for the hub controller Deployment to become available.
 cluster_csi_install_controller_wait: true
+# Optional csi-driver image override for both halves
+# (aap.csiCharts.driver.image), from OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and
+# _PULL_POLICY. Only the fields set are sent; the chart's own image fills the
+# rest. E2E uses it to run the image built from the commit under test, which
+# the guest nodes must be able to pull.
+cluster_csi_install_image: >-
+  {{ {'repository': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_REPOSITORY'),
+      'tag': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_TAG'),
+      'pullPolicy': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_PULL_POLICY')}
+     | dict2items | rejectattr('value', 'equalto', '') | items2dict }}
 # Extra Helm values for the hub controller release, for example image.tag or
 # controller.resources. Values the role computes take precedence.
-cluster_csi_install_controller_extra_values: {}
+cluster_csi_install_controller_extra_values: >-
+  {{ {'image': cluster_csi_install_image} if cluster_csi_install_image else {} }}
 # Extra Helm values for the guest node release, for example image.tag. Values
 # the role computes (mode) take precedence, and a vendors key is ignored: the
 # release keeps the vendors the cluster storage job installed.
-cluster_csi_install_node_extra_values: {}
+cluster_csi_install_node_extra_values: >-
+  {{ {'image': cluster_csi_install_image} if cluster_csi_install_image else {} }}
 
 # Guest node release, installed in osac_csi_driver_namespace (osac-csi) on the
 # guest cluster.

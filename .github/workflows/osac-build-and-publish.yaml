@@ -536,10 +536,11 @@ jobs:
         # ones of a pinned osac-csi-driver). Stamped with osac-csi-driver's
         # final version, which promote-and-publish pushes to GHCR after E2E.
         CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
+        CSI_DRIVER_CHART_REF="oci://ghcr.io/osac-project/charts/csi-driver"
+        CSI_BACKENDS_CHART_REF="oci://ghcr.io/osac-project/charts/csi-backends"
         if [[ -n "${CSI_VERSION}" ]]; then
           stamp_csi_chart_refs "${UMBRELLA_VALUES}" \
-            "oci://ghcr.io/osac-project/charts/csi-driver" \
-            "oci://ghcr.io/osac-project/charts/csi-backends" "${CSI_VERSION}"
+            "${CSI_DRIVER_CHART_REF}" "${CSI_BACKENDS_CHART_REF}" "${CSI_VERSION}"
         else
           echo "::warning::Skipping CSI chart refs — no resolved osac-csi-driver version"
         fi
@@ -585,6 +586,7 @@ jobs:
         BMF_VER=$(jq -r '.["bare-metal-fulfillment-operator"] // empty' <<<"${COMPONENT_VERSIONS}")
         METERING_VER=$(jq -r '.["osac-metering"] // empty' <<<"${COMPONENT_VERSIONS}")
         UI_VER=$(jq -r '.["osac-ui"] // empty' <<<"${COMPONENT_VERSIONS}")
+        CSI_DRIVER_VER=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
 
         for overlay in "${NIGHTLY_CI_OVERLAY_VALUES[@]}"; do
           [[ -f "${overlay}" ]] || continue
@@ -629,6 +631,15 @@ jobs:
           if [[ -n "${UI_VER}" ]]; then
             NB=$(needs_build_for osac-ui)
             stamp_ci_overlay_if_present "${overlay}" '.ui.images.ui' "$(ref_for ghcr.io/osac-project/osac-ui osac-ui "${NB}" "${UI_VER}")"
+          fi
+          # The CSI installs in E2E run charts and an image that match: a
+          # rebuilt driver keeps the overlay's source charts from AAP's
+          # project checkout with this run's image; a pinned one runs its
+          # published charts and image.
+          if [[ -n "${CSI_DRIVER_VER}" ]]; then
+            NB=$(needs_build_for osac-csi-driver)
+            stamp_ci_overlay_csi_driver "${overlay}" "${NB}" "${PROVISIONAL_TAG}" "${CSI_DRIVER_VER}" \
+              "${CSI_DRIVER_CHART_REF}" "${CSI_BACKENDS_CHART_REF}"
           fi
           echo "Stamped ${overlay} (fields present in that file only)"
         done

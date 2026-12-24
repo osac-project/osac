@@ -89,3 +89,14 @@ def test_csi_driver_install_keeps_a_registry_override(tmp_path):
     value = resolve(tmp_path, "service/roles/csi_driver_install", "csi_driver_install_chart_ref", {},
                     extra={"csi_driver_install_chart_registry": "oci://localhost:5000/charts"})
     assert value == "oci://localhost:5000/charts/csi-driver"
+
+
+@pytest.mark.parametrize("role,variable,stamped", [
+    ("csi_driver_install", "csi_driver_install_image", {"tag": "sha-abc1234"}),
+    ("cluster_csi_install", "cluster_csi_install_controller_extra_values", {"image": {"tag": "sha-abc1234"}}),
+    ("cluster_csi_install", "cluster_csi_install_node_extra_values", {"image": {"tag": "sha-abc1234"}}),
+])
+def test_image_override_leaves_out_empty_fields(tmp_path, role, variable, stamped):
+    assert resolve(tmp_path, f"service/roles/{role}", variable,
+                   {"OSAC_CSI_DRIVER_IMAGE_TAG": "sha-abc1234"}) == stamped
+    assert resolve(tmp_path, f"service/roles/{role}", variable, {}) == {}

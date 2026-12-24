@@ -213,7 +213,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
             </Button>
           ) : null}
           {canDismiss(notification, role) ? (
-            <Button variant="danger" onClick={() => setConfirmDismiss(true)}>
+            <Button variant="secondary" onClick={() => setConfirmDismiss(true)}>
               {t('Dismiss')}
             </Button>
           ) : null}

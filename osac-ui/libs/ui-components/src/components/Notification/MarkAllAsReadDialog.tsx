@@ -23,6 +23,7 @@ const MarkAllAsReadDialog = ({
       error={error}
       errorTitle={t('Failed to load unread notifications')}
       confirmLabel={t('Mark all as read')}
+      confirmVariant="primary"
       isPending={isPending}
       confirmDisabled={unreadCount === 0}
       onConfirm={onConfirm}

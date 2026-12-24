@@ -195,6 +195,24 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 			publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT))
 		Expect(userCopy.GetSpec().GetRecipientId()).To(Equal("user"))
 
+		// The copy lives in the recipient's tenant, not the shared tenant of
+		// the master, so the recipient can mark it read:
+		updated, err := userClient.Update(ctx, publicv1.NotificationsUpdateRequest_builder{
+			Object: publicv1.Notification_builder{
+				Id: userCopy.GetId(),
+				Metadata: publicv1.Metadata_builder{
+					Version: userCopy.GetMetadata().GetVersion(),
+				}.Build(),
+				Spec: publicv1.NotificationSpec_builder{
+					State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(updated.GetObject().GetSpec().GetState()).To(Equal(
+			publicv1.NotificationState_NOTIFICATION_STATE_READ))
+
 		// The master stays listed for the platform admin that manages it:
 		adminListed, err := adminClient.List(ctx, publicv1.NotificationsListRequest_builder{
 			Filter: new(fmt.Sprintf(`this.metadata.name == %q`, name)),

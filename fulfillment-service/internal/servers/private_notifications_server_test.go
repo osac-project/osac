@@ -433,14 +433,19 @@ var _ = Describe("Private notifications server", func() {
 
 				ids := copyIDs(master.GetId())
 				Expect(ids).To(HaveLen(2))
-				recipients := []string{}
+				// Each copy sits in its recipient's tenant, so the recipient
+				// can read and dismiss it inside their own visibility:
+				copyTenants := map[string]string{}
 				for _, id := range ids {
 					fetched, err := server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: id}.Build())
 					Expect(err).ToNot(HaveOccurred())
-					Expect(fetched.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
-					recipients = append(recipients, fetched.GetObject().GetSpec().GetRecipientId())
+					copyTenants[fetched.GetObject().GetSpec().GetRecipientId()] =
+						fetched.GetObject().GetMetadata().GetTenant()
 				}
-				Expect(recipients).To(ConsistOf("alice", "carol"))
+				Expect(copyTenants).To(Equal(map[string]string{
+					"alice": testTenant,
+					"carol": "other-tenant",
+				}))
 			})
 
 			It("Deletes a master announcement together with every copy", func() {
@@ -449,6 +454,31 @@ var _ = Describe("Private notifications server", func() {
 				Expect(copyIDs(master.GetId())).To(HaveLen(1))
 
 				_, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+					Id: master.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(copyIDs(master.GetId())).To(BeEmpty())
+				_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{
+					Id: master.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+			})
+
+			It("Deletes a platform master together with its copies across tenants", func() {
+				insertUser("delete-user-a", "alice", testTenant)
+				createTenant("delete-other-tenant")
+				insertUser("delete-user-c", "carol", "delete-other-tenant")
+
+				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: announcementObject(
+						privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "fanout-delete-platform"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				master := response.GetObject()
+				Expect(copyIDs(master.GetId())).To(HaveLen(2))
+
+				_, err = server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
 					Id: master.GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())

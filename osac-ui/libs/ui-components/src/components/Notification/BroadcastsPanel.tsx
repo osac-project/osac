@@ -45,12 +45,12 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
   const [sendOpen, setSendOpen] = useState(false);
   const [dismissing, setDismissing] = useState<Notification>();
 
-  // The Broadcasts tab manages master announcements only: recipient empty.
-  // Per-user copies never appear here, so Dismiss always deletes the
-  // audience-wide record the backend cascades on.
-  const filter = masterAnnouncementsFilter(
-    scope === NotificationScope.PLATFORM ? undefined : NotificationScope.TENANT,
-  );
+  // The Broadcasts tab manages master announcements only: recipient empty,
+  // pinned to this panel's scope so the CSP page lists platform-wide
+  // broadcasts and never tenant-internal ones. Per-user copies never appear
+  // here, so Dismiss always deletes the audience-wide record the backend
+  // cascades on.
+  const filter = masterAnnouncementsFilter(scope);
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
     order: NEWEST_FIRST_ORDER,
@@ -108,7 +108,6 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                   <Th>{t('Severity')}</Th>
                   <Th>{t('Title')}</Th>
                   <Th>{t('Message')}</Th>
-                  {scope === NotificationScope.PLATFORM ? <Th>{t('Tenant')}</Th> : null}
                   <Th>{t('Created')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -117,12 +116,6 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                 {broadcasts.map((broadcast) => {
                   const title = broadcast.spec?.title ?? '';
                   const description = broadcast.spec?.description ?? '';
-                  // The scope cell is dropped: a blank tenant column reads as
-                  // "platform-wide", which the CSP broadcast list makes obvious.
-                  const tenantLabel =
-                    broadcast.spec?.scope === NotificationScope.TENANT
-                      ? (broadcast.metadata?.tenant ?? '—')
-                      : undefined;
                   const actions: ResourceAction[] = [];
                   if (canDelete(broadcast)) {
                     actions.push({
@@ -138,9 +131,6 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                       </Td>
                       <Td dataLabel={t('Title')}>{title}</Td>
                       <Td dataLabel={t('Message')}>{description}</Td>
-                      {scope === NotificationScope.PLATFORM ? (
-                        <Td dataLabel={t('Tenant')}>{tenantLabel}</Td>
-                      ) : null}
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={broadcast.metadata?.creationTimestamp} />
                       </Td>

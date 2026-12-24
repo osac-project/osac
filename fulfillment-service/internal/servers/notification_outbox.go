@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/work"
 )
@@ -252,7 +253,7 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 		if err = ctx.Err(); err != nil {
 			return fmt.Errorf("notification outbox drain aborted: %w", err)
 		}
-		event, convErr := notificationEventFromOutbox(row)
+		event, legacyRecipients, convErr := notificationEventFromOutbox(row)
 		if convErr != nil {
 			// Invalid rows are poison. Enqueue-time validation prevents new
 			// ones, but a bad row left by an older writer must not block the
@@ -267,6 +268,20 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 				return err
 			}
 			continue
+		}
+		if len(legacyRecipients) > 0 {
+			// Rows written by the previous writer carry the raw creator value,
+			// often a user id rather than a login. Resolve it the way the
+			// enqueue paths do, so the inbox row matches a real login. A
+			// resolution failure is transient, not poison: abort the drain so
+			// the row is retried with the next batch.
+			for _, creator := range legacyRecipients {
+				username, resolveErr := auth.ResolveUsernameWithTx(ctx, tx, creator)
+				if resolveErr != nil {
+					return fmt.Errorf("resolve recipient of notification outbox row %s: %w", row.id, resolveErr)
+				}
+				event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: username})
+			}
 		}
 		if pubErr := p.publisher.Publish(ctx, event); pubErr != nil {
 			p.logger.ErrorContext(ctx, "Failed to publish notification outbox row; leaving for retry",
@@ -299,13 +314,17 @@ func (p *NotificationOutboxPublisher) deleteOutboxRow(ctx context.Context, tx pg
 	return nil
 }
 
-func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, error) {
+// notificationEventFromOutbox converts one outbox row into a publishable
+// event. Rows written before the recipients rename carry a single `recipient`
+// key; its value is returned separately so the drain can resolve it to a
+// login username before publishing.
+func notificationEventFromOutbox(row notificationOutboxRow) (event NotificationEvent, legacyRecipients []string, err error) {
 	var body notificationOutboxPayload
-	if err := json.Unmarshal(row.data, &body); err != nil {
-		return NotificationEvent{}, fmt.Errorf("unmarshal notification outbox data: %w", err)
+	if err = json.Unmarshal(row.data, &body); err != nil {
+		return NotificationEvent{}, nil, fmt.Errorf("unmarshal notification outbox data: %w", err)
 	}
 	if body.TypeName == "" || body.Title == "" {
-		return NotificationEvent{}, fmt.Errorf("type_name and title are required")
+		return NotificationEvent{}, nil, fmt.Errorf("type_name and title are required")
 	}
 	kind := body.Kind
 	if kind == "" {
@@ -313,18 +332,18 @@ func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, 
 		kind = notificationKindEvent
 	}
 	if _, ok := notificationProducerKinds[kind]; !ok {
-		return NotificationEvent{}, fmt.Errorf("unsupported notification kind %q", kind)
+		return NotificationEvent{}, nil, fmt.Errorf("unsupported notification kind %q", kind)
 	}
 	// Rows written by the previous writer carry the recipient in a single
-	// legacy string key; fold it into the recipient list.
+	// legacy string key instead of the recipients list.
 	if body.LegacyRecipient != "" {
 		if len(body.Recipients) > 0 {
-			return NotificationEvent{}, fmt.Errorf(
+			return NotificationEvent{}, nil, fmt.Errorf(
 				"notification outbox row %s carries both recipient and recipients", row.id)
 		}
-		body.Recipients = append(body.Recipients, body.LegacyRecipient)
+		legacyRecipients = append(legacyRecipients, body.LegacyRecipient)
 	}
-	event := NotificationEvent{
+	event = NotificationEvent{
 		ID:                 row.id.String(),
 		Tenant:             row.tenant,
 		Kind:               kind,
@@ -340,5 +359,5 @@ func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, 
 	for _, id := range body.Recipients {
 		event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: id})
 	}
-	return event, nil
+	return event, legacyRecipients, nil
 }

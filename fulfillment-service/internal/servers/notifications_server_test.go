@@ -658,6 +658,13 @@ var _ = Describe("Notifications server", func() {
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "agree-platform")
 
 				adminCtx := adminContextOf([]string{testTenant}, []string{"agree-other-tenant"})
+				// List agrees with Get: the admin of testTenant who is only a
+				// member of the other tenant lists their own tenant's master,
+				// never the other tenant's and never the platform master:
+				adminIDs := listIDs(adminCtx)
+				Expect(adminIDs).To(ContainElement(tenantMaster.GetId()))
+				Expect(adminIDs).ToNot(ContainElement(otherMaster.GetId()))
+				Expect(adminIDs).ToNot(ContainElement(platformMaster.GetId()))
 				_, err := server.Get(adminCtx, publicv1.NotificationsGetRequest_builder{
 					Id: tenantMaster.GetId(),
 				}.Build())

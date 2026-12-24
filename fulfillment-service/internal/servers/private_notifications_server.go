@@ -197,22 +197,38 @@ type announcementUser struct {
 
 // announcementRecipients returns the live human users the announcement reaches:
 // every user of the tenant for tenant scope, every user of the platform for
-// platform scope.
+// platform scope. A platform announcement creates one copy per username, not
+// one per user row: the same login in several tenants would otherwise get
+// several copies the inbox cannot tell apart, and dismissing one would leave
+// the others. Users that exist only in the shared or system tenants get no
+// copy: a copy stored there can be listed but never dismissed or updated by
+// its recipient.
 func (s *PrivateNotificationsServer) announcementRecipients(
 	ctx context.Context, announcement *privatev1.Notification) ([]announcementUser, error) {
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
+	platform := announcement.GetSpec().GetScope() != privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT
 	query := `
-		select data -> 'spec' ->> 'username', tenant
+		select distinct on (data -> 'spec' ->> 'username')
+			data -> 'spec' ->> 'username', tenant
 		from users
 		where deletion_timestamp = 'epoch'
 		  and coalesce(data -> 'spec' ->> 'username', '') <> ''`
-	args := []any{}
-	if announcement.GetSpec().GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT {
+	var args []any
+	if !platform {
 		query += ` and tenant = $1`
 		args = append(args, announcement.GetMetadata().GetTenant())
+	} else {
+		// One copy per username; a deterministic tenant pick for logins that
+		// exist in more than one tenant, and no copy for logins that live only
+		// in the shared or system tenants.
+		query += `
+		  and tenant != $1
+		  and tenant != $2
+		order by data -> 'spec' ->> 'username', tenant`
+		args = append(args, auth.SharedTenant, auth.SystemTenant)
 	}
 	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {

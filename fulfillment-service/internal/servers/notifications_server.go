@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
@@ -193,9 +194,20 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 
 	recipientClause := fmt.Sprintf("this.spec.recipient_id == %s", strconv.Quote(subject.User))
 	if !subject.Tenants.Finite() {
-		recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM)
-	} else if len(subject.TenantAdminTenants) > 0 {
-		recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT)
+		recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, nil)
+	} else {
+		// Limit the tenant arm to the tenants where the caller holds the
+		// tenant-admin role: list permission alone (tenant-user, tenant-reader,
+		// tenant-idp-manager) must not expose another tenant's masters.
+		var adminTenants []string
+		for _, tenant := range subject.TenantAdminTenants {
+			if tenant != auth.SystemTenant && tenant != auth.SharedTenant && subject.Tenants.Contains(tenant) {
+				adminTenants = append(adminTenants, tenant)
+			}
+		}
+		if len(adminTenants) > 0 {
+			recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, adminTenants)
+		}
 	}
 	if userFilter == "" {
 		return recipientClause, nil
@@ -207,13 +219,23 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 // of one scope to the admin class that manages that scope. Platform admins
 // take the platform arm only, matching the delete rules: a platform admin
 // never manages tenant announcements, and a tenant admin never manages
-// platform ones.
-func masterVisibilityArm(scope privatev1.NotificationScope) string {
-	return fmt.Sprintf(
-		" || (this.spec.kind == %d && this.spec.recipient_id == \"\" && this.spec.scope == %d)",
+// platform ones. The tenant arm is further limited to the given tenants, so
+// membership without the tenant-admin role never exposes another tenant's
+// masters.
+func masterVisibilityArm(scope privatev1.NotificationScope, tenants []string) string {
+	arm := fmt.Sprintf(
+		"this.spec.kind == %d && this.spec.recipient_id == \"\" && this.spec.scope == %d",
 		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
 		int32(scope),
 	)
+	if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT {
+		quoted := make([]string, 0, len(tenants))
+		for _, tenant := range tenants {
+			quoted = append(quoted, strconv.Quote(tenant))
+		}
+		arm += fmt.Sprintf(" && this.metadata.tenant in [%s]", strings.Join(quoted, ", "))
+	}
+	return fmt.Sprintf(" || (%s)", arm)
 }
 
 // Get returns one notification by id.
@@ -326,6 +348,11 @@ func (s *NotificationsServer) validatePublicCreate(ctx context.Context, object *
 			return grpcstatus.Error(grpccodes.PermissionDenied,
 				"only tenant administrators can create tenant announcements")
 		}
+		// Pin the resolved tenant on the object so the generic create path
+		// validates and stores this exact tenant. Resolving the default again
+		// there can pick a different tenant from the same assignable set, and
+		// then the admin check above would not apply to the stored row.
+		object.GetMetadata().SetTenant(tenant)
 	}
 	return nil
 }

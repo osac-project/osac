@@ -176,9 +176,10 @@ func (s *NotificationsServer) List(ctx context.Context,
 
 // listFilterForCaller scopes List to the caller's own rows. Regular users see
 // only what is addressed to them, including their announcement copies; master
-// announcements are management records, so their arm goes only to callers who
-// manage them: platform admins and tenant admins, with tenancy isolation
-// already limiting each admin to the tenants they may see.
+// announcements are management records, so each admin class sees only the
+// scope it manages — platform admins the platform masters, tenant admins the
+// tenant masters, with tenancy isolation keeping tenant admins inside their
+// tenants.
 func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilter string) (string, error) {
 	if userFilter != "" {
 		if err := validateCELSyntax(userFilter); err != nil {
@@ -191,16 +192,28 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 	}
 
 	recipientClause := fmt.Sprintf("this.spec.recipient_id == %s", strconv.Quote(subject.User))
-	if !subject.Tenants.Finite() || len(subject.TenantAdminTenants) > 0 {
-		recipientClause += fmt.Sprintf(
-			" || (this.spec.kind == %d && this.spec.recipient_id == \"\")",
-			int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
-		)
+	if !subject.Tenants.Finite() {
+		recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM)
+	} else if len(subject.TenantAdminTenants) > 0 {
+		recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT)
 	}
 	if userFilter == "" {
 		return recipientClause, nil
 	}
 	return fmt.Sprintf("(%s) && (%s)", userFilter, recipientClause), nil
+}
+
+// masterVisibilityArm builds the List arm that exposes recipient-less masters
+// of one scope to the admin class that manages that scope. Platform admins
+// take the platform arm only, matching the delete rules: a platform admin
+// never manages tenant announcements, and a tenant admin never manages
+// platform ones.
+func masterVisibilityArm(scope privatev1.NotificationScope) string {
+	return fmt.Sprintf(
+		" || (this.spec.kind == %d && this.spec.recipient_id == \"\" && this.spec.scope == %d)",
+		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
+		int32(scope),
+	)
 }
 
 // Get returns one notification by id.
@@ -457,13 +470,14 @@ func (s *NotificationsServer) canManageAnnouncement(ctx context.Context,
 
 // isRecipientVisible reports whether the caller may see this inbox row or announcement.
 // Inbox rows and announcement copies are visible only to their recipient; master
-// announcements are visible to everyone who can see their tenant.
+// announcements follow the same scope rules as their deletion, so only the
+// admin class that manages the scope can fetch a master by id.
 func (s *NotificationsServer) isRecipientVisible(ctx context.Context,
 	notification *privatev1.Notification) bool {
 	spec := notification.GetSpec()
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
 		spec.GetRecipientId() == "" {
-		return true
+		return s.canManageAnnouncement(ctx, spec.GetScope(), notification.GetMetadata().GetTenant())
 	}
 	subject, ok := auth.SubjectFromContextOK(ctx)
 	if !ok {

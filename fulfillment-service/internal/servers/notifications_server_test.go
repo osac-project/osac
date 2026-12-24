@@ -569,7 +569,7 @@ var _ = Describe("Notifications server", func() {
 				Expect(bobIDs).ToNot(ContainElement(master.GetId()))
 			})
 
-			It("Lists the masters only for the admins who manage them", func() {
+			It("Lists each admin only the masters of the scope it manages", func() {
 				insertUser("masters-user-a", "alice", testTenant)
 				tenantMaster := announcement(
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "masters-tenant")
@@ -577,23 +577,36 @@ var _ = Describe("Notifications server", func() {
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "masters-platform")
 				aliceCopy := copyIDFor(tenantMaster.GetId(), "alice")
 
-				// Tenant admins see the masters and no user's copy but their
-				// own; the shared tenant is visible to every subject, so a
-				// tenant admin also sees the platform masters:
+				// A tenant admin lists the tenant masters and nothing else:
 				adminIDs := listIDs(tenantAdminContext())
 				Expect(adminIDs).To(ContainElement(tenantMaster.GetId()))
-				Expect(adminIDs).To(ContainElement(platformMaster.GetId()))
+				Expect(adminIDs).ToNot(ContainElement(platformMaster.GetId()))
 				Expect(adminIDs).ToNot(ContainElement(aliceCopy))
 
+				// A platform admin lists the platform masters and nothing else:
 				platformIDs := listIDs(platformAdminContext())
-				Expect(platformIDs).To(ContainElement(tenantMaster.GetId()))
 				Expect(platformIDs).To(ContainElement(platformMaster.GetId()))
+				Expect(platformIDs).ToNot(ContainElement(tenantMaster.GetId()))
 
-				// A regular user's list keeps the masters out:
+				// A regular user's list keeps every master out:
 				userIDs := listIDsAs("alice")
 				Expect(userIDs).To(ContainElement(aliceCopy))
 				Expect(userIDs).ToNot(ContainElement(tenantMaster.GetId()))
 				Expect(userIDs).ToNot(ContainElement(platformMaster.GetId()))
+
+				// Get-by-id follows the same scope rules:
+				_, err := server.Get(tenantAdminContext(), publicv1.NotificationsGetRequest_builder{
+					Id: platformMaster.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+				_, err = server.Get(platformAdminContext(), publicv1.NotificationsGetRequest_builder{
+					Id: tenantMaster.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+				_, err = server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
+					Id: tenantMaster.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
 			})
 
 			It("Lets a recipient mark their copy read and dismiss it", func() {
@@ -626,11 +639,11 @@ var _ = Describe("Notifications server", func() {
 					Id: aliceCopy,
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				// The master survives its copy's dismissal:
+				// The master survives its copy's dismissal and stays admin-gated:
 				_, err = server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
 					Id: master.GetId(),
 				}.Build())
-				Expect(err).ToNot(HaveOccurred())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
 			})
 
 			It("Keeps another user's copy hidden from Get", func() {

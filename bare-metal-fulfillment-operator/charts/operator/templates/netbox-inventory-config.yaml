@@ -28,7 +28,7 @@
 {{- end }}
 {{- $secretApiUrl := .Values.secretAPI.url | default (include "bare-metal-fulfillment-operator.secretApiUrl" .) }}
 {{- if not $secretApiUrl }}
-{{- fail "secretAPI.url is required when netbox.enabled is true" }}
+{{- fail "secretAPI.url is required when netbox.enabled is true: set it explicitly or set global.ingressDriver so the dial URL derives" }}
 {{- end }}
 {{- if not .Values.secretAPI.issuerUrl }}
 {{- fail "secretAPI.issuerUrl is required when netbox.enabled is true" }}

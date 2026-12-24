@@ -274,6 +274,50 @@ def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
             ],
             "https://osac-gateway-osac-openshift-default.openshift-ingress.svc:443",
         ),
+        # Split mode: the class routes the dial to the private Gateway's
+        # own Service (OSAC-8612).
+        (
+            "derived gatewayapi split",
+            [
+                "--set", "global.ingressDriver=gatewayapi",
+                "--set", "global.gatewayapi.gatewayName=osac-gateway-osac",
+                "--set", "global.gatewayapi.gatewayClassName=openshift-default",
+                "--set", "global.gatewayapi.gatewayNamespace=openshift-ingress",
+                "--set", "global.gatewayapi.internalGateway.gatewayClassName=private-eg",
+                "--set", "global.gatewayapi.internalGateway.name=osac-gateway-internal-osac",
+                "--set-string", "secretAPI.url=",
+            ],
+            "https://osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443",
+        ),
+        # Shared mode keeps the public dial even with a private class set:
+        # a selectorless private Service would leave the client stranded.
+        (
+            "derived gatewayapi shared",
+            [
+                "--set", "global.ingressDriver=gatewayapi",
+                "--set", "global.gatewayapi.gatewayName=osac-gateway-osac",
+                "--set", "global.gatewayapi.gatewayClassName=openshift-default",
+                "--set", "global.gatewayapi.gatewayNamespace=openshift-ingress",
+                "--set", "global.gatewayapi.internalGateway.gatewayClassName=private-eg",
+                "--set", "global.gatewayapi.internalGateway.name=osac-gateway-internal-osac",
+                "--set", "global.gatewayapi.internalSharedIngress=true",
+                "--set-string", "secretAPI.url=",
+            ],
+            "https://osac-gateway-osac-openshift-default.openshift-ingress.svc:443",
+        ),
+        # An explicit URL overrides every derivation.
+        (
+            "explicit url overrides",
+            [
+                "--set", "global.ingressDriver=gatewayapi",
+                "--set", "global.gatewayapi.gatewayName=osac-gateway-osac",
+                "--set", "global.gatewayapi.gatewayClassName=openshift-default",
+                "--set", "global.gatewayapi.gatewayNamespace=openshift-ingress",
+                "--set", "global.gatewayapi.internalGateway.gatewayClassName=private-eg",
+                "--set-string", "secretAPI.url=https://bmf-secret-api-fixture.osac.svc.cluster.local:8443",
+            ],
+            "https://bmf-secret-api-fixture.osac.svc.cluster.local:8443",
+        ),
     ]
     for netbox_enabled in (False, True):
         for label, extra, expected in cases:
@@ -285,7 +329,7 @@ def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
             if expected is None and netbox_enabled:
                 # NetBox allocation needs the Secret API, so the client
                 # cannot stay off: the render must fail closed.
-                expect_bmf_failure("secretAPI.url is required when netbox.enabled is true", *args)
+                expect_bmf_failure("secretAPI.url is required when netbox.enabled is true: set it explicitly or set global.ingressDriver so the dial URL derives", *args)
                 continue
             docs = bmf_render(*args)
             deployment = resource(docs, "Deployment", "bmf-operator-controller-manager")

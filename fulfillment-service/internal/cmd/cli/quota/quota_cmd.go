@@ -28,6 +28,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(limitsCmd())
 	result.AddCommand(requestsCmd())
 	result.AddCommand(thresholdsCmd())
+	result.AddCommand(usageCmd())
 	return result
 }
 
@@ -62,5 +63,11 @@ To list quota increase requests:
 
 {{ bt 3 }}shell
 {{ binary }} quota requests list
+{{ bt 3 }}
+
+To show usage and effective limits:
+
+{{ bt 3 }}shell
+{{ binary }} --tenant my-tenant quota usage
 {{ bt 3 }}
 `

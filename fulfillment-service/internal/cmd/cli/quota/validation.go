@@ -15,11 +15,19 @@ package quota
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+// quotaUsageRow is one dimension's usage and limit at a tenant or project scope.
+type quotaUsageRow struct {
+	dimension string
+	usage     int64
+	limit     int64
+}
 
 const quotaInt64Max uint64 = (1 << 63) - 1
 
@@ -78,6 +86,90 @@ func projectQuotaCeilings(report *publicv1.QuotaUsageReport, project string) map
 		}
 	}
 	return ceilings
+}
+
+// projectSubtreeUsage totals usage for a project and its descendants.
+func projectSubtreeUsage(report *publicv1.QuotaUsageReport, project string) map[string]int64 {
+	totals := make(map[string]int64)
+	prefix := ""
+	if project != "" {
+		prefix = project + "."
+	}
+	for _, entry := range report.GetProjects() {
+		name := entry.GetProject()
+		if project != "" && name != project && !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		for _, dimension := range entry.GetDimensions() {
+			id := dimension.GetDimension()
+			totals[id] += dimension.GetUsage()
+		}
+	}
+	return totals
+}
+
+// quotaUsageRows returns usage/limit rows for a tenant or a named project scope.
+func quotaUsageRows(report *publicv1.QuotaUsageReport, project string) []quotaUsageRow {
+	if project == "" {
+		rows := make([]quotaUsageRow, 0, len(report.GetDimensions()))
+		for _, dimension := range report.GetDimensions() {
+			rows = append(rows, quotaUsageRow{
+				dimension: dimension.GetDimension(),
+				usage:     dimension.GetUsage(),
+				limit:     dimension.GetLimit(),
+			})
+		}
+		slices.SortFunc(rows, func(left, right quotaUsageRow) int {
+			return strings.Compare(left.dimension, right.dimension)
+		})
+		return rows
+	}
+
+	ceilings := projectQuotaCeilings(report, project)
+	totals := projectSubtreeUsage(report, project)
+	own := make(map[string]*publicv1.QuotaUsageDimension)
+	for _, entry := range report.GetProjects() {
+		if entry.GetProject() != project {
+			continue
+		}
+		for _, dimension := range entry.GetDimensions() {
+			own[dimension.GetDimension()] = dimension
+		}
+	}
+
+	seen := make(map[string]struct{})
+	var rows []quotaUsageRow
+	add := func(dimension string) {
+		if dimension == "" {
+			return
+		}
+		if _, ok := seen[dimension]; ok {
+			return
+		}
+		seen[dimension] = struct{}{}
+		limit := ceilings[dimension]
+		if ownDimension, ok := own[dimension]; ok {
+			limit = ownDimension.GetLimit()
+		}
+		rows = append(rows, quotaUsageRow{
+			dimension: dimension,
+			usage:     totals[dimension],
+			limit:     limit,
+		})
+	}
+	for dimension := range ceilings {
+		add(dimension)
+	}
+	for dimension := range own {
+		add(dimension)
+	}
+	for dimension := range totals {
+		add(dimension)
+	}
+	slices.SortFunc(rows, func(left, right quotaUsageRow) int {
+		return strings.Compare(left.dimension, right.dimension)
+	})
+	return rows
 }
 
 func validateProjectLimitCeiling(dimension string, value int64, ceiling int64, hasCeiling bool) error {

@@ -155,7 +155,14 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 		adminClient := publicv1.NewNotificationsClient(tool.ExternalView().AdminConn())
 		userClient := publicv1.NewNotificationsClient(tool.ExternalView().UserConn())
 
+		// The user's User row is provisioned on their first request. Make that
+		// request before the announcement exists so the fan-out reaches them;
+		// a user provisioned later gets no copy, because there is no backfill.
+		_, err := userClient.List(ctx, &publicv1.NotificationsListRequest{})
+		Expect(err).ToNot(HaveOccurred())
+
 		name := fmt.Sprintf("platform-ann-%s", uuid.New()[:8])
+		title := fmt.Sprintf("Platform maintenance %s", uuid.New()[:8])
 		created, err := adminClient.Create(ctx, publicv1.NotificationsCreateRequest_builder{
 			Object: publicv1.Notification_builder{
 				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
@@ -164,7 +171,7 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 					Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_WARNING,
 					Type:     "osac.notification.announcement.maintenance",
 					Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
-					Title:    "Platform maintenance",
+					Title:    title,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -175,11 +182,25 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 			_, _ = adminClient.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{Id: id}.Build())
 		})
 
-		listed, err := userClient.List(ctx, publicv1.NotificationsListRequest_builder{
+		// A regular user never sees the master; they see the copy fanned out
+		// to their login:
+		userListed, err := userClient.List(ctx, publicv1.NotificationsListRequest_builder{
+			Filter: new(fmt.Sprintf(`this.spec.title == %q`, title)),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(userListed.GetItems()).To(HaveLen(1))
+		userCopy := userListed.GetItems()[0]
+		Expect(userCopy.GetId()).ToNot(Equal(id))
+		Expect(userCopy.GetSpec().GetKind()).To(Equal(
+			publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT))
+		Expect(userCopy.GetSpec().GetRecipientId()).To(Equal("user"))
+
+		// The master stays listed for the platform admin that manages it:
+		adminListed, err := adminClient.List(ctx, publicv1.NotificationsListRequest_builder{
 			Filter: new(fmt.Sprintf(`this.metadata.name == %q`, name)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(containsId(listed.GetItems(), id)).To(BeTrue())
+		Expect(containsId(adminListed.GetItems(), id)).To(BeTrue())
 
 		got, err := userClient.Get(ctx, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
 		Expect(err).ToNot(HaveOccurred())

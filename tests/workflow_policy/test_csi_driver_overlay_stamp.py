@@ -1,8 +1,8 @@
-"""The nightly stamps the vmaas-ci csi-driver overlay to a matching chart and image.
+"""The nightly stamps the CI source CSI overlay to matching charts and image.
 
-A rebuilt csi-driver runs this commit's source chart with the provisional
-image. A pinned one runs its published chart and image, so the new source
-chart never runs an older driver binary.
+A rebuilt csi-driver runs this commit's source charts with the provisional
+image. A pinned one runs its published charts and image, so the new source
+charts never run an older driver binary.
 """
 
 from __future__ import annotations
@@ -17,8 +17,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "osac-installer/scripts/nightly-charts.sh"
-OVERLAY = ROOT / "osac-installer/values/vmaas-ci/source-csi-driver.yaml"
-CHART_REF = "oci://ghcr.io/osac-project/charts/csi-driver"
+OVERLAY = ROOT / "osac-installer/values/source-csi-charts.yaml"
+DRIVER_REF = "oci://ghcr.io/osac-project/charts/csi-driver"
+BACKENDS_REF = "oci://ghcr.io/osac-project/charts/csi-backends"
 
 
 def _stamp(tmp_path: Path, needs_build: str) -> dict:
@@ -26,28 +27,29 @@ def _stamp(tmp_path: Path, needs_build: str) -> dict:
         if os.environ.get("CI"):
             pytest.fail("yq is required to stamp the overlay")
         pytest.skip("yq is not installed")
-    overlay = tmp_path / "source-csi-driver.yaml"
+    overlay = tmp_path / "source-csi-charts.yaml"
     shutil.copy(OVERLAY, overlay)
     subprocess.run(
         [
-            "bash", "-c", 'source "$1"; stamp_ci_overlay_csi_driver "$2" "$3" sha-abc1234 0.4.2 "$4"',
-            "stamp", str(SCRIPT), str(overlay), needs_build, CHART_REF,
+            "bash", "-c", 'source "$1"; stamp_ci_overlay_csi_driver "$2" "$3" sha-abc1234 0.4.2 "$4" "$5"',
+            "stamp", str(SCRIPT), str(overlay), needs_build, DRIVER_REF, BACKENDS_REF,
         ],
         check=True, cwd=ROOT,
     )
-    return yaml.safe_load(overlay.read_text())["aap"]["csiCharts"]["driver"]
+    return yaml.safe_load(overlay.read_text())["aap"]["csiCharts"]
 
 
-def test_rebuilt_driver_keeps_the_source_chart_with_the_provisional_image(tmp_path: Path) -> None:
-    source = yaml.safe_load(OVERLAY.read_text())["aap"]["csiCharts"]["driver"]
-    driver = _stamp(tmp_path, "true")
-    assert driver["ref"] == source["ref"]
-    assert driver["version"] == source["version"]
-    assert driver["image"]["tag"] == "sha-abc1234"
+def test_rebuilt_driver_keeps_the_source_charts_with_the_provisional_image(tmp_path: Path) -> None:
+    expected = yaml.safe_load(OVERLAY.read_text())["aap"]["csiCharts"]
+    expected["driver"]["image"]["tag"] = "sha-abc1234"
+    assert _stamp(tmp_path, "true") == expected
 
 
-def test_pinned_driver_runs_its_published_chart_and_image(tmp_path: Path) -> None:
-    driver = _stamp(tmp_path, "false")
-    assert driver["ref"] == CHART_REF
-    assert driver["version"] == "0.4.2"
-    assert driver["image"]["tag"] == "0.4.2"
+def test_pinned_driver_runs_its_published_charts_and_image(tmp_path: Path) -> None:
+    charts = _stamp(tmp_path, "false")
+    assert charts["driver"]["image"].pop("tag") == "0.4.2"
+    del charts["driver"]["image"]
+    assert charts == {
+        "driver": {"ref": DRIVER_REF, "version": "0.4.2"},
+        "backends": {"ref": BACKENDS_REF, "version": "0.4.2"},
+    }

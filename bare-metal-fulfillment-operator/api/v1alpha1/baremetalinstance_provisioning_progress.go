@@ -97,6 +97,9 @@ const (
 	// FailureSecureBootEnforcement means a Secure Boot request was rejected
 	// before allocation because the provider cannot honor it (PROVISIONED axis).
 	FailureSecureBootEnforcement FailureClassification = "SecureBootEnforcementFailed"
+	// FailureImageUnsupported means the resolved disk image is not compatible
+	// with the instance's host class; no provision job was launched (PROVISIONED axis).
+	FailureImageUnsupported FailureClassification = "ImageUnsupported"
 	// FailureProvisionJob means the provision template workflow failed (PROVISIONED axis).
 	FailureProvisionJob FailureClassification = "ProvisionJobFailed"
 	// FailureNetworkAttachment means network attachment failed (PROVISIONED axis).
@@ -312,6 +315,9 @@ func classifyHostConditionFailure(
 		}
 		return StepHostAllocation, FailureHostAllocation
 	case HostConditionProvisionTemplateComplete:
+		if reason == HostConditionReasonUnsupportedDiskImage {
+			return StepProvisioning, FailureImageUnsupported
+		}
 		return StepProvisioning, FailureProvisionJob
 	case HostConditionNetworkAttachmentsReady:
 		return StepNetworkSetupAttachment, FailureNetworkAttachment

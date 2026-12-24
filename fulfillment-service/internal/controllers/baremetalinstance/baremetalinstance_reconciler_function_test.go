@@ -2513,6 +2513,27 @@ var _ = Describe("syncStatus", func() {
 		Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
 		Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
 
+		// The current BMF shape: reason ProvisioningDisabled on each network condition.
+		t = newTask(0)
+		object.Status.Conditions = []metav1.Condition{
+			networkCondition(bmfov1alpha1.HostConditionNetworkAttachmentsReady, metav1.ConditionTrue,
+				bmfov1alpha1.HostConditionReasonProvisioningDisabled,
+				"Network attachment provisioning is disabled; no attachment was created"),
+			networkCondition(bmfov1alpha1.HostConditionNetworkHandoffComplete, metav1.ConditionTrue,
+				bmfov1alpha1.HostConditionReasonProvisioningDisabled,
+				"Network handoff is disabled; no host power cycle was requested"),
+			networkCondition(bmfov1alpha1.HostConditionIPDiscoveryComplete, metav1.ConditionTrue,
+				bmfov1alpha1.HostConditionReasonProvisioningDisabled,
+				"IP lease discovery is disabled; no lease was queried"),
+		}
+		t.syncStatus(object)
+		condition = findNetworkReady(t)
+		Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+		Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
+		Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
+		// The public BMI omits a tenant IP in the disabled mode.
+		Expect(t.bareMetalInstance.GetStatus().GetNetworkAttachmentStatuses()).To(BeEmpty())
+
 		t = newTask(0)
 		object.Status.Conditions = []metav1.Condition{
 			networkCondition(bmfov1alpha1.HostConditionNetworkAttachmentsReady, metav1.ConditionTrue,
@@ -3743,6 +3764,10 @@ var _ = Describe("syncStatus", func() {
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionProvisionTemplateComplete), Status: metav1.ConditionFalse, Reason: "ProvisionFailed"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			string(bmfov1alpha1.FailureProvisionJob), "OS installation and configuration did not complete; the provisioning job failed."),
+		Entry("ImageUnsupported → PROVISIONED",
+			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionProvisionTemplateComplete), Status: metav1.ConditionFalse, Reason: bmfov1alpha1.HostConditionReasonUnsupportedDiskImage}},
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			string(bmfov1alpha1.FailureImageUnsupported), messageFailureImageUnsupported),
 		Entry("NetworkAttachmentFailed → PROVISIONED",
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionNetworkAttachmentsReady), Status: metav1.ConditionFalse, Reason: "AttachmentFailed"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -3957,6 +3982,7 @@ var _ = Describe("failureMessage", func() {
 		Entry("NoMatchingHosts", bmfov1alpha1.FailureNoMatchingHosts, "No bare metal host matched the requested profile."),
 		Entry("HostAllocationFailed", bmfov1alpha1.FailureHostAllocation, "Host allocation failed."),
 		Entry("SecureBootEnforcementFailed", bmfov1alpha1.FailureSecureBootEnforcement, "The provider cannot satisfy the requested Secure Boot policy."),
+		Entry("ImageUnsupported", bmfov1alpha1.FailureImageUnsupported, "The selected disk image is not compatible with the requested instance type."),
 		Entry("ProvisionJobFailed", bmfov1alpha1.FailureProvisionJob, "OS installation and configuration did not complete; the provisioning job failed."),
 		Entry("NetworkAttachmentFailed", bmfov1alpha1.FailureNetworkAttachment, "Network attachment did not complete."),
 		Entry("NetworkHandoffFailed", bmfov1alpha1.FailureNetworkHandoff, "Network handoff (reboot) did not complete."),

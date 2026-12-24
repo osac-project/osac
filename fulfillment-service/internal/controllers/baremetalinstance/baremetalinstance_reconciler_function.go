@@ -77,6 +77,7 @@ const (
 	messageFailureNoMatchingHosts       = "No bare metal host matched the requested profile."
 	messageFailureHostAllocation        = "Host allocation failed."
 	messageFailureSecureBootEnforcement = "The provider cannot satisfy the requested Secure Boot policy."
+	messageFailureImageUnsupported      = "The selected disk image is not compatible with the requested instance type."
 	messageFailureProvisionJob          = "OS installation and configuration did not complete; the provisioning job failed."
 	messageFailureNetworkAttachment     = "Network attachment did not complete."
 	messageFailureNetworkHandoff        = "Network handoff (reboot) did not complete."
@@ -1198,6 +1199,8 @@ func failureMessage(failure bmfov1alpha1.FailureClassification) string {
 		return messageFailureHostAllocation
 	case bmfov1alpha1.FailureSecureBootEnforcement:
 		return messageFailureSecureBootEnforcement
+	case bmfov1alpha1.FailureImageUnsupported:
+		return messageFailureImageUnsupported
 	case bmfov1alpha1.FailureProvisionJob:
 		return messageFailureProvisionJob
 	case bmfov1alpha1.FailureNetworkAttachment:
@@ -1318,6 +1321,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		}
 		imageSpec := diResp.GetObject().GetSpec()
 		params["imageURL"] = imageSpec.GetSourceRef()
+		// imageSourceType is a contract with BMF's image gate: HTTP-image
+		// backends reject any other source, even with a tenant-supplied checksum.
 		if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
 			params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
 			params["checksumType"] = "sha256"

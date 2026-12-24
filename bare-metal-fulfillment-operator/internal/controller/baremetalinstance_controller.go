@@ -942,6 +942,18 @@ func (r *BareMetalInstanceReconciler) recordBMIEvent(
 }
 
 func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
+	// Reject an incompatible image before the job launch.
+	if rejection := r.rejectIncompatibleImage(bareMetalInstance); rejection != "" {
+		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+		bareMetalInstance.SetStatusCondition(
+			v1alpha1.HostConditionProvisionTemplateComplete,
+			metav1.ConditionFalse,
+			v1alpha1.HostConditionReasonUnsupportedDiskImage,
+			rejection,
+		)
+		return ctrl.Result{}, nil
+	}
+
 	desiredVersion, err := provisioning.ComputeDesiredConfigVersion(struct {
 		ExternalHostID            string
 		ExternalHostName          string

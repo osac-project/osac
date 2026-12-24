@@ -46,6 +46,7 @@ type authEndpointRequest struct {
 	ResponseType        string   `json:"response_type,omitempty" url:"response_type,omitempty"`
 	Scope               []string `json:"scope,omitempty" url:"scope,omitempty,space"`
 	State               string   `json:"state,omitempty" url:"state,omitempty"`
+	LoginHint           string   `json:"login_hint,omitempty" url:"login_hint,omitempty"`
 }
 
 func (f *codeFlow) run(ctx context.Context) (result *auth.Token, err error) {
@@ -98,20 +99,24 @@ func (f *codeFlow) run(ctx context.Context) (result *auth.Token, err error) {
 		ResponseType:        "code",
 		Scope:               f.source.scopes,
 		State:               f.state,
+		LoginHint:           ParseEmailLoginHint(f.source.username),
 	}
 	authQuery, err := query.Values(authRequest)
 	if err != nil {
 		return
 	}
 	authUri := fmt.Sprintf("%s?%s", f.source.authEndpoint, authQuery.Encode())
+	displayQuery := authQuery.Clone()
+	displayQuery.Del("login_hint")
+	displayAuthUri := fmt.Sprintf("%s?%s", f.source.authEndpoint, displayQuery.Encode())
 	f.logger.DebugContext(
 		ctx,
 		"Generated authorization URI",
-		slog.String("!uri", authUri),
+		slog.String("!uri", displayAuthUri),
 	)
 	err = f.listener.Start(ctx, FlowStartEvent{
 		Flow:             CodeFlow,
-		AuthorizationUri: authUri,
+		AuthorizationUri: displayAuthUri,
 	})
 	if err != nil {
 		f.logger.ErrorContext(
@@ -124,14 +129,14 @@ func (f *codeFlow) run(ctx context.Context) (result *auth.Token, err error) {
 	f.logger.DebugContext(
 		ctx,
 		"Opening browser",
-		slog.String("!url", authUri),
+		slog.String("!url", displayAuthUri),
 	)
 	err = f.source.openFunc(ctx, authUri)
 	if err != nil {
 		f.logger.WarnContext(
 			ctx,
 			"Failed to open browser",
-			slog.String("!url", authUri),
+			slog.String("!url", displayAuthUri),
 			slog.Any("error", err),
 		)
 		return

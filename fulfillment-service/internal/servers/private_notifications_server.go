@@ -243,6 +243,11 @@ func (s *PrivateNotificationsServer) fanOutAnnouncement(
 			copy.SetMetadata(metadata)
 		}
 		metadata.SetName(announcementCopyName(master.GetId(), user))
+		// The copy lives in the recipient's tenant, never the master's: a
+		// platform master is shared-tenant, and a restricted tenant user loses
+		// the shared tenant on the mutation-target lookup, which would strand
+		// their copy as listed-but-not-updatable.
+		metadata.SetTenant(user.tenant)
 		// A master created without annotations carries a nil map; the source
 		// annotation needs a map to write into.
 		annotations := metadata.GetAnnotations()

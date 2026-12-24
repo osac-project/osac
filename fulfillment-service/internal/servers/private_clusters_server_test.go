@@ -17,27 +17,40 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net"
 	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clnt "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
+	clustercontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/cluster"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -52,6 +65,46 @@ func publicClustersOutMapper() *GenericMapper[*privatev1.Cluster, *publicv1.Clus
 		Build()
 	Expect(err).ToNot(HaveOccurred())
 	return mapper
+}
+
+// clusterCleanupConnection lets the real Cluster reconciler call the private
+// servers in independent transactions using the suite's controller identity.
+func clusterCleanupConnection(clusters *PrivateClustersServer) *grpc.ClientConn {
+	GinkgoHelper()
+	controllerTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+	Expect(err).NotTo(HaveOccurred())
+	attachments, err := NewPrivateExternalIPAttachmentsServer().SetLogger(logger).
+		SetAttributionLogic(attribution).SetTenancyLogic(controllerTenancy).Build()
+	Expect(err).NotTo(HaveOccurred())
+	ips, err := NewPrivateExternalIPsServer().SetLogger(logger).
+		SetAttributionLogic(attribution).SetTenancyLogic(controllerTenancy).Build()
+	Expect(err).NotTo(HaveOccurred())
+	groups, err := NewPrivateSecurityGroupsServer().SetLogger(logger).
+		SetAttributionLogic(attribution).SetTenancyLogic(controllerTenancy).Build()
+	Expect(err).NotTo(HaveOccurred())
+	txInterceptor, err := database.NewTxInterceptor().SetLogger(logger).SetManager(tm).Build()
+	Expect(err).NotTo(HaveOccurred())
+	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(func(callCtx context.Context, req any,
+		info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		return txInterceptor.UnaryServer(controllerContext(callCtx), req, info, handler)
+	}))
+	privatev1.RegisterClustersServer(grpcServer, clusters)
+	privatev1.RegisterExternalIPAttachmentsServer(grpcServer, attachments)
+	privatev1.RegisterExternalIPsServer(grpcServer, ips)
+	privatev1.RegisterSecurityGroupsServer(grpcServer, groups)
+	listener := bufconn.Listen(1024 * 1024)
+	go func() {
+		defer GinkgoRecover()
+		Expect(grpcServer.Serve(listener)).To(Or(Succeed(), MatchError(grpc.ErrServerStopped)))
+	}()
+	DeferCleanup(grpcServer.Stop)
+	connection, err := grpc.NewClient("passthrough:///bufconn",
+		grpc.WithContextDialer(func(dialCtx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(dialCtx)
+		}), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(connection.Close)
+	return connection
 }
 
 func seedClusterVersion(ctx context.Context, cv *privatev1.ClusterVersion) {
@@ -2090,7 +2143,15 @@ var _ = Describe("Private clusters server", func() {
 			Expect(findDimension(defaultProject, "network.external_ips")).To(BeNil())
 		})
 
-		It("blocks public deletion for manual attachments and retains automatic ExternalIPs during cleanup", func() {
+		It("blocks manual attachments and reconciles automatic external access after one accepted Cluster Delete", func(specCtx SpecContext) {
+			const hubID = "network-hub-a"
+			const hubNamespace = "delete-test-namespace"
+			// This case reaches ExternalIP Delete, which requires a valid reference
+			// on the NATGateway. The shared readiness fixture only supplies its state.
+			_, err := server.natGatewaysDao.Delete().SetId("test-nat-gateway").Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			seedReadyNATGateway(testTenant, "test-vnet", false)
+
 			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 				SetLogger(logger).
 				SetTenancyLogic(tenancy).
@@ -2117,9 +2178,10 @@ var _ = Describe("Private clusters server", func() {
 			cluster := created.GetObject()
 			clusterID := cluster.GetId()
 			cluster.GetMetadata().SetFinalizers([]string{finalizers.Controller})
+			cluster.GetStatus().SetHub(hubID)
 			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 				Object:     cluster,
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers", "status.hub"}},
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			eipFilter := fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, clusterID)
@@ -2133,6 +2195,13 @@ var _ = Describe("Private clusters server", func() {
 				}
 			}
 			Expect(apiEIP).NotTo(BeNil())
+			apiIPID := apiEIP.GetId()
+			apiEIP.GetStatus().SetState(privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)
+			apiEIP.GetStatus().SetStateTransitionTime(timestamppb.Now())
+			apiEIP.GetStatus().SetAddress("198.51.100.5")
+			apiEIP.GetMetadata().SetFinalizers([]string{finalizers.Controller})
+			_, err = server.externalIPDao.Update().SetObject(apiEIP).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
 
 			publicServer := &ClustersServer{private: server, logger: logger, outMapper: publicClustersOutMapper()}
 			actorContext := auth.ContextWithAuthenticationMethod(
@@ -2202,6 +2271,93 @@ var _ = Describe("Private clusters server", func() {
 			pending, err := publicServer.Get(actorContext, getRequest)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pending.GetObject().GetStatus().GetState()).To(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
+
+			By("reconciling the accepted deletion while attachment cleanup holds the IP")
+			Expect(suiteTx.End(ctx)).To(Succeed())
+			suiteTx = nil
+			connection := clusterCleanupConnection(server.PrivateClustersServer)
+			clusters := privatev1.NewClustersClient(connection)
+			attachments := privatev1.NewExternalIPAttachmentsClient(connection)
+			ips := privatev1.NewExternalIPsClient(connection)
+			attachmentRequest := privatev1.ExternalIPAttachmentsGetRequest_builder{Id: attachment.GetObject().GetId()}.Build()
+			ipRequest := privatev1.ExternalIPsGetRequest_builder{Id: apiIPID}.Build()
+			clusterRequest := privatev1.ClustersGetRequest_builder{Id: clusterID}.Build()
+
+			scheme := runtime.NewScheme()
+			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+			order := &osacv1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+				Name:       "delete-test-order",
+				Namespace:  hubNamespace,
+				Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
+				Finalizers: []string{"osac.openshift.io/baremetalworker-finalizer"},
+			}}
+			orderKey := clnt.ObjectKeyFromObject(order)
+			hub := fake.NewClientBuilder().WithScheme(scheme).WithObjects(order).Build()
+			hubCache := controllers.NewMockHubCache(gomock.NewController(GinkgoT()))
+			hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
+				Namespace: hubNamespace, Client: hub,
+			}, nil).AnyTimes()
+			reconcile, err := clustercontroller.NewFunction().SetLogger(logger).
+				SetConnection(connection).SetHubCache(hubCache).Build()
+			Expect(err).NotTo(HaveOccurred())
+			callCtx, cancel := context.WithTimeout(specCtx, 15*time.Second)
+			DeferCleanup(cancel)
+			reconcileLatest := func() error {
+				GinkgoHelper()
+				current, err := clusters.Get(callCtx, clusterRequest)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(current.GetObject().GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+				return reconcile(callCtx, current.GetObject())
+			}
+			err = reconcileLatest()
+			Expect(controllers.IsRequeueable(err)).To(BeTrue(), "expected an attachment cleanup retry, got %v", err)
+			ip, err := ips.Get(callCtx, ipRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ip.GetObject().GetStatus().GetState()).To(Equal(privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED))
+			Expect(ip.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+			Expect(hub.Get(callCtx, orderKey, order)).To(Succeed())
+			Expect(order.DeletionTimestamp).To(BeNil())
+
+			By("releasing the attachment hold as after DNS removal and provider detach")
+			finalizerMask := &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}}
+			attachmentReply, err := attachments.Get(callCtx, attachmentRequest)
+			Expect(err).NotTo(HaveOccurred())
+			attachmentReply.GetObject().GetMetadata().SetFinalizers(nil)
+			_, err = attachments.Update(callCtx, privatev1.ExternalIPAttachmentsUpdateRequest_builder{
+				Object: attachmentReply.GetObject(), UpdateMask: finalizerMask,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			_, err = attachments.Get(callCtx, attachmentRequest)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+
+			By("reconciling the IP before requesting ClusterOrder deletion")
+			err = reconcileLatest()
+			Expect(controllers.IsRequeueable(err)).To(BeTrue(), "expected an ExternalIP cleanup retry, got %v", err)
+			ip, err = ips.Get(callCtx, ipRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ip.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+			Expect(ip.GetObject().GetStatus().GetState()).To(Equal(privatev1.ExternalIPState_EXTERNAL_IP_STATE_DELETING))
+			Expect(hub.Get(callCtx, orderKey, order)).To(Succeed())
+			Expect(order.DeletionTimestamp).To(BeNil())
+
+			ip.GetObject().GetMetadata().SetFinalizers(nil)
+			_, err = ips.Update(callCtx, privatev1.ExternalIPsUpdateRequest_builder{
+				Object: ip.GetObject(), UpdateMask: finalizerMask,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			_, err = ips.Get(callCtx, ipRequest)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			Expect(reconcileLatest()).To(Succeed())
+			Expect(hub.Get(callCtx, orderKey, order)).To(Succeed())
+			Expect(order.DeletionTimestamp).NotTo(BeNil())
+
+			By("finishing Cluster deletion only after the ClusterOrder is gone")
+			order.Finalizers = nil
+			Expect(hub.Update(callCtx, order)).To(Succeed())
+			Expect(apierrors.IsNotFound(hub.Get(callCtx, orderKey, order))).To(BeTrue())
+			Expect(reconcileLatest()).To(Succeed())
+			_, err = clusters.Get(callCtx, clusterRequest)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 		})
 
 		It("leaves the CI template automatic-access setting unchanged", func() {

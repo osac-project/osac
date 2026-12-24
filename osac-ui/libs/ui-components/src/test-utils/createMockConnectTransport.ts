@@ -1281,7 +1281,7 @@ export const createMockConnectTransport = (
             id: req.object?.id || `subscription-${notificationSubscriptions.length + 1}`,
           });
           notificationSubscriptions.push(object);
-          return { object, signingSecret: 'whsec_test' };
+          return { object, signingSecret: `whsec_${crypto.randomUUID()}` };
         },
         update: (req) => {
           if (overrides.onNotificationSubscriptionUpdate) {

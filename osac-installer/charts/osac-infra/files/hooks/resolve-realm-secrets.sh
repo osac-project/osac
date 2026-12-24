@@ -39,8 +39,12 @@ else
         oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
             -p "{\"data\":{\"osac-ui-backend\":\"$(printf '%s' "${UI_BACKEND_NEW}" | base64 -w0)\"}}"
     fi
-    # Upgrade path: add osac-notifications key if the Secret predates this client.
-    if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-notifications}' | grep -q .; then
+    # Upgrade path: add osac-notifications key if the Secret predates this
+    # client. A failed read aborts instead of patching: a transient API
+    # error must not rotate a live client credential.
+    NOTIFICATIONS_KEY=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-notifications}') \
+        || { echo "ERROR: failed to read ${SECRET_NAME}" >&2; exit 1; }
+    if [[ -z "${NOTIFICATIONS_KEY}" ]]; then
         echo "Patching ${SECRET_NAME} to add osac-notifications key..."
         NOTIFICATIONS_NEW=$(openssl rand -base64 18)
         oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \

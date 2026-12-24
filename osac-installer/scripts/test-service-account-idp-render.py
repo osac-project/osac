@@ -401,7 +401,7 @@ def check():
     assert not any(client["clientId"] == "osac-tenant-project-provisioner" for client in realm["clients"])
 
     infra = INSTALLER / "charts/osac-infra"
-    production_docs = render(infra, "--set", "keycloak.realmOverwrite=false")
+    production_docs = render(infra)
     reader_hook = next(
         d for d in production_docs
         if "kind: Job\n" in d and "  name: osac-infra-reconcile-aap-reader\n" in d

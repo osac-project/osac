@@ -4,13 +4,18 @@
 {{- $admin := $observability.admin | default dict -}}
 {{- $services := $observability.services | default dict -}}
 {{- $metricsAuth := $services.metricsAuth | default dict -}}
+{{- $acm := $observability.acm | default dict -}}
 {{- $ns := include "osac-observability.namespace" . -}}
-{{- $queryURL := printf "http://thanos-query.%s.svc.cluster.local:9090" $ns -}}
+{{- /* ACM Multicluster Observability is the only backend: the allowlist sidecar
+       forwards the authorised request to the MCO query endpoint. The mTLS
+       client-cert transport to MCO is wired by a later task; only the upstream
+       URL is repointed here. validate.yaml fails the render when it is empty. */ -}}
+{{- $queryURL := $acm.queryURL | default "" | toString -}}
 {{- /* Authentication comes first: the Route reaches the gate, which answers
        with a plain 401 or 403 on the bearer path and forwards an authorised
        request to the allowlist sidecar on loopback. The sidecar forwards only
-       the five documented endpoints to Thanos Query and answers every other
-       Prometheus API path with 501. There is no browser sign-in here: the
+       the five documented endpoints to MCO and answers every other Prometheus
+       API path with 501. There is no browser sign-in here: the
        Routes serve API clients, and interactive access belongs to the OSAC UI
        and the dashboards built into it. */ -}}
 {{- $allowlistURL := "http://127.0.0.1:9091" -}}

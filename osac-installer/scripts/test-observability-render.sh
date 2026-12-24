@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 
-# Verifies the OSAC metrics scrape wiring renders as designed: platform
-# monitoring labels and scrape RBAC, the six plain-HTTP ServiceMonitors with
-# their eight targets, the two HTTPS operator ServiceMonitors, the
-# label-removal hooks, and the disabled path producing none of the scrapes.
+# Verifies the OSAC metrics wiring renders as designed for the single ACM
+# Multicluster Observability mode: platform monitoring labels and scrape RBAC,
+# the six plain-HTTP ServiceMonitors with their eight targets, the two HTTPS
+# operator ServiceMonitors, the two admin query gates that point at MCO, and the
+# disabled path producing none of them. ACM is the only backend, so no standalone
+# Thanos store (Receive/Query/Store/Compactor/stamper/hashring/object-storage)
+# and no remote-write Job may render, and missing ACM prerequisites must fail the
+# render.
 
 set -euo pipefail
 
@@ -35,15 +39,14 @@ CRD_ARGS=(
 # subcharts. Enabling it must not require a second --set.
 OBS_ARGS=(
   --set global.observability.enabled=true
-  # Object storage is referenced by Secret name; the render only needs the
-  # names, never key material.
-  --set global.observability.objectStorage.secretName=thanos-object-storage
-  --set global.observability.objectStorage.endpoint=https://s3.example.com
-  --set global.observability.objectStorage.bucket=thanos
-  --set global.observability.objectStorage.region=us-east-1
+  # ACM Multicluster Observability is the only backend: the admin gates query
+  # MCO. These are the names the render needs; the mTLS client-cert transport is
+  # wired by a later task.
+  --set global.observability.acm.queryURL=https://mco.example.com/api/metrics/v1/default
+  --set global.observability.acm.queryCAConfigMap=mco-query-ca
+  --set global.observability.acm.clientCertSecret.name=mco-client-cert
   # The chart refuses an empty image tag; these renders never pull.
   --set global.observability.services.metricsAuth.tag=test-metrics-auth
-  --set global.observability.thanos.image.tag=test-thanos
   # The OpenShift install shape: the service-ca controller creates the operator
   # metrics Secrets, so the operators serve HTTPS and their monitors render.
   --set operator.metrics.tls.enabled=true
@@ -115,6 +118,48 @@ extract_kind() {
   ' "${file}"
 }
 
+# Extract one kind that also carries a namespace, so the checks cannot match a
+# same-kind object owned by another component.
+extract_kind_ns() {
+  local file=$1
+  local kind=$2
+  local namespace=$3
+  awk -v kind="${kind}" -v ns="${namespace}" '
+    /^---[[:space:]]*$/ {
+      if (isKind && isNs) printf "%s", doc
+      doc = ""
+      isKind = 0
+      isNs = 0
+      next
+    }
+    { doc = doc $0 "\n" }
+    /^kind: / { if ($0 == "kind: " kind) isKind = 1 }
+    /^  namespace: / { if ($0 == "  namespace: " ns) isNs = 1 }
+    END { if (isKind && isNs) printf "%s", doc }
+  ' "${file}"
+}
+
+# Extract one kind with one metadata name, so per-route and per-proxy
+# assertions cannot match a sibling object of the same kind.
+extract_kind_name() {
+  local file=$1
+  local kind=$2
+  local name=$3
+  awk -v kind="${kind}" -v name="${name}" '
+    /^---[[:space:]]*$/ {
+      if (isKind && isName) printf "%s", doc
+      doc = ""
+      isKind = 0
+      isName = 0
+      next
+    }
+    { doc = doc $0 "\n" }
+    /^kind: / { if ($0 == "kind: " kind) isKind = 1 }
+    /^  name: / { if ($0 == "  name: " name) isName = 1 }
+    END { if (isKind && isName) printf "%s", doc }
+  ' "${file}"
+}
+
 expect_render_failure() {
   local name=$1
   local expected=$2
@@ -133,15 +178,9 @@ expect_render_failure() {
 }
 
 enabled="${TMP_DIR}/enabled.yaml"
-echo "checking enabled render"
+echo "checking acm render"
 "${HELM_BIN}" "${COMMON_ARGS[@]}" "${CRD_ARGS[@]}" \
   "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" >"${enabled}"
-
-# First-stage collection policy: the keep and drop lists render empty, which
-# the remote-write hook reads as allow-all.
-require "${enabled}" 'name: OBS_KEEP_METRIC_FAMILIES'
-require "${enabled}" 'value: "[]"'
-require "${enabled}" 'name: OBS_DROP_METRIC_FAMILIES'
 
 enabled_sms="${TMP_DIR}/enabled-servicemonitors.yaml"
 extract_kind "${enabled}" ServiceMonitor >"${enabled_sms}"
@@ -189,7 +228,6 @@ require "${enabled}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
 require "${enabled}" 'name: osac-operator-metrics-scraper'
 require "${enabled}" 'name: bmf-operator-metrics-scraper'
 require "${enabled}" 'osac-observability-uwm-ca'
-require "${enabled}" 'value: user-workload-monitoring-config'
 
 echo "checking metering scrape target"
 require "${enabled}" 'targetPort: health'
@@ -222,141 +260,71 @@ extract_kind "${interval}" ServiceMonitor >"${interval_sms}"
 expect_count "${interval_sms}" 'interval: "45s"' 9
 expect_count "${interval_sms}" 'interval: "30s"' 0
 
-# Extract one kind that also carries a namespace, so the checks cannot match a
-# same-kind object owned by another component.
-extract_kind_ns() {
-  local file=$1
-  local kind=$2
-  local namespace=$3
-  awk -v kind="${kind}" -v ns="${namespace}" '
-    /^---[[:space:]]*$/ {
-      if (isKind && isNs) printf "%s", doc
-      doc = ""
-      isKind = 0
-      isNs = 0
-      next
-    }
-    { doc = doc $0 "\n" }
-    /^kind: / { if ($0 == "kind: " kind) isKind = 1 }
-    /^  namespace: / { if ($0 == "  namespace: " ns) isNs = 1 }
-    END { if (isKind && isNs) printf "%s", doc }
-  ' "${file}"
-}
-
-# Extract one kind with one metadata name, so per-route and per-proxy
-# assertions cannot match a sibling object of the same kind.
-extract_kind_name() {
-  local file=$1
-  local kind=$2
-  local name=$3
-  awk -v kind="${kind}" -v name="${name}" '
-    /^---[[:space:]]*$/ {
-      if (isKind && isName) printf "%s", doc
-      doc = ""
-      isKind = 0
-      isName = 0
-      next
-    }
-    { doc = doc $0 "\n" }
-    /^kind: / { if ($0 == "kind: " kind) isKind = 1 }
-    /^  name: / { if ($0 == "  name: " name) isName = 1 }
-    END { if (isKind && isName) printf "%s", doc }
-  ' "${file}"
-}
-
-echo "checking the four Thanos workloads render with their replica counts"
-for kind_name in \
-  'StatefulSet:thanos-receive' \
-  'Deployment:thanos-store' \
-  'Deployment:thanos-query' \
-  'StatefulSet:thanos-compactor'; do
-  kind=${kind_name%%:*}
-  name=${kind_name##*:}
-  workload="${TMP_DIR}/${name}.yaml"
-  extract_kind_ns "${enabled}" "${kind}" osac-observability >"${workload}"
-  require "${workload}" "kind: ${kind}"
-  require "${workload}" "name: ${name}"
+echo "checking no standalone Thanos stack renders"
+# ACM MCO is the only backend. None of the parent PRs' Thanos workloads,
+# Services, object storage or remote-write Job may render; the admin gates are
+# the only observability workloads left in the component namespace.
+for name in thanos-receive thanos-compactor; do
+  doc="${TMP_DIR}/absent-sts-${name}.yaml"
+  extract_kind_name "${enabled}" StatefulSet "${name}" >"${doc}"
+  if [ -s "${doc}" ]; then
+    fail "standalone StatefulSet ${name} still renders"
+  fi
 done
-require "${TMP_DIR}/thanos-receive.yaml" 'replicas: 2'
-require "${TMP_DIR}/thanos-store.yaml" 'replicas: 2'
-require "${TMP_DIR}/thanos-query.yaml" 'replicas: 2'
-require "${TMP_DIR}/thanos-compactor.yaml" 'replicas: 1'
-
-echo "checking remote write is served over TLS on the service-CA certificate"
-thanos_services="${TMP_DIR}/thanos-services.yaml"
-extract_kind_ns "${enabled}" Service osac-observability >"${thanos_services}"
-require "${thanos_services}" 'name: thanos-receive'
-require "${thanos_services}" 'service.beta.openshift.io/serving-cert-secret-name: thanos-receive-tls'
-require "${thanos_services}" 'name: remote-write'
-require "${thanos_services}" 'port: 19291'
-require "${TMP_DIR}/thanos-receive.yaml" '--remote-write.server-tls-cert=/etc/thanos/tls/tls.crt'
-require "${TMP_DIR}/thanos-receive.yaml" '--remote-write.server-tls-key=/etc/thanos/tls/tls.key'
-
-echo "checking object storage is referenced by Secret name only"
-require "${TMP_DIR}/thanos-receive.yaml" 'name: thanos-object-storage'
-require "${TMP_DIR}/thanos-store.yaml" 'name: thanos-object-storage'
-require "${TMP_DIR}/thanos-compactor.yaml" 'name: thanos-object-storage'
-require "${enabled}" 'bucket: "thanos"'
-# Thanos rejects an endpoint that carries a scheme or a path; the chart keeps the
-# scheme in values and renders host:port.
-require "${enabled}" 'endpoint: "s3.example.com"'
-for forbidden in MINIO_ROOT_PASSWORD secret_key: access_key:; do
-  reject "${enabled}" "${forbidden}"
+for name in thanos-query thanos-store; do
+  doc="${TMP_DIR}/absent-deploy-${name}.yaml"
+  extract_kind_name "${enabled}" Deployment "${name}" >"${doc}"
+  if [ -s "${doc}" ]; then
+    fail "standalone Deployment ${name} still renders"
+  fi
 done
-# The prerequisite gate's embedded script names the two AWS variables it
-# requires in the Secret; that is a check, not credential material. The three
-# workloads that read the Secret must not carry either name at all.
-for forbidden in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-  for workload in thanos-receive thanos-store thanos-compactor; do
-    reject "${TMP_DIR}/${workload}.yaml" "${forbidden}"
-  done
+obs_services="${TMP_DIR}/obs-services.yaml"
+extract_kind_ns "${enabled}" Service osac-observability >"${obs_services}"
+for name in thanos-receive thanos-receive-headless thanos-store-headless \
+  thanos-compactor-headless; do
+  reject "${obs_services}" "name: ${name}"
 done
+# The standalone Receive Service (remote write on 19291) is gone; the gate
+# Services stay.
+reject "${obs_services}" 'port: 19291'
+reject "${obs_services}" 'name: remote-write'
+svc_query="${TMP_DIR}/absent-service-thanos-query.yaml"
+extract_kind_name "${enabled}" Service thanos-query >"${svc_query}"
+if [ -s "${svc_query}" ]; then
+  fail "standalone Service thanos-query still renders"
+fi
+require "${obs_services}" 'name: thanos-query-admin'
+require "${obs_services}" 'name: thanos-query-admin-openshift'
+# No object storage ConfigMap or Secret, and no remote-write Job.
 objstore="${TMP_DIR}/object-storage-configmap.yaml"
 extract_kind_name "${enabled}" ConfigMap thanos-object-storage >"${objstore}"
-# Without aws_sdk_auth Thanos ignores the pod credentials and falls back to
-# anonymous access, so the bucket reads fail even though the Secret exists.
-require "${objstore}" 'aws_sdk_auth: true'
-reject "${objstore}" 'access_key'
-reject "${objstore}" 'secret_key'
-enabled_secrets="${TMP_DIR}/thanos-secrets.yaml"
-extract_kind_ns "${enabled}" Secret osac-observability >"${enabled_secrets}"
-if [ -s "${enabled_secrets}" ]; then
+if [ -s "${objstore}" ]; then
+  fail "the object-storage ConfigMap still renders"
+fi
+obs_secrets="${TMP_DIR}/obs-secrets.yaml"
+extract_kind_ns "${enabled}" Secret osac-observability >"${obs_secrets}"
+if [ -s "${obs_secrets}" ]; then
   fail "the observability render must not create a Secret"
 fi
+reject "${enabled}" 'name: osac-observability-remote-write'
+reject "${enabled}" 'name: metrics-stamper'
+reject "${enabled}" 'bucket: "thanos"'
 
-echo "checking replication, retention and downsampling flags"
-require "${TMP_DIR}/thanos-receive.yaml" '--receive.replication-factor=2'
-# Receive unquotes the value of --label, so the rendered argument carries the
-# quotes; only $(POD_NAME) is expanded by the kubelet.
-require "${TMP_DIR}/thanos-receive.yaml" '--label=replica="$(POD_NAME)"'
-require "${TMP_DIR}/thanos-query.yaml" '--query.replica-label=replica'
-require "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-raw=365d'
-require "${TMP_DIR}/thanos-compactor.yaml" '--downsampling.disable'
-reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-5m'
-reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-1h'
-
-echo "checking seven network policies gate the store pods and the stamper"
-enabled_policies="${TMP_DIR}/thanos-networkpolicies.yaml"
-extract_kind_ns "${enabled}" NetworkPolicy osac-observability >"${enabled_policies}"
-expect_count "${enabled_policies}" '^kind: NetworkPolicy' 7
-for policy in thanos-query thanos-authorizer thanos-store thanos-receive \
-  thanos-compactor thanos-query-auth-proxy metrics-stamper; do
-  require "${enabled_policies}" "name: ${policy}"
+echo "checking the gate network policy"
+obs_policies="${TMP_DIR}/obs-networkpolicies.yaml"
+extract_kind_ns "${enabled}" NetworkPolicy osac-observability >"${obs_policies}"
+# Only one policy is left: the one that fronts the admin query gates.
+expect_count "${obs_policies}" '^kind: NetworkPolicy' 1
+require "${obs_policies}" 'name: thanos-query-auth-proxy'
+require "${obs_policies}" 'network.openshift.io/policy-group: ingress'
+require "${obs_policies}" 'port: 9092'
+# The allowlist (9091) must not be admitted from anywhere else, or a pod can
+# skip the gate by connecting to the pod IP.
+reject "${obs_policies}" 'port: 9091'
+for policy in thanos-authorizer thanos-store thanos-receive \
+  thanos-compactor metrics-stamper; do
+  reject "${obs_policies}" "name: ${policy}"
 done
-# The admin Route reaches the gate on 9092. The allowlist (9091) must not be
-# admitted from anywhere else, or a pod can skip the gate by connecting to the
-# pod IP.
-require "${enabled_policies}" 'network.openshift.io/policy-group: ingress'
-require "${enabled_policies}" 'port: 9092'
-reject "${enabled_policies}" 'port: 9091'
-require "${enabled_policies}" 'app.kubernetes.io/component: receive'
-require "${enabled_policies}" 'app.kubernetes.io/component: store'
-require "${enabled_policies}" 'app.kubernetes.io/component: query'
-require "${enabled_policies}" 'app.kubernetes.io/component: compactor'
-require "${enabled_policies}" 'ingress: []'
-reject "${enabled_policies}" 'podSelector: {}'
-reject "${enabled_policies}" 'osac.openshift.io/tenant'
-reject "${enabled_policies}" 'egress:'
 
 echo "checking the observability gate renders before install"
 require "${enabled}" 'name: osac-observability-preflight'
@@ -364,19 +332,30 @@ enabled_jobs="${TMP_DIR}/enabled-jobs.yaml"
 extract_kind "${enabled}" Job >"${enabled_jobs}"
 require "${enabled_jobs}" 'name: osac-observability-preflight'
 require "${enabled_jobs}" 'pre-install,pre-upgrade'
+# The gate validates the ACM query contract: the MCO query URL, its serving CA
+# ConfigMap and the mTLS client-certificate Secret.
+require "${enabled_jobs}" 'name: OBS_ACM_QUERY_URL'
+require "${enabled_jobs}" 'value: "https://mco.example.com/api/metrics/v1/default"'
+require "${enabled_jobs}" 'name: OBS_ACM_CA_CONFIGMAP'
+require "${enabled_jobs}" 'value: "mco-query-ca"'
+require "${enabled_jobs}" 'name: OBS_ACM_CERT_SECRET'
+require "${enabled_jobs}" 'value: "mco-client-cert"'
 # Helm must not own the component namespace: a rendered Namespace object makes
-# the upgrade that disables observability delete the namespace, the admin's
-# Secret and the Receive and Compactor PVCs. The gate creates it instead, then
-# requires the object-storage Secret on every install, including the first one.
+# the upgrade that disables observability delete the namespace and the admin's
+# Secret. The gate creates it instead, then requires the ACM prerequisites on
+# every install, including the first one.
 enabled_namespaces="${TMP_DIR}/enabled-namespaces.yaml"
 extract_kind "${enabled}" Namespace >"${enabled_namespaces}"
 reject "${enabled_namespaces}" 'name: osac-observability'
 require "${enabled_jobs}" 'oc create namespace "${namespace}"'
-require "${enabled_jobs}" 'oc get secret "${secret_name}" -n "${namespace}"'
+require "${enabled_jobs}" 'oc get configmap "${ca_configmap}"'
+require "${enabled_jobs}" 'oc get secret "${cert_secret}"'
 preflight_role="${TMP_DIR}/preflight-clusterrole.yaml"
 extract_kind_name "${enabled}" ClusterRole osac-observability-preflight >"${preflight_role}"
 require "${preflight_role}" 'resourceNames: ["osac-observability"]'
 require "${preflight_role}" 'verbs: ["get"]'
+require "${preflight_role}" 'resourceNames: ["mco-query-ca", "cluster-monitoring-config"]'
+require "${preflight_role}" 'resourceNames: ["mco-client-cert"]'
 # create cannot be restricted by resourceNames, so the grant is a hook-only
 # ClusterRole that Helm deletes whether the gate succeeds or fails.
 require "${preflight_role}" 'verbs: ["create"]'
@@ -390,15 +369,15 @@ admin="${TMP_DIR}/admin.yaml"
   --set global.clusterDomain=apps.example.com >"${admin}"
 admin_routes="${TMP_DIR}/admin-routes.yaml"
 extract_kind_ns "${admin}" Route osac-observability >"${admin_routes}"
-# Exactly one Route per admin path: a second Route to Thanos Query would expose
-# the unrestricted API beside the allowlisted one.
+# Exactly one Route per admin path: a second Route to the query tier would
+# expose the unrestricted API beside the allowlisted one.
 expect_count "${admin_routes}" '^kind: Route' 2
 for route in thanos-query-admin thanos-query-admin-openshift; do
   route_doc="${TMP_DIR}/route-${route}.yaml"
   extract_kind_name "${admin}" Route "${route}" >"${route_doc}"
   require "${route_doc}" "name: ${route}"
   require "${route_doc}" 'host: '"${route}"'-osac-observability.apps.example.com'
-  # Each Route reaches its own proxy Service, never thanos-query directly.
+  # Each Route reaches its own proxy Service.
   expect_count "${route_doc}" '^    name: '"${route}"'$' 1
 done
 expect_count "${admin_routes}" '^    name: thanos-query$' 0
@@ -426,6 +405,10 @@ for proxy in thanos-query-admin thanos-query-admin-openshift; do
   require "${proxy_doc}" '- name: query-allowlist'
   require "${proxy_doc}" '- /query-allowlist'
   require "${proxy_doc}" 'name: osac-observability-query-allowlist'
+  # The allowlist sidecar forwards the authorised request to the MCO query
+  # endpoint, not to an in-cluster Thanos Query.
+  require "${proxy_doc}" 'value: https://mco.example.com/api/metrics/v1/default'
+  reject "${proxy_doc}" 'thanos-query.osac-observability.svc.cluster.local'
   reject "${proxy_doc}" 'oauth2-proxy'
   reject "${proxy_doc}" 'ose-oauth-proxy'
 done
@@ -467,12 +450,6 @@ for proxy in thanos-query-admin thanos-query-admin-openshift; do
   require "${TMP_DIR}/deployment-${proxy}.yaml" \
     'mountPath: /etc/query-allowlist'
 done
-# Only the allowlist sidecar may reach Thanos Query: the authentication proxy's
-# upstream is the sidecar on loopback, checked above.
-require "${TMP_DIR}/deployment-thanos-query-admin.yaml" \
-  'value: http://thanos-query.osac-observability.svc.cluster.local:9090'
-require "${TMP_DIR}/deployment-thanos-query-admin-openshift.yaml" \
-  'value: http://thanos-query.osac-observability.svc.cluster.local:9090'
 
 echo "checking disabled render"
 disabled="${TMP_DIR}/disabled.yaml"
@@ -505,17 +482,15 @@ reject "${disabled}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
 reject "${disabled}" 'name: osac-operator-metrics-scraper'
 reject "${disabled}" 'name: bmf-operator-metrics-scraper'
 
-echo "checking the disabled render keeps no Thanos resource"
-for name in thanos-receive thanos-store thanos-query thanos-compactor \
-  thanos-authorizer osac-observability-preflight \
+echo "checking the disabled render keeps no observability resource"
+for name in thanos-receive thanos-store thanos-compactor \
+  osac-observability-preflight \
   thanos-query-admin thanos-query-admin-openshift \
   osac-observability-query-allowlist osac-observability-admin-credentials; do
   reject "${disabled}" "name: ${name}"
 done
 reject "${disabled}" 'namespace: osac-observability'
-# A fresh disabled install must not touch openshift-monitoring. The Job that
-# removes a leftover osac remote-write entry only renders when an in-cluster
-# lookup finds one, and helm template has no cluster to look at.
+# A fresh disabled install must not touch openshift-monitoring.
 reject "${disabled}" 'name: osac-observability-remote-write'
 reject "${disabled}" 'namespace: openshift-monitoring'
 
@@ -592,47 +567,24 @@ expect_render_failure malformed-interval \
   "${OBS_ARGS[@]}" \
   --set global.observability.collection.osacControlPlane=30x
 
-echo "checking thanos retention and resolution validation"
-expect_render_failure zero-retention \
-  'global.observability.thanos.retention must be a positive Prometheus duration' \
+echo "checking missing ACM prerequisites fail the render"
+# ACM is the only backend, so the admin gates have no upstream without the MCO
+# query URL, no trust without its CA, and no identity without the client cert.
+# Each missing value fails the render with its own key named.
+expect_render_failure missing-query-url \
+  'global.observability.acm.queryURL' \
   "${OBS_ARGS[@]}" \
-  --set global.observability.thanos.retention=0d
-expect_render_failure retention-resolution-mismatch \
-  'global.observability.thanos.resolution.5m must equal global.observability.thanos.retention' \
+  --set global.observability.acm.queryURL=
+expect_render_failure missing-query-ca \
+  'global.observability.acm.queryCAConfigMap' \
   "${OBS_ARGS[@]}" \
-  --set global.observability.thanos.retention=30d \
-  --set global.observability.thanos.resolution.raw=30d \
-  --set global.observability.thanos.resolution.5m=365d \
-  --set global.observability.thanos.resolution.1h=30d
+  --set global.observability.acm.queryCAConfigMap=
+expect_render_failure missing-client-cert \
+  'global.observability.acm.clientCertSecret.name' \
+  "${OBS_ARGS[@]}" \
+  --set global.observability.acm.clientCertSecret.name=
 
-echo "checking the receive replication factor fits the replica count"
-# Receive rejects every write it cannot replicate, so one replica with the
-# default factor of two would silently drop all remote write.
-expect_render_failure replication-factor-exceeds-replicas \
-  'global.observability.thanos.receive.replicationFactor (2) must not exceed global.observability.thanos.receive.replicas (1)' \
-  "${OBS_ARGS[@]}" \
-  --set global.observability.thanos.receive.replicas=1
-
-retention_ok="${TMP_DIR}/retention-ok.yaml"
-"${HELM_BIN}" "${COMMON_ARGS[@]}" \
-  "${OBS_ARGS[@]}" \
-  --set global.observability.thanos.retention=30d \
-  --set global.observability.thanos.resolution.raw=30d \
-  --set global.observability.thanos.resolution.5m=30d \
-  --set global.observability.thanos.resolution.1h=30d >"${retention_ok}"
-require "${retention_ok}" 'name: osac-observability'
-
-echo "checking the values nothing enforces yet do not look active"
-# clusterRemoteWrite and tenant.limits have no consumer in this release, so
-# their defaults must not claim tenant clusters already write or that limits
-# are applied. The downsampling description must match the Compactor template,
-# which passes explicit resolution flags rather than Thanos's defaults.
-if grep -Fq -- 'does not deploy storage or querying' "${CHART_DIR}/values.yaml"; then
-  fail "values.yaml still says the observability switch does not deploy the store"
-fi
-if grep -A2 '^    clusterRemoteWrite:$' "${CHART_DIR}/values.yaml" | grep -Fq -- '      enabled: true'; then
-  fail "clusterRemoteWrite.enabled defaults to true although nothing writes from tenant clusters"
-fi
+echo "checking the schema carries only the ACM contract"
 python3 - "${CHART_DIR}/values.schema.json" <<'PY'
 import json
 import sys
@@ -647,18 +599,20 @@ def fail(message):
     sys.exit(1)
 
 
-remote = props["clusterRemoteWrite"]
-if remote["properties"]["enabled"]["default"] is not False:
-    fail("clusterRemoteWrite.enabled schema default is not false")
-for name in ("clusterRemoteWrite", "tenant"):
-    description = props[name]["description"]
-    if "no controller enforces" not in description.lower():
-        fail(f"{name} description does not say no controller enforces it: {description!r}")
-    if "epic" in description.lower():
-        fail(f"{name} description still points at a later epic: {description!r}")
-down = props["thanos"]["properties"]["downsampling"]["properties"]["enabled"]["description"]
-if "--retention.resolution-5m" not in down or "thanos.retention" not in down:
-    fail(f"downsampling description does not match the Compactor flags: {down!r}")
+# ACM is the only backend: the standalone subtrees must be gone.
+for removed in ("thanos", "objectStorage", "stamper", "clusterRemoteWrite", "tenant"):
+    if removed in props:
+        fail(f"standalone schema subtree {removed!r} is still present")
+acm = props.get("acm")
+if not acm:
+    fail("the acm schema subtree is missing")
+for key in ("queryURL", "queryCAConfigMap", "clientCertSecret"):
+    if key not in acm["properties"]:
+        fail(f"acm.{key} is missing from the schema")
+cert = acm["properties"]["clientCertSecret"]["properties"]
+for key in ("name", "certKey", "keyKey"):
+    if key not in cert:
+        fail(f"acm.clientCertSecret.{key} is missing from the schema")
 PY
 
 echo 'Observability render checks passed.'

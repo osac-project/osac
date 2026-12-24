@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 
 # Exercises the observability pre-install prerequisite gate without a cluster.
-# The gate script is run from the chart's files/ directory; oc and getent are
-# stubbed in a temporary PATH so every abort path and the success path are
-# covered locally.
+# ACM Multicluster Observability is the only backend, so the gate validates the
+# MCO query URL, its serving CA ConfigMap, the mTLS client-certificate Secret,
+# that UWM is enabled and that the Prometheus Operator API is served. The gate
+# script is run from the chart's files/ directory; oc and getent are stubbed in a
+# temporary PATH so every abort path and the success path are covered locally.
 
 set -euo pipefail
 
@@ -22,7 +24,7 @@ fail() {
 
 # The stubs answer from environment variables so each case states only what it
 # changes. Every invocation is appended to STUB_CALLS so a case can prove that
-# the gate created and labeled the namespace before it checked the Secret.
+# the gate created the namespace before it checked the CA and certificate.
 cat >"${STUB_DIR}/oc" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -46,28 +48,41 @@ case "$*" in
   "create namespace osac-observability")
     echo "namespace/osac-observability created"
     ;;
+  "get configmap cluster-monitoring-config -n openshift-monitoring -o jsonpath="*)
+    # The gate greps the rendered config for enableUserWorkload: true.
+    if [ "${STUB_UWM:-enabled}" = "enabled" ]; then
+      printf 'enableUserWorkload: true\n'
+    fi
+    ;;
+  "get configmap "*" -n osac-observability")
+    if [ "${STUB_CA:-present}" != "present" ]; then
+      name=$(printf '%s' "$*" | cut -d' ' -f3)
+      echo "Error from server (NotFound): configmaps \"${name}\" not found" >&2
+      exit 1
+    fi
+    ;;
   "get secret "*" -n osac-observability -o jsonpath="*)
-    if [ "${STUB_SECRET:-missing}" != "present" ]; then
+    if [ "${STUB_SECRET:-present}" != "present" ]; then
       name=$(printf '%s' "$*" | cut -d' ' -f3)
       echo "Error from server (NotFound): secrets \"${name}\" not found" >&2
       exit 1
     fi
     # STUB_SECRET_KEYS lists the keys the Secret carries. An omitted key makes
     # jsonpath print nothing, like a real Secret without that key.
-    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9_]*\)}.*/\1/p')
-    case ",${STUB_SECRET_KEYS:-AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY}," in
+    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9._]*\)}.*/\1/p')
+    case ",${STUB_SECRET_KEYS:-tls.crt,tls.key}," in
       *",${key},"*) echo "c2VjcmV0" ;;
     esac
     ;;
   "get secret "*" -n osac-observability")
-    if [ "${STUB_SECRET:-missing}" != "present" ]; then
+    if [ "${STUB_SECRET:-present}" != "present" ]; then
       name=$(printf '%s' "$*" | cut -d' ' -f3)
       echo "Error from server (NotFound): secrets \"${name}\" not found" >&2
       exit 1
     fi
     ;;
-  "get --raw /apis/cert-manager.io/v1")
-    if [ "${STUB_CERTMANAGER:-missing}" != "served" ]; then
+  "get --raw /apis/monitoring.coreos.com/v1")
+    if [ "${STUB_MONITORING_API:-served}" != "served" ]; then
       echo 'Error from server (NotFound): the server could not find the requested resource' >&2
       exit 1
     fi
@@ -91,45 +106,47 @@ STUB
 chmod +x "${STUB_DIR}/getent"
 
 export PATH="${STUB_DIR}:${PATH}"
-export OBS_SECRET_NAME=thanos-object-storage
-export OBS_SECRET_NAMESPACE=osac-observability
-export OBS_ENDPOINT=https://s3.example.com
+export OBS_ACM_QUERY_URL=https://mco.example.com/api/metrics/v1/default
+export OBS_ACM_CA_CONFIGMAP=mco-query-ca
+export OBS_ACM_CERT_SECRET=mco-client-cert
+export OBS_ACM_CERT_KEY=tls.crt
+export OBS_ACM_KEY_KEY=tls.key
 export OBSERVABILITY_ENABLED=true
 
 # expect_exit <name> <expected-status> <expected-message> <env assignments...>
 expect_exit() {
-  local name=$1
-  local expected_status=$2
-  local expected_message=$3
+  local name=$1 expected_status=$2 expected_message=$3
   shift 3
-
-  local output="${TMP_DIR}/${name}.log"
-  local status=0
-  # shellcheck disable=SC2086 # the extra arguments are KEY=VALUE assignments
-  env "$@" bash "${GATE}" >"${output}" 2>&1 || status=$?
+  local out status
+  echo "checking ${name}"
+  if out=$(env "$@" bash "${GATE}" 2>&1); then
+    status=0
+  else
+    status=$?
+  fi
   if [ "${status}" != "${expected_status}" ]; then
     echo "ERROR: ${name} exited ${status}, expected ${expected_status}" >&2
-    cat "${output}" >&2
+    printf '%s\n' "${out}" >&2
     exit 1
   fi
-  if ! grep -Fq -- "${expected_message}" "${output}"; then
-    echo "ERROR: ${name} did not report ${expected_message@Q}" >&2
-    cat "${output}" >&2
+  if ! printf '%s\n' "${out}" | grep -Fq -- "${expected_message}"; then
+    echo "ERROR: ${name} did not report '${expected_message}'" >&2
+    printf '%s\n' "${out}" >&2
     exit 1
   fi
-  echo "ok: ${name}"
 }
 
 # expect_calls <calls-file> <exact oc invocation...>: asserts that every listed
 # invocation was made, in no particular order.
 expect_calls() {
   local calls=$1
-  local call
   shift
-  for call in "$@"; do
-    if ! grep -Fxq -- "${call}" "${calls}"; then
-      echo "ERROR: expected oc invocation ${call@Q} was not made" >&2
-      cat "${calls}" >&2 || true
+  local wanted
+  for wanted in "$@"; do
+    if ! grep -Fxq -- "${wanted}" "${calls}"; then
+      echo "ERROR: expected oc invocation '${wanted}'" >&2
+      printf '%s\n' "--- calls ---" >&2
+      cat "${calls}" >&2
       exit 1
     fi
   done
@@ -137,36 +154,48 @@ expect_calls() {
 
 echo "checking the observability prerequisite gate"
 
-expect_exit empty-secret 1 \
-  'global.observability.objectStorage.secretName must name an existing Secret when observability is enabled' \
-  OBS_SECRET_NAME=
+expect_exit empty-query-url 1 \
+  'global.observability.acm.queryURL must be set when observability is enabled' \
+  OBS_ACM_QUERY_URL=
 
-expect_exit empty-endpoint 1 \
-  'global.observability.objectStorage.endpoint must be set when observability is enabled' \
-  OBS_ENDPOINT=
+expect_exit empty-ca-configmap 1 \
+  'global.observability.acm.queryCAConfigMap must name an existing ConfigMap when observability is enabled' \
+  OBS_ACM_CA_CONFIGMAP=
 
-expect_exit missing-secret 1 \
-  'observability object-storage Secret "thanos-object-storage" was not found in namespace "osac-observability"' \
-  STUB_NAMESPACE=present STUB_SECRET=missing
+expect_exit empty-client-cert 1 \
+  'global.observability.acm.clientCertSecret.name must name an existing Secret when observability is enabled' \
+  OBS_ACM_CERT_SECRET=
 
-# aws_sdk_auth needs both keys. A Secret with only one would fail every
-# Receive, Store and Compactor bucket call.
-expect_exit missing-secret-key 1 \
-  'observability object-storage Secret "thanos-object-storage" has no AWS_SECRET_ACCESS_KEY key in namespace "osac-observability"' \
-  STUB_NAMESPACE=present STUB_SECRET=present STUB_SECRET_KEYS=AWS_ACCESS_KEY_ID \
-  STUB_CERTMANAGER=served
+expect_exit unresolvable-endpoint 1 \
+  'observability MCO query endpoint host "no-such-host" does not resolve' \
+  OBS_ACM_QUERY_URL=https://no-such-host/
 
 expect_exit forbidden-namespace 1 \
   'could not read namespace "osac-observability"' \
   STUB_NAMESPACE=forbidden
 
+expect_exit missing-ca-configmap 1 \
+  'observability MCO CA ConfigMap "mco-query-ca" was not found in namespace "osac-observability"' \
+  STUB_NAMESPACE=present STUB_CA=missing
+
+expect_exit missing-client-cert-secret 1 \
+  'observability MCO client-certificate Secret "mco-client-cert" was not found in namespace "osac-observability"' \
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=missing
+
+# mTLS needs both keys. A Secret with only the certificate would fail every
+# query to MCO.
+expect_exit missing-client-cert-key 1 \
+  'observability MCO client-certificate Secret "mco-client-cert" has no tls.key key in namespace "osac-observability"' \
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present STUB_SECRET_KEYS=tls.crt
+
 # On a first install no chart resource exists yet, so the gate itself creates
-# osac-observability. The Secret must then exist: skipping the check because the
-# namespace was new let an enabled install come up without object storage.
+# osac-observability. The CA and certificate must then exist: skipping the check
+# because the namespace was new let an enabled install come up without a query
+# path to MCO.
 first_install_calls="${TMP_DIR}/first-install.calls"
-expect_exit first-install-missing-secret 1 \
-  'observability object-storage Secret "thanos-object-storage" was not found in namespace "osac-observability"' \
-  STUB_NAMESPACE=absent STUB_SECRET=missing STUB_CERTMANAGER=served \
+expect_exit first-install-missing-ca 1 \
+  'observability MCO CA ConfigMap "mco-query-ca" was not found in namespace "osac-observability"' \
+  STUB_NAMESPACE=absent STUB_CA=missing \
   STUB_CALLS="${first_install_calls}"
 expect_calls "${first_install_calls}" \
   'get namespace osac-observability -o name' \
@@ -175,8 +204,8 @@ expect_calls "${first_install_calls}" \
 first_install_ok_calls="${TMP_DIR}/first-install-ok.calls"
 expect_exit first-install-creates-namespace 0 \
   'observability prerequisites validated' \
-  STUB_NAMESPACE=absent STUB_SECRET=present STUB_CERTMANAGER=served \
-  STUB_SECRET_KEYS=AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY \
+  STUB_NAMESPACE=absent STUB_CA=present STUB_SECRET=present \
+  STUB_SECRET_KEYS=tls.crt,tls.key STUB_UWM=enabled STUB_MONITORING_API=served \
   STUB_CALLS="${first_install_ok_calls}"
 expect_calls "${first_install_ok_calls}" \
   'create namespace osac-observability'
@@ -184,7 +213,7 @@ expect_calls "${first_install_ok_calls}" \
 # An upgrade reuses the existing namespace and must not create or relabel it.
 upgrade_calls="${TMP_DIR}/upgrade.calls"
 expect_exit upgrade-validates 0 'observability prerequisites validated' \
-  STUB_NAMESPACE=present STUB_SECRET=present STUB_CERTMANAGER=served \
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present \
   STUB_CALLS="${upgrade_calls}"
 if grep -Fxq -- 'create namespace osac-observability' "${upgrade_calls}"; then
   fail "an existing namespace must not be created again"
@@ -193,17 +222,19 @@ if grep -Fq -- 'label namespace' "${upgrade_calls}"; then
   fail "the gate must not label the namespace"
 fi
 
-expect_exit unresolvable-endpoint 1 \
-  'observability object-storage endpoint host "no-such-host" does not resolve' \
-  STUB_NAMESPACE=present STUB_SECRET=present OBS_ENDPOINT=https://no-such-host/
+# The MCOA forwarder ships only series present in UWM, so the gate requires UWM.
+expect_exit uwm-disabled 1 \
+  'User Workload Monitoring must be enabled (enableUserWorkload: true in cluster-monitoring-config) before enabling observability' \
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present STUB_UWM=disabled
 
-expect_exit missing-cert-manager 1 \
-  'the cert-manager.io/v1 API is not served; install cert-manager before enabling observability' \
-  STUB_NAMESPACE=present STUB_SECRET=present STUB_CERTMANAGER=missing
+expect_exit missing-monitoring-api 1 \
+  'the monitoring.coreos.com/v1 API is not served; enable the OpenShift monitoring stack before enabling observability' \
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present STUB_UWM=enabled \
+  STUB_MONITORING_API=missing
 
 expect_exit validated 0 'observability prerequisites validated' \
-  STUB_NAMESPACE=present STUB_SECRET=present STUB_CERTMANAGER=served \
-  STUB_SECRET_KEYS=AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present \
+  STUB_SECRET_KEYS=tls.crt,tls.key STUB_UWM=enabled STUB_MONITORING_API=served
 
 expect_exit disabled 0 'observability is disabled; skipping prerequisites' \
   OBSERVABILITY_ENABLED=false

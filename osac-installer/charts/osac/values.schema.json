@@ -310,305 +310,46 @@
         },
         "observability": {
           "type": "object",
-          "description": "The single observability switch and its values contract. global.* is the only thing Helm propagates into subcharts, so every observability setting lives here and reaches both the umbrella templates and osac-observability.",
+          "description": "The single observability switch and its ACM contract. ACM Multicluster Observability is the only metrics backend: OSAC services are collected by User Workload Monitoring and forwarded to MCO Thanos by the MCOA user-workload collector, and the admin gates query MCO over mTLS. global.* is the only thing Helm propagates into subcharts, so every observability setting lives here and reaches both the umbrella templates and osac-observability.",
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Enable user workload monitoring, the UWM scrape RBAC, the ServiceMonitors, and the Thanos store with its admin query Routes.",
+              "description": "Enable User Workload Monitoring collection, the UWM scrape RBAC, the ServiceMonitors, and the admin query gates that query ACM MCO.",
               "default": false
             },
-            "thanos": {
+            "acm": {
               "type": "object",
-              "description": "Thanos workload sizing, retention and storage settings",
+              "description": "ACM Multicluster Observability (MCO) query contract. The admin gates forward the allowlisted query endpoints to MCO over mTLS.",
               "properties": {
-                "image": {
-                  "type": "object",
-                  "description": "Thanos container image; the Red Hat build is published per OpenShift minor",
-                  "properties": {
-                    "registry": {
-                      "type": "string",
-                      "description": "Image registry host",
-                      "default": "registry.redhat.io"
-                    },
-                    "repository": {
-                      "type": "string",
-                      "description": "Image repository",
-                      "default": "openshift4/ose-thanos-rhel8"
-                    },
-                    "tag": {
-                      "type": "string",
-                      "description": "Image tag. Empty renders latest; set the hub cluster's OpenShift minor (for example v4.20).",
-                      "default": ""
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "retention": {
+                "queryURL": {
                   "type": "string",
-                  "description": "How long any role may query samples (Prometheus duration, default 365 days). 0d fails the render.",
-                  "default": "365d",
-                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                  "description": "HTTPS base URL of the MCO query endpoint, including the API prefix. Required when enabled; the admin gates forward the allowlisted endpoints here.",
+                  "default": "",
+                  "pattern": "^(https://[^/\\s]+(/.*)?)?$"
                 },
-                "resolution": {
-                  "type": "object",
-                  "description": "Retention per resolution level. Each level must equal thanos.retention.",
-                  "properties": {
-                    "raw": {
-                      "type": "string",
-                      "description": "Raw sample retention",
-                      "default": "365d",
-                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                    },
-                    "5m": {
-                      "type": "string",
-                      "description": "5-minute aggregate retention. Passed as the explicit Compactor --retention.resolution-5m flag only when downsampling is enabled; must equal thanos.retention.",
-                      "default": "365d",
-                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                    },
-                    "1h": {
-                      "type": "string",
-                      "description": "1-hour aggregate retention. Passed as the explicit Compactor --retention.resolution-1h flag only when downsampling is enabled; must equal thanos.retention.",
-                      "default": "365d",
-                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "storageClass": {
+                "queryCAConfigMap": {
                   "type": "string",
-                  "description": "StorageClass for Receive and Compactor PVCs. Empty uses the cluster default.",
+                  "description": "Name of a ConfigMap in osac-observability holding the MCO serving CA the admin gates verify the query endpoint against. Required when enabled.",
                   "default": ""
                 },
-                "receive": {
+                "clientCertSecret": {
                   "type": "object",
-                  "description": "Thanos Receive (remote write endpoint and WAL)",
+                  "description": "mTLS client certificate the admin gates present to MCO (the MCO read-only-metrics identity). The transport is wired by a later task; the names are defined here.",
                   "properties": {
-                    "replicas": {
-                      "type": "integer",
-                      "description": "Number of Receive pods",
-                      "default": 2,
-                      "minimum": 1
-                    },
-                    "replicationFactor": {
-                      "type": "integer",
-                      "description": "Copies of every sample kept across Receive pods",
-                      "default": 2,
-                      "minimum": 1
-                    },
-                    "resources": {
-                      "type": "object",
-                      "description": "Receive container resources",
-                      "properties": {
-                        "requests": {
-                          "type": "object",
-                          "description": "Resource requests",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "500m"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "4Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        },
-                        "limits": {
-                          "type": "object",
-                          "description": "Resource limits",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "2"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "8Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        }
-                      },
-                      "additionalProperties": false
-                    },
-                    "pvcSize": {
+                    "name": {
                       "type": "string",
-                      "description": "WAL PersistentVolumeClaim size per Receive pod",
-                      "default": "20Gi"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "store": {
-                  "type": "object",
-                  "description": "Thanos Store Gateway",
-                  "properties": {
-                    "replicas": {
-                      "type": "integer",
-                      "description": "Number of Store Gateway pods",
-                      "default": 2,
-                      "minimum": 1
+                      "description": "Existing Secret in osac-observability holding the client certificate and key. Required when enabled.",
+                      "default": ""
                     },
-                    "resources": {
-                      "type": "object",
-                      "description": "Store Gateway container resources",
-                      "properties": {
-                        "requests": {
-                          "type": "object",
-                          "description": "Resource requests",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "100m"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "256Mi"
-                            }
-                          },
-                          "additionalProperties": false
-                        },
-                        "limits": {
-                          "type": "object",
-                          "description": "Resource limits",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "500m"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "1Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        }
-                      },
-                      "additionalProperties": false
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "query": {
-                  "type": "object",
-                  "description": "Thanos Query (the single PromQL endpoint)",
-                  "properties": {
-                    "replicas": {
-                      "type": "integer",
-                      "description": "Number of Query pods",
-                      "default": 2,
-                      "minimum": 1
-                    },
-                    "resources": {
-                      "type": "object",
-                      "description": "Query container resources",
-                      "properties": {
-                        "requests": {
-                          "type": "object",
-                          "description": "Resource requests",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "500m"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "1Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        },
-                        "limits": {
-                          "type": "object",
-                          "description": "Resource limits",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "2"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "4Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        }
-                      },
-                      "additionalProperties": false
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "compactor": {
-                  "type": "object",
-                  "description": "Thanos Compactor",
-                  "properties": {
-                    "resources": {
-                      "type": "object",
-                      "description": "Compactor container resources",
-                      "properties": {
-                        "requests": {
-                          "type": "object",
-                          "description": "Resource requests",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "500m"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "2Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        },
-                        "limits": {
-                          "type": "object",
-                          "description": "Resource limits",
-                          "properties": {
-                            "cpu": {
-                              "type": "string",
-                              "default": "2"
-                            },
-                            "memory": {
-                              "type": "string",
-                              "default": "4Gi"
-                            }
-                          },
-                          "additionalProperties": false
-                        }
-                      },
-                      "additionalProperties": false
-                    },
-                    "pvcSize": {
+                    "certKey": {
                       "type": "string",
-                      "description": "Working PersistentVolumeClaim size for compaction",
-                      "default": "100Gi"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "deduplication": {
-                  "type": "object",
-                  "description": "How Query removes duplicate copies of replicated samples",
-                  "properties": {
-                    "replicaLabel": {
+                      "description": "Secret data key holding the client certificate (PEM)",
+                      "default": "tls.crt"
+                    },
+                    "keyKey": {
                       "type": "string",
-                      "description": "Label Receive stamps with each pod's name; Query deduplicates on it",
-                      "default": "replica"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "downsampling": {
-                  "type": "object",
-                  "description": "Whether the Compactor keeps 5-minute and 1-hour aggregates",
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean",
-                      "description": "When false (default) the Compactor runs with --downsampling.disable and keeps no 5-minute or 1-hour aggregates. When true the Compactor runs with explicit --retention.resolution-5m and --retention.resolution-1h built from thanos.resolution; osac.validateValues requires both to equal thanos.retention, so every role keeps one retention and long-range admin queries return coarser points than the raw samples collected.",
-                      "default": false
+                      "description": "Secret data key holding the client private key (PEM)",
+                      "default": "tls.key"
                     }
                   },
                   "additionalProperties": false
@@ -618,11 +359,11 @@
             },
             "services": {
               "type": "object",
-              "description": "Images for the OSAC helper and authentication proxies",
+              "description": "Images for the OSAC admin query gates",
               "properties": {
                 "metricsAuth": {
                   "type": "object",
-                  "description": "OSAC helper image (remote-write configuration and query allowlist)",
+                  "description": "OSAC query gate image (authentication gate and query allowlist)",
                   "properties": {
                     "repository": {
                       "type": "string",
@@ -639,75 +380,6 @@
               },
               "additionalProperties": false
             },
-            "clusterRemoteWrite": {
-              "type": "object",
-              "description": "Remote write from tenant and workload clusters. No controller enforces these settings in this release.",
-              "properties": {
-                "enabled": {
-                  "type": "boolean",
-                  "description": "Reserved for the managed-cluster write path; no controller reads it in this release",
-                  "default": false
-                },
-                "certificateDuration": {
-                  "type": "string",
-                  "description": "Cluster client certificate lifetime",
-                  "default": "90d",
-                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                },
-                "renewBefore": {
-                  "type": "string",
-                  "description": "How long before expiry the client certificate is renewed",
-                  "default": "30d",
-                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                }
-              },
-              "additionalProperties": false
-            },
-            "tenant": {
-              "type": "object",
-              "description": "Per-tenant query limits. No controller enforces them in this release; admins are not limited.",
-              "properties": {
-                "limits": {
-                  "type": "object",
-                  "description": "Per-tenant query limits",
-                  "properties": {
-                    "maxConcurrentQueries": {
-                      "type": "integer",
-                      "description": "Maximum queries a single tenant may run at once",
-                      "default": 10,
-                      "minimum": 1
-                    },
-                    "maxQueryRange": {
-                      "type": "string",
-                      "description": "Maximum range a tenant query may cover",
-                      "default": "24h",
-                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                    },
-                    "queryTimeout": {
-                      "type": "string",
-                      "description": "Maximum duration of a tenant query",
-                      "default": "2m",
-                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "additionalProperties": false
-            },
-            "stamper": {
-              "type": "object",
-              "description": "Management-cluster write-path proxy that stamps osac_tenant and osac_project labels from the OSAC inventory before series reach Thanos Receive",
-              "properties": {
-                "replicas": {
-                  "type": "integer",
-                  "description": "Stamper replicas; each holds the full inventory snapshot and stamps independently",
-                  "default": 1,
-                  "minimum": 1
-                }
-              },
-              "additionalProperties": false
-            },
             "collection": {
               "type": "object",
               "description": "Metrics collection settings",
@@ -720,7 +392,7 @@
                 },
                 "platformNamespaces": {
                   "type": "array",
-                  "description": "Namespaces whose user-workload series may enter the store; UWM drops series carrying a namespace outside this list",
+                  "description": "Namespaces whose user-workload series are kept; UWM drops kube_pod_* and container_* series carrying a namespace outside this list",
                   "default": [
                     "osac",
                     "osac-csi",
@@ -733,7 +405,7 @@
                 },
                 "providerOnlyMetrics": {
                   "type": "array",
-                  "description": "Metric families only a Cloud Provider Admin may read; every stored series is stamped visibility=platform or visibility=provider from this list and the infrastructure admin Route is restricted to platform",
+                  "description": "Metric families only a Cloud Provider Admin may read; every forwarded series is stamped visibility=platform or visibility=provider from this list and the infrastructure admin gate is restricted to platform",
                   "default": [
                     "osac_metering_.*"
                   ],
@@ -741,57 +413,6 @@
                     "type": "string",
                     "minLength": 1
                   }
-                },
-                "keepMetricFamilies": {
-                  "type": "array",
-                  "description": "Metric families the store keeps; an empty list is the first-stage allow-all policy, and configuring families restores the stamp-and-drop allowlist through values alone",
-                  "default": [],
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "dropMetricFamilies": {
-                  "type": "array",
-                  "description": "Metric families dropped even when the keep list is empty; an empty list drops nothing",
-                  "default": [],
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
-              },
-              "additionalProperties": false
-            },
-            "objectStorage": {
-              "type": "object",
-              "description": "S3-compatible bucket Thanos persists into. The chart takes a Secret name only and never key material.",
-              "properties": {
-                "secretName": {
-                  "type": "string",
-                  "description": "Existing Secret in osac-observability with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY keys. Required when enabled.",
-                  "default": ""
-                },
-                "endpoint": {
-                  "type": "string",
-                  "description": "S3 endpoint URL, for example https://s3.example.com. Required when enabled.",
-                  "default": "",
-                  "pattern": "^(https?://[^/\\s]+(/.*)?)?$"
-                },
-                "bucket": {
-                  "type": "string",
-                  "description": "Bucket the Cloud Infrastructure Admin created. Required when enabled.",
-                  "default": ""
-                },
-                "region": {
-                  "type": "string",
-                  "description": "Bucket region; may be empty for some S3-compatible stores",
-                  "default": ""
-                },
-                "insecure": {
-                  "type": "boolean",
-                  "description": "Skip TLS verification when talking to the endpoint",
-                  "default": false
                 }
               },
               "additionalProperties": false

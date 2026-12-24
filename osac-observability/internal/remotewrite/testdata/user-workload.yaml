@@ -1,3 +1,0 @@
-enableUserWorkload: true
-prometheusK8s:
-  retention: 15d

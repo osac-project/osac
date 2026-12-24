@@ -1,28 +1,30 @@
 # osac-observability
 
-The shared metrics store and query tier for OSAC. It deploys Thanos Receive,
-Store Gateway, Compactor and Query, plus the authenticated admin query Routes.
+The OSAC admin query tier for ACM Multicluster Observability (MCO). ACM MCO is
+the only metrics backend: OSAC services are collected by OpenShift User Workload
+Monitoring (UWM) and forwarded to MCO Thanos by the MCOA user-workload
+collector, and this component's authenticated admin gates query MCO over mTLS.
+There is no standalone Thanos store.
 
 Enable it with the single installer switch:
 
 ```bash
 helm upgrade --install osac osac-installer/charts/osac \
   --set global.observability.enabled=true \
-  --set global.observability.objectStorage.secretName=thanos-object-storage \
-  --set global.observability.objectStorage.endpoint=https://s3.example.com \
-  --set global.observability.objectStorage.bucket=thanos
+  --set global.observability.acm.queryURL=https://<mco-query-host>/api/metrics/v1/default \
+  --set global.observability.acm.queryCAConfigMap=mco-query-ca \
+  --set global.observability.acm.clientCertSecret.name=mco-client-cert
 ```
 
-The object-storage Secret lives in `osac-observability` and must contain
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The bucket, the Secret and
-cert-manager must exist before the install; a pre-install hook checks them.
+The MCO serving-CA ConfigMap and the mTLS client-certificate Secret live in
+`osac-observability` and must exist before the install; a pre-install hook
+checks them, confirms UWM is enabled, and verifies the MCO query endpoint
+resolves.
 
-`charts/osac-observability` renders the store. `cmd/remote-write-config`
-keeps the platform Prometheus remote write for infrastructure metrics, enables
-user workload monitoring, and configures the UWM remote write in
-`user-workload-monitoring-config`; `cmd/query-allowlist` restricts the admin
-Routes to five Prometheus endpoints.
-Both ship in the `osac-observability` image built from `Containerfile`.
+`charts/osac-observability` renders the admin query gates. `cmd/query-auth-gate`
+authenticates admin callers and `cmd/query-allowlist` restricts the admin Routes
+to five Prometheus endpoints. Both ship in the `osac-observability` image built
+from `Containerfile`.
 
 For development, see `AGENTS.md` and run `make test`.
 
@@ -44,11 +46,11 @@ in prior sandbox findings.
   `prometheus-user-workload:9092`; it ignores a ScrapeConfig's `staticConfigs`.
   OSAC metrics reach MCO only if they are both scraped into UWM **and**
   allowlisted for forwarding.
-- UWM must be enabled on the management cluster. OSAC enables it today by
-  setting `enableUserWorkload` in `cluster-monitoring-config`
-  (`openshift-monitoring`) and writing UWM config into
-  `user-workload-monitoring-config` (`openshift-user-workload-monitoring`); see
-  `cmd/remote-write-config`.
+- UWM must be enabled on the management cluster. OSAC enables it by setting
+  `enableUserWorkload` in `cluster-monitoring-config` (`openshift-monitoring`);
+  the pre-install gate requires it, and a post-install hook merges the key
+  (that hook is added in a later task — the old `cmd/remote-write-config`
+  write path that performed this has been removed).
 - Which UWM families are forwarded is controlled by the MCOA user-workload
   metrics allowlist: a custom allowlist ConfigMap in namespace
   `open-cluster-management-observability`. Its entries are `match[]` metric
@@ -84,8 +86,10 @@ in prior sandbox findings.
 
 ### 3. Placement → ACM cluster ID mapping and attribution labels
 
-- Attribution is decided from series labels by `internal/stamper` against the
-  `internal/inventory` snapshot. The labels keyed on are, in order:
+- The removed `internal/stamper` write path decided attribution from series
+  labels against the `internal/inventory` snapshot; its keying is recorded here
+  as the design basis for the Task 3/5 hub-side attribution that replaces it.
+  The labels keyed on are, in order:
   - `name` on `kubevirt_vmi_*` series → VM name
   - `pod` → VM launcher pod / tenant pod
   - `persistentvolumeclaim` (+ `namespace`) → volume
@@ -102,7 +106,7 @@ in prior sandbox findings.
 - Placement is taken from these status references, never inferred from names. A
   `clusterorders` claiming the reserved `management` cluster identity is dropped
   from every scope.
-- The stamper writes `osac_tenant` and `osac_project` (it strips any
+- Attribution writes `osac_tenant` and `osac_project` (stripping any
   writer-supplied copies first). The **stable ACM cluster ID** that MCO uses to
   attribute a series to a managed cluster (ACM's `cluster`/`clusterID` label vs
   the OSAC hosted-cluster name in `status.clusterReference.hostedClusterName`,
@@ -112,20 +116,29 @@ in prior sandbox findings.
 
 ### 4. Visibility stamp, baseline families, retention and dedup
 
-- Every stored series carries a `visibility` label, stamped on the remote-write
-  path by `internal/remotewrite`: default `platform`, overridden to `provider`
-  for families matching the provider list (default `osac_metering_.*`). The
-  query gate enforces it by injecting a `visibility="platform"` matcher for the
+- Every forwarded series carries a `visibility` label, default `platform`,
+  overridden to `provider` for the provider-class families. The query gate
+  enforces it by injecting a `visibility="platform"` matcher for the
   infrastructure admin (`SCOPE_LABEL`/`SCOPE_VALUE` in `admin-proxies.yaml`);
   the cloud-provider-admin runs with scope unset and sees both classes.
+- **Provider-class family list (verbatim).** These families are stamped
+  `visibility=provider`; everything else stays `visibility=platform`. This is the
+  `defaultProviderMetrics` list the deleted `internal/remotewrite`/
+  `cmd/remote-write-config` write path carried, preserved here so the UWM
+  ServiceMonitor `metricRelabelings` stamping (Task 2) can reuse it unchanged.
+  It is also the default of `global.observability.collection.providerOnlyMetrics`.
+  Regexes are matched against the metric name:
+
+  ```
+  osac_metering_.*
+  ```
 - **Visibility-stamp-survival expectation:** a `visibility` label applied by a
   UWM ServiceMonitor `metricRelabelings` must survive forwarding into MCO
   unchanged, so the same provider/platform split holds on the MCO side.
   Confirming survival end to end, and recording any forward-path label renames
   (e.g. `exported_namespace`, `exported_job`), is **DEFERRED (live)**.
-- First-stage collection policy keeps every scraped series (empty keep/drop
-  lists in `cmd/remote-write-config`); per-family allow/drop lists arrive once
-  the collection policy is decided.
+- First-stage collection policy keeps every scraped series; per-family
+  allow/drop lists arrive once the collection policy is decided.
 - MCO scrape/forward intervals, ingestion lag, retention window, and the dedup
   replica labels MCO Thanos collapses on (e.g. dropping a `prometheus_replica`
   / `replica` label, as the UWM relabeling already does for

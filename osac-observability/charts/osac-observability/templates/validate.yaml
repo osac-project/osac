@@ -1,17 +1,27 @@
-{{- /* An empty image tag would fall back to "latest", so a release could pull
-       an arbitrary image. Refuse to render when an image the chart runs is not
-       pinned. */ -}}
+{{- /* ACM Multicluster Observability is the only backend. When observability is
+       enabled the admin gates query MCO, so the MCO query URL, its serving CA
+       ConfigMap and the mTLS client-certificate Secret must be named, and the
+       gate image must be pinned. An empty image tag would fall back to "latest",
+       so a release could pull an arbitrary image. Refuse to render when a
+       required value is missing. */ -}}
 {{- if dig "observability" "enabled" false (.Values.global | default dict) -}}
 {{- $obs := .Values.global.observability -}}
 {{- $missing := list -}}
-{{- if not (dig "thanos" "image" "tag" "" $obs) -}}
-{{- $missing = append $missing "global.observability.thanos.image.tag" -}}
-{{- end -}}
 {{- if not (dig "services" "metricsAuth" "tag" "" $obs) -}}
 {{- $missing = append $missing "global.observability.services.metricsAuth.tag" -}}
 {{- end -}}
+{{- $acm := $obs.acm | default dict -}}
+{{- if not (dig "queryURL" "" $acm) -}}
+{{- $missing = append $missing "global.observability.acm.queryURL" -}}
+{{- end -}}
+{{- if not (dig "queryCAConfigMap" "" $acm) -}}
+{{- $missing = append $missing "global.observability.acm.queryCAConfigMap" -}}
+{{- end -}}
+{{- if not (dig "clientCertSecret" "name" "" $acm) -}}
+{{- $missing = append $missing "global.observability.acm.clientCertSecret.name" -}}
+{{- end -}}
 {{- if $missing -}}
-{{- fail (printf "observability image tags must be set when observability is enabled: %s" (join ", " $missing)) -}}
+{{- fail (printf "these observability values must be set when observability is enabled: %s" (join ", " $missing)) -}}
 {{- end -}}
 {{- /* The admin gates verify tokens against this realm. An empty issuer would
        render an empty --oidc-issuer-url and an issuer check that accepts any

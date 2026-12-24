@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 
 # Renders the observability chart through the umbrella installer chart and
-# asserts the store, query and admin-route contract. Run from the repo root or
-# from this component; the script resolves both paths.
+# asserts the single ACM Multicluster Observability mode: the admin query gates
+# point at MCO, no standalone Thanos store renders, and the disabled path removes
+# the whole admin surface. Run from the repo root or from this component; the
+# script resolves both paths.
 
 set -euo pipefail
 
@@ -108,14 +110,14 @@ COMMON_ARGS=(
 )
 OBS_ARGS=(
   --set global.observability.enabled=true
-  --set global.observability.objectStorage.secretName=thanos-object-storage
-  --set global.observability.objectStorage.endpoint=https://s3.example.com
-  --set global.observability.objectStorage.bucket=thanos
-  --set global.observability.objectStorage.region=us-east-1
+  # ACM Multicluster Observability is the only backend: the admin gates query
+  # MCO. The mTLS client-cert transport is wired by a later task.
+  --set global.observability.acm.queryURL=https://mco.example.com/api/metrics/v1/default
+  --set global.observability.acm.queryCAConfigMap=mco-query-ca
+  --set global.observability.acm.clientCertSecret.name=mco-client-cert
   --set global.observability.collection.osacControlPlane=30s
   # The chart refuses an empty image tag; these renders never pull.
   --set global.observability.services.metricsAuth.tag=test-metrics-auth
-  --set global.observability.thanos.image.tag=test-thanos
   # The gate refuses an empty issuer; the render never reaches Keycloak.
   --set global.observability.keycloak.issuerUrl=https://keycloak.example.com/realms/osac
 )
@@ -128,8 +130,8 @@ disabled="${TMP_DIR}/disabled.yaml"
 
 echo "checking the observability namespace is not owned by Helm"
 # A rendered Namespace object is deleted by the upgrade that disables
-# observability, which would also delete the admin's Secret and the Receive and
-# Compactor PVCs. The pre-install gate creates the namespace instead.
+# observability, which would also delete the admin's Secret. The pre-install gate
+# creates the namespace instead.
 extract_kind "${enabled}" Namespace >"${TMP_DIR}/enabled-namespace.yaml"
 extract_kind "${disabled}" Namespace >"${TMP_DIR}/disabled-namespace.yaml"
 reject "${TMP_DIR}/enabled-namespace.yaml" 'name: osac-observability'
@@ -139,82 +141,70 @@ fi
 extract_kind "${enabled}" Job >"${TMP_DIR}/enabled-hook-jobs.yaml"
 require "${TMP_DIR}/enabled-hook-jobs.yaml" 'oc create namespace "${namespace}"'
 
-echo "checking the four Thanos workloads render in the component namespace"
-for kind_name in \
-  'StatefulSet:thanos-receive' \
-  'Deployment:thanos-store' \
-  'Deployment:thanos-query' \
-  'StatefulSet:thanos-compactor'; do
-  kind=${kind_name%%:*}
-  name=${kind_name##*:}
-  extract_kind "${enabled}" "${kind}" >"${TMP_DIR}/${name}.yaml"
-  require "${TMP_DIR}/${name}.yaml" "name: ${name}"
-  require "${TMP_DIR}/${name}.yaml" 'namespace: osac-observability'
+echo "checking no standalone Thanos stack renders"
+# ACM MCO is the only backend, so none of the parent PRs' Thanos workloads,
+# Services, object storage or remote-write Job may render.
+for name in thanos-receive thanos-compactor; do
+  doc="${TMP_DIR}/absent-sts-${name}.yaml"
+  extract_kind_name "${enabled}" StatefulSet "${name}" >"${doc}"
+  if [ -s "${doc}" ]; then
+    fail "standalone StatefulSet ${name} still renders"
+  fi
 done
+for name in thanos-query thanos-store; do
+  doc="${TMP_DIR}/absent-deploy-${name}.yaml"
+  extract_kind_name "${enabled}" Deployment "${name}" >"${doc}"
+  if [ -s "${doc}" ]; then
+    fail "standalone Deployment ${name} still renders"
+  fi
+done
+svc_query="${TMP_DIR}/absent-service-thanos-query.yaml"
+extract_kind_name "${enabled}" Service thanos-query >"${svc_query}"
+if [ -s "${svc_query}" ]; then
+  fail "standalone Service thanos-query still renders"
+fi
+obs_services="${TMP_DIR}/obs-services.yaml"
+extract_kind_ns "${enabled}" Service osac-observability >"${obs_services}"
+for name in thanos-receive thanos-receive-headless thanos-store-headless \
+  thanos-compactor-headless; do
+  reject "${obs_services}" "name: ${name}"
+done
+reject "${obs_services}" 'port: 19291'
+reject "${obs_services}" 'name: remote-write'
+reject "${enabled}" 'service.beta.openshift.io/serving-cert-secret-name: thanos-receive-tls'
+reject "${enabled}" 'name: osac-observability-remote-write'
+reject "${enabled}" 'name: metrics-stamper'
+objstore="${TMP_DIR}/object-storage-configmap.yaml"
+extract_kind_name "${enabled}" ConfigMap thanos-object-storage >"${objstore}"
+if [ -s "${objstore}" ]; then
+  fail "the object-storage ConfigMap still renders"
+fi
+obs_secrets="${TMP_DIR}/obs-secrets.yaml"
+extract_kind_ns "${enabled}" Secret osac-observability >"${obs_secrets}"
+if [ -s "${obs_secrets}" ]; then
+  fail "the observability render must not create a Secret"
+fi
 
-echo "checking remote write is served over TLS on the service-CA certificate"
-require "${enabled}" 'service.beta.openshift.io/serving-cert-secret-name: thanos-receive-tls'
-require "${enabled}" 'name: remote-write'
-require "${enabled}" 'port: 19291'
-require "${TMP_DIR}/thanos-receive.yaml" '--remote-write.server-tls-cert=/etc/thanos/tls/tls.crt'
-require "${TMP_DIR}/thanos-receive.yaml" '--remote-write.server-tls-key=/etc/thanos/tls/tls.key'
-
-echo "checking the Compactor keeps downsampling off by default"
-require "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-raw=365d'
-require "${TMP_DIR}/thanos-compactor.yaml" '--downsampling.disable'
-reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-5m'
-reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-1h'
-
-echo "checking seven network policies gate the store pods and the stamper"
+echo "checking the only network policy fronts the admin gates"
 policies="${TMP_DIR}/networkpolicies.yaml"
-extract_kind "${enabled}" NetworkPolicy >"${policies}"
-expect_count "${policies}" '^kind: NetworkPolicy' 7
-for policy in thanos-query thanos-authorizer thanos-store thanos-receive \
-  thanos-compactor thanos-query-auth-proxy metrics-stamper; do
-  require "${policies}" "name: ${policy}"
-done
-# Only the gate port is admitted from the router. The allowlist (9091) and the
-# OAuth proxies (4180, 4181) must stay unreachable from other pods, or the
-# token check can be skipped by connecting to the proxy pod IP.
+extract_kind_ns "${enabled}" NetworkPolicy osac-observability >"${policies}"
+expect_count "${policies}" '^kind: NetworkPolicy' 1
+require "${policies}" 'name: thanos-query-auth-proxy'
+# Only the gate port is admitted from the router. The allowlist (9091) and any
+# OAuth proxy ports must stay unreachable from other pods, or the token check can
+# be skipped by connecting to the proxy pod IP.
 require "${policies}" 'network.openshift.io/policy-group: ingress'
 require "${policies}" 'port: 9092'
 reject "${policies}" 'port: 9091'
 reject "${policies}" 'port: 4180'
 reject "${policies}" 'port: 4181'
-require "${policies}" 'app.kubernetes.io/component: compactor'
-# The Compactor is not a serving endpoint; an explicit empty ingress list keeps
-# every source out of it.
-require "${policies}" 'ingress: []'
+for policy in thanos-authorizer thanos-store thanos-receive \
+  thanos-compactor metrics-stamper; do
+  reject "${policies}" "name: ${policy}"
+done
 reject "${policies}" 'podSelector: {}'
 reject "${policies}" 'osac.openshift.io/tenant'
 reject "${policies}" 'egress:'
-# Cluster monitoring may scrape Store and write to Receive, but must not reach
-# the unrestricted Query API on 9090; only the authorizer and the admin proxies
-# may connect there.
-query_policy="${TMP_DIR}/networkpolicy-query.yaml"
-extract_kind_name "${enabled}" NetworkPolicy thanos-query >"${query_policy}"
-require "${query_policy}" 'port: 9090'
-expect_count "${query_policy}" 'port: 9090' 2
-reject "${query_policy}" 'namespaceSelector'
-reject "${query_policy}" 'openshift-monitoring'
-
-echo "checking the remote-write Job follows the switch"
-extract_kind "${enabled}" Job >"${TMP_DIR}/enabled-jobs.yaml"
-extract_kind "${disabled}" Job >"${TMP_DIR}/disabled-jobs.yaml"
-require "${TMP_DIR}/enabled-jobs.yaml" 'name: osac-observability-remote-write'
-require "${TMP_DIR}/enabled-jobs.yaml" 'value: "true"'
-# A fresh disabled render has no in-cluster ConfigMap to inspect, so it must
-# not create anything in openshift-monitoring.
-reject "${TMP_DIR}/disabled-jobs.yaml" 'name: osac-observability-remote-write'
-reject "${disabled}" 'namespace: openshift-monitoring'
-# The write path hops through the stamper, which stamps tenant attribution
-# labels before the series reach Receive.
-require "${TMP_DIR}/enabled-jobs.yaml" \
-  'value: https://metrics-stamper.osac-observability.svc.cluster.local:19291/api/v1/receive'
-# The provider-only families are handed to the job, which stamps every series
-# with the visibility label the admin gates enforce.
-require "${TMP_DIR}/enabled-jobs.yaml" 'name: OBS_PROVIDER_METRICS'
-require "${TMP_DIR}/enabled-jobs.yaml" 'osac_metering_.*'
 
 echo "checking the admin query routes and proxies"
 # The Routes take their hosts from global.clusterDomain, which the enabled
@@ -224,15 +214,14 @@ admin="${TMP_DIR}/admin.yaml"
   --set global.clusterDomain=apps.example.com >"${admin}"
 admin_routes="${TMP_DIR}/admin-routes.yaml"
 extract_kind_ns "${admin}" Route osac-observability >"${admin_routes}"
-# Exactly one Route per admin path: a Route to Thanos Query would expose the
-# unrestricted API beside the allowlisted one.
+# Exactly one Route per admin path.
 expect_count "${admin_routes}" '^kind: Route' 2
 for route in thanos-query-admin thanos-query-admin-openshift; do
   route_doc="${TMP_DIR}/route-${route}.yaml"
   extract_kind_name "${admin}" Route "${route}" >"${route_doc}"
   require "${route_doc}" "name: ${route}"
   require "${route_doc}" "host: ${route}-osac-observability.apps.example.com"
-  # Each Route reaches its own proxy Service, never thanos-query directly.
+  # Each Route reaches its own proxy Service.
   expect_count "${route_doc}" "^    name: ${route}\$" 1
   service_doc="${TMP_DIR}/service-${route}.yaml"
   extract_kind_name "${admin}" Service "${route}" >"${service_doc}"
@@ -243,8 +232,8 @@ done
 expect_count "${admin_routes}" '^    name: thanos-query$' 0
 
 # Both admin Routes serve the same five-endpoint allowlist through one shared
-# implementation, so both must mount the same ConfigMap, and neither may carry
-# a browser sign-in container.
+# implementation, so both must mount the same ConfigMap, forward to MCO, and
+# carry no browser sign-in container.
 for proxy in thanos-query-admin thanos-query-admin-openshift; do
   proxy_doc="${TMP_DIR}/deployment-${proxy}.yaml"
   extract_kind_name "${enabled}" Deployment "${proxy}" >"${proxy_doc}"
@@ -256,8 +245,10 @@ for proxy in thanos-query-admin thanos-query-admin-openshift; do
   require "${proxy_doc}" '- /query-auth-gate'
   require "${proxy_doc}" '- name: query-allowlist'
   require "${proxy_doc}" 'name: osac-observability-query-allowlist'
-  require "${proxy_doc}" \
-    'value: http://thanos-query.osac-observability.svc.cluster.local:9090'
+  # The allowlist sidecar forwards to the MCO query endpoint, not to an
+  # in-cluster Thanos Query.
+  require "${proxy_doc}" 'value: https://mco.example.com/api/metrics/v1/default'
+  reject "${proxy_doc}" 'thanos-query.osac-observability.svc.cluster.local'
   reject "${proxy_doc}" 'oauth2-proxy'
   reject "${proxy_doc}" 'ose-oauth-proxy'
 done
@@ -303,33 +294,6 @@ for name in thanos-query-admin thanos-query-admin-openshift \
   osac-observability-query-allowlist osac-observability-admin-credentials; do
   reject "${disabled}" "name: ${name}"
 done
-
-echo "checking object storage is referenced by Secret name only"
-objstore="${TMP_DIR}/object-storage-configmap.yaml"
-extract_kind_name "${enabled}" ConfigMap thanos-object-storage >"${objstore}"
-require "${objstore}" 'bucket: "thanos"'
-# Thanos rejects an endpoint that carries a scheme or a path, so the chart keeps
-# the scheme in values and renders host:port. A TLS endpoint stays insecure:
-# false; an http:// endpoint is plaintext by definition.
-require "${objstore}" 'endpoint: "s3.example.com"'
-require "${objstore}" 'insecure: false'
-require "${TMP_DIR}/thanos-receive.yaml" 'secretRef:'
-# Without aws_sdk_auth Thanos ignores the pod credentials and falls back to
-# anonymous access, so the bucket reads fail even though the Secret exists.
-require "${objstore}" 'aws_sdk_auth: true'
-reject "${objstore}" 'access_key'
-reject "${objstore}" 'secret_key'
-reject "${enabled}" 'MINIO_ROOT_PASSWORD'
-reject "${enabled}" 'secretKey:'
-# The prerequisite gate's embedded script names the two AWS variables it
-# requires in the Secret; that is a check, not credential material. The
-# workloads that consume the Secret must still not carry the values.
-for forbidden in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-  for workload in thanos-receive thanos-store thanos-compactor; do
-    reject "${TMP_DIR}/${workload}.yaml" "${forbidden}"
-  done
-done
-extract_kind "${enabled}" Secret >"${TMP_DIR}/secrets.yaml"
-reject "${TMP_DIR}/secrets.yaml" 'namespace: osac-observability'
+reject "${disabled}" 'namespace: osac-observability'
 
 echo "Observability component render checks passed."

@@ -199,10 +199,10 @@ stamp_component_image_refs() {
             stamp_umbrella_nested_field "${umbrella_values}" ui images ui "ghcr.io/osac-project/osac-ui:${tag_value}"
             ;;
         osac-observability)
-            # The helper image (remote-write-config, query-allowlist,
-            # admin-credentials, query-auth-gate) is OSAC's own; the other
-            # two service images are third-party and pinned by their
-            # upstream tag, so only metricsAuth is stamped. The chart reads
+            # The helper image (query-allowlist, admin-credentials,
+            # query-auth-gate) is OSAC's own; the other two service images are
+            # third-party and pinned by their upstream tag, so only metricsAuth
+            # is stamped. The chart reads
             # the ref from global.observability.services.metricsAuth, which
             # Helm propagates from the umbrella -- there is no field in the
             # sub-chart's own values.yaml to stamp.

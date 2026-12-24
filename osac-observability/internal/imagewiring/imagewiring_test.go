@@ -28,7 +28,7 @@ const sampleValues = `global:
   observability:
     services:
       metricsAuth:
-        # Builds the remote-write, query-allowlist and admin-gate helpers.
+        # Builds the query-allowlist and admin query gate helpers.
         repository: ghcr.io/osac-project/osac-observability
         # Placeholder; overwritten at release time.
         tag: ""

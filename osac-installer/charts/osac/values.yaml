@@ -84,129 +84,46 @@ global:
     enabled: false
   observability:
     enabled: false
-    thanos:
-      image:
-        registry: registry.redhat.io
-        repository: openshift4/ose-thanos-rhel8
-        # Must be set when observability is enabled: an empty tag fails the
-        # render instead of falling back to :latest. Set this to the hub
-        # cluster's OpenShift minor (for example v4.20); the Red Hat image is
-        # published per minor.
-        tag: ""
-      # How long any role may query samples. Must be positive; 0d fails the
-      # render. Aggregate levels must equal this value.
-      retention: 365d
-      resolution:
-        raw: 365d
-        5m: 365d
-        1h: 365d
-      storageClass: ""
-      receive:
-        replicas: 2
-        # Two copies of every sample; the Receive pods gossip the hashring and
-        # forward each write to their replication peer.
-        replicationFactor: 2
-        resources:
-          requests:
-            cpu: 500m
-            memory: 4Gi
-          limits:
-            cpu: "2"
-            memory: 8Gi
-        pvcSize: 20Gi
-      store:
-        replicas: 2
-        resources:
-          requests:
-            cpu: 100m
-            memory: 256Mi
-          limits:
-            cpu: 500m
-            memory: 1Gi
-      query:
-        replicas: 2
-        resources:
-          requests:
-            cpu: 500m
-            memory: 1Gi
-          limits:
-            cpu: "2"
-            memory: 4Gi
-      compactor:
-        resources:
-          requests:
-            cpu: 500m
-            memory: 2Gi
-          limits:
-            cpu: "2"
-            memory: 4Gi
-        pvcSize: 100Gi
-      deduplication:
-        # Receive stamps this label with each pod's name; Query deduplicates on
-        # it because replicationFactor copies every sample.
-        replicaLabel: replica
-      downsampling:
-        # false renders --downsampling.disable and keeps no 5-minute or
-        # 1-hour aggregates. true renders explicit --retention.resolution-5m
-        # and --retention.resolution-1h from thanos.resolution;
-        # osac.validateValues requires both to equal thanos.retention, so
-        # every role keeps one retention and a long-range admin query returns
-        # coarser points than the samples collected.
-        enabled: false
+    # ACM Multicluster Observability (MCO) is the only metrics backend. OSAC
+    # services are collected by User Workload Monitoring and forwarded to MCO
+    # Thanos by the MCOA user-workload collector; the admin gates query MCO over
+    # mTLS. There is no standalone store: enabling this switch turns on UWM
+    # collection, the scrape RBAC, the ServiceMonitors and the admin query
+    # gates only.
+    acm:
+      # HTTPS base URL of the MCO query endpoint, including the API prefix.
+      # Required when enabled; the admin gates forward the allowlisted query
+      # endpoints here.
+      queryURL: ""
+      # Name of a ConfigMap in osac-observability holding the MCO serving CA the
+      # admin gates verify the query endpoint against. Required when enabled.
+      queryCAConfigMap: ""
+      # mTLS client certificate the admin gates present to MCO (the MCO
+      # read-only-metrics identity). Names an existing Secret in
+      # osac-observability and the data keys holding the certificate and key.
+      # The mTLS transport itself is wired by a later task; the names are
+      # defined here. Required when enabled.
+      clientCertSecret:
+        name: ""
+        certKey: tls.crt
+        keyKey: tls.key
     services:
       metricsAuth:
-        # Builds the remote-write and query-allowlist helpers plus the admin
-        # query gate.
+        # Builds the admin query gate and the query-allowlist sidecar.
         repository: ghcr.io/osac-project/osac-observability
         # Placeholder; overwritten at release time.
         tag: ""
-    clusterRemoteWrite:
-      # Not enforced in this release: no controller reads these yet. Later
-      # work uses them for tenant and workload cluster writes and their client
-      # certificates.
-      enabled: false
-      certificateDuration: 90d
-      renewBefore: 30d
-    tenant:
-      # Not enforced in this release: no controller reads these yet; admins
-      # are not limited.
-      limits:
-        maxConcurrentQueries: 10
-        maxQueryRange: 24h
-        queryTimeout: 2m
-    stamper:
-      # Replicas of the write-path proxy that stamps osac_tenant and
-      # osac_project from the OSAC inventory before series reach Thanos
-      # Receive. Each replica holds the full snapshot and stamps
-      # independently.
-      replicas: 1
     collection:
       # Scrape interval for every OSAC control-plane target. Prometheus duration.
       osacControlPlane: "30s"
       # kube_pod_* and container_* are kept only for these namespaces.
       platformNamespaces: [osac, osac-csi, osac-observability]
-      # Metric families only a Cloud Provider Admin may read. Every stored
-      # series is stamped with visibility=platform or visibility=provider from
-      # this list, and the infrastructure admin's query Route is restricted to
+      # Metric families only a Cloud Provider Admin may read. Every forwarded
+      # series is stamped visibility=platform or visibility=provider from this
+      # list, and the infrastructure admin's query gate is restricted to
       # platform. Regexes are matched against the metric name.
       providerOnlyMetrics:
         - osac_metering_.*
-      # First-stage collection policy: keep every scraped series. An empty
-      # keep list means allow-all; dropMetricFamilies lists the only families
-      # dropped in that mode. Configuring keepMetricFamilies restores the
-      # stamp-and-drop allowlist through values alone. Regexes are matched
-      # against the metric name.
-      keepMetricFamilies: []
-      dropMetricFamilies: []
-    objectStorage:
-      # Required when enabled. Names an existing Secret in osac-observability
-      # whose AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY keys are exported
-      # into the Thanos containers. Never put key material in values.
-      secretName: ""
-      endpoint: ""
-      bucket: ""
-      region: ""
-      insecure: false
     admin:
       # OpenShift group allowed through thanos-query-admin-openshift.
       openshiftGroup: osac-cloud-infrastructure-admins

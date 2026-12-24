@@ -1,21 +1,27 @@
 {{- if .Values.global.observability.enabled }}
 {{- $fullname := include "osac.fullname" . -}}
 {{- $observability := .Values.global.observability | default dict -}}
-{{- $objectStorage := $observability.objectStorage | default dict -}}
-{{- $secretName := $objectStorage.secretName | default "" -}}
+{{- $acm := $observability.acm | default dict -}}
+{{- $queryURL := $acm.queryURL | default "" -}}
+{{- $caConfigMap := $acm.queryCAConfigMap | default "" -}}
+{{- $clientCert := $acm.clientCertSecret | default dict -}}
+{{- $certSecret := $clientCert.name | default "" -}}
+{{- $certKey := $clientCert.certKey | default "tls.crt" -}}
+{{- $keyKey := $clientCert.keyKey | default "tls.key" -}}
 {{- $name := printf "%s-observability-preflight" $fullname -}}
 {{- /* A pre-install hook runs before Helm applies any release object, so a
        Namespace marked helm.sh/resource-policy: keep cannot satisfy the
-       first-install check: it does not exist yet, and the Secret must already
-       be in osac-observability before any chart resource is applied. The gate
-       therefore creates that namespace itself, which also keeps the namespace,
-       the admin's Secret and the Receive and Compactor PVCs out of Helm's
-       ownership when observability is later disabled.
-       The get rule is limited by resourceNames to that one namespace.
+       first-install check: it does not exist yet, and the MCO CA ConfigMap and
+       mTLS client-certificate Secret must already be in osac-observability
+       before any chart resource is applied. The gate therefore creates that
+       namespace itself, which also keeps the namespace and the admin's Secret
+       out of Helm's ownership when observability is later disabled.
+       The namespace get rule is limited by resourceNames to that one namespace.
        Kubernetes cannot name-restrict `create`, so that verb stands alone and
-       can create any namespace, and the Secret `get` matches the configured
-       name in every namespace. Both grants exist only while the hook runs: the
-       delete policy includes hook-failed, so a missing Secret removes the
+       can create any namespace. The ConfigMap get is limited to the MCO CA and
+       the cluster-monitoring-config the UWM check reads, and the Secret get to
+       the client certificate. Every grant exists only while the hook runs: the
+       delete policy includes hook-failed, so a failed check removes the
        ClusterRole and its binding instead of leaving the cluster-wide create
        behind. */ -}}
 apiVersion: v1
@@ -49,8 +55,12 @@ rules:
     resources: ["namespaces"]
     verbs: ["create"]
   - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $caConfigMap | quote }}, "cluster-monitoring-config"]
+    verbs: ["get"]
+  - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: [{{ $secretName | quote }}]
+    resourceNames: [{{ $certSecret | quote }}]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -121,12 +131,18 @@ spec:
               value: /tmp
             - name: OBSERVABILITY_ENABLED
               value: {{ $observability.enabled | default false | quote }}
-            - name: OBS_SECRET_NAME
-              value: {{ $secretName | quote }}
-            - name: OBS_SECRET_NAMESPACE
+            - name: OBS_NAMESPACE
               value: "osac-observability"
-            - name: OBS_ENDPOINT
-              value: {{ $objectStorage.endpoint | default "" | quote }}
+            - name: OBS_ACM_QUERY_URL
+              value: {{ $queryURL | quote }}
+            - name: OBS_ACM_CA_CONFIGMAP
+              value: {{ $caConfigMap | quote }}
+            - name: OBS_ACM_CERT_SECRET
+              value: {{ $certSecret | quote }}
+            - name: OBS_ACM_CERT_KEY
+              value: {{ $certKey | quote }}
+            - name: OBS_ACM_KEY_KEY
+              value: {{ $keyKey | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

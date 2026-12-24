@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
 
-# Pre-install gate for the observability stack. The hook Job runs this before
-# Helm creates any chart resource, so a failure aborts the install with the
-# missing prerequisite named and nothing deployed.
+# Pre-install gate for the observability feature. ACM Multicluster Observability
+# (MCO) is the only metrics backend: OSAC metrics reach MCO through User Workload
+# Monitoring and the MCOA forwarder, and the admin gates query MCO over mTLS.
+# The hook Job runs this before Helm creates any chart resource, so a failure
+# aborts the install with the missing prerequisite named and nothing deployed.
 #
-# The gate owns the osac-observability namespace: the chart must not render a
-# Namespace object, because Helm would delete it, the admin's Secret and the
-# Receive and Compactor PVCs on the upgrade that sets enabled: false. This
-# script creates the namespace when it does not exist and then requires the
-# object-storage Secret. The Secret check runs on the first install too, so an
-# enabled install cannot proceed without object storage.
+# The gate owns the osac-observability namespace: the chart renders no Namespace
+# object, because Helm would delete it and the admin's Secret on the upgrade
+# that sets enabled: false. This script creates the namespace when it does not
+# exist and then requires the MCO CA ConfigMap and the mTLS client-certificate
+# Secret to already be in it.
 
 set -euo pipefail
 
-secret_name="${OBS_SECRET_NAME:-}"
-namespace="${OBS_SECRET_NAMESPACE:-osac-observability}"
-endpoint="${OBS_ENDPOINT:-}"
+namespace="${OBS_NAMESPACE:-osac-observability}"
 enabled="${OBSERVABILITY_ENABLED:-true}"
+query_url="${OBS_ACM_QUERY_URL:-}"
+ca_configmap="${OBS_ACM_CA_CONFIGMAP:-}"
+cert_secret="${OBS_ACM_CERT_SECRET:-}"
+cert_key="${OBS_ACM_CERT_KEY:-tls.crt}"
+key_key="${OBS_ACM_KEY_KEY:-tls.key}"
 
 fail() {
   echo "ERROR: $*" >&2
@@ -28,12 +32,28 @@ if [ "${enabled}" != "true" ]; then
   exit 0
 fi
 
-if [ -z "${secret_name}" ]; then
-  fail "global.observability.objectStorage.secretName must name an existing Secret when observability is enabled"
+if [ -z "${query_url}" ]; then
+  fail "global.observability.acm.queryURL must be set when observability is enabled"
 fi
 
-if [ -z "${endpoint}" ]; then
-  fail "global.observability.objectStorage.endpoint must be set when observability is enabled"
+if [ -z "${ca_configmap}" ]; then
+  fail "global.observability.acm.queryCAConfigMap must name an existing ConfigMap when observability is enabled"
+fi
+
+if [ -z "${cert_secret}" ]; then
+  fail "global.observability.acm.clientCertSecret.name must name an existing Secret when observability is enabled"
+fi
+
+# The MCO query endpoint must resolve: the admin gates forward every allowlisted
+# query to it.
+host="${query_url#*://}"
+host="${host%%/*}"
+host="${host%%:*}"
+if [ -z "${host}" ]; then
+  fail "global.observability.acm.queryURL must include a host when observability is enabled"
+fi
+if ! getent hosts "${host}" >/dev/null 2>&1; then
+  fail "observability MCO query endpoint host \"${host}\" does not resolve"
 fi
 
 if namespace_output=$(oc get namespace "${namespace}" -o name 2>&1); then
@@ -54,37 +74,40 @@ else
   fail "could not read namespace \"${namespace}\""
 fi
 
-if ! oc get secret "${secret_name}" -n "${namespace}" >/dev/null 2>&1; then
-  fail "observability object-storage Secret \"${secret_name}\" was not found in namespace \"${namespace}\""
+# The admin gates verify the MCO query endpoint against this serving CA.
+if ! oc get configmap "${ca_configmap}" -n "${namespace}" >/dev/null 2>&1; then
+  fail "observability MCO CA ConfigMap \"${ca_configmap}\" was not found in namespace \"${namespace}\""
 fi
 
-# aws_sdk_auth reads the standard AWS environment, which the pods take from
-# this Secret. A Secret that exists but omits a key passes the check above and
-# then fails every bucket call, so require both keys here. Only the key name is
-# reported; the value is never printed.
-for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-  if ! key_output=$(oc get secret "${secret_name}" -n "${namespace}" \
+# The admin gates present this client certificate to MCO (mTLS). A Secret that
+# exists but omits a key would fail every query, so require both keys here. Only
+# the key name is reported; the value is never printed.
+if ! oc get secret "${cert_secret}" -n "${namespace}" >/dev/null 2>&1; then
+  fail "observability MCO client-certificate Secret \"${cert_secret}\" was not found in namespace \"${namespace}\""
+fi
+for key in "${cert_key}" "${key_key}"; do
+  if ! key_output=$(oc get secret "${cert_secret}" -n "${namespace}" \
       -o "jsonpath={.data.${key}}" 2>&1); then
     printf '%s\n' "${key_output}" >&2
-    fail "could not read key ${key} from observability object-storage Secret \"${secret_name}\" in namespace \"${namespace}\""
+    fail "could not read key ${key} from observability MCO client-certificate Secret \"${cert_secret}\" in namespace \"${namespace}\""
   fi
   if [ -z "${key_output}" ]; then
-    fail "observability object-storage Secret \"${secret_name}\" has no ${key} key in namespace \"${namespace}\""
+    fail "observability MCO client-certificate Secret \"${cert_secret}\" has no ${key} key in namespace \"${namespace}\""
   fi
 done
 
-host="${endpoint#*://}"
-host="${host%%/*}"
-host="${host%%:*}"
-if [ -z "${host}" ]; then
-  fail "global.observability.objectStorage.endpoint must include a host when observability is enabled"
-fi
-if ! getent hosts "${host}" >/dev/null 2>&1; then
-  fail "observability object-storage endpoint host \"${host}\" does not resolve"
+# The MCOA user-workload collector forwards only series that are present in UWM,
+# so UWM must be enabled on the management cluster.
+uwm_config=$(oc get configmap cluster-monitoring-config -n openshift-monitoring \
+  -o "jsonpath={.data.config\.yaml}" 2>/dev/null || true)
+if ! printf '%s' "${uwm_config}" | grep -Eq 'enableUserWorkload:[[:space:]]*true'; then
+  fail "User Workload Monitoring must be enabled (enableUserWorkload: true in cluster-monitoring-config) before enabling observability"
 fi
 
-if ! oc get --raw /apis/cert-manager.io/v1 >/dev/null 2>&1; then
-  fail "the cert-manager.io/v1 API is not served; install cert-manager before enabling observability"
+# The UWM scrape path needs the Prometheus Operator API that serves
+# ServiceMonitor.
+if ! oc get --raw /apis/monitoring.coreos.com/v1 >/dev/null 2>&1; then
+  fail "the monitoring.coreos.com/v1 API is not served; enable the OpenShift monitoring stack before enabling observability"
 fi
 
 echo "observability prerequisites validated"

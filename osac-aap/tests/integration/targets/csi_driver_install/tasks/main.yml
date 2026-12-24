@@ -404,7 +404,7 @@
         namespace: osac-csi
       register: _driver_controller_deployment
 
-    - name: Assert the controller mounts the CA bundle the role copied and records it
+    - name: Assert the controller mounts the CA bundle the role copied
       vars:
         _ca_volumes: >-
           {{ _driver_controller_deployment.resources[0].spec.template.spec.volumes
@@ -418,13 +418,10 @@
           - _ca_volumes | length == 1
           - _ca_volumes[0].name == 'ca-bundle'
           - _ca_volumes[0]['items'] | map(attribute='key') | list == ['bundle.pem']
-          - >-
-            _driver_controller_deployment.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-ca-bundle-digest']
-            == 'sha256:' ~ (_fixture_ca_certificate.content | b64decode | hash('sha256'))
         fail_msg: >-
-          The controller must mount and record the CA bundle ConfigMap the role copied into
+          The controller must mount the CA bundle ConfigMap the role copied into
           osac-csi: copied {{ _copied_ca_bundle.resources | length }}, volumes {{ _ca_volumes }}
-        success_msg: "The CA bundle was copied into osac-csi, and the controller mounts and records it"
+        success_msg: "The CA bundle was copied into osac-csi and the controller mounts it"
 
 # ── Test 2: Second, identical dispatch is idempotent ──
 - name: "CSI Driver Install - Second dispatch (idempotent no-op)"
@@ -624,43 +621,9 @@
             client-secret: "{{ _rotated_client_secret }}"
       no_log: true
 
-    - name: Generate a second self-signed certificate for the rotated ca-bundle
-      ansible.builtin.command:
-        cmd: >-
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1
-          -keyout /tmp/osac-csi-fixture-ca-rotated.key
-          -out /tmp/osac-csi-fixture-ca-rotated.crt
-          -subj /CN=osac-csi-fixture-ca-rotated
-      changed_when: false
-
-    - name: Read the rotated certificate
-      ansible.builtin.slurp:
-        src: /tmp/osac-csi-fixture-ca-rotated.crt
-      register: _rotated_ca_certificate
-
-    - name: Rotate the fixture CA bundle before the converged dispatch
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: ca-bundle
-            namespace: osac
-          data:
-            bundle.pem: "{{ _rotated_ca_certificate.content | b64decode }}"
-
     - name: Call csi_driver_install role with only the node-local provider (lvms)
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
-
-    - name: Read the CA bundle copy in the driver namespace
-      kubernetes.core.k8s_info:
-        api_version: v1
-        kind: ConfigMap
-        name: ca-bundle
-        namespace: osac-csi
-      register: _rotated_ca_copy_check
 
     - name: Read installed csi-driver release after the lvms-only re-dispatch
       kubernetes.core.helm_info:
@@ -707,34 +670,16 @@
           - >-
             _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-credentials-version']
             == _rotated_source_check.resources[0].metadata.resourceVersion
-          - >-
-            _rotated_ca_copy_check.resources[0].data['bundle.pem']
-            == (_rotated_ca_certificate.content | b64decode)
-          - >-
-            _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-ca-bundle-digest']
-            == 'sha256:' ~ (_rotated_ca_certificate.content | b64decode | hash('sha256'))
         quiet: true
         fail_msg: >-
           The converged re-dispatch must skip the Helm upgrade yet refresh the rotated
-          credential and CA bundle copies and restart the controller
+          credential copy and restart the controller
           (revision before={{ _driver_release_before_noop_dispatch.status.revision | default('none') }},
           after={{ _driver_release_after_noop_dispatch.status.revision | default('none') }}).
-        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and CA bundle and restarted the controller"
+        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and restarted the controller"
 
     - name: Restore the fixture fulfillment credential Secret
       ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
-
-    - name: Restore the fixture CA bundle
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: ca-bundle
-            namespace: osac
-          data:
-            bundle.pem: "{{ _fixture_ca_certificate.content | b64decode }}"
 
 # ── Test 4.7: A dispatch without complete fulfillment configuration must
 # fail at the role's fail-fast guard, before any cluster mutation: no

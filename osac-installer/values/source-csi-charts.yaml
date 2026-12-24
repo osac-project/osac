@@ -4,12 +4,13 @@
 # charts come from AAP's own project checkout, the commit AAP syncs, so no
 # published chart is needed; 0.0.0 is the source charts' version.
 # /runner/project is the AAP job pod's own project folder (Ansible Runner),
-# not a GitHub runner path. The image defaults to :main. The nightly stamps
-# the tag it built, or, when it pins an already-published csi-driver, that
-# release's published charts and image. A VMaaS E2E run whose caller builds the
-# csi-driver image from the commit (the PR and merge-queue suites, once the
-# commit's schema has aap.csiCharts.driver.image) overrides the image with that
-# build; other suites and earlier commits run :main.
+# not a GitHub runner path. The image defaults to :main. A nightly or release
+# run stamps every field: the packaged charts it will ship, by digest, with the
+# image it built, or a pinned csi-driver's published charts and image. A VMaaS
+# E2E run whose caller builds the csi-driver image from the commit (the PR and
+# merge-queue suites, once the commit's schema has aap.csiCharts.driver.image)
+# overrides the image with that build; other suites and earlier commits run
+# :main.
 aap:
   csiCharts:
     driver:

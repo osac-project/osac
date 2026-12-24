@@ -46,7 +46,6 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
 readonly NIGHTLY_CI_OVERLAY_VALUES=(
     osac-installer/values/dev/instance.yaml
     osac-installer/values/vmaas-ci/instance.yaml
-    osac-installer/values/source-csi-charts.yaml
     osac-installer/values/bmaas-ci/instance.yaml
     osac-installer/values/full-ci/instance.yaml
     osac-installer/values/full-ci/netris.yaml
@@ -445,21 +444,49 @@ stamp_ci_overlay_if_present() {
     fi
 }
 
-# Usage: stamp_ci_overlay_csi_driver <values_yaml> <needs_build> <provisional_tag> <final_version> <driver_ref> <backends_ref>
-# A rebuilt csi-driver keeps the overlay's source charts and runs this run's
-# provisional image. A pinned one has no source build to match, so it runs
-# its published charts (the refs at final_version) and image together.
-stamp_ci_overlay_csi_driver() {
-    local values_yaml="$1" needs_build="$2" provisional_tag="$3" final_version="$4" driver_ref="$5" backends_ref="$6"
-    if [[ "${needs_build}" == "true" ]]; then
-        stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${provisional_tag}"
-        return
-    fi
-    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.ref' "${driver_ref}"
-    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.version' "${final_version}"
-    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${final_version}"
-    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.backends.ref' "${backends_ref}"
-    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.backends.version' "${final_version}"
+# Usage: stamp_ci_overlay_csi_charts <values_yaml> <driver_ref> <backends_ref> <version> <image_tag>
+# Sets the packaged CSI charts and the csi-driver image that E2E installs.
+stamp_ci_overlay_csi_charts() {
+    DRIVER_REF="$2" BACKENDS_REF="$3" CHART_VERSION="$4" IMAGE_TAG="$5" yq -i '
+        .aap.csiCharts.driver.ref = strenv(DRIVER_REF) |
+        .aap.csiCharts.driver.version = strenv(CHART_VERSION) |
+        .aap.csiCharts.driver.image.tag = strenv(IMAGE_TAG) |
+        .aap.csiCharts.backends.ref = strenv(BACKENDS_REF) |
+        .aap.csiCharts.backends.version = strenv(CHART_VERSION)' "$1"
+}
+
+# Usage: stage_chart <chart_dir> <staging_repo> <oci_repo> <tag>
+# Packages a chart, pushes it to <oci_repo> under <tag> and prints its
+# <repo>@sha256:<digest> reference. Helm installs that reference with the
+# chart's real version before that version exists as a tag, so a failed run
+# leaves no release-looking chart tag. helm push always tags with the version,
+# so the chart goes through <staging_repo>, a throwaway plain-HTTP registry.
+# Callers capture the output, where errexit is off: every step checks itself.
+stage_chart() {
+    local chart_dir="$1" staging_repo="$2" oci_repo="$3" tag="$4"
+    local name version package_dir staged digest
+    name=$(read_validated_chart_name "${chart_dir}") || return 1
+    version=$(yq -r '.version' "${chart_dir}/Chart.yaml") || return 1
+    package_dir=$(mktemp -d) || return 1
+    staged="docker://${staging_repo}/${name}:${version}"
+    {
+        helm package "${chart_dir}" --destination "${package_dir}" &&
+            helm push --plain-http "${package_dir}/${name}-${version}.tgz" "oci://${staging_repo}" &&
+            retry_command 60 10 skopeo copy --preserve-digests --src-tls-verify=false \
+                "${staged}" "docker://${oci_repo}/${name}:${tag}"
+    } >&2 || return 1
+    digest=$(skopeo inspect --raw --tls-verify=false "${staged}" | sha256sum | cut -d' ' -f1) || return 1
+    echo "${oci_repo}/${name}@sha256:${digest}"
+}
+
+# Usage: promote_chart <digest_ref> <version>
+# Tags the chart E2E installed (stage_chart's reference) with its version and
+# signs it. The digest does not change, so what ships is what was tested.
+promote_chart() {
+    local digest_ref="$1" version="$2"
+    retry_command 60 10 skopeo copy --preserve-digests \
+        "docker://${digest_ref}" "docker://${digest_ref%@*}:${version}" &&
+        retry_command 60 10 cosign sign --yes "${digest_ref}"
 }
 
 # Usage: _chart_slack_rank <chart_name>

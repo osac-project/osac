@@ -121,6 +121,8 @@ env:
   REGISTRY: ghcr.io
   CHARTS_REPO: ${{ github.repository_owner }}/charts
   VALUES_FILE: osac-installer/values/dev/instance.yaml
+  # The CSI charts and image every E2E suite installs, stamped by prepare.
+  CSI_CHARTS_OVERLAY: osac-installer/values/source-csi-charts.yaml
 
 jobs:
   # -------------------------------------------------------------------
@@ -138,6 +140,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Push the provisional CSI charts E2E installs. Like build, this only
+      # runs from schedule/workflow_dispatch, never on a pull request.
+      packages: write
     outputs:
       temp-branch: ${{ steps.push.outputs.branch }}
       nightly-suffix: ${{ steps.versions.outputs.nightly-suffix }}
@@ -534,7 +539,7 @@ jobs:
         # AAP's storage and CSI install jobs deploy the csi-driver and
         # csi-backends charts this run publishes (or the already-published
         # ones of a pinned osac-csi-driver). Stamped with osac-csi-driver's
-        # final version, which promote-and-publish pushes to GHCR after E2E.
+        # final version, which promote-and-publish tags in GHCR after E2E.
         CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
         CSI_DRIVER_CHART_REF="oci://ghcr.io/osac-project/charts/csi-driver"
         CSI_BACKENDS_CHART_REF="oci://ghcr.io/osac-project/charts/csi-backends"
@@ -586,7 +591,6 @@ jobs:
         BMF_VER=$(jq -r '.["bare-metal-fulfillment-operator"] // empty' <<<"${COMPONENT_VERSIONS}")
         METERING_VER=$(jq -r '.["osac-metering"] // empty' <<<"${COMPONENT_VERSIONS}")
         UI_VER=$(jq -r '.["osac-ui"] // empty' <<<"${COMPONENT_VERSIONS}")
-        CSI_DRIVER_VER=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
 
         for overlay in "${NIGHTLY_CI_OVERLAY_VALUES[@]}"; do
           [[ -f "${overlay}" ]] || continue
@@ -632,17 +636,60 @@ jobs:
             NB=$(needs_build_for osac-ui)
             stamp_ci_overlay_if_present "${overlay}" '.ui.images.ui' "$(ref_for ghcr.io/osac-project/osac-ui osac-ui "${NB}" "${UI_VER}")"
           fi
-          # The CSI installs in E2E run charts and an image that match: a
-          # rebuilt driver keeps the overlay's source charts from AAP's
-          # project checkout with this run's image; a pinned one runs its
-          # published charts and image.
-          if [[ -n "${CSI_DRIVER_VER}" ]]; then
-            NB=$(needs_build_for osac-csi-driver)
-            stamp_ci_overlay_csi_driver "${overlay}" "${NB}" "${PROVISIONAL_TAG}" "${CSI_DRIVER_VER}" \
-              "${CSI_DRIVER_CHART_REF}" "${CSI_BACKENDS_CHART_REF}"
-          fi
           echo "Stamped ${overlay} (fields present in that file only)"
         done
+
+        # The CSI installs in E2E run the charts and image of a pinned
+        # osac-csi-driver as published; "Stage CSI charts for E2E" below sets
+        # the ones of a rebuilt one.
+        if [[ -n "${CSI_VERSION}" && "$(needs_build_for osac-csi-driver)" != "true" ]]; then
+          stamp_ci_overlay_csi_charts "${CSI_CHARTS_OVERLAY}" \
+            "${CSI_DRIVER_CHART_REF}" "${CSI_BACKENDS_CHART_REF}" "${CSI_VERSION}" "${CSI_VERSION}"
+        fi
+
+    - name: Set up Helm
+      if: contains(fromJSON(steps.versions.outputs.components-needing-build), 'osac-csi-driver')
+      uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+      with:
+        version: v3.22.0
+
+    - name: Log in to GHCR
+      if: contains(fromJSON(steps.versions.outputs.components-needing-build), 'osac-csi-driver')
+      uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0  # v4.4.0
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # AAP jobs Helm-install the CSI charts during E2E, before their version is
+    # published. Package them as they will ship, push them under the same
+    # provisional sha-<short> tag as the images, and have E2E install them by
+    # digest; promote-and-publish tags those digests with the version. The
+    # charts' own image tag is the final version, which does not exist yet
+    # either, so the overlay points the image at the provisional tag.
+    - name: Stage CSI charts for E2E
+      if: contains(fromJSON(steps.versions.outputs.components-needing-build), 'osac-csi-driver')
+      env:
+        COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
+      run: |
+        set -euo pipefail
+        source osac-installer/scripts/nightly-charts.sh
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+        docker run -d -p 127.0.0.1:5000:5000 \
+          docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://localhost:5000/v2/
+
+        CSI_VERSION=$(jq -r '.["osac-csi-driver"]' <<<"${COMPONENT_VERSIONS}")
+        PROVISIONAL_TAG="sha-$(git rev-parse --short=7 HEAD)"
+        # Only the packaged charts carry the final image tag; the temp branch
+        # keeps the provisional one, like every other component's chart.
+        stamp_component_image_refs osac-csi-driver "" "${CSI_VERSION}"
+        DRIVER=$(stage_chart osac-csi-driver/charts/csi-driver localhost:5000/staging "${REGISTRY}/${CHARTS_REPO}" "${PROVISIONAL_TAG}")
+        BACKENDS=$(stage_chart osac-csi-driver/charts/csi-backends localhost:5000/staging "${REGISTRY}/${CHARTS_REPO}" "${PROVISIONAL_TAG}")
+        stamp_component_image_refs osac-csi-driver "" "${PROVISIONAL_TAG}"
+        stamp_ci_overlay_csi_charts "${CSI_CHARTS_OVERLAY}" \
+          "oci://${DRIVER}" "oci://${BACKENDS}" "${CSI_VERSION}" "${PROVISIONAL_TAG}"
 
     - name: Push temporary branch
       id: push
@@ -1182,8 +1229,26 @@ jobs:
         # every component at once, in its own single checkout.
         stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
 
+    # prepare already packaged and pushed these two charts and E2E installed
+    # them by digest, so they only need their version tag and signature. The
+    # digests come from the overlay on the temp branch, the file E2E read,
+    # not from the sha-<short> tag, which another run of this commit can move.
+    - name: Promote and sign the tested CSI charts
+      if: steps.check.outputs.needs-build == 'true' && matrix.component == 'osac-csi-driver'
+      env:
+        SUB_VERSION: ${{ steps.check.outputs.version }}
+      run: |
+        set -euo pipefail
+        source osac-installer/scripts/nightly-charts.sh
+        : > chart-source.txt
+        for CHART in driver backends; do
+          REF=$(yq -r ".aap.csiCharts.${CHART}.ref" "${CSI_CHARTS_OVERLAY}")
+          promote_chart "${REF#oci://}" "${SUB_VERSION}"
+          append_chart_source chart-source.txt "csi-${CHART}" "${SUB_VERSION}"
+        done
+
     - name: Package, push, and sign chart(s)
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.component != 'osac-csi-driver'
       env:
         SUB_VERSION: ${{ steps.check.outputs.version }}
       run: |
@@ -1200,7 +1265,6 @@ jobs:
           osac-aap) CHART_DIRS=(osac-aap/charts/aap) ;;
           bare-metal-fulfillment-operator) CHART_DIRS=(bare-metal-fulfillment-operator/charts/operator bare-metal-fulfillment-operator/charts/operator-crds) ;;
           osac-metering) CHART_DIRS=(osac-metering/charts/osac-metering) ;;
-          osac-csi-driver) CHART_DIRS=(osac-csi-driver/charts/csi-driver osac-csi-driver/charts/csi-backends) ;;
           osac-ui) CHART_DIRS=(osac-ui/charts/ui) ;;
         esac
 

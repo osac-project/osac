@@ -25,11 +25,13 @@ import { getClusterUpgradeHistory } from '../ListPage/clusterDisplay';
 
 interface ClusterConfigurationCardProps {
   cluster: Cluster;
+  readOnly?: boolean;
   upgradeAdmissionStale?: boolean;
 }
 
 export const ClusterConfigurationCard = ({
   cluster,
+  readOnly = false,
   upgradeAdmissionStale,
 }: ClusterConfigurationCardProps) => {
   const { t } = useTranslation();
@@ -64,6 +66,7 @@ export const ClusterConfigurationCard = ({
                 <DescriptionListDescription>
                   <ClusterVersionControls
                     cluster={cluster}
+                    readOnly={readOnly}
                     upgradeAdmissionStale={upgradeAdmissionStale}
                   />
                 </DescriptionListDescription>

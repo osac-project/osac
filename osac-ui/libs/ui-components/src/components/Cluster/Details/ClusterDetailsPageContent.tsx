@@ -10,10 +10,15 @@ import { ResourceDetailHeader } from '../../Resource/ResourceDetailHeader';
 
 interface ClusterDetailViewProps {
   cluster: Cluster;
+  readOnly?: boolean;
   upgradeAdmissionStale?: boolean;
 }
 
-const ClusterDetailsPageContent = ({ cluster, upgradeAdmissionStale }: ClusterDetailViewProps) => {
+const ClusterDetailsPageContent = ({
+  cluster,
+  readOnly = false,
+  upgradeAdmissionStale,
+}: ClusterDetailViewProps) => {
   const { t } = useTranslation();
 
   return (
@@ -34,9 +39,11 @@ const ClusterDetailsPageContent = ({ cluster, upgradeAdmissionStale }: ClusterDe
                   titlePrefix={<CatalogItemIcon kind="cluster" isActive />}
                 />
               </FlexItem>
-              <FlexItem>
-                <ClusterDetailsActionButtons cluster={cluster} />
-              </FlexItem>
+              {!readOnly && (
+                <FlexItem>
+                  <ClusterDetailsActionButtons cluster={cluster} />
+                </FlexItem>
+              )}
             </Flex>
           </StackItem>
           <StackItem>
@@ -47,6 +54,7 @@ const ClusterDetailsPageContent = ({ cluster, upgradeAdmissionStale }: ClusterDe
       <ClusterDetailsSections
         key={cluster.id}
         cluster={cluster}
+        readOnly={readOnly}
         upgradeAdmissionStale={upgradeAdmissionStale}
       />
     </>

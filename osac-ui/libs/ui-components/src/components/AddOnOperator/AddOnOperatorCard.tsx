@@ -6,6 +6,7 @@ import type { AddOnOperator as PrivateAddOnOperator } from '@osac/types/private'
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import AddOnOperatorFleetSummary from './AddOnOperatorFleetSummary';
 import AddOnOperatorPublicationAction from './AddOnOperatorPublicationAction';
 
 interface AddOnOperatorCardProps {
@@ -33,6 +34,7 @@ const AddOnOperatorCard = ({ operator }: AddOnOperatorCardProps) => {
     >
       <CardBody>
         <Content component="p">{operator.description || t('No description available.')}</Content>
+        <AddOnOperatorFleetSummary operator={operator} />
       </CardBody>
     </ListPageCard>
   );

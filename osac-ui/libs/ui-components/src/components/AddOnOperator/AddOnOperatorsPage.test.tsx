@@ -310,3 +310,36 @@ describe('AddOnOperatorsPage', () => {
     expect(screen.queryByRole('link', { name: 'Operator alpha' })).not.toBeInTheDocument();
   });
 });
+
+it('shows a server-counted fleet summary on the existing operator card', async () => {
+  const operator = create(PrivateAddOnOperatorSchema, {
+    id: 'gpu-id',
+    title: 'GPU Operator',
+    metadata: { name: 'gpu-operator' },
+  });
+  renderWithProviders(<AddOnOperatorsPage />, {
+    apiFixtures: { privateAddOnOperators: [operator] },
+    transportOverrides: {
+      onClusterList: ({ filter, limit }) => {
+        expect(limit).toBe(0);
+        expect(filter).toContain('ref.id == "gpu-id"');
+        return {
+          items: [],
+          total: filter?.includes('status.state == 4')
+            ? 12
+            : filter?.includes('status.state == 3')
+              ? 32
+              : filter?.includes('status.state')
+                ? 0
+                : 44,
+        };
+      },
+    },
+  });
+
+  expect(await screen.findByRole('link', { name: 'GPU Operator' })).toBeInTheDocument();
+  expect(await screen.findByText('12 Failed')).toBeInTheDocument();
+  expect(screen.getByText('32 Installed')).toBeInTheDocument();
+  expect(screen.getByText(/44 clusters/)).toBeInTheDocument();
+  expect(screen.getAllByRole('switch', { name: 'Publish GPU Operator' })).toHaveLength(1);
+});

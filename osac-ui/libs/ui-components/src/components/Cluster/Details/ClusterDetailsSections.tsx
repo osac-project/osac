@@ -15,11 +15,13 @@ import './cluster-details.css';
 
 interface ClusterDetailsSectionsProps {
   cluster: Cluster;
+  readOnly?: boolean;
   upgradeAdmissionStale?: boolean;
 }
 
 const ClusterDetailsSections = ({
   cluster,
+  readOnly = false,
   upgradeAdmissionStale,
 }: ClusterDetailsSectionsProps) => {
   const { t } = useTranslation();
@@ -79,12 +81,15 @@ const ClusterDetailsSections = ({
           <StackItem>
             <ClusterConfigurationCard
               cluster={cluster}
+              readOnly={readOnly}
               upgradeAdmissionStale={upgradeAdmissionStale}
             />
           </StackItem>
-          <StackItem>
-            <ClusterNetworkingSection cluster={cluster} />
-          </StackItem>
+          {!readOnly && (
+            <StackItem>
+              <ClusterNetworkingSection cluster={cluster} />
+            </StackItem>
+          )}
         </Stack>
       </div>
     </PageSection>

@@ -2,6 +2,8 @@ import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type Transport, createRouterTransport } from '@connectrpc/connect';
 
 import type {
+  ClusterCatalogItemsListRequest,
+  ClustersListRequest,
   ComputeInstance,
   ComputeInstancesListRequest,
   QuotaDefaultLimit,
@@ -686,6 +688,9 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof ComputeInstanceCatalogItemsDeleteResponseSchema>
     | Promise<MessageInitShape<typeof ComputeInstanceCatalogItemsDeleteResponseSchema>>;
+  onClusterCatalogItemList?: (
+    req: ClusterCatalogItemsListRequest,
+  ) => MessageInitShape<typeof ClusterCatalogItems.method.list.output>;
   onClusterCatalogItemCreate?: (
     req: ClusterCatalogItemsCreateRequest,
   ) => ClusterCatalogItemsCreateResponse | Promise<ClusterCatalogItemsCreateResponse>;
@@ -715,6 +720,11 @@ export type MockTransportOverrides = {
     | MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>
     | Promise<MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>>;
   onClusterCreate?: (req: ClustersCreateRequest) => ClustersCreateResponse;
+  onClusterList?: (
+    req: ClustersListRequest,
+  ) =>
+    | MessageInitShape<typeof Clusters.method.list.output>
+    | Promise<MessageInitShape<typeof Clusters.method.list.output>>;
   onClusterGet?: (
     req: ClustersGetRequest,
   ) =>
@@ -1186,11 +1196,20 @@ export const createMockConnectTransport = (
       });
 
       router.service(ClusterCatalogItems, {
-        list: (req) => ({
-          items: clusterCatalogItems.filter((item) =>
+        list: (req) => {
+          if (overrides.onClusterCatalogItemList) {
+            return overrides.onClusterCatalogItemList(req);
+          }
+          const matching = clusterCatalogItems.filter((item) =>
             catalogItemMatchesListFilter(item, req.filter),
-          ),
-        }),
+          );
+          const offset = req.offset ?? 0;
+          const items = matching.slice(
+            offset,
+            req.limit === undefined ? undefined : offset + req.limit,
+          );
+          return { items, total: matching.length, size: items.length };
+        },
         get: (req) => ({
           object: clusterCatalogItems.find((i) => i.id === req.id),
         }),
@@ -1836,7 +1855,17 @@ export const createMockConnectTransport = (
       });
 
       router.service(Clusters, {
-        list: () => ({ items: clusters, size: clusters.length, total: clusters.length }),
+        list: (req) => {
+          if (overrides.onClusterList) {
+            return overrides.onClusterList(req);
+          }
+          const offset = req.offset ?? 0;
+          const items = clusters.slice(
+            offset,
+            req.limit === undefined ? undefined : offset + req.limit,
+          );
+          return { items, total: clusters.length, size: items.length };
+        },
         get: (req) =>
           overrides.onClusterGet?.(req) ?? { object: clusters.find((c) => c.id === req.id) },
         create: (req) => {

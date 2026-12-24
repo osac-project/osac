@@ -9,7 +9,7 @@ import { ResourceDetailsPageError } from '../Resource/ResourceDetailsPageError';
 import { ResourceDetailsPageLoading } from '../Resource/ResourceDetailsPageLoading';
 import ClusterDetailsPageContent from './Details/ClusterDetailsPageContent';
 
-export const ClusterDetailsPage = () => {
+export const ClusterDetailsPage = ({ readOnly = false }: { readOnly?: boolean }) => {
   const { clusterId } = useParams() as { clusterId: string };
   const { data, isLoading, isError, isRefetchError, error, refetch } = useGetResource(
     Clusters,
@@ -54,6 +54,7 @@ export const ClusterDetailsPage = () => {
   return (
     <ClusterDetailsPageContent
       cluster={data.object}
+      readOnly={readOnly}
       upgradeAdmissionStale={upgradeAdmissionStale}
     />
   );

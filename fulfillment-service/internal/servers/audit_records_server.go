@@ -88,6 +88,7 @@ func (b *AuditRecordsServerBuilder) Build() (*AuditRecordsServer, error) {
 	}
 	mapper, err := NewGenericMapper[*privatev1.AuditRecord, *publicv1.AuditRecord]().
 		SetLogger(b.logger).
+		AddIgnoredFields("osac.private.v1.AuditRecord.actor").
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("create audit record mapper: %w", err)
@@ -138,8 +139,35 @@ func (s *AuditRecordsServer) List(ctx context.Context, request *publicv1.AuditRe
 			s.logger.ErrorContext(ctx, "Failed to map audit record", slog.Any("error", err))
 			return nil, status.Error(codes.Internal, "failed to list audit records")
 		}
+		record.SetActor(mapAuditActor(item.GetActor()))
 		items = append(items, record)
 	}
 	response.SetItems(items)
 	return response, nil
+}
+
+// mapAuditActor projects historical identity fields for an already-authorized record.
+// Unlike target references, actor snapshots must not depend on live resource
+// lookups or lose attribution when the actor belongs to the system tenant.
+func mapAuditActor(actor *privatev1.AuditActor) *publicv1.AuditActor {
+	if actor == nil {
+		return nil
+	}
+	result := &publicv1.AuditActor{}
+	if user := actor.GetUser(); user != nil {
+		result.SetUser(&publicv1.UserReference{
+			Id:      user.GetId(),
+			Name:    user.GetName(),
+			Project: user.GetProject(),
+			Shared:  user.GetShared(),
+			Tenant:  user.GetTenant(),
+		})
+	} else if account := actor.GetServiceAccount(); account != nil {
+		result.SetServiceAccount(&publicv1.ServiceAccountReference{
+			Id:     account.GetId(),
+			Name:   account.GetName(),
+			Tenant: account.GetTenant(),
+		})
+	}
+	return result
 }

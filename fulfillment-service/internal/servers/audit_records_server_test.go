@@ -28,12 +28,8 @@ import (
 )
 
 var _ = Describe("AuditRecordsServer", func() {
-	seed := func(id, owner, requestID, action string) {
-		record := &privatev1.AuditRecord{}
+	seedRecord := func(id, owner string, record *privatev1.AuditRecord) {
 		record.SetId(id)
-		record.SetRequestId(requestID)
-		record.SetEventTimestamp(timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
-		record.SetAction(action)
 		data, err := protojson.Marshal(record)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = suiteTx.Exec(ctx, `insert into audit_records
@@ -43,6 +39,113 @@ var _ = Describe("AuditRecordsServer", func() {
 		)
 		Expect(err).ToNot(HaveOccurred())
 	}
+	seed := func(id, owner, requestID, action string) {
+		record := &privatev1.AuditRecord{}
+		record.SetRequestId(requestID)
+		record.SetEventTimestamp(timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
+		record.SetAction(action)
+		seedRecord(id, owner, record)
+	}
+
+	DescribeTable("preserves stored actor snapshots in public responses",
+		func(actor *privatev1.AuditActor, expected *publicv1.AuditActor) {
+			record := &privatev1.AuditRecord{}
+			record.SetActor(actor)
+			record.SetRequestId("actor-request")
+			record.SetOutcome("OK")
+			seedRecord("actor-event", "system", record)
+
+			server, err := NewAuditRecordsServer().SetLogger(logger).Build()
+			Expect(err).ToNot(HaveOccurred())
+			caller := auth.ContextWithSubject(ctx, &auth.Subject{
+				User: "provider-admin", Tenant: "system", PlatformScoped: true,
+			})
+			response, err := server.List(caller, &publicv1.AuditRecordsListRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetItems()).To(HaveLen(1))
+			item := response.GetItems()[0]
+			Expect(proto.Equal(item.GetActor(), expected)).To(BeTrue(),
+				"actor snapshot must not depend on live identity resources or system-reference redaction")
+			Expect(item.GetRequestId()).To(Equal("actor-request"))
+			Expect(item.GetOutcome()).To(Equal("OK"))
+
+			var stored []byte
+			Expect(suiteTx.QueryRow(ctx, `select data from audit_records where id = $1`,
+				"actor-event").Scan(&stored)).To(Succeed())
+			persisted := &privatev1.AuditRecord{}
+			Expect(protojson.Unmarshal(stored, persisted)).To(Succeed())
+			Expect(proto.Equal(persisted.GetActor(), actor)).To(BeTrue())
+		},
+		Entry("no actor", (*privatev1.AuditActor)(nil), (*publicv1.AuditActor)(nil)),
+		Entry("empty actor", &privatev1.AuditActor{}, &publicv1.AuditActor{}),
+		Entry("tenant user",
+			&privatev1.AuditActor{Subject: &privatev1.AuditActor_User{User: &privatev1.UserReference{
+				Id: "user-id", Name: "alice", Project: "team", Tenant: "tenant-a",
+			}}},
+			&publicv1.AuditActor{Subject: &publicv1.AuditActor_User{User: &publicv1.UserReference{
+				Id: "user-id", Name: "alice", Project: "team", Tenant: "tenant-a",
+			}}},
+		),
+		Entry("platform service client represented as a system user",
+			&privatev1.AuditActor{Subject: &privatev1.AuditActor_User{User: &privatev1.UserReference{
+				Name: "service-account-osac-admin", Tenant: "system",
+			}}},
+			&publicv1.AuditActor{Subject: &publicv1.AuditActor_User{User: &publicv1.UserReference{
+				Name: "service-account-osac-admin", Tenant: "system",
+			}}},
+		),
+		Entry("system service account",
+			&privatev1.AuditActor{Subject: &privatev1.AuditActor_ServiceAccount{ServiceAccount: &privatev1.ServiceAccountReference{
+				Id: "system-account-id", Name: "platform-worker", Tenant: "system",
+			}}},
+			&publicv1.AuditActor{Subject: &publicv1.AuditActor_ServiceAccount{ServiceAccount: &publicv1.ServiceAccountReference{
+				Id: "system-account-id", Name: "platform-worker", Tenant: "system",
+			}}},
+		),
+		Entry("tenant service account",
+			&privatev1.AuditActor{Subject: &privatev1.AuditActor_ServiceAccount{ServiceAccount: &privatev1.ServiceAccountReference{
+				Id: "tenant-account-id", Name: "automation", Tenant: "tenant-a",
+			}}},
+			&publicv1.AuditActor{Subject: &publicv1.AuditActor_ServiceAccount{ServiceAccount: &publicv1.ServiceAccountReference{
+				Id: "tenant-account-id", Name: "automation", Tenant: "tenant-a",
+			}}},
+		),
+	)
+
+	It("preserves an authorized actor without exposing system targets or another tenant's records", func() {
+		record := &privatev1.AuditRecord{}
+		record.SetActor(&privatev1.AuditActor{Subject: &privatev1.AuditActor_User{
+			User: &privatev1.UserReference{Name: "platform-worker", Tenant: "system"},
+		}})
+		record.SetTargetUser(&privatev1.UserReference{
+			Id: "protected-user-id", Name: "protected-user", Tenant: "system",
+		})
+		seedRecord("visible-event", testTenant, record)
+		seedRecord("foreign-event", "other-tenant", record)
+
+		server, err := NewAuditRecordsServer().SetLogger(logger).Build()
+		Expect(err).ToNot(HaveOccurred())
+		caller := auth.ContextWithSubject(ctx, &auth.Subject{User: "reader", Tenant: testTenant})
+		response, err := server.List(caller, &publicv1.AuditRecordsListRequest{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetTotal()).To(Equal(int32(1)))
+		Expect(response.GetItems()).To(HaveLen(1))
+		item := response.GetItems()[0]
+		Expect(item.GetId()).To(Equal("visible-event"))
+		Expect(item.GetActor().GetUser().GetName()).To(Equal("platform-worker"))
+		Expect(item.GetActor().GetUser().GetTenant()).To(Equal("system"))
+		Expect(item.GetTargetUser()).ToNot(BeNil())
+		Expect(item.GetTargetUser().GetId()).To(BeEmpty())
+		Expect(item.GetTargetUser().GetName()).To(BeEmpty())
+		Expect(item.GetTargetUser().GetTenant()).To(BeEmpty())
+
+		response, err = server.List(caller, &publicv1.AuditRecordsListRequest{
+			Filter: proto.String(`this.metadata.tenant == 'other-tenant'`),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetTotal()).To(BeZero())
+		Expect(response.GetItems()).To(BeEmpty())
+	})
 
 	It("lists only records owned by the authorized tenant before filtering and paging", func() {
 		seed("a-1", "tenant-a", "shared-request", "create")

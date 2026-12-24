@@ -48,8 +48,6 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	if len(req.Components) == 0 {
 		return Result{}, fmt.Errorf("pricing: request has no components")
 	}
-	resolutions := make(map[string]*resolution)
-	components := make([]ComponentResult, 0, len(req.Components))
 	for _, c := range req.Components {
 		if c.Service == "" || c.Dimension == "" {
 			return Result{}, fmt.Errorf("pricing: component requires a service and a dimension name")
@@ -58,9 +56,72 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 			return Result{}, fmt.Errorf(
 				"pricing: component %s/%s has no configured value for its required dimension", c.Service, c.Dimension)
 		}
+	}
+	resolutions := make(map[string]*resolution)
+	if req.Currency == "" {
+		req.Currency = r.resolveCurrency(ctx, req.Components, resolutions)
+	} else {
+		req.Currency = strings.ToUpper(req.Currency)
+	}
+	components := make([]ComponentResult, 0, len(req.Components))
+	for _, c := range req.Components {
 		components = append(components, r.resolveComponent(ctx, req, c, resolutions))
 	}
-	return Result{Components: components, Aggregate: aggregate(components)}, nil
+	result := Result{Components: components, Aggregate: aggregate(components)}
+	if req.Currency != "" {
+		result.Currency = req.Currency
+	}
+	return result, nil
+}
+
+// resolveCurrency returns the single current rate-card currency all services share, so one request is priced in one
+// currency. It returns "" when any service's currency read fails, does not list exactly one current currency, or
+// disagrees with another service; the affected services record that in currencyOutcome.
+func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRequest,
+	resolutions map[string]*resolution) string {
+	seenServices := make(map[string]struct{}, len(components))
+	currency := ""
+	consistent := true
+	for _, component := range components {
+		if _, seen := seenServices[component.Service]; seen {
+			continue
+		}
+		seenServices[component.Service] = struct{}{}
+		res := r.resolveService(ctx, component.Service, resolutions)
+		if res.serviceOutcome.failed {
+			continue
+		}
+		currencies, err := r.adapter.ListServiceRateCardCurrencies(ctx, res.svc)
+		if err != nil {
+			state, reason := classifyProviderError(err)
+			res.currencyOutcome = readOutcome{failed: true, state: state, reason: reason}
+			consistent = false
+			continue
+		}
+		if len(currencies) != 1 {
+			res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyUnresolved}
+			consistent = false
+			continue
+		}
+		resolvedCurrency := strings.ToUpper(currencies[0])
+		if currency == "" {
+			currency = resolvedCurrency
+		} else if currency != resolvedCurrency {
+			res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyMismatch}
+			consistent = false
+		}
+	}
+	if !consistent {
+		if currency != "" {
+			for _, component := range components {
+				if res, ok := resolutions[component.Service]; ok && !res.currencyOutcome.failed {
+					res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyMismatch}
+				}
+			}
+		}
+		return ""
+	}
+	return currency
 }
 
 // aggregate implements the precedence documented on the Aggregate type: UNAVAILABLE/AMBIGUOUS beats GAP
@@ -87,14 +148,17 @@ func aggregate(components []ComponentResult) Aggregate {
 func (r *Resolver) resolveComponent(ctx context.Context, req Request, c ComponentRequest,
 	resolutions map[string]*resolution) ComponentResult {
 	result := ComponentResult{Service: c.Service, Dimension: c.Dimension}
-	if req.Currency == "" {
-		result.State, result.Reason = StateUnavailable, ReasonCurrencyUnresolved
-		return result
-	}
-
 	res := r.resolveService(ctx, c.Service, resolutions)
 	if res.serviceOutcome.failed {
 		result.State, result.Reason = res.serviceOutcome.state, res.serviceOutcome.reason
+		return result
+	}
+	if res.currencyOutcome.failed {
+		result.State, result.Reason = res.currencyOutcome.state, res.currencyOutcome.reason
+		return result
+	}
+	if req.Currency == "" {
+		result.State, result.Reason = StateUnavailable, ReasonCurrencyUnresolved
 		return result
 	}
 	attrID, attrMatch := attributeID(res.attrs, c.Dimension)
@@ -145,6 +209,8 @@ type resolution struct {
 	attrs []billing.PriceableAttribute
 	// serviceOutcome is the classified outcome of the service lookup and the attribute listing.
 	serviceOutcome readOutcome
+	// currencyOutcome is the classified outcome of the currency read; all services must share one currency.
+	currencyOutcome readOutcome
 	// cardRead marks that the rate-card read has run; cardOutcome is its classified outcome and card its data.
 	cardRead    bool
 	cardOutcome readOutcome

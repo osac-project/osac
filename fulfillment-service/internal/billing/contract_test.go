@@ -81,6 +81,8 @@ func seededM360() (*m360Server, billing.Adapter) {
 			_, _ = w.Write([]byte(page(`[{"Id":"svc-1","Name":"GPU Hours"},{"Id":"svc-2","Name":"GPU Hours Extra"}]`)))
 		case "/services/svc-1/priceable-attributes":
 			_, _ = w.Write([]byte(page(`[{"id":"dim-1","name":"gpu_hours","dimensionDataType":"NUMBER"}]`)))
+		case "/services/svc-1/rate-cards":
+			_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true}],"page":0,"size":20,"totalElements":1,"totalPages":1}`))
 		case "/services/svc-1/rate-cards/USD":
 			_, _ = w.Write([]byte(`{"currency":"USD","rows":[{"priceDimId":"dim-1","priceMethod":"QUANTITY","unitRate":0.25}]}`))
 		default:
@@ -164,6 +166,9 @@ var _ = Describe("Adapter contract", func() {
 				attrs, err := adapter.ListPriceableAttributes(ctx, svc)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(attrs).To(Equal([]billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}))
+				currencies, err := adapter.ListServiceRateCardCurrencies(ctx, svc)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(currencies).To(Equal([]string{"USD"}))
 				card, err := adapter.GetServiceRateCard(ctx, svc, "USD")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(card).To(Equal(billing.RateCard{Currency: "USD",

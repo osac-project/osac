@@ -156,6 +156,7 @@ func (r *NodePoolReconciler) reconcileWorkers(
 	}
 
 	observePoolVersion(next, worker, targetVersion)
+	setUpdatingVersionCondition(next, targetVersion)
 	next.Status.Replicas = worker.Status.AvailableReplicas
 
 	return r.patchStatus(ctx, pool, next)

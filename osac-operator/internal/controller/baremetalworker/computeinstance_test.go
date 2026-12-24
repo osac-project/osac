@@ -156,17 +156,61 @@ func computeStageHarness() (*Reconciler, *computeStageClient, *v1alpha1.ClusterO
 		CreationTimestamp: now, AttemptStartedAt: &now,
 	}}
 	Expect(r.Status().Update(ctx, co)).To(Succeed())
+	base.cluster = privatev1.Cluster_builder{
+		Id:       co.Labels[clusterOrderIDLabel],
+		Metadata: privatev1.Metadata_builder{Tenant: "tenant"}.Build(),
+		Spec: privatev1.ClusterSpec_builder{NodeSets: map[string]*privatev1.ClusterNodeSet{
+			"vm-workers": privatev1.ClusterNodeSet_builder{
+				VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+					InstanceType: privatev1.InstanceTypeReference_builder{
+						Id: "vm-type", Name: "vm-worker", Tenant: sharedTenant, Shared: true,
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}}.Build(),
+	}.Build()
 	fc := &computeStageClient{nodeSetClient: base}
 	r.fulfillment = fc
 	return r, fc, co, workerCreationInputs{image: privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), ignition: []byte("discovery-ignition")}
 }
 
 var _ = Describe("shared ComputeInstance creation and recovery", func() {
+	DescribeTable("preserves the selected VM instance type", func(ref *privatev1.InstanceTypeReference) {
+		_, fc, co, inputs := computeStageHarness()
+		fc.cluster.GetSpec().GetNodeSets()["vm-workers"].GetVirtualMachine().SetInstanceType(ref)
+		fc.cluster.GetSpec().GetNodeSets()["sibling"] = privatev1.ClusterNodeSet_builder{
+			VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+				InstanceType: privatev1.InstanceTypeReference_builder{
+					Id: "sibling-vm-type", Name: ref.GetName(), Tenant: "other-tenant", Project: "other-project",
+				}.Build(),
+			}.Build(),
+		}.Build()
+		request, err := (computeWorkerAdapter{}).buildCreateRequest(workerCreateParams{
+			Order: co, Cluster: fc.cluster, NodeRequest: co.Spec.NodeRequests[0],
+			Name: co.Status.Workers[0].Instance.Name, Image: inputs.image, Ignition: string(inputs.ignition),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		got := request.GetSpec().GetInstanceType()
+		Expect(proto.Equal(got, ref)).To(BeTrue(), "got %v, want %v", got, ref)
+		Expect(got).NotTo(BeIdenticalTo(ref))
+	},
+		Entry("shared type", privatev1.InstanceTypeReference_builder{
+			Id: "shared-vm-type", Name: "vm-worker", Tenant: sharedTenant, Shared: true,
+		}.Build()),
+		Entry("same-named tenant/project type", privatev1.InstanceTypeReference_builder{
+			Id: "tenant-vm-type", Name: "vm-worker", Tenant: "tenant", Project: "project",
+		}.Build()),
+	)
+
 	It("retains and creates initial VM capacity independently per NodeSet", func() {
 		ctx := context.Background()
 		r, fc, co, inputs := computeStageHarness()
 		first, second := computeNodeRequest("vm-worker", 2), computeNodeRequest("vm-worker", 1)
 		first.NodeSet, second.NodeSet = "compute", "batch"
+		nodeSet := fc.cluster.GetSpec().GetNodeSets()["vm-workers"]
+		fc.cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
+			first.NodeSet: nodeSet, second.NodeSet: nodeSet,
+		})
 		co.Spec.NodeRequests = []v1alpha1.NodeRequest{first, second}
 		Expect(r.Update(ctx, co)).To(Succeed())
 		co.Status.Workers = nil
@@ -174,7 +218,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		added, err := r.reserveWorkerSlots(ctx, co)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(added).To(BeTrue())
-		Expect(setWorkerSummary(co)).To(Succeed())
+		setWorkerSummary(co)
 		assertWorkerCounts(co, 3, 0, 0)
 		for range 4 {
 			Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
@@ -188,7 +232,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		Expect(fc.created).To(HaveLen(3))
 		Expect(fc.reservationMissing).To(BeFalse())
 		Expect(co.Status.Workers).To(HaveLen(3))
-		Expect(setWorkerSummary(co)).To(Succeed())
+		setWorkerSummary(co)
 		assertWorkerCounts(co, 3, 3, 0)
 		for i := range co.Status.Workers {
 			w := &co.Status.Workers[i]
@@ -198,7 +242,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 				w.Phase = workerPhaseReady
 			}
 		}
-		Expect(setWorkerSummary(co)).To(Succeed())
+		setWorkerSummary(co)
 		assertWorkerCounts(co, 3, 3, 2)
 		Expect(requestedWorkersByNodeSet(co)).To(Equal(map[string]int64{"compute": 2, "batch": 1}))
 		Expect(allocateMissingWorkerSlots(co)).To(Succeed())
@@ -221,7 +265,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		Expect(fc.created).To(HaveLen(1))
 		spec := fc.created[0].GetSpec()
 		Expect(spec.GetTemplate().GetId()).To(Equal("osac.templates.ocp_virt_vm"))
-		Expect(spec.GetInstanceType().GetName()).To(Equal("vm-worker"))
+		Expect(proto.Equal(spec.GetInstanceType(), fc.cluster.GetSpec().GetNodeSets()["vm-workers"].GetVirtualMachine().GetInstanceType())).To(BeTrue())
 		Expect(spec.GetDiskImage().GetId()).To(Equal("rhcos"))
 		Expect(spec.GetUserDataSource().GetInline()).To(Equal(string(inputs.ignition)))
 		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
@@ -231,6 +275,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		observed, _, err := restarted.observeWorkerResources(ctx, co)
 		Expect(err).NotTo(HaveOccurred())
 		prev = co.Status.Workers[0]
+		fc.cluster.GetSpec().SetNodeSets(nil)
 		stop, _, err = restarted.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, restarted, co), &co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, observed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stop).To(BeTrue())
@@ -256,9 +301,12 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		Expect(co.Status.Workers[0].LastFailureReason).To(Equal("ComputeInstanceCreateRejected"))
 	})
 
-	DescribeTable("validates VM creation inputs before recording Attempted", func(image *privatev1.DiskImageReference, ignition []byte) {
+	DescribeTable("validates VM creation inputs before recording Attempted", func(image *privatev1.DiskImageReference, ignition []byte, changeCluster func(*privatev1.Cluster)) {
 		ctx := context.Background()
 		r, fc, co, _ := computeStageHarness()
+		if changeCluster != nil {
+			changeCluster(fc.cluster)
+		}
 		prev := co.Status.Workers[0]
 		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev,
 			workerCreationInputs{image: image, ignition: ignition}, &workerObservation{
@@ -273,7 +321,16 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved))
 	},
-		Entry("missing image", nil, []byte("ignition")),
-		Entry("missing Ignition", privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), []byte(nil)),
+		Entry("missing image", nil, []byte("ignition"), nil),
+		Entry("missing Ignition", privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), []byte(nil), nil),
+		Entry("missing NodeSet", privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), []byte("ignition"), func(cluster *privatev1.Cluster) {
+			cluster.GetSpec().SetNodeSets(nil)
+		}),
+		Entry("unresolved type", privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), []byte("ignition"), func(cluster *privatev1.Cluster) {
+			cluster.GetSpec().GetNodeSets()["vm-workers"].GetVirtualMachine().GetInstanceType().SetId("")
+		}),
+		Entry("mismatched type name", privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), []byte("ignition"), func(cluster *privatev1.Cluster) {
+			cluster.GetSpec().GetNodeSets()["vm-workers"].GetVirtualMachine().GetInstanceType().SetName("other-worker")
+		}),
 	)
 })

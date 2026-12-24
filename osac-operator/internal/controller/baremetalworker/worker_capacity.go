@@ -278,7 +278,7 @@ func (r *Reconciler) createSelectedWorker(
 			return false, ctrl.Result{}, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nr.NodeSet)
 		}
 	case v1alpha1.WorkerKindComputeInstance:
-		if err := validateComputeWorkerCreate(workerCreateParams{NodeRequest: *nr, Image: inputs.image, Ignition: ignitionRaw}); err != nil {
+		if _, err := validateComputeWorkerCreate(workerCreateParams{Cluster: cluster, NodeRequest: *nr, Image: inputs.image, Ignition: ignitionRaw}); err != nil {
 			return false, ctrl.Result{}, err
 		}
 	}

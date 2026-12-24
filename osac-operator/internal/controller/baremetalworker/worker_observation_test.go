@@ -109,6 +109,26 @@ var _ = Describe("Invocation-local fallback Get caching", func() {
 			Expect(fc.gets).To(Equal(1), "fallback Gets=%d, want 1", fc.gets)
 		})
 	}
+
+	It("continues MAC discovery after an instance read fails", func() {
+		ctx := context.Background()
+		r, fc, co := bmiStageHarness(workerPhaseWaitingForAgent, "recorded-id")
+		fc.getErr = status.Error(codes.Internal, "read failed")
+		healthy := ownedBMIFixture(co, "healthy", "healthy-id")
+		healthy.SetStatus(privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{
+			Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: proofMAC}.Build()},
+		}.Build()}.Build())
+		workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
+		workers = append(workers, newWorkerStatus("standard", "standard", "healthy", "healthy-id", workerPhaseWaitingForAgent))
+		observed := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{healthy})
+
+		for range 2 {
+			macs := r.observeWorkerMACs(ctx, workers, observed)
+			Expect(macs[workers[0].Name]).To(BeEmpty())
+			Expect(macs[workers[1].Name]).To(Equal([]string{proofMAC}))
+		}
+		Expect(fc.gets).To(Equal(1))
+	})
 })
 
 var _ = It("shares one fallback ComputeInstance Get across worker observations", func() {
@@ -233,28 +253,30 @@ var _ = It("keeps identical BM and VM names, IDs and attachment keys separate", 
 	Expect(vmFacts.discoveryMACs).To(Equal([]string{"02:00:00:00:00:02"}))
 })
 
-var _ = It("selects the ComputeInstance discovery interface without physical attachment reads", func() {
+var _ = DescribeTable("selects the ComputeInstance discovery interface without physical attachment reads", func(enabled bool) {
 	ctx := context.Background()
 	co := &v1alpha1.ClusterOrder{Name: "order"}
-	for _, enabled := range []bool{false, true} {
-		r := &Reconciler{NetworkingProvisioningEnabled: enabled}
-		ci := readyComputeFixture(co, time.Now(), enabled)
-		ci.GetStatus().SetInterfaces(append(ci.GetStatus().GetInterfaces(),
-			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "secondary", MacAddress: "00:11:22:33:44:55"}.Build()))
-		observed := indexWorkerComputes(r, ci)
-		co.Spec.SupportsAutomaticCaaSEndpoints = true
-		indexed := observed.instances[v1alpha1.WorkerKindComputeInstance]
-		_, err := indexed.adapter.NewObserver(ctx, co)
-		Expect(err).NotTo(HaveOccurred())
-		worker := v1alpha1.WorkerStatus{Name: "worker", Kind: v1alpha1.WorkerKindComputeInstance, Phase: workerPhaseWaitingForAgent,
-			Instance: v1alpha1.WorkerInstanceReference{ID: ci.GetId()}}
-		macs := r.observeWorkerMACs(ctx, []v1alpha1.WorkerStatus{worker}, observed)
-		Expect(macs[worker.Name]).To(Equal([]string{proofMAC}))
-		ci.GetStatus().SetInterfaces(ci.GetStatus().GetInterfaces()[1:])
-		macs = r.observeWorkerMACs(ctx, []v1alpha1.WorkerStatus{worker}, observed)
-		Expect(macs[worker.Name]).To(BeEmpty())
-	}
-})
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	r := &Reconciler{NetworkingProvisioningEnabled: enabled}
+	ci := readyComputeFixture(co, time.Now(), enabled)
+	ci.GetStatus().SetInterfaces(append(ci.GetStatus().GetInterfaces(),
+		privatev1.ComputeInstanceInterfaceStatus_builder{Name: "secondary", MacAddress: "00:11:22:33:44:55"}.Build()))
+	observed := indexWorkerComputes(r, ci)
+	indexed := observed.instances[v1alpha1.WorkerKindComputeInstance]
+	observer, err := indexed.adapter.NewObserver(ctx, co)
+	Expect(err).NotTo(HaveOccurred())
+	indexed.observer = observer
+	worker := v1alpha1.WorkerStatus{Name: "worker", Kind: v1alpha1.WorkerKindComputeInstance, Phase: workerPhaseWaitingForAgent,
+		Instance: v1alpha1.WorkerInstanceReference{ID: ci.GetId()}}
+	macs := r.observeWorkerMACs(ctx, []v1alpha1.WorkerStatus{worker}, observed)
+	Expect(macs[worker.Name]).To(Equal([]string{proofMAC}))
+	ci.GetStatus().SetInterfaces(ci.GetStatus().GetInterfaces()[1:])
+	macs = r.observeWorkerMACs(ctx, []v1alpha1.WorkerStatus{worker}, observed)
+	Expect(macs[worker.Name]).To(BeEmpty())
+},
+	Entry("networking enabled", true),
+	Entry("networking disabled", false),
+)
 
 var _ = It("preserves bare-metal worker failure behavior through instance observation", func() {
 	ctx := context.Background()
@@ -356,34 +378,36 @@ var _ = Describe("ComputeInstance provisioning failure observation", func() {
 		Expect(workers[0].Phase).To(Equal(workerPhaseFailed))
 	})
 
-	It("retains VM workers while provisioning retries are pending or running", func() {
+	DescribeTable("retains VM workers while provisioning retries are pending or running", func(reason string) {
 		ci.GetStatus().SetLastProvisioningFailure(failure)
 		condition := computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED)
 		condition.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
-		for _, reason := range []string{"RetryScheduled", "RetryRunning"} {
-			condition.SetReason(reason)
-			workers, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(workers[0].Phase).To(Equal(workerPhaseWaitingForAgent))
-			Expect(workers[0].LastFailureReason).To(BeEmpty())
-		}
-	})
+		condition.SetReason(reason)
+		workers, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(workers[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+		Expect(workers[0].LastFailureReason).To(BeEmpty())
+	},
+		Entry("retry scheduled", "RetryScheduled"),
+		Entry("retry running", "RetryRunning"),
+	)
 
-	It("keeps Agent-associated workers in the installation lifecycle", func() {
+	DescribeTable("keeps Agent-associated workers in the installation lifecycle", func(installed bool, phase string) {
 		ci.GetStatus().SetLastProvisioningFailure(failure)
 		condition := computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED)
 		condition.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
 		condition.SetReason(v1alpha1.ReasonProvisioningFailed)
-		for _, installed := range []bool{false, true} {
-			agent := agentPhaseFixture("worker", installed)
-			observed.agents.Items = []unstructured.Unstructured{*agent}
-			workers, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(workers[0].Phase).NotTo(Equal(workerPhaseFailed))
-			Expect(workers[0].Agent.UID).To(Equal(string(agent.GetUID())))
-			Expect(workers[0].LastFailureReason).To(BeEmpty())
-		}
-	})
+		agent := agentPhaseFixture("worker", installed)
+		observed.agents.Items = []unstructured.Unstructured{*agent}
+		workers, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(workers[0].Phase).To(Equal(phase))
+		Expect(workers[0].Agent.UID).To(Equal(string(agent.GetUID())))
+		Expect(workers[0].LastFailureReason).To(BeEmpty())
+	},
+		Entry("installing", false, workerPhaseBinding),
+		Entry("installed", true, workerPhaseReady),
+	)
 
 	It("preserves worker state when the ComputeInstance read fails", func() {
 		r.fulfillment = &computeStageClient{getErr: status.Error(codes.Unavailable, "read failed")}

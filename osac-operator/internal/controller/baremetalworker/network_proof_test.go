@@ -355,7 +355,12 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 		Expect(changed).To(BeTrue())
 		Expect(workers[0].RegistrationDeadline.Time).To(Equal(now.Add(r.AgentRegistrationTimeout)))
 		deadline := workers[0].RegistrationDeadline.DeepCopy()
-		computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY).SetLastTransitionTime(timestamppb.New(now.Add(time.Hour)))
+		ci.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
+			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "tenant", MacAddress: proofMAC, IpAddress: proofLease}.Build(),
+		})
+		networkReady := computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY)
+		networkReady.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_TRUE)
+		networkReady.SetLastTransitionTime(timestamppb.New(now.Add(time.Hour)))
 		_, changed, err = r.extendRegistrationDeadlines(ctx, co, workers, observed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeFalse())

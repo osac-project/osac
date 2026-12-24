@@ -28,7 +28,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"testing"
 	"time"
 
 	"crypto/x509"
@@ -60,34 +59,32 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func TestVMWorkersRequireDiscoveryIgnitionPublication(t *testing.T) {
-	ctx := context.Background()
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "tenant", UID: "order-uid"},
-		Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{{NodeSet: "workers", NumberOfNodes: 1,
-			VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"}}}}}
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(assistedservice.InfraEnvGroupVersionKind(), &unstructured.Unstructured{})
-	kube := fake.NewClientBuilder().WithScheme(scheme).Build()
-	r := &ClusterOrderReconciler{Client: kube}
-	if _, check, err := r.infraEnvDiscoveryIgnitionURL(ctx, co); err != nil || check.ready {
-		t.Fatalf("missing VM InfraEnv: ready=%v, err=%v", check.ready, err)
-	}
-	infraEnv := assistedservice.NewInfraEnvObject()
-	infraEnv.SetName(assistedservice.InfraEnvName(co.Name))
-	infraEnv.SetNamespace(co.Namespace)
-	infraEnv.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "ClusterOrder", Name: co.Name, UID: co.UID, Controller: ptr.To(true)}})
-	if err := unstructured.SetNestedField(infraEnv.Object, "https://assisted.example.test/discovery", "status", "bootArtifacts", "discoveryIgnitionURL"); err != nil {
-		t.Fatal(err)
-	}
-	if err := kube.Create(ctx, infraEnv); err != nil {
-		t.Fatal(err)
-	}
-	if url, check, err := r.infraEnvDiscoveryIgnitionURL(ctx, co); err != nil || !check.ready || url == nil {
-		t.Fatalf("published VM InfraEnv: ready=%v, URL=%v, err=%v", check.ready, url, err)
-	}
-}
-
 var _ = Describe("ClusterOrder management publication", func() {
+	It("requires discovery ignition publication for VM workers", func() {
+		ctx := context.Background()
+		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "tenant", UID: "order-uid"},
+			Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{{NodeSet: "workers", NumberOfNodes: 1,
+				VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"}}}}}
+		scheme := runtime.NewScheme()
+		scheme.AddKnownTypeWithName(assistedservice.InfraEnvGroupVersionKind(), &unstructured.Unstructured{})
+		kube := fake.NewClientBuilder().WithScheme(scheme).Build()
+		r := &ClusterOrderReconciler{Client: kube}
+		_, check, err := r.infraEnvDiscoveryIgnitionURL(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(check.ready).To(BeFalse())
+
+		infraEnv := assistedservice.NewInfraEnvObject()
+		infraEnv.SetName(assistedservice.InfraEnvName(co.Name))
+		infraEnv.SetNamespace(co.Namespace)
+		infraEnv.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "ClusterOrder", Name: co.Name, UID: co.UID, Controller: ptr.To(true)}})
+		Expect(unstructured.SetNestedField(infraEnv.Object, "https://assisted.example.test/discovery", "status", "bootArtifacts", "discoveryIgnitionURL")).To(Succeed())
+		Expect(kube.Create(ctx, infraEnv)).To(Succeed())
+		url, check, err := r.infraEnvDiscoveryIgnitionURL(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(check.ready).To(BeTrue())
+		Expect(url).NotTo(BeNil())
+	})
+
 	It("ignores a TLS connection close error after a successful handshake", func() {
 		certificateServer := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		DeferCleanup(certificateServer.Close)

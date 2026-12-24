@@ -236,22 +236,17 @@ var _ = Describe("worker NodeSet validation", func() {
 })
 
 var _ = DescribeTable("checks desired worker count bounds",
-	func(requests []v1alpha1.NodeRequest, desired int32, wantErr error) {
+	func(requests []v1alpha1.NodeRequest, desired int32) {
 		co := &v1alpha1.ClusterOrder{Spec: v1alpha1.ClusterOrderSpec{NodeRequests: requests}}
-		summary, err := summarizeWorkerCounts(co, nil)
-		if wantErr != nil {
-			Expect(err).To(MatchError(wantErr))
-			return
-		}
-		Expect(err).NotTo(HaveOccurred())
+		summary := summarizeWorkerCounts(co, nil)
 		Expect(summary.desired).To(Equal(desired))
 	},
-	Entry("below the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32-1)}, int32(math.MaxInt32-1), nil),
-	Entry("at the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32)}, int32(math.MaxInt32), nil),
-	Entry("sum at the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32-1), nodeRequest("b", 1)}, int32(math.MaxInt32), nil),
-	Entry("above the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32+1)}, int32(0), errWorkerCountOverflow),
-	Entry("sum above the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32), nodeRequest("b", 1)}, int32(0), errWorkerCountOverflow),
-	Entry("nonpositive requests", []v1alpha1.NodeRequest{nodeRequest("a", 0), nodeRequest("b", -1), nodeRequest("c", 1)}, int32(1), nil),
+	Entry("below the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32-1)}, int32(math.MaxInt32-1)),
+	Entry("at the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32)}, int32(math.MaxInt32)),
+	Entry("sum at the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32-1), nodeRequest("b", 1)}, int32(math.MaxInt32)),
+	Entry("above the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32+1)}, int32(math.MaxInt32)),
+	Entry("sum above the limit", []v1alpha1.NodeRequest{nodeRequest("a", math.MaxInt32), nodeRequest("b", 1)}, int32(math.MaxInt32)),
+	Entry("nonpositive requests", []v1alpha1.NodeRequest{nodeRequest("a", 0), nodeRequest("b", -1), nodeRequest("c", 1)}, int32(1)),
 )
 
 var _ = It("ignores ClusterOrders without bare-metal requests", func() {

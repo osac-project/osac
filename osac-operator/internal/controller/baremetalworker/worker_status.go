@@ -103,9 +103,7 @@ func (r *Reconciler) updateWorkerStatus(
 	// with every worker write instead of lagging one reconcile behind it. The
 	// failure summary follows the same rule: a retired failed record stops
 	// reporting as soon as its retirement intent is durable.
-	if err := setWorkerSummary(next); err != nil {
-		return err
-	}
+	setWorkerSummary(next)
 	setWorkersFailedCondition(next)
 	setWorkersStalledCondition(next)
 	return r.patchStatusFromBase(ctx, co, next)
@@ -125,9 +123,7 @@ func (r *Reconciler) updateWorkerStatusWithAgent(
 	resetHealthyWorkers(log, co, workers, now)
 	next := co.DeepCopy()
 	next.Status.Workers = workers
-	if err := setWorkerSummary(next); err != nil {
-		return err
-	}
+	setWorkerSummary(next)
 	setWorkersFailedCondition(next)
 	setWorkersStalledCondition(next)
 	return r.patchStatusFromBase(ctx, co, next)
@@ -217,9 +213,7 @@ func (r *Reconciler) setFulfillmentServiceUnavailable(
 	})
 }
 
-// errWorkerCountOverflow reports a requested capacity that cannot be represented
-// in the status int32 count fields. Current schema limits keep this unreachable,
-// but the conversion is checked instead of silently wrapping.
+// errWorkerCountOverflow reports requested capacity beyond the int32 limit.
 var errWorkerCountOverflow = errors.New("requested worker capacity overflows int32")
 
 // workerCountSummary is the single desired/current/ready derivation shared by
@@ -232,27 +226,24 @@ type workerCountSummary struct {
 
 // setWorkerSummary stores the summary derived from the order's intent and its
 // own worker journal. It is the only place the three count fields are written.
-func setWorkerSummary(co *v1alpha1.ClusterOrder) error {
-	summary, err := summarizeWorkerCounts(co, co.Status.Workers)
-	if err != nil {
-		return err
-	}
+func setWorkerSummary(co *v1alpha1.ClusterOrder) {
+	summary := summarizeWorkerCounts(co, co.Status.Workers)
 	co.Status.DesiredWorkers = &summary.desired
 	co.Status.CurrentWorkers = &summary.current
 	co.Status.ReadyWorkers = &summary.ready
-	return nil
 }
 
 // summarizeWorkerCounts derives desired capacity from the requested NodeSets
 // and current/ready availability from the retained worker slots.
 //
 // Desired is the user's intent, independent of the status journal, so it is
-// visible before any reservation exists. Current counts retained slots that hold
+// visible before any reservation exists. It saturates at MaxInt32 so cleanup can
+// persist progress for overflowing requests. Current counts retained slots that hold
 // a verified instance identity in an active provisioning/binding/ready phase; ready
 // is the Ready subset. Identity-less reservations, Failed records, retiring
 // entries and capacity surplus never count, and readiness is partitioned per
 // NodeSet so surplus in one set cannot compensate for another.
-func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus) (workerCountSummary, error) {
+func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus) workerCountSummary {
 	// Cleanup uses saved workers even when desired requests are invalid.
 	var desired int32
 	for _, request := range co.Spec.NodeRequests {
@@ -260,7 +251,8 @@ func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerS
 			continue
 		}
 		if request.NumberOfNodes > math.MaxInt32-int(desired) {
-			return workerCountSummary{}, errWorkerCountOverflow
+			desired = math.MaxInt32
+			break
 		}
 		desired += int32(request.NumberOfNodes)
 	}
@@ -279,7 +271,7 @@ func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerS
 			summary.ready++
 		}
 	}
-	return summary, nil
+	return summary
 }
 
 // FormatWorkersFailed builds tenant-safe retry details from failed workers.

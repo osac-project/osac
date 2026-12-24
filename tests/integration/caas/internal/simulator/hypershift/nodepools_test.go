@@ -404,6 +404,9 @@ var _ = Describe("NodePool inputs and observations", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
 			Expect(pool.Status.Version).To(BeEmpty())
+			Expect(pool.Status.Conditions).To(ContainElement(And(
+				HaveField("Type", "UpdatingVersion"), HaveField("Status", corev1.ConditionTrue),
+			)))
 
 			set := &capiv1.MachineSet{}
 			Expect(c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: pool.Name}, set)).To(Succeed())
@@ -420,13 +423,6 @@ var _ = Describe("NodePool inputs and observations", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
 			Expect(pool.Status.Version).To(Equal("4.17.1"))
-			Expect(pool.Status.Conditions).To(ContainElement(And(
-				HaveField("Type", "UpdatingVersion"), HaveField("Status", corev1.ConditionTrue),
-			)))
-
-			_, err = r.Reconcile(ctx, request)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
 			Expect(pool.Status.Replicas).To(BeZero())
 			Expect(pool.Status.Conditions).To(ContainElement(And(
 				HaveField("Type", "UpdatingVersion"), HaveField("Status", corev1.ConditionFalse),

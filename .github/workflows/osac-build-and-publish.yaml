@@ -218,6 +218,7 @@ jobs:
           bare-metal-fulfillment-operator
           osac-metering
           osac-csi-driver
+          osac-notifications
           osac-ui
         )
 
@@ -478,6 +479,7 @@ jobs:
           ["bare-metal-fulfillment-operator"]="bare-metal-fulfillment-operator/charts/operator bare-metal-fulfillment-operator/charts/operator-crds"
           ["osac-metering"]="osac-metering/charts/osac-metering"
           ["osac-csi-driver"]="osac-csi-driver/charts/csi-driver osac-csi-driver/charts/csi-backends"
+          ["osac-notifications"]="osac-notifications/charts/osac-notifications"
           ["osac-ui"]="osac-ui/charts/ui"
         )
 
@@ -498,6 +500,7 @@ jobs:
           ["bare-metal-fulfillment-operator"]="bare-metal-fulfillment-operator/Containerfile"
           ["osac-metering"]="osac-metering/metering-service/Containerfile osac-metering/adapters/Containerfile.m360-adapter osac-metering/adapters/Containerfile.echo-adapter"
           ["osac-csi-driver"]="osac-csi-driver/Containerfile"
+          ["osac-notifications"]="osac-notifications/Containerfile"
           ["osac-ui"]="osac-ui/Containerfile"
         )
 
@@ -738,6 +741,13 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-csi-driver
+            version_arg: true
+          - name: osac-notifications
+            component: osac-notifications
+            dir: osac-notifications
+            target: image-build
+            push_target: image-push
+            image: ghcr.io/osac-project/osac-notifications
             version_arg: true
           - name: osac-ui
             component: osac-ui
@@ -1016,7 +1026,7 @@ jobs:
   #
   # One matrix row per component instead of one long sequential job: a
   # broken chart or promotion for a single component shows up as its own
-  # job in the Actions UI, and the 7 components run in parallel instead
+  # job in the Actions UI, and the 8 components run in parallel instead
   # of one after another. Each row only ever touches its OWN sub-chart's
   # files -- the umbrella chart's shared values.yaml is deliberately
   # re-stamped centrally afterward, in publish-umbrella's own single
@@ -1063,6 +1073,7 @@ jobs:
           - bare-metal-fulfillment-operator
           - osac-metering
           - osac-csi-driver
+          - osac-notifications
           - osac-ui
 
     steps:
@@ -1153,6 +1164,7 @@ jobs:
           bare-metal-fulfillment-operator) IMAGES=(ghcr.io/osac-project/bare-metal-fulfillment-operator) ;;
           osac-metering) IMAGES=(ghcr.io/osac-project/metering-service ghcr.io/osac-project/metering-m360-adapter ghcr.io/osac-project/metering-echo-adapter) ;;
           osac-csi-driver) IMAGES=(ghcr.io/osac-project/osac-csi-driver) ;;
+          osac-notifications) IMAGES=(ghcr.io/osac-project/osac-notifications) ;;
           # osac-ui uses the same bare SemVer target as every other component.
           # Historical v* tags came from the archived standalone publish job.
           osac-ui) IMAGES=(ghcr.io/osac-project/osac-ui) ;;
@@ -1190,6 +1202,7 @@ jobs:
           bare-metal-fulfillment-operator) CHART_DIRS=(bare-metal-fulfillment-operator/charts/operator bare-metal-fulfillment-operator/charts/operator-crds) ;;
           osac-metering) CHART_DIRS=(osac-metering/charts/osac-metering) ;;
           osac-csi-driver) CHART_DIRS=(osac-csi-driver/charts/csi-driver osac-csi-driver/charts/csi-backends) ;;
+          osac-notifications) CHART_DIRS=(osac-notifications/charts/osac-notifications) ;;
           osac-ui) CHART_DIRS=(osac-ui/charts/ui) ;;
         esac
 
@@ -1299,7 +1312,7 @@ jobs:
     # Re-stamps the umbrella's own values.yaml for every component at
     # once, in this job's single checkout -- see promote-and-publish's
     # module comment for why this can't safely happen per-component, in
-    # parallel, in 7 separate checkouts instead.
+    # parallel, in 8 separate checkouts instead.
     - name: Re-stamp umbrella values and dev CI overlay
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
@@ -1310,7 +1323,7 @@ jobs:
 
         UMBRELLA_VALUES="osac-installer/charts/osac/values.yaml"
 
-        for COMPONENT in osac-operator fulfillment-service osac-aap bare-metal-fulfillment-operator osac-metering osac-csi-driver osac-ui; do
+        for COMPONENT in osac-operator fulfillment-service osac-aap bare-metal-fulfillment-operator osac-metering osac-csi-driver osac-notifications osac-ui; do
           SUB_VERSION=$(jq -r --arg k "${COMPONENT}" '.[$k] // empty' <<<"${COMPONENT_VERSIONS}")
           if [[ -z "${SUB_VERSION}" ]]; then
             safe_component=$(_gha_sanitize_for_message "${COMPONENT}")
@@ -3579,6 +3592,7 @@ jobs:
           ["bare-metal-fulfillment-operator"]="bare-metal-fulfillment-operator/charts/operator"
           ["osac-metering"]="osac-metering/charts/osac-metering"
           ["osac-csi-driver"]="osac-csi-driver/charts/csi-driver"
+          ["osac-notifications"]="osac-notifications/charts/osac-notifications"
           ["osac-ui"]="osac-ui/charts/ui"
         )
         declare -A REGISTRY_IMAGES=(
@@ -3588,6 +3602,7 @@ jobs:
           ["bare-metal-fulfillment-operator"]="registry.stage.redhat.io/cloud-extensions/rhce-bare-metal-fulfillment-operator-rhel10"
           ["osac-metering"]="registry.stage.redhat.io/cloud-extensions/rhce-metering-service-rhel10"
           ["osac-csi-driver"]="registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-rhel10"
+          ["osac-notifications"]="registry.stage.redhat.io/cloud-extensions/rhce-osac-notifications-rhel10"
           ["osac-ui"]="registry.stage.redhat.io/cloud-extensions/rhce-ui-rhel10"
         )
 
@@ -3721,6 +3736,10 @@ jobs:
           osac-metering)
             TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.metering.image.repository = strenv(TARGET_REPO) | .metering.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
+            ;;
+          osac-notifications)
+            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+              yq -i '.notifications.image.repository = strenv(TARGET_REPO) | .notifications.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           esac
         done

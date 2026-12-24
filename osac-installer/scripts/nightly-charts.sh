@@ -36,6 +36,7 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
     "bare-metal-fulfillment-operator-crds:bare-metal-fulfillment-operator"
     "bare-metal-fulfillment-operator:bare-metal-fulfillment-operator"
     "osac-metering:osac-metering"
+    "osac-notifications:osac-notifications"
     "osac-ui:osac-ui"
 )
 
@@ -188,6 +189,10 @@ stamp_component_image_refs() {
             ;;
         osac-csi-driver)
             TAG_VALUE="${tag_value}" yq -i '.image.tag = strenv(TAG_VALUE)' "osac-csi-driver/charts/csi-driver/values.yaml"
+            ;;
+        osac-notifications)
+            TAG_VALUE="${tag_value}" yq -i '.image.tag = strenv(TAG_VALUE)' "osac-notifications/charts/osac-notifications/values.yaml"
+            stamp_umbrella_nested_field "${umbrella_values}" notifications image tag "${tag_value}"
             ;;
         osac-ui)
             # osac-ui/charts/ui/templates/deployment.yaml reads .Values.images.ui.

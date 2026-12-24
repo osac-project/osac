@@ -46,12 +46,12 @@ jobs:
       pull-requests: read
     # Use test-infra main's smoke-only workflow so its current fork-authorization
     # action is used; the full lab deploy remains in #915 and is not pulled in here.
-    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@088cc6498841b6ab8bd84bd9eb57f5d94eefd9ff
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@85ad73d6db460891504a7f2ae12ade735412f4f5
     with:
       deploy-suite: bmaas
       test-infra-repository: osac-project/osac-test-infra
-      test-infra-ref: 088cc6498841b6ab8bd84bd9eb57f5d94eefd9ff
-      test-infra-sha: 088cc6498841b6ab8bd84bd9eb57f5d94eefd9ff
+      test-infra-ref: 85ad73d6db460891504a7f2ae12ade735412f4f5
+      test-infra-sha: 85ad73d6db460891504a7f2ae12ade735412f4f5
       # The backend checks the PR head before provisioning and authorizes forks.
       pr-repository: ${{ inputs.pr-number != '' && inputs.repo || '' }}
       pr-sha: ${{ inputs.pr-number != '' && inputs.sha || '' }}

@@ -135,7 +135,6 @@ describe('UNREAD_INBOX_FILTER', () => {
       notifications: [
         makeNotification('unread-event', NotificationKind.EVENT, NotificationState.UNREAD),
         makeNotification('unread-quota', NotificationKind.QUOTA, NotificationState.UNREAD),
-        makeNotification('unread-meter', NotificationKind.METER, NotificationState.UNREAD),
         makeNotification('unread-billing', NotificationKind.BILLING, NotificationState.UNREAD),
         makeNotification(
           'unread-unspecified',
@@ -163,7 +162,6 @@ describe('UNREAD_INBOX_FILTER', () => {
     expect(INBOX_NOTIFICATION_KINDS).toEqual([
       NotificationKind.EVENT,
       NotificationKind.QUOTA,
-      NotificationKind.METER,
       NotificationKind.BILLING,
     ]);
     expect(INBOX_NOTIFICATION_KINDS).not.toContain(NotificationKind.ANNOUNCEMENT);

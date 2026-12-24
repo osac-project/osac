@@ -339,6 +339,10 @@
       ansible.builtin.assert:
         that:
           - _driver_release_info.status['values'].vendors.vast.enabled | bool
+          # The node plugins must follow VAST_VALIDATE_CERTS; the chart verifies by default.
+          - >-
+            (_driver_release_info.status['values'].vendors.vast.config.verifySsl | default('true') | bool)
+            == (lookup('env', 'VAST_VALIDATE_CERTS') | default('true', true) | bool)
           - >-
             ('vast=vast-csi-controller.osac-csi-backends.svc.cluster.local:' ~
             (_vast_service_fixture.resources[0].spec.ports[0].port | string))

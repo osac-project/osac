@@ -112,10 +112,12 @@ def caas_enabled() -> bool:
 
 
 def has_live_clusters() -> bool:
-    base_url = resolve_fulfillment_url()
+    # Check credentials first: with no token the endpoint question is
+    # moot, and the error must not depend on endpoint reachability.
     token = os.environ.get("AUTH_TOKEN", "")
-    if not base_url or not token:
+    if not token:
         raise RuntimeError("Fulfillment API credentials are unavailable")
+    base_url = resolve_fulfillment_url()
     query = urllib.parse.urlencode({"limit": 1})
     request = urllib.request.Request(f"{base_url}/api/private/v1/clusters?{query}")
     request.add_header("Authorization", f"Bearer {token}")

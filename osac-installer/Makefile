@@ -440,6 +440,16 @@ ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
 override INFRA_VALUES_EXTRA += -f values/vmaas-ci/multicluster-infra.yaml
 endif
 
+# A vmaas-ci source install runs the hub csi-driver from the checkout it
+# installs; a published chart (OSAC_CHART_OCI_REF) keeps its own stamped
+# aap.csiCharts. `override` keeps the append when INSTANCE_VALUES_EXTRA is set
+# on the command line.
+ifeq ($(PROFILE),vmaas-ci)
+ifeq ($(OSAC_CHART_OCI_REF),)
+override INSTANCE_VALUES_EXTRA += -f values/vmaas-ci/source-csi-driver.yaml
+endif
+endif
+
 # Caller-supplied values lists are data, never command text. Freezing the
 # final value verbatim (after every profile assignment and the multicluster
 # append above) means no Make expression in a command-line or environment

@@ -179,6 +179,23 @@ func IsAAPSecretReader(ctx context.Context) bool {
 	return claims["azp"] == aapSecretReaderClientID
 }
 
+// IsNotificationsClient reports whether the authorized caller is the
+// osac-notifications service client. The Secret server uses this to hold the
+// client to the signing-secret reader grant, like the AAP Secret reader.
+func IsNotificationsClient(ctx context.Context) bool {
+	subject, ok := ctx.Value(subjectContextKey).(*Subject)
+	method, _ := ctx.Value(authenticationMethodContextKey).(string)
+	if !ok || subject == nil || subject.User != "service-account-"+notificationsClientID || method != "jwt" {
+		return false
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	claims, _ := token.Claims.(jwt.MapClaims)
+	return claims["azp"] == notificationsClientID
+}
+
 // IsTenantAdmin reports whether the caller holds the built-in Tenant Admin Role in tenant.
 func IsTenantAdmin(ctx context.Context, tenant string) bool {
 	subject, present := SubjectFromContextOK(ctx)

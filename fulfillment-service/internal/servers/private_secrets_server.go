@@ -509,7 +509,7 @@ func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bo
 }
 
 func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (bool, error) {
-	if auth.IsAAPSecretReader(ctx) {
+	if auth.IsAAPSecretReader(ctx) || auth.IsNotificationsClient(ctx) {
 		return false, nil
 	}
 	return s.canManageTenantSystemSecrets(ctx)
@@ -531,7 +531,7 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	canReadAllCredentials := canManageTenantSystem && !auth.IsAAPSecretReader(ctx)
+	canReadAllCredentials := canManageTenantSystem && !auth.IsAAPSecretReader(ctx) && !auth.IsNotificationsClient(ctx)
 	if canReadAllCredentials {
 		return request, nil
 	}

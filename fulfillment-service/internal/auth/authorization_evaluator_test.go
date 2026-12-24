@@ -421,6 +421,54 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(decision.Allowed).To(BeFalse())
 		})
 
+		It("grants the notifications client the runtime and signing-secret permissions it calls", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			identity := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+
+			// Every private method the runtime calls: inbox fan-out, the
+			// matcher's subscription listing and delivery creation, and the
+			// worker's status writes.
+			for _, method := range []string{
+				privatev1.Notifications_Create_FullMethodName,
+				privatev1.NotificationSubscriptions_List_FullMethodName,
+				privatev1.NotificationSubscriptions_Get_FullMethodName,
+				privatev1.NotificationSubscriptions_Update_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_Create_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_List_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_Update_FullMethodName,
+				privatev1.Secrets_Get_FullMethodName,
+			} {
+				decision, err := evaluateAs(evaluator, ctx, identity, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), method)
+			}
+
+			// The signing-secret read is method-scoped: the dedicated reader
+			// role adds no other Secrets access.
+			decision, err := evaluateAs(evaluator, ctx, identity, privatev1.Secrets_List_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+
+			// And the ingest role carries no Secret permissions on its own:
+			// without the realm role no role is assigned at all.
+			withoutRole := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, withoutRole, privatev1.Secrets_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+		})
+
 		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())

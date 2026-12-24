@@ -14,16 +14,25 @@
 -- limitations under the License.
 --
 
--- Seed the platform role bound to the osac-notifications ingest client.
--- The client authenticates as the osac-notifications service account and is
--- bound to this role through its Keycloak realm role of the same name. The
--- ingest needs to create inbox notifications and to read subscriptions and
--- deliveries for subscription matching and webhook fan-out.
+-- Seed the platform roles bound to the osac-notifications client. The
+-- client authenticates as the osac-notifications service account and is
+-- bound to these roles through its Keycloak realm role of the same name.
+-- The ingest role covers the private API surface the runtime calls: inbox
+-- fan-out, subscription matching, and webhook delivery worker status
+-- writes. The signing-secret read is kept in a dedicated role that the
+-- evaluator assigns only on Secrets/Get, mirroring the aap-secret-reader
+-- grant, so the ingest role alone never widens Secret access.
 -- +goose Up
 insert into roles (id, name, tenant, data) values
 (
   '9e0a1b2c-3d4e-4f5a-6b7c-8d9e0f1a2b3e',
   'osac-notifications',
   'system',
-  '{"spec":{"title":"OSAC notifications","description":"Platform-scoped permissions for the osac-notifications ingest: create inbox notifications, read subscriptions and deliveries.","permissions":[{"service":"osac.private.notifications","methods":["create"]},{"service":"osac.private.notificationsubscriptions","methods":["get","list"]},{"service":"osac.private.notificationsubscriptiondeliveries","methods":["get","list","update"]}]},"status":{"state":"ROLE_STATE_READY"}}'
+  '{"spec":{"title":"OSAC notifications","description":"Platform-scoped permissions for the osac-notifications runtime: create inbox notifications, match webhook subscriptions, and update subscriptions and deliveries across tenants.","permissions":[{"service":"osac.private.notifications","methods":["create"]},{"service":"osac.private.notificationsubscriptions","methods":["get","list","update"]},{"service":"osac.private.notificationsubscriptiondeliveries","methods":["create","get","list","update"]}]},"status":{"state":"ROLE_STATE_READY"}}'
+),
+(
+  '5a5b5c5d-6e6f-4a5b-8c5d-9e5f0a5b5c5d',
+  'osac-notifications-secret-reader',
+  'system',
+  '{"spec":{"title":"OSAC notifications Secret reader","description":"Method-scoped grant for the osac-notifications client: read webhook signing Secrets through private Secrets/Get. The Secret server still denies it protected credential classes.","permissions":[{"service":"osac.private.secrets","methods":["get"]}]},"status":{"state":"ROLE_STATE_READY"}}'
 );

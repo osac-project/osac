@@ -1,0 +1,35 @@
+---
+# Bind the attachment's VM to one SecurityGroup policy. Input: k8s_only_sg_id.
+- name: Read the SecurityGroup policy
+  kubernetes.core.k8s_info:
+    api_version: networking.k8s.io/v1
+    kind: NetworkPolicy
+    namespace: "{{ k8s_only.namespace }}"
+    name: "osac-sg-{{ k8s_only_sg_id }}"
+  register: _k8s_only_bind_policy
+
+- name: Stop while the SecurityGroup policy does not exist
+  when: _k8s_only_bind_policy.resources | length == 0
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    k8s_only_stop:
+      message: >-
+        k8s_only apply_network_attachment: SecurityGroup {{ k8s_only_sg_id }} has no policy in
+        the VirtualNetwork namespace yet (its create has not completed); OSAC retries the task.
+      retryable: true
+
+- name: Stop when the policy belongs to something else
+  when: not (_k8s_only_bind_policy.resources[0] | osac.templates.k8s_only_owned('securitygroup', k8s_only_sg_id, k8s_only.tenant))
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    k8s_only_stop:
+      message: >-
+        k8s_only apply_network_attachment: NetworkPolicy osac-sg-{{ k8s_only_sg_id }} exists without
+        SecurityGroup {{ k8s_only_sg_id }}'s owner labels. A cluster administrator must remove it.
+      retryable: false
+
+- name: Add the VM to the SecurityGroup policy and keep its rules
+  ansible.builtin.include_tasks: _patch_policy.yaml
+  vars:
+    k8s_only_policy: "{{ _k8s_only_bind_policy.resources[0] }}"
+    k8s_only_patch: "{{ _k8s_only_bind_policy.resources[0] | osac.templates.k8s_only_membership_patch([k8s_only.target_id], []) }}"

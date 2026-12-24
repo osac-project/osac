@@ -43,11 +43,15 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 COLLECTIONS = HERE.parent.parent / "collections" / "ansible_collections"
-GATED_ROLES = {"netris": "osac/templates/roles/netris", "cudn_evpn": "osac/templates/roles/cudn_evpn"}
+GATED_ROLES = {
+    "netris": "osac/templates/roles/netris",
+    "cudn_evpn": "osac/templates/roles/cudn_evpn",
+    "k8s_only": "osac/templates/roles/k8s_only",
+}
 REPORTED_ROLES = "netris/controller/roles"
 PYTHON_FILES = (
     "plugins/filter/netris_contract.py",
-    "plugins/filter/cudn_evpn.py",
+    "plugins/filter/cudn.py",
     "plugins/modules/netris_external_ip.py",
     "plugins/module_utils/netris_external_ip.py",
 )

@@ -1,0 +1,495 @@
+"""Unit tests of the k8s_only Kubernetes Manager's pure logic.
+
+k8s_only is the fabric-less CUDN-based Kubernetes Manager: one namespace,
+baseline deny, one plain Layer 2 ClusterUserDefinedNetwork per VirtualNetwork
+on the cluster's default transport, and one NetworkPolicy per SecurityGroup.
+It shares the CUDN EVPN manager's ownership and policy logic without EVPN
+transport, VTEP, VNIs or route targets.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ROLE = ROOT / "collections/ansible_collections/osac/templates/roles/k8s_only"
+FILTER = ROOT / "collections/ansible_collections/osac/templates/plugins/filter/cudn.py"
+
+_spec = importlib.util.spec_from_file_location("cudn_filter", FILTER)
+assert _spec and _spec.loader
+ce = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ce)
+
+TENANT = "5d6a0f1e-2b3c-4d5e-8f90-a1b2c3d4e5f6"
+VN = "3f1c9a2e-7b4d-4e8a-9c6f-0d2e4b6a8c10"
+SUBNET = "8a2b4c6d-1e3f-4a5b-9c7d-2e4f6a8b0c12"
+SUBNET2 = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
+SG = "7b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
+SG2 = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2e"
+VM = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+VM2 = "0f1e2d3c-4b5a-4968-8776-655443322110"
+MANAGER = {"name": "k8s_only", "type": "kubernetes", "ansible_role": "osac.templates.k8s_only"}
+IPAM = {
+    "gateway_ipv4": "10.0.1.1",
+    "overlay_ipv4_cidrs": ["10.0.1.0/25", "10.0.1.128/26"],
+    "physical_ipv4_cidrs": ["10.0.1.192/26"],
+    "lb_vip_ipv4_cidrs": [],
+}
+
+
+def snapshot(kind: str, api_id: str, spec: dict | None = None, name: str | None = None) -> dict:
+    return {
+        "apiVersion": "osac.openshift.io/v1alpha1",
+        "kind": kind,
+        "id": api_id,
+        "metadata": {"name": name or f"{kind.lower()}-{api_id[:8]}", "namespace": "osac-networking",
+                     "uid": "0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b", "generation": 1},
+        "spec": spec if spec is not None else {},
+    }
+
+
+VN_SNAP = snapshot("VirtualNetwork", VN, {"ipv4Cidr": "10.0.0.0/16"}, "vn-a")
+
+
+def job(task: str, **overrides) -> dict:
+    """The osac_job_vars of one k8s_only task, as the operator builds them.
+
+    A k8s_only NetworkClass has no fabric manager, so there is no
+    network_segment and no VirtualNetwork l3Vni.
+    """
+    base: dict = {"manager": MANAGER, "task": task, "tenant": TENANT}
+    if task.endswith("virtual_network"):
+        base["resource"] = VN_SNAP
+    elif task.endswith("subnet"):
+        base.update(resource=snapshot("Subnet", SUBNET, {"ipv4Cidr": "10.0.1.0/24"}, "subnet-a"),
+                    virtual_network=VN_SNAP, ipam=IPAM)
+    elif task.endswith("security_group"):
+        base.update(resource=snapshot("SecurityGroup", SG, {
+            "ingressRules": [
+                {"protocol": "tcp", "portFrom": 22, "portTo": 22, "sourceCidr": "0.0.0.0/0"},
+                {"protocol": "udp", "portFrom": 5000, "portTo": 5100, "sourceCidr": "10.0.1.0/24"},
+                {"protocol": "all", "sourceCidr": "10.0.0.0/16"},
+            ],
+            "egressRules": [{"protocol": "all", "destinationCidr": "0.0.0.0/0"}],
+        }, "web"), virtual_network=VN_SNAP)
+    else:
+        base.update(
+            resource=snapshot("NetworkAttachment", VM, {"target": {"kind": "ComputeInstance", "id": VM}, "subnet": SUBNET}),
+            target={"kind": "ComputeInstance", "id": VM},
+            network_attachment={"subnet": SUBNET, "interface": {"type": "overlay"}, "security_group_ids": [SG]},
+            virtual_network=VN_SNAP,
+            subnet=snapshot("Subnet", SUBNET, {"ipv4Cidr": "10.0.1.0/24"}, "subnet-a"),
+        )
+    base.update(overrides)
+    return copy.deepcopy(base)
+
+
+def plan(task: str, **overrides) -> dict:
+    result = ce.k8s_only_plan(job(task, **overrides))
+    assert result["error"] is None, result["error"]
+    return result
+
+
+def error(task: str, **overrides) -> dict:
+    result = ce.k8s_only_plan(job(task, **overrides))
+    assert result["error"] is not None
+    return result["error"]
+
+
+# ---------------------------------------------------------------------------
+# Every task plans without fabric input
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("task", ce.TASKS)
+def test_every_task_plans(task: str) -> None:
+    p = plan(task)
+    assert p["task"] == task
+    assert "vtep_name" not in p
+
+
+def test_no_fabric_input_is_needed_or_synthesized() -> None:
+    plain = plan("create_subnet")["cudn_manifest"]
+    with_fabric = plan(
+        "create_subnet",
+        network_segment={"type": "evpn", "l2_vni": 10100},
+        virtual_network={**VN_SNAP, "status": {"l3Vni": 20001}},
+    )["cudn_manifest"]
+    assert with_fabric == plain
+
+
+def test_delete_subnet_needs_no_layout() -> None:
+    p = plan("delete_subnet", ipam=None)
+    assert p["cudn_name"] == f"osac-vn-{VN}" and p["subnet_id"] == SUBNET
+
+
+# ---------------------------------------------------------------------------
+# Namespace and baseline
+# ---------------------------------------------------------------------------
+
+
+def test_namespace_has_the_primary_network_and_k8s_only_labels_at_creation() -> None:
+    ns = plan("create_virtual_network")["namespace_manifest"]
+    assert ns["metadata"]["name"] == f"osac-vn-{VN}"
+    assert ns["metadata"]["labels"] == {
+        "k8s.ovn.org/primary-user-defined-network": "",
+        "osac.openshift.io/tenant": TENANT,
+        "osac.openshift.io/virtualnetwork-id": VN,
+        "osac.openshift.io/owner-kind": "virtualnetwork",
+        "osac.openshift.io/owner-id": VN,
+        "osac.openshift.io/k8s-manager": "k8s_only",
+    }
+    assert ns["metadata"]["annotations"] == {
+        "osac.openshift.io/tenant": TENANT,
+        "osac.openshift.io/owner-reference": "VirtualNetwork/vn-a",
+    }
+
+
+def test_baseline_denies_both_ways_except_dhcp() -> None:
+    baseline = plan("create_virtual_network")["baseline_manifest"]
+    assert baseline["metadata"]["namespace"] == f"osac-vn-{VN}"
+    assert baseline["spec"] == {
+        "podSelector": {},
+        "policyTypes": ["Ingress", "Egress"],
+        "ingress": [{"ports": [{"protocol": "UDP", "port": 68}]}],
+        "egress": [{"ports": [{"protocol": "UDP", "port": 67}]}],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Hub network
+# ---------------------------------------------------------------------------
+
+
+def test_cudn_is_a_plain_layer2_primary_network_without_evpn() -> None:
+    cudn = plan("create_subnet")["cudn_manifest"]
+    assert cudn["apiVersion"] == "k8s.ovn.org/v1"
+    assert cudn["metadata"]["name"] == f"osac-vn-{VN}"
+    assert cudn["metadata"]["labels"] == {
+        "osac.openshift.io/tenant": TENANT,
+        "osac.openshift.io/virtualnetwork-id": VN,
+        "osac.openshift.io/owner-kind": "subnet",
+        "osac.openshift.io/owner-id": SUBNET,
+        "osac.openshift.io/k8s-manager": "k8s_only",
+    }
+    assert cudn["metadata"]["annotations"]["osac.openshift.io/owner-subnet"] == SUBNET
+    assert cudn["spec"]["namespaceSelector"] == {
+        "matchLabels": {"osac.openshift.io/virtualnetwork-id": VN, "osac.openshift.io/tenant": TENANT}
+    }
+    assert cudn["spec"]["network"] == {
+        "topology": "Layer2",
+        "layer2": {
+            "role": "Primary",
+            "mtu": 1500,
+            "subnets": ["10.0.1.0/24"],
+            "defaultGatewayIPs": ["10.0.1.1"],
+            "infrastructureSubnets": ["10.0.1.1/32", "10.0.1.2/32"],
+            "reservedSubnets": ["10.0.1.192/26"],
+            "ipam": {"mode": "Enabled", "lifecycle": "Persistent"},
+        },
+    }
+
+
+def test_namespace_selector_matches_the_namespace_labels() -> None:
+    selector = plan("create_subnet")["cudn_manifest"]["spec"]["namespaceSelector"]["matchLabels"]
+    labels = plan("create_virtual_network")["namespace_manifest"]["metadata"]["labels"]
+    assert all(labels[k] == v for k, v in selector.items())
+
+
+def test_more_than_25_reserved_subnets_is_a_final_implementation_limit() -> None:
+    overlay = ["10.0.0.0/21", *[f"10.0.{i // 16}.{(i % 16) * 16}/28" for i in range(128, 192, 2)]]
+    ipam = {"gateway_ipv4": "10.0.0.1", "overlay_ipv4_cidrs": overlay,
+            "physical_ipv4_cidrs": [], "lb_vip_ipv4_cidrs": []}
+    resource = snapshot("Subnet", SUBNET, {"ipv4Cidr": "10.0.0.0/20"})
+    err = error("create_subnet", ipam=ipam, resource=resource)
+    assert err["retryable"] is False
+    assert err["message"].startswith("k8s_only implementation limit:")
+    assert "25" in err["message"]
+
+
+def test_a_subnet_longer_than_a_29_prefix_is_a_final_input_error() -> None:
+    resource = snapshot("Subnet", SUBNET, {"ipv4Cidr": "10.0.1.0/30"})
+    ipam = {"gateway_ipv4": "10.0.1.1", "overlay_ipv4_cidrs": ["10.0.1.0/30"],
+            "physical_ipv4_cidrs": [], "lb_vip_ipv4_cidrs": []}
+    err = error("create_subnet", resource=resource, ipam=ipam)
+    assert err["retryable"] is False
+    assert err["message"].endswith("k8s_only requires an IPv4 Subnet with prefix length /29 or shorter")
+
+
+# ---------------------------------------------------------------------------
+# Readiness
+# ---------------------------------------------------------------------------
+
+
+def test_no_transport_readiness_ignores_transport_accepted() -> None:
+    cudn = {"status": {"conditions": [
+        {"type": "NetworkCreated", "status": "True"},
+        {"type": "NetworkAllocationSucceeded", "status": "True"},
+    ]}}
+    assert ce.k8s_only_cudn_ready(cudn) == {"ready": True, "pending": []}
+
+
+def test_readiness_requires_network_created_and_allocation() -> None:
+    cudn = {"status": {"conditions": [{"type": "NetworkCreated", "status": "True"}]}}
+    assert ce.k8s_only_cudn_ready(cudn) == {
+        "ready": False,
+        "pending": ["NetworkAllocationSucceeded=pending"],
+    }
+
+
+def test_evpn_readiness_still_requires_transport_accepted() -> None:
+    cudn = {"status": {"conditions": [
+        {"type": "NetworkCreated", "status": "True"},
+        {"type": "NetworkAllocationSucceeded", "status": "True"},
+    ]}}
+    assert ce.cudn_evpn_cudn_ready(cudn) == {
+        "ready": False,
+        "pending": ["TransportAccepted=pending"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Owner claim
+# ---------------------------------------------------------------------------
+
+
+def owned_cudn() -> dict:
+    manifest = plan("create_subnet")["cudn_manifest"]
+    return copy.deepcopy({**manifest, "metadata": {**manifest["metadata"],
+                                                   "uid": "u1", "resourceVersion": "7"}})
+
+
+def test_owner_assessment_and_sibling() -> None:
+    p = plan("create_subnet")
+    assert ce.k8s_only_cudn_assess(owned_cudn(), p) == {
+        "state": "owner", "owner": SUBNET, "drift": [], "metadata_patch": None, "selector_patch": None,
+    }
+    other = owned_cudn()
+    other["metadata"]["annotations"][ce.ANNOTATION_OWNER_SUBNET] = SUBNET2
+    result = ce.k8s_only_cudn_assess(other, p)
+    assert result["state"] == "other" and result["owner"] == SUBNET2
+
+
+def test_foreign_and_terminating_networks_are_not_taken_over() -> None:
+    p = plan("create_subnet")
+    foreign = owned_cudn()
+    foreign["metadata"]["labels"][ce.LABEL_TENANT] = "other"
+    assert ce.k8s_only_cudn_assess(foreign, p)["state"] == "foreign"
+    terminating = owned_cudn()
+    terminating["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+    assert ce.k8s_only_cudn_assess(terminating, p)["state"] == "terminating"
+
+
+def test_shared_helpers_are_aliases() -> None:
+    assert ce.k8s_only_cudn_assess is ce.cudn_evpn_cudn_assess
+    assert ce.k8s_only_owned is ce.cudn_evpn_owned
+    assert ce.k8s_only_rules_patch is ce.cudn_evpn_rules_patch
+    assert ce.k8s_only_membership_patch is ce.cudn_evpn_membership_patch
+
+
+# ---------------------------------------------------------------------------
+# SecurityGroup policies
+# ---------------------------------------------------------------------------
+
+
+def test_rules_translate_to_network_policy() -> None:
+    policy = plan("create_security_group")["policy_manifest"]
+    assert policy["metadata"]["name"] == f"osac-sg-{SG}"
+    assert policy["metadata"]["namespace"] == f"osac-vn-{VN}"
+    assert policy["metadata"]["labels"]["osac.openshift.io/k8s-manager"] == "k8s_only"
+    assert policy["spec"]["policyTypes"] == ["Ingress", "Egress"]
+    assert policy["spec"]["ingress"] == [
+        {"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"protocol": "TCP", "port": 22}]},
+        {"from": [{"ipBlock": {"cidr": "10.0.1.0/24"}}],
+         "ports": [{"protocol": "UDP", "port": 5000, "endPort": 5100}]},
+        {"from": [{"ipBlock": {"cidr": "10.0.0.0/16"}}]},
+    ]
+    assert policy["spec"]["egress"] == [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}]
+
+
+def test_icmp_only_rule_is_final_and_names_k8s_only() -> None:
+    sg = snapshot("SecurityGroup", SG, {
+        "ingressRules": [{"protocol": "icmp", "sourceCidr": "0.0.0.0/0"}], "egressRules": [],
+    })
+    err = error("create_security_group", resource=sg)
+    assert err["retryable"] is False
+    assert err["message"].startswith("k8s_only implementation limit:")
+    assert "NetworkPolicy cannot match ICMP" in err["message"]
+
+
+def test_all_protocol_includes_icmp_without_ports() -> None:
+    sg = snapshot("SecurityGroup", SG, {
+        "ingressRules": [{"protocol": "all", "sourceCidr": "10.0.0.0/16"}], "egressRules": [],
+    })
+    assert plan("create_security_group", resource=sg)["rules"]["ingress"] == [
+        {"from": [{"ipBlock": {"cidr": "10.0.0.0/16"}}]}
+    ]
+
+
+def test_a_group_delete_plans_no_rules_and_no_manifest() -> None:
+    result = plan("delete_security_group")
+    assert result["policy_name"] == f"osac-sg-{SG}"
+    assert "rules" not in result and "policy_manifest" not in result
+
+
+# ---------------------------------------------------------------------------
+# Attachments and results
+# ---------------------------------------------------------------------------
+
+
+def test_apply_returns_exactly_the_vm_namespace() -> None:
+    p = plan("apply_network_attachment")
+    assert p["result"] == {"vm_attachment": {"namespace": f"osac-vn-{VN}"}}
+    assert p["target_id"] == VM and p["security_group_ids"] == [SG]
+
+
+def test_attachment_delete_accepts_its_stored_input() -> None:
+    attachment = {"subnet": SUBNET, "interface": {"type": "overlay", "ipv4_address": "10.0.1.17"},
+                  "security_group_ids": [SG, SG2]}
+    p = plan("delete_network_attachment", network_attachment=attachment)
+    assert p["policy_names"] == [f"osac-sg-{SG}", f"osac-sg-{SG2}"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"target": {"kind": "BareMetalInstance", "id": VM}},
+        {"target": {"kind": "ComputeInstance", "id": VM2}},
+        {"network_attachment": {"subnet": SUBNET2, "interface": {"type": "overlay"}, "security_group_ids": [SG]}},
+        {"network_attachment": {"subnet": SUBNET, "interface": {"type": "physical"}, "security_group_ids": [SG]}},
+        {"network_attachment": {"subnet": SUBNET, "interface": {"type": "overlay"}, "security_group_ids": []}},
+        {"network_attachment": {"subnet": SUBNET, "interface": {"type": "overlay"}, "security_group_ids": [SG, SG]}},
+    ],
+)
+def test_malformed_attachment_input_is_final(overrides: dict) -> None:
+    err = error("apply_network_attachment", **overrides)
+    assert err["retryable"] is False
+    assert err["message"].startswith("k8s_only received an invalid task input:")
+
+
+def test_attachment_errors_name_k8s_only() -> None:
+    err = error("apply_network_attachment", target={"kind": "BareMetalInstance", "id": VM})
+    assert err["message"].endswith("k8s_only attaches only VMs: target.kind must be ComputeInstance")
+
+
+# ---------------------------------------------------------------------------
+# Common input
+# ---------------------------------------------------------------------------
+
+
+def test_manager_type_must_be_kubernetes() -> None:
+    err = ce.k8s_only_plan({**job("create_virtual_network"),
+                            "manager": {**MANAGER, "type": "fabric"}})["error"]
+    assert err["message"].endswith("k8s_only is a Kubernetes Manager; manager.type must be kubernetes")
+
+
+def test_malformed_common_input_is_final() -> None:
+    err = ce.k8s_only_plan({**job("create_virtual_network"), "tenant": ""})["error"]
+    assert err is not None
+    assert err["retryable"] is False
+    assert set(err) == {"message", "retryable"}
+
+
+# ---------------------------------------------------------------------------
+# Role files and dispatch
+# ---------------------------------------------------------------------------
+
+
+def _tasks(path: Path) -> list:
+    """Every task of a task file, nested blocks included."""
+    out = []
+    for task in yaml.safe_load(path.read_text()) or []:
+        out.append(task)
+        for key in ("block", "rescue", "always"):
+            out.extend(_tasks_of(task.get(key) or []))
+    return out
+
+
+def _tasks_of(tasks: list) -> list:
+    out = []
+    for task in tasks:
+        out.append(task)
+        for key in ("block", "rescue", "always"):
+            out.extend(_tasks_of(task.get(key) or []))
+    return out
+
+
+def test_role_has_the_eight_generic_task_files() -> None:
+    files = {p.stem for p in (ROLE / "tasks").glob("*.yaml") if not p.stem.startswith("_")}
+    assert set(ce.TASKS) <= files
+    # The legacy ExternalIP entry points stay until OSAC-7850.
+    assert {"create_external_ip", "delete_external_ip", "create_external_ip_pool",
+            "delete_external_ip_pool", "attach_external_ip", "detach_external_ip"} <= files
+
+
+def test_every_entry_point_takes_only_osac_job_vars() -> None:
+    specs = yaml.safe_load((ROLE / "meta/argument_specs.yaml").read_text())["argument_specs"]
+    assert set(specs) == set(ce.TASKS)
+    for spec in specs.values():
+        assert spec["options"] == {
+            "osac_job_vars": {"type": "dict", "required": True, "description": "Network manager contract task input"}
+        }
+
+
+def test_role_metadata_registers_the_ipv4_k8s_manager() -> None:
+    meta = yaml.safe_load((ROLE / "meta/osac.yaml").read_text())
+    assert meta["template_type"] == "network"
+    assert meta["k8s_manager"] == "k8s_only"
+    assert meta["capabilities"] == {"supports_ipv4": True, "supports_ipv6": False, "supports_dual_stack": False}
+
+
+@pytest.mark.parametrize("task", ce.TASKS)
+def test_every_task_rescues_into_osac_error(task: str) -> None:
+    top = yaml.safe_load((ROLE / f"tasks/{task}.yaml").read_text())
+    assert len(top) == 1 and "block" in top[0]
+    assert top[0]["rescue"] == [
+        {"name": "Report the failure to OSAC", "ansible.builtin.include_tasks": "_fail.yaml"}
+    ]
+
+
+@pytest.mark.parametrize("task", ce.TASKS)
+def test_only_apply_and_subnet_create_publish_results(task: str) -> None:
+    stats = [t for t in _tasks(ROLE / f"tasks/{task}.yaml") if "ansible.builtin.set_stats" in t]
+    if task == "apply_network_attachment":
+        assert len(stats) == 1
+        assert stats[0]["ansible.builtin.set_stats"]["data"] == {"osac_result": "{{ k8s_only.result }}"}
+    elif task == "create_subnet":
+        assert len(stats) == 1
+        assert set(stats[0]["ansible.builtin.set_stats"]["data"]["osac_result"]) == {
+            "compute_instance_supported", "compute_instance_unsupported_reason",
+        }
+    else:
+        assert stats == []
+
+
+def test_role_takes_no_locks_and_reads_no_osac_crs() -> None:
+    text = "\n".join(p.read_text() for p in (ROLE / "tasks").glob("*.yaml"))
+    for forbidden in ("Lease", "vnet_lock", "osac.openshift.io/v1alpha1", "remote_cluster_kubeconfig",
+                      "VirtualMachine"):
+        assert forbidden not in text, forbidden
+
+
+def test_errors_read_only_the_api_status_and_reason_of_a_failure() -> None:
+    import re
+
+    text = "\n".join(
+        line for p in (ROLE / "tasks").glob("*.yaml") for line in p.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    used = set(re.findall(r"ansible_failed_result(\.\w+)?", text))
+    assert used == {".status", ".reason"}
+
+
+def test_failure_handler_publishes_exactly_message_and_retryable() -> None:
+    tasks = yaml.safe_load((ROLE / "tasks/_fail.yaml").read_text())
+    report = tasks[0]["ansible.builtin.set_fact"]["_k8s_only_report"]
+    assert set(report) == {"message", "retryable"}
+    assert tasks[1]["ansible.builtin.set_stats"] == {
+        "aggregate": False, "per_host": False, "data": {"osac_error": "{{ _k8s_only_report }}"}
+    }
+    assert "ansible.builtin.fail" in tasks[2]

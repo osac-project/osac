@@ -1,9 +1,27 @@
 ---
-# k8s_only delegates SecurityGroup enforcement to the standalone network_policy
-# role (NetworkPolicy-based), which is reusable across any K8s-based NetworkClass.
-# See README.md for the rationale.
+# Kubernetes delete_security_group: remove the group's NetworkPolicy. OSAC
+# runs it after no NetworkAttachment selects the group.
+- name: Run k8s_only delete_security_group
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate SecurityGroup deletion to network_policy role
-  ansible.builtin.include_role:
-    name: osac.templates.network_policy
-    tasks_from: delete_security_group
+    - name: Read the SecurityGroup policy
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: NetworkPolicy
+        namespace: "{{ k8s_only.namespace }}"
+        name: "{{ k8s_only.policy_name }}"
+      register: _k8s_only_policy
+
+    - name: Delete the policy and wait until it is gone
+      when:
+        - _k8s_only_policy.resources | length > 0
+        - _k8s_only_policy.resources[0] | osac.templates.k8s_only_owned('securitygroup', k8s_only.sg_id, k8s_only.tenant)
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        k8s_only_object: "{{ _k8s_only_policy.resources[0] | combine({'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy'}) }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

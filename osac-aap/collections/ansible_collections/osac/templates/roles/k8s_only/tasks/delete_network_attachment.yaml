@@ -1,0 +1,34 @@
+---
+# Kubernetes delete_network_attachment (after the VM is gone): unbind the VM
+# from every SecurityGroup policy of the VirtualNetwork that still selects
+# it, keeping each policy's rules and other VMs. The namespace and the hub
+# network stay; they belong to the VirtualNetwork and its owner Subnet. A
+# missing namespace or policy means there is nothing left to unbind.
+- name: Run k8s_only delete_network_attachment
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
+
+    - name: List the SecurityGroup policies of the VirtualNetwork
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: NetworkPolicy
+        namespace: "{{ k8s_only.namespace }}"
+        label_selectors:
+          - "{{ k8s_only.labels.owner_kind }}=securitygroup"
+          - "{{ k8s_only.labels.vn }}={{ k8s_only.vn_id }}"
+          - "{{ k8s_only.labels.tenant }}={{ k8s_only.tenant }}"
+      register: _k8s_only_policies
+
+    - name: Remove the VM from each policy that selects it
+      ansible.builtin.include_tasks: _patch_policy.yaml
+      loop: "{{ _k8s_only_policies.resources }}"
+      loop_control:
+        loop_var: k8s_only_policy
+        label: "{{ k8s_only_policy.metadata.name }}"
+      vars:
+        k8s_only_patch: "{{ k8s_only_policy | osac.templates.k8s_only_membership_patch([], [k8s_only.target_id]) }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

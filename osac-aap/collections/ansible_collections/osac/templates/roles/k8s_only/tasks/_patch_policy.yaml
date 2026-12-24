@@ -1,0 +1,14 @@
+---
+# Apply a conditional JSON patch to a SecurityGroup NetworkPolicy. Input:
+# k8s_only_policy (as read) and k8s_only_patch {changed, patch}. The patch
+# starts with test ops on uid and resourceVersion: when anything changed the
+# policy since it was read, the API server rejects it (HTTP 422) and the task
+# fails as retryable, so a rule update and a bind never overwrite each other.
+- name: Patch the SecurityGroup policy
+  when: k8s_only_patch.changed
+  kubernetes.core.k8s_json_patch:
+    api_version: networking.k8s.io/v1
+    kind: NetworkPolicy
+    namespace: "{{ k8s_only_policy.metadata.namespace }}"
+    name: "{{ k8s_only_policy.metadata.name }}"
+    patch: "{{ k8s_only_patch.patch }}"

@@ -1,8 +1,27 @@
 ---
-# k8s_only delegates VirtualNetwork deletion to cudn_net (ClusterUserDefinedNetwork).
-# See README.md for the rationale.
+# Kubernetes delete_virtual_network: remove the VirtualNetwork namespace (and
+# with it the baseline deny) once OSAC has deleted every child. A namespace
+# without this VirtualNetwork's owner labels is never touched.
+- name: Run k8s_only delete_virtual_network
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate VirtualNetwork deletion to cudn_net role
-  ansible.builtin.include_role:
-    name: osac.templates.cudn_net
-    tasks_from: delete_virtual_network
+    - name: Read the VirtualNetwork namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ k8s_only.namespace }}"
+      register: _k8s_only_ns
+
+    - name: Delete the namespace and wait until it is gone
+      when:
+        - _k8s_only_ns.resources | length > 0
+        - _k8s_only_ns.resources[0] | osac.templates.k8s_only_owned('virtualnetwork', k8s_only.vn_id, k8s_only.tenant)
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        k8s_only_object: "{{ _k8s_only_ns.resources[0] | combine({'apiVersion': 'v1', 'kind': 'Namespace'}) }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

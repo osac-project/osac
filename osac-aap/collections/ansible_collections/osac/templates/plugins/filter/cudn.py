@@ -1,17 +1,27 @@
-"""Pure logic of the cudn_evpn Kubernetes Manager (network manager contract).
+"""Pure logic of OSAC's CUDN-based Kubernetes Managers (network manager contract).
 
-The role's task files only call the Kubernetes API. Everything they decide is
+Two managers share this module:
+
+- ``cudn_evpn``: one namespace and one EVPN ClusterUserDefinedNetwork per
+  VirtualNetwork, with a VTEP, L2/L3 VNIs and route targets (fabric-backed).
+- ``k8s_only``: the same namespace, baseline deny, SecurityGroup policies and
+  ownership semantics with a plain Layer 2 ClusterUserDefinedNetwork on the
+  cluster's default transport (no fabric).
+
+The roles' task files only call the Kubernetes API. Everything they decide is
 computed here from ``osac_job_vars`` and the objects they read, so it can be
 tested without a cluster:
 
-- ``cudn_evpn_plan``: checks the task input and returns the names, labels and
-  manifests the task needs, or a final error for an input OSAC never sends.
-- ``cudn_evpn_vtep_state`` / ``cudn_evpn_cudn_ready``: hub prerequisite and
-  hub network readiness.
-- ``cudn_evpn_cudn_assess``: who owns an existing hub network and whether it
-  still matches this Subnet.
-- ``cudn_evpn_rules_patch`` / ``cudn_evpn_membership_patch``: conditional
-  JSON patches for a SecurityGroup's NetworkPolicy.
+- ``cudn_evpn_plan`` / ``k8s_only_plan``: check the task input and return the
+  names, labels and manifests the task needs, or a final error for an input
+  OSAC never sends.
+- ``cudn_evpn_vtep_state`` / ``cudn_evpn_cudn_ready`` /
+  ``k8s_only_cudn_ready``: hub prerequisite and hub network readiness.
+- ``cudn_evpn_cudn_assess`` / ``k8s_only_cudn_assess``: who owns an existing
+  hub network and whether it still matches this Subnet.
+- ``cudn_evpn_rules_patch`` / ``cudn_evpn_membership_patch`` and their
+  ``k8s_only_`` aliases: conditional JSON patches for a SecurityGroup's
+  NetworkPolicy.
 
 Every helper returns data and never raises for bad input, so a task can tell
 a final error (``retryable: false``) from a transient one.
@@ -24,6 +34,7 @@ import re
 from typing import Any
 
 MANAGER = "cudn_evpn"
+K8S_ONLY_MANAGER = "k8s_only"
 VTEP_NAME = "tenant-vtep"
 MTU = 1500
 MAX_RESERVED_SUBNETS = 25
@@ -49,6 +60,9 @@ POLICY_PREFIX = "osac-sg-"
 # Conditions OVN-Kubernetes 4.22 sets on an EVPN ClusterUserDefinedNetwork. It
 # reports no Ready condition and no observedGeneration.
 CUDN_CONDITIONS = ("TransportAccepted", "NetworkCreated", "NetworkAllocationSucceeded")
+# OVN-Kubernetes omits TransportAccepted for the default Geneve transport, so
+# a no-transport CUDN is ready without it.
+K8S_ONLY_CUDN_CONDITIONS = ("NetworkCreated", "NetworkAllocationSucceeded")
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _LABEL_VALUE = re.compile(r"^([A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)?$")
@@ -80,7 +94,7 @@ class _InputError(Exception):
 
 
 class _LimitError(Exception):
-    """An implementation limit of cudn_evpn: the task fails as final."""
+    """An implementation limit of a CUDN-based manager: the task fails as final."""
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +227,12 @@ def _subtract(base: list[ipaddress.IPv4Network], remove: list[ipaddress.IPv4Netw
     return list(ipaddress.collapse_addresses(remaining))
 
 
-def layer2_addressing(subnet_cidr: str, ipam: dict) -> dict:
+def _manager_label(manager: str) -> str:
+    """How a manager names itself in diagnostics (EVPN is part of cudn_evpn's)."""
+    return "cudn_evpn EVPN" if manager == MANAGER else manager
+
+
+def layer2_addressing(subnet_cidr: str, ipam: dict, manager: str = MANAGER) -> dict:
     """The CUDN Layer2 addressing of a Subnet from its recorded layout.
 
     OVN-Kubernetes serves VM DHCP from the overlay ranges. It serves the
@@ -226,7 +245,7 @@ def layer2_addressing(subnet_cidr: str, ipam: dict) -> dict:
     """
     subnet = ipaddress.ip_network(subnet_cidr)
     if subnet.version != 4 or subnet.prefixlen > 29:
-        raise _InputError("cudn_evpn EVPN requires an IPv4 Subnet with prefix length /29 or shorter")
+        raise _InputError(f"{_manager_label(manager)} requires an IPv4 Subnet with prefix length /29 or shorter")
     gateway = ipaddress.ip_network(f"{ipam['gateway_ipv4']}/32")
     management = ipaddress.ip_network(f"{subnet.network_address + 2}/32")
     overlay = [ipaddress.ip_network(c) for c in ipam["overlay_ipv4_cidrs"]]
@@ -234,7 +253,7 @@ def layer2_addressing(subnet_cidr: str, ipam: dict) -> dict:
     reserved = _subtract([subnet], overlay + infrastructure)
     if len(reserved) > MAX_RESERVED_SUBNETS:
         raise _LimitError(
-            f"cudn_evpn implementation limit: the Subnet's address layout needs "
+            f"{manager} implementation limit: the Subnet's address layout needs "
             f"{len(reserved)} reservedSubnets entries outside its VM range; "
             f"OVN-Kubernetes allows at most {MAX_RESERVED_SUBNETS}"
         )
@@ -278,7 +297,7 @@ def _rule(rule: Any, direction: str, index: int) -> dict:
     return out
 
 
-def policy_rules(spec: Any) -> dict:
+def policy_rules(spec: Any, manager: str = MANAGER) -> dict:
     """NetworkPolicy ingress/egress for a SecurityGroup's rules.
 
     tcp/udp keep their destination port range, all allows every protocol to
@@ -295,7 +314,7 @@ def policy_rules(spec: Any) -> dict:
         for i, rule in enumerate(rules):
             if isinstance(rule, dict) and rule.get("protocol") == "icmp":
                 raise _LimitError(
-                    "cudn_evpn implementation limit: SecurityGroup rules with protocol icmp "
+                    f"{manager} implementation limit: SecurityGroup rules with protocol icmp "
                     "are not supported, because Kubernetes NetworkPolicy cannot match ICMP. "
                     f"Remove the icmp rule ({direction}[{i}]) or use protocol all for its CIDR."
                 )
@@ -343,18 +362,18 @@ def _meta(name: str, labels: dict, annotations: dict, namespace: str | None = No
     return meta
 
 
-def _identity(tenant: str, vn_id: str, owner_kind: str, owner_id: str) -> dict:
+def _identity(tenant: str, vn_id: str, owner_kind: str, owner_id: str, manager: str = MANAGER) -> dict:
     return {
         LABEL_TENANT: tenant,
         LABEL_VN: vn_id,
         LABEL_OWNER_KIND: owner_kind,
         LABEL_OWNER_ID: owner_id,
-        LABEL_MANAGER: MANAGER,
+        LABEL_MANAGER: manager,
     }
 
 
-def _namespace_manifest(tenant: str, vn: dict) -> dict:
-    labels = {LABEL_PRIMARY_UDN: "", **_identity(tenant, vn["id"], "virtualnetwork", vn["id"])}
+def _namespace_manifest(tenant: str, vn: dict, manager: str = MANAGER) -> dict:
+    labels = {LABEL_PRIMARY_UDN: "", **_identity(tenant, vn["id"], "virtualnetwork", vn["id"], manager)}
     annotations = {
         ANNOTATION_TENANT: tenant,
         ANNOTATION_OWNER_REFERENCE: _owner_reference(vn, "VirtualNetwork"),
@@ -366,7 +385,7 @@ def _namespace_manifest(tenant: str, vn: dict) -> dict:
     }
 
 
-def _baseline_manifest(tenant: str, vn: dict) -> dict:
+def _baseline_manifest(tenant: str, vn: dict, manager: str = MANAGER) -> dict:
     """Deny all tenant traffic of every pod in the namespace both ways.
 
     SecurityGroup policies add what they allow. OVN-Kubernetes always allows
@@ -379,7 +398,7 @@ def _baseline_manifest(tenant: str, vn: dict) -> dict:
         "kind": "NetworkPolicy",
         "metadata": _meta(
             BASELINE_POLICY,
-            _identity(tenant, vn["id"], "virtualnetwork", vn["id"]),
+            _identity(tenant, vn["id"], "virtualnetwork", vn["id"], manager),
             {ANNOTATION_TENANT: tenant, ANNOTATION_OWNER_REFERENCE: _owner_reference(vn, "VirtualNetwork")},
             namespace,
         ),
@@ -392,13 +411,7 @@ def _baseline_manifest(tenant: str, vn: dict) -> dict:
     }
 
 
-def _cudn_manifest(tenant: str, vn: dict, subnet: dict, addressing: dict, l2_vni: int, l3_vni: int) -> dict:
-    labels = {LABEL_EVPN: "true", **_identity(tenant, vn["id"], "subnet", subnet["id"])}
-    annotations = {
-        ANNOTATION_TENANT: tenant,
-        ANNOTATION_OWNER_REFERENCE: _owner_reference(subnet, "Subnet"),
-        ANNOTATION_OWNER_SUBNET: subnet["id"],
-    }
+def _layer2(addressing: dict) -> dict:
     layer2: dict = {
         "role": "Primary",
         "mtu": MTU,
@@ -409,16 +422,29 @@ def _cudn_manifest(tenant: str, vn: dict, subnet: dict, addressing: dict, l2_vni
     }
     if addressing["reservedSubnets"]:
         layer2["reservedSubnets"] = addressing["reservedSubnets"]
+    return layer2
+
+
+def _subnet_annotations(tenant: str, subnet: dict) -> dict:
+    return {
+        ANNOTATION_TENANT: tenant,
+        ANNOTATION_OWNER_REFERENCE: _owner_reference(subnet, "Subnet"),
+        ANNOTATION_OWNER_SUBNET: subnet["id"],
+    }
+
+
+def _cudn_manifest(tenant: str, vn: dict, subnet: dict, addressing: dict, l2_vni: int, l3_vni: int) -> dict:
+    labels = {LABEL_EVPN: "true", **_identity(tenant, vn["id"], "subnet", subnet["id"])}
     return {
         "apiVersion": "k8s.ovn.org/v1",
         "kind": "ClusterUserDefinedNetwork",
-        "metadata": _meta(NAMESPACE_PREFIX + vn["id"], labels, annotations),
+        "metadata": _meta(NAMESPACE_PREFIX + vn["id"], labels, _subnet_annotations(tenant, subnet)),
         "spec": {
             "namespaceSelector": {"matchLabels": {LABEL_VN: vn["id"], LABEL_TENANT: tenant}},
             "network": {
                 "topology": "Layer2",
                 "transport": "EVPN",
-                "layer2": layer2,
+                "layer2": _layer2(addressing),
                 "evpn": {
                     "vtep": VTEP_NAME,
                     "macVRF": {"vni": l2_vni, "routeTarget": f"0:{l2_vni}"},
@@ -429,13 +455,30 @@ def _cudn_manifest(tenant: str, vn: dict, subnet: dict, addressing: dict, l2_vni
     }
 
 
-def _policy_manifest(tenant: str, vn: dict, sg: dict, rules: dict) -> dict:
+def _k8s_only_cudn_manifest(tenant: str, vn: dict, subnet: dict, addressing: dict) -> dict:
+    """A plain Layer 2 CUDN on the cluster's default transport (no fabric)."""
+    labels = _identity(tenant, vn["id"], "subnet", subnet["id"], K8S_ONLY_MANAGER)
+    return {
+        "apiVersion": "k8s.ovn.org/v1",
+        "kind": "ClusterUserDefinedNetwork",
+        "metadata": _meta(NAMESPACE_PREFIX + vn["id"], labels, _subnet_annotations(tenant, subnet)),
+        "spec": {
+            "namespaceSelector": {"matchLabels": {LABEL_VN: vn["id"], LABEL_TENANT: tenant}},
+            "network": {
+                "topology": "Layer2",
+                "layer2": _layer2(addressing),
+            },
+        },
+    }
+
+
+def _policy_manifest(tenant: str, vn: dict, sg: dict, rules: dict, manager: str = MANAGER) -> dict:
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
         "metadata": _meta(
             POLICY_PREFIX + sg["id"],
-            _identity(tenant, vn["id"], "securitygroup", sg["id"]),
+            _identity(tenant, vn["id"], "securitygroup", sg["id"], manager),
             {ANNOTATION_TENANT: tenant, ANNOTATION_OWNER_REFERENCE: _owner_reference(sg, "SecurityGroup")},
             NAMESPACE_PREFIX + vn["id"],
         ),
@@ -453,14 +496,14 @@ def _policy_manifest(tenant: str, vn: dict, sg: dict, rules: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _plan(job: dict) -> dict:
+def _plan_for(job: dict, manager_name: str) -> dict:
     job = _mapping(job, "osac_job_vars")
     task = job.get("task")
     if task not in TASKS:
         raise _InputError(f"task {task!r} is not a Kubernetes Manager task")
     manager = _mapping(job.get("manager"), "manager")
     if manager.get("type") != "kubernetes":
-        raise _InputError("cudn_evpn is a Kubernetes Manager; manager.type must be kubernetes")
+        raise _InputError(f"{manager_name} is a Kubernetes Manager; manager.type must be kubernetes")
     tenant = _label_value(job.get("tenant"), "tenant")
     kind = _KIND_OF_TASK[task]
     resource = _snapshot(job, "resource", kind)
@@ -479,7 +522,6 @@ def _plan(job: dict) -> dict:
         "namespace": NAMESPACE_PREFIX + vn["id"],
         "cudn_name": NAMESPACE_PREFIX + vn["id"],
         "baseline_name": BASELINE_POLICY,
-        "vtep_name": VTEP_NAME,
         "labels": {
             "tenant": LABEL_TENANT,
             "vn": LABEL_VN,
@@ -489,10 +531,12 @@ def _plan(job: dict) -> dict:
         },
         "owner_subnet_annotation": ANNOTATION_OWNER_SUBNET,
     }
+    if manager_name == MANAGER:
+        plan["vtep_name"] = VTEP_NAME
 
     if kind == "VirtualNetwork":
-        plan["namespace_manifest"] = _namespace_manifest(tenant, vn)
-        plan["baseline_manifest"] = _baseline_manifest(tenant, vn)
+        plan["namespace_manifest"] = _namespace_manifest(tenant, vn, manager_name)
+        plan["baseline_manifest"] = _baseline_manifest(tenant, vn, manager_name)
 
     elif kind == "Subnet":
         plan["subnet_id"] = resource["id"]
@@ -502,29 +546,33 @@ def _plan(job: dict) -> dict:
             if vn_cidr is not None and not cidr.subnet_of(_cidr(vn_cidr, "virtual_network.spec.ipv4Cidr")):
                 raise _InputError("the Subnet CIDR must be inside the VirtualNetwork CIDR")
             ipam = _ipam(job, cidr)
-            l2_vni, l3_vni = segment_vnis(job)
             addressing = layer2_addressing(
                 str(cidr),
                 {
                     "gateway_ipv4": str(ipam["gateway"]),
                     "overlay_ipv4_cidrs": [str(n) for n in ipam["overlay_ipv4_cidrs"]],
                 },
+                manager_name,
             )
-            plan["cudn_manifest"] = _cudn_manifest(tenant, vn, resource, addressing, l2_vni, l3_vni)
+            if manager_name == MANAGER:
+                l2_vni, l3_vni = segment_vnis(job)
+                plan["cudn_manifest"] = _cudn_manifest(tenant, vn, resource, addressing, l2_vni, l3_vni)
+            else:
+                plan["cudn_manifest"] = _k8s_only_cudn_manifest(tenant, vn, resource, addressing)
 
     elif kind == "SecurityGroup":
         plan["sg_id"] = resource["id"]
         plan["policy_name"] = POLICY_PREFIX + resource["id"]
         if creates:
-            rules = policy_rules(resource.get("spec"))
+            rules = policy_rules(resource.get("spec"), manager_name)
             plan["rules"] = rules
-            plan["policy_manifest"] = _policy_manifest(tenant, vn, resource, rules)
+            plan["policy_manifest"] = _policy_manifest(tenant, vn, resource, rules, manager_name)
 
     else:  # NetworkAttachment
         subnet = _snapshot(job, "subnet", "Subnet")
         target = _mapping(job.get("target"), "target")
         if target.get("kind") != "ComputeInstance":
-            raise _InputError("cudn_evpn attaches only VMs: target.kind must be ComputeInstance")
+            raise _InputError(f"{manager_name} attaches only VMs: target.kind must be ComputeInstance")
         target_id = _api_id(target.get("id"), "target.id")
         if target_id != resource["id"]:
             raise _InputError("target.id must equal resource.id")
@@ -533,7 +581,7 @@ def _plan(job: dict) -> dict:
             raise _InputError("network_attachment.subnet must equal subnet.id")
         interface = _mapping(attachment.get("interface"), "network_attachment.interface")
         if interface.get("type") != "overlay":
-            raise _InputError("cudn_evpn attaches only overlay interfaces")
+            raise _InputError(f"{manager_name} attaches only overlay interfaces")
         groups = attachment.get("security_group_ids")
         if not isinstance(groups, list):
             raise _InputError("network_attachment.security_group_ids must be a list")
@@ -554,16 +602,26 @@ def _plan(job: dict) -> dict:
     return plan
 
 
-def cudn_evpn_plan(job: Any) -> dict:
+def _plan_result(job: Any, manager_name: str) -> dict:
     """The plan of one task, or {'error': {message, retryable: false}}."""
     try:
-        plan = _plan(job)
+        plan = _plan_for(job, manager_name)
     except _InputError as exc:
-        return {"error": {"message": f"cudn_evpn received an invalid task input: {exc}", "retryable": False}}
+        return {"error": {"message": f"{manager_name} received an invalid task input: {exc}", "retryable": False}}
     except _LimitError as exc:
         return {"error": {"message": str(exc), "retryable": False}}
     plan["error"] = None
     return plan
+
+
+def cudn_evpn_plan(job: Any) -> dict:
+    """The plan of one cudn_evpn task, or {'error': {message, retryable: false}}."""
+    return _plan_result(job, MANAGER)
+
+
+def k8s_only_plan(job: Any) -> dict:
+    """The plan of one k8s_only task, or {'error': {message, retryable: false}}."""
+    return _plan_result(job, K8S_ONLY_MANAGER)
 
 
 # ---------------------------------------------------------------------------
@@ -593,14 +651,23 @@ def cudn_evpn_vtep_state(info: Any, name: str = VTEP_NAME) -> dict:
     return {"ready": True, "message": ""}
 
 
-def cudn_evpn_cudn_ready(cudn: Any) -> dict:
-    """Whether a hub network reports every OVN-Kubernetes condition True."""
+def cudn_evpn_cudn_ready(cudn: Any, conditions: tuple[str, ...] = CUDN_CONDITIONS) -> dict:
+    """Whether a hub network reports every requested OVN-Kubernetes condition True."""
     pending = []
-    for kind in CUDN_CONDITIONS:
+    for kind in conditions:
         cond = _condition(cudn or {}, kind)
         if not cond or cond.get("status") != "True":
             pending.append(f"{kind}={(cond or {}).get('reason') or 'pending'}")
     return {"ready": not pending, "pending": pending}
+
+
+def k8s_only_cudn_ready(cudn: Any) -> dict:
+    """Whether a no-transport hub network is ready.
+
+    OVN-Kubernetes omits TransportAccepted for the default Geneve transport,
+    so only NetworkCreated and NetworkAllocationSucceeded are required.
+    """
+    return cudn_evpn_cudn_ready(cudn, K8S_ONLY_CUDN_CONDITIONS)
 
 
 def _subset(desired: Any, live: Any, path: str, drift: list) -> None:
@@ -725,6 +792,14 @@ def cudn_evpn_membership_patch(policy: dict, add: list | None = None, remove: li
     }
 
 
+# k8s_only shares the ownership, policy and attachment logic; only the
+# manager name, the CUDN manifest and the readiness conditions differ.
+k8s_only_cudn_assess = cudn_evpn_cudn_assess
+k8s_only_owned = cudn_evpn_owned
+k8s_only_rules_patch = cudn_evpn_rules_patch
+k8s_only_membership_patch = cudn_evpn_membership_patch
+
+
 class FilterModule:
     def filters(self) -> dict[str, Any]:
         return {
@@ -735,4 +810,10 @@ class FilterModule:
             "cudn_evpn_owned": cudn_evpn_owned,
             "cudn_evpn_rules_patch": cudn_evpn_rules_patch,
             "cudn_evpn_membership_patch": cudn_evpn_membership_patch,
+            "k8s_only_plan": k8s_only_plan,
+            "k8s_only_cudn_ready": k8s_only_cudn_ready,
+            "k8s_only_cudn_assess": k8s_only_cudn_assess,
+            "k8s_only_owned": k8s_only_owned,
+            "k8s_only_rules_patch": k8s_only_rules_patch,
+            "k8s_only_membership_patch": k8s_only_membership_patch,
         }

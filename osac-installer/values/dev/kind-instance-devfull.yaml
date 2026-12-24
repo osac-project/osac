@@ -58,3 +58,9 @@ service:
 bmf:
   secretAPI:
     issuerUrl: https://keycloak.osac.localhost:8443/realms/osac
+
+# dev-full reaches Keycloak through the host port mapping, so the
+# notifications client pins the same issuer as service.auth.issuerUrl above.
+notifications:
+  fulfillment:
+    issuerUrl: https://keycloak.osac.localhost:8443/realms/osac

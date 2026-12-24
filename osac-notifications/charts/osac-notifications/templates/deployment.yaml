@@ -97,6 +97,8 @@ spec:
               value: {{ include "osac-notifications.kafkaSaslUsername" . | quote }}
             - name: KAFKA_SASL_PASSWORD_FILE
               value: /etc/kafka-secrets/password
+            - name: KAFKA_TOPIC_PREFIX
+              value: {{ .Values.global.notificationTopicPrefix | default "osac.notifications." | quote }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

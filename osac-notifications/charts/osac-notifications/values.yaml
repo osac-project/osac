@@ -31,8 +31,9 @@ resources:
 podSecurityContext: {}
 
 # Kafka connection. The service discovers the tenant ingest topics by the
-# osac.notifications. prefix (hard-coded in the service) and consumes them
-# as the group osac-notifications. TLS trust uses certs.caBundle (the
+# KAFKA_TOPIC_PREFIX env value (default osac.notifications., from the
+# umbrella's global.notificationTopicPrefix) and consumes them as the group
+# osac-notifications. TLS trust uses certs.caBundle (the
 # shared OSAC CA), not the Strimzi cluster CA; the SCRAM password comes
 # from the Secret the KafkaUser below creates in the cluster namespace.
 kafka:

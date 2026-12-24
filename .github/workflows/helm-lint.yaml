@@ -229,6 +229,10 @@ jobs:
       working-directory: osac-installer
       run: uv run --project .. make fulfillment-trust-render-test
 
+    - name: Test notifications security context rendering
+      working-directory: osac-installer
+      run: make notifications-security-context-test
+
     - name: Test chart name independence
       working-directory: osac-installer
       run: make chart-name-independence-render-test

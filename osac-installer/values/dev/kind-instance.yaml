@@ -166,9 +166,13 @@ bmf:
 # and mounts its client secret with defaultMode: 0440, so without a matching
 # fsGroup the process cannot read the secret and crash-loops. OpenShift's
 # restricted SCC assigns its own fsGroup, so other overlays leave this unset.
+# Kind sets no global.clusterDomain either, so pin the issuer to the in-cluster
+# Keycloak address like the other service clients below.
 notifications:
   podSecurityContext:
     fsGroup: 65532
+  fulfillment:
+    issuerUrl: https://keycloak.keycloak.svc.cluster.local:8443/realms/osac
 
 # --- Hub Access ---
 hubAccess:

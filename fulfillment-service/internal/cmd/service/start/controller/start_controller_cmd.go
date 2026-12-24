@@ -186,6 +186,12 @@ func Cmd() *cobra.Command {
 		true,
 		"Value of global.networking.provisioningEnabled: whether OSAC runs provider networking jobs.",
 	)
+	flags.StringArrayVar(
+		&runner.args.cloudProviderAdminDomains,
+		"cloud-provider-admin-domain",
+		[]string{},
+		"E-mail domain for cloud provider admin users. May be specified more than once.",
+	)
 	flags.StringSliceVar(
 		&runner.args.networkingExcludedIPv4CIDRs,
 		"networking-excluded-ipv4-cidrs",
@@ -225,6 +231,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		cloudProviderAdminDomains     []string
 	}
 	client *grpc.ClientConn
 }
@@ -456,6 +463,9 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create IDP tenant manager: %w", err)
+	}
+	if err := initializeSystemTenantDomains(ctx, r.logger, privatev1.NewTenantsClient(r.client), r.args.cloudProviderAdminDomains); err != nil {
+		return err
 	}
 
 	// Create the IDP project group manager:

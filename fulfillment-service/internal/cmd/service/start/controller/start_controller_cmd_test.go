@@ -17,6 +17,8 @@
 package controller
 
 import (
+	"context"
+	"log/slog"
 	"testing"
 
 	"github.com/google/cel-go/cel"
@@ -24,6 +26,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -41,6 +46,89 @@ var _ = Describe("System Project controller credentials", func() {
 		Expect(Cmd().Flags().Lookup("system-project-provisioner-secret-file")).To(BeNil())
 	})
 })
+
+var _ = Describe("Cloud provider admin domain initialization", func() {
+	It("initializes domains when the built-in tenant has none", func() {
+		var update *privatev1.TenantsUpdateRequest
+		client := systemTenantClient{
+			tenant: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Version: 7}.Build(),
+			}.Build(),
+			update: func(request *privatev1.TenantsUpdateRequest) {
+				update = proto.Clone(request).(*privatev1.TenantsUpdateRequest)
+			},
+		}
+
+		err := initializeSystemTenantDomains(context.Background(), slog.Default(), &client, []string{"example.com"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(update.GetObject().GetSpec().GetDomains()).To(Equal([]string{"example.com"}))
+		Expect(update.GetObject().GetMetadata().GetVersion()).To(Equal(int32(7)))
+		Expect(update.GetUpdateMask()).To(Equal(&fieldmaskpb.FieldMask{Paths: []string{"spec.domains"}}))
+		Expect(update.GetLock()).To(BeTrue())
+	})
+
+	It("preserves existing domains and adds configured domains", func() {
+		var update *privatev1.TenantsUpdateRequest
+		client := systemTenantClient{
+			tenant: privatev1.Tenant_builder{
+				Spec: privatev1.TenantSpec_builder{Domains: []string{"existing.example.com"}}.Build(),
+			}.Build(),
+			update: func(request *privatev1.TenantsUpdateRequest) {
+				update = proto.Clone(request).(*privatev1.TenantsUpdateRequest)
+			},
+		}
+
+		err := initializeSystemTenantDomains(context.Background(), slog.Default(), &client, []string{"new.example.com"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(update.GetObject().GetSpec().GetDomains()).To(Equal([]string{"existing.example.com", "new.example.com"}))
+	})
+
+	It("does not update when all configured domains already exist", func() {
+		updated := false
+		client := systemTenantClient{
+			tenant: privatev1.Tenant_builder{
+				Spec: privatev1.TenantSpec_builder{Domains: []string{"existing.example.com"}}.Build(),
+			}.Build(),
+			update: func(*privatev1.TenantsUpdateRequest) { updated = true },
+		}
+
+		err := initializeSystemTenantDomains(context.Background(), slog.Default(), &client, []string{"existing.example.com"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated).To(BeFalse())
+	})
+
+	It("does nothing when no domains are configured", func() {
+		client := systemTenantClient{get: func() { GinkgoT().Fatal("unexpected tenant lookup") }}
+
+		err := initializeSystemTenantDomains(context.Background(), slog.Default(), &client, nil)
+
+		Expect(err).NotTo(HaveOccurred())
+	})
+})
+
+type systemTenantClient struct {
+	privatev1.TenantsClient
+	tenant *privatev1.Tenant
+	get    func()
+	update func(*privatev1.TenantsUpdateRequest)
+}
+
+func (c *systemTenantClient) Get(context.Context, *privatev1.TenantsGetRequest, ...grpc.CallOption) (*privatev1.TenantsGetResponse, error) {
+	if c.get != nil {
+		c.get()
+	}
+	return privatev1.TenantsGetResponse_builder{Object: c.tenant}.Build(), nil
+}
+
+func (c *systemTenantClient) Update(_ context.Context, request *privatev1.TenantsUpdateRequest, _ ...grpc.CallOption) (*privatev1.TenantsUpdateResponse, error) {
+	if c.update != nil {
+		c.update(request)
+	}
+	return privatev1.TenantsUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
+}
 
 var _ = Describe("Controller event filters", func() {
 	It("compiles and evaluates the FabricDomain event filter", func() {

@@ -1870,6 +1870,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 |---|---|
 | `service.externalHostname`, `service.internalHostname` | Public and internal API route host names. Set at installation. |
 | `service.variant` | `openshift` or `kind`. Use `openshift`. |
+| `service.controller.cloudProviderAdminDomains` | Optional email domains for Cloud Provider Admin users. The fulfillment controller initializes these on the built-in `system` tenant at startup, preserving existing domains and adding missing ones. This does not create an IdP or grant permissions; see the [Cloud Provider Admin identity configuration guide](../admin/cloud-provider-admin-identity-configuration.md). |
 | `service.images.service`, `service.images.envoy` | Fulfillment Service and Envoy sidecar images. The Envoy image is unused with `ingress.driver: gatewayapi`. |
 | `service.ingress.driver` | Ingress driver: `envoy` (default, bundled proxy) or `gatewayapi` (the OpenShift CIO-managed Gateway API; OpenShift only). See the [ingress drivers guide](ingress-drivers.md). |
 | `service.certs.issuerRef.kind`, `service.certs.issuerRef.name` | cert-manager issuer for the service certificates. |

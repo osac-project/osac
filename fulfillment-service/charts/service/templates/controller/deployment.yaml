@@ -193,6 +193,9 @@ spec:
         - start
         - controller
         - --sync={{ if and (hasKey (.Values.controller | default dict) "sync") (ne .Values.controller.sync nil) }}{{ .Values.controller.sync }}{{ else }}true{{ end }}
+        {{- range (.Values.controller.cloudProviderAdminDomains | default list) }}
+        - --cloud-provider-admin-domain={{ . }}
+        {{- end }}
         - --log-level={{ .Values.log.level }}
         - --log-headers={{ .Values.log.headers }}
         - --log-bodies={{ .Values.log.bodies }}

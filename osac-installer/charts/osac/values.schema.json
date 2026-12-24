@@ -919,6 +919,21 @@
               "type": "boolean",
               "description": "Enable full synchronization for all fulfillment controllers",
               "default": true
+            },
+            "cloudProviderAdminDomains": {
+              "type": "array",
+              "description": "E-mail domains for cloud provider admin users. These are initialized on the built-in system tenant during fulfillment-controller startup. Existing domains are preserved.",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253,
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+                "not": {
+                  "pattern": "^[0-9.]+$"
+                }
+              },
+              "uniqueItems": true,
+              "default": []
             }
           },
           "additionalProperties": false

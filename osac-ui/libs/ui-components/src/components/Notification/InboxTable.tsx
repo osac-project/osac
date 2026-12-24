@@ -111,13 +111,6 @@ const InboxTable = () => {
     state: stateFilter,
     search: search || undefined,
   });
-  // Mark-all deliberately drops the state criterion (viewing the Read tab must
-  // not no-op) and relies on useMarkAllAsRead ANDing this with UNREAD_INBOX_FILTER,
-  // which pins the unread state.
-  const markAllFilter = notificationsListFilter({
-    severity: severityFilter,
-    search: search || undefined,
-  });
   const {
     unreadCount,
     unreadCountLoading,
@@ -128,7 +121,7 @@ const InboxTable = () => {
     open: openMarkAll,
     close: closeMarkAll,
     confirm: markAllAsRead,
-  } = useMarkAllAsRead(markAllFilter);
+  } = useMarkAllAsRead(filter);
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
     order: NEWEST_FIRST_ORDER,
@@ -297,7 +290,7 @@ const InboxTable = () => {
                   const title = spec?.title ?? t('Notification');
                   const source = spec?.source || undefined;
                   const actions: ResourceAction[] = [];
-                  if (isUnread) {
+                  if (spec?.state === NotificationState.UNREAD) {
                     actions.push({
                       label: t('Mark as read'),
                       onClick: () => setNotificationState(notification, NotificationState.READ),

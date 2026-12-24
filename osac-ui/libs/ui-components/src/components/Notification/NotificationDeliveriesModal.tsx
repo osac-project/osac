@@ -33,10 +33,22 @@ const DELIVERY_STATE: Record<
   NotificationSubscriptionDeliveryState,
   { status: StatusKind; label: (t: TFunction) => string }
 > = {
-  [NotificationSubscriptionDeliveryState.UNSPECIFIED]: { status: 'unspecified', label: (t) => t('Unspecified') },
-  [NotificationSubscriptionDeliveryState.PENDING]: { status: 'progressing', label: (t) => t('Pending') },
-  [NotificationSubscriptionDeliveryState.RETAINED]: { status: 'unspecified', label: (t) => t('Retained') },
-  [NotificationSubscriptionDeliveryState.DELIVERED]: { status: 'ready', label: (t) => t('Delivered') },
+  [NotificationSubscriptionDeliveryState.UNSPECIFIED]: {
+    status: 'unspecified',
+    label: (t) => t('Unspecified'),
+  },
+  [NotificationSubscriptionDeliveryState.PENDING]: {
+    status: 'progressing',
+    label: (t) => t('Pending'),
+  },
+  [NotificationSubscriptionDeliveryState.RETAINED]: {
+    status: 'unspecified',
+    label: (t) => t('Retained'),
+  },
+  [NotificationSubscriptionDeliveryState.DELIVERED]: {
+    status: 'ready',
+    label: (t) => t('Delivered'),
+  },
   [NotificationSubscriptionDeliveryState.FAILED]: { status: 'failed', label: (t) => t('Failed') },
 };
 
@@ -93,9 +105,8 @@ const NotificationDeliveriesModal = ({
                 <Tbody>
                   {deliveries.map((delivery) => {
                     const state = delivery.status?.state;
-                    const deliveryState = DELIVERY_STATE[
-                      state ?? NotificationSubscriptionDeliveryState.UNSPECIFIED
-                    ];
+                    const deliveryState =
+                      DELIVERY_STATE[state ?? NotificationSubscriptionDeliveryState.UNSPECIFIED];
                     const lastHttpStatus = delivery.status?.lastHttpStatus ?? 0;
                     const lastError = delivery.status?.lastError ?? '';
                     return (

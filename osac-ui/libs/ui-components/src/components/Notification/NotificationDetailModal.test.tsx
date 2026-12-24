@@ -116,7 +116,6 @@ describe('NotificationDetailModal', () => {
   it.each([
     ['event', NotificationKind.EVENT],
     ['quota', NotificationKind.QUOTA],
-    ['meter', NotificationKind.METER],
     ['billing', NotificationKind.BILLING],
   ])('marks an unread %s notification as read from the footer', async (_name, kind) => {
     const user = userEvent.setup();

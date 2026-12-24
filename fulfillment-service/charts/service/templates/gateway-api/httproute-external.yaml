@@ -31,7 +31,7 @@ spec:
        every parentRef names a listener that exists on the target Gateway. */}}
   {{- $extFqdn := printf "fulfillment-api.%s.svc.cluster.local" .Release.Namespace }}
   {{- $sections := list "ext-svc" "ext-svc-fqdn" }}
-  {{- if or (eq .Values.variant "openshift") (ne (include "fulfillment-api.hostname" .) $extFqdn) }}
+  {{- if or (eq .Values.variant "openshift") (not (has (include "fulfillment-api.hostname" .) (list $extFqdn "fulfillment-api"))) }}
   {{- $sections = prepend $sections "external" }}
   {{- end }}
   parentRefs:

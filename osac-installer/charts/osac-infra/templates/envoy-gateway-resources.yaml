@@ -85,12 +85,12 @@ spec:
         (dict "name" "ext-svc-fqdn" "hostname" $extFqdn)
         (dict "name" "int-svc-fqdn" "hostname" $intFqdn) }}
     {{- with .Values.envoygateway.fulfillmentListeners.externalHostname }}
-    {{- if ne . $extFqdn }}
+    {{- if not (has . (list $extFqdn "fulfillment-api")) }}
     {{- $listeners = append $listeners (dict "name" "external" "hostname" .) }}
     {{- end }}
     {{- end }}
     {{- with .Values.envoygateway.fulfillmentListeners.internalHostname }}
-    {{- if ne . $intFqdn }}
+    {{- if not (has . (list $intFqdn "fulfillment-internal-api")) }}
     {{- $listeners = append $listeners (dict "name" "internal" "hostname" .) }}
     {{- end }}
     {{- end }}
@@ -116,6 +116,28 @@ spec:
               kubernetes.io/metadata.name: {{ $ns }}
     {{- end }}
     {{- end }}
+---
+{{- /* All fulfillment listeners share one frontend certificate on port 443,
+so Envoy Gateway marks them as overlapping and can default their ALPN to
+HTTP/1.1; gRPC clients that offer only h2 then fail to negotiate HTTP/2.
+Pin the downstream ALPN explicitly on the Gateway. backendTLS covers only
+the upstream connection and cannot fix this. */}}
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: osac-fulfillment-client-tls
+  namespace: envoy-gateway
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: default
+  tls:
+    alpnProtocols:
+      - h2
+      - http/1.1
 ---
 apiVersion: gateway.networking.k8s.io/v1alpha2
 kind: TLSRoute

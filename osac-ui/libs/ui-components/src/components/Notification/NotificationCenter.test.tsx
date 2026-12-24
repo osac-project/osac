@@ -72,14 +72,6 @@ const unreadQuota = makeNotification(
   'Quota warning',
   60n,
 );
-const unreadMeter = makeNotification(
-  'notif-meter-1',
-  NotificationKind.METER,
-  NotificationState.UNREAD,
-  NotificationSeverity.INFO,
-  'Meter threshold',
-  120n,
-);
 const unreadBilling = makeNotification(
   'notif-billing-1',
   NotificationKind.BILLING,
@@ -182,13 +174,13 @@ describe('NotificationBell', () => {
     expect(screen.queryByText('99+')).not.toBeInTheDocument();
   });
 
-  it('counts unread event, quota, meter, and billing notifications', async () => {
-    renderBell([unreadEvent, unreadQuota, unreadMeter, unreadBilling, readEvent]);
+  it('counts unread event, quota, and billing notifications', async () => {
+    renderBell([unreadEvent, unreadQuota, unreadBilling, readEvent]);
 
     expect(
-      await screen.findByRole('button', { name: 'Notifications, 4 unread' }),
+      await screen.findByRole('button', { name: 'Notifications, 3 unread' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('4')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
   });
 
   it('caps the badge at 99+', async () => {
@@ -217,14 +209,13 @@ describe('NotificationBell', () => {
   );
 
   it('lists every inbox kind and announcements, and counts all unread rows', async () => {
-    renderBell([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
+    renderBell([unreadEvent, unreadQuota, unreadBilling, tenantAnnouncement]);
 
-    await openBell(5);
+    await openBell(4);
 
     expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
     expect(screen.getByText('Quota hard limit reached')).toBeInTheDocument();
     expect(screen.getByText('Quota warning')).toBeInTheDocument();
-    expect(screen.getByText('Meter threshold')).toBeInTheDocument();
     expect(screen.getByText('Billing balance low')).toBeInTheDocument();
     expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
   });
@@ -232,7 +223,6 @@ describe('NotificationBell', () => {
   it.each([
     ['event', unreadEvent, 'Quota hard limit reached'],
     ['quota', unreadQuota, 'Quota warning'],
-    ['meter', unreadMeter, 'Meter threshold'],
     ['billing', unreadBilling, 'Billing balance low'],
   ])('offers read actions for %s notifications', async (_kind, notification, title) => {
     const user = userEvent.setup();

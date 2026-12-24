@@ -347,9 +347,9 @@ jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles ena
 it). The role installs the driver for every provider it serves — `vast`,
 `netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
 core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
-the chart defaults, real fulfillment wiring (endpoint, issuer and the shared
-`osac-controller` credential Secret copied into `osac-csi`), and no vendor
-plugins. The infrastructure LVMS settings are described in the
+the chart defaults, real fulfillment wiring (endpoint, issuer, and the shared
+`osac-controller` credential Secret and trust-manager `ca-bundle` ConfigMap
+copied into `osac-csi`), and no vendor plugins. The infrastructure LVMS settings are described in the
 [Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
 The selector does not migrate existing classes or volumes. If a same-name

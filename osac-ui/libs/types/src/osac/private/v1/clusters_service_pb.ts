@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/clusters_service.proto.
  */
 export const file_osac_private_v1_clusters_service: GenFile = /*@__PURE__*/
-  fileDesc("CiZvc2FjL3ByaXZhdGUvdjEvY2x1c3RlcnNfc2VydmljZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIpEBChNDbHVzdGVyc0xpc3RSZXF1ZXN0EhMKBm9mZnNldBgBIAEoBUgAiAEBEhIKBWxpbWl0GAIgASgFSAGIAQESEwoGZmlsdGVyGAMgASgJSAKIAQESEgoFb3JkZXIYBCABKAlIA4gBAUIJCgdfb2Zmc2V0QggKBl9saW1pdEIJCgdfZmlsdGVyQggKBl9vcmRlciJcChRDbHVzdGVyc0xpc3RSZXNwb25zZRIMCgRzaXplGAEgASgFEg0KBXRvdGFsGAIgASgFEicKBWl0ZW1zGAMgAygLMhgub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXIiIAoSQ2x1c3RlcnNHZXRSZXF1ZXN0EgoKAmlkGAEgASgJIj8KE0NsdXN0ZXJzR2V0UmVzcG9uc2USKAoGb2JqZWN0GAEgASgLMhgub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXIiQQoVQ2x1c3RlcnNDcmVhdGVSZXF1ZXN0EigKBm9iamVjdBgBIAEoCzIYLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyIkIKFkNsdXN0ZXJzQ3JlYXRlUmVzcG9uc2USKAoGb2JqZWN0GAEgASgLMhgub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXIigAEKFUNsdXN0ZXJzVXBkYXRlUmVxdWVzdBIoCgZvYmplY3QYASABKAsyGC5vc2FjLnByaXZhdGUudjEuQ2x1c3RlchIvCgt1cGRhdGVfbWFzaxgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE1hc2sSDAoEbG9jaxgDIAEoCCJCChZDbHVzdGVyc1VwZGF0ZVJlc3BvbnNlEigKBm9iamVjdBgBIAEoCzIYLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyIiMKFUNsdXN0ZXJzRGVsZXRlUmVxdWVzdBIKCgJpZBgBIAEoCSJCChZDbHVzdGVyc0RlbGV0ZVJlc3BvbnNlEigKBm9iamVjdBgBIAEoCzIYLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyIisKFUNsdXN0ZXJzU2lnbmFsUmVxdWVzdBIKCgJpZBgBIAEoCToGirUYAggBIiAKFkNsdXN0ZXJzU2lnbmFsUmVzcG9uc2U6Boq1GAIIATKYBgoIQ2x1c3RlcnMSdQoETGlzdBIkLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc0xpc3RSZXF1ZXN0GiUub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzTGlzdFJlc3BvbnNlIiCC0+STAhoSGC9hcGkvcHJpdmF0ZS92MS9jbHVzdGVycxJ/CgNHZXQSIy5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNHZXRSZXF1ZXN0GiQub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzR2V0UmVzcG9uc2UiLYLT5JMCJ2IGb2JqZWN0Eh0vYXBpL3ByaXZhdGUvdjEvY2x1c3RlcnMve2lkfRKLAQoGQ3JlYXRlEiYub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzQ3JlYXRlUmVxdWVzdBonLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc0NyZWF0ZVJlc3BvbnNlIjCC0+STAio6Bm9iamVjdGIGb2JqZWN0IhgvYXBpL3ByaXZhdGUvdjEvY2x1c3RlcnMSlwEKBlVwZGF0ZRImLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc1VwZGF0ZVJlcXVlc3QaJy5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNVcGRhdGVSZXNwb25zZSI8gtPkkwI2OgZvYmplY3RiBm9iamVjdDIkL2FwaS9wcml2YXRlL3YxL2NsdXN0ZXJzL3tvYmplY3QuaWR9EogBCgZEZWxldGUSJi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNEZWxldGVSZXF1ZXN0Gicub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzRGVsZXRlUmVzcG9uc2UiLYLT5JMCJ2IGb2JqZWN0Kh0vYXBpL3ByaXZhdGUvdjEvY2x1c3RlcnMve2lkfRJhCgZTaWduYWwSJi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNTaWduYWxSZXF1ZXN0Gicub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzU2lnbmFsUmVzcG9uc2UiBoq1GAIIAUIpirUYJRIOb3NhYy5wdWJsaWMudjEiE3ByaXZhdGU6ZnVsZmlsbG1lbnRiBnByb3RvMw", [file_cleanapi_cleanapi, file_google_api_annotations, file_google_protobuf_field_mask, file_osac_private_v1_cluster_type]);
+  fileDesc("CiZvc2FjL3ByaXZhdGUvdjEvY2x1c3RlcnNfc2VydmljZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIpEBChNDbHVzdGVyc0xpc3RSZXF1ZXN0EhMKBm9mZnNldBgBIAEoBUgAiAEBEhIKBWxpbWl0GAIgASgFSAGIAQESEwoGZmlsdGVyGAMgASgJSAKIAQESEgoFb3JkZXIYBCABKAlIA4gBAUIJCgdfb2Zmc2V0QggKBl9saW1pdEIJCgdfZmlsdGVyQggKBl9vcmRlciJcChRDbHVzdGVyc0xpc3RSZXNwb25zZRIMCgRzaXplGAEgASgFEg0KBXRvdGFsGAIgASgFEicKBWl0ZW1zGAMgAygLMhgub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXIiIAoSQ2x1c3RlcnNHZXRSZXF1ZXN0EgoKAmlkGAEgASgJIj8KE0NsdXN0ZXJzR2V0UmVzcG9uc2USKAoGb2JqZWN0GAEgASgLMhgub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXIiQQoVQ2x1c3RlcnNDcmVhdGVSZXF1ZXN0EigKBm9iamVjdBgBIAEoCzIYLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyIkIKFkNsdXN0ZXJzQ3JlYXRlUmVzcG9uc2USKAoGb2JqZWN0GAEgASgLMhgub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXIigAEKFUNsdXN0ZXJzVXBkYXRlUmVxdWVzdBIoCgZvYmplY3QYASABKAsyGC5vc2FjLnByaXZhdGUudjEuQ2x1c3RlchIvCgt1cGRhdGVfbWFzaxgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE1hc2sSDAoEbG9jaxgDIAEoCCJCChZDbHVzdGVyc1VwZGF0ZVJlc3BvbnNlEigKBm9iamVjdBgBIAEoCzIYLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyIiMKFUNsdXN0ZXJzRGVsZXRlUmVxdWVzdBIKCgJpZBgBIAEoCSJCChZDbHVzdGVyc0RlbGV0ZVJlc3BvbnNlEigKBm9iamVjdBgBIAEoCzIYLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyIisKFUNsdXN0ZXJzU2lnbmFsUmVxdWVzdBIKCgJpZBgBIAEoCToGirUYAggBIiAKFkNsdXN0ZXJzU2lnbmFsUmVzcG9uc2U6Boq1GAIIASI9Ch9DbHVzdGVyc1Jlc2VydmVPcmRlck5hbWVSZXF1ZXN0EhIKCmNsdXN0ZXJfaWQYASABKAk6Boq1GAIIASI4CiBDbHVzdGVyc1Jlc2VydmVPcmRlck5hbWVSZXNwb25zZRIMCgRuYW1lGAEgASgJOgaKtRgCCAEiVwokQ2x1c3RlcnNTeW5jT3JkZXJOYW1lQWN0aXZpdHlSZXF1ZXN0EhIKCmNsdXN0ZXJfaWQYASABKAkSEwoLYWN0aXZlX25hbWUYAiABKAk6Boq1GAIIASIvCiVDbHVzdGVyc1N5bmNPcmRlck5hbWVBY3Rpdml0eVJlc3BvbnNlOgaKtRgCCAEiQgohQ2x1c3RlcnNPcmRlck5hbWVJbnZlbnRvcnlSZXF1ZXN0EhUKDW1hcmtfY29tcGxldGUYASABKAg6Boq1GAIIASI+CiJDbHVzdGVyc09yZGVyTmFtZUludmVudG9yeVJlc3BvbnNlEhAKCGNvbXBsZXRlGAEgASgIOgaKtRgCCAEysgkKCENsdXN0ZXJzEnUKBExpc3QSJC5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNMaXN0UmVxdWVzdBolLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc0xpc3RSZXNwb25zZSIggtPkkwIaEhgvYXBpL3ByaXZhdGUvdjEvY2x1c3RlcnMSfwoDR2V0EiMub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzR2V0UmVxdWVzdBokLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc0dldFJlc3BvbnNlIi2C0+STAidiBm9iamVjdBIdL2FwaS9wcml2YXRlL3YxL2NsdXN0ZXJzL3tpZH0SiwEKBkNyZWF0ZRImLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc0NyZWF0ZVJlcXVlc3QaJy5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNDcmVhdGVSZXNwb25zZSIwgtPkkwIqOgZvYmplY3RiBm9iamVjdCIYL2FwaS9wcml2YXRlL3YxL2NsdXN0ZXJzEpcBCgZVcGRhdGUSJi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNVcGRhdGVSZXF1ZXN0Gicub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzVXBkYXRlUmVzcG9uc2UiPILT5JMCNjoGb2JqZWN0YgZvYmplY3QyJC9hcGkvcHJpdmF0ZS92MS9jbHVzdGVycy97b2JqZWN0LmlkfRKIAQoGRGVsZXRlEiYub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzRGVsZXRlUmVxdWVzdBonLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc0RlbGV0ZVJlc3BvbnNlIi2C0+STAidiBm9iamVjdCodL2FwaS9wcml2YXRlL3YxL2NsdXN0ZXJzL3tpZH0SYQoGU2lnbmFsEiYub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzU2lnbmFsUmVxdWVzdBonLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc1NpZ25hbFJlc3BvbnNlIgaKtRgCCAESfwoQUmVzZXJ2ZU9yZGVyTmFtZRIwLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc1Jlc2VydmVPcmRlck5hbWVSZXF1ZXN0GjEub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzUmVzZXJ2ZU9yZGVyTmFtZVJlc3BvbnNlIgaKtRgCCAESjgEKFVN5bmNPcmRlck5hbWVBY3Rpdml0eRI1Lm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyc1N5bmNPcmRlck5hbWVBY3Rpdml0eVJlcXVlc3QaNi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNTeW5jT3JkZXJOYW1lQWN0aXZpdHlSZXNwb25zZSIGirUYAggBEoUBChJPcmRlck5hbWVJbnZlbnRvcnkSMi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlcnNPcmRlck5hbWVJbnZlbnRvcnlSZXF1ZXN0GjMub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJzT3JkZXJOYW1lSW52ZW50b3J5UmVzcG9uc2UiBoq1GAIIAUIpirUYJRIOb3NhYy5wdWJsaWMudjEiE3ByaXZhdGU6ZnVsZmlsbG1lbnRiBnByb3RvMw", [file_cleanapi_cleanapi, file_google_api_annotations, file_google_protobuf_field_mask, file_osac_private_v1_cluster_type]);
 
 /**
  * @generated from message osac.private.v1.ClustersListRequest
@@ -309,6 +309,113 @@ export const ClustersSignalResponseSchema: GenMessage<ClustersSignalResponse> = 
   messageDesc(file_osac_private_v1_clusters_service, 11);
 
 /**
+ * @generated from message osac.private.v1.ClustersReserveOrderNameRequest
+ */
+export type ClustersReserveOrderNameRequest = Message<"osac.private.v1.ClustersReserveOrderNameRequest"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ClustersReserveOrderNameRequest.
+ * Use `create(ClustersReserveOrderNameRequestSchema)` to create a new message.
+ */
+export const ClustersReserveOrderNameRequestSchema: GenMessage<ClustersReserveOrderNameRequest> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_clusters_service, 12);
+
+/**
+ * @generated from message osac.private.v1.ClustersReserveOrderNameResponse
+ */
+export type ClustersReserveOrderNameResponse = Message<"osac.private.v1.ClustersReserveOrderNameResponse"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ClustersReserveOrderNameResponse.
+ * Use `create(ClustersReserveOrderNameResponseSchema)` to create a new message.
+ */
+export const ClustersReserveOrderNameResponseSchema: GenMessage<ClustersReserveOrderNameResponse> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_clusters_service, 13);
+
+/**
+ * @generated from message osac.private.v1.ClustersSyncOrderNameActivityRequest
+ */
+export type ClustersSyncOrderNameActivityRequest = Message<"osac.private.v1.ClustersSyncOrderNameActivityRequest"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+
+  /**
+   * The observed order name. Empty means that no order was found.
+   *
+   * @generated from field: string active_name = 2;
+   */
+  activeName: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ClustersSyncOrderNameActivityRequest.
+ * Use `create(ClustersSyncOrderNameActivityRequestSchema)` to create a new message.
+ */
+export const ClustersSyncOrderNameActivityRequestSchema: GenMessage<ClustersSyncOrderNameActivityRequest> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_clusters_service, 14);
+
+/**
+ * @generated from message osac.private.v1.ClustersSyncOrderNameActivityResponse
+ */
+export type ClustersSyncOrderNameActivityResponse = Message<"osac.private.v1.ClustersSyncOrderNameActivityResponse"> & {
+};
+
+/**
+ * Describes the message osac.private.v1.ClustersSyncOrderNameActivityResponse.
+ * Use `create(ClustersSyncOrderNameActivityResponseSchema)` to create a new message.
+ */
+export const ClustersSyncOrderNameActivityResponseSchema: GenMessage<ClustersSyncOrderNameActivityResponse> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_clusters_service, 15);
+
+/**
+ * @generated from message osac.private.v1.ClustersOrderNameInventoryRequest
+ */
+export type ClustersOrderNameInventoryRequest = Message<"osac.private.v1.ClustersOrderNameInventoryRequest"> & {
+  /**
+   * Set only after every live order name has been durably reserved.
+   *
+   * @generated from field: bool mark_complete = 1;
+   */
+  markComplete: boolean;
+};
+
+/**
+ * Describes the message osac.private.v1.ClustersOrderNameInventoryRequest.
+ * Use `create(ClustersOrderNameInventoryRequestSchema)` to create a new message.
+ */
+export const ClustersOrderNameInventoryRequestSchema: GenMessage<ClustersOrderNameInventoryRequest> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_clusters_service, 16);
+
+/**
+ * @generated from message osac.private.v1.ClustersOrderNameInventoryResponse
+ */
+export type ClustersOrderNameInventoryResponse = Message<"osac.private.v1.ClustersOrderNameInventoryResponse"> & {
+  /**
+   * @generated from field: bool complete = 1;
+   */
+  complete: boolean;
+};
+
+/**
+ * Describes the message osac.private.v1.ClustersOrderNameInventoryResponse.
+ * Use `create(ClustersOrderNameInventoryResponseSchema)` to create a new message.
+ */
+export const ClustersOrderNameInventoryResponseSchema: GenMessage<ClustersOrderNameInventoryResponse> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_clusters_service, 17);
+
+/**
  * @generated from service osac.private.v1.Clusters
  */
 export const Clusters: GenService<{
@@ -394,6 +501,36 @@ export const Clusters: GenService<{
     methodKind: "unary";
     input: typeof ClustersSignalRequestSchema;
     output: typeof ClustersSignalResponseSchema;
+  },
+  /**
+   * Permanently reserves a new ClusterOrder name for one create attempt.
+   *
+   * @generated from rpc osac.private.v1.Clusters.ReserveOrderName
+   */
+  reserveOrderName: {
+    methodKind: "unary";
+    input: typeof ClustersReserveOrderNameRequestSchema;
+    output: typeof ClustersReserveOrderNameResponseSchema;
+  },
+  /**
+   * Records which reserved order name, if any, was observed in Kubernetes.
+   *
+   * @generated from rpc osac.private.v1.Clusters.SyncOrderNameActivity
+   */
+  syncOrderNameActivity: {
+    methodKind: "unary";
+    input: typeof ClustersSyncOrderNameActivityRequestSchema;
+    output: typeof ClustersSyncOrderNameActivityResponseSchema;
+  },
+  /**
+   * Reads or completes the one-time ClusterOrder name inventory for this installation.
+   *
+   * @generated from rpc osac.private.v1.Clusters.OrderNameInventory
+   */
+  orderNameInventory: {
+    methodKind: "unary";
+    input: typeof ClustersOrderNameInventoryRequestSchema;
+    output: typeof ClustersOrderNameInventoryResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_osac_private_v1_clusters_service, 0);

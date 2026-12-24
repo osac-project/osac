@@ -110,6 +110,19 @@ var _ = Describe("VirtualNetwork controller", func() {
 		expectReady(vn, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
 	})
 
+	It("records the primary-role manager but not the NetworkClass's secondary Kubernetes Manager", func() {
+		h.networkClass(true, false)
+		nc := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "default"}, nc)).To(Succeed())
+		nc.Status.NetworkManagers.SecondaryKubernetes = &v1alpha1.NetworkManagerRef{
+			Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+		}
+		Expect(k8sClient.Status().Update(ctx, nc)).To(Succeed())
+		vn := h.virtualNetwork("vn-1")
+		reconcileNet(r, vn)
+		Expect(vn.Status.NetworkManagers).To(Equal(testManagers(true)))
+	})
+
 	It("sends no network_type and runs only the Fabric create without a Kubernetes Manager", func() {
 		h.networkClass(false, false)
 		vn := h.virtualNetwork("vn-1")

@@ -319,12 +319,14 @@ func readyNetworkClass(
 }
 
 // copyManagers records the managers (and, under a VirtualNetwork, the network
-// type) of a parent on a child once, at create (contract §4.1).
+// type) of a parent on a child once, at create (contract §4.1). Only the
+// NetworkClass records the secondary Kubernetes Manager.
 func copyManagers(obj networkResource, managers *v1alpha1.NetworkManagers, fabricOnly bool) {
 	if obj.GetNetworkManagers() != nil || managers == nil {
 		return
 	}
 	copied := managers.DeepCopy()
+	copied.SecondaryKubernetes = nil
 	if fabricOnly {
 		copied.Kubernetes = nil
 	}

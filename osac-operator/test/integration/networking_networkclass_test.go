@@ -132,6 +132,17 @@ func createNetworkClass(name, fabric, k8s string, eastWest bool) {
 	mustCreate(obj)
 }
 
+// createSecondaryNetworkClass is createNetworkClass for a class that also
+// selects a secondary Kubernetes Manager.
+func createSecondaryNetworkClass(name, fabric, k8s, secondary string) {
+	spec := networkClassSpec(fabric, k8s, false)
+	spec["secondaryK8sManager"] = secondary
+	if fabric == "" {
+		spec["externalIPProtocolPorts"] = []any{map[string]any{"protocol": "TCP", "port": int64(22)}}
+	}
+	mustCreate(withAPIID(newObject("NetworkClass", name, spec), name))
+}
+
 // expectNetworkClassFailed waits for Ready=False Failed with the exact message
 // and checks that nothing was resolved.
 func expectNetworkClassFailed(name, message string) {
@@ -486,6 +497,145 @@ var _ = Describe("NetworkClass resolution "+
 				return fmt.Sprintf("ConfigMap %s/%s carries both manager-type labels", operatorNamespace, cm)
 			}}),
 	)
+
+	Describe("secondary Kubernetes Manager (OSAC-9066)", func() {
+		var secondaryName, secondaryCM string
+
+		BeforeEach(func() {
+			skipResolutionWhenDisabled()
+			secondaryName, secondaryCM = "its_"+sfx, "it-secondary-"+sfx
+		})
+
+		secondaryRegistration := func(data map[string]string) registration {
+			merged := map[string]string{"interface_roles": "secondary"}
+			maps.Copy(merged, data)
+			return k8sRegistration(secondaryCM, secondaryName, merged)
+		}
+		expectResolved := func() *unstructured.Unstructured {
+			nc := expectNetworkClassReady(ncName, fabricName, "acme.network.fabric_"+fabricName,
+				k8sName, "osac.templates.k8s_"+k8sName, "evpn")
+			managers, _, err := unstructured.NestedMap(nc.Object, "status", "networkManagers")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(managers).To(HaveKeyWithValue("secondaryKubernetes",
+				map[string]any{"name": secondaryName, "ansibleRole": "osac.templates.k8s_" + secondaryName}),
+				"status.networkManagers: %v", managers)
+			return nc
+		}
+
+		It("records it on the NetworkClass and not on a VirtualNetwork", func() {
+			createRegistration(fabricRegistration(fabricCM, fabricName, nil))
+			createRegistration(k8sRegistration(k8sCM, k8sName, nil))
+			createRegistration(secondaryRegistration(nil))
+			createSecondaryNetworkClass(ncName, fabricName, k8sName, secondaryName)
+			expectResolved()
+
+			By("creating a VirtualNetwork: it records its managers before its first AAP job")
+			vnName := "vn-it-" + sfx
+			mustCreate(withAPIID(newObject("VirtualNetwork", vnName, map[string]any{"ipv4Cidr": "10.20.0.0/16"}), vnName))
+			Eventually(func(g Gomega) {
+				vn, err := getObject("VirtualNetwork", vnName)
+				g.Expect(err).NotTo(HaveOccurred())
+				managers, _, err := unstructured.NestedMap(vn.Object, "status", "networkManagers")
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(managers).To(Equal(map[string]any{
+					"fabric":     map[string]any{"name": fabricName, "ansibleRole": "acme.network.fabric_" + fabricName},
+					"kubernetes": map[string]any{"name": k8sName, "ansibleRole": "osac.templates.k8s_" + k8sName},
+				}), "VirtualNetwork status: %v", vn.Object["status"])
+			}, readyTimeout, time.Second).Should(Succeed())
+		})
+
+		It("resolves one registration that lists both roles for both selections", func() {
+			secondaryName = k8sName
+			createRegistration(fabricRegistration(fabricCM, fabricName, nil))
+			createRegistration(k8sRegistration(k8sCM, k8sName, map[string]string{"interface_roles": "primary,secondary"}))
+			createSecondaryNetworkClass(ncName, fabricName, k8sName, k8sName)
+			expectResolved()
+		})
+
+		It("fails while its registration is missing and resolves once it is created", func() {
+			createRegistration(fabricRegistration(fabricCM, fabricName, nil))
+			createRegistration(k8sRegistration(k8sCM, k8sName, nil))
+			createSecondaryNetworkClass(ncName, fabricName, k8sName, secondaryName)
+			expectNetworkClassFailed(ncName, fmt.Sprintf(
+				"kubernetes manager %q matches no ConfigMap labelled %s", secondaryName, k8sManagerLabel))
+
+			By("creating the registration: the operator re-resolves the Failed NetworkClass")
+			createRegistration(secondaryRegistration(nil))
+			expectResolved()
+		})
+
+		DescribeTable("records security_group_icmp only when the secondary manager declares it too",
+			func(capabilities string, want bool) {
+				icmp := map[string]string{"capabilities": "security_group_icmp"}
+				createRegistration(fabricRegistration(fabricCM, fabricName, icmp))
+				createRegistration(k8sRegistration(k8sCM, k8sName, icmp))
+				createRegistration(secondaryRegistration(map[string]string{"capabilities": capabilities}))
+				createSecondaryNetworkClass(ncName, fabricName, k8sName, secondaryName)
+				expectSecurityGroupICMP(expectResolved(), want)
+			},
+			Entry("declared", "security_group_icmp", true),
+			Entry("not declared", "", false),
+		)
+
+		type failure struct {
+			noFabric, noK8s bool // the NetworkClass selects no such manager
+			k8s, secondary  map[string]string
+			// message uses {k8s}, {secondary} and {fabric} for the manager names, and
+			// {k8sCM} and {secondaryCM} for the registration ConfigMaps.
+			message string
+		}
+		DescribeTable("sets Failed with the exact reason",
+			func(f failure) {
+				createRegistration(fabricRegistration(fabricCM, fabricName, nil))
+				createRegistration(k8sRegistration(k8sCM, k8sName, f.k8s))
+				createRegistration(secondaryRegistration(f.secondary))
+				fabric, k8s := fabricName, k8sName
+				if f.noFabric {
+					fabric = ""
+				}
+				if f.noK8s {
+					k8s = ""
+				}
+				createSecondaryNetworkClass(ncName, fabric, k8s, secondaryName)
+				expectNetworkClassFailed(ncName, strings.NewReplacer(
+					"{k8s}", k8sName, "{secondary}", secondaryName, "{fabric}", fabricName,
+					"{k8sCM}", "ConfigMap "+operatorNamespace+"/"+k8sCM,
+					"{secondaryCM}", "ConfigMap "+operatorNamespace+"/"+secondaryCM,
+				).Replace(f.message))
+			},
+			Entry("without k8s_manager", failure{noK8s: true,
+				message: `secondary_k8s_manager "{secondary}" needs a k8s_manager, and the NetworkClass selects none`}),
+			Entry("without fabric_manager", failure{noFabric: true,
+				message: `secondary_k8s_manager "{secondary}" needs a fabric_manager, and the NetworkClass selects none`}),
+			Entry("k8s_manager does not list primary", failure{k8s: map[string]string{"interface_roles": "secondary"},
+				message: `Kubernetes Manager "{k8s}" does not list primary in interface_roles`}),
+			Entry("secondary_k8s_manager does not list secondary",
+				failure{secondary: map[string]string{"interface_roles": "<delete>"},
+					message: `Kubernetes Manager "{secondary}" does not list secondary in interface_roles`}),
+			Entry("unknown interface role", failure{secondary: map[string]string{"interface_roles": "extra"},
+				message: `{secondaryCM}: unknown interface role "extra"`}),
+			Entry("empty interface role", failure{secondary: map[string]string{"interface_roles": "secondary,"},
+				message: `{secondaryCM}: interface_roles has an empty or repeated value ""`}),
+			Entry("repeated interface role", failure{k8s: map[string]string{"interface_roles": "primary,primary"},
+				message: `{k8sCM}: interface_roles has an empty or repeated value "primary"`}),
+			Entry("vm_gateway key", failure{secondary: map[string]string{"vm_gateway": "fabric"},
+				message: `{secondaryCM}: unknown data key "vm_gateway" for a kubernetes manager registration`}),
+			Entry("vm_dhcp key", failure{secondary: map[string]string{"vm_dhcp": "fabric"},
+				message: `{secondaryCM}: unknown data key "vm_dhcp" for a kubernetes manager registration`}),
+			Entry("no network_type", failure{secondary: map[string]string{"network_type": "<delete>"},
+				message: `Kubernetes Manager "{secondary}" has no network_type to pair with Fabric Manager "{fabric}"`}),
+			Entry("role outside osac.*", failure{secondary: map[string]string{"ansible_role": "acme.net.k8s"},
+				message: `Kubernetes Manager "{secondary}": ansible_role "acme.net.k8s" must be in an osac.* collection`}),
+			Entry("fabric_manager_required: false",
+				failure{secondary: map[string]string{"fabric_manager_required": "false"},
+					message: `Kubernetes Manager "{secondary}" sets fabric_manager_required: false, ` +
+						`which a secondary_k8s_manager must not set`}),
+			Entry("egress_guard_required: true",
+				failure{secondary: map[string]string{"egress_guard_required": "true"},
+					message: `Kubernetes Manager "{secondary}" sets egress_guard_required: true, ` +
+						`which a secondary_k8s_manager must not set`}),
+		)
+	})
 
 	It("rejects data changes to manager registrations because they are immutable ConfigMaps", func() {
 		createRegistration(fabricRegistration(fabricCM, fabricName, nil))

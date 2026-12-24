@@ -392,7 +392,8 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 
 		It("classifies the notifications client as a service account even with administrator claims", func(ctx context.Context) {
-			evaluator, err := newTestEvaluator().Build()
+			const issuer = "https://keycloak.example/realms/osac"
+			evaluator, err := newTestEvaluator().SetNotificationsIssuer(issuer).Build()
 			Expect(err).NotTo(HaveOccurred())
 
 			// The administrator group does not change the verified notifications client identity.
@@ -400,6 +401,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				Username:        "service-account-osac-notifications",
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
+				Issuer:          issuer,
 				Groups:          []any{"admins"},
 				Organization:    []any{"tenant-a"},
 				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
@@ -414,6 +416,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				Username:        "service-account-osac-notifications",
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
+				Issuer:          issuer,
 				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
 			}
 			decision, err = evaluateAs(evaluator, ctx, denied, "/osac.private.v1.Notifications/Create")
@@ -422,13 +425,15 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 
 		It("grants the notifications client the runtime and signing-secret permissions it calls", func(ctx context.Context) {
-			evaluator, err := newTestEvaluator().Build()
+			const issuer = "https://keycloak.example/realms/osac"
+			evaluator, err := newTestEvaluator().SetNotificationsIssuer(issuer).Build()
 			Expect(err).NotTo(HaveOccurred())
 
 			identity := &AuthContext{
 				Username:        "service-account-osac-notifications",
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
+				Issuer:          issuer,
 				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
 			}
 
@@ -462,11 +467,26 @@ var _ = Describe("Role authorization evaluator", func() {
 				Username:        "service-account-osac-notifications",
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
+				Issuer:          issuer,
 				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
 			}
 			decision, err = evaluateAs(evaluator, ctx, withoutRole, privatev1.Secrets_Get_FullMethodName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
+
+			// A token from another trusted issuer never receives the grants
+			// or the platform scope, even with matching client claims.
+			foreign := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          "https://another-keycloak.example/realms/osac",
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, foreign, privatev1.Secrets_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+			Expect(decision.SubjectTenants).NotTo(ContainElement("*"))
 		})
 
 		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {

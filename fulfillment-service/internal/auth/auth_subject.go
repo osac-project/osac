@@ -104,7 +104,7 @@ func (e *RoleEvaluator) ResolveSubject(ctx context.Context, identity *AuthContex
 		roles, _ := identity.RealmAccess["roles"].([]any)
 		platform = matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) ||
 			(matchesClient(identity, csiClientID) && slices.Contains(roles, any(csiClientID))) ||
-			(matchesClient(identity, notificationsClientID) && slices.Contains(roles, any(notificationsClientID)))
+			(e.isNotificationsClient(identity) && slices.Contains(roles, any(notificationsClientID)))
 	}
 	if platform {
 		subject.PlatformScoped = true

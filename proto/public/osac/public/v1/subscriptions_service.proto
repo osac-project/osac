@@ -55,17 +55,27 @@ message SubscriptionsGetRequest {
 // Response containing the subscription and related MaaS state.
 message SubscriptionsGetResponse {
   Subscription object = 1;
+  // Same as status.auth_policies, kept for existing clients. When the status
+  // has none yet, it holds the desired managed policy.
+  repeated AuthPolicy auth_policies = 2;
+  // Same as status.model_registrations, kept for existing clients. When the
+  // status has none yet, it holds one pending entry per referenced model.
+  repeated ModelRegistration model_registrations = 3;
 }
 
 // Request to add a subscription.
 message SubscriptionsCreateRequest {
-  // Subscription definition. Its ID must match metadata.name.
+  // Subscription definition. Its ID may be omitted; the system sets it to
+  // metadata.name.
   Subscription object = 1;
 }
 
 // Response containing the persisted subscription and its managed AuthPolicy.
 message SubscriptionsCreateResponse {
   Subscription object = 1;
+  // MaaSAuthPolicy created with the subscription (<id>-policy), kept for
+  // existing clients. The same policy is in status.auth_policies.
+  AuthPolicy auth_policy = 2;
 }
 
 // Request to update selected subscription fields.
@@ -88,6 +98,9 @@ message SubscriptionsUpdateResponse {
 message SubscriptionsDeleteRequest {
   // Subscription ID (equal to metadata.name).
   string id = 1;
+  // Expected version. When nonzero, delete fails with Aborted unless it
+  // matches the current metadata.version. Zero skips the check.
+  int32 resource_version = 2;
 }
 
 // Response containing the subscription as it was when deletion was requested.

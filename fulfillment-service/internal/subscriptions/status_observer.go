@@ -108,13 +108,13 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 			// left untouched: their live state is unverifiable and must not be
 			// reported as healthy.
 			saved := &publicv1.SubscriptionCondition{
-				Type: publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_READY, Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE,
+				Type: ConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE,
 				Reason:  proto.String("SavedToGit"),
 				Message: proto.String("Saved to Git; MaaS Hub catalog observations are unavailable, so live status cannot be mirrored."),
 			}
-			statusValue.State = publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE
+			statusValue.Phase = PhaseActive
 			statusValue.Conditions = []*publicv1.SubscriptionCondition{saved, {
-				Type:   publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED,
+				Type:   ConditionMirrored,
 				Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
 				Reason: proto.String("ObservationsUnavailable"),
 				Message: proto.String("Live MaaS Hub status is not mirrored because catalog Application observations are unavailable; " +
@@ -122,9 +122,9 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 			}}
 			o.logger.WarnContext(ctx, "cannot read AI Grid subscription status; reporting SavedToGit", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
 		} else {
-			statusValue.State = publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING
+			statusValue.Phase = PhasePending
 			statusValue.Conditions = []*publicv1.SubscriptionCondition{{
-				Type: publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_READY, Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
+				Type: ConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
 				Reason:  proto.String("HubUnavailable"),
 				Message: proto.String("Git state is saved, but MaaS status could not be read from the registered MAAS_HUB WorkloadCluster."),
 			}}

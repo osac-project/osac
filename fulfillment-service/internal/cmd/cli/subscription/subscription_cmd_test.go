@@ -17,6 +17,7 @@ limitations under the License.
 package subscription
 
 import (
+	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -50,7 +51,7 @@ var _ = Describe("Subscription CLI", func() {
 				Priority:     7,
 				ModelRefs:    []*publicv1.SubscriptionModelRef{{Name: "granite-3b"}, {Name: "llama-8b"}},
 			},
-			Status: &publicv1.SubscriptionStatus{State: publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE},
+			Status: &publicv1.SubscriptionStatus{Phase: subscriptions.PhaseActive},
 		}
 		var output strings.Builder
 		Expect(renderList(&output, []*publicv1.Subscription{item})).To(Succeed())

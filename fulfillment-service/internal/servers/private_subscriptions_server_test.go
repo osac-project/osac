@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	"strings"
 	"time"
 
@@ -154,7 +155,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(created.GetObject().GetMetadata().GetTenant()).To(gomega.Equal(auth.SharedTenant))
 		gomega.Expect(created.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
-		gomega.Expect(created.GetObject().GetStatus().GetState()).To(gomega.Equal(privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING))
+		gomega.Expect(created.GetObject().GetStatus().GetPhase()).To(gomega.Equal(subscriptions.PhasePending))
 
 		_, err = privateSubscriptions.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -167,6 +168,45 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
 	})
 
+	ginkgo.It("rejects a delete whose resource version is stale", func() {
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("tenant-a-versioned"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		version := created.GetObject().GetMetadata().GetVersion()
+
+		_, err = privateSubscriptions.Delete(ctx, privatev1.SubscriptionsDeleteRequest_builder{
+			Id: created.GetObject().GetId(), ResourceVersion: version + 1,
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.Aborted))
+		stored, err := privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeFalse())
+
+		_, err = privateSubscriptions.Delete(ctx, privatev1.SubscriptionsDeleteRequest_builder{
+			Id: created.GetObject().GetId(), ResourceVersion: version,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		stored, err = privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("assigns the ID from metadata.name when it is omitted", func() {
+		object := privateTestSubscription("tenant-a-named")
+		object.SetId("")
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{Object: object}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(created.GetObject().GetId()).To(gomega.Equal("tenant-a-named"))
+	})
+
+	ginkgo.It("rejects a priority outside the supported range", func() {
+		object := privateTestSubscription("tenant-a-priority")
+		object.GetSpec().SetPriority(1000001)
+		_, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{Object: object}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+	})
+
 	ginkgo.It("persists observed catalog status through Signal and rejects stale reports", func() {
 		err := createSubscriptionTestModel(ctx, privateModels)
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -176,15 +216,15 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
 		observed := privatev1.SubscriptionStatus_builder{
-			State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE,
+			Phase: subscriptions.PhaseActive,
 			Conditions: []*privatev1.SubscriptionCondition{privatev1.SubscriptionCondition_builder{
-				Type: privatev1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_READY, Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				Type: subscriptions.ConditionReady, Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 			}.Build()},
 			AuthPolicies: []*privatev1.AuthPolicy{privatev1.AuthPolicy_builder{
-				Id: "tenant-a-observed-policy", Phase: privatev1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE,
+				Id: "tenant-a-observed-policy", Phase: subscriptions.PhaseActive,
 			}.Build()},
 			ModelRegistrations: []*privatev1.ModelRegistration{privatev1.ModelRegistration_builder{
-				Name: "granite-3b", Namespace: "models-as-a-service", Phase: privatev1.ModelRegistrationPhase_MODEL_REGISTRATION_PHASE_READY,
+				Name: "granite-3b", Namespace: "models-as-a-service", Phase: subscriptions.RegistrationReady,
 			}.Build()},
 		}.Build()
 		version := created.GetObject().GetMetadata().GetVersion()
@@ -203,14 +243,14 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 			Id: created.GetObject().GetId(),
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
-		gomega.Expect(publicRead.GetObject().GetStatus().GetState()).To(gomega.Equal(publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE))
+		gomega.Expect(publicRead.GetObject().GetStatus().GetPhase()).To(gomega.Equal(subscriptions.PhaseActive))
 		gomega.Expect(publicRead.GetObject().GetStatus().GetAuthPolicies()).To(gomega.HaveLen(1))
-		gomega.Expect(publicRead.GetObject().GetStatus().GetAuthPolicies()[0].GetPhase()).To(gomega.Equal(publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE))
+		gomega.Expect(publicRead.GetObject().GetStatus().GetAuthPolicies()[0].GetPhase()).To(gomega.Equal(subscriptions.PhaseActive))
 		gomega.Expect(publicRead.GetObject().GetStatus().GetModelRegistrations()).To(gomega.HaveLen(1))
-		gomega.Expect(publicRead.GetObject().GetStatus().GetModelRegistrations()[0].GetPhase()).To(gomega.Equal(publicv1.ModelRegistrationPhase_MODEL_REGISTRATION_PHASE_READY))
+		gomega.Expect(publicRead.GetObject().GetStatus().GetModelRegistrations()[0].GetPhase()).To(gomega.Equal(subscriptions.RegistrationReady))
 
 		stale := proto.Clone(observed).(*privatev1.SubscriptionStatus)
-		stale.SetState(privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING)
+		stale.SetPhase(subscriptions.PhasePending)
 		_, err = privateSubscriptions.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{
 			Id: created.GetObject().GetId(), ObservedStatus: stale, ResourceVersion: version,
 		}.Build())
@@ -401,7 +441,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		updated := proto.Clone(current.GetObject()).(*privatev1.Subscription)
-		updated.SetStatus(&privatev1.SubscriptionStatus{State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE})
+		updated.SetStatus(&privatev1.SubscriptionStatus{Phase: subscriptions.PhaseActive})
 		versionResponse, err := privateSubscriptions.Update(versionCtx, privatev1.SubscriptionsUpdateRequest_builder{
 			Object:     updated,
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
@@ -433,7 +473,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		updated = proto.Clone(current.GetObject()).(*privatev1.Subscription)
-		updated.SetStatus(&privatev1.SubscriptionStatus{State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED})
+		updated.SetStatus(&privatev1.SubscriptionStatus{Phase: subscriptions.PhaseDegraded})
 		_, err = privateSubscriptions.Update(updateCtx, privatev1.SubscriptionsUpdateRequest_builder{
 			Object:     updated,
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
@@ -469,8 +509,8 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
 		gomega.Expect(deleted.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
-		gomega.Expect(deleted.GetObject().GetStatus().GetState()).To(
-			gomega.Equal(privatev1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED))
+		gomega.Expect(deleted.GetObject().GetStatus().GetPhase()).To(
+			gomega.Equal(subscriptions.PhaseDegraded))
 		gomega.Expect(deleteTx.End(deleteCtx)).To(gomega.Succeed())
 		deleteTx = nil
 	})

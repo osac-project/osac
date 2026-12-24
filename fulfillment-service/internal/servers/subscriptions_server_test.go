@@ -19,6 +19,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	"log/slog"
 	"slices"
 	"sort"
@@ -86,7 +87,8 @@ func (s subscriptionTestModelsServer) getModelForSubscriptionReference(ctx conte
 
 type subscriptionTestDelegate struct {
 	privatev1.UnimplementedSubscriptionsServer
-	objects map[string]*privatev1.Subscription
+	objects    map[string]*privatev1.Subscription
+	lastDelete *privatev1.SubscriptionsDeleteRequest
 }
 
 func newSubscriptionTestDelegate() *subscriptionTestDelegate {
@@ -143,7 +145,7 @@ func (s *subscriptionTestDelegate) Create(_ context.Context, request *privatev1.
 	object := proto.Clone(request.GetObject()).(*privatev1.Subscription)
 	object.GetMetadata().SetVersion(1)
 	if object.GetStatus() == nil {
-		object.SetStatus(&privatev1.SubscriptionStatus{State: privatev1.SubscriptionState_SUBSCRIPTION_STATE_PENDING})
+		object.SetStatus(&privatev1.SubscriptionStatus{Phase: subscriptions.PhasePending})
 	}
 	s.objects[object.GetId()] = object
 	return privatev1.SubscriptionsCreateResponse_builder{Object: proto.Clone(object).(*privatev1.Subscription)}.Build(), nil
@@ -173,6 +175,7 @@ func (s *subscriptionTestDelegate) Update(_ context.Context, request *privatev1.
 }
 
 func (s *subscriptionTestDelegate) Delete(_ context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
+	s.lastDelete = request
 	current := s.objects[request.GetId()]
 	if current == nil {
 		return nil, status.Error(codes.NotFound, "not found")
@@ -270,6 +273,30 @@ var _ = Describe("Public subscriptions server", func() {
 		deleted, err := subscriptionsServer.Delete(specCtx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(deleted.GetObject().GetId()).To(Equal("tenant-a-access"))
+	})
+
+	It("returns the response fields that existing clients read", func(specCtx SpecContext) {
+		delegate := newSubscriptionTestDelegate()
+		subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+		object := testSubscription("tenant-a-access")
+		object.SetId("")
+		created, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(created.GetObject().GetId()).To(Equal("tenant-a-access"), "the ID defaults to metadata.name")
+		Expect(created.GetAuthPolicy().GetId()).To(Equal("tenant-a-access-policy"))
+		Expect(created.GetObject().GetStatus().GetPhase()).To(Equal(subscriptions.PhasePending))
+
+		got, err := subscriptionsServer.Get(specCtx, &publicv1.SubscriptionsGetRequest{Id: "tenant-a-access"})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got.GetAuthPolicies()).To(HaveLen(1))
+		Expect(got.GetAuthPolicies()[0].GetId()).To(Equal("tenant-a-access-policy"))
+		Expect(got.GetModelRegistrations()).To(HaveLen(1))
+		Expect(got.GetModelRegistrations()[0].GetName()).To(Equal("granite-3b"))
+		Expect(got.GetModelRegistrations()[0].GetConditions()[0].GetType()).To(Equal(subscriptions.ConditionReady))
+
+		_, err = subscriptionsServer.Delete(specCtx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 1})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(delegate.lastDelete.GetResourceVersion()).To(BeEquivalentTo(1), "the delete forwards the expected version")
 	})
 
 	It("requires an existing model", func(specCtx SpecContext) {

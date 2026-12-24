@@ -36,16 +36,19 @@ option (cleanapi.file).package = "osac.public.v1";
 message Subscription {
   option (buf.validate.message).cel = {
     id: "subscription.id_matches_metadata_name"
-    message: "id must match metadata.name"
-    expression: "this.id == this.metadata.name"
+    message: "id must be empty or match metadata.name"
+    expression: "this.id == '' || this.id == this.metadata.name"
   };
 
-  // Unique identifier. It must match metadata.name and be at most 56
-  // characters to leave room for the managed -policy suffix.
-  string id = 1 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 56
-    pattern: "^[a-z0-9]([a-z0-9-]{0,54}[a-z0-9])?$"
+  // Unique identifier, assigned by the system from metadata.name. Clients may
+  // omit it on create; when supplied it must match metadata.name. It is at
+  // most 56 characters to leave room for the managed -policy suffix.
+  string id = 1 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {
+      max_len: 56
+      pattern: "^[a-z0-9]([a-z0-9-]{0,54}[a-z0-9])?$"
+    }
   }];
 
   // Name and metadata for this subscription.
@@ -67,7 +70,7 @@ message SubscriptionSpec {
   repeated SubscriptionModelRef model_refs = 2 [(buf.validate.field).repeated.min_items = 1];
 
   // Relative priority among subscriptions (higher wins when policies conflict).
-  int32 priority = 3;
+  int32 priority = 3 [(buf.validate.field).int32 = {gte: -1000000, lte: 1000000}];
 
   // The OSAC Tenant that scopes this subscription's users and groups. Required
   // on create and immutable once set.
@@ -203,13 +206,17 @@ message GuardrailAttachment {
   // Name of the AIGuardrail in the tenant namespace.
   string ref_name = 1 [(buf.validate.field).string.min_len = 1];
   // Selected check names; empty means all checks in the policy.
-  repeated string checks = 2;
+  repeated string checks = 2 [(buf.validate.field).repeated = {
+    unique: true
+    items: {string: {min_len: 1}}
+  }];
 }
 
 // Observed state of a MaaS Subscription.
 message SubscriptionStatus {
-  // Controller-reported lifecycle state. Unspecified until reconciled.
-  SubscriptionState state = 1 [(buf.validate.field).enum.defined_only = true];
+  // Controller-reported phase: Pending, Active or Degraded. Empty until
+  // reconciled. It stays a string for compatibility with existing clients.
+  string phase = 1;
   // Controller conditions (Ready, SpecPriorityDuplicate, ...).
   repeated SubscriptionCondition conditions = 2;
   // Per referenced model reconciliation status.
@@ -217,51 +224,18 @@ message SubscriptionStatus {
   // Per generated TokenRateLimitPolicy status.
   repeated TokenRateLimitStatus token_rate_limit_statuses = 4;
 
-  // Observed managed AuthPolicy details returned by the private Get API.
+  // Observed managed AuthPolicy details.
   repeated AuthPolicy auth_policies = 5;
 
-  // Observed model registration details returned by the private Get API.
+  // Observed model registration details.
   repeated ModelRegistration model_registrations = 6;
-}
-
-// SubscriptionState is the lifecycle state of a MaaS entitlement.
-enum SubscriptionState {
-  SUBSCRIPTION_STATE_UNSPECIFIED = 0;
-  SUBSCRIPTION_STATE_PENDING = 1;
-  SUBSCRIPTION_STATE_ACTIVE = 2;
-  SUBSCRIPTION_STATE_DEGRADED = 3;
-}
-
-// SubscriptionConditionType identifies a Subscription lifecycle condition.
-enum SubscriptionConditionType {
-  SUBSCRIPTION_CONDITION_TYPE_UNSPECIFIED = 0;
-  SUBSCRIPTION_CONDITION_TYPE_READY = 1;
-  SUBSCRIPTION_CONDITION_TYPE_MIRRORED = 2;
-  SUBSCRIPTION_CONDITION_TYPE_SPEC_PRIORITY_DUPLICATE = 3;
-}
-
-// AuthPolicyPhase is the lifecycle state of a managed MaaS AuthPolicy.
-enum AuthPolicyPhase {
-  AUTH_POLICY_PHASE_UNSPECIFIED = 0;
-  AUTH_POLICY_PHASE_PENDING = 1;
-  AUTH_POLICY_PHASE_ACTIVE = 2;
-  AUTH_POLICY_PHASE_DEGRADED = 3;
-}
-
-// ModelRegistrationPhase is the catalog state of a model in MaaS.
-enum ModelRegistrationPhase {
-  MODEL_REGISTRATION_PHASE_UNSPECIFIED = 0;
-  MODEL_REGISTRATION_PHASE_PENDING = 1;
-  MODEL_REGISTRATION_PHASE_READY = 2;
-  MODEL_REGISTRATION_PHASE_UNHEALTHY = 3;
-  MODEL_REGISTRATION_PHASE_FAILED = 4;
-  MODEL_REGISTRATION_PHASE_INVALID = 5;
 }
 
 // One entry of a Kubernetes-style status.conditions list.
 message SubscriptionCondition {
-  // Condition type as defined by the owning controller.
-  SubscriptionConditionType type = 1 [(buf.validate.field).enum.defined_only = true];
+  // Condition type: Ready, Mirrored or SpecPriorityDuplicate. It stays a
+  // string for compatibility with existing clients.
+  string type = 1;
   // Whether the object is in the condition.
   ConditionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
   // Last time the condition changed from one status to another.
@@ -300,8 +274,8 @@ message AuthPolicy {
   repeated string subject_users = 4;
   // Models this policy grants.
   repeated AuthPolicyModelRef model_refs = 5;
-  // Controller phase (for example "Active").
-  AuthPolicyPhase phase = 6 [(buf.validate.field).enum.defined_only = true];
+  // Controller phase: Pending, Active or Degraded.
+  string phase = 6;
   // Controller conditions.
   repeated SubscriptionCondition conditions = 7;
 }
@@ -317,7 +291,7 @@ message ModelRegistration {
   string name = 1;
   string namespace = 2;
   // Pending, Ready, Unhealthy, Failed, or Invalid.
-  ModelRegistrationPhase phase = 3 [(buf.validate.field).enum.defined_only = true];
+  string phase = 3;
   // Endpoint when Ready; empty otherwise.
   string endpoint = 4;
   repeated SubscriptionCondition conditions = 5;

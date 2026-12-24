@@ -235,7 +235,7 @@ func renderList(w io.Writer, items []*publicv1.Subscription) error {
 		for _, ref := range item.GetSpec().GetModelRefs() {
 			names = append(names, ref.GetName())
 		}
-		phase := subscriptionStateLabel(item.GetStatus().GetState())
+		phase := subscriptionStateLabel(item.GetStatus().GetPhase())
 		if _, err := fmt.Fprintf(writer, "%s\t%s\t%d\t%s\t%s\n", item.GetId(), item.GetSpec().GetOrganization().GetId(), item.GetSpec().GetPriority(), phase, strings.Join(names, ",")); err != nil {
 			return err
 		}
@@ -243,15 +243,9 @@ func renderList(w io.Writer, items []*publicv1.Subscription) error {
 	return writer.Flush()
 }
 
-func subscriptionStateLabel(state publicv1.SubscriptionState) string {
-	switch state {
-	case publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING:
-		return "Pending"
-	case publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE:
-		return "Active"
-	case publicv1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED:
-		return "Degraded"
-	default:
+func subscriptionStateLabel(phase string) string {
+	if phase == "" {
 		return "-"
 	}
+	return phase
 }

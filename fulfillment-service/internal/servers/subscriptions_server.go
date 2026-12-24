@@ -419,7 +419,13 @@ func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.Subscri
 		return nil, err
 	}
 	s.ensureSubscriptionStatusDetails(object)
-	return publicv1.SubscriptionsGetResponse_builder{Object: object}.Build(), nil
+	// Existing clients read the policies and registrations from the response
+	// rather than from the status.
+	return publicv1.SubscriptionsGetResponse_builder{
+		Object:             object,
+		AuthPolicies:       object.GetStatus().GetAuthPolicies(),
+		ModelRegistrations: object.GetStatus().GetModelRegistrations(),
+	}.Build(), nil
 }
 
 func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.SubscriptionsCreateRequest) (*publicv1.SubscriptionsCreateResponse, error) {
@@ -450,6 +456,8 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 		return nil, err
 	}
 	publicObject := cleanSubscriptionOutputFields(proto.Clone(object).(*publicv1.Subscription))
+	// The system assigns the ID from metadata.name when the client omits it.
+	publicObject.Id = id
 	privateObject := &privatev1.Subscription{}
 	if err := s.inMapper.Copy(ctx, publicObject, privateObject); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "failed to map Subscription request: %v", err)
@@ -467,7 +475,11 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 		return nil, err
 	}
 	s.ensureSubscriptionStatusDetails(created)
-	return publicv1.SubscriptionsCreateResponse_builder{Object: created}.Build(), nil
+	// Existing clients read the managed policy from the response.
+	return publicv1.SubscriptionsCreateResponse_builder{
+		Object:     created,
+		AuthPolicy: created.GetStatus().GetAuthPolicies()[0],
+	}.Build(), nil
 }
 
 func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.SubscriptionsUpdateRequest) (*publicv1.SubscriptionsUpdateResponse, error) {
@@ -551,7 +563,9 @@ func (s *SubscriptionsServer) Delete(ctx context.Context, request *publicv1.Subs
 	if err := validateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
-	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{Id: request.GetId()})
+	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{
+		Id: request.GetId(), ResourceVersion: request.GetResourceVersion(),
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -809,7 +809,7 @@ func subscriptionFromUnstructured(item *unstructured.Unstructured) *publicv1.Sub
 	}
 	statusValue := &publicv1.SubscriptionStatus{}
 	if phase, found, _ := unstructured.NestedString(item.Object, "status", "phase"); found {
-		statusValue.State = subscriptionStateFromString(phase)
+		statusValue.Phase = subscriptionStateFromString(phase)
 	}
 	if conditions, found, _ := unstructured.NestedSlice(item.Object, "status", "conditions"); found {
 		statusValue.Conditions = subscriptionConditionsFromMap(conditions)
@@ -862,43 +862,31 @@ func authPolicyFromUnstructured(item *unstructured.Unstructured) *publicv1.AuthP
 	return policy
 }
 
-func subscriptionStateFromString(value string) publicv1.SubscriptionState {
-	switch strings.ToLower(value) {
-	case "pending":
-		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_PENDING
-	case "active":
-		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_ACTIVE
-	case "degraded":
-		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED
-	default:
-		return publicv1.SubscriptionState_SUBSCRIPTION_STATE_UNSPECIFIED
+// canonicalStatusValue returns the canonical spelling of a status value read
+// from MaaS, matching case-insensitively, or the value as is when it is not
+// one of the known values.
+func canonicalStatusValue(value string, known ...string) string {
+	for _, candidate := range known {
+		if strings.EqualFold(value, candidate) {
+			return candidate
+		}
 	}
+	return value
 }
 
-func authPolicyPhaseFromString(value string) publicv1.AuthPolicyPhase {
-	switch strings.ToLower(value) {
-	case "pending":
-		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_PENDING
-	case "active":
-		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_ACTIVE
-	case "degraded":
-		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_DEGRADED
-	default:
-		return publicv1.AuthPolicyPhase_AUTH_POLICY_PHASE_UNSPECIFIED
-	}
+func subscriptionStateFromString(value string) string {
+	return canonicalStatusValue(value, PhasePending, PhaseActive, PhaseDegraded)
 }
 
-func subscriptionConditionTypeFromString(value string) publicv1.SubscriptionConditionType {
-	switch strings.ToLower(value) {
-	case "ready":
-		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_READY
-	case "mirrored":
-		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_MIRRORED
-	case "specpriorityduplicate", "spec_priority_duplicate":
-		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_SPEC_PRIORITY_DUPLICATE
-	default:
-		return publicv1.SubscriptionConditionType_SUBSCRIPTION_CONDITION_TYPE_UNSPECIFIED
+func authPolicyPhaseFromString(value string) string {
+	return canonicalStatusValue(value, PhasePending, PhaseActive, PhaseDegraded)
+}
+
+func subscriptionConditionTypeFromString(value string) string {
+	if strings.EqualFold(value, "spec_priority_duplicate") {
+		return ConditionSpecPriorityDuplicate
 	}
+	return canonicalStatusValue(value, ConditionReady, ConditionMirrored, ConditionSpecPriorityDuplicate)
 }
 
 func ownerFromSubscriptionMap(object map[string]any) *publicv1.SubscriptionOwner {

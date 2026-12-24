@@ -1455,8 +1455,6 @@
   "The Bare Metal service is not enabled on this server.": "The Bare Metal service is not enabled on this server.",
   "The billing account could not be linked, and external billing ID {{billingId}} was not restored.": "The billing account could not be linked, and external billing ID {{billingId}} was not restored.",
   "The billing account state is not currently known. The lists have been refreshed; choose an active account.": "The billing account state is not currently known. The lists have been refreshed; choose an active account.",
-  "The billing assignment failed. An administrator can review it from the Billing page.": "The billing assignment failed. An administrator can review it from the Billing page.",
-  "The billing assignment is pending. An administrator can review it from the Billing page.": "The billing assignment is pending. An administrator can review it from the Billing page.",
   "The billing provider could not return rates. Try again later.": "The billing provider could not return rates. Try again later.",
   "The billing provider did not answer the last check. Account status may be out of date.": "The billing provider did not answer the last check. Account status may be out of date.",
   "The billing provider is unavailable.": "The billing provider is unavailable.",

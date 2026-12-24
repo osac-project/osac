@@ -35,7 +35,7 @@ const DeleteResourceButton: FC<DeleteResourceButtonProps> = (allProps) => {
   if (isDropdown) {
     component = (
       <DropdownItem
-        isDanger={canDelete}
+        isDanger={canDelete && !isDisabled}
         isAriaDisabled={!canDelete || isDisabled}
         {...(rest as DropdownItemProps)}
       >
@@ -54,9 +54,9 @@ const DeleteResourceButton: FC<DeleteResourceButtonProps> = (allProps) => {
   } else {
     component = (
       <Button
-        isDanger
+        isDanger={canDelete && !isDisabled}
         isAriaDisabled={!canDelete || isDisabled}
-        variant="danger"
+        variant={canDelete && !isDisabled ? 'danger' : 'secondary'}
         icon={showIcon ? <DumpsterIcon /> : undefined}
         {...(rest as ButtonProps)}
       >

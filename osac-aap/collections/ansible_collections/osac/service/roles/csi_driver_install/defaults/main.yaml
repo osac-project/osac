@@ -4,21 +4,32 @@
 # Helm installation is gated by csi_driver_install_enabled (default false).
 # When disabled, it skips vendor discovery, lease acquisition, and Helm actions.
 # Local StorageClass creation has its own independent opt-in below. AAP installs
-# the driver from hub storage dispatches only when enabled and a supported
-# provider is dispatched; LVMS-only dispatches skip driver installation.
+# the driver from hub storage dispatches only when enabled and a servable
+# provider (supported vendor or lvms) is dispatched; lvms-only dispatches
+# install the driver core with the "none" attach route.
 csi_driver_install_enabled: false
 
 csi_driver_install_chart_registry: "oci://ghcr.io/osac-project/charts"
 
-# The osac-csi-driver/v0.0.1 release publishes this chart to GHCR.
-csi_driver_install_chart_version: "0.0.1"
+# csi-driver chart reference and version. The release pipeline stamps
+# aap.csiCharts.driver into the AAP chart, which sets OSAC_CSI_DRIVER_CHART_REF
+# and OSAC_CSI_DRIVER_CHART_VERSION on the job pods. Without the reference,
+# the chart comes from csi_driver_install_chart_registry. The install fails
+# when no version is set.
+csi_driver_install_chart_ref: >-
+  {{ lookup('env', 'OSAC_CSI_DRIVER_CHART_REF')
+     | default(csi_driver_install_chart_registry ~ '/csi-driver', true) }}
+csi_driver_install_chart_version: "{{ lookup('env', 'OSAC_CSI_DRIVER_CHART_VERSION') }}"
 
 csi_driver_install_namespace: "osac-csi"
 csi_driver_install_backends_namespace: "osac-csi-backends"
 
 # Product routing keys the csi-driver chart can map to its vendor CSI drivers.
 # Dispatched providers outside this list are logged and skipped rather than
-# failing the whole install.
+# failing the whole install. The driver additionally serves the node-local
+# lvms provider (TopoLVM's node plugin is already on the hub and attach is
+# the chart-default "none" no-op), so the servable set is derived at the use
+# site as these vendors plus lvms — one authoritative list.
 csi_driver_install_supported_vendors:
   - vast
   - netapp
@@ -31,6 +42,20 @@ csi_driver_install_provider_vendor_names:
   netapp: trident
   pure: pure
 
+# Vendors whose controller route is a fixed sentinel instead of a shared
+# csi-backends Service. Pure runs one controller per tenant on the hub (dialled
+# by the hub operator from the tenant's Secret), so a guest controller has no
+# shared endpoint to proxy attach/detach to. "none" makes attach a no-op, the
+# same way the chart routes vast/nfs.
+csi_driver_install_vendor_controller_routes:
+  pure: none
+
+# Vendors with no umbrella-owned controller Service. The role must not wait for
+# one before rendering csi-driver values; their route comes from
+# csi_driver_install_vendor_controller_routes above.
+csi_driver_install_vendors_without_shared_controller:
+  - pure
+
 # Per-provider node CSI socket directory, mirroring the csi-driver chart's own
 # vendors.<name>.node.socketPath defaults (osac-csi-driver/charts/csi-driver/
 # values.yaml). These are chart-version-invariant constants, so the role reads
@@ -41,6 +66,34 @@ csi_driver_install_vendor_node_socket_paths:
   vast: /var/lib/kubelet/plugins/csi.vast.vastdata.com
   netapp: /var/lib/kubelet/plugins/csi.trident.netapp.io
   pure: /var/lib/kubelet/plugins/csi.pure.purestorage.com
+
+# Fulfillment connectivity for the hub-installed driver controller. The
+# storage-dispatch playbooks map osac_job_vars.fulfillment_endpoint and
+# osac_job_vars.fulfillment_issuer_url (injected by osac-operator from its own
+# OSAC_FULFILLMENT_ENDPOINT / OSAC_FULFILLMENT_ISSUER_URL) to these variables
+# at the include site. Both are required together whenever the install runs:
+# the hub driver must talk to the real fulfillment service, never the
+# in-memory stub.
+csi_driver_install_fulfillment_endpoint: ""
+csi_driver_install_fulfillment_issuer_url: ""
+
+# The shared hub credential Secret (client-id/client-secret of the
+# osac-controller OAuth client), created by osac-infra's
+# create-controller-credentials hook in the platform namespace. The role
+# copies it into the driver namespace before the Helm install; the chart
+# mounts it from there. The playbooks map the operator-injected
+# osac_job_vars.fulfillment_credentials_namespace here (the operator reads
+# OSAC_FULFILLMENT_CREDENTIALS_NAMESPACE, set from its own pod namespace),
+# so non-default platform namespaces work; osac is the fallback.
+csi_driver_install_fulfillment_credentials_namespace: "osac"
+csi_driver_install_fulfillment_credentials_secret_name: "fulfillment-controller-credentials"
+csi_driver_install_fulfillment_credentials_client_id_key: "client-id"
+csi_driver_install_fulfillment_credentials_client_secret_key: "client-secret"
+
+# TLS: verify fulfillment and its token issuer with the trust-manager
+# ca-bundle ConfigMap, which osac-deps propagates into every namespace.
+csi_driver_install_fulfillment_ca_bundle_config_map: "ca-bundle"
+csi_driver_install_fulfillment_ca_bundle_key: "bundle.pem"
 
 # Local-tier StorageClass creation is independent of Helm installation and
 # network-vendor enablement: LVMS has no vendor controller Service.

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from .storage_runner import FIXTURES, OSAC_AAP, run_tasks
 
@@ -188,6 +189,8 @@ def run_dispatches(tmp_path, targets, remote_env="", provider="lvms", module_opt
                 "ansible.builtin.include_role": {"name": "osac.service.storage_provider"},
                 "vars": {
                     "storage_provider_action": "ensure_storage_class",
+                    # The fixture provider stands in for a VMaaS-supported one.
+                    "storage_provider_vmaas_supported_providers": [provider],
                     "storage_provider_tiers": [
                         {
                             "name": f"fast-{index}",
@@ -293,6 +296,24 @@ def test_empty_target_preserves_environment_context_and_host(tmp_path, provider)
         "host": "https://environment.invalid:6443",
         "verify_ssl": True,
     }] * 2
+
+
+STORAGE_PROVIDER = OSAC_AAP / "collections/ansible_collections/osac/service/roles/storage_provider"
+
+
+def test_role_defaults_are_the_single_source_for_routing_lists():
+    """The argument spec documents the role defaults; the tasks do not repeat them."""
+    defaults = yaml.safe_load((STORAGE_PROVIDER / "defaults/main.yaml").read_text())
+    options = yaml.safe_load((STORAGE_PROVIDER / "meta/argument_specs.yaml").read_text())[
+        "argument_specs"]["main"]["options"]
+    for name, option in options.items():
+        if name in defaults and "default" in option:
+            assert option["default"] == defaults[name], name
+    for task_file in ("_dispatch_provider.yaml", "_resolve_provider_role.yaml"):
+        text = (STORAGE_PROVIDER / "tasks" / task_file).read_text()
+        for name in ("storage_provider_provisioning_target", "storage_provider_guest_native_providers",
+                     "storage_provider_vmaas_supported_providers"):
+            assert f"{name} | default(" not in text, f"{task_file} repeats the default of {name}"
 
 
 def test_native_csi_install_uses_workload_kubeconfig_and_keeps_lease_on_aap(tmp_path: Path) -> None:

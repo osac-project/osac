@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -182,11 +183,10 @@ func (s *PrivateRoleBindingsServer) Delete(ctx context.Context,
 			return nil, err
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.RoleBindingsDeleteResponse{Object: object}
 	return
 }
 
@@ -234,22 +234,8 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if err := validateRoleBindingScope(role, tenant); err != nil {
 		return err
 	}
-	subject, authenticated := auth.SubjectPresent(ctx)
-	platformAdmin := authenticated && !subject.Tenants.Finite()
-	roleName := role.GetMetadata().GetName()
-	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
-		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
-	}
-	// The controller synchronizes user bindings by realm role name. Tenant-defined
-	// Role names cannot authorize a tenant caller to assign an existing realm role.
-	if auth.TokenFromContext(ctx) != nil && !platformAdmin && role.GetMetadata().GetTenant() != auth.SharedTenant &&
-		len(candidate.GetSpec().GetUsers()) != 0 {
-		return status.Error(codes.PermissionDenied, "only platform administrators may bind a tenant-defined Role to users")
-	}
-	if grants != nil {
-		if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
-			return err
-		}
+	if err := s.validateRoleBindingDelegation(ctx, tenant, role, candidate, grants); err != nil {
+		return err
 	}
 	if err := s.validateUserSubjects(ctx, candidate, role); err != nil {
 		return err
@@ -262,6 +248,45 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 		return err
 	}
 	return validateServiceAccountSubjects(ctx, serviceAccountRefs, candidate.GetMetadata().GetTenant())
+}
+
+func (s *PrivateRoleBindingsServer) validateRoleBindingDelegation(
+	ctx context.Context,
+	tenant string,
+	role *privatev1.Role,
+	candidate *privatev1.RoleBinding,
+	grants *authz.Grants,
+) error {
+	roleName := role.GetMetadata().GetName()
+	providerRole := roleName == auth.CloudProviderAdminRole ||
+		roleName == auth.CloudProviderIDPManagerRole || roleName == auth.CloudProviderReaderRole
+	systemProviderBinding := allowsSystemProviderBinding(ctx, tenant, roleName)
+	subject, authenticated := auth.SubjectFromContextOK(ctx)
+	platformAdmin := authenticated && !subject.Tenants.Finite()
+	if providerRole && !platformAdmin && !systemProviderBinding {
+		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
+	}
+	if grants == nil {
+		return nil
+	}
+
+	// A User with the tenant-admin Role can see every project and protected credentials
+	// in the binding tenant. The RPC method ceiling alone cannot delegate that access.
+	key := authz.RoleKey{ID: role.GetId(), Tenant: role.GetMetadata().GetTenant()}
+	if auth.IsBuiltInHumanRole(key, auth.TenantAdminRole) && len(candidate.GetSpec().GetUsers()) != 0 &&
+		!auth.IsTenantAdmin(ctx, tenant) {
+		return status.Error(codes.PermissionDenied, "only tenant or platform administrators may delegate tenant-admin to users")
+	}
+	if systemProviderBinding {
+		return nil
+	}
+	return validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions())
+}
+
+func allowsSystemProviderBinding(ctx context.Context, tenant, roleName string) bool {
+	return tenant == auth.SystemTenant &&
+		(roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderReaderRole) &&
+		auth.AllowsSystemRoleBindingMutation(ctx)
 }
 
 // validateUserSubjects resolves input selectors after tenant assignment and update-mask merging.

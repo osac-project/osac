@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -61,7 +62,7 @@ func (r *UpdateRequest[O]) do(ctx context.Context) (response *UpdateResponse[O],
 	}
 
 	// Check visibility:
-	ok, err := r.addVisibilityFilter(ctx)
+	ok, err := r.addVisibilityFilter(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		return
 	}
@@ -354,8 +355,6 @@ func (r *UpdateResponse[O]) GetObject() O {
 // Update creates and returns a new update request.
 func (d *GenericDAO[O]) Update() *UpdateRequest[O] {
 	return &UpdateRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

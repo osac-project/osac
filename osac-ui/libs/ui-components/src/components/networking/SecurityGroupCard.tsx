@@ -11,7 +11,7 @@ import {
 import { RhUiLockFillIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-lock-fill-icon';
 
 import type { SecurityGroup, VirtualNetwork } from '@osac/types';
-import { resourceDisplayName } from '@osac/ui-components/api/v1/networking';
+import { resourceDisplayName } from '@osac/ui-components/components/networking/networking';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCardFooterRow';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
@@ -45,7 +45,7 @@ const SecurityGroupCard = ({ securityGroup, virtualNetworksById }: SecurityGroup
         />
       }
       icon={<RhUiLockFillIcon />}
-      statusLabel={<SecurityGroupStatusLabel state={securityGroup.status?.state} />}
+      statusLabel={<SecurityGroupStatusLabel securityGroup={securityGroup} />}
       actionMenu={<SecurityGroupActionsMenu securityGroup={securityGroup} />}
     >
       <CardBody>
@@ -53,7 +53,7 @@ const SecurityGroupCard = ({ securityGroup, virtualNetworksById }: SecurityGroup
           <DescriptionListGroup>
             <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
             <DescriptionListDescription>
-              {securityGroup.metadata?.project || t('Default')}
+              {securityGroup.metadata?.project || t('Root')}
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>

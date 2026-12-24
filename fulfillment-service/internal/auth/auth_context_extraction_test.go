@@ -15,6 +15,7 @@ package auth
 
 import (
 	"context"
+	"maps"
 
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -50,9 +51,7 @@ var _ = Describe("Bootstrap cloud provider admin identity", func() {
 				"preferred_username": "alice", "groups": []any{"admins"},
 				"iss": broker, "aud": []any{Audience}, "sub": "keycloak-alice",
 			}
-			for name, value := range overrides {
-				claims[name] = value
-			}
+			maps.Copy(claims, overrides)
 			ctx := ContextWithToken(context.Background(), &jwt.Token{Claims: claims})
 			Expect(BootstrapAdminKeycloakID(ctx, broker, username)).To(Equal(wantID))
 		},
@@ -74,6 +73,16 @@ var _ = Describe("Bootstrap cloud provider admin identity", func() {
 })
 
 var _ = Describe("Auth context extraction", func() {
+	table.DescribeTable("rejects a malformed JWT identity claim",
+		func(claims jwt.MapClaims) {
+			result, err := ExtractAuthContext(&jwt.Token{Claims: claims})
+			Expect(err).To(MatchError(jwt.ErrInvalidType))
+			Expect(result).To(BeNil())
+		},
+		table.Entry("non-string issuer", jwt.MapClaims{"iss": true}),
+		table.Entry("non-string subject", jwt.MapClaims{"sub": true}),
+	)
+
 	It("maps tenant-scoped OAuth client credentials to a tenant subject", func() {
 		token := &jwt.Token{Claims: jwt.MapClaims{
 			"iss":         "https://keycloak.example/realms/osac",

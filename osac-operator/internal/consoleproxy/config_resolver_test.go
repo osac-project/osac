@@ -9,7 +9,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -87,12 +86,10 @@ users:
 
 func labeledSecret(namespace, name string, data map[string][]byte) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels:    map[string]string{RemoteKubeconfigLabel: "true"},
-		},
-		Data: data,
+		Namespace: namespace,
+		Name:      name,
+		Labels:    map[string]string{RemoteKubeconfigLabel: "true"},
+		Data:      data,
 	}
 }
 

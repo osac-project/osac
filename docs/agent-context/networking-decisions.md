@@ -231,13 +231,17 @@ as follows:
   it because NetworkPolicy cannot match ICMP; `all` includes ICMP. Netris
   declares it although its SecurityGroup tasks are no-ops. The value is derived,
   so it has no Helm value. A class whose default rules use `icmp` without the
-  capability fails resolution. The accepted contract also adds
-  `security_group_physical_noop` (Fabric only) for a documented no-op on
-  physical SecurityGroup creation or attachment binding, which leaves worker
-  traffic unfiltered. The current OSAC code does not support this capability or
-  its derived status yet. AgentlessNet declares only `security_group_icmp`, so
-  it does not meet the physical-profile capability until OSAC support and the
-  AgentlessNet registration are updated.
+  capability fails resolution. `security_group_physical_noop` (Fabric only)
+  means the manager documents a no-op for physical SecurityGroup creation or
+  attachment binding, so physical worker traffic is unfiltered. The operator
+  records `status.securityGroupPhysicalNoop` on the NetworkClass: true when the
+  resolved Fabric Manager declares it, false when it does not, and unset before
+  resolution, on FAILED, or with provider networking disabled. The ClusterOrder
+  then reports the informational `WorkerSecurityGroupsUnfiltered` condition,
+  which the fulfillment service publishes to the tenant; it never changes
+  readiness or DEGRADED state. Netris and AgentlessNet declare it in their
+  installer registrations because their physical SecurityGroup tasks are
+  documented no-ops.
 - **Physical attachment concurrency and capacity:** the accepted contract
   serializes physical apply and delete jobs per Fabric Manager with a Kubernetes
   Lease. Before moving a port, `apply_network_attachment` checks DHCP capacity
@@ -283,9 +287,9 @@ as follows:
   `global.networking.provisioningEnabled: false` no networking job runs;
   the operator does not read manager registration ConfigMaps. It marks the
   NetworkClass Ready with reason `ProvisioningDisabled` and leaves
-  `status.networkManagers`, `status.networkType` and `status.securityGroupIcmp`
-  empty, and ICMP rules are stored. The configured
-  manager names remain part of the NetworkClass spec but are not resolved;
+  `status.networkManagers`, `status.networkType`, `status.securityGroupIcmp`
+  and `status.securityGroupPhysicalNoop` empty, and ICMP rules are stored. The
+  configured manager names remain part of the NetworkClass spec but are not resolved;
   VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool and FabricDomain
   become Ready with reason `ProvisioningDisabled`; workloads create no
   NetworkAttachment. The networking APIs remain registered; registration does
@@ -328,8 +332,9 @@ as follows:
   Retry-safe persistence and orphan cleanup remain tracked by
   [OSAC-6655](https://redhat.atlassian.net/browse/OSAC-6655).
 - **CaaS workers:** worker BareMetalInstances live in tenant `system` and
-  record their Cluster in status. The agent registration timeout (30 minutes)
-  starts at the latest of the attempt start, the BMI network-ready time and
+  record their Cluster in status. The agent registration timeout (45 minutes
+  by default, configurable via `agentRegistration.timeout`) starts at the
+  latest of the attempt start, the BMI network-ready time and
   the management publication, so network setup time does not count against it.
 
 ## Networking reference coverage boundaries
@@ -387,12 +392,18 @@ ownership. ExternalIPPool and ExternalIP state is kept in the AgentlessNet
 SQLite database; ExternalIP creation returns the typed
 `osac_result.external_ip.address` output, and release removes the reservation.
 ExternalIPAttachment consumes the supplied ExternalIP and destination. Its
-attachment path accepts tenant VirtualNetwork destinations and rejects
-provider-management destinations. Physical apply and DHCP lease query are
+attachment path accepts tenant VirtualNetwork destinations and
+provider-management destinations; a management attach resolves the net-node
+egress toward the management VIP with a route lookup before any write, saves
+that path and the tenant uplink snapshot, and detach reuses the saved path
+while retaining the address claim until cleanup succeeds. A deleted
+VirtualNetwork is retired from the active rule set on the next reconcile;
+newly created VirtualNetworks are not added to an existing attachment.
+Physical apply and DHCP lease query are
 BMaaS-specific paths. SecurityGroup tasks are documented physical-policy
-no-ops, but the AgentlessNet design registers only `security_group_icmp` and
-not `security_group_physical_noop`; it therefore does not meet the accepted
-physical-profile capability.
+no-ops, and the installer registration declares `security_group_physical_noop`,
+so the NetworkClass status and the tenant condition report unfiltered worker
+SecurityGroups.
 
 The accepted integration design marks this implementation as under review;
 these code paths do not establish released or conformance status. Conformance

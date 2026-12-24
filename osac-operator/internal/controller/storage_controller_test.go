@@ -2145,6 +2145,118 @@ var _ = Describe("Storage Controller", func() {
 		})
 	})
 
+	Context("CSI driver install flag in AAP extra_vars context", func() {
+		tierDefsTiersClient := func() *mockStorageTiersLister {
+			return &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					return privatev1.StorageTiersListResponse_builder{
+						Items: []*privatev1.StorageTier{newTestStorageTier("fast", "backend-1")},
+					}.Build(), nil
+				},
+			}
+		}
+		tierDefsBackendsClient := func() *mockStorageBackendsClient {
+			return &mockStorageBackendsClient{
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return newTestStorageBackendGetResponse("vast"), nil
+				},
+			}
+		}
+
+		It("should pass csi_driver_install_enabled to the backend provision job when enabled (Stage 1)", func() {
+			name := "storage-test-csi-install-flag-backend"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+
+			var gotExtraVars map[string]any
+			var sawFlag bool
+			provider := &mockProvisioningProvider{
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					gotExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+					sawFlag = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				provider, nil, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			backendsClient := tierDefsBackendsClient()
+			backendsClient.listFunc = registeredBackendsClient(1).listFunc
+			r.BackendsClient = backendsClient
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(sawFlag).To(BeTrue())
+			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
+		})
+
+		It("should pass csi_driver_install_enabled to the cluster storage job when enabled (Stage 2)", func() {
+			name := "storage-test-csi-install-flag-cluster"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+
+			var gotExtraVars map[string]any
+			var sawFlag bool
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					gotExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+					sawFlag = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(sawFlag).To(BeTrue())
+			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
+		})
+
+		It("should not pass csi_driver_install_enabled when the gate is disabled", func() {
+			name := "storage-test-csi-install-flag-disabled"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+
+			var sawFlag bool
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					Expect(provisioning.AAPExtraVarsFromContext(ctx)).To(BeNil())
+					sawFlag = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(sawFlag).To(BeTrue())
+		})
+	})
+
 	Context("Tier resolution failure guard", func() {
 		// These tests verify that when TiersClient and BackendsClient are both
 		// configured but tier resolution fails (e.g. fulfillment service down),
@@ -4073,6 +4185,84 @@ var _ = Describe("Storage Controller", func() {
 				"a catalog resolved from the cached snapshot must still launch the delete job")
 		})
 
+		It("polls CaaS teardown without retrying a failed job until backend connections return", func() {
+			tenantName := "caas-blocked-deprovision-no-connections"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			co := createReadyClusterOrderFor(tenantName, "caas-blocked-deprovision-no-connections-co")
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			co.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+				JobID:                  "blocking-deprovision",
+				Type:                   v1alpha1.JobTypeDeprovision,
+				State:                  v1alpha1.JobStateRunning,
+				BlockDeletionOnFailure: true,
+				Timestamp:              metav1.NewTime(time.Now().Add(-time.Hour)),
+			}}
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			createCaaSKubeconfig(co, "blocked-deprov")
+
+			triggered := 0
+			polled := 0
+			jobState := v1alpha1.JobStateFailed
+			provider := &mockProvisioningProvider{
+				name: "caas-mock",
+				getDeprovisionStatusFunc: func(context.Context, client.Object, string) (provisioning.ProvisionStatus, error) {
+					polled++
+					return provisioning.ProvisionStatus{State: jobState}, nil
+				},
+				triggerDeprovisionFunc: func(context.Context, client.Object, []v1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					triggered++
+					return &provisioning.DeprovisionResult{
+						Action:                 provisioning.DeprovisionTriggered,
+						JobID:                  "replacement-deprovision",
+						BlockDeletionOnFailure: true,
+					}, nil
+				},
+			}
+			r := newCaaSReconciler(provider)
+			r.Client = k8sClient
+			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: tenantName}}
+			result, err := r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(polled).To(Equal(1))
+			Expect(triggered).To(BeZero(), "a replacement job must not run without its backend inputs")
+
+			updated := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updated.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updated.Status.ClusterStorageJobs[0].JobID).To(Equal("blocking-deprovision"))
+			Expect(updated.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateFailed))
+
+			result, err = r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(polled).To(Equal(1))
+			Expect(triggered).To(BeZero())
+
+			restoredCtx := provisioning.WithStorageBackendConnections(ctx, map[string]provisioning.BackendConnection{
+				"backend-vast": {Endpoint: "vast.example.com"},
+			})
+			result, err = r.handleCaaSDelete(restoredCtx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(triggered).To(Equal(1))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			replacement := provisioning.FindLatestJobByType(updated.Status.ClusterStorageJobs, v1alpha1.JobTypeDeprovision)
+			Expect(replacement).NotTo(BeNil())
+			Expect(replacement.JobID).To(Equal("replacement-deprovision"))
+
+			jobState = v1alpha1.JobStateSucceeded
+			result, err = r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeZero())
+			Expect(polled).To(Equal(2))
+			Expect(triggered).To(Equal(1))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).NotTo(ContainElement(clusterStorageFinalizer))
+		})
+
 		It("does not add the storage finalizer when a refreshed ClusterOrder is already ready", func() {
 			tenantName := "caas-finalizer-refresh-ready"
 			co := createReadyClusterOrderFor(tenantName, "caas-finalizer-refresh-ready")
@@ -4340,6 +4530,39 @@ var _ = Describe("Storage Controller", func() {
 				Expect(condition).NotTo(BeNil())
 				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
 				Expect(condition.Message).To(ContainSubstring(`skipped: "silver"`))
+			})
+
+			It("discovers pared-down CLaaS StorageClasses with managed-by label and osac.tier parameter", func() {
+				f := newSkipFixture("caas-pared-down-sc", false,
+					map[string]string{"gold": "vast-east"})
+				prepare(f, "vast-east")
+
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(1))
+				Expect((*f.launches)[0]).To(ConsistOf("gold"))
+
+				sc := &storagev1.StorageClass{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "osac-caas-pared-down-sc-gold",
+						Labels: map[string]string{
+							osacManagedByLabel: osacCSIDriverManagedByValue,
+						},
+					},
+					Provisioner: "csi.osac.openshift.io",
+					Parameters: map[string]string{
+						osacCSITierParameter: "gold",
+					},
+				}
+				Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+				waitForIndexedClientObject(sc)
+				DeferCleanup(func() {
+					Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, sc))).To(Succeed())
+				})
+
+				reconcile(f)
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
 			})
 
 			It("installs a tenant's other tiers when it has no VAST NFS preparation", func() {
@@ -4722,13 +4945,62 @@ var _ = Describe("Storage Controller", func() {
 			createReadyTenantForStorage(ctx, tenantName, testNamespace)
 			createCaaSTierHubSecret(tenantName)
 			co := createReadyClusterOrderFor(tenantName, "caas-nosc-co-trigger")
+			createCaaSKubeconfig(co, "caas-nosc-trigger")
 
 			r := newCaaSTierReconciler(&mockProvisioningProvider{name: "caas-mock"})
 			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
 			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
 
-			expectCaaSTriggered(co)
+			updatedCO := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updatedCO.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updatedCO.Status.ClusterStorageJobs[0].ConfigVersion).NotTo(BeEmpty(),
+				"CaaS provision jobs must record the resolved tier catalog version")
+		})
+
+		// Pins the guarantee documented on StorageReconciler.VMaaSCSIDriverInstallEnabled:
+		// the gate wraps only the Tenant storage-dispatch contexts, so the
+		// ClusterOrder/CaaS dispatch never carries csi_driver_install_enabled —
+		// its playbook path never runs the install role.
+		It("never passes csi_driver_install_enabled on the CaaS dispatch path", func() {
+			tenantName := "caas-no-csi-flag"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			createCaaSTierHubSecret(tenantName)
+			co := createReadyClusterOrderFor(tenantName, "caas-no-csi-flag-co")
+			// Without a kubeconfig the controller only records
+			// KubeConfigNotAvailable; the fixture makes the dispatch launch.
+			createCaaSKubeconfig(co, "no-csi-flag")
+
+			var caasExtraVars map[string]any
+			sawCaaSTrigger := false
+			clusterProvider := &mockProvisioningProvider{
+				name: "caas-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					if _, ok := resource.(*v1alpha1.ClusterOrder); ok {
+						caasExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+						sawCaaSTrigger = true
+					}
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := newCaaSTierReconciler(clusterProvider)
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			// The finalizer proves the CaaS stage processed the order; the
+			// Pending mock job leaves ClusterStorageReady unset, so the full
+			// expectCaaSTriggered assertion does not apply here.
+			updatedCO := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(sawCaaSTrigger).To(BeTrue(), "the CaaS dispatch must have triggered its provider")
+			Expect(caasExtraVars).NotTo(HaveKey("csi_driver_install_enabled"),
+				"the ClusterOrder/CaaS dispatch context must never carry csi_driver_install_enabled")
 		})
 
 		It("should trigger CaaS provisioning when VMaaS StorageClasses are ambiguous", func() {
@@ -8237,5 +8509,20 @@ var _ = Describe("Storage Controller", func() {
 				}))
 			}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
 		})
+	})
+})
+
+var _ = Describe("CaaS deprovisioning without backend connections", func() {
+	It("continues polling an active deprovision job", func() {
+		jobs := []v1alpha1.JobStatus{{
+			JobID: "cluster-storage-deprovision",
+			Type:  v1alpha1.JobTypeDeprovision,
+			State: v1alpha1.JobStateRunning,
+		}}
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), jobs)).To(BeFalse())
+	})
+
+	It("skips deprovisioning when no job is active", func() {
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), nil)).To(BeTrue())
 	})
 })

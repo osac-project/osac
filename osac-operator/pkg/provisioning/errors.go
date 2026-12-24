@@ -17,8 +17,7 @@ func (e *RateLimitError) Error() string {
 
 // AsRateLimitError checks if err is a RateLimitError and returns it.
 func AsRateLimitError(err error) (*RateLimitError, bool) {
-	var rateLimitErr *RateLimitError
-	if errors.As(err, &rateLimitErr) {
+	if rateLimitErr, ok := errors.AsType[*RateLimitError](err); ok {
 		return rateLimitErr, true
 	}
 	return nil, false

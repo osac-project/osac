@@ -55,7 +55,7 @@ permissions, before installing the platform chart.
 |-------------|---------|
 | OpenShift | 4.17+ with cluster-admin access |
 | CLI tools | `oc`, Helm 4 for Kubernetes versions it supports; Helm 3.17.x or 3.18.x for OpenShift 4.17 (Kubernetes 1.30), `git` |
-| External Keycloak with tenant identity providers | Keycloak 26.6.0 or later. Earlier versions do not apply OSAC's hide-on-unresolved-organization setting. The bundled chart uses 26.6.4. See the [Keycloak version requirement](../keycloak-configuration.md#keycloak-version-requirement). |
+| External Keycloak with tenant identity providers | Keycloak 26.8.0 or later. Earlier versions do not apply OSAC's hide-on-unresolved-organization setting. The bundled chart uses 26.8.4. See the [Keycloak version requirement](../keycloak-configuration.md#keycloak-version-requirement). |
 | Network | Outbound access to github.com, ghcr.io, quay.io, and registry.redhat.io. Building the `osac-infra` dependency also requires Helm workstation access to topolvm.github.io and netbox-community.github.io. |
 | AAP license | Subscription manifest (`license.zip`) from [Red Hat Customer Portal](https://access.redhat.com/) |
 
@@ -766,8 +766,11 @@ The default ingress driver is the bundled Envoy proxy. As an alternative,
 `INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
 Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
 `openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
-to the Gateway's Service. OpenShift only — on Kind/dev the Envoy Gateway
-above stays.
+to the Gateway's Service. Internal callers (the fulfillment controller,
+REST gateway, MCP server and UI proxy) dial the Gateway's own Service
+directly (OSAC-9197) — the CIO reconciles its endpoints on Pod
+replacement, so those callers need no bridge. OpenShift only — on Kind/dev
+the Envoy Gateway above stays.
 
 Prerequisites beyond the usual `oc`, Helm and git:
 
@@ -872,7 +875,7 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `keycloak.route.publicIngress` | Changes the Keycloak route from `passthrough` to `reencrypt` for clusters with publicly trusted ingress certificates. See [Infrastructure Configuration](#infrastructure-configuration). | `false` |
 | `keycloak.uiUrl` | Browser-facing OSAC UI URL registered for the `osac-ui` client's redirect URIs, `rootUrl`, and `webOrigins`. Required on OpenShift when bundled Keycloak and the UI are enabled; set it to the UI Route, `https://osac-ui-<namespace>.<cluster-domain>`. The default targets the kind `dev-full` UI, so an unset value makes login fail with `Invalid parameter: redirect_uri`. See [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris). | `http://ui.osac.localhost:8080` |
 | `keycloak.realmOverwrite` | Re-imports the realm definition on upgrade. | `true` |
-| `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.6.4` |
+| `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.8.4` |
 | `keycloak.images.postgres` | Keycloak database image. | `postgresql-18-c10s` |
 | `osacNamespace` | Namespace that the `osac` platform release uses. `osac-infra` stamps cross-namespace resources with it. Set it to your namespace. | `osac` |
 | `bundledPostgres.enabled` | Deploys bundled PostgreSQL for development and evaluation. It is not intended for production. | `false` |
@@ -1021,7 +1024,7 @@ longer needs them. The VTEP range, the fabric loopback ranges and the uplink
 ranges must not overlap tenant address space. Add them to
 `global.networking.excludedIpv4Cidrs` in the `osac` chart.
 
-For phase 2 with chart `0.5.0`, use the complete
+For phase 2 with chart `0.6.0`, use the complete
 [CUDN EVPN with Netris example](customer-install-guide.md#cudn-evpn-with-netris).
 Set `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn`. The umbrella chart renders both
@@ -1031,7 +1034,7 @@ registrations; do not add duplicate Netris or CUDN EVPN entries there.
 Configure Netris coordinates and credentials in
 `aap.instanceGroups.networkFulfillment.config` and `.secret`.
 The old expert NetworkClass block and `k8s_only` selection do not apply to
-`0.5.0`. Networking selection and the provider-provisioning switch are fixed
+`0.6.0`. Networking selection and the provider-provisioning switch are fixed
 at the first installation; a successful Helm render does not verify the fabric.
 
 ### Unnumbered BGP and active-backup ACLs

@@ -163,6 +163,7 @@ func (b *PrivateComputeInstanceCatalogItemsServerBuilder) Build() (result *Priva
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		AddServerValidatedPublicSecretReferencePaths("fields.ssh_key").
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {
@@ -224,8 +225,8 @@ func (s *PrivateComputeInstanceCatalogItemsServer) Update(ctx context.Context,
 
 // prepareCatalogItemCandidate checks the Catalog Item that Create or Update would store.
 // GenericServer has assigned its tenant on Create or merged the update mask on Update, so
-// references are checked against that complete item. Recheck dependencies when an offering
-// changes or is published; descriptive edits and unpublishing need no new dependency lookup.
+// references are checked against that complete item. Configuration changes and publishing
+// recheck dependencies. Unpublishing can take an invalid offering out of circulation.
 func (s *PrivateComputeInstanceCatalogItemsServer) prepareCatalogItemCandidate(
 	ctx context.Context, current *privatev1.ComputeInstanceCatalogItem, candidate *privatev1.ComputeInstanceCatalogItem,
 ) ([]string, error) {
@@ -239,17 +240,49 @@ func (s *PrivateComputeInstanceCatalogItemsServer) prepareCatalogItemCandidate(
 			!proto.Equal(current.GetTemplate(), candidate.GetTemplate()) ||
 			!proto.Equal(current.GetFields(), candidate.GetFields()) ||
 			!maps.EqualFunc(current.GetTemplateParameters(), candidate.GetTemplateParameters(), func(a, b *privatev1.TemplateParameterPolicy) bool { return proto.Equal(a, b) })
-		// Unpublishing and descriptive edits must work even when dependencies are no longer usable.
 		if !publishing && !configurationChanged {
-			return nil, nil
+			if current.GetPublished() && !candidate.GetPublished() {
+				return nil, nil
+			}
+			return nil, s.validateRetainedBootDiskMinimum(ctx, candidate)
+		}
+	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return nil, err
 		}
 	}
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return nil, err
 	}
 	return validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
-		ctx, candidate, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
+		ctx, candidate, current.GetFields().GetSshKey(), s.generic.tenancyLogic, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
 	)
+}
+
+func (s *PrivateComputeInstanceCatalogItemsServer) validateRetainedBootDiskMinimum(
+	ctx context.Context, candidate *privatev1.ComputeInstanceCatalogItem,
+) error {
+	fields := candidate.GetFields()
+	size, configured, err := configuredCatalogItemBootDiskSize(fields.GetBootDisk().GetSizeGib())
+	if err != nil || !configured {
+		return err
+	}
+	ref, err := configuredCatalogItemDiskImageReference(fields.GetDiskImage())
+	if err != nil || ref == nil {
+		return err
+	}
+	image, err := resolveShareLockedDiskImageReference(ctx, s.diskImagesDao, catalogItemScope(candidate), ref, " in fields.disk_image")
+	switch grpcstatus.Code(err) {
+	case grpccodes.OK:
+		return validateCatalogItemBootDiskMinimum(size, image)
+	case grpccodes.NotFound, grpccodes.PermissionDenied, grpccodes.InvalidArgument:
+		// Retained references may be unusable. Only a resolved image can impose a minimum.
+		return nil
+	default:
+		return err
+	}
 }
 
 // validateAndCanonicalizeTemplate finds the Template named by this Catalog Item. A name lookup
@@ -290,11 +323,10 @@ func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTempla
 
 func (s *PrivateComputeInstanceCatalogItemsServer) Delete(ctx context.Context,
 	request *privatev1.ComputeInstanceCatalogItemsDeleteRequest) (response *privatev1.ComputeInstanceCatalogItemsDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ComputeInstanceCatalogItemsDeleteResponse{Object: object}
 	return
 }
 

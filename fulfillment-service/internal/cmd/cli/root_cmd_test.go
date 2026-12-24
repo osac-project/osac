@@ -173,7 +173,10 @@ var _ = Describe("actual Root billing acceptance", func() {
 		for _, child := range command.Commands() {
 			names = append(names, child.Name())
 		}
-		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "storagetier", "token"))
+		Expect(names).To(ConsistOf(
+			"billingproviderstatus", "externalippool", "model", "model-placement-clusters", "models",
+			"storagetier", "token",
+		))
 	})
 
 	DescribeTable("routes canonical keyed collection reads through the actual generic Root",
@@ -381,5 +384,31 @@ var _ = Describe("CLI root --project flag", func() {
 			names = append(names, sub.Name())
 		}
 		Expect(names).To(ContainElement("project"))
+	})
+})
+
+var _ = Describe("CLI MaaS verb-first commands", func() {
+	It("registers model commands below verbs", func() {
+		cmd, err := Root()
+		Expect(err).NotTo(HaveOccurred())
+		for _, path := range [][]string{
+			{"create", "model"},
+			{"get", "models"},
+			{"get", "model"},
+			{"get", "model-placement-clusters"},
+			{"edit", "model"},
+			{"delete", "model"},
+		} {
+			if _, _, err := cmd.Find(path); err != nil {
+				Expect(err).NotTo(HaveOccurred(), "command path %v should be registered", path)
+			}
+		}
+		var names []string
+		for _, sub := range cmd.Commands() {
+			names = append(names, sub.Name())
+		}
+		for _, name := range []string{"model", "models"} {
+			Expect(names).NotTo(ContainElement(name), "root command %q should not be registered", name)
+		}
 	})
 })

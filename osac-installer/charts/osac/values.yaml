@@ -8,6 +8,21 @@
 global:
   # Required stable identity for this OSAC/fulfillment-service deployment.
   osacDeploymentId: ""
+  # Ingress driver for the deployment (envoy or gatewayapi). Shared through
+  # global values so every subchart can derive its own dial addresses from
+  # the same source of truth (OSAC-9197). The Makefile always sets this
+  # alongside service.ingress.driver; a direct helm install must set it too.
+  ingressDriver: ""
+  # Gateway identity for the gatewayapi driver, mirrored from
+  # service.ingress.gatewayapi. The Makefile sets both together; a direct
+  # helm install must keep them in sync. Subcharts that cannot see the
+  # fulfillment subchart's values (the UI) derive their dial address from
+  # these. Empty gatewayName defaults to osac-gateway-<release-namespace>,
+  # matching the service chart's default.
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
   # Prefix fulfillment prepends to a tenant name to form that tenant's event
   # topic (osac.events.acme by default). Metering discovers tenants by this
   # prefix, and the Kafka ACLs for event topics use it too. Include the
@@ -22,6 +37,12 @@ global:
   # ACL change that hides the previous topics from that pod makes the tenant
   # absent. Coordinate that ACL change with removing the pod so those facts stay.
   eventTopicPrefix: "osac.events."
+  # Prefix fulfillment prepends to a tenant name for lifecycle notification
+  # CloudEvent topics (osac.notifications.acme by default). The fulfillment
+  # KafkaUser ACLs for notification produce use the same value. Include the
+  # trailing dot. Only empty or osac.notifications. until the consumer accepts
+  # a custom prefix (discovery is hard-coded to osac.notifications.).
+  notificationTopicPrefix: "osac.notifications."
   # [REQUIRED on OpenShift, via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')]
   # Backs the tpl-templated defaults below (service.auth.issuerUrl,
   # service.idp.url, service.vault.keycloakIssuerUrl) so they automatically
@@ -81,13 +102,13 @@ global:
   # has no default. The installer's NetworkClass step creates the NetworkClass
   # from these values; none of them can change after installation.
   networking:
-    # Kubernetes-only installation settings: an empty fabricManager with
-    # k8sManager: k8s_only. Not available yet - standalone manager resolution
-    # (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the
-    # chart rejects this section. A Kubernetes-only ExternalIP is a MetalLB
-    # Service, so the exposed surface is protocol and port pairs, not an
+    # Kubernetes-only profile settings: an empty fabricManager with
+    # k8sManager: k8s_only. That pair is the only selector, and the chart
+    # rejects BMaaS and CaaS in this profile. A Kubernetes-only ExternalIP is a
+    # MetalLB Service, so its exposed surface is protocol and port pairs, not an
     # address mapping; a Netris ExternalIP forwards every port its
-    # SecurityGroups allow.
+    # SecurityGroups allow. The list defaults to TCP/22. Tenant network
+    # provisioning in this profile lands with OSAC-7849.
     # kubernetesOnly:
     #   externalIPProtocolPorts:
     #     - protocol: TCP
@@ -168,8 +189,10 @@ operator:
   image:
     repository: ghcr.io/osac-project/osac-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   replicaCount: 1
+  # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
+  hostAliases: []
   resources:
     limits:
       cpu: 500m
@@ -194,6 +217,10 @@ operator:
     pending: "10m"
     controlPlane: "40m"
     nodePoolPerNode: "20m"
+  # How long a bare-metal worker may wait for its agent to register before
+  # the operator fails it (Go duration).
+  agentRegistration:
+    timeout: "45m"
   fulfillment:
     serverAddress: "fulfillment-internal-api:8001"
     credentials:
@@ -218,6 +245,15 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  # Pass csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs so
+  # the OSAC CSI driver is installed during tenant onboarding.
+  vmaasCsiDriverInstall:
+    enabled: false
+  vendorCSI:
+    tls:
+      caBundle:
+        configMap: ""
+        key: service-ca.crt
   configSecret:
     name: "osac-config"
     optional: true
@@ -232,6 +268,16 @@ operator:
 service:
   enabled: true
   variant: openshift
+  aiGrid:
+    git:
+      # Set the catalog URL when enabling Models API writes. Create the token
+      # Secret separately in the OSAC namespace for private HTTPS repositories.
+      url: ""
+      branch: main
+      readMaxAge: 10s
+      token:
+        secretName: ""
+        secretKey: token
   controller:
     # Enable full synchronization in fulfillment controllers.
     sync: true
@@ -293,7 +339,7 @@ service:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
       tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-      pullPolicy: Always
+      pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
       tag: v1.33.0
@@ -301,6 +347,49 @@ service:
   eventPublisher:
     enabled: true
     topicRetention: "-1s"
+  audit:
+    producer:
+      enabled: true
+      kafka:
+        connection:
+        - secret:
+            name: fulfillment-audit-producer-kafka
+            items:
+            - key: brokers
+              param: brokers
+            - key: user
+              param: user
+            - key: password
+              param: password
+    consumer:
+      enabled: true
+      database:
+        connection:
+        - secret:
+            name: osac-db-audit-config
+            items:
+            - key: url
+              param: url
+        - secret:
+            name: osac-db-audit-client-cert
+            items:
+            - key: tls.crt
+              param: sslcert
+            - key: tls.key
+              param: sslkey
+            - key: ca.crt
+              param: sslrootcert
+      kafka:
+        connection:
+        - secret:
+            name: fulfillment-audit-consumer-kafka
+            items:
+            - key: brokers
+              param: brokers
+            - key: user
+              param: user
+            - key: password
+              param: password
   certs:
     issuerRef:
       kind: ClusterIssuer
@@ -392,6 +481,11 @@ aap:
       redisMode: standalone
       routeTlsTerminationMechanism: Edge
       imagePullPolicy: IfNotPresent
+      # Operand image overrides; empty uses the AAP operator bundle defaults.
+      postgresImage: ""
+      postgresImageVersion: ""
+      redisImage: ""
+      redisImageVersion: ""
   bootstrap:
     enabled: true
     image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
@@ -420,6 +514,16 @@ aap:
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
+  # OSAC CSI charts the storage and CSI install jobs deploy. The release
+  # pipeline stamps the version and its registry; set the refs for a mirror.
+  # Those jobs fail while a version they need is empty.
+  csiCharts:
+    driver:
+      ref: oci://ghcr.io/osac-project/charts/csi-driver
+      version: ""
+    backends:
+      ref: oci://ghcr.io/osac-project/charts/csi-backends
+      version: ""
   instanceGroups:
     clusterFulfillment:
       enabled: false
@@ -467,7 +571,10 @@ ui:
     enabled: true
   api:
     fulfillment:
-      url: https://fulfillment-internal-api:8001
+      # Empty derives the URL from the ingress driver (gatewayapi: the
+      # CIO-managed Gateway's Service; envoy: fulfillment-internal-api:8001).
+      # An explicit value overrides both modes.
+      url: ""
       certs:
         caBundle:
           configMap: ca-bundle
@@ -529,7 +636,7 @@ bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
     limits:

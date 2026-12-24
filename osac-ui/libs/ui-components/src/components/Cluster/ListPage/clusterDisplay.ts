@@ -53,12 +53,18 @@ export const clusterStatusFilterLabel = (
 export const getClusterUpgradeHistory = (cluster: Cluster): ClusterUpgradeHistoryEntry[] =>
   cluster.status?.upgradeHistory ?? [];
 
-export const getActiveClusterUpgradeTarget = (cluster: Cluster): string | undefined => {
+export const getActiveClusterUpgrade = (
+  cluster: Cluster,
+): ClusterUpgradeHistoryEntry | undefined => {
   const latestAttempt = getClusterUpgradeHistory(cluster)[0];
-  const active =
+  if (
     latestAttempt?.state === ClusterUpgradeState.PENDING ||
-    latestAttempt?.state === ClusterUpgradeState.PROGRESSING;
-  return active ? latestAttempt.targetVersion || undefined : undefined;
+    latestAttempt?.state === ClusterUpgradeState.PROGRESSING ||
+    latestAttempt?.state === ClusterUpgradeState.TIMED_OUT
+  ) {
+    return latestAttempt;
+  }
+  return undefined;
 };
 
 const CARD_CREATED_FORMAT = new Intl.DateTimeFormat('en-US', {

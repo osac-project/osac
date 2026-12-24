@@ -25,9 +25,13 @@ import { getClusterUpgradeHistory } from '../ListPage/clusterDisplay';
 
 interface ClusterConfigurationCardProps {
   cluster: Cluster;
+  upgradeAdmissionStale?: boolean;
 }
 
-export const ClusterConfigurationCard = ({ cluster }: ClusterConfigurationCardProps) => {
+export const ClusterConfigurationCard = ({
+  cluster,
+  upgradeAdmissionStale,
+}: ClusterConfigurationCardProps) => {
   const { t } = useTranslation();
   const [clusterHistoryOpen, setClusterHistoryOpen] = useState(false);
   const upgradeHistory = getClusterUpgradeHistory(cluster);
@@ -58,7 +62,10 @@ export const ClusterConfigurationCard = ({ cluster }: ClusterConfigurationCardPr
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Current')}</DescriptionListTerm>
                 <DescriptionListDescription>
-                  <ClusterVersionControls cluster={cluster} />
+                  <ClusterVersionControls
+                    cluster={cluster}
+                    upgradeAdmissionStale={upgradeAdmissionStale}
+                  />
                 </DescriptionListDescription>
               </DescriptionListGroup>
             </DescriptionList>

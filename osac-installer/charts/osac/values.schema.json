@@ -12,6 +12,31 @@
           "type": "string",
           "description": "OpenShift cluster ingress domain (e.g. apps.mycluster.example.com). Backs the tpl-templated defaults for service.auth.issuerUrl, service.idp.url, and service.vault.keycloakIssuerUrl. Set via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}'). Leave empty on platforms (e.g. kind) that set those three values explicitly instead."
         },
+        "ingressDriver": {
+          "type": "string",
+          "description": "Ingress driver for the deployment (envoy or gatewayapi), shared with subcharts that cannot see service.ingress.driver. The Makefile sets this alongside service.ingress.driver; a direct helm install must set both.",
+          "enum": ["", "envoy", "gatewayapi"],
+          "default": ""
+        },
+        "gatewayapi": {
+          "type": "object",
+          "description": "Gateway identity for the gatewayapi driver, mirrored from service.ingress.gatewayapi so subcharts outside the fulfillment tree (the UI) can derive the Gateway Service dial address",
+          "additionalProperties": false,
+          "properties": {
+            "gatewayNamespace": {
+              "type": "string",
+              "description": "Namespace of the CIO-managed Gateway; must match service.ingress.gatewayapi.gatewayNamespace"
+            },
+            "gatewayClassName": {
+              "type": "string",
+              "description": "GatewayClass name; must match service.ingress.gatewayapi.gatewayClassName"
+            },
+            "gatewayName": {
+              "type": "string",
+              "description": "Name of the CIO-managed Gateway; empty defaults to osac-gateway-<release-namespace>, matching the service chart's default"
+            }
+          }
+        },
         "fulfillment": {
           "type": "object",
           "description": "Resolved external fulfillment configuration shared with operator trust sync and tenant-cluster CSI provisioning",
@@ -248,6 +273,12 @@
             }
           ]
         },
+        "notificationTopicPrefix": {
+          "type": "string",
+          "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
+          "default": "osac.notifications.",
+          "enum": ["", "osac.notifications."]
+        },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
         }
@@ -357,7 +388,7 @@
                 "IfNotPresent",
                 "Never"
               ],
-              "default": "Always"
+              "default": "IfNotPresent"
             }
           },
           "additionalProperties": false
@@ -431,6 +462,18 @@
               "$ref": "#/$defs/positiveDuration",
               "description": "Time allowed per accepted NodePool node after progress before completion",
               "default": "20m"
+            }
+          },
+          "additionalProperties": false
+        },
+        "agentRegistration": {
+          "type": "object",
+          "description": "Bare-metal worker agent registration. A worker that does not register an Agent within this window is failed by the operator. The never-observable-prerequisites cap uses the same window and is not configurable separately.",
+          "properties": {
+            "timeout": {
+              "$ref": "#/$defs/positiveDuration",
+              "description": "How long a bare-metal worker may wait for its agent to register before the operator fails it",
+              "default": "45m"
             }
           },
           "additionalProperties": false
@@ -786,9 +829,69 @@
           },
           "additionalProperties": false
         },
+        "vendorCSI": {
+          "type": "object",
+          "description": "Trust settings for the hub VAST NFS CSI service",
+          "properties": {
+            "tls": {
+              "type": "object",
+              "properties": {
+                "caBundle": {
+                  "type": "object",
+                  "properties": {
+                    "configMap": {
+                      "type": "string",
+                      "description": "CA ConfigMap in the operator namespace. Leave empty to request OpenShift service CA injection.",
+                      "default": ""
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "PEM data key in a supplied CA ConfigMap.",
+                      "minLength": 1,
+                      "default": "service-ca.crt"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "vmaasCsiDriverInstall": {
+          "type": "object",
+          "description": "Pass csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs so the OSAC CSI driver is installed during tenant onboarding.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Enable the OSAC CSI driver install in the tenant storage-dispatch flow"
+            }
+          },
+          "additionalProperties": false
+        },
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "hostAliases": {
+          "type": "array",
+          "description": "Optional pod hostAliases so the operator can resolve imported hub API hostnames CoreDNS cannot see while preserving TLS SANs.",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": ["ip", "hostnames"],
+            "additionalProperties": false,
+            "properties": {
+              "ip": {"type": "string", "description": "IP address for the host alias"},
+              "hostnames": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "minLength": 1}
+              }
+            }
+          }
         }
       },
       "additionalProperties": false
@@ -967,6 +1070,71 @@
           ],
           "default": "openshift"
         },
+        "aiGrid": {
+          "type": "object",
+          "description": "AI Grid model catalog integration",
+          "properties": {
+            "git": {
+              "type": "object",
+              "description": "Git repository used to store model desired state",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "default": "",
+                  "description": "HTTPS or file URL of the AI Grid model catalog repository"
+                },
+                "branch": {
+                  "type": "string",
+                  "minLength": 1,
+                  "default": "main",
+                  "description": "Catalog branch to read and update"
+                },
+                "readMaxAge": {
+                  "type": "string",
+                  "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)))+$",
+                  "default": "10s",
+                  "description": "Maximum age of the last Git fetch before a read fetches again"
+                },
+                "token": {
+                  "type": "object",
+                  "description": "Optional Git HTTPS token from an existing Secret in the release namespace",
+                  "properties": {
+                    "secretName": {
+                      "type": "string",
+                      "default": "",
+                      "description": "Secret mounted for Git authentication; the token value is never stored in Helm values"
+                    },
+                    "secretKey": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "token",
+                      "description": "Secret key containing the Git token"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "allOf": [{
+                "if": {
+                  "properties": {
+                    "token": {
+                      "properties": {"secretName": {"minLength": 1}},
+                      "required": ["secretName"]
+                    }
+                  },
+                  "required": ["token"]
+                },
+                "then": {
+                  "properties": {
+                    "url": {"minLength": 1, "pattern": "^https://"}
+                  }
+                }
+              }],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "images": {
           "type": "object",
           "properties": {
@@ -1029,6 +1197,88 @@
               "default": "-1s"
             }
           }
+        },
+        "audit": {
+          "type": "object",
+          "description": "Audit services configuration",
+          "properties": {
+            "producer": {
+              "type": "object",
+              "description": "Dedicated Kafka identity for audit publication; separate from general Fulfillment and audit consumer credentials.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable API audit capture and Kafka publication. Disabling this does not stop the audit consumer."
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {
+                      "type": "array",
+                      "description": "ConfigMap and Secret projections containing brokers, user and password for the audit publisher."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "kafka"],
+              "additionalProperties": false
+            },
+            "consumer": {
+              "type": "object",
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "database": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "CPU and memory requests and limits for the audit consumer",
+                  "required": ["requests", "limits"],
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "database", "kafka"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["consumer"],
+          "additionalProperties": false
         },
         "certs": {
           "type": "object",
@@ -1350,6 +1600,26 @@
                   "description": "Suppress sensitive data in AAP logs",
                   "default": true
                 },
+                "postgresImage": {
+                  "type": "string",
+                  "description": "PostgreSQL image registry path override (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "postgresImageVersion": {
+                  "type": "string",
+                  "description": "PostgreSQL image version override, <tag> or <tag>@sha256:<digest> (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "redisImage": {
+                  "type": "string",
+                  "description": "Redis image registry path override (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "redisImageVersion": {
+                  "type": "string",
+                  "description": "Redis image version override, <tag> or <tag>@sha256:<digest> (empty uses the AAP operator default)",
+                  "default": ""
+                },
                 "redisMode": {
                   "type": "string",
                   "description": "Redis deployment mode",
@@ -1380,6 +1650,96 @@
                   "default": "IfNotPresent"
                 }
               },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "postgresImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImage"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "postgresImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImageVersion"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "postgresImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImageVersion"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "postgresImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImage"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "redisImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImage"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "redisImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImageVersion"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "redisImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImageVersion"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "redisImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImage"
+                    ]
+                  }
+                }
+              ],
               "additionalProperties": false
             }
           },
@@ -1513,6 +1873,47 @@
           },
           "additionalProperties": false
         },
+        "csiCharts": {
+          "type": "object",
+          "description": "OSAC CSI charts the storage and CSI install jobs deploy. The release pipeline stamps the version and registry; set the refs for a mirror. Those jobs fail while a version they need is empty.",
+          "properties": {
+            "driver": {
+              "type": "object",
+              "description": "csi-driver chart, written to OSAC_CSI_DRIVER_CHART_REF and OSAC_CSI_DRIVER_CHART_VERSION",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "csi-driver chart reference, for example oci://ghcr.io/osac-project/charts/csi-driver",
+                  "default": "oci://ghcr.io/osac-project/charts/csi-driver"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "csi-driver chart version",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false
+            },
+            "backends": {
+              "type": "object",
+              "description": "csi-backends chart, written to OSAC_CSI_BACKENDS_CHART_REF and OSAC_CSI_BACKENDS_CHART_VERSION",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "csi-backends chart reference, for example oci://ghcr.io/osac-project/charts/csi-backends",
+                  "default": "oci://ghcr.io/osac-project/charts/csi-backends"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "csi-backends chart version",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "instanceGroups": {
           "type": "object",
           "description": "AAP instance group configuration",
@@ -1532,15 +1933,40 @@
                   "properties": {
                     "DNS_CLASS": {
                       "type": "string",
-                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.noop.dns skips external DNS. Cannot change while any Cluster exists.",
+                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.rfc2136.dns manages records with RFC 2136 dynamic updates signed by a TSIG key; dns.noop.dns skips external DNS. Cannot change while any Cluster exists.",
                       "enum": [
                         "dns.noop.dns",
-                        "dns.route53.dns"
+                        "dns.route53.dns",
+                        "dns.rfc2136.dns"
                       ]
                     },
                     "DNS_ZONE": {
                       "type": "string",
                       "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN). Cannot change while any Cluster exists."
+                    },
+                    "DNS_RFC2136_SERVER": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)"
+                    },
+                    "DNS_RFC2136_PORT": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server port (default 53)"
+                    },
+                    "DNS_RFC2136_PROTOCOL": {
+                      "type": "string",
+                      "description": "RFC 2136 transport protocol: tcp or udp",
+                      "enum": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    "DNS_RFC2136_KEY_NAME": {
+                      "type": "string",
+                      "description": "TSIG key name for RFC 2136 updates"
+                    },
+                    "DNS_RFC2136_KEY_ALGORITHM": {
+                      "type": "string",
+                      "description": "TSIG key algorithm (for example hmac-sha256)"
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -1619,6 +2045,10 @@
                     "AWS_SECRET_ACCESS_KEY": {
                       "type": "string",
                       "description": "AWS secret key for Route 53 DNS backend"
+                    },
+                    "DNS_RFC2136_KEY_SECRET": {
+                      "type": "string",
+                      "description": "Base64 TSIG secret for RFC 2136 dynamic updates"
                     },
                     "SERVER_SSH_KEY": {
                       "type": "string",
@@ -2165,7 +2595,7 @@
                 "IfNotPresent",
                 "Never"
               ],
-              "default": "Always"
+              "default": "IfNotPresent"
             }
           },
           "additionalProperties": false
@@ -2749,9 +3179,6 @@
     "globalNetworking": {
       "type": "object",
       "description": "Networking installation settings shared by the osac chart and its subcharts. The installer's NetworkClass step creates the NetworkClass from fabricManager, k8sManager and networkClass; none of them, addressPlan included, can change after installation.",
-      "required": [
-        "fabricManager"
-      ],
       "properties": {
         "caBundle": {
           "type": "object",
@@ -2790,26 +3217,27 @@
         },
         "fabricManager": {
           "type": "string",
-          "description": "Registration name of the provider's Fabric Manager (the name in its registration ConfigMap). Required; there is no default.",
-          "minLength": 1,
-          "pattern": "^[a-z][a-z0-9_]*$"
+          "description": "Registration name of the provider's Fabric Manager (the name in its registration ConfigMap). Required unless the installation is Kubernetes-only: an empty value with k8sManager k8s_only selects the Kubernetes-only profile, which renders no Fabric Manager registration.",
+          "default": "",
+          "pattern": "^([a-z][a-z0-9_]*)?$"
         },
         "k8sManager": {
           "type": "string",
-          "description": "OSAC Kubernetes Manager. Required when VMaaS is enabled. Fixed at installation.",
+          "description": "OSAC Kubernetes Manager. Required when VMaaS is enabled. cudn_evpn pairs with a Fabric Manager; k8s_only runs without one and selects the Kubernetes-only profile. Fixed at installation.",
           "enum": [
             "",
-            "cudn_evpn"
+            "cudn_evpn",
+            "k8s_only"
           ],
           "default": ""
         },
         "kubernetesOnly": {
           "type": "object",
-          "description": "Settings for a Kubernetes-only installation (empty fabricManager with k8sManager k8s_only). Not available yet: standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the chart rejects this section.",
+          "description": "Settings of the Kubernetes-only profile: an empty fabricManager with k8sManager k8s_only. The chart rejects this section in any other profile, and it rejects BMaaS or CaaS in this one. The profile uses the management hub as its only VM-hosting cluster.",
           "properties": {
             "externalIPProtocolPorts": {
               "type": "array",
-              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
+              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. The Kubernetes-only profile defaults to TCP/22. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
               "minItems": 1,
               "maxItems": 64,
               "uniqueItems": true,

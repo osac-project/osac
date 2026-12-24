@@ -102,7 +102,7 @@ The OSAC platform chart is published as an OCI artifact at
 the [OSAC releases page](https://github.com/osac-project/osac/releases) by
 selecting a release with an `osac/v<VERSION>` tag. The repository also lists
 individual component releases, such as `osac-operator`; use the `osac/v` tag
-prefix to identify the umbrella chart. In the OSAC `0.5.0` release, the
+prefix to identify the umbrella chart. In the OSAC `0.6.0` release, the
 umbrella chart and every subchart it bundles share one version, so the
 component releases carry the same version as the umbrella chart. If its
 release page is not yet available, select the matching `osac/v<VERSION>` tag
@@ -113,7 +113,7 @@ described in [Section 3](#3-osac-component-versions).
 An umbrella release's `osac-release/v<VERSION>` tag and matching
 `osac/v<VERSION>` source tag point to the same commit. The source checkout
 and download commands below use `osac/v`; nightly source tags also use this
-prefix. This guide targets the OSAC `0.5.0` release.
+prefix. This guide targets the OSAC `0.6.0` release.
 
 For evaluation builds, check the
 [OSAC Nightly Build workflow](https://github.com/osac-project/osac/actions/workflows/nightly-build.yaml)
@@ -122,16 +122,16 @@ tag alone does not mean that the full pipeline succeeded. The chart
 includes a `values.schema.json` file and a `values-example.yaml` file.
 
 Select the final umbrella chart version from the release links above and
-export it once. The following example uses version `0.5.0`:
+export it once. The following example uses version `0.6.0`:
 
 ```console
-export OSAC_RELEASE_VERSION="0.5.0"
+export OSAC_RELEASE_VERSION="0.6.0"
 export OSAC_CHART="oci://ghcr.io/osac-project/charts/osac"
 ```
 
 The preflight described in
 [Section 11.1](#111-the-install-preflight-stops-the-installation) requires a
-chart containing `templates/preflight/_engine.tpl`, as in version `0.5.0`.
+chart containing `templates/preflight/_engine.tpl`, as in version `0.6.0`.
 Older charts can have a different schema and validation workflow. Keep the
 selected chart's pinned image and AAP content defaults; remove stale image or
 Ansible revision overrides from an older values file. The bundled example
@@ -459,7 +459,7 @@ Required for networking, for every service:
   provider networking disabled, OSAC reads no registration, and you need none
   of these. See [Section 4.4](#44-installing-with-provider-networking) and the
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md).
-- **A connected deployment for OSAC `0.5.0`.** The networking procedures in
+- **A connected deployment for OSAC `0.6.0`.** The networking procedures in
   this guide require the hub, the AAP job pods, and the provider's networking
   services and APIs to reach each other. This guide does not cover air-gapped
   or disconnected deployments.
@@ -744,13 +744,13 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | trust-manager | `v0.20.0` (fixed) | `v0.20.0` |
 | Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` (not deployed with `ingress.driver: gatewayapi`) |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
-| Keycloak | Not applicable | `26.6.4` |
-| Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.5.0`; confirm in `Chart.lock` | Release-specific |
+| Keycloak | Not applicable | `26.8.4` |
+| Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.6.0`; confirm in `Chart.lock` | Release-specific |
 | PostgreSQL | 18 or later | `18` (Keycloak database) |
 | Kubernetes NMState Operator | `stable` (`evpn.nmstate.channel`) | Not recorded |
 
 Starting with OSAC `0.4.0`, the `osac` umbrella chart and every subchart it
-bundles share one version, so the `0.5.0` release reports `0.5.0` for the
+bundles share one version, so the `0.6.0` release reports `0.6.0` for the
 umbrella chart and each bundled subchart. The chart's `Chart.lock` pins each
 subchart, and a later patch release can keep an older
 subchart version, so record the versions that the selected release reports
@@ -1553,7 +1553,20 @@ it again. The installer registers `cudn_evpn` itself, and, with
 `global.networking.fabricManager: netris`, also the Netris Fabric Manager
 (`ConfigMap` `osac-network-fabric-manager-netris`: name `netris`, `ansible_role`
 `osac.templates.netris`, `network_types` `evpn`, `capabilities`
-`eastWestEthernet,security_group_icmp`, `immutable`). For `netris`, skip this procedure.
+`eastWestEthernet,security_group_icmp,security_group_physical_noop`, `immutable`). For `netris`, skip this procedure.
+
+A release that changes the `data` of a registration the installer renders
+cannot upgrade in place: the `ConfigMap` is immutable, so `helm upgrade` fails
+on it. Delete the registration first, and the upgrade recreates it with the new
+content. The `NetworkClass` reports `FAILED` with the "matches no ConfigMap"
+message until the recreated registration is read.
+
+```console
+oc delete configmap -n "$NS" osac-network-fabric-manager-netris
+```
+
+With `global.networking.fabricManager: agentless_net`, delete
+`osac-network-fabric-manager-agentless-net` instead.
 
 **Procedure**
 
@@ -1801,6 +1814,7 @@ subchart's own `values.yaml` file.
 | `operator.configSecret.name`, `operator.configSecret.optional` | schema | Additional Operator configuration Secret. |
 | `operator.hubAccess.enabled` | schema | Creates only the hub-access `ClusterRole` that the Fulfillment Service binds to. It is separate from the top-level `hubAccess.enabled`, which creates local hub access resources and registers the local hub. |
 | `operator.stall.preparingInfrastructureThreshold`, `operator.stall.controlPlaneStartingThreshold`, `operator.stall.workersJoiningThreshold` | schema | How long a cluster provisioning phase can wait before the Operator marks it stalled. |
+| `operator.agentRegistration.timeout` | schema | How long a bare-metal worker may wait for its agent to register before the Operator fails the worker (Go duration, default 45m). |
 | `operator.tenants[]` | subchart | Tenants pre-created at installation. `shared` is the built-in tenant. |
 | `operator.networkManagers.enabled` | subchart | Controls legacy operator-subchart registrations. Set `false` in the Netris/CUDN EVPN examples to suppress those registrations. The umbrella chart automatically creates the selected `netris` and `cudn_evpn` registrations from `global.networking`; do not register those managers again here. |
 | `operator.remoteClusterKubeconfig`, `operator.remoteClusterKubeconfigSecretName`, `operator.remoteClusterKubeconfigSecretKey` | schema | Kubeconfig mount for VMaaS on a separate workload cluster. Set the path and Secret name together. The key defaults to `kubeconfig`. This scenario is not fully supported in this release; see [Section 9.4](#94-not-supported). |
@@ -1816,17 +1830,17 @@ prepared by your platform administrators
 ([Section 2.6](#26-evpn-host-networking-for-vmaas)). See
 [Section 4.4](#44-installing-with-provider-networking).
 
-For chart `0.5.0`, configure `global.networking` directly. The chart creates
+For chart `0.6.0`, configure `global.networking` directly. The chart creates
 the deployment NetworkClass through the Fulfillment API. Manager selection,
 NetworkClass defaults, capabilities, and address plan are fixed at installation;
 an upgrade rejects changes to the existing NetworkClass spec. The provider
 provisioning switch is also fixed at installation.
 
 Normal deployments configure `global.networking`; Helm derives the AAP
-backend, manager registrations, and NetworkClass from it. Chart `0.5.0`
+backend, manager registrations, and NetworkClass from it. Chart `0.6.0`
 configures CUDN EVPN through `global.networking`, as shown in
 [Section 6.1](#cudn-evpn-with-netris). The legacy top-level `networkClass` and
-`global.expertOverrides` paths are not part of the `0.5.0` chart schema.
+`global.expertOverrides` paths are not part of the `0.6.0` chart schema.
 
 | Parameter | Source | Description | Default |
 |---|---|---|---|
@@ -1842,7 +1856,7 @@ configures CUDN EVPN through `global.networking`, as shown in
 
 When migrating an older values file, remove `k8s_only`, the top-level
 `networkClass` and `global.expertOverrides` blocks, and
-`global.networking.networkClass.title` / `description`. The `0.5.0` schema
+`global.networking.networkClass.title` / `description`. The `0.6.0` schema
 does not accept these configuration paths. There is no default-class flag to
 set. Move Netris connection settings from `global.networking.netris` to the
 AAP instance groups shown in [Section 6](#6-installation-workflows-by-service).
@@ -1876,6 +1890,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `aap.aap.instance.controller.disabled`, `aap.aap.instance.hub.disabled`, `aap.aap.instance.lightspeed.disabled` | Turn off individual AAP components. |
 | `aap.aap.instance.redisMode` | `standalone` or `cluster`. |
 | `aap.aap.instance.routeTlsTerminationMechanism` | `Edge`, `Passthrough`, or `Reencrypt` for the AAP routes. |
+| `aap.aap.instance.postgresImage`, `aap.aap.instance.postgresImageVersion`, `aap.aap.instance.redisImage`, `aap.aap.instance.redisImageVersion` | Override the PostgreSQL and Redis operand images. Empty by default, which uses the AAP operator bundle defaults. Set each image and version as a pair; rendering fails if only one is set. |
 | `aap.bootstrap.enabled`, `aap.bootstrap.image`, `aap.bootstrap.backoffLimit` | The postinstallation bootstrap job that loads config-as-code. Disable the job when AAP is externally managed and bootstrap it separately. `aap.bootstrap.image` is also the base image that a provider builds its execution environment image on. |
 | `aap.bootstrap.skipWhenUnchanged` | Skip the config-as-code playbook when the inputs the last successful run applied are unchanged. The job is a `post-upgrade` hook, so it runs on every Helm upgrade; the playbook is idempotent but takes minutes. Only archive projects can be skipped, because a Git ref cannot be fingerprinted from inside the cluster. Replacing the subscription manifest Secret, the Fulfillment reader Secret or the Fulfillment reader ConfigMap also invalidates the skip state; configure applies their contents to the Controller credential. The fingerprint is stored in the `<fullname>-bootstrap-state` ConfigMap (`<release>-bootstrap-state` for the default release name; see `osac-aap.bootstrapStateName`); only the bootstrap job writes it, so a Helm rollback cannot restore a stale skip. The skip path is not yet verified in a deployed environment (tracked by OSAC-4843 and OSAC-4850). |
 | `aap.apiToken.create` | Creates an API token for Operator provisioning after chart-managed AAP is ready. Set to `false` for externally managed AAP and supply the token Secret yourself. |
@@ -1972,7 +1987,7 @@ override; publish the required templates to Fulfillment separately.
 **Procedure**
 
 1. In `my-values.yaml`, enable the VMaaS tier and select its Fabric Manager
-   and CUDN EVPN Kubernetes Manager. Chart `0.5.0` requires a nonempty
+   and CUDN EVPN Kubernetes Manager. Chart `0.6.0` requires a nonempty
    Fabric Manager and `k8sManager: cudn_evpn`; the older fabric-less
    `k8s_only` example is not accepted.
 
@@ -2134,7 +2149,7 @@ use that VirtualNetwork's VPC instead. Use a Netris endpoint whose certificate
 is trusted by the execution environment; coordinate private CA trust with
 your platform administrators.
 
-In `0.5.0`, `global.networking.fabricManager: netris` and
+In `0.6.0`, `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn` directly select the two managers.
 The chart supplies their registration roles, network types, and capabilities.
 The old expert NetworkClass block and manual `capabilities: [ipv4]`
@@ -2959,7 +2974,7 @@ oc get route -n <namespace>
 ### 8.2 Installing the `osac` CLI
 
 The `osac` CLI version must match the `fulfillment-service` subchart. In
-the `0.5.0` release every bundled subchart, including `fulfillment-service`,
+the `0.6.0` release every bundled subchart, including `fulfillment-service`,
 uses the same version as the umbrella chart (see
 [Section 3](#3-osac-component-versions)), so set
 `FULFILLMENT_SERVICE_VERSION` to `OSAC_RELEASE_VERSION`. If `helm show chart`

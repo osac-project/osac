@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Protocol, type SecurityRule } from '@osac/types';
 
@@ -27,16 +28,42 @@ const mockRules: SecurityRule[] = [
 ];
 
 describe('SecurityGroupRulesTable', () => {
-  it('renders the empty ingress state', () => {
+  it('renders an empty state for ingress and explains the effect', () => {
     render(<SecurityGroupRulesTable rules={[]} direction="ingress" />);
 
-    expect(screen.getByText('No inbound rules')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No inbound rules' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Incoming traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
   });
 
-  it('renders the empty egress state', () => {
+  it('renders an empty state for egress and explains the effect', () => {
     render(<SecurityGroupRulesTable rules={[]} direction="egress" />);
 
-    expect(screen.getByText('No outbound rules')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No outbound rules' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Outgoing traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
+  });
+
+  it('offers a link Edit rules action in the empty state when provided', async () => {
+    const user = userEvent.setup();
+    const onEditRules = vi.fn();
+    render(<SecurityGroupRulesTable rules={[]} direction="ingress" onEditRules={onEditRules} />);
+
+    const button = screen.getByRole('button', { name: 'Edit rules' });
+    expect(button).toHaveClass('pf-m-link');
+    expect(button).not.toHaveClass('pf-m-primary');
+
+    await user.click(button);
+
+    expect(onEditRules).toHaveBeenCalled();
+  });
+
+  it('omits the Edit rules action when no handler is provided', () => {
+    render(<SecurityGroupRulesTable rules={[]} direction="ingress" />);
+
+    expect(screen.queryByRole('button', { name: 'Edit rules' })).not.toBeInTheDocument();
   });
 
   it('renders protocol, port range and source CIDR columns', () => {

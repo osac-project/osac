@@ -39,6 +39,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -111,36 +112,41 @@ type GenericServerBuilder[O dao.Object] struct {
 	allowedTenants    collections.Set[string]
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	secretRefPaths    []string
 }
 
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
 // any object that has identifier and metadata fields.
 type GenericServer[O dao.Object] struct {
-	logger           *slog.Logger
-	service          string
-	dao              *dao.GenericDAO[O]
-	attributionLogic auth.AttributionLogic
-	tenancyLogic     auth.TenancyLogic
-	allowedTenants   collections.Set[string]
-	template         proto.Message
-	metadataField    protoreflect.FieldDescriptor
-	listRequest      proto.Message
-	listResponse     proto.Message
-	getRequest       proto.Message
-	getResponse      proto.Message
-	createRequest    proto.Message
-	createResponse   proto.Message
-	updateRequest    proto.Message
-	updateResponse   proto.Message
-	deleteRequest    proto.Message
-	deleteResponse   proto.Message
-	signalRequest    proto.Message
-	signalResponse   proto.Message
-	pathCompiler     *masks.PathCompiler[O]
-	pathCache        map[string]*masks.Path[O]
-	pathCacheLock    *sync.Mutex
-	validator        protovalidate.Validator
-	quota            *quotaEnforcer
+	logger            *slog.Logger
+	service           string
+	dao               *dao.GenericDAO[O]
+	attributionLogic  auth.AttributionLogic
+	tenancyLogic      auth.TenancyLogic
+	allowedTenants    collections.Set[string]
+	template          proto.Message
+	metadataField     protoreflect.FieldDescriptor
+	listRequest       proto.Message
+	listResponse      proto.Message
+	getRequest        proto.Message
+	getResponse       proto.Message
+	createRequest     proto.Message
+	createResponse    proto.Message
+	updateRequest     proto.Message
+	updateResponse    proto.Message
+	deleteRequest     proto.Message
+	deleteResponse    proto.Message
+	signalRequest     proto.Message
+	signalResponse    proto.Message
+	pathCompiler      *masks.PathCompiler[O]
+	pathCache         map[string]*masks.Path[O]
+	pathCacheLock     *sync.Mutex
+	validator         protovalidate.Validator
+	quota             *quotaEnforcer
+	filterDesc        protoreflect.MessageDescriptor
+	secretRefPaths    []string
+	secretLookup      references.ReferenceLookupFunc
+	secretBatchLookup secretReferenceBatchLookupFunc
 }
 
 type objectIface interface {
@@ -253,6 +259,14 @@ func (b *GenericServerBuilder[O]) SetFilterDesc(value protoreflect.MessageDescri
 	return b
 }
 
+// AddServerValidatedPublicSecretReferencePaths delegates new or changed references under these
+// protobuf field paths to the resource server's candidate validation. Empty and unchanged
+// references keep the generic guard's preservation and visibility behavior.
+func (b *GenericServerBuilder[O]) AddServerValidatedPublicSecretReferencePaths(paths ...string) *GenericServerBuilder[O] {
+	b.secretRefPaths = append(b.secretRefPaths, paths...)
+	return b
+}
+
 // Build uses the configuration stored in the builder to create and configure a new generic server.
 func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) {
 	// Check parameters:
@@ -297,19 +311,33 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		err = fmt.Errorf("failed to create the quota enforcer: %w", err)
 		return
 	}
+	secretLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference lookup: %w", err)
+		return
+	}
+	secretBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference batch lookup: %w", err)
+		return
+	}
 
 	// Create the object early so that we can use its methods as callbacks:
 	s := &GenericServer[O]{
-		logger:           b.logger,
-		service:          b.service,
-		attributionLogic: b.attributionLogic,
-		tenancyLogic:     b.tenancyLogic,
-		allowedTenants:   b.allowedTenants,
-		pathCompiler:     pathCompiler,
-		pathCache:        map[string]*masks.Path[O]{},
-		pathCacheLock:    &sync.Mutex{},
-		validator:        validator,
-		quota:            quota,
+		logger:            b.logger,
+		service:           b.service,
+		attributionLogic:  b.attributionLogic,
+		tenancyLogic:      b.tenancyLogic,
+		allowedTenants:    b.allowedTenants,
+		pathCompiler:      pathCompiler,
+		pathCache:         map[string]*masks.Path[O]{},
+		pathCacheLock:     &sync.Mutex{},
+		validator:         validator,
+		quota:             quota,
+		filterDesc:        b.filterDesc,
+		secretRefPaths:    append([]string(nil), b.secretRefPaths...),
+		secretLookup:      secretLookup,
+		secretBatchLookup: secretBatchLookup,
 	}
 
 	// Create the DAO:
@@ -320,6 +348,7 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 	}
 	daoBuilder.SetFilterDesc(b.filterDesc)
 	daoBuilder.SetTenancyLogic(b.tenancyLogic)
+	daoBuilder.AddLocalVariable("actor", eventActorFromContext)
 	if b.metricsRegisterer != nil {
 		daoBuilder.SetMetricsRegisterer(b.metricsRegisterer)
 	}
@@ -343,6 +372,9 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 	var object O
 	reflect := object.ProtoReflect()
 	s.template = reflect.New().Interface()
+	if s.filterDesc == nil {
+		s.filterDesc = reflect.Descriptor()
+	}
 
 	// Find the metadata field:
 	descriptor := reflect.Descriptor()
@@ -370,6 +402,9 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 	if err != nil {
 		return
 	}
+	if err = b.validateDeleteResponse(s.deleteResponse); err != nil {
+		return
+	}
 	s.updateRequest, s.updateResponse, err = b.findRequestAndResponse(service, updateMethod)
 	if err != nil {
 		return
@@ -381,6 +416,30 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 
 	result = s
 	return
+}
+
+// validateDeleteResponse ensures that a Delete response declaring an object field can receive
+// the server's object type. Empty Delete responses are valid because they intentionally have no
+// object field.
+func (b *GenericServerBuilder[O]) validateDeleteResponse(response proto.Message) error {
+	if response == nil {
+		return nil
+	}
+
+	responseDesc := response.ProtoReflect().Descriptor()
+	if responseDesc.Fields().ByName("object") == nil {
+		return nil
+	}
+
+	if _, ok := response.(interface{ SetObject(O) }); !ok {
+		var object O
+		return fmt.Errorf(
+			"invalid Delete response wiring: '%s' declares an 'object' field but does not provide the server's required SetObject(%T) method",
+			responseDesc.FullName(), object,
+		)
+	}
+
+	return nil
 }
 
 // findService finds the service descriptor using the service name given to the builder.
@@ -441,10 +500,19 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 		GetFilter() string
 	}
 	requestMsg := request.(requestIface)
+	filter := requestMsg.GetFilter()
+	if isPublicAPIView(ctx) {
+		var err error
+		filter, err = s.redactProtectedSecretReferenceIDFilters(ctx, filter)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "Failed to redact public Secret reference filter", slog.Any("error", err))
+			return grpcstatus.Error(grpccodes.Internal, "failed to list")
+		}
+	}
 
 	// List the objects:
 	listRequest := s.dao.List().
-		SetFilter(requestMsg.GetFilter()).
+		SetFilter(filter).
 		SetOffset(requestMsg.GetOffset())
 	if requestMsg.HasLimit() {
 		listRequest.SetLimit(requestMsg.GetLimit())
@@ -544,6 +612,11 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 	requestObject, err := s.prepareForCreate(ctx, request)
 	if err != nil {
 		return err
+	}
+	if isPublicAPIView(ctx) {
+		if err = s.validatePublicSecretReferences(ctx, nil, requestObject); err != nil {
+			return err
+		}
 	}
 
 	// Open the quota gate before the fill-in, so the tenant lock comes before every other row
@@ -989,7 +1062,7 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 	getResponse, err := s.dao.Get().
 		SetId(requestId).
 		SetLock(true).
-		Do(ctx)
+		Do(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		var notFoundErr *dao.ErrNotFound
 		if errors.As(err, &notFoundErr) {
@@ -1049,6 +1122,12 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 	tmpObject, err := s.applyMaskAndRestoreProtectedFields(ctx, requestObject, currentObject, requestMsg.GetUpdateMask())
 	if err != nil {
 		return err
+	}
+	if isPublicAPIView(ctx) {
+		ctx = trackPublicSecretReferenceInputs(ctx, requestObject, requestMsg.GetUpdateMask())
+		if err = s.validatePublicSecretReferences(ctx, currentObject, tmpObject); err != nil {
+			return err
+		}
 	}
 
 	// Finalizer changes always need the current version, lock or not:
@@ -1231,15 +1310,32 @@ func (s *GenericServer[O]) compilePath(path string) (result *masks.Path[O], err 
 	return
 }
 
+// responseWithDeletedObject populates the deleted object when the response
+// schema supports it. Some delete responses intentionally have no object
+// field, so those messages must be returned unchanged.
+func (s *GenericServer[O]) responseWithDeletedObject(
+	responseMsg proto.Message, object O,
+) proto.Message {
+	type responseIface interface {
+		SetObject(O)
+	}
+	if responseMsg, ok := responseMsg.(responseIface); ok {
+		responseMsg.SetObject(object)
+	}
+	return responseMsg
+}
+
 func (s *GenericServer[O]) Delete(ctx context.Context, request any, response any) error {
 	// Delete the object:
-	_, err := s.deleteObject(ctx, request)
+	object, err := s.deleteObject(ctx, request)
 	if err != nil {
 		return err
 	}
 
 	// Create the response message:
-	responseMsg := proto.Clone(s.deleteResponse)
+	responseMsg := s.responseWithDeletedObject(
+		proto.Clone(s.deleteResponse), object,
+	)
 	s.setPointer(response, responseMsg)
 
 	return nil

@@ -6,11 +6,8 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import {
-  type BillingAssignmentAlert,
-  assignmentUpdateObject,
-  isCurrentAssignment,
-} from './billingAssignment';
+import { assignmentUpdateObject, isCurrentAssignment } from './billingAssignment';
+import type { BillingAssignmentAlert } from './BillingAssignmentErrorAlert';
 import { useUpdateResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { tenantBillingAssignmentStateLabel } from '../billingAccount';

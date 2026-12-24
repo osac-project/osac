@@ -94,8 +94,7 @@ func (b *QuotaOutboxCollectorBuilder) Build() (*QuotaOutboxCollector, error) {
 	}
 	err := b.registerer.Register(result)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			existing, ok := registered.ExistingCollector.(*QuotaOutboxCollector)
 			if !ok {
 				return nil, fmt.Errorf(

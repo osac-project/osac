@@ -254,7 +254,8 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	externalIPPoolDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPPoolDao, err := externalIPPoolDaoBuilder.Build()
 	if err != nil {
 		return
@@ -273,7 +274,8 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	externalIPDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIP]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPDao, err := externalIPDaoBuilder.Build()
 	if err != nil {
 		return
@@ -282,7 +284,8 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	externalIPAttachmentDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPAttachmentDao, err := externalIPAttachmentDaoBuilder.Build()
 	if err != nil {
 		return
@@ -620,7 +623,15 @@ func (s *PrivateClustersServer) Update(ctx context.Context,
 		if err := validateClusterStateForSpecUpdate(request.GetUpdateMask(), current); err != nil {
 			return err
 		}
-		return s.prepareUpdatedCluster(ctx, current, candidate, request, resolvedTarget)
+		if err := s.prepareUpdatedCluster(ctx, current, candidate, request, resolvedTarget); err != nil {
+			return err
+		}
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue cluster lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueClusterLifecycleNotification(ctx, current, candidate)
+			})
 	}, true)
 	return
 }
@@ -913,11 +924,10 @@ func (s *PrivateClustersServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ClustersDeleteResponse{Object: object}
 	return
 }
 
@@ -954,6 +964,62 @@ func (s *PrivateClustersServer) Signal(ctx context.Context,
 	request *privatev1.ClustersSignalRequest) (response *privatev1.ClustersSignalResponse, err error) {
 	err = s.generic.Signal(ctx, request, &response)
 	return
+}
+
+func (s *PrivateClustersServer) ReserveOrderName(ctx context.Context, request *privatev1.ClustersReserveOrderNameRequest) (*privatev1.ClustersReserveOrderNameResponse, error) {
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.PermissionDenied, "only the Fulfillment controller can reserve ClusterOrder names")
+	}
+	if request.GetClusterId() == "" {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "cluster ID is required")
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to obtain transaction for ClusterOrder name reservation")
+	}
+	name, err := database.ReserveClusterOrderName(ctx, tx, request.GetClusterId())
+	if errors.Is(err, database.ErrClusterOrderNameUnavailable) {
+		return nil, grpcstatus.Error(grpccodes.ResourceExhausted, err.Error())
+	}
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to reserve ClusterOrder name", "error", err)
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to reserve ClusterOrder name")
+	}
+	return privatev1.ClustersReserveOrderNameResponse_builder{Name: name}.Build(), nil
+}
+
+func (s *PrivateClustersServer) SyncOrderNameActivity(ctx context.Context, request *privatev1.ClustersSyncOrderNameActivityRequest) (*privatev1.ClustersSyncOrderNameActivityResponse, error) {
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.PermissionDenied, "only the Fulfillment controller can sync ClusterOrder name activity")
+	}
+	if request.GetClusterId() == "" {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "cluster ID is required")
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to obtain transaction for ClusterOrder name activity")
+	}
+	if err := database.SyncClusterOrderNameActivity(ctx, tx, request.GetClusterId(), request.GetActiveName()); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to sync ClusterOrder name activity", "error", err)
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to sync ClusterOrder name activity")
+	}
+	return &privatev1.ClustersSyncOrderNameActivityResponse{}, nil
+}
+
+func (s *PrivateClustersServer) OrderNameInventory(ctx context.Context, request *privatev1.ClustersOrderNameInventoryRequest) (*privatev1.ClustersOrderNameInventoryResponse, error) {
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.PermissionDenied, "only the Fulfillment controller can check ClusterOrder name inventory")
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to obtain transaction for ClusterOrder name inventory")
+	}
+	complete, err := database.ClusterOrderNameInventory(ctx, tx, request.GetMarkComplete())
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to sync ClusterOrder name inventory", "error", err)
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to sync ClusterOrder name inventory")
+	}
+	return privatev1.ClustersOrderNameInventoryResponse_builder{Complete: complete}.Build(), nil
 }
 
 func (s *PrivateClustersServer) setDefaults(cluster *privatev1.Cluster) {
@@ -1241,20 +1307,14 @@ func validateClusterTemplateImmutability(current, candidate *privatev1.Cluster, 
 func (s *PrivateClustersServer) validateAddOnOperatorImmutability(
 	current, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask,
 ) error {
-	currentOperators := current.GetSpec().GetAddOnOperators()
-	candidateOperators := candidate.GetSpec().GetAddOnOperators()
-	cloneCurrent := func() []*privatev1.AddOnOperatorReference {
-		result := make([]*privatev1.AddOnOperatorReference, len(currentOperators))
-		for i, ref := range currentOperators {
-			result[i] = cloneMessage(ref)
-		}
-		return result
-	}
-
-	if !updateIncludesField(mask, "spec.add_on_operators") || (mask == nil && len(candidateOperators) == 0) {
-		candidate.GetSpec().SetAddOnOperators(cloneCurrent())
+	currentSelection := current.GetSpec().GetAddOnOperators()
+	candidateSelection := candidate.GetSpec().GetAddOnOperators()
+	if !updateIncludesField(mask, "spec.add_on_operators") || (mask == nil && candidateSelection == nil) {
+		candidate.GetSpec().SetAddOnOperators(cloneMessage(currentSelection))
 		return nil
 	}
+	currentOperators := currentSelection.GetItems()
+	candidateOperators := candidateSelection.GetItems()
 	if len(currentOperators) != len(candidateOperators) {
 		return grpcstatus.Errorf(
 			grpccodes.InvalidArgument,
@@ -1265,12 +1325,12 @@ func (s *PrivateClustersServer) validateAddOnOperatorImmutability(
 	for i, ref := range candidateOperators {
 		stored := currentOperators[i]
 		if err := validateImmutableReferenceIdentity(
-			stored, ref, fmt.Sprintf("spec.add_on_operators[%d]", i), "add-on operators", true,
+			stored, ref, fmt.Sprintf("spec.add_on_operators.items[%d]", i), "add-on operators", true,
 		); err != nil {
 			return err
 		}
 	}
-	candidate.GetSpec().SetAddOnOperators(cloneCurrent())
+	candidate.GetSpec().SetAddOnOperators(cloneMessage(currentSelection))
 	return nil
 }
 
@@ -1966,6 +2026,9 @@ func (s *PrivateClustersServer) resolveCatalogItem(ctx context.Context,
 	}
 
 	if err := applyClusterCatalogItemPolicies(cluster.GetSpec(), catalogItem.GetFields()); err != nil {
+		if _, ok := grpcstatus.FromError(err); ok {
+			return nil, err
+		}
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 

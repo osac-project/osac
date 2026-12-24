@@ -64,7 +64,7 @@ in SQLite by Fulfillment API ID. An ExternalIP create task returns the typed
 `ExternalIP.status.address`. Release removes the reservation. ExternalIP
 attachments receive the controller-supplied ExternalIP and destination
 snapshots without querying or patching Kubernetes. The role supports tenant
-VirtualNetwork destinations and rejects provider-management destinations. It
+VirtualNetwork destinations and provider-management destinations. It
 stores attachment state by API ID, installs whole-address DNAT and scoped host
 forwarding, then announces the ExternalIP `/32` through local FRR. Detach
 withdraws the route before removing forwarding, DNAT, and matching conntrack
@@ -72,10 +72,36 @@ entries. The provider reservation remains held until release succeeds and
 Fulfillment removes the ExternalIP record. Provider BGP peers are configured
 outside these jobs.
 
+A provider-management destination resolves its host path before any write: the
+net-node must route the management VIP through exactly one egress interface
+(checked with an IPv4 fibmatch route lookup that rejects local, missing, and
+multi-interface ambiguous paths), and the resolved path plus the tenant
+VirtualNetwork host uplinks that existed at attach time are saved with the
+attachment. Missing or ambiguous management routing is rejected before state
+or address claims change. The lookup runs twice: a rejection before
+reservation changes no state or claim, while the same failure under the
+firewall lock after the `provisioning` row and address claim are committed is
+retryable and retains both until a retry converges or the attachment is
+detached. An attachment destination equal to a reserved ExternalIP address is
+rejected, and ExternalIP allocation skips every attachment destination
+address, because publishing a management `/32` would otherwise blackhole an
+existing VIP. Attach reports success only after the DNAT, forwarding, and
+installed `/32` route are verified; detach uses the saved path even when
+deployment settings changed and keeps the address claim until cleanup
+succeeds. Interface settings may change, but detach replays that path on the
+node selected by the current inventory against the configured state file, so
+the original node and state file must stay available until cleanup completes.
+Only the saved per-VirtualNetwork uplinks receive hairpin
+translations. A VirtualNetwork deleted after the attach is retired from the
+active rule set on the next reconcile: its DNAT and hairpin rules are removed
+while the saved snapshot keeps them for detach, and VirtualNetworks created
+after the attach are not added until the attachment is recreated. A live
+VirtualNetwork whose saved uplink is missing or not owned fails the attach
+retryably.
+
 The physical apply and DHCP lease query paths support BMaaS. AgentlessNet's
 SecurityGroup tasks are documented physical-policy no-ops; they do not establish
-SecurityGroup policy conformance. Its ExternalIP attachment path supports
-tenant-network destinations only.
+SecurityGroup policy conformance.
 For NATGateway tasks, AAP reads the controller-supplied ExternalIP and
 VirtualNetwork snapshot and keeps the ExternalIP reservation until cleanup.
 It translates the complete immutable VirtualNetwork CIDR, excluding the saved
@@ -108,7 +134,12 @@ API-ID-keyed `/31` transit link allocated from the provider transit pool. The `s
 stores each Subnet API ID, its parent VirtualNetwork API ID and tenant, the
 global VLAN ID, and saved gateway/DHCP state.
 
-There is no SQLite migration or in-application downgrade path. An existing
+There is no SQLite migration to a new schema version and no in-application
+downgrade path. One in-place rebuild exists within schema v1: on a supported
+tenant-only v1 database, the first validated management attach transactionally
+rebuilds the `attachments` table so management rows can omit the VirtualNetwork
+and Subnet keys, preserving the tenant rows and their data; the schema version
+and its contract marker are unchanged. An existing
 database with an unexpected v1 layout or a different `user_version` fails
 closed without being changed; an operator must handle disposable development
 state out of band before using this v1 layout. The OSAC-6306/OSAC-6307 schema-v1 rule
@@ -311,9 +342,14 @@ legacy storage path.
 
 This flag creates StorageClasses; it does not install the driver.
 `csi_driver_install_enabled` separately controls the AAP Helm installation and
-also defaults to `false`. The role installs the driver only when a supported
-provider (`vast`, `netapp`, or `pure`) is dispatched; an LVMS-only dispatch does
-not install it. The infrastructure LVMS settings are described in the
+also defaults to `false`. The operator passes it to the Tenant storage-dispatch
+jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles enable
+it). The role installs the driver for every provider it serves — `vast`,
+`netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
+core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
+the chart defaults, real fulfillment wiring (endpoint, issuer and the shared
+`osac-controller` credential Secret copied into `osac-csi`), and no vendor
+plugins. The infrastructure LVMS settings are described in the
 [Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
 The selector does not migrate existing classes or volumes. If a same-name

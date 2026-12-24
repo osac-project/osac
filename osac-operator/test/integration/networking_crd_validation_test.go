@@ -143,8 +143,27 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 			expectCreateRejected(
 				unmanaged(newObject("NetworkClass", crdName("nc-fm"), mutate(validNetworkClassSpec(), func(s map[string]any) {
 					s["fabricManager"] = ""
+					delete(s, "k8sManager")
 				}))),
-				"spec.fabricManager",
+				"fabricManager is required unless a k8sManager is selected",
+			)
+		})
+
+		It("accepts a standalone Kubernetes class and requires its ExternalIP protocol and port pairs", func() {
+			standalone := func(s map[string]any) {
+				s["fabricManager"] = ""
+				s["k8sManager"] = "k8s_only"
+			}
+			name := crdName("nc-k8s-only")
+			mustCreate(unmanaged(newObject("NetworkClass", name, mutate(validNetworkClassSpec(), func(s map[string]any) {
+				standalone(s)
+				s["externalIPProtocolPorts"] = []any{map[string]any{"protocol": "TCP", "port": int64(22)}}
+			}))))
+			logObject("NetworkClass", name)
+
+			expectCreateRejected(
+				unmanaged(newObject("NetworkClass", crdName("nc-no-ports"), mutate(validNetworkClassSpec(), standalone))),
+				"externalIPProtocolPorts is required when fabricManager is empty",
 			)
 		})
 	})

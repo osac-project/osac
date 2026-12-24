@@ -158,6 +158,28 @@ ingress.gatewayapi.gatewayName wins unchanged.
 {{- end -}}
 
 {{/*
+Full DNS name (host:port) of the CIO-managed Gateway's Service. Internal
+callers dial this in gatewayapi mode instead of the release-namespace
+fulfillment Services, so their traffic goes directly to the Gateway's
+Pods — the CIO reconciles the Service's endpoints on Pod replacement.
+The Service name is the Gateway name and class name joined with a hyphen;
+the CIO creates it in the gateway namespace.
+*/}}
+{{- define "fulfillment-api.gatewayServiceDns" -}}
+{{- $gw := include "fulfillment-api.gatewayName" . -}}
+{{- printf "%s-%s.%s.svc:443" $gw .Values.ingress.gatewayapi.gatewayClassName .Values.ingress.gatewayapi.gatewayNamespace -}}
+{{- end -}}
+
+{{/*
+Hostname-only form of the Gateway's Service DNS name, for Certificate
+SANs (SANs are hostnames without ports).
+*/}}
+{{- define "fulfillment-api.gatewayServiceHost" -}}
+{{- $dns := include "fulfillment-api.gatewayServiceDns" . -}}
+{{- trimSuffix ":443" $dns -}}
+{{- end -}}
+
+{{/*
 Name of the frontend TLS Secret in the gateway namespace (distinct from the
 release-namespace envoy secret of the same base name; the gateway copy must
 also be unique per release).

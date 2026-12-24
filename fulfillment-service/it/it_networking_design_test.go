@@ -657,11 +657,19 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 			vn := ndCreateVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
 			ndWaitVirtualNetworkPlaced(ctx, c, vn.GetId())
 
+			// Ginkgo runs cleanups in reverse order, so release the hold before cleaning up a same-name create.
+			var sameNameCreate *publicv1.VirtualNetworksCreateResponse
+			DeferCleanup(func(cleanupCtx context.Context) {
+				if id := sameNameCreate.GetObject().GetId(); id != "" {
+					Expect(cleanupVirtualNetworkFixture(cleanupCtx, c.virtualNetworks, id)).To(Succeed())
+				}
+			})
+
 			By("holding the record with a test finalizer, so the spec can inspect it while it is DELETING")
-			ndMutateVirtualNetworkFinalizers(ctx, c, vn.GetId(), ndAddHold)
 			DeferCleanup(func(cleanupCtx context.Context) {
 				ndRemoveVirtualNetworkHoldIfPresent(cleanupCtx, c, vn.GetId())
 			})
+			ndMutateVirtualNetworkFinalizers(ctx, c, vn.GetId(), ndAddHold)
 
 			By("deleting the VirtualNetwork through the public API")
 			_, err := c.publicVirtualNetworks.Delete(ctx, publicv1.VirtualNetworksDeleteRequest_builder{
@@ -674,6 +682,7 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 			ndLog("VirtualNetwork after the delete", deleting)
 			Expect(deleting.GetStatus().GetState()).To(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING))
 			Expect(deleting.GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+			Expect(deleting.GetMetadata().GetFinalizers()).To(ContainElement(ndHoldFinalizer))
 			deletionTime := deleting.GetMetadata().GetDeletionTimestamp()
 
 			By("deleting it again: OK, with the same deletion time")
@@ -728,19 +737,43 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 			}.Build())
 			ndExpectCode(err, grpccodes.FailedPrecondition, "is being deleted")
 
+			By("rejecting a VirtualNetwork with the same name in the same tenant and project while the original is held DELETING")
+			getRequest := publicv1.VirtualNetworksGetRequest_builder{Id: vn.GetId()}.Build()
+			publicResponse, err := c.publicVirtualNetworks.Get(ctx, getRequest)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicResponse.GetObject().GetStatus().GetState()).To(Equal(
+				publicv1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING))
+
+			metadata := deleting.GetMetadata()
+			createRequest := publicv1.VirtualNetworksCreateRequest_builder{
+				Object: publicv1.VirtualNetwork_builder{
+					Metadata: publicv1.Metadata_builder{
+						Tenant:  metadata.GetTenant(),
+						Project: metadata.GetProject(),
+						Name:    metadata.GetName(),
+					}.Build(),
+					Spec: publicv1.VirtualNetworkSpec_builder{Ipv4Cidr: new(vn.GetSpec().GetIpv4Cidr())}.Build(),
+				}.Build(),
+			}.Build()
+			sameNameCreate, err = c.publicVirtualNetworks.Create(ctx, createRequest)
+			ndExpectCode(err, grpccodes.AlreadyExists)
+
 			By("releasing the test finalizer; the record is removed")
+			ndRemoveVirtualNetworkHoldIfPresent(ctx, c, vn.GetId())
 			Eventually(func(g Gomega) {
-				ndRemoveVirtualNetworkHoldIfPresent(ctx, c, vn.GetId())
-				response, err := c.virtualNetworks.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{
-					Id: vn.GetId(),
-				}.Build())
+				response, err := c.publicVirtualNetworks.Get(ctx, getRequest)
 				if err == nil {
 					g.Expect(response.GetObject().GetStatus().GetState()).To(Equal(
-						privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING),
+						publicv1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING),
 						"the state left DELETING before the record was removed: %s", ndText(response.GetObject()))
 				}
 				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound), "VirtualNetwork %s remains", vn.GetId())
 			}, ndTimeout, ndPoll).Should(Succeed())
+
+			By("creating a VirtualNetwork with the same name once the original is gone")
+			sameNameCreate, err = c.publicVirtualNetworks.Create(ctx, createRequest)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(sameNameCreate.GetObject().GetId()).To(And(Not(BeEmpty()), Not(Equal(vn.GetId()))))
 		})
 
 	It("TC-DELETING-02 keeps a Subnet DELETING and returns OK for a second Delete", func(ctx context.Context) {

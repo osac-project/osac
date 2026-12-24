@@ -203,7 +203,8 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 	externalIPPoolDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPPoolDao, err := externalIPPoolDaoBuilder.Build()
 	if err != nil {
 		return
@@ -212,7 +213,8 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 	externalIPDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIP]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPDao, err := externalIPDaoBuilder.Build()
 	if err != nil {
 		return
@@ -342,7 +344,7 @@ func (s *PrivateComputeInstancesServer) Create(ctx context.Context, request *pri
 // resulting image, instance type, network, and other required inputs.
 func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.ComputeInstance) (warnings []string, err error) {
 	spec := candidate.GetSpec()
-	template, err := s.resolveCreationSource(ctx, candidate)
+	template, catalogItemSSHKey, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return
 	}
@@ -367,6 +369,9 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 	warnings = append(warnings, diskImageWarnings...)
+	if err = validateBootVolumeSize(diskImage, spec.GetBootDisk().GetSizeGib()); err != nil {
+		return
+	}
 	if err = s.validateAndResolveUserDataSecret(ctx, referenceScope{
 		tenant: candidate.GetMetadata().GetTenant(), project: candidate.GetMetadata().GetProject(),
 	}, spec, userDataSecretTypeForImage(diskImage)); err != nil {
@@ -375,7 +380,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 	if err = validateWindowsUserData(candidate, diskImage); err != nil {
 		return
 	}
-	if err = s.validateSshPublicKey(ctx, candidate, diskImage); err != nil {
+	if err = s.validateSshPublicKeyWithCatalogItemReference(ctx, candidate, diskImage, catalogItemSSHKey); err != nil {
 		return
 	}
 	err = s.validateStorageTiers(ctx, candidate)
@@ -430,22 +435,24 @@ func validateWindowsUserData(
 
 // resolveCreationSource accepts exactly one provisioning source: spec.catalog_item or
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
-// for a direct Template it resolves that reference under the VM's assigned tenant/project.
+// for a direct Template it resolves that reference under the VM's assigned tenant/project. It
+// also returns an SSH key supplied by a Catalog Item policy when the caller omitted that field.
 func (s *PrivateComputeInstancesServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.ComputeInstance) (*privatev1.ComputeInstanceTemplate, error) {
+	candidate *privatev1.ComputeInstance) (*privatev1.ComputeInstanceTemplate, *privatev1.SecretReference, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
 		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
 	}
-	return resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
+	template, err := resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
 		"template", grpccodes.InvalidArgument)
+	return template, nil, err
 }
 
 // prepareRestartRequest rejects a new pending restart under HALTED and lets a
@@ -540,7 +547,15 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 				return err
 			}
 		}
-		return rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata())
+		if err := rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata()); err != nil {
+			return err
+		}
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue compute instance lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueComputeInstanceLifecycleNotification(ctx, current, candidate)
+			})
 	})
 	if err != nil {
 		return
@@ -734,11 +749,10 @@ func (s *PrivateComputeInstancesServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, instance); err != nil {
 		return
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ComputeInstancesDeleteResponse{Object: object}
 	return
 }
 
@@ -907,6 +921,16 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 	return diskImage, warnings, nil
 }
 
+func validateBootVolumeSize(image *privatev1.DiskImage, sizeGiB int32) error {
+	spec := image.GetSpec()
+	if spec.HasMinimumBootVolumeSizeGib() && sizeGiB < spec.GetMinimumBootVolumeSizeGib() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"This disk image requires at least %d GiB. The boot volume is set to %d GiB.",
+			spec.GetMinimumBootVolumeSizeGib(), sizeGiB)
+	}
+	return nil
+}
+
 // lookupDiskImageForUpdate resolves the instance's disk image without lifecycle
 // validation. disk_image is immutable, so on the update path we only need the
 // image's metadata (e.g. guest OS family) for user-data validation; the image
@@ -937,14 +961,25 @@ func (s *PrivateComputeInstancesServer) validateSshPublicKey(
 	ci *privatev1.ComputeInstance,
 	diskImage *privatev1.DiskImage,
 ) error {
+	return s.validateSshPublicKeyWithCatalogItemReference(ctx, ci, diskImage, nil)
+}
+
+func (s *PrivateComputeInstancesServer) validateSshPublicKeyWithCatalogItemReference(
+	ctx context.Context,
+	ci *privatev1.ComputeInstance,
+	diskImage *privatev1.DiskImage,
+	catalogItemSSHKey *privatev1.SecretReference,
+) error {
 	spec := ci.GetSpec()
-	canonical, err := resolveAndCanonicalizeSSHKeyReference(
+	canonical, err := resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
 		ctx,
 		s.logger,
 		s.secretsDao,
 		s.secretStore,
+		s.tenancyLogic,
 		ci.GetMetadata(),
 		spec.GetSshKey(),
+		catalogItemSSHKey,
 	)
 	if err != nil {
 		return err
@@ -1244,49 +1279,53 @@ func storageTierRefsEqual(a, b *privatev1.StorageTierReference) bool {
 
 // resolveCatalogItem finds the VM's published Catalog Item in the VM's selected tenant/project
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
-// and editable field and parameter rules to the new VM and returns that Template for defaults.
+// and editable field and parameter rules to the new VM and returns the Template and any
+// SSH key supplied by a Catalog Item policy when the caller omitted spec.ssh_key.
 func (s *PrivateComputeInstancesServer) resolveCatalogItem(
 	ctx context.Context, ci *privatev1.ComputeInstance,
-) (*privatev1.ComputeInstanceTemplate, error) {
+) (*privatev1.ComputeInstanceTemplate, *privatev1.SecretReference, error) {
 	if ci == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
 	}
 	catalogItemRef := ci.GetSpec().GetCatalogItem()
 	if catalogItemRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
 	}
 	catalogItemRefStr := refKey(catalogItemRef)
 
 	catalogItem, err := resolveAndCanonicalizeLockedReference(ctx, s.catalogItemsDao, ci.GetMetadata(), catalogItemRef, "catalog item", grpccodes.NotFound)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := validateCatalogItemForCreation(catalogItem, catalogItemRefStr); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	catalogItemSSHKey := catalogItemSSHKeyReference(
+		catalogItem.GetFields().GetSshKey(), ci.GetSpec().GetSshKey() != nil,
+	)
 
 	templateRef := catalogItem.GetTemplate()
 	if templateRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog item '%s' does not reference a template", catalogItemRefStr)
 	}
 	templateRef = cloneMessage(templateRef)
 	resolvedTemplate, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.templatesDao, catalogItem.GetMetadata(), templateRef, "template", grpccodes.InvalidArgument)
 	if resolveErr != nil {
-		return nil, resolveErr
+		return nil, nil, resolveErr
 	}
 	if err := applyComputeInstanceCatalogItemPolicies(ci.GetSpec(), catalogItem.GetFields()); err != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 	parameters, parameterErr := applyCatalogItemTemplateParameterPolicies(
 		utils.ComputeInstanceTemplateAdapter{ComputeInstanceTemplate: resolvedTemplate},
 		catalogItem.GetTemplateParameters(), ci.GetSpec().GetTemplateParameters())
 	if parameterErr != nil {
-		return nil, parameterErr
+		return nil, nil, parameterErr
 	}
 	ci.GetSpec().SetTemplateParameters(parameters)
-	return resolvedTemplate, nil
+	return resolvedTemplate, catalogItemSSHKey, nil
 }
 
 // resolveNetworkAttachments resolves the network attachment field of a new VM: at most one attachment, defaulted from

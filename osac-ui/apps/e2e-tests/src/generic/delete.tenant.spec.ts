@@ -24,6 +24,7 @@ import {
 } from '../shared/run_state';
 import {
   catalogTestRunId,
+  provisioningVmTestName,
   resizeVmTestName,
   tenantNameOrSkip,
   vmTestName,
@@ -76,6 +77,7 @@ test('deletes the requested tenant', async ({ page }) => {
     await removeSshKeyRunState(catalogTestRunId);
     await removeVmRunState(catalogTestRunId, vmTestName);
     await removeVmRunState(catalogTestRunId, resizeVmTestName);
+    await removeVmRunState(catalogTestRunId, provisioningVmTestName);
     await removeVmaasFullFlowRunState();
     return;
   }
@@ -131,6 +133,7 @@ test('deletes the requested tenant', async ({ page }) => {
     await removeSshKeyRunState(catalogTestRunId);
     await removeVmRunState(catalogTestRunId, vmTestName);
     await removeVmRunState(catalogTestRunId, resizeVmTestName);
+    await removeVmRunState(catalogTestRunId, provisioningVmTestName);
     await removeVmaasFullFlowRunState();
   });
 });

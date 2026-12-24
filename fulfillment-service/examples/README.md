@@ -65,6 +65,16 @@ subnets depend on the tenant. Provide at least one `--network-attachment` when
 creating a compute instance from them unless the tenant has a ready default
 subnet.
 
+For both `--catalog-item` and `--template` launches, fulfillment checks the
+boot-volume size against the selected disk image after applying catalog policies,
+launch overrides, and template defaults. Both sizes are in GiB. A request for
+20 GiB with an image that requires 30 GiB fails before provisioning with this
+message:
+
+```text
+This disk image requires at least 30 GiB. The boot volume is set to 20 GiB.
+```
+
 ### Cluster catalog items
 
 | Example | Template |

@@ -30,7 +30,6 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/grpc"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
@@ -258,7 +257,7 @@ func newGatewayMux() *runtime.ServeMux {
 	return runtime.NewServeMux(
 		runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.HTTPBodyMarshaler{
 			Marshaler: &runtime.JSONPb{
-				MarshalOptions: protojson.MarshalOptions{UseProtoNames: true},
+				UseProtoNames: true,
 			},
 		}),
 		runtime.WithIncomingHeaderMatcher(func(key string) (string, bool) {
@@ -326,6 +325,7 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterRolesHandler,
 		publicv1.RegisterRoleBindingsHandler,
 		publicv1.RegisterServiceAccountsHandler,
+		publicv1.RegisterUsersHandler,
 		publicv1.RegisterSecretsHandler,
 		publicv1.RegisterJsonWebKeySetHandler,
 		publicv1.RegisterStorageTiersHandler,
@@ -339,6 +339,8 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterQuotaLimitRequestsHandler,
 		publicv1.RegisterQuotaUsageHandler,
 		publicv1.RegisterQuotaDefaultLimitsHandler,
+		publicv1.RegisterModelsHandler,
+		publicv1.RegisterPlacementClustersHandler,
 		// Shared private API:
 		privatev1.RegisterCapabilitiesHandler,
 		privatev1.RegisterProjectsHandler,
@@ -366,6 +368,7 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterRolesHandler,
 		privatev1.RegisterRoleBindingsHandler,
 		privatev1.RegisterServiceAccountsHandler,
+		privatev1.RegisterUsersHandler,
 		privatev1.RegisterVolumesHandler,
 		privatev1.RegisterSelfSubjectAccessReviewsHandler,
 		privatev1.RegisterSelfSubjectRulesReviewsHandler,
@@ -375,6 +378,8 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterQuotaLimitRequestsHandler,
 		privatev1.RegisterQuotaUsageHandler,
 		privatev1.RegisterQuotaDefaultLimitsHandler,
+		privatev1.RegisterModelsHandler,
+		privatev1.RegisterPlacementClustersHandler,
 		// CaaS:
 		publicv1.RegisterClusterTemplatesHandler,
 		publicv1.RegisterAddOnOperatorsHandler,

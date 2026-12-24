@@ -67,7 +67,7 @@ var _ = Describe("Tenant archive dependency blockers", func() {
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
 		subject := auth.SubjectFromContext(ctx)
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm), subject)
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm), subject)
 	}
 	createTenant := func(withFinalizer, billed bool) string {
 		GinkgoHelper()

@@ -19,7 +19,9 @@ import (
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -30,6 +32,28 @@ func validateCatalogItemSSHKeyPolicy(
 	ctx context.Context,
 	scope referenceScope,
 	policy *privatev1.FullSecretReferenceFieldPolicy,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+) error {
+	return validateCatalogItemSSHKeyPolicyInternal(ctx, nil, scope, policy, nil, secretsDao)
+}
+
+func validateCatalogItemSSHKeyPolicyWithAuthorization(
+	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
+	scope referenceScope,
+	policy *privatev1.FullSecretReferenceFieldPolicy,
+	currentPolicy *privatev1.FullSecretReferenceFieldPolicy,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+) error {
+	return validateCatalogItemSSHKeyPolicyInternal(ctx, tenancyLogic, scope, policy, currentPolicy, secretsDao)
+}
+
+func validateCatalogItemSSHKeyPolicyInternal(
+	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
+	scope referenceScope,
+	policy *privatev1.FullSecretReferenceFieldPolicy,
+	currentPolicy *privatev1.FullSecretReferenceFieldPolicy,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 ) error {
 	if policy == nil {
@@ -46,32 +70,39 @@ func validateCatalogItemSSHKeyPolicy(
 		if ref == nil {
 			return nil, nil
 		}
-		if err := validateTenantScopedSSHKeyReference(ref, scope.tenant); err != nil {
-			return nil, err
+		protectedReference := auth.IsInReservedSystemProjectScope(scope.tenant, ref.GetProject())
+		unchangedProtectedReference := protectedReference &&
+			proto.Equal(configuredCatalogItemSSHKey(currentPolicy), ref)
+		if isPublicAPIView(ctx) && protectedReference && !unchangedProtectedReference {
+			return nil, grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
 		}
-		resolved, resolveErr := resolveLockedResourceInScope(
-			ctx,
-			secretsDao,
-			referenceScope{tenant: scope.tenant, project: ref.GetProject()},
-			ref.GetId(),
-			ref.GetName(),
-			"secret",
-			" in fields.ssh_key",
-			grpccodes.NotFound,
+		var authorize func() error
+		if tenancyLogic != nil {
+			authorize = func() error {
+				if unchangedProtectedReference {
+					return nil
+				}
+				return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, scope.tenant, ref.GetProject())
+			}
+		}
+		resolved, resolveErr := resolveSSHKeySecretMetadata(
+			ctx, scope.tenant, ref, "fields.ssh_key",
+			authorize,
+			func(lookupCtx context.Context) (*privatev1.Secret, error) {
+				return resolveLockedResourceInScope(
+					lookupCtx,
+					secretsDao,
+					referenceScope{tenant: scope.tenant, project: ref.GetProject()},
+					ref.GetId(),
+					ref.GetName(),
+					"secret",
+					" in fields.ssh_key",
+					grpccodes.NotFound,
+				)
+			},
 		)
 		if resolveErr != nil {
-			if grpcstatus.Code(resolveErr) == grpccodes.NotFound {
-				return nil, grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
-			}
 			return nil, resolveErr
-		}
-		if err := validateResolvedSecretLifecycleAndType(
-			resolved,
-			refKey(ref),
-			"fields.ssh_key",
-			privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-		); err != nil {
-			return nil, err
 		}
 		return canonicalSSHKeySecretReference(resolved), nil
 	}
@@ -90,4 +121,33 @@ func validateCatalogItemSSHKeyPolicy(
 		policy.GetEditable().SetDefaultValue(canonical)
 	}
 	return nil
+}
+
+func configuredCatalogItemSSHKey(policy *privatev1.FullSecretReferenceFieldPolicy) *privatev1.SecretReference {
+	if locked := policy.GetLocked(); locked != nil {
+		return locked
+	}
+	return policy.GetEditable().GetDefaultValue()
+}
+
+// authorizeProtectedCatalogItemSSHKeyPolicyChange prevents tenant-scoped
+// callers from removing or replacing a previously configured protected key.
+// New protected references are authorized by validateCatalogItemSSHKeyPolicyWithAuthorization.
+func authorizeProtectedCatalogItemSSHKeyPolicyChange(
+	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
+	ownerTenant string,
+	current *privatev1.FullSecretReferenceFieldPolicy,
+	candidate *privatev1.FullSecretReferenceFieldPolicy,
+) error {
+	currentReference := configuredCatalogItemSSHKey(current)
+	if currentReference == nil || !auth.IsInReservedSystemProjectScope(ownerTenant, currentReference.GetProject()) ||
+		proto.Equal(currentReference, configuredCatalogItemSSHKey(candidate)) {
+		return nil
+	}
+	if isPublicAPIView(ctx) {
+		return grpcstatus.Error(grpccodes.PermissionDenied,
+			"protected SSH-key references can only be changed through the private API")
+	}
+	return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, ownerTenant, currentReference.GetProject())
 }

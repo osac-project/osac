@@ -17,7 +17,7 @@ The Cloud Provider Admin workflow uses the private API to discover accounts with
 create, or update tenant billing assignments. The private API also provides assignment `Signal` for
 administrators/controllers. Assignment reads and writes are additionally constrained by the
 authenticated subject's trusted tenant scope; current platform administrators have universal
-tenant scope, including holders of the provisioned `cloud-provider-admin` Keycloak realm role.
+tenant scope, including holders of a system `cloud-provider-admin` RoleBinding.
 There is no tenant self-service assignment read. The assignment's `metadata.tenant` is data, not
 an authorization credential. The private metering read and identity are owned by
 [OSAC-6888](https://redhat.atlassian.net/browse/OSAC-6888), not this administrative API.
@@ -91,8 +91,9 @@ account fields, `correlation_id`, scalar `tenant_id`/`billing_account_id`, and
 this amendment; it used the flat scalar fields and does not parse against this API. REST and CLI
 structured output use the nested snake-case field names.
 
-The billing schema is a forward-only set with no down migrations, numbered after main's last migration
-(159). Migration 160 creates `billing_accounts` with the standard envelope, provider-identity and name
+The numbers below refer to the original billing migration sequence. For new changes, follow
+[Adding a migration](../database/README.md#adding-a-migration).
+Migration 160 creates `billing_accounts` with the standard envelope, provider-identity and name
 uniqueness indexes, and validation triggers. Migration 161 creates `tenant_billing_assignments` with JSON
 current-interval uniqueness, validation and reference triggers, and history protection. Neither table
 has a foreign key on the tenant, and the account reference is checked by trigger. Migration 162
@@ -158,7 +159,7 @@ never-known names.
 ## Authorization and attribution
 
 Billing endpoints are private and reachable only by platform admins (`is_admin`), including holders
-of the provisioned `cloud-provider-admin` Keycloak realm role. Assignment access is additionally
+of a system `cloud-provider-admin` RoleBinding. Assignment access is additionally
 limited to the subject's trusted tenant scope; platform admins have universal scope.
 `TenantBillingAssignments.Signal` is admin-only. No tenant role grants billing access.
 

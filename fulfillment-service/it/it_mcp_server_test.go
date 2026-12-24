@@ -120,7 +120,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(adminConn)
 		securityGroupsClient = privatev1.NewSecurityGroupsClient(adminConn)
 
-		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername)
+		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername, usersGroup)
 		projectConn, err := tool.MakeUserConnection(ctx, userUsername, usersPassword)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func() { _ = projectConn.Close() })
@@ -298,7 +298,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 					Project: projectName,
 				}.Build(),
 				Spec: privatev1.VirtualNetworkSpec_builder{
-					Ipv4Cidr: proto.String("10.200.0.0/16"),
+					Ipv4Cidr: new("10.200.0.0/16"),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -321,7 +321,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 				}.Build(),
 				Spec: privatev1.SubnetSpec_builder{
 					VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
-					Ipv4Cidr:       proto.String("10.200.1.0/24"),
+					Ipv4Cidr:       new("10.200.1.0/24"),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -880,7 +880,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		adminInstances := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn())
 		for _, name := range []string{missingPrerequisiteName, invalidName, deniedName} {
 			invalidList, e := adminInstances.List(ctx, privatev1.ComputeInstancesListRequest_builder{
-				Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", name)),
+				Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
 			}.Build())
 			Expect(e).ToNot(HaveOccurred())
 			Expect(invalidList.GetItems()).To(BeEmpty())
@@ -899,7 +899,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("unexpected additional properties"))
 		dispatchList, err := adminInstances.List(ctx, privatev1.ComputeInstancesListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", dispatchName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", dispatchName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(dispatchList.GetItems()).To(BeEmpty())
@@ -921,7 +921,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 
 		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
 		usersResponse, err := usersClient.List(ctx, privatev1.UsersListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.spec.username == %q", userUsername)),
+			Filter: new(fmt.Sprintf("this.spec.username == %q", userUsername)),
 			Limit:  proto.Int32(1),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -1043,7 +1043,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 
 		adminInstances := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn())
 		instances, err := adminInstances.List(ctx, privatev1.ComputeInstancesListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", instanceName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", instanceName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(instances.GetItems()).To(BeEmpty())
@@ -1185,7 +1185,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 
 		adminInstances := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn())
 		third, err := adminInstances.List(ctx, privatev1.ComputeInstancesListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", thirdName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", thirdName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(third.GetItems()).To(BeEmpty())

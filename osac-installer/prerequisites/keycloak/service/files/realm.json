@@ -663,8 +663,7 @@
       "disableableCredentialTypes": [],
       "requiredActions": [],
       "realmRoles": [
-        "default-roles-my realm",
-        "tenant-admin"
+        "default-roles-my realm"
       ],
       "notBefore": 0,
       "groups": [
@@ -706,8 +705,7 @@
       "disableableCredentialTypes": [],
       "requiredActions": [],
       "realmRoles": [
-        "default-roles-my realm",
-        "tenant-admin"
+        "default-roles-my realm"
       ],
       "notBefore": 0,
       "groups": [
@@ -780,7 +778,8 @@
           "manage-identity-providers",
           "view-identity-providers",
           "create-client",
-          "view-clients"
+          "view-clients",
+          "manage-clients"
         ]
       },
       "notBefore": 0,
@@ -1213,7 +1212,9 @@
         "profile",
         "roles",
         "basic",
-        "email"
+        "kc-admin-api",
+        "email",
+        "osac-api"
       ],
       "optionalClientScopes": [
         "address",
@@ -1545,6 +1546,30 @@
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "included.custom.audience": "osac-api"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a7e6c5d4-b3f2-4a19-8c7d-6e5f4a3b2c1d",
+      "name": "kc-admin-api",
+      "description": "OpenID Connect scope for the Keycloak Admin API",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "b8f7d6e5-c4a3-4b2a-9d8e-7f6a5b4c3d2e",
+          "name": "admin-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-admin-api-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "lightweight.claim": "true",
+            "introspection.token.claim": "true",
+            "access.token.claim": "true"
           }
         }
       ]
@@ -2276,6 +2301,21 @@
             "lightweight.claim": "false",
             "access.token.claim": "true",
             "claim.name": "groups"
+          }
+        },
+        {
+          "name": "upstream-groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "upstream_groups",
+            "claim.name": "upstream.groups",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "false"
           }
         }
       ]
@@ -3330,6 +3370,7 @@
   "dockerAuthenticationFlow": "docker auth",
   "firstBrokerLoginFlow": "first broker login",
   "attributes": {
+    "allowedProtocolMapperTypesForClientAdministrators": "oidc-hardcoded-claim-mapper,oidc-audience-mapper",
     "cibaBackchannelTokenDeliveryMode": "poll",
     "cibaExpiresIn": "120",
     "cibaAuthRequestedUserHint": "login_hint",
@@ -3343,7 +3384,7 @@
     "cibaInterval": "5",
     "realmReusableOtpCode": "false"
   },
-  "keycloakVersion": "26.3.5",
+  "keycloakVersion": "26.8.4",
   "userManagedAccessAllowed": false,
   "organizationsEnabled": true,
   "verifiableCredentialsEnabled": false,

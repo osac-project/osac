@@ -44,16 +44,16 @@ for the full tenancy and role rules.
 
 ## Bundled Keycloak administrator
 
-The bundled Keycloak realm seeds an administrator in the `admins` group. When
-the first authorized unary API call creates that administrator's Fulfillment
-User, it also creates a `bootstrap-admin-<user-id>` RoleBinding in `system`.
+The bundled Keycloak realm seeds an administrator in the `admins` group. On the
+first eligible unary API call, Fulfillment creates or finds that administrator's
+system User and ensures a `bootstrap-admin-<user-id>` RoleBinding in the `system` tenant.
 
 Fulfillment uses the sole trusted OIDC issuer by default. If the gRPC server
 trusts multiple issuers, set `--bootstrap-admin-issuer` to the Keycloak issuer
 from `--grpc-authn-trusted-token-issuers` before the administrator's first API
 request. If there is no issuer selected, Fulfillment logs a warning at startup
-and skips bootstrap. Setting the issuer later does not create a binding for an
-administrator whose Fulfillment User already exists.
+and skips bootstrap. Setting the issuer later allows the next eligible request
+to backfill a binding for an administrator whose Fulfillment User already exists.
 
 To revoke access for a bootstrapped administrator, remove the `admins` group
 membership, delete the binding, and obtain a fresh token after the binding's

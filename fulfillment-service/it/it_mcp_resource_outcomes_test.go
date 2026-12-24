@@ -19,7 +19,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/mcpserver"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
@@ -33,7 +32,7 @@ var _ = Describe("MCP normalized outcomes", Label("area:ai-sdlc"), func() {
 	})
 
 	It("reconstructs the same public Project outcome from replacement servers and fresh sessions", func() {
-		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam")
+		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam", "engineering")
 
 		adamConn, err := tool.MakeUserConnection(ctx, "adam", usersPassword)
 		Expect(err).ToNot(HaveOccurred())
@@ -58,7 +57,7 @@ var _ = Describe("MCP normalized outcomes", Label("area:ai-sdlc"), func() {
 				Id: projectID,
 				Spec: publicv1.ProjectSpec_builder{
 					Title:       "sensitive project title",
-					Description: proto.String("sensitive project description"),
+					Description: new("sensitive project description"),
 				}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{

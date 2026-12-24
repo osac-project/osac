@@ -3,6 +3,7 @@ package bridge
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"mime"
 	"net/http"
 
@@ -77,9 +78,7 @@ func WrapConsoleSessionCreate(next http.Handler) http.Handler {
 		// ran after and upstream ever sent its own Set-Cookie, it would silently
 		// replace the ticket cookie and the browser would never receive it.
 		header := w.Header()
-		for k, v := range rec.Header() {
-			header[k] = v
-		}
+		maps.Copy(header, rec.Header())
 		header.Del("Content-Length")
 		http.SetCookie(w, &http.Cookie{
 			Name:     ConsoleTicketCookieName,
@@ -133,9 +132,7 @@ func extractAndStripTicket(rec *bufferedResponse) (ticket string, body []byte, o
 
 func copyRecordedResponse(w http.ResponseWriter, rec *bufferedResponse) {
 	header := w.Header()
-	for k, v := range rec.Header() {
-		header[k] = v
-	}
+	maps.Copy(header, rec.Header())
 	w.WriteHeader(rec.statusCode)
 	if _, err := w.Write(rec.body.Bytes()); err != nil {
 		log.WithError(err).Warn("failed to write console session response")

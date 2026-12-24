@@ -15,9 +15,11 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math"
@@ -28,11 +30,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 	"github.com/spf13/pflag"
 )
 
@@ -46,9 +48,9 @@ type Tool interface {
 	// Wait waits till the database is available.
 	Wait(ctx context.Context) error
 
-	// Migrate runs the database migrations up to and including the given version. Pass math.MaxUint to apply all
+	// Migrate runs the database migrations up to and including the given version. Pass math.MaxInt64 to apply all
 	// available migrations.
-	Migrate(ctx context.Context, version uint) error
+	Migrate(ctx context.Context, version int64) error
 
 	// CheckSchema checks that the database schema is consistent. Writes errors to the logger and returns an error if any
 	// consistency check fails.
@@ -349,96 +351,53 @@ func (t *tool) Wait(ctx context.Context) error {
 	}
 }
 
-// Migrate runs the database migrations up to and including the given desired version. Pass math.MaxUint to apply all
-// available migrations.
-func (t *tool) Migrate(ctx context.Context, desiredVersion uint) error {
-	// The database connection URL given by the user will probably start with 'postgres', and that works fine for
-	// regular connections, but for the migration library it needs to be 'pgx5'.
-	parsed, err := neturl.Parse(t.url)
+// Migrate applies forward migrations through desiredVersion, or all migrations for math.MaxInt64.
+func (t *tool) Migrate(ctx context.Context, desiredVersion int64) error {
+	source, err := fs.Sub(migrationsFS, "migrations")
 	if err != nil {
 		return err
 	}
-	parsed.Scheme = "pgx5"
-	migrateURL := parsed.String()
-
-	// Load the migration files:
-	driver, err := iofs.New(migrationsFS, "migrations")
+	db, err := sql.Open("pgx", t.url)
 	if err != nil {
 		return err
 	}
-	migrations, err := migrate.NewWithSourceInstance("iofs", driver, migrateURL)
+	defer db.Close()
+	return t.migrateFS(ctx, db, source, desiredVersion)
+}
+
+// migrateFS keeps migration metadata outside public: historic migrations enumerate public resource tables.
+func (t *tool) migrateFS(ctx context.Context, db *sql.DB, source fs.FS, desiredVersion int64) error {
+	// Serialize first-time schema creation even when the CLI and service start together. Never replay the
+	// Goose catalog on a database still managed by golang-migrate.
+	_, err := db.ExecContext(ctx, `
+	do $bootstrap$
+	begin
+		perform pg_advisory_xact_lock(20362031, 1);
+		if to_regclass('public.schema_migrations') is not null then
+			raise exception 'legacy schema_migrations found; use a fresh database for the Goose cutover';
+		end if;
+		create schema if not exists osac_migrations;
+	end $bootstrap$`)
+	if err != nil {
+		return fmt.Errorf("initialize migration schema: %w", err)
+	}
+	locker, err := lock.NewPostgresSessionLocker()
 	if err != nil {
 		return err
 	}
-	migrations.Log = &migrationsLogger{
-		ctx:    ctx,
-		logger: t.logger.WithGroup("migrations"),
-	}
-	defer func() {
-		sourceErr, databaseErr := migrations.Close()
-		if sourceErr != nil || databaseErr != nil {
-			t.logger.ErrorContext(
-				ctx,
-				"Failed to close migrations",
-				slog.Any("source", sourceErr),
-				slog.Any("database", databaseErr),
-			)
-		}
-	}()
-
-	// Show the schema version before running the migrations:
-	version, dirty, err := migrations.Version()
-	switch {
-	case err == nil:
-		t.logger.InfoContext(
-			ctx,
-			"Version before running migrations",
-			slog.Uint64("version", uint64(version)),
-			slog.Bool("dirty", dirty),
-		)
-	case errors.Is(err, migrate.ErrNilVersion):
-		t.logger.InfoContext(
-			ctx,
-			"Schema hasn't been created yet, will create it now",
-		)
-	default:
-		return err
-	}
-
-	// Run the migrations:
-	if desiredVersion == math.MaxUint {
-		err = migrations.Up()
-	} else {
-		err = migrations.Migrate(desiredVersion)
-	}
-	switch {
-	case err == nil:
-		t.logger.InfoContext(
-			ctx,
-			"Migrations executed successfully",
-		)
-	case errors.Is(err, migrate.ErrNoChange):
-		t.logger.InfoContext(
-			ctx,
-			"Migrations don't need to be executed",
-		)
-	default:
-		return err
-	}
-
-	// Show the schema version after running the migrations:
-	version, dirty, err = migrations.Version()
-	if err != nil {
-		return err
-	}
-	t.logger.InfoContext(
-		ctx,
-		"Schema version after running migrations",
-		slog.Uint64("version", uint64(version)),
-		slog.Bool("dirty", dirty),
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, source,
+		goose.WithTableName("osac_migrations.goose_db_version"), goose.WithSessionLocker(locker),
+		goose.WithSlog(t.logger.WithGroup("migrations")), goose.WithAllowOutofOrder(true),
 	)
-
-	return nil
+	if err != nil {
+		return err
+	}
+	if desiredVersion == math.MaxInt64 {
+		_, err = provider.Up(ctx)
+		return err
+	}
+	_, err = provider.UpTo(ctx, desiredVersion)
+	return err
 }
 
 // URL returns the database connection URL.
@@ -507,10 +466,13 @@ func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result
 			c.relname not in (
 				'audit_records',
 				'changes',
+				'cluster_order_name_reservations',
 				'deleted_tenant_identities',
+				'external_ip_dns_claims',
 				'installation_settings',
 				'issued_project_dns_tokens',
 				'notification_intent',
+				'notification_outbox',
 				'project_membership_subjects',
 				'quota_outbox',
 				'schema_migrations',
@@ -987,24 +949,6 @@ func (t *tool) fetchColumns(ctx context.Context, pool *pgxpool.Pool, table strin
 	}
 	result = columns
 	return
-}
-
-// migrationsLogger is an adapter to implement the logging interface of the underlying migrations library using our
-// logging library.
-type migrationsLogger struct {
-	ctx    context.Context
-	logger *slog.Logger
-}
-
-// Verbose is part of the implementation of the migrate.Logger interface.
-func (l *migrationsLogger) Verbose() bool {
-	return true
-}
-
-// Printf is part of the implementation of the migrate.Logger interface.
-func (l *migrationsLogger) Printf(format string, v ...any) {
-	message := strings.TrimSpace(fmt.Sprintf(format, v...))
-	l.logger.InfoContext(l.ctx, message)
 }
 
 // toolFilePathParameters is the set of PostgreSQL connection parameters whose values are file paths. When these are

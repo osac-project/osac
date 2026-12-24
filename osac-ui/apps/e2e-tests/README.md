@@ -11,6 +11,32 @@ browser flow through the deployed UI, authentication, proxy, and fulfillment
 service. The separate `helper-tests/` directory checks the shared helpers in an
 isolated browser with simulated responses.
 
+## AI grid routing with production bundles
+
+The AI grid browser suite loads the built OSAC shell, the AI grid federated
+remote, and the standalone console through Playwright request interception.
+Run from `osac-ui/` to build and test all three artifacts from the same revision:
+
+```sh
+git rev-parse HEAD
+pnpm install --frozen-lockfile
+pnpm --filter @osac/app-frontend build
+(
+  cd plugins/ai-grid/frontend
+  pnpm install --frozen-lockfile
+  pnpm exec vite build --config vite.plugin.config.ts --outDir node_modules/.osac-shell-test/plugin
+  pnpm exec vite build --outDir node_modules/.osac-shell-test/standalone
+)
+pnpm --filter @osac/e2e-tests exec playwright install chromium
+pnpm --filter @osac/e2e-tests test:ai-grid
+```
+
+The suite intercepts session, provider, and Perses API responses, keeps writes
+in test memory, and serves remote assets from a separate browser origin. It
+does not require a local server or deployment credentials. Use the deployed
+E2E harness to verify live proxy authorization, authentication, and CSP headers.
+Failed browser tests preserve traces in `apps/playwright/test-results/ai-grid/`.
+
 ## Directory structure
 
 ```text
@@ -439,9 +465,8 @@ pnpm test
 The full flow verifies that the default tenants are `Synced`, creates a tenant,
 and reads its break-glass credentials from the tenant details page. Test code
 generates an ephemeral Ed25519 pair and registers its public key through
-**Secrets → Create secret → SSH public key → Enter value**. This works around
-[OSAC-9073](https://redhat.atlassian.net/browse/OSAC-9073); newline-terminated file
-upload is not covered. Both local key files are removed in `finally`, even if
+**Secrets → Create secret → SSH public key → Enter value**. File upload is not
+covered. Both local key files are removed in `finally`, even if
 browser setup fails. Guest SSH connectivity is not tested.
 
 VM creation selects the key in the default project. The wizard sends a name-only

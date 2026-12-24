@@ -28,6 +28,7 @@ import type { QuotaDimensionCeiling, QuotaDimensionInfo } from '../utils/quotaDi
 import {
   describeQuotaDimension,
   filterQuotaDimensions,
+  formatQuotaValue,
   isQuotaDimensionEnabled,
   quotaDimensionCatalog,
   quotaResourceName,
@@ -233,9 +234,8 @@ const QuotaLimitDialog = ({
                         placeholder="0"
                         helperText={
                           maxValue !== undefined && selectedInfo
-                            ? t('Maximum {{max}} {{unit}} allowed by the current ceiling.', {
-                                max: maxValue.toString(),
-                                unit: selectedInfo.unit,
+                            ? t('Maximum {{max}} allowed by the current ceiling.', {
+                                max: formatQuotaValue(maxValue, selectedInfo.unit),
                               })
                             : undefined
                         }

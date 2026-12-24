@@ -16,9 +16,11 @@ package auth
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -66,7 +68,7 @@ var _ = BeforeSuite(func() {
 func newTestEvaluator() *EvaluatorBuilder {
 	permissions, err := catalog.Build(protoregistry.GlobalFiles)
 	Expect(err).NotTo(HaveOccurred())
-	return NewEvaluator().SetRolePermissions(func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
+	return NewEvaluator().SetUserRoleBindings(testRoleIssuer, testUserRoleBindings).SetRolePermissions(func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 		ctx = database.TxManagerIntoContext(ctx, testRoleTxManager)
 		return database.WithNewTx(ctx, func(txCtx context.Context) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 			return database.LoadRolePermissions(txCtx, keys)
@@ -75,6 +77,35 @@ func newTestEvaluator() *EvaluatorBuilder {
 }
 
 var testRoleTxManager database.TxManager
+
+// contextWithTokenSubject simulates authn's handoff for a validated-token fixture
+// whose subject needs only the identity claims, without configured platform scope.
+func contextWithTokenSubject(ctx context.Context, token *jwt.Token) context.Context {
+	GinkgoHelper()
+	identity, err := ExtractAuthContext(token)
+	Expect(err).NotTo(HaveOccurred())
+	subject, err := resolveSubject(identity)
+	Expect(err).NotTo(HaveOccurred())
+	ctx = ContextWithToken(ctx, token)
+	ctx = ContextWithAuthenticationMethod(ctx, identity.AuthMethod)
+	return ContextWithSubject(ctx, subject)
+}
+
+// evaluateAs supplies the base subject normally installed by authn. Invalid
+// identities deliberately use an empty subject to exercise fail-closed evaluation.
+func evaluateAs(evaluator AuthorizationEvaluator, ctx context.Context, identity *AuthContext, method string) (*AuthzDecision, error) {
+	_, err := resolveSubject(identity)
+	var subject *Subject
+	if err != nil {
+		subject = &Subject{}
+	} else {
+		subject, err = evaluator.(SubjectResolver).ResolveSubject(ctx, identity, method)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return evaluator.Evaluate(ContextWithSubject(ctx, subject), identity, method)
+}
 
 func testBoundRoles(names []string) []serviceaccounts.BoundRole {
 	roles := make([]serviceaccounts.BoundRole, 0, len(names))
@@ -89,4 +120,34 @@ func testBoundRoles(names []string) []serviceaccounts.BoundRole {
 		roles = append(roles, serviceaccounts.BoundRole{Key: key, Name: name})
 	}
 	return roles
+}
+
+const testRoleIssuer = "https://keycloak.example/realms/osac"
+
+func testUserRoleBindings(_ context.Context, tenants []string, _, subject string) (map[string][]authz.RoleKey, error) {
+	result := make(map[string][]authz.RoleKey)
+	for role := range strings.SplitSeq(subject, ",") {
+		key := authz.RoleKey{ID: humanRoleIDs[role], Tenant: SharedTenant}
+		if key.ID == "" {
+			continue
+		}
+		for _, tenant := range tenants {
+			result[tenant] = append(result[tenant], key)
+		}
+	}
+	return result, nil
+}
+
+func testRoleIdentity(identity *AuthContext, assignedRoles []any) *AuthContext {
+	identity.Issuer = testRoleIssuer
+	var roles []string
+	for _, role := range assignedRoles {
+		name := role.(string)
+		roles = append(roles, name)
+		if name == CloudProviderAdminRole {
+			identity.Organization = []any{SystemTenant}
+		}
+	}
+	identity.TokenSubject = "subject," + strings.Join(roles, ",")
+	return identity
 }

@@ -24,6 +24,8 @@ spec:
   replicas: 1
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include "ingress-proxy.config.yaml" . | sha256sum | quote }}
       labels:
         app: fulfillment-ingress-proxy
     spec:

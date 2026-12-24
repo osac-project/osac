@@ -29,6 +29,23 @@ vast:
       enabled: false
     nfs:
       enabled: false
+      networkPolicy:
+        # Namespace of the OSAC operator Helm release.
+        operatorNamespace: osac
+      tls:
+        # Leave empty for an OpenShift service-serving certificate.
+        existingSecret: ""
+      haproxy:
+        image:
+          repository: registry.access.redhat.com/hi/haproxy
+          tag: 3.0.32-1796945064
+          pullPolicy: IfNotPresent
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
   config:
     # X_CSI_MODE for the vendor controller:
     #   "controller"           -> controller-only; the operator issues only
@@ -47,14 +64,8 @@ vast:
     # does not call the controller. Block attach credentials are OSAC-3278's.
     credentialsSecret: ""
 
+# Pure runs one controller per tenant (AAP renders pure-csi-<hash> from
+# pure_storage_controller_image), so this chart owns only the ClusterRole
+# those controllers bind to.
 pure:
   enabled: false
-  image:
-    repository: docker.io/portworx/px-pure-csi-driver
-    tag: "26.2.2"
-  service:
-    port: 50051
-  config:
-    credentialsSecret: ""
-    clusterUuid: ""
-    nodePluginNamespace: ""

@@ -36,6 +36,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -177,6 +178,28 @@ func createCatalogItemSSHKeySecretFixture(ctx context.Context, tenant string) st
 		map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)})
 }
 
+func createCatalogItemSystemSSHKeySecretFixture(ctx context.Context, tenant string) string {
+	GinkgoHelper()
+	client := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
+	name := resourceFixtureName()
+	response, err := client.Create(ctx, privatev1.SecretsCreateRequest_builder{
+		Object: privatev1.Secret_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: name, Tenant: tenant, Project: auth.SystemProjectName,
+			}.Build(),
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Data: map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
+		}.Build(),
+	}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	id := response.GetObject().GetId()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
+		return err
+	}, nil)
+	return id
+}
+
 // createCatalogItemSSHKeySecretNameFixture registers an SSH-key Secret and
 // returns its name, for CLI paths that select the key by name.
 func createCatalogItemSSHKeySecretNameFixture(ctx context.Context, tenant string) string {
@@ -240,7 +263,7 @@ func catalogItemParameterPolicies() map[string]*publicv1.TemplateParameterPolicy
 }
 
 // Keycloak break-glass administration does not imply OSAC tenant-admin permissions.
-// Grant that realm role before logging in so the public API exercises genuine tenant scope.
+// Create the RoleBinding before logging in so the public API exercises genuine tenant scope.
 func createCatalogItemTenantAdminFixture(ctx context.Context) (string, *grpc.ClientConn) {
 	identity := createCatalogItemTenantAdminIdentityFixture(ctx)
 	return identity.TenantID, identity.Conn
@@ -263,11 +286,8 @@ func createCatalogItemTenantAdminIdentityFixture(ctx context.Context) metadataTe
 	_, err = tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 	Expect(err).NotTo(HaveOccurred())
 	waitForTenantSynced(ctx, tenants, id)
-	tenant, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
-	Expect(err).NotTo(HaveOccurred())
-
-	role := getOrCreateKeycloakTenantAdminRole(ctx)
-	assignKeycloakRealmRole(ctx, tenant.GetObject().GetStatus().GetBreakGlassUserId(), role)
+	Expect(tool.ensureUserRole(ctx, tool.InternalView().AdminConn(),
+		name, name+"-osac-break-glass", "tenant-admin")).To(Succeed())
 
 	_, token := loginAsBreakGlass(ctx, tenants, name, id)
 	publicConn, err := tool.makeGrpcConn(externalServiceAddr, token)
@@ -288,18 +308,38 @@ func createCatalogItemTenantAdminIdentityFixture(ctx context.Context) metadataTe
 
 func createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx context.Context, parameters []*privatev1.ComputeInstanceTemplateParameterDefinition) string {
 	GinkgoHelper()
-	instanceType := createComputeInstanceTypeFixture(ctx)
 	image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+	return createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 30, parameters)
+}
+
+func createComputeInstanceBootDiskTemplateFixture(ctx context.Context, imageID string, sizeGiB int32, parameters []*privatev1.ComputeInstanceTemplateParameterDefinition) string {
+	GinkgoHelper()
+	instanceType := createComputeInstanceTypeFixture(ctx)
 	tier := createCatalogItemStorageTierFixture(ctx)
 	return createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 		InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
-		DiskImage:    privatev1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
+		DiskImage:    privatev1.DiskImageReference_builder{Id: imageID, Tenant: "shared"}.Build(),
 		BootDisk: privatev1.ComputeInstanceDisk_builder{
-			SizeGib:     new(int32(30)),
+			SizeGib:     &sizeGiB,
 			StorageTier: privatev1.StorageTierReference_builder{Id: tier}.Build(),
 		}.Build(),
 		RunStrategy: new(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS),
 	}.Build(), parameters)
+}
+
+func registerBootVolumeImageFixture(ctx context.Context, minimum *int32) *publicv1.DiskImage {
+	GinkgoHelper()
+	client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+	image := publicDiskImageFixtureObject(resourceFixtureName(), "shared")
+	if minimum != nil {
+		image.GetSpec().SetMinimumBootVolumeSizeGib(*minimum)
+	}
+	response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{Object: image}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	image = response.GetObject()
+	Expect(image.GetId()).NotTo(BeEmpty())
+	deferPublicDiskImageDeletion(client, image.GetId())
+	return image
 }
 
 func createCatalogItemClusterTemplateFixture(ctx context.Context, defaults *privatev1.ClusterTemplateSpecDefaults, parameters []*privatev1.ClusterTemplateParameterDefinition, tenants ...string) string {
@@ -420,7 +460,7 @@ func createCatalogItemAddOnOperatorFixture(ctx context.Context, name string) *pr
 		Object: privatev1.AddOnOperator_builder{
 			Metadata:  resourceFixtureMetadata("shared", ""),
 			Title:     name,
-			Published: proto.Bool(true),
+			Published: new(true),
 		}.Build(),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())
@@ -466,6 +506,28 @@ func createBareMetalInstanceCatalogItemFixture(ctx context.Context, conn *grpc.C
 	result := response.GetObject()
 	deferResourceFixtureDeletion(func(ctx context.Context) error {
 		_, err := client.Delete(ctx, publicv1.BareMetalInstanceCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
+		return err
+	}, nil)
+	return result
+}
+
+func copyPublicCatalogItemToPrivate(publicObject, privateObject proto.Message) {
+	GinkgoHelper()
+	encoded, err := protojson.Marshal(publicObject)
+	Expect(err).NotTo(HaveOccurred())
+	Expect((protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(encoded, privateObject)).To(Succeed())
+}
+
+func createPrivateComputeInstanceCatalogItemFixture(ctx context.Context, publicObject *publicv1.ComputeInstanceCatalogItem) *privatev1.ComputeInstanceCatalogItem {
+	GinkgoHelper()
+	object := &privatev1.ComputeInstanceCatalogItem{}
+	copyPublicCatalogItemToPrivate(publicObject, object)
+	client := privatev1.NewComputeInstanceCatalogItemsClient(tool.InternalView().AdminConn())
+	response, err := client.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: object}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	result := response.GetObject()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
 		return err
 	}, nil)
 	return result

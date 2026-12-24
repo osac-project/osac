@@ -31,6 +31,10 @@ _POOL_READY_STATE = "EXTERNAL_IP_POOL_STATE_READY"
 _SUBNET_READY_STATE = "SUBNET_STATE_READY"
 _VIRTUAL_NETWORK_READY_STATE = "VIRTUAL_NETWORK_STATE_READY"
 _SECURITY_GROUP_READY_STATE = "SECURITY_GROUP_STATE_READY"
+_SECURITY_GROUP_FAILED_STATE = "SECURITY_GROUP_STATE_FAILED"
+_SECURITY_GROUP_READY_CONDITION = "SECURITY_GROUP_CONDITION_TYPE_READY"
+_SECURITY_GROUP_CONDITION_STATUS_TRUE = "CONDITION_STATUS_TRUE"
+_SECURITY_GROUP_SUCCEEDED_REASON = "Succeeded"
 # grpcurl adds 64 to gRPC status codes when exiting after a failed RPC.
 _GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
 _BMI_RUNNING_RETRIES = 180
@@ -780,7 +784,7 @@ def assert_cluster_order_deleting_event(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_cluster_ready(*, k8s: K8sClient, name: str) -> None:
+def wait_for_cluster_ready(*, k8s: K8sClient, name: str, retries: int = 480) -> None:
     # Must stay safely above osac-aap's own wait_for_clusteroperators_retries
     # budget (60 min) plus earlier steps in the same AAP job (create hosted
     # cluster, retrieve kubeconfig, etc.), or this times out first with a
@@ -795,7 +799,7 @@ def wait_for_cluster_ready(*, k8s: K8sClient, name: str) -> None:
         poll_until(
             fn=_check,
             until=lambda v: v == "Ready",
-            retries=480,
+            retries=retries,
             delay=15,
             description=f"{name} ClusterOrder Ready",
             retry_on_error=True,
@@ -1020,7 +1024,7 @@ def _condition_status(resource: dict[str, Any], condition_type: str) -> str:
     return ""
 
 
-def _condition(resource: dict[str, Any], condition_type: str) -> dict[str, Any]:
+def condition(resource: dict[str, Any], condition_type: str) -> dict[str, Any]:
     """The condition of one type, or an empty dict when it is not carried."""
     conditions = resource.get("status", {}).get("conditions", [])
     return next((condition for condition in conditions if condition.get("type") == condition_type), {})
@@ -1038,8 +1042,8 @@ def _one_line(text: str, limit: int = 300) -> str:
 
 def _condition_detail(resource: dict[str, Any], condition_type: str) -> str:
     """The reason and message a condition carries, which say why it is not met."""
-    condition = _condition(resource, condition_type)
-    parts = (condition.get("reason") or "", condition.get("message") or "")
+    condition_item = condition(resource, condition_type)
+    parts = (condition_item.get("reason") or "", condition_item.get("message") or "")
     return _one_line(": ".join(part for part in parts if part))
 
 
@@ -1458,7 +1462,7 @@ def _force_cleanup_agentcluster_finalizers(*, k8s: K8sClient, name: str) -> None
 
 def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
     agent_ns = "hardware-inventory"
-    clusterorder_label = "osac.openshift.io/clusterorder"
+    clusterorder_label = "osac.openshift.io/cluster-order"
     clusterdeployment_ns_label = "agent-install.openshift.io/clusterdeployment-namespace"
     base_args = [*k8s._base(), "--as", "system:admin"]
     output, rc = run_unchecked(
@@ -1581,24 +1585,38 @@ def wait_for_security_group_ready(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_security_group_update(*, grpc: GRPCClient, sg_id: str) -> None:
-    """Wait until a rule update is applied: READY again and no longer "Updating".
+def security_group_ready_condition_reason(status: dict[str, Any]) -> str:
+    """Return the reason of the READY condition when its status is TRUE, or an empty string."""
+    for condition in status.get("conditions") or []:
+        if (
+            condition.get("type") == _SECURITY_GROUP_READY_CONDITION
+            and condition.get("status") == _SECURITY_GROUP_CONDITION_STATUS_TRUE
+        ):
+            return condition.get("reason", "")
+    return ""
 
-    A rule update on a READY group keeps READY and sets status.message to
-    "Updating"; a second update during it is rejected with FailedPrecondition.
+
+def wait_for_security_group_update(*, grpc: GRPCClient, sg_id: str) -> None:
+    """Wait until a rule update is applied.
+
+    A rule update on a READY group keeps READY. The READY condition is absent
+    while the update is pending and becomes "Updating" while the operator runs
+    it. Wait for the terminal "Succeeded" reason; do not require observing
+    "Updating", because a fast update can finish before the first poll.
     """
 
     def _status() -> tuple[str, str]:
         status = grpc.get_security_group(sg_id=sg_id).get("object", {}).get("status", {})
         state = status.get("state", "")
-        message = status.get("message", "")
-        if state == "SECURITY_GROUP_STATE_FAILED":
-            raise RuntimeError(f"SecurityGroup {sg_id} update failed: {message}")
-        return state, message
+        reason = security_group_ready_condition_reason(status)
+        if state == _SECURITY_GROUP_FAILED_STATE:
+            raise RuntimeError(f"SecurityGroup {sg_id} update failed: {status.get('message', '')}")
+        return state, reason
 
     poll_until(
         fn=_status,
-        until=lambda value: value[0] == _SECURITY_GROUP_READY_STATE and value[1] != "Updating",
+        until=lambda value: value[0] == _SECURITY_GROUP_READY_STATE
+        and value[1] == _SECURITY_GROUP_SUCCEEDED_REASON,
         retries=60,
         delay=5,
         description=f"SecurityGroup {sg_id} rule update applied",
@@ -2129,7 +2147,9 @@ def wait_for_bmh_available(*, k8s: K8sClient, name: str, bmh_namespace: str) -> 
 
 
 @contextmanager
-def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Iterator[str]:
+def registered_ssh_key_secret(
+    cli: OsacCLI, public_key: str, name: str, *, grpc: GRPCClient | None = None
+) -> Iterator[str]:
     """Register an SSH public key as a tenant Secret and clean it up afterward.
 
     The CLI --ssh-key flag and spec.ssh_key reference take the Secret name.
@@ -2143,6 +2163,6 @@ def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Itera
         yield name
     finally:
         try:
-            cli.delete_secret(name=name)
+            cli.delete_secret(name=name, grpc=grpc)
         except Exception as e:
             print(f"WARNING: Failed to delete SSH-key Secret {name}: {e}")

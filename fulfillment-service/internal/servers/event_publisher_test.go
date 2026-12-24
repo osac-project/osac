@@ -14,14 +14,17 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/IBM/sarama"
 	"github.com/gobuffalo/flect"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/decorators"
@@ -30,11 +33,43 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+type eventPublisherTestQueryTracer struct {
+	actorColumnCheckStarts chan struct{}
+	fetchStarts            chan struct{}
+	fetchSQL               string
+}
+
+func (t *eventPublisherTestQueryTracer) TraceQueryStart(
+	ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData,
+) context.Context {
+	query := strings.TrimSpace(data.SQL)
+	if strings.Contains(query, "information_schema.columns") && strings.Contains(query, "column_name = 'actor'") {
+		select {
+		case t.actorColumnCheckStarts <- struct{}{}:
+		default:
+		}
+	}
+	if query == strings.TrimSpace(t.fetchSQL) {
+		select {
+		case t.fetchStarts <- struct{}{}:
+		default:
+		}
+	}
+	return ctx
+}
+
+func (*eventPublisherTestQueryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+}
 
 var _ = Describe("Event publisher", Ordered, func() {
 	var (
@@ -458,6 +493,83 @@ var _ = Describe("Event publisher", Ordered, func() {
 			return changeID
 		}
 
+		insertChangeWithActor := func(table, tenant, objectID, data, actor string) string {
+			if data == "" {
+				data = fmt.Sprintf(`{"id":%q,"tenant":%q}`, objectID, tenant)
+			}
+			var changeID string
+			err := pool.QueryRow(encodeCtx, `
+				insert into changes ("table", op, data, actor)
+				values ($1, 'INSERT', $2::jsonb, $3::jsonb)
+				returning id
+			`, table, data, actor).Scan(&changeID)
+			Expect(err).ToNot(HaveOccurred())
+			return changeID
+		}
+
+		It("Decodes scoped actors for every event payload without changing event metadata", func() {
+			actorCases := []struct {
+				name  string
+				json  string
+				check func(*privatev1.EventActor)
+			}{
+				{
+					name: "user",
+					json: `{"user":{"id":"user-1","name":"alice","project":"team-a","tenant":"tenant-a"}}`,
+					check: func(actor *privatev1.EventActor) {
+						Expect(actor.GetUser()).ToNot(BeNil())
+						Expect(actor.GetUser().GetName()).To(Equal("alice"))
+						Expect(actor.GetUser().GetProject()).To(Equal("team-a"))
+						Expect(actor.GetUser().GetTenant()).To(Equal("tenant-a"))
+					},
+				},
+				{
+					name: "service account",
+					json: `{"service_account":{"id":"sa-1","name":"controller","project":"platform","tenant":"system"}}`,
+					check: func(actor *privatev1.EventActor) {
+						Expect(actor.GetServiceAccount()).ToNot(BeNil())
+						Expect(actor.GetServiceAccount().GetName()).To(Equal("controller"))
+						Expect(actor.GetServiceAccount().GetProject()).To(Equal("platform"))
+						Expect(actor.GetServiceAccount().GetTenant()).To(Equal("system"))
+					},
+				},
+			}
+
+			for table, payloadField := range pub.payloadFields {
+				for _, actorCase := range actorCases {
+					change := &eventPublisherChange{
+						id:        "event-" + table,
+						table:     table,
+						op:        eventPublisherOpInsert,
+						data:      []byte(`{"id":"object-1","name":"object-1","tenant":"system","data":{}}`),
+						actor:     []byte(actorCase.json),
+						timestamp: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
+					}
+					event, err := pub.convertChange(change)
+					Expect(err).ToNot(HaveOccurred(), "payload table %s, actor %s", table, actorCase.name)
+					Expect(event.GetId()).To(Equal(change.id))
+					Expect(event.GetType()).To(Equal(privatev1.EventType_EVENT_TYPE_OBJECT_CREATED))
+					Expect(event.GetTimestamp().AsTime()).To(Equal(change.timestamp))
+					Expect(event.ProtoReflect().WhichOneof(pub.payloadOneof)).To(Equal(payloadField))
+					payload := event.ProtoReflect().Get(payloadField).Message().Interface().(objectIface)
+					Expect(payload.GetId()).To(Equal("object-1"))
+					Expect(payload.GetMetadata().GetTenant()).To(Equal("system"))
+					actorCase.check(event.GetActor())
+				}
+			}
+
+			change := &eventPublisherChange{
+				id:        "event-without-actor",
+				table:     "projects",
+				op:        eventPublisherOpInsert,
+				data:      []byte(`{"id":"object-1","tenant":"system"}`),
+				timestamp: time.Now(),
+			}
+			event, err := pub.convertChange(change)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(event.GetActor()).To(BeNil())
+		})
+
 		It("Serializes a private Event from the change row", func() {
 			tenant := "acme-" + uuid.New()
 			topic := DefaultEventTopicPrefix + tenant
@@ -564,12 +676,12 @@ var _ = Describe("Event publisher", Ordered, func() {
 				},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			insertChange("secrets", tenant, "s-1", fmt.Sprintf(`{
+			changeID := insertChangeWithActor("secrets", tenant, "s-1", fmt.Sprintf(`{
 				"id": "s-1",
 				"name": "s-1",
 				"tenant": %q,
 				"data": %s
-			}`, tenant, payload))
+			}`, tenant, payload), `{"service_account":{"name":"redactor","project":"platform","tenant":"system"}}`)
 
 			cancel, done := startPublisher(pub)
 			defer stopPublisher(cancel, done)
@@ -578,6 +690,8 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[0].event.GetSecret()).ToNot(BeNil())
 			Expect(events[0].event.GetSecret().GetId()).To(Equal("s-1"))
 			Expect(events[0].event.GetSecret().GetData()).To(BeEmpty())
+			Expect(events[0].event.GetId()).To(Equal(changeID))
+			Expect(events[0].event.GetActor().GetServiceAccount().GetName()).To(Equal("redactor"))
 		})
 
 		It("Redacts hub kubeconfig before publishing", func() {
@@ -1020,6 +1134,20 @@ var _ = Describe("Event publisher", Ordered, func() {
 					"table" text not null,
 					op text not null,
 					data jsonb not null,
+					actor jsonb,
+					"timestamp" timestamptz not null default now()
+				)
+			`)
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		createChangesTableWithoutActor := func() {
+			_, err := pool.Exec(waitCtx, `
+				create table changes (
+					id uuid primary key default uuidv7(),
+					"table" text not null,
+					op text not null,
+					data jsonb not null,
 					"timestamp" timestamptz not null default now()
 				)
 			`)
@@ -1055,6 +1183,42 @@ var _ = Describe("Event publisher", Ordered, func() {
 
 			events := collectKafkaEvents(client, topic, 1)
 			Expect(events[0].key).To(Equal("p-1"))
+		})
+
+		It("Waits for the actor column before starting publisher loops", func() {
+			tenant := "waitactor-" + uuid.New()
+			topic := DefaultEventTopicPrefix + tenant
+			_, err := pool.Exec(waitCtx, "drop table changes")
+			Expect(err).ToNot(HaveOccurred())
+			createChangesTableWithoutActor()
+			insertProjectChange(tenant, "p-1")
+
+			tracer := &eventPublisherTestQueryTracer{
+				actorColumnCheckStarts: make(chan struct{}, 10),
+				fetchStarts:            make(chan struct{}, 10),
+				fetchSQL:               pub.fetchSQL,
+			}
+			poolConfig, err := pgxpool.ParseConfig(pool.Config().ConnString())
+			Expect(err).ToNot(HaveOccurred())
+			poolConfig.ConnConfig.Tracer = tracer
+			tracedPool, err := pgxpool.NewWithConfig(waitCtx, poolConfig)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(tracedPool.Close)
+			tracedPublisher, err := newTestEventPublisher(tracedPool, prometheus.NewRegistry())
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(tracedPublisher.Close)
+
+			cancel, done := startPublisher(tracedPublisher)
+			defer stopPublisher(cancel, done)
+			Eventually(tracer.actorColumnCheckStarts).WithTimeout(5 * time.Second).Should(Receive())
+			Consistently(tracer.fetchStarts).WithTimeout(300 * time.Millisecond).ShouldNot(Receive())
+
+			_, err = pool.Exec(waitCtx, "alter table changes add column actor jsonb")
+			Expect(err).ToNot(HaveOccurred())
+			Eventually(tracer.fetchStarts).WithTimeout(5 * time.Second).Should(Receive())
+			events := collectKafkaEvents(client, topic, 1)
+			Expect(events[0].key).To(Equal("p-1"))
+			Expect(events[0].event.GetActor()).To(BeNil())
 		})
 
 		It("Returns when the context is canceled", func() {
@@ -1118,6 +1282,22 @@ var _ = Describe("Event publisher", Ordered, func() {
 				)
 				returning id
 			`, tenant, objectID, op).Scan(&id)
+			Expect(err).ToNot(HaveOccurred())
+			return id
+		}
+
+		insertChangeWithActor := func(tenant, objectID, op string, actor any) string {
+			var id string
+			err := pool.QueryRow(drainCtx, `
+				insert into changes ("table", op, data, actor)
+				values (
+					'projects',
+					$3::text,
+					jsonb_build_object('id', $2::text, 'tenant', $1::text),
+					$4::jsonb
+				)
+				returning id
+			`, tenant, objectID, op, actor).Scan(&id)
 			Expect(err).ToNot(HaveOccurred())
 			return id
 		}
@@ -1427,6 +1607,315 @@ var _ = Describe("Event publisher", Ordered, func() {
 				)
 			})
 		})
+
+		It("Publishes scoped actor references from outbox rows", func() {
+			tenant := "actors-" + uuid.New()
+			topic := DefaultEventTopicPrefix + tenant
+			actorCases := []struct {
+				json      string
+				op        string
+				eventType privatev1.EventType
+			}{
+				{
+					json:      `{"user":{"id":"user-1","name":"alice","project":"team-a","tenant":"tenant-a"}}`,
+					op:        "INSERT",
+					eventType: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+				},
+				{
+					json:      `{"user":{"id":"user-2","name":"alice","project":"","tenant":"system"}}`,
+					op:        "UPDATE",
+					eventType: privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
+				},
+				{
+					json:      `{"service_account":{"id":"sa-1","name":"controller","project":"platform","tenant":"system"}}`,
+					op:        "DELETE",
+					eventType: privatev1.EventType_EVENT_TYPE_OBJECT_DELETED,
+				},
+				{
+					json:      `{"service_account":{"id":"sa-2","name":"controller","project":"","tenant":"tenant-b"}}`,
+					op:        "SIGNAL",
+					eventType: privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED,
+				},
+			}
+			changeIDs := make([]string, len(actorCases))
+			for i, actorCase := range actorCases {
+				changeIDs[i] = insertChangeWithActor(tenant, fmt.Sprintf("obj-%d", i+1), actorCase.op, actorCase.json)
+			}
+
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+			events := collectKafkaEvents(client, topic, len(actorCases))
+
+			for i, consumed := range events {
+				Expect(consumed.key).To(Equal(fmt.Sprintf("obj-%d", i+1)))
+				Expect(consumed.event.GetId()).To(Equal(changeIDs[i]))
+				Expect(consumed.event.GetType()).To(Equal(actorCases[i].eventType))
+				Expect(consumed.event.GetProject().GetId()).To(Equal(fmt.Sprintf("obj-%d", i+1)))
+				Expect(consumed.event.GetProject().GetMetadata().GetTenant()).To(Equal(tenant))
+			}
+
+			Expect(events[0].event.GetActor().GetUser().GetName()).To(Equal("alice"))
+			Expect(events[0].event.GetActor().GetUser().GetProject()).To(Equal("team-a"))
+			Expect(events[0].event.GetActor().GetUser().GetTenant()).To(Equal("tenant-a"))
+			Expect(events[1].event.GetActor().GetUser().GetTenant()).To(Equal("system"))
+			Expect(events[2].event.GetActor().GetServiceAccount().GetName()).To(Equal("controller"))
+			Expect(events[2].event.GetActor().GetServiceAccount().GetProject()).To(Equal("platform"))
+			Expect(events[2].event.GetActor().GetServiceAccount().GetTenant()).To(Equal("system"))
+			Expect(events[3].event.GetActor().GetServiceAccount().GetName()).To(Equal("controller"))
+			Expect(events[3].event.GetActor().GetServiceAccount().GetProject()).To(BeEmpty())
+			Expect(events[3].event.GetActor().GetServiceAccount().GetTenant()).To(Equal("tenant-b"))
+		})
+
+		It("Publishes a NULL actor row before a later actor row", func() {
+			tenant := "null-actor-" + uuid.New()
+			topic := DefaultEventTopicPrefix + tenant
+			firstID := insertChangeWithActor(tenant, "obj-1", "INSERT", nil)
+			secondID := insertChangeWithActor(tenant, "obj-2", "INSERT", `{"user":{"name":"alice","project":"team-a","tenant":"tenant-a"}}`)
+
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+			events := collectKafkaEvents(client, topic, 2)
+
+			Expect(events[0].event.GetId()).To(Equal(firstID))
+			Expect(events[0].event.GetActor()).To(BeNil())
+			Expect(events[1].event.GetId()).To(Equal(secondID))
+			Expect(events[1].event.GetActor().GetUser().GetName()).To(Equal("alice"))
+		})
+
+		It("Drops malformed actor JSON and continues draining later rows", func() {
+			tenant := "bad-actor-" + uuid.New()
+			topic := DefaultEventTopicPrefix + tenant
+			const (
+				rawActorFieldMarker = "raw-actor-field-marker"
+				rawActorValueMarker = "raw-actor-value-marker"
+				debugActorName      = "debug-actor-name-marker"
+				debugActorProject   = "debug-actor-project-marker"
+				debugActorTenant    = "debug-actor-tenant-marker"
+			)
+			var logs bytes.Buffer
+			pub.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			insertChangeWithActor(tenant, "obj-bad", "INSERT", fmt.Sprintf(
+				`{"user":{"name":"alice","project":"team-a","tenant":"tenant-a",%q:%q}}`,
+				rawActorFieldMarker, rawActorValueMarker,
+			))
+			insertChangeWithActor(tenant, "obj-empty-actor", "INSERT", `{}`)
+			validID := insertChangeWithActor(tenant, "obj-valid", "INSERT", fmt.Sprintf(
+				`{"service_account":{"name":%q,"project":%q,"tenant":%q}}`,
+				debugActorName, debugActorProject, debugActorTenant,
+			))
+
+			cancel, done := startPublisher(pub)
+			publisherStopped := false
+			stopPublisherOnce := func() {
+				if publisherStopped {
+					return
+				}
+				publisherStopped = true
+				stopPublisher(cancel, done)
+			}
+			DeferCleanup(stopPublisherOnce)
+			events := collectKafkaEvents(client, topic, 1)
+			Eventually(countChanges).WithTimeout(5 * time.Second).Should(BeZero())
+
+			Expect(events[0].event.GetId()).To(Equal(validID))
+			Expect(events[0].event.GetActor().GetServiceAccount().GetName()).To(Equal(debugActorName))
+			Expect(events[0].event.GetActor().GetServiceAccount().GetProject()).To(Equal(debugActorProject))
+			Expect(events[0].event.GetActor().GetServiceAccount().GetTenant()).To(Equal(debugActorTenant))
+			Expect(metricValue(registry, "event_publish_errors_total")).To(Equal(float64(2)))
+
+			stopPublisherOnce()
+			logOutput := logs.String()
+			Expect(logOutput).To(ContainSubstring("invalid actor reference"))
+			Expect(logOutput).ToNot(ContainSubstring(rawActorFieldMarker))
+			Expect(logOutput).ToNot(ContainSubstring(rawActorValueMarker))
+			Expect(logOutput).ToNot(ContainSubstring(debugActorName))
+			Expect(logOutput).ToNot(ContainSubstring(debugActorProject))
+			Expect(logOutput).ToNot(ContainSubstring(debugActorTenant))
+		})
+
+		It("Publishes actor references from DAO mutations and rolls back their outbox rows atomically", func() {
+			tenant := "actor" + strings.ReplaceAll(uuid.New(), "-", "")
+			topic := DefaultEventTopicPrefix + tenant
+			userProjectID := "userproject" + strings.ReplaceAll(uuid.New(), "-", "")
+			serviceAccountProjectID := "serviceproject" + strings.ReplaceAll(uuid.New(), "-", "")
+			unattributedProjectID := "unattributedproject" + strings.ReplaceAll(uuid.New(), "-", "")
+			rolledBackProjectID := "rollbackproject" + strings.ReplaceAll(uuid.New(), "-", "")
+			actorUserLogin := "actor-" + strings.ReplaceAll(uuid.New(), "-", "")
+			actorUserID := uuid.New()
+
+			_, err := pool.Exec(drainCtx, `
+				insert into tenants (id, name, tenant, creator, data)
+				values ($1, $1, $1, 'system', '{}')
+			`, tenant)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = pool.Exec(drainCtx, `
+				insert into users (id, name, tenant, data)
+				values ($1, $2, $3, jsonb_build_object('spec', jsonb_build_object('username', $4::text)))
+			`, actorUserID, actorUserLogin, auth.SystemTenant, actorUserLogin)
+			Expect(err).ToNot(HaveOccurred())
+			// The fixture tenant and actor user are setup only; start with an empty outbox.
+			_, err = pool.Exec(drainCtx, "truncate changes")
+			Expect(err).ToNot(HaveOccurred())
+
+			transactionManager, err := database.NewTxManager().
+				SetLogger(logger).
+				SetPool(pool).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			projectsDAO, err := dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				AddLocalVariable("actor", eventActorFromContext).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			requestContext := func(ctx context.Context, name, method string) context.Context {
+				ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: name, Tenant: "system"})
+				return auth.ContextWithAuthenticationMethod(ctx, method)
+			}
+			userActor := privatev1.EventActor_builder{
+				User: privatev1.UserReference_builder{
+					Id: actorUserID, Name: actorUserLogin, Tenant: auth.SystemTenant,
+				}.Build(),
+			}.Build()
+			serviceAccountActor := privatev1.EventActor_builder{
+				ServiceAccount: privatev1.ServiceAccountReference_builder{
+					Name: "controller", Tenant: "system",
+				}.Build(),
+			}.Build()
+			newProject := func(id, title string) *privatev1.Project {
+				return privatev1.Project_builder{
+					Id: id,
+					Metadata: privatev1.Metadata_builder{
+						Name: id, Tenant: tenant,
+					}.Build(),
+					Spec: privatev1.ProjectSpec_builder{Title: title}.Build(),
+				}.Build()
+			}
+
+			rollbackTx, err := transactionManager.Begin(drainCtx)
+			Expect(err).ToNot(HaveOccurred())
+			rollbackTxEnded := false
+			DeferCleanup(func() {
+				if rollbackTxEnded {
+					return
+				}
+				rollbackErr := errors.New("rollback incomplete test transaction")
+				rollbackTx.ReportError(&rollbackErr)
+				Expect(rollbackTx.End(drainCtx)).To(Succeed())
+			})
+			rollbackMarker := errors.New("test rollback")
+			rollbackTx.ReportError(&rollbackMarker)
+			_, err = projectsDAO.Create().SetObject(newProject(rolledBackProjectID, "rolled back")).Do(
+				requestContext(database.TxIntoContext(drainCtx, rollbackTx), actorUserLogin, "jwt"),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			err = rollbackTx.End(drainCtx)
+			rollbackTxEnded = true
+			Expect(err).To(Succeed())
+
+			var objectExists bool
+			err = pool.QueryRow(drainCtx,
+				"select exists (select 1 from projects where id = $1)", rolledBackProjectID,
+			).Scan(&objectExists)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(objectExists).To(BeFalse())
+			var rolledBackChanges int
+			err = pool.QueryRow(drainCtx,
+				"select count(*) from changes where data->>'id' = $1", rolledBackProjectID,
+			).Scan(&rolledBackChanges)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(rolledBackChanges).To(BeZero())
+
+			tx, err := transactionManager.Begin(drainCtx)
+			Expect(err).ToNot(HaveOccurred())
+			txEnded := false
+			DeferCleanup(func() {
+				if txEnded {
+					return
+				}
+				rollbackErr := errors.New("incomplete DAO actor test transaction")
+				tx.ReportError(&rollbackErr)
+				Expect(tx.End(drainCtx)).To(Succeed())
+			})
+			txCtx := database.TxIntoContext(drainCtx, tx)
+			userCtx := requestContext(txCtx, actorUserLogin, "jwt")
+			serviceAccountCtx := requestContext(txCtx, "controller", "serviceaccount")
+
+			createdUserProject, err := projectsDAO.Create().
+				SetObject(newProject(userProjectID, "user project")).Do(userCtx)
+			Expect(err).ToNot(HaveOccurred())
+			createdServiceAccountProject, err := projectsDAO.Create().
+				SetObject(newProject(serviceAccountProjectID, "service account project")).Do(serviceAccountCtx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = projectsDAO.Create().
+				SetObject(newProject(unattributedProjectID, "unattributed project")).Do(txCtx)
+			Expect(err).ToNot(HaveOccurred())
+
+			updatedUserProject := proto.Clone(createdUserProject.GetObject()).(*privatev1.Project)
+			updatedUserProject.GetSpec().SetTitle("updated by user")
+			_, err = projectsDAO.Update().SetObject(updatedUserProject).Do(userCtx)
+			Expect(err).ToNot(HaveOccurred())
+			updatedServiceAccountProject := proto.Clone(createdServiceAccountProject.GetObject()).(*privatev1.Project)
+			updatedServiceAccountProject.GetSpec().SetTitle("updated by service account")
+			_, err = projectsDAO.Update().SetObject(updatedServiceAccountProject).Do(serviceAccountCtx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = projectsDAO.Signal().SetId(userProjectID).Do(userCtx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = projectsDAO.Delete().SetId(userProjectID).Do(userCtx)
+			Expect(err).ToNot(HaveOccurred())
+
+			err = tx.End(drainCtx)
+			txEnded = true
+			Expect(err).To(Succeed())
+			Expect(countChanges()).To(Equal(8))
+			var unattributedActor []byte
+			err = pool.QueryRow(drainCtx,
+				"select actor from changes where data->>'id' = $1", unattributedProjectID,
+			).Scan(&unattributedActor)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(unattributedActor).To(BeNil())
+
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+			events := collectKafkaEvents(client, topic, 8)
+			Eventually(countChanges).WithTimeout(5 * time.Second).Should(BeZero())
+
+			eventsByProject := make(map[string][]*privatev1.Event)
+			for _, consumed := range events {
+				Expect(consumed.topic).To(Equal(topic))
+				Expect(consumed.key).To(Equal(consumed.event.GetProject().GetId()))
+				Expect(consumed.event.GetProject().GetMetadata().GetTenant()).To(Equal(tenant))
+				eventsByProject[consumed.event.GetProject().GetId()] = append(
+					eventsByProject[consumed.event.GetProject().GetId()], consumed.event,
+				)
+			}
+			Expect(eventsByProject[userProjectID]).To(HaveLen(5))
+			Expect(eventsByProject[serviceAccountProjectID]).To(HaveLen(2))
+			Expect(eventsByProject[unattributedProjectID]).To(HaveLen(1))
+			Expect(eventsByProject[unattributedProjectID][0].GetActor()).To(BeNil())
+			var userEventTypes, serviceAccountEventTypes []privatev1.EventType
+			for _, event := range eventsByProject[userProjectID] {
+				Expect(proto.Equal(event.GetActor(), userActor)).To(BeTrue())
+				userEventTypes = append(userEventTypes, event.GetType())
+			}
+			for _, event := range eventsByProject[serviceAccountProjectID] {
+				Expect(proto.Equal(event.GetActor(), serviceAccountActor)).To(BeTrue())
+				serviceAccountEventTypes = append(serviceAccountEventTypes, event.GetType())
+			}
+			Expect(userEventTypes).To(ConsistOf(
+				privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+				privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
+				privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED,
+				privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
+				privatev1.EventType_EVENT_TYPE_OBJECT_DELETED,
+			))
+			Expect(serviceAccountEventTypes).To(ConsistOf(
+				privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+				privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
+			))
+		})
 		insertTenant := func(id string) {
 			_, err := pool.Exec(drainCtx, `
 				insert into tenants (id, name, tenant, creator, data)
@@ -1540,7 +2029,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			drainPendingChanges()
 			tenant := "crash-" + uuid.New()
 			topic := DefaultEventTopicPrefix + tenant
-			changeID := insertChange(tenant, "obj-1", "INSERT")
+			changeID := insertChangeWithActor(tenant, "obj-1", "INSERT", `{"user":{"name":"alice","project":"team-a","tenant":"tenant-a"}}`)
 			Expect(pub.Close()).To(Succeed())
 
 			var err error
@@ -1578,6 +2067,8 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[1].headers).To(BeEmpty())
 			Expect(events[0].event.GetId()).To(Equal(changeID))
 			Expect(events[1].event.GetId()).To(Equal(changeID))
+			Expect(events[0].event.GetActor().GetUser().GetName()).To(Equal("alice"))
+			Expect(events[1].event.GetActor().GetUser().GetName()).To(Equal("alice"))
 			Expect(countChanges()).To(Equal(0))
 		})
 
@@ -1827,6 +2318,387 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[5].event.GetProject().GetSpec().GetTitle()).To(Equal("Updated"))
 		})
 
+		Describe("Generic server mutations", func() {
+			var (
+				projects   *GenericServer[*privatev1.Project]
+				manager    database.TxManager
+				tenant     string
+				operatorID string
+			)
+
+			insertUser := func(userTenant, name, login string) string {
+				id := uuid.New()
+				_, err := pool.Exec(drainCtx, `
+					insert into users (id, name, tenant, data)
+					values ($1, $2, $3, jsonb_build_object('spec', jsonb_build_object('username', $4::text)))
+				`, id, name, userTenant, login)
+				Expect(err).NotTo(HaveOccurred())
+				return id
+			}
+
+			BeforeEach(func() {
+				// Seed the resource tenant and discard the unrelated bootstrap events.
+				tenant = "actor-test-" + uuid.New()
+				insertTenant(tenant)
+				insertTenant("home-tenant")
+				operatorID = insertUser(auth.SystemTenant, "operator", "operator")
+				_, err := pool.Exec(drainCtx, "truncate changes")
+				Expect(err).NotTo(HaveOccurred())
+
+				// Use the normal generic server builder and a transaction manager for this database.
+				manager, err = database.NewTxManager().SetLogger(logger).SetPool(pool).Build()
+				Expect(err).NotTo(HaveOccurred())
+				projects, err = NewGenericServer[*privatev1.Project]().
+					SetLogger(logger).
+					SetService(privatev1.Projects_ServiceDesc.ServiceName).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			createProject := func(ctx context.Context, name string) (object *privatev1.Project, err error) {
+				request := privatev1.ProjectsCreateRequest_builder{
+					Object: privatev1.Project_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   name,
+							Tenant: tenant,
+						}.Build(),
+						Spec: privatev1.ProjectSpec_builder{
+							Title: "Created project",
+						}.Build(),
+					}.Build(),
+				}.Build()
+				var response *privatev1.ProjectsCreateResponse
+				err = projects.Create(ctx, request, &response)
+				object = response.GetObject()
+				return
+			}
+
+			DescribeTable("Persists the scoped actor on every change and preserves the Kafka event",
+				func(method, homeTenant, accountName, variant, name string) {
+					expectedActor := fmt.Sprintf(`{%q:{"name":%q,"tenant":%q}}`, variant, name, homeTenant)
+					if variant == "user" {
+						userID := insertUser(homeTenant, name, "principal")
+						expectedActor = fmt.Sprintf(`{"user":{"id":%q,"name":%q,"tenant":%q}}`, userID, name, homeTenant)
+					}
+					expectedEventActor := &privatev1.EventActor{}
+					Expect(protojson.Unmarshal([]byte(expectedActor), expectedEventActor)).To(Succeed())
+
+					// Use a principal whose home tenant differs from the object's tenant.
+					caller := auth.ContextWithSubject(drainCtx, &auth.Subject{
+						User:               "principal",
+						Tenant:             homeTenant,
+						Tenants:            auth.AllTenants,
+						ServiceAccountName: accountName,
+					})
+					caller = auth.ContextWithAuthenticationMethod(caller, method)
+
+					// Commit each mutation independently so none can reuse a previous actor setting.
+					var project *privatev1.Project
+					Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+						project, err = createProject(ctx, "actor-test")
+						return
+					})).To(Succeed())
+					id := project.GetId()
+					Expect(manager.Run(caller, func(ctx context.Context) error {
+						var response *privatev1.ProjectsUpdateResponse
+						return projects.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+							Object: privatev1.Project_builder{
+								Id: id,
+								Spec: privatev1.ProjectSpec_builder{
+									Title: "Updated project",
+								}.Build(),
+							}.Build(),
+							UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.title"}},
+						}.Build(), &response)
+					})).To(Succeed())
+					Expect(manager.Run(caller, func(ctx context.Context) error {
+						var response *privatev1.ProjectsSignalResponse
+						return projects.Signal(ctx, privatev1.ProjectsSignalRequest_builder{Id: id}.Build(), &response)
+					})).To(Succeed())
+					Expect(manager.Run(caller, func(ctx context.Context) error {
+						var response *privatev1.ProjectsDeleteResponse
+						return projects.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{Id: id}.Build(), &response)
+					})).To(Succeed())
+
+					// Delete marks the object as deleting (UPDATE), then archives and removes it (DELETE).
+					var archived bool
+					Expect(pool.QueryRow(drainCtx, "select exists(select from archived_projects where id = $1)", id).
+						Scan(&archived)).To(Succeed())
+					Expect(archived).To(BeTrue())
+					expected := []struct {
+						op        string
+						eventType privatev1.EventType
+						title     string
+					}{
+						{"INSERT", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED, "Created project"},
+						{"UPDATE", privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED, "Updated project"},
+						{"SIGNAL", privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED, "Updated project"},
+						{"UPDATE", privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED, "Updated project"},
+						{"DELETE", privatev1.EventType_EVENT_TYPE_OBJECT_DELETED, "Updated project"},
+					}
+					var changeIDs []string
+					rows, err := pool.Query(drainCtx, `
+						select id, op, actor from changes where "table" = 'projects' and data->>'id' = $1 order by id
+					`, id)
+					Expect(err).NotTo(HaveOccurred())
+					defer rows.Close()
+					for rows.Next() {
+						var changeID, op string
+						var actor []byte
+						Expect(rows.Scan(&changeID, &op, &actor)).To(Succeed())
+						Expect(len(changeIDs)).To(BeNumerically("<", len(expected)))
+						Expect(op).To(Equal(expected[len(changeIDs)].op))
+						Expect(actor).To(MatchJSON(expectedActor))
+						changeIDs = append(changeIDs, changeID)
+					}
+					Expect(rows.Err()).NotTo(HaveOccurred())
+					Expect(changeIDs).To(HaveLen(len(expected)))
+
+					// Check publication against those same outbox rows, including the scoped actor.
+					drainPendingChanges()
+					events := collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, len(changeIDs))
+					for i, item := range events {
+						Expect(item.event.GetId()).To(Equal(changeIDs[i]))
+						Expect(proto.Equal(item.event.GetActor(), expectedEventActor)).To(BeTrue())
+						Expect(item.event.GetType()).To(Equal(expected[i].eventType))
+						Expect(item.key).To(Equal(id))
+						payload := item.event.GetProject()
+						Expect(payload.GetId()).To(Equal(id))
+						Expect(payload.GetMetadata().GetTenant()).To(Equal(tenant))
+						Expect(payload.GetMetadata().GetCreator()).To(Equal("system"))
+						Expect(payload.GetSpec().GetTitle()).To(Equal(expected[i].title))
+					}
+				},
+				Entry("Tenant user", "jwt", "home-tenant", "", "user", "principal"),
+				Entry("Tenant service account", "serviceaccount", "home-tenant", "", "service_account", "principal"),
+				Entry("System user", "jwt", "system", "", "user", "principal"),
+				Entry("System JWT service account",
+					"jwt", "system", "system-controller", "service_account", "system-controller"),
+			)
+
+			It("Keeps the home tenant of a platform-scoped user", func() {
+				// Platform scope replaces the subject's tenant with the system tenant, so the actor
+				// uses the preserved home tenant to stay attributed to the user's own tenant.
+				userID := insertUser(tenant, "principal", "principal")
+				insertUser(auth.SystemTenant, "other-principal", "principal")
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{
+					User:           "principal",
+					Tenant:         auth.SystemTenant,
+					PlatformScoped: true,
+					HomeTenant:     tenant,
+				})
+				caller = auth.ContextWithAuthenticationMethod(caller, "jwt")
+				var project *privatev1.Project
+				Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+					project, err = createProject(ctx, "platform-scoped")
+					return
+				})).To(Succeed())
+				var actor []byte
+				Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+					Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(fmt.Sprintf(`{"user":{"id":%q,"name":"principal","tenant":%q}}`, userID, tenant)))
+			})
+
+			It("Keeps the namespace of an emergency Kubernetes service account", func() {
+				// Emergency accounts get platform scope, but their actor keeps the account's
+				// namespace as the home tenant.
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{
+					User:           "emergency",
+					Tenant:         auth.SystemTenant,
+					PlatformScoped: true,
+					HomeTenant:     "osac",
+				})
+				caller = auth.ContextWithAuthenticationMethod(caller, "serviceaccount")
+				var project *privatev1.Project
+				Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+					project, err = createProject(ctx, "emergency-actor")
+					return
+				})).To(Succeed())
+				var actor []byte
+				Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+					Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(`{"service_account":{"name":"emergency","tenant":"osac"}}`))
+			})
+
+			It("Binds a managed service-account actor to the account ID", func() {
+				// A Kubernetes account or a recreated managed account can share the name and tenant,
+				// so the actor carries the managed account's resource ID as well.
+				accountID := uuid.New()
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{
+					User:                  "osac-sa-" + tenant + "-" + accountID,
+					Tenant:                tenant,
+					ManagedServiceAccount: true,
+					ServiceAccountName:    "robot",
+					ServiceAccountID:      accountID,
+				})
+				caller = auth.ContextWithAuthenticationMethod(caller, "jwt")
+				var project *privatev1.Project
+				Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+					project, err = createProject(ctx, "managed-actor")
+					return
+				})).To(Succeed())
+				var actor []byte
+				Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+					Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(fmt.Sprintf(
+					`{"service_account":{"id":%q,"name":"robot","tenant":%q}}`, accountID, tenant)))
+			})
+
+			It("Resolves the stored user behind the login name", func() {
+				// The stored resource name need not be derived from the login.
+				userID := insertUser(tenant, "custom-user", "John.Doe")
+
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{User: "John.Doe", Tenant: tenant})
+				caller = auth.ContextWithAuthenticationMethod(caller, "jwt")
+				var project *privatev1.Project
+				Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+					project, err = createProject(ctx, "resolved-user")
+					return
+				})).To(Succeed())
+				var actor []byte
+				Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+					Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(fmt.Sprintf(
+					`{"user":{"id":%q,"name":"custom-user","tenant":%q}}`, userID, tenant)))
+			})
+
+			It("Attributes a Keycloak service account even when a User has the same login", func() {
+				const login = "service-account-automation"
+				insertUser(tenant, "old-provisioned-user", login)
+				caller := jwtSubjectContext(drainCtx, &auth.Subject{
+					User:               login,
+					Tenant:             tenant,
+					ServiceAccountName: login,
+				})
+				var project *privatev1.Project
+				Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+					project, err = createProject(ctx, "jwt-service-account")
+					return
+				})).To(Succeed())
+				var actor []byte
+				Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+					Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(fmt.Sprintf(
+					`{"service_account":{"name":%q,"tenant":%q}}`, login, tenant)))
+			})
+
+			DescribeTable("Leaves unresolved users unattributed",
+				func(duplicate bool) {
+					insertUser(auth.SystemTenant, "system-principal", "principal")
+					if duplicate {
+						insertUser(tenant, "first-principal", "principal")
+						insertUser(tenant, "second-principal", "principal")
+					}
+					caller := jwtSubjectContext(drainCtx, &auth.Subject{
+						User:           "principal",
+						Tenant:         auth.SystemTenant,
+						PlatformScoped: true,
+						HomeTenant:     tenant,
+					})
+					var project *privatev1.Project
+					Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+						project, err = createProject(ctx, "unresolved-user")
+						return
+					})).To(Succeed())
+					var actor []byte
+					Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+						Scan(&actor)).To(Succeed())
+					Expect(actor).To(BeNil())
+				},
+				Entry("With a matching login only in another tenant", false),
+				Entry("With duplicate logins in the home tenant", true),
+			)
+
+			DescribeTable("Distinguishes an unknown home tenant from a system home tenant",
+				func(homeTenant string) {
+					// Both subjects have system authorization scope and the same login as a live system User.
+					caller := jwtSubjectContext(drainCtx, &auth.Subject{
+						User:           "operator",
+						Tenant:         auth.SystemTenant,
+						PlatformScoped: true,
+						HomeTenant:     homeTenant,
+					})
+					var project *privatev1.Project
+					Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+						project, err = createProject(ctx, "system-scoped")
+						return
+					})).To(Succeed())
+					var actor []byte
+					Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", project.GetId()).
+						Scan(&actor)).To(Succeed())
+					if homeTenant == "" {
+						Expect(actor).To(BeNil())
+					} else {
+						Expect(actor).To(MatchJSON(fmt.Sprintf(
+							`{"user":{"id":%q,"name":"operator","tenant":"system"}}`, operatorID)))
+					}
+				},
+				Entry("With an unknown home tenant", ""),
+				Entry("With a genuine system home tenant", auth.SystemTenant),
+			)
+
+			It("Rolls a generic mutation and its actor-bearing change back together", func() {
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{User: "operator", Tenant: auth.SystemTenant})
+				caller = auth.ContextWithAuthenticationMethod(caller, "jwt")
+				rollback := errors.New("request failed after creating project")
+				var id string
+				Expect(manager.Run(caller, func(ctx context.Context) error {
+					project, err := createProject(ctx, "rollback")
+					Expect(err).NotTo(HaveOccurred())
+					id = project.GetId()
+					tx, err := database.TxFromContext(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					var actor []byte
+					Expect(tx.QueryRow(ctx, "select actor from changes where data->>'id' = $1", id).Scan(&actor)).
+						To(Succeed())
+					Expect(actor).To(MatchJSON(fmt.Sprintf(`{"user":{"id":%q,"name":"operator","tenant":"system"}}`, operatorID)))
+					return rollback
+				})).To(MatchError(rollback))
+				var exists bool
+				Expect(pool.QueryRow(drainCtx, "select exists(select from projects where id = $1)", id).
+					Scan(&exists)).To(Succeed())
+				Expect(exists).To(BeFalse())
+				Expect(countChanges()).To(BeZero())
+			})
+
+			It("Clears the actor for a guest write in the same transaction", func() {
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{User: "operator", Tenant: auth.SystemTenant})
+				caller = auth.ContextWithAuthenticationMethod(caller, "jwt")
+				var guestProject *privatev1.Project
+				Expect(manager.Run(caller, func(ctx context.Context) (err error) {
+					project, err := createProject(ctx, "authenticated")
+					Expect(err).NotTo(HaveOccurred())
+					tx, err := database.TxFromContext(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					var actor []byte
+					Expect(tx.QueryRow(ctx, "select actor from changes where data->>'id' = $1", project.GetId()).
+						Scan(&actor)).To(Succeed())
+					Expect(actor).NotTo(BeNil())
+					guestProject, err = createProject(auth.ContextWithSubject(ctx, auth.Guest), "guest")
+					return
+				})).To(Succeed())
+				var actor []byte
+				Expect(pool.QueryRow(drainCtx, "select actor from changes where data->>'id' = $1", guestProject.GetId()).
+					Scan(&actor)).To(Succeed())
+				Expect(actor).To(BeNil())
+			})
+
+			It("Rejects a named subject without a recognized authentication method", func() {
+				caller := auth.ContextWithSubject(drainCtx, &auth.Subject{User: "operator"})
+				Expect(manager.Run(caller, func(ctx context.Context) error {
+					_, err := createProject(ctx, "unclassified")
+					return err
+				})).NotTo(Succeed())
+				Expect(countChanges()).To(BeZero())
+				Expect(manager.Run(auth.ContextWithAuthenticationMethod(caller, "jwt"), func(ctx context.Context) error {
+					_, err := createProject(ctx, "unclassified")
+					return err
+				})).To(Succeed())
+			})
+		})
+
 		It("Publishes object changes through the listener loop", func() {
 			tenant := "acme-" + uuid.New()
 			objectID := "p-2"
@@ -1889,6 +2761,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 					"table" text not null,
 					op text not null,
 					data jsonb not null,
+					actor jsonb,
 					"timestamp" timestamptz not null default now()
 				)
 			`)

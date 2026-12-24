@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -26,6 +27,9 @@ _RESOURCE_NOT_FOUND_ALIASES = {
     "configmap": {"configmaps"},
     "namespace": {"namespaces"},
     "tenant": {"tenants", "tenants.osac.openshift.io"},
+    "csidriver": {"csidrivers", "csidrivers.storage.k8s.io"},
+    "deployment": {"deployments", "deployments.apps"},
+    "daemonset": {"daemonsets", "daemonsets.apps"},
 }
 
 
@@ -44,11 +48,22 @@ def _watch_lines(path: Path) -> list[str]:
     return [line for line in lines if line]
 
 
+def _default_as_system_admin() -> bool:
+    """Whether kubectl should impersonate ``system:admin``.
+
+    E2E labs hand the suite a cluster-admin kubeconfig and impersonate the
+    cluster admin explicitly. A conformance run instead receives a
+    least-privilege service-account kubeconfig that cannot impersonate, so the
+    kubeconfig's own identity must be used.
+    """
+    return os.environ.get("OSAC_CONFORMANCE_TARGET") != "1"
+
+
 class K8sClient:
-    def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool = True) -> None:
+    def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool | None = None) -> None:
         self.namespace: str = namespace
         self.kubeconfig: str | None = kubeconfig
-        self.as_system_admin: bool = as_system_admin
+        self.as_system_admin: bool = _default_as_system_admin() if as_system_admin is None else as_system_admin
 
     def _base(self) -> list[str]:
         args: list[str] = ["kubectl"]
@@ -397,14 +412,17 @@ class K8sClient:
         )
         return next((condition for condition in conditions if condition.get("type") == condition_type), {})
 
-    def get_json_optional(self, *, resource: str, name: str) -> dict[str, Any] | None:
+    def get_json_optional(self, *, resource: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """The object, or None when this exact object does not exist.
 
-        Absence is matched strictly, as ``is_absent`` does, so an unrelated
-        failure whose text mentions "not found" still raises. Other failures
-        carry the captured output instead of a second read.
+        ``namespace`` overrides the client's own namespace; a cluster-scoped
+        resource ignores it. Absence is matched strictly, as ``is_absent``
+        does, so an unrelated failure whose text mentions "not found" still
+        raises. Other failures carry the captured output instead of a second
+        read.
         """
-        args = ("get", resource, name, "-n", self.namespace, "-o", "json")
+        target_namespace = self.namespace if namespace is None else namespace
+        args = ("get", resource, name, "-n", target_namespace, "-o", "json")
         output, rc = self._get(*args, checked=False)
         if rc == 0:
             return json.loads(output)

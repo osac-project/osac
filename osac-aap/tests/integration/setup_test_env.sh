@@ -8,6 +8,61 @@ export KUBECONFIG="${SCRIPT_DIR}/kubeconfig-osac-test"
 # shellcheck source-path=SCRIPTDIR
 source "${SCRIPT_DIR}/release_manifest_urls.sh"
 
+# shellcheck source-path=SCRIPTDIR
+source "${SCRIPT_DIR}/mock_process_helpers.sh"
+
+# PID files can outlive an interrupted run. Stop the mock each one still names
+# before starting a replacement; do not discard a record for a process that is
+# still running, or the next port check will meet the old process.
+stop_stale_mocks() {
+  local pair pid_file expected pid rc
+  for pair in ".mock_vms_pid:mock_vms_server.py" \
+              ".mock_vms_pid_b:mock_vms_server.py" \
+              ".mock_flashblade_pid:mock_flashblade_server.py"; do
+    pid_file="${SCRIPT_DIR}/${pair%%:*}"
+    expected="${pair#*:}"
+    [ -f "${pid_file}" ] || continue
+    pid=$(cat "${pid_file}")
+    echo "Stopping leftover mock from an earlier run (PID: ${pid})..."
+    rc=0
+    stop_mock_process "${pid}" "${expected}" "leftover mock" || rc=$?
+    if [ "${rc}" -eq 1 ]; then
+      echo "ERROR: leftover mock (PID ${pid}) is still running; refusing to start another" >&2
+      exit 1
+    fi
+    rm -f "${pid_file}"
+  done
+}
+
+stop_stale_mocks
+
+cleanup_started_mocks() {
+  local pair pid_file expected pid
+  for pair in ".mock_vms_pid:mock_vms_server.py" \
+              ".mock_vms_pid_b:mock_vms_server.py" \
+              ".mock_flashblade_pid:mock_flashblade_server.py"; do
+    pid_file="${SCRIPT_DIR}/${pair%%:*}"
+    expected="${pair#*:}"
+    [ -f "${pid_file}" ] || continue
+    pid=$(cat "${pid_file}")
+    if stop_mock_process "${pid}" "${expected}" "mock started by this run"; then
+      rm -f "${pid_file}"
+    fi
+  done
+}
+# set -e is active, so a failing command exits the script. An explicit `exit 1`
+# (for example a mock that never becomes ready) does not run an ERR trap, so
+# the handler is attached to EXIT instead and only stops the mocks this script
+# started when setup fails. A successful exit keeps them for the test runner.
+cleanup_on_setup_failure() {
+  local status=$?
+  if [ "${status}" -ne 0 ]; then
+    cleanup_started_mocks
+  fi
+  exit "${status}"
+}
+trap cleanup_on_setup_failure EXIT
+
 apply_release_manifest() {
   local manifest="$1"
   if [ -n "${OSAC_AAP_MANIFEST_DIR:-}" ]; then
@@ -227,7 +282,7 @@ PURECSIEOF
   # Wait for mock server to be ready
   SERVER_READY=0
   for i in $(seq 1 10); do
-    if curl -sk https://127.0.0.1:18443/api > /dev/null 2>&1; then
+    if curl -sk --max-time 2 https://127.0.0.1:18443/api > /dev/null 2>&1; then
       echo "Mock VMS server ready on port 18443 (PID: ${MOCK_VMS_PID})"
       SERVER_READY=1
       break
@@ -255,7 +310,7 @@ PURECSIEOF
     # Check that port 18445 is owned by our mock process and responds successfully
     PORT_OWNER=$(lsof -ti :18445 2>/dev/null || true)
     if [ "${PORT_OWNER}" = "${MOCK_VMS_PID_B}" ] && \
-       curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18445/api 2>/dev/null | grep -q '^2'; then
+       curl -sk --max-time 2 -o /dev/null -w '%{http_code}' https://127.0.0.1:18445/api 2>/dev/null | grep -q '^2'; then
       echo "Second mock VMS server ready on port 18445 (PID: ${MOCK_VMS_PID_B})"
       SERVER_READY_B=1
       break
@@ -279,7 +334,7 @@ PURECSIEOF
     # Check that port 18444 is owned by our mock process and responds successfully
     PORT_OWNER=$(lsof -ti:18444 2>/dev/null || true)
     if [ "${PORT_OWNER}" = "${MOCK_FLASHBLADE_PID}" ] && \
-       curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18444/_calls 2>/dev/null | grep -q '^2'; then
+       curl -sk --max-time 2 -o /dev/null -w '%{http_code}' https://127.0.0.1:18444/_calls 2>/dev/null | grep -q '^2'; then
       echo "Mock FlashBlade server ready on port 18444 (PID: ${MOCK_FLASHBLADE_PID})"
       SERVER_READY_FB=1
       break
@@ -293,6 +348,52 @@ PURECSIEOF
 
   # Create storage test namespace and ConfigMap
   kubectl create namespace test-tenant-ns || true
+
+  # Per-tenant Pure controller fixture: setup.yaml now creates a Deployment and
+  # Service in osac-csi-backends and waits for the controller to become ready.
+  kubectl create namespace osac-csi-backends || true
+
+  # The driver's controller-runtime cache watches PersistentVolumes and other
+  # cluster-scoped resources at startup. The csi-backends chart normally owns
+  # this ClusterRole, but this fixture installs no chart, so mirror it under the
+  # chart's name (the release defaults to osac-csi-backends, so the ClusterRole
+  # is osac-csi-backends-pure, matching pure_storage_controller_cluster_role).
+  # setup.yaml creates the per-tenant ServiceAccount, its ClusterRoleBinding to
+  # this ClusterRole, and its resourceNames-scoped Secret Role/RoleBinding.
+  kubectl apply -f - <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: osac-csi-backends-pure
+rules:
+  - apiGroups: ["storage.purestorage.com"]
+    resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments/status"]
+    verbs: ["patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch", "create", "update", "patch"]
+EOF
 
 # Write storage-test environment values for run_tests.sh (Make runs each recipe line
 # in a separate shell). Test credentials are generated per setup run so integration
@@ -342,7 +443,7 @@ ENVEOF
   # This whole section is best-effort: it must never abort the rest of setup. The
   # playbook wiring tests do not need the registry because they stub the Helm install.
   # Only Debian/Ubuntu's system trust store is supported today, matching CI. If setup
-  # is skipped, the role-level test uses the published osac-csi-driver/v0.0.1 chart.
+  # is skipped, the role-level test pulls the chart versions it pins from GHCR.
   if [ -d /usr/local/share/ca-certificates ]; then
     echo "Generating a local CA and server certificate for ${CSI_DRIVER_TEST_REGISTRY_HOST}..."
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 \

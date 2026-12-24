@@ -22,6 +22,7 @@ import DeleteResourceButton from '@osac/ui-components/components/Resource/Delete
 import { VOLUMES_LIST_PATH } from './values';
 import { VolumeAccessModeLabel } from './VolumeAccessModeLabel';
 import VolumeDeleteConfirmModal from './VolumeDeleteConfirmModal';
+import VolumeOwnerDetails from './VolumeOwnerDetails';
 import { VolumeStatusLabel } from './VolumeStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
 import { displayValue, formatSizeGib } from '../../utils/detailFormatters';
@@ -98,6 +99,8 @@ const VolumeDetails = ({ volume }: VolumeDetailsProps) => {
                   {displayValue(volume.metadata?.name)}
                 </DescriptionListDescription>
               </DescriptionListGroup>
+
+              <VolumeOwnerDetails owner={volume.spec?.owner} />
 
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Storage Tier')}</DescriptionListTerm>

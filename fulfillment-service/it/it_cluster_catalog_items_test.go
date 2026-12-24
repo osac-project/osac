@@ -633,7 +633,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 				Object:     publicv1.ClusterCatalogItem_builder{Id: shared.GetId(), Title: "Foreign edit"}.Build(),
 				UpdateMask: catalogItemUpdateMask("title"),
 			}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			listed, err := user.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: new("this.id == '" + shared.GetId() + "' && this.published")}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())
@@ -1134,7 +1134,7 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 		clusters := publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		persisted, err := clusters.Get(ctx, publicv1.ClustersGetRequest_builder{Id: created.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		selected := persisted.GetObject().GetSpec().GetAddOnOperators()
+		selected := persisted.GetObject().GetSpec().GetAddOnOperators().GetItems()
 		Expect(selected).To(HaveLen(1))
 		Expect(selected[0].GetId()).To(Equal(operator.GetId()))
 		Expect(selected[0].GetName()).To(Equal(operator.GetMetadata().GetName()))

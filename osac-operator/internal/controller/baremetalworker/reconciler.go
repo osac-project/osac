@@ -61,12 +61,15 @@ type Reconciler struct {
 	recorder              events.EventRecorder
 	clusterOrderNamespace string
 	networkingNamespace   string
-	macResolver           MACResolver
 	secrets               SecretsClient
 	// NetworkingProvisioningEnabled reflects global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
-	// WorkerNetworkConfigGate prevents Assisted from approving a CaaS Agent until
-	// its MAC-driven NMStateConfig exists.
+	// AgentRegistrationTimeout is the window a bare-metal worker has to
+	// register an Agent before the registration gate fails it. A positive
+	// value overrides DefaultAgentRegistrationTimeout (45m); zero or
+	// negative uses the default.
+	AgentRegistrationTimeout time.Duration
+	// WorkerNetworkConfigGate requires a bare-metal Agent's NMStateConfig before approval.
 	WorkerNetworkConfigGate bool
 }
 
@@ -109,14 +112,6 @@ func (r *Reconciler) SetNetworkingNamespace(namespace string) {
 	}
 }
 
-// SetMACResolver overrides the function used to resolve a BMI's host NIC MACs for Agent
-// correlation. CaaS uses the selected NetworkAttachment MAC when observed; the fallback
-// reads status.hardware.nics from the reconcile-local BMI observation. Tests can inject a
-// stub resolver before use.
-func (r *Reconciler) SetMACResolver(resolver MACResolver) {
-	r.macResolver = resolver
-}
-
 // SetSecretsClient sets the client used to resolve the Cluster's registered
 // SSH-key Secret through the fulfillment private API. The resolved material
 // feeds only the InfraEnv's authorized key; child BMIs receive the Secret
@@ -126,8 +121,8 @@ func (r *Reconciler) SetSecretsClient(client SecretsClient) {
 	r.secrets = client
 }
 
-// SetWorkerNetworkConfigGate enables the CaaS Agent approval gate that waits for
-// the MAC-driven NMStateConfig created by the provisioning workflow.
+// SetWorkerNetworkConfigGate controls whether bare-metal Agent approval requires
+// an associated NMStateConfig.
 func (r *Reconciler) SetWorkerNetworkConfigGate(enabled bool) {
 	r.WorkerNetworkConfigGate = enabled
 }
@@ -241,6 +236,7 @@ func clusterOrderInputsChanged(old, current *v1alpha1.ClusterOrder) bool {
 func clusterOrderPublicationChanged(old, current *v1alpha1.ClusterOrder) bool {
 	for _, conditionType := range []string{
 		string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
 	} {
 		if !reflect.DeepEqual(
 			apimeta.FindStatusCondition(old.Status.Conditions, conditionType),
@@ -294,7 +290,7 @@ func (r *Reconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	if crdExists(mgr, npGVK) {
 		npObj := &unstructured.Unstructured{}
 		npObj.SetGroupVersionKind(npGVK)
-		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(legacyClusterOrderLabel)))
+		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(clusterOrderLabel)))
 		log.Info("watching NodePool CRs for replica convergence")
 	} else {
 		log.Info("NodePool CRD not found, skipping NodePool watch")
@@ -332,7 +328,7 @@ func (r *Reconciler) mapBMIIDToClusterOrder(ctx context.Context, bmiID string) [
 	if name == "" {
 		return nil
 	}
-	return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: name, Namespace: r.clusterOrderNamespace}}}
+	return []ctrl.Request{{Name: name, Namespace: r.clusterOrderNamespace}}
 }
 
 // crdExists checks whether a CRD for the given GVK is registered in the API server.
@@ -354,13 +350,13 @@ func (r *Reconciler) agentToClusterOrderMapper() handler.MapFunc {
 		labels := obj.GetLabels()
 		if coName := labels[clusterOrderLabel]; coName != "" {
 			return []ctrl.Request{{
-				NamespacedName: client.ObjectKey{Name: coName, Namespace: r.clusterOrderNamespace},
+				Name: coName, Namespace: r.clusterOrderNamespace,
 			}}
 		}
 		if infraEnv := labels[infraEnvAgentLabel]; infraEnv != "" {
 			coName := strings.TrimSuffix(infraEnv, infraEnvNameSuffix)
 			return []ctrl.Request{{
-				NamespacedName: client.ObjectKey{Name: coName, Namespace: r.clusterOrderNamespace},
+				Name: coName, Namespace: r.clusterOrderNamespace,
 			}}
 		}
 		return nil
@@ -376,7 +372,7 @@ func (r *Reconciler) labelToClusterOrderMapper(labelKey string) handler.MapFunc 
 			return nil
 		}
 		return []ctrl.Request{{
-			NamespacedName: client.ObjectKey{Name: coName, Namespace: r.clusterOrderNamespace},
+			Name: coName, Namespace: r.clusterOrderNamespace,
 		}}
 	}
 }

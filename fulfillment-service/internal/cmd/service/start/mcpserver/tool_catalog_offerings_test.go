@@ -263,7 +263,7 @@ var _ = Describe("catalog offering family dispatch", func() {
 			_, output, err := handler(
 				context.Background(), requestWithToken(catalogOfferingTokenFixture),
 				UpdateCatalogOfferingInput{
-					Kind: kind, ID: "offering-1", Version: 7, Title: stringPointer("Updated"),
+					Kind: kind, ID: "offering-1", Version: 7, Title: new("Updated"),
 				},
 			)
 			Expect(err).ToNot(HaveOccurred())
@@ -475,7 +475,7 @@ var _ = Describe("handleUpdateCatalogOffering", func() {
 				Kind:    CatalogOfferingKindCluster,
 				ID:      " cluster-offering-1 ",
 				Version: 7,
-				Title:   stringPointer("Updated title"),
+				Title:   new("Updated title"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -511,7 +511,7 @@ var _ = Describe("handleUpdateCatalogOffering", func() {
 
 		_, _, err = handler(context.Background(), requestWithToken(catalogOfferingTokenFixture), UpdateCatalogOfferingInput{
 			Kind: CatalogOfferingKindCluster, ID: "offering-1", Version: -1,
-			Title: stringPointer("Updated"),
+			Title: new("Updated"),
 		})
 		Expect(decodeToolError(err).Details).To(ConsistOf("version must not be negative"))
 	})

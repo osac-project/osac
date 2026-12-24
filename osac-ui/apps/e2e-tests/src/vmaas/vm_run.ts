@@ -25,6 +25,7 @@ export const submitRunVm = async (
   runId: string,
   name: string,
   key: SshKeyIdentity,
+  onVmCreated?: (vmId: string) => Promise<void>,
 ): Promise<void> => {
   const [response] = await Promise.all([
     page.waitForResponse(
@@ -39,6 +40,7 @@ export const submitRunVm = async (
     throw new Error('Created VM does not match the run tenant, project, and name.');
   }
   await writeVmRunState(runId, vm);
+  await onVmCreated?.(vm.id);
   await expectVmDetailsPage(page, name);
   await expectVmSshKey(page, vm, key);
 };

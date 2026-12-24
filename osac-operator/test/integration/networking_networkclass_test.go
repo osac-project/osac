@@ -18,6 +18,7 @@ package integration
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -51,9 +52,7 @@ type registration struct {
 
 func fabricRegistration(configMap, name string, data map[string]string) registration {
 	base := map[string]string{"name": name, "ansible_role": "acme.network.fabric_" + name, "network_types": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
+	maps.Copy(base, data)
 	for k, v := range base {
 		if v == "<delete>" {
 			delete(base, k)
@@ -64,9 +63,7 @@ func fabricRegistration(configMap, name string, data map[string]string) registra
 
 func k8sRegistration(configMap, name string, data map[string]string) registration {
 	base := map[string]string{"name": name, "ansible_role": "osac.templates.k8s_" + name, "network_type": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
+	maps.Copy(base, data)
 	for k, v := range base {
 		if v == "<delete>" {
 			delete(base, k)
@@ -143,6 +140,7 @@ func expectNetworkClassFailed(name, message string) {
 	Expect(status).NotTo(HaveKey("networkManagers"), "a Failed NetworkClass resolves no manager: %v", status)
 	Expect(status).NotTo(HaveKey("networkType"), "a Failed NetworkClass has no network type: %v", status)
 	Expect(status).NotTo(HaveKey("securityGroupIcmp"), "a Failed NetworkClass records no capability: %v", status)
+	Expect(status).NotTo(HaveKey("securityGroupPhysicalNoop"), "a Failed NetworkClass records no capability: %v", status)
 	expectNoJobs(nc)
 }
 
@@ -173,6 +171,15 @@ func expectSecurityGroupICMP(nc *unstructured.Unstructured, want bool) {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(found).To(BeTrue(), "a resolved NetworkClass records status.securityGroupIcmp: %v", nc.Object["status"])
 	Expect(got).To(Equal(want), "status.securityGroupIcmp")
+}
+
+// expectSecurityGroupPhysicalNoop checks the derived status.securityGroupPhysicalNoop
+// of a resolved NetworkClass.
+func expectSecurityGroupPhysicalNoop(nc *unstructured.Unstructured, want bool) {
+	got, found, err := unstructured.NestedBool(nc.Object, "status", "securityGroupPhysicalNoop")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(found).To(BeTrue(), "a resolved NetworkClass records status.securityGroupPhysicalNoop: %v", nc.Object["status"])
+	Expect(got).To(Equal(want), "status.securityGroupPhysicalNoop")
 }
 
 // skipResolutionWhenDisabled skips a resolution spec on an operator deployed
@@ -248,6 +255,7 @@ var _ = Describe("NetworkClass resolution "+
 		)
 		Expect(nc.Object["status"]).NotTo(HaveKey("jobs"), "resolution runs no job")
 		expectSecurityGroupICMP(nc, false)
+		expectSecurityGroupPhysicalNoop(nc, true)
 	})
 
 	It("resolves the chart-rendered Netris registration alone with security_group_icmp", func() {
@@ -255,6 +263,7 @@ var _ = Describe("NetworkClass resolution "+
 		createNetworkClass(ncName, "netris", "", false)
 		nc := expectNetworkClassReady(ncName, "netris", netrisAnsibleRole, "", "", "")
 		expectSecurityGroupICMP(nc, true)
+		expectSecurityGroupPhysicalNoop(nc, true)
 	})
 
 	It("records security_group_icmp when both registrations declare it", func() {
@@ -271,6 +280,7 @@ var _ = Describe("NetworkClass resolution "+
 			"evpn",
 		)
 		expectSecurityGroupICMP(nc, true)
+		expectSecurityGroupPhysicalNoop(nc, false)
 	})
 
 	It("resolves a Fabric Manager alone, accepts an empty key as absent and leaves the network type empty", func() {
@@ -438,8 +448,12 @@ var _ = Describe("NetworkClass resolution "+
 		Entry(
 			"a Kubernetes Manager without network_type",
 			invalidCase{k8s: map[string]string{"network_type": "<delete>"}, k8sName: true,
-				message: func(_, k8s, _, _ string) string {
-					return fmt.Sprintf("Kubernetes Manager %q has no network_type", k8s)
+				message: func(fabric, k8s, _, _ string) string {
+					return fmt.Sprintf(
+						"Kubernetes Manager %q has no network_type to pair with Fabric Manager %q",
+						k8s,
+						fabric,
+					)
 				}},
 		),
 		Entry(

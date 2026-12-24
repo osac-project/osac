@@ -1540,6 +1540,27 @@ render_failure_matching \
   '(global\.fulfillmentTrust|/global/fulfillmentTrust).*additional propert(y|ies).*unknownKey.*(is )?not allowed' \
   --set global.fulfillmentTrust.unknownKey=1
 
+# Operand image overrides are complete pairs: the schema rejects either
+# half alone, at render time and in the chart template.
+for image in postgresImage redisImage; do
+  version="${image}Version"
+  render_failure_matching \
+    "aap-${image}-without-version" \
+    "(aap\.aap\.instance|/aap/aap/instance).*(allOf|minLength)" \
+    --set "aap.aap.instance.${image}=registry.example.com/osac-test"
+  render_failure_matching \
+    "aap-${version}-without-image" \
+    "(aap\.aap\.instance|/aap/aap/instance).*(allOf|minLength)" \
+    --set "aap.aap.instance.${version}=test@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+done
+
+render_success \
+  aap-operand-image-pairs \
+  --set aap.aap.instance.postgresImage=registry.example.com/osac-test/postgres \
+  --set aap.aap.instance.postgresImageVersion=15@sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+  --set aap.aap.instance.redisImage=registry.example.com/osac-test/redis \
+  --set aap.aap.instance.redisImageVersion=6@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
 # bmaas-netbox-ci is a valid profile the gate must not block: it relies on
 # the infra chart's netbox-token-seed hook to create the NetBox token Secret
 # during a real install, and offline rendering cannot see cluster Secrets
@@ -1638,6 +1659,23 @@ gate_failure_matching fulfillment-trust-unknown-key-gate \
 gate_failure_matching fulfillment-trust-type-gate \
   '^(global\.fulfillmentTrust|global/fulfillmentTrust): violates the values schema: must be an object; unknown keys are not allowed$' \
   "${GATE_OSAC_ARGS[@]}" --set global.fulfillmentTrust=1
+
+# The pair rule fails at the instance path; Helm names the empty half only
+# on a nested line the gate does not echo, so the printed text carries the
+# static pair requirement. One half-pair case pins the instance-level text;
+# the raw renders above cover the other rules.
+gate_failure_matching aap-postgresImage-without-version-gate \
+  '^(aap\.aap\.instance|aap/aap/instance): violates the values schema: must be an object; unknown keys are not allowed; each image and version must be set as a pair$' \
+  "${GATE_OSAC_ARGS[@]}" \
+  --set aap.aap.instance.postgresImage=registry.example.com/osac-test
+
+gate_failure_matching agent-registration-timeout-gate \
+  '^(operator\.agentRegistration\.timeout|operator/agentRegistration/timeout): violates the values schema$' \
+  "${GATE_OSAC_ARGS[@]}" --set operator.agentRegistration.timeout=0m
+
+gate_failure_matching agent-registration-timeout-unknown-key-gate \
+  '^(operator\.agentRegistration|operator/agentRegistration): violates the values schema$' \
+  "${GATE_OSAC_ARGS[@]}" --set operator.agentRegistration.timeoutByInstanceType.gpu=60m
 
 netbox_gate_err="${TMP_DIR}/netbox-gate.err"
 # The render-only placeholder mirrors the Makefile's runtime-generated

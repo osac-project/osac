@@ -517,8 +517,7 @@ func (c *Client) doTemplateRequest(ctx context.Context, method, url string, payl
 	resp, err := c.doRequestWithRedaction(ctx, method, url, payload, sensitive)
 	if err != nil {
 		// If template not found (404), invalidate cache to ensure fresh lookup on retry
-		var notFoundErr *NotFoundError
-		if errors.As(err, &notFoundErr) {
+		if _, ok := errors.AsType[*NotFoundError](err); ok {
 			c.invalidateTemplateCache(templateName)
 		}
 		return nil, err

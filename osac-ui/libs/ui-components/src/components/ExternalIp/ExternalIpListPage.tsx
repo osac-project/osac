@@ -15,7 +15,10 @@ import {
 
 import { type ExternalIP, ExternalIPs } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { externalIpPoolId, useExternalIpJoins } from '@osac/ui-components/api/v1/external-ip-data';
+import {
+  externalIpPoolId,
+  useExternalIpJoins,
+} from '@osac/ui-components/components/ExternalIp/external-ip-data';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';

@@ -209,7 +209,8 @@ func (s *PrivateClustersServer) validateAndExpandAddOnOperators(
 	cluster *privatev1.Cluster,
 	clusterVersion *privatev1.ClusterVersion,
 ) error {
-	requested := cluster.GetSpec().GetAddOnOperators()
+	selection := cluster.GetSpec().GetAddOnOperators()
+	requested := selection.GetItems()
 	if len(requested) == 0 {
 		return nil
 	}
@@ -242,7 +243,7 @@ func (s *PrivateClustersServer) validateAndExpandAddOnOperators(
 		canonicalizeResourceReference(ref, operator)
 		resolvedReferences = append(resolvedReferences, ref)
 	}
-	cluster.GetSpec().SetAddOnOperators(resolvedReferences)
+	selection.SetItems(resolvedReferences)
 	return nil
 }
 
@@ -266,7 +267,7 @@ func (s *PrivateClustersServer) resolveAndExpandAddOnOperators(
 	selectedFields := make(map[string]string)
 	rootFields := make(map[string]string)
 	for index, reference := range requested {
-		field := fmt.Sprintf("spec.add_on_operators[%d]", index)
+		field := fmt.Sprintf("spec.add_on_operators.items[%d]", index)
 		operator, err := resolver.resolve(ctx, reference, cluster.GetMetadata(), field)
 		if err != nil {
 			return nil, nil, nil, err
@@ -338,7 +339,7 @@ func (g *addOnOperatorGraph) resolveAndExpand(
 	g.relationshipEdges = 0
 
 	for index, reference := range requested {
-		field := fmt.Sprintf("spec.add_on_operators[%d]", index)
+		field := fmt.Sprintf("spec.add_on_operators.items[%d]", index)
 		operator, err := g.resolveReference(ctx, reference, ownerMetadata, field)
 		if err != nil {
 			return nil, nil, err

@@ -48,6 +48,8 @@ options:
       - release_external_ip
       - ensure_external_ip_attachment
       - delete_external_ip_attachment
+      - ensure_management_external_ip_attachment
+      - delete_management_external_ip_attachment
       - ensure_nat_gateway
       - delete_nat_gateway
   state_file:
@@ -110,7 +112,10 @@ options:
     description: OSAC-recorded Subnet address plan.
     type: dict
   host_name:
-    description: Bare-metal inventory host name from the attachment target.
+    description:
+      - Bare-metal inventory host name from the attachment target.
+      - For management attachments, the network-node inventory alias
+        that must match the saved provider path.
     type: str
   interface_name:
     description: Bare-metal host interface name from the attachment.
@@ -193,6 +198,10 @@ EXTERNAL_IP_ATTACHMENT_ACTIONS = {
     "ensure_external_ip_attachment",
     "delete_external_ip_attachment",
 }
+MANAGEMENT_EXTERNAL_IP_ATTACHMENT_ACTIONS = {
+    "ensure_management_external_ip_attachment",
+    "delete_management_external_ip_attachment",
+}
 
 
 def main() -> None:
@@ -217,6 +226,8 @@ def main() -> None:
                     "release_external_ip",
                     "ensure_external_ip_attachment",
                     "delete_external_ip_attachment",
+                    "ensure_management_external_ip_attachment",
+                    "delete_management_external_ip_attachment",
                     "ensure_nat_gateway",
                     "delete_nat_gateway",
                     "prepare_network_attachment",
@@ -300,6 +311,16 @@ def main() -> None:
                 ["fulfillment_id", "attachment_context", "external_interface"],
             ),
             ("action", "delete_external_ip_attachment", ["fulfillment_id", "attachment_context"]),
+            (
+                "action",
+                "ensure_management_external_ip_attachment",
+                ["fulfillment_id", "attachment_context", "external_interface", "host_name"],
+            ),
+            (
+                "action",
+                "delete_management_external_ip_attachment",
+                ["fulfillment_id", "attachment_context"],
+            ),
             (
                 "action",
                 "ensure_nat_gateway",
@@ -388,6 +409,28 @@ def main() -> None:
                 )
             else:
                 _attachment, changed = store.delete_external_ip_attachment(
+                    params["uid"],
+                    params["fulfillment_id"],
+                    params["tenant_id"],
+                    params["attachment_context"],
+                    check_mode=module.check_mode,
+                )
+            module.exit_json(changed=changed, backend_network_id=params["uid"])
+            return
+
+        if params["action"] in MANAGEMENT_EXTERNAL_IP_ATTACHMENT_ACTIONS:
+            if params["action"] == "ensure_management_external_ip_attachment":
+                _attachment, changed = store.ensure_management_external_ip_attachment(
+                    params["uid"],
+                    params["fulfillment_id"],
+                    params["tenant_id"],
+                    params["attachment_context"],
+                    params["external_interface"],
+                    params["host_name"],
+                    check_mode=module.check_mode,
+                )
+            else:
+                changed = store.delete_management_external_ip_attachment(
                     params["uid"],
                     params["fulfillment_id"],
                     params["tenant_id"],
@@ -599,7 +642,9 @@ def main() -> None:
                 retryable=retryable,
             )
             return
-        if params["action"] in EXTERNAL_IP_ATTACHMENT_ACTIONS:
+        if params["action"] in (
+            EXTERNAL_IP_ATTACHMENT_ACTIONS | MANAGEMENT_EXTERNAL_IP_ATTACHMENT_ACTIONS
+        ):
             module.fail_json(
                 msg="AgentlessNet ExternalIPAttachment operation failed; inspect the network node and retry.",
                 retryable=retryable,

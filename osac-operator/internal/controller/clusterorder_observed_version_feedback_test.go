@@ -344,7 +344,66 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.0"))
 	})
 
-	It("waits for positive replicas before updating a node-set version", func() {
+	DescribeTable("refreshes an existing node-set version with zero reported replicas",
+		func(version string) {
+			Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+			pool := newPool("workers-pool", orderName, "workers", "4.22.0")
+			reconcileOnce()
+
+			pool.Status.Replicas = 0
+			pool.Status.Version = version
+			Expect(k8sClient.Status().Update(context.Background(), pool)).To(Succeed())
+			reconcileOnce()
+
+			storedOrder := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(context.Background(), orderKey, storedOrder)).To(Succeed())
+			remote := mockClient.lastUpdate
+			Expect(storedOrder.Status.NodeRequests).To(HaveLen(1))
+			Expect([]string{
+				storedOrder.Status.NodeRequests[0].ObservedVersion,
+				remote.GetStatus().GetNodeSets()["workers"].GetObservedVersion(),
+			}).To(Equal([]string{version, version}), "the live version must reach both ClusterOrder and Fulfillment feedback")
+			Expect(storedOrder.Status.NodeRequests[0].NumberOfNodes).To(Equal(1))
+			Expect(remote.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(1)))
+			Expect(remote.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.node_sets"))
+		},
+		Entry("a higher live version", "4.22.1"),
+		Entry("a fresh lower live version", "4.21.9"),
+	)
+
+	It("records a live node-set version with a zero stored node count", func() {
+		order := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
+		order.Status.NodeRequests[0].NumberOfNodes = 0
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: hcName, Namespace: orderNamespace,
+			Labels: map[string]string{osacClusterOrderNameLabel: orderName},
+		}}
+		pool := newPool("workers-pool", orderName, "workers", "4.22.1")
+		pool.Status.Replicas = 0
+
+		recordObservedClusterVersions(order, hc, nil, []hypershiftv1beta1.NodePool{*pool})
+
+		Expect(order.Status.NodeRequests[0].ObservedVersion).To(Equal("4.22.1"))
+		Expect(order.Status.NodeRequests[0].NumberOfNodes).To(BeZero())
+	})
+
+	It("copies a live node-set version with a zero stored node count", func() {
+		order := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
+		order.Status.NodeRequests[0].NumberOfNodes = 0
+		order.Status.NodeRequests[0].ObservedVersion = "4.22.1"
+		remote := mockClient.getResponse.GetObject()
+		remote.GetStatus().GetNodeSets()["workers"].SetSize(1)
+
+		syncClusterOrderObservedVersions(order, remote)
+
+		Expect(remote.GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.1"))
+		Expect(remote.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(1)))
+	})
+
+	It("preserves the baseline until a node-set status entry exists", func() {
 		order := &v1alpha1.ClusterOrder{}
 		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
 		order.Status.NodeRequests = nil
@@ -374,7 +433,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		pool.Status.Version = "4.22.2"
 		Expect(k8sClient.Status().Update(context.Background(), pool)).To(Succeed())
 		reconcileOnce()
-		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.1"))
+		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.2"))
 	})
 
 	It("maps selected HyperShift resource events to the primary order reconcile", func() {

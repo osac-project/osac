@@ -143,7 +143,7 @@ func (r *function) run(ctx context.Context, networkClass *privatev1.NetworkClass
 	}
 	var crErr error
 	if resolution.State == privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY && resolution.Client != nil {
-		crErr = r.ensureCR(ctx, networkClass, resolution.Namespace, resolution.Client)
+		crErr = r.ensureCR(ctx, networkClass, resolution.Namespace, resolution.Client, resolution.Name)
 	}
 	statusErr := r.updateStatus(ctx, networkClass, resolution)
 	if statusErr != nil && resolveErr != nil {
@@ -161,7 +161,7 @@ func (r *function) run(ctx context.Context, networkClass *privatev1.NetworkClass
 // ensureCR creates the NetworkClass CR in the hub networking namespace, or updates the address plan of the existing
 // one. The other fields don't change after installation.
 func (r *function) ensureCR(ctx context.Context, networkClass *privatev1.NetworkClass, namespace string,
-	client clnt.Client) error {
+	client clnt.Client, hubName string) error {
 	spec, err := buildSpec(networkClass)
 	if err != nil {
 		return err
@@ -171,11 +171,18 @@ func (r *function) ensureCR(ctx context.Context, networkClass *privatev1.Network
 		return err
 	}
 	if object == nil {
+		annotations := map[string]string{}
+		// The hub name reaches the operator as osac_job_vars.cluster.id, which selects
+		// the per-cluster credential of every Kubernetes Manager task.
+		if hubName != "" {
+			annotations[labels.VMCluster] = hubName
+		}
 		object = &osacv1alpha1.NetworkClass{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace:    namespace,
 				GenerateName: "networkclass-",
 				Labels:       map[string]string{labels.NetworkClassUuid: networkClass.GetId()},
+				Annotations:  annotations,
 			},
 			Spec: spec,
 		}

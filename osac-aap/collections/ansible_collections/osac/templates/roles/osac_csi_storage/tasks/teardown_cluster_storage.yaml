@@ -1,8 +1,8 @@
 ---
-# OSAC CSI driver teardown_cluster_storage: deletes the tenant's StorageClasses
+# OSAC CSI driver teardown_cluster_storage: deletes OSAC CSI StorageClasses
 # (provisioner osac_csi_driver_name) from the tenant cluster, found by the
-# tenant and managed-by labels. It leaves the CSI driver, its namespace and any
-# Secret in place, and leaves other tenants' StorageClasses alone.
+# osac.openshift.io/managed-by=osac-csi-driver label. It leaves the CSI driver,
+# its namespace, any Secret, and unmanaged StorageClasses in place.
 #
 # Best-effort: an individual deletion failure is ignored, consistent with the
 # CaaS teardown pattern in storage_controller.go.
@@ -15,8 +15,10 @@
   ansible.builtin.fail:
     msg: >-
       osac_csi_driver teardown_cluster_storage requires a guest-cluster admin_kubeconfig
-      (_remote_kubeconfig must be set). The OSAC CSI meta-driver is only deployed to
-      CaaS tenant clusters, not to the hub cluster.
+      (_remote_kubeconfig must be set). This entry point manages the OSAC CSI
+      meta-driver on guest clusters; the hub deployment is owned by the
+      osac.service.csi_driver_install role, which the tenant storage-dispatch
+      playbooks run during tenant onboarding.
   when: _remote_kubeconfig is not defined or _remote_kubeconfig | length == 0
 
 - name: Validate tenant_name is a valid DNS label
@@ -38,7 +40,6 @@
     api_version: storage.k8s.io/v1
     kind: StorageClass
     label_selectors:
-      - "osac.openshift.io/tenant={{ tenant_name }}"
       - "osac.openshift.io/managed-by=osac-csi-driver"
   register: _osac_csi_tenant_scs
   no_log: true

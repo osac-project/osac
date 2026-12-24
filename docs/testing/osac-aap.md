@@ -79,10 +79,27 @@ in `osac-aap/Makefile`.
 - `osac_csi_storage` ([OSAC-7904](https://redhat.atlassian.net/browse/OSAC-7904);
   `tests/integration/targets/osac_csi_storage_class/`, also in `make test`):
   StorageClass creation and deletion run against real Kind StorageClass,
-  CSIDriver and Namespace objects. The CSIDriver is a fixture and the "guest"
-  cluster is the same Kind API reached through a kubeconfig path. No OSAC CSI
+  CSIDriver and Namespace objects. The CSIDriver and the VAST NFS node plugin
+  DaemonSet (no pods) are fixtures, and the "guest" cluster is the same Kind API
+  reached through a kubeconfig path. The refusal when that plugin is missing is
+  covered by `tests/unit/test_osac_csi_storage_vast_nfs_plugin.py` with stub
+  Kubernetes modules. No OSAC CSI
   driver, PVC provisioning or HCP guest cluster runs; installing the driver on a
   guest is [OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841).
+ - `csi_driver_install` (`tests/integration/targets/csi_driver_install/`,
+   also in `make test` under `STORAGE_TESTS_ENABLED`): Helm installs against
+   the real Kind cluster are real — including ownership-adoption rejection,
+   idempotent re-dispatch, cross-dispatch vendor accumulation, version-bump
+   upgrades and the install lock — but the fulfillment wiring is
+   fixture-based: a fake endpoint/issuer, a fixture credential Secret copied
+   from a fixture platform namespace, and a ca-bundle ConfigMap fixture. No
+   fulfillment service, Keycloak or real OAuth runs, and the driver pods are
+   never asserted (the scenarios pin chart versions 0.1.0/0.1.1, which exist
+   only in the local TLS OCI registry the harness provisions on Linux; the
+   target cannot run without it). The two
+   playbook wiring targets (`tenant_storage_backend_csi_driver_install_wiring`,
+   `tenant_cluster_storage_csi_driver_install_gate`) stub the Helm install and
+   verify only the playbook mapping and the Tenant-vs-ClusterOrder gate.
 - `network_task_playbook`, `netris_fabric`, `cudn_evpn` (also in `make test`):
   Netris is a stateful in-process fake; CUDN/VTEP CRDs are minimal schemas
   with fixture-supplied readiness — no OVN, real CRD validation, data plane or

@@ -75,8 +75,15 @@ test('records VM ownership before a post-create browser failure', async ({ page 
   );
   try {
     await page.goto('/vms');
-    await expect(submitRunVm(page, runId, vm.name, key)).rejects.toThrow('toHaveURL');
+    let recordedVmId: string | undefined;
+    await expect(
+      submitRunVm(page, runId, vm.name, key, (id) => {
+        recordedVmId = id;
+        return Promise.resolve();
+      }),
+    ).rejects.toThrow('toHaveURL');
     expect(await readVmRunState(runId, vm.name)).toEqual(vm);
+    expect(recordedVmId).toBe(vm.id);
   } finally {
     await removeVmRunState(runId, vm.name);
   }

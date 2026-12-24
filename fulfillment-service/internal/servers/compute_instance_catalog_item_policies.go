@@ -20,6 +20,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/computeinstancespec"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/utils"
@@ -34,6 +35,8 @@ import (
 func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ComputeInstanceCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
+	tenancyLogic auth.TenancyLogic,
 	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
 	diskImagesDao *dao.GenericDAO[*privatev1.DiskImage],
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
@@ -56,7 +59,7 @@ func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 		return nil, err
 	}
 	warnings = append(warnings, imageWarnings...)
-	if err := validateCatalogItemSSHKeyPolicy(ctx, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return nil, err
 	}
 	var validateInline func([]byte) error
@@ -76,7 +79,7 @@ func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 		return nil, err
 	}
 
-	if err := validateComputeInstanceCatalogItemBootDiskPolicy(ctx, fields.GetBootDisk(), storageTiersDao); err != nil {
+	if err := validateComputeInstanceCatalogItemBootDiskPolicy(ctx, fields.GetBootDisk(), diskImage, storageTiersDao); err != nil {
 		return nil, err
 	}
 
@@ -193,22 +196,49 @@ func validateComputeInstanceCatalogItemInstanceTypePolicy(
 	return warnings, nil
 }
 
-// validateComputeInstanceCatalogItemBootDiskPolicy checks boot-disk scalar policies and canonicalizes their shared storage-tier references.
+func configuredCatalogItemBootDiskSize(policy *privatev1.Int32FieldPolicy) (int32, bool, error) {
+	const field = "fields.boot_disk.size_gib"
+	state, err := decodeInt32Policy(policy)
+	if err != nil {
+		return 0, false, catalogItemPolicyError(field, err.Error())
+	}
+	size := state.defaultValue
+	if state.hasLocked {
+		size = state.lockedValue
+	}
+	configured := state.hasLocked || state.hasDefault
+	if configured && size <= 0 {
+		return 0, true, catalogItemPolicyError(field, "must be greater than zero")
+	}
+	return size, configured, nil
+}
+
+func validateCatalogItemBootDiskMinimum(size int32, image *privatev1.DiskImage) error {
+	spec := image.GetSpec()
+	minimum := spec.GetMinimumBootVolumeSizeGib()
+	if spec.HasMinimumBootVolumeSizeGib() && size < minimum {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"The catalog boot disk is set to %d GiB. The image requires at least %d GiB. Increase the size or choose a compatible image.",
+			size, minimum)
+	}
+	return nil
+}
+
+// validateComputeInstanceCatalogItemBootDiskPolicy validates the configured size and canonicalizes the shared storage-tier reference.
 func validateComputeInstanceCatalogItemBootDiskPolicy(
 	ctx context.Context,
 	policy *privatev1.ComputeInstanceBootDiskFieldPolicies,
+	image *privatev1.DiskImage,
 	storageTiersDao *dao.GenericDAO[*privatev1.StorageTier],
 ) error {
-	if policy == nil {
-		return nil
-	}
-	if err := validateCatalogItemInt32Policy(policy.GetSizeGib(), "fields.boot_disk.size_gib", func(value int32) error {
-		if value <= 0 {
-			return fmt.Errorf("must be greater than zero")
-		}
-		return nil
-	}); err != nil {
+	size, configured, err := configuredCatalogItemBootDiskSize(policy.GetSizeGib())
+	if err != nil {
 		return err
+	}
+	if configured {
+		if err := validateCatalogItemBootDiskMinimum(size, image); err != nil {
+			return err
+		}
 	}
 	storagePolicy := policy.GetStorageTier()
 	if storagePolicy == nil {

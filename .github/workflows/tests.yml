@@ -18,11 +18,11 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas,
+          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-maas,
           it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
-          helm-unit, python-unit or it-osac-installer-preflight-helm3/-helm322/-helm4
-          or e2e-workflow-policy
+          helm-unit, python-unit, release-scripts or
+          it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
       dir:
@@ -84,6 +84,10 @@ jobs:
     timeout-minutes: ${{ inputs.timeout }}
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
+      # The quarantine list (quarantine/quarantine.yml of osac-test-infra) applies to every run except flake detection, which must keep
+      # seeing the failures of quarantined tests.
+      OSAC_QUARANTINE: ${{ github.workflow == 'Flake detection' && 'off' || 'on' }}
+      QUARANTINE_GATE: python3 ${{ github.workspace }}/.github/scripts/quarantine_gate.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'e2e-workflow-policy'
@@ -107,12 +111,17 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-python
         if: inputs.kind == 'e2e-workflow-policy'
-      - name: Test E2E workflow selection and coverage contracts
+      - name: Test workflow selection and coverage contracts
         if: inputs.kind == 'e2e-workflow-policy'
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
           PYTHONPATH: ${{ github.workspace }}/osac-ci/src
-        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py tests/workflow_policy/test_maas_e2e_wiring.py
+        run: >-
+          uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0
+          tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+          tests/workflow_policy/test_quarantine.py
+          tests/workflow_policy/test_maas_integration_wiring.py
+          tests/workflow_policy/test_kind_node_image_policy.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -128,6 +137,7 @@ jobs:
         if: inputs.kind == 'go-unit'
         env:
           COMMAND: ${{ inputs.cmd }}
+          DIR: ${{ inputs.dir }}
         run: |
           set -euo pipefail
           # The command comes from .github/ci-tests.yml. It is run as a plain command line, never through a shell, and
@@ -137,8 +147,15 @@ jobs:
             exit 1
           fi
           read -r -a args <<<"${COMMAND}"
+          # A failed spec of the quarantine list of osac-test-infra does not fail the step: the gate judges the JUnit report that
+          # ginkgo writes (one file for all packages of a recursive run).
+          report="${RUNNER_TEMP}/quarantine-junit.xml"
           # Bound the runner even when leaked child processes keep test output pipes open.
-          timeout --kill-after=30s 1h "${args[@]}"
+          # The flags go right after `run`: ginkgo reads no flag after the first package argument. --keep-going makes a
+          # recursive run reach every suite after a failure, which the gate needs to judge the whole run, and
+          # --no-color keeps ginkgo's summary readable by it.
+          python3 "${GITHUB_WORKSPACE}/.github/scripts/quarantine_gate.py" --suite "go-unit:${DIR}" -- \
+            timeout --kill-after=30s 1h "${args[@]:0:2}" --keep-going --no-color "--junit-report=${report}" "${args[@]:2}"
       # --- generated metering contract and the published-schema release gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'metering-contract'
@@ -286,6 +303,7 @@ jobs:
           EXTRA_VALUES: ${{ inputs.extra_values }}
           TEST_SUITES: ${{ inputs.test_suites }}
           GINKGO_LABEL_FILTER: ${{ inputs.ginkgo_label_filter }}
+          GINKGO: ${{ format('{0} --suite it-caas -- ginkgo', env.QUARANTINE_GATE) }}
         run: |
           make -C tests/integration/caas run \
             EXTRA_VALUES="${EXTRA_VALUES}" \
@@ -328,6 +346,90 @@ jobs:
         with:
           name: osac-logs-it-caas-${{ github.run_id }}${{ inputs.artifact_suffix }}
           path: it-logs
+          retention-days: 30
+      # --- integration test: MaaS WorkloadCluster projection and feedback
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'it-maas'
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        if: inputs.kind == 'it-maas'
+        with:
+          working-directory: osac-operator
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'it-maas'
+      - name: Install grpcurl
+        if: inputs.kind == 'it-maas'
+        run: |
+          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
+          grpcurl -version
+      - name: Install Kind and kubectl
+        if: inputs.kind == 'it-maas'
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
+        with:
+          install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+      - name: Set up Helm
+        if: inputs.kind == 'it-maas'
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+        with:
+          version: v3.22.0
+      - name: Install Podman and OpenShift client
+        if: inputs.kind == 'it-maas'
+        env:
+          OPENSHIFT_CLIENT_VERSION: 4.22.25
+          OPENSHIFT_CLIENT_SHA256: baa53b0831e8be6df3bec254a87f52bcbff8b42ec2ef5e7c493f1440fcaf900b
+        run: |
+          set -euo pipefail
+          packages=()
+          command -v podman >/dev/null || packages+=(podman)
+          command -v jq >/dev/null || packages+=(jq)
+          if ((${#packages[@]})); then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y "${packages[@]}"
+          fi
+
+          client_dir="${RUNNER_TEMP}/openshift-client"
+          mkdir -p "${client_dir}"
+          curl --retry 3 --fail --silent --show-error --location \
+            "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OPENSHIFT_CLIENT_VERSION}/openshift-client-linux.tar.gz" \
+            --output "${RUNNER_TEMP}/openshift-client.tar.gz"
+          printf '%s  %s\n' "$OPENSHIFT_CLIENT_SHA256" "${RUNNER_TEMP}/openshift-client.tar.gz" | sha256sum --check -
+          tar -xzf "${RUNNER_TEMP}/openshift-client.tar.gz" -C "${client_dir}" oc
+          chmod +x "${client_dir}/oc"
+          echo "${client_dir}" >> "${GITHUB_PATH}"
+      - name: Set up MaaS integration clusters
+        if: inputs.kind == 'it-maas'
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/integration/maas/run-kind.sh --setup-only
+      - name: Run MaaS integration tests
+        if: inputs.kind == 'it-maas'
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/integration/maas/run-kind.sh
+      - name: Export MaaS Kind logs
+        if: inputs.kind == 'it-maas' && failure()
+        env:
+          KIND_EXPERIMENTAL_PROVIDER: podman
+        run: |
+          mkdir -p it-logs/kind
+          kind export logs it-logs/kind/osac --name osac-maas-demo || true
+          kind export logs it-logs/kind/aigrid --name aigrid-maas-demo || true
+      - name: Clean up MaaS integration clusters
+        if: inputs.kind == 'it-maas' && always()
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/integration/maas/run-kind.sh --cleanup-only
+      - if: inputs.kind == 'it-maas' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: osac-logs-it-maas-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          path: it-logs
+          if-no-files-found: ignore
           retention-days: 30
       # --- integration test: fulfillment-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -422,6 +524,7 @@ jobs:
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           FULFILLMENT_GINKGO_ARGS: --label-filter=${{ join(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), ',') }}
           FULFILLMENT_GINKGO_TIMEOUT: 60m
+          GINKGO: ${{ format('{0} --suite it-fulfillment-service -- ginkgo', env.QUARANTINE_GATE) }}
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 fulfillment-internal-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
@@ -530,6 +633,8 @@ jobs:
         if: inputs.kind == 'it-osac-operator'
         env:
           CONTAINER_TOOL: docker
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
       - name: Check out osac-test-infra
@@ -557,6 +662,7 @@ jobs:
         env:
           CONTAINER_TOOL: docker
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          GINKGO: ${{ format('{0} --suite it-osac-operator -- ginkgo', env.QUARANTINE_GATE) }}
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=operator
 
       - name: Collect diagnostic logs
@@ -690,6 +796,7 @@ jobs:
           BMF_SUITE: ${{ inputs.bmf_suite || 'bmf' }}
           BMF_NETBOX_TEST: ${{ inputs.bmf_suite == '' }}
           BMF_TEST_IMAGES_PRELOADED: ${{ inputs.bmf_suite != '' }}
+          GINKGO: ${{ format('{0} --suite it-bare-metal-fulfillment-operator -- ginkgo', env.QUARANTINE_GATE) }}
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE="$BMF_SUITE"
 
       - name: Collect diagnostic logs
@@ -1057,6 +1164,10 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: uv run --script scripts/test-preflight-render.py
+      - name: Test VAST CSI TLS chart rendering
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: make vendor-csi-tls-render-test
       # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'python-unit'
@@ -1072,6 +1183,21 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      # --- unit tests of the release automation helpers (mocked GitHub CLI)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'release-scripts'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'release-scripts'
+      - name: Run umbrella release tests
+        if: inputs.kind == 'release-scripts'
+        run: |
+          # Keep discovery scoped to this file: the sibling
+          # test_billing_ci.py is stale and would fail discovery today.
+          uv run --no-project --with pyyaml==6.0.3 python -m unittest discover \
+            -s .github/scripts -p 'test_umbrella_release.py' -v
       - name: Test MCP Keycloak reconciliation
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

@@ -411,13 +411,11 @@ var _ = Describe("Billing stub", func() {
 			stub, adapter := start(billingfake.Scenario{Accounts: []billingfake.AccountSpec{
 				{ID: string(rune('a' + i)), Name: "n", State: billing.AccountActive, RawStatus: "Active"}}})
 			stubs[i] = stub
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer GinkgoRecover()
 				_, err := adapter.GetAccount(ctx, billing.NewAccountRef(string(rune('a'+i))))
 				Expect(err).ToNot(HaveOccurred())
-			}()
+			})
 		}
 		wg.Wait()
 		for _, stub := range stubs {

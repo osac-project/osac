@@ -337,11 +337,9 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	Describe("updateStatusWithRetry", func() {
 		It("does not publish Ready when a provision update races with deletion", func() {
 			instance := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       "late-provision-delete-race",
-					Namespace:  namespace,
-					Finalizers: []string{"test/hold-deletion"},
-				},
+				Name:       "late-provision-delete-race",
+				Namespace:  namespace,
+				Finalizers: []string{"test/hold-deletion"},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector:   v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
 					TemplateID: "test_template",
@@ -381,7 +379,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 
 		It("preserves newer job results when a same-UID status write conflicts", func() {
 			instance := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{GenerateName: "deprovision-status-conflict-", Namespace: namespace},
+				GenerateName: "deprovision-status-conflict-", Namespace: namespace,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "test-host",
 					Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
@@ -433,12 +431,10 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	It("ignores stale deletion work and status for a replaced BareMetalInstance UID", func() {
 		deletingAt := metav1.Now()
 		replacement := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "replaced-deleting-bmi", Namespace: namespace, UID: "replacement-uid",
-				DeletionTimestamp: &deletingAt,
-				Finalizers:        []string{BareMetalInstanceManagementFinalizer},
-			},
-			Spec: v1alpha1.BareMetalInstanceSpec{ExternalHostID: "test-host", TemplateID: "test_template"},
+			Name: "replaced-deleting-bmi", Namespace: namespace, UID: "replacement-uid",
+			DeletionTimestamp: &deletingAt,
+			Finalizers:        []string{BareMetalInstanceManagementFinalizer},
+			Spec:              v1alpha1.BareMetalInstanceSpec{ExternalHostID: "test-host", TemplateID: "test_template"},
 		}
 		old := replacement.DeepCopy()
 		old.UID = "original-uid"
@@ -469,10 +465,8 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	DescribeTable("deprovisioning with a stale informer read",
 		func(name string, retryFailedJob bool) {
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: name, Namespace: namespace,
-					Finalizers: []string{BareMetalInstanceManagementFinalizer, BareMetalInstanceInventoryFinalizer},
-				},
+				Name: name, Namespace: namespace,
+				Finalizers: []string{BareMetalInstanceManagementFinalizer, BareMetalInstanceInventoryFinalizer},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "test-host",
 					Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
@@ -598,7 +592,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				finalizers = append(finalizers, BareMetalInstanceManagementFinalizer)
 			}
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{GenerateName: "recorded-deprovision-", Namespace: namespace, Finalizers: finalizers},
+				GenerateName: "recorded-deprovision-", Namespace: namespace, Finalizers: finalizers,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "test-host",
 					Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
@@ -689,11 +683,9 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	It("records the newest deprovision job while waiting for an earlier one", func() {
 		const hold = "test.example/hold"
 		bmi := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "gate-polls-newest-",
-				Namespace:    namespace,
-				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
-			},
+			GenerateName: "gate-polls-newest-",
+			Namespace:    namespace,
+			Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID: "test-host",
 				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
@@ -778,11 +770,9 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	It("preserves a confirmed teardown completion when inventory release retries", func() {
 		const hold = "test.example/hold"
 		bmi := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "teardown-done-unassign-retry-",
-				Namespace:    namespace,
-				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
-			},
+			GenerateName: "teardown-done-unassign-retry-",
+			Namespace:    namespace,
+			Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID: "test-host",
 				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
@@ -836,11 +826,9 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	It("keeps the resource Kind when refreshing a deleting BareMetalInstance", func() {
 		const hold = "test.example/hold"
 		bmi := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "deletion-kind-",
-				Namespace:    namespace,
-				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
-			},
+			GenerateName: "deletion-kind-",
+			Namespace:    namespace,
+			Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID: "test-host",
 				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
@@ -877,13 +865,11 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	Describe("reconcileInventory", func() {
 		BeforeEach(func() {
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "reconcileInventory-bareMetalInstance",
-					Namespace: namespace,
-					UID:       "test-uid-123",
-					Finalizers: []string{
-						BareMetalInstanceInventoryFinalizer,
-					},
+				Name:      "reconcileInventory-bareMetalInstance",
+				Namespace: namespace,
+				UID:       "test-uid-123",
+				Finalizers: []string{
+					BareMetalInstanceInventoryFinalizer,
 				},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
@@ -1403,21 +1389,27 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		BeforeEach(func() {
 			ctx = context.Background()
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "reconcileManagement-bareMetalInstance",
-					Namespace: namespace,
-					UID:       "test-uid-123",
-					Finalizers: []string{
-						BareMetalInstanceInventoryFinalizer,
-						BareMetalInstanceManagementFinalizer,
-					},
+				Name:      "reconcile-management-bmi",
+				Namespace: namespace,
+				UID:       "test-uid-123",
+				Finalizers: []string{
+					BareMetalInstanceInventoryFinalizer,
+					BareMetalInstanceManagementFinalizer,
 				},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": hostType},
 					},
+					TemplateID: shared.OsacNoopTemplate,
 				},
 			}
+			Expect(k8sClient.Create(ctx, bareMetalInstance)).To(Succeed())
+			DeferCleanup(func(cleanupCtx context.Context) {
+				controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)
+				controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)
+				Expect(k8sClient.Update(cleanupCtx, bareMetalInstance)).To(Succeed())
+				Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, bareMetalInstance))).To(Succeed())
+			})
 		})
 
 		Context("when the finalizer is missing", func() {
@@ -1808,14 +1800,12 @@ var _ = Describe("BareMetalInstance Controller", func() {
 			mockProvProvider = &mockProvisioningProvider{}
 			reconciler.ProvisioningProvider = mockProvProvider
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "reconcileProvisioning-bareMetalInstance",
-					Namespace: namespace,
-					UID:       "test-uid-123",
-					Finalizers: []string{
-						BareMetalInstanceInventoryFinalizer,
-						BareMetalInstanceManagementFinalizer,
-					},
+				Name:      "reconcileProvisioning-bareMetalInstance",
+				Namespace: namespace,
+				UID:       "test-uid-123",
+				Finalizers: []string{
+					BareMetalInstanceInventoryFinalizer,
+					BareMetalInstanceManagementFinalizer,
 				},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
@@ -1930,10 +1920,8 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		BeforeEach(func() {
 			log = logr.Discard()
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "syncBareMetalInstanceStatus-bareMetalInstance",
-					Namespace: namespace,
-				},
+				Name:      "syncBareMetalInstanceStatus-bareMetalInstance",
+				Namespace: namespace,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "host-123",
 					HostClass:      hostClass,
@@ -2029,14 +2017,20 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		BeforeEach(func() {
 			log = logr.Discard()
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "reconcilePower-bareMetalInstance",
-					Namespace: namespace,
-				},
+				Name:      "reconcile-power-bmi",
+				Namespace: namespace,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "host-123",
+					TemplateID:     shared.OsacNoopTemplate,
+					Selector: v1alpha1.HostSelectorSpec{
+						HostSelector: map[string]string{"type": hostType},
+					},
 				},
 			}
+			Expect(k8sClient.Create(ctx, bareMetalInstance)).To(Succeed())
+			DeferCleanup(func(cleanupCtx context.Context) {
+				Expect(k8sClient.Delete(cleanupCtx, bareMetalInstance)).To(Succeed())
+			})
 		})
 
 		Context("when its currently off and should be on", func() {
@@ -2076,6 +2070,28 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(calledTarget).To(Equal(management.PowerOff))
 				Expect(needsRequeue).To(BeTrue())
+			})
+		})
+
+		Context("when recording the pending power request fails", func() {
+			BeforeEach(func() {
+				powerStatus = &management.PowerStatus{State: management.PowerOff}
+				bareMetalInstance.Spec.RunStrategy = v1alpha1.RunStrategyAlways
+				mockK8sClient.updateFunc = func(context.Context, client.Object, ...client.UpdateOption) error {
+					return errors.New("metadata update failed")
+				}
+			})
+
+			It("should not send the power command", func() {
+				called := false
+				mockMgmtClient.setPowerStateFunc = func(context.Context, string, management.PowerState) error {
+					called = true
+					return nil
+				}
+
+				_, err := reconciler.reconcilePower(ctx, bareMetalInstance, powerStatus, log)
+				Expect(err).To(HaveOccurred())
+				Expect(called).To(BeFalse(), "no power command without the durable pending record")
 			})
 		})
 
@@ -2194,12 +2210,10 @@ var _ = Describe("BareMetalInstance Controller", func() {
 	Describe("handleDeletion", func() {
 		BeforeEach(func() {
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:              "handleDeletion-bareMetalInstance",
-					Namespace:         namespace,
-					UID:               "bmi-123",
-					DeletionTimestamp: &metav1.Time{Time: time.Now()},
-				},
+				Name:              "handleDeletion-bareMetalInstance",
+				Namespace:         namespace,
+				UID:               "bmi-123",
+				DeletionTimestamp: &metav1.Time{Time: time.Now()},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "host-to-delete",
 				},
@@ -2441,11 +2455,9 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		BeforeEach(func() {
 			ctx = context.Background()
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "restart-test-instance",
-					Namespace: namespace,
-					UID:       "test-uid-restart",
-				},
+				Name:      "restart-test-instance",
+				Namespace: namespace,
+				UID:       "test-uid-restart",
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "test-host-123",
 					RestartTrigger: 1,
@@ -2695,10 +2707,8 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				0, 0, 0, 0, 0,
 			)
 			bmi = &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "nic-test-bmi",
-					Namespace: "default",
-				},
+				Name:      "nic-test-bmi",
+				Namespace: "default",
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "test-ns/test-host",
 					HostClass:      "metal3",
@@ -2889,18 +2899,16 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 		)
 
 		bareMetalInstance = &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "handoff-test-bmi",
-				Namespace: "default",
-				UID:       "test-uid-handoff",
-			},
+			Name:      "handoff-test-bmi",
+			Namespace: "default",
+			UID:       "test-uid-handoff",
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID: "test-host-123",
 				Selector: v1alpha1.HostSelectorSpec{
 					HostSelector: map[string]string{"type": "fc430"},
 				},
 				HostClass:  "metal3",
-				TemplateID: "ubuntu_22_04",
+				TemplateID: shared.OsacNoopTemplate,
 				NetworkAttachments: []v1alpha1.BareMetalNetworkAttachment{
 					{
 						SubnetRef: "subnet-tenant-1",
@@ -2963,7 +2971,7 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 
 		// Handoff is False/PoweringOff → False/PoweringOn → True (no Unknown bridge).
 		requeues := 0
-		for step := 0; step < 4; step++ {
+		for range 4 {
 			result, err = reconciler.reconcileManagement(ctx, bareMetalInstance)
 			Expect(err).NotTo(HaveOccurred())
 			if result.IsZero() {
@@ -3018,8 +3026,11 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 		It("observes OFF then ON before completing, without changing PowerSynced", func() {
 			reconciler.NetworkingEnabled = true
 			var setCalls []management.PowerState
-			mockMgmtClient.setPowerStateFunc = func(_ context.Context, _ string, target management.PowerState) error {
+			var setOwners []string
+			mockMgmtClient.setPowerStateFunc = func(ctx context.Context, _ string, target management.PowerState) error {
 				setCalls = append(setCalls, target)
+				owner, _ := management.OwnerUIDFromContext(ctx)
+				setOwners = append(setOwners, owner)
 				return nil
 			}
 			observed := management.PowerOff
@@ -3035,6 +3046,8 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 			Expect(cond.Message).To(Equal("Waiting for host power-on to complete"))
 			Expect(setCalls).To(Equal([]management.PowerState{management.PowerOff, management.PowerOn}),
 				"issue SetPower(Off) and SetPower(On) once Off is observed")
+			Expect(setOwners).To(Equal([]string{"test-uid-handoff", "test-uid-handoff"}),
+				"handoff power writes must carry the requesting BMI UID")
 
 			observed = management.PowerOn
 			_, err = reconciler.reconcileNetworkHandoffPowerCycle(ctx, bareMetalInstance)
@@ -3462,6 +3475,7 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 
 		setPowerCallCount int
 		setPowerTarget    management.PowerState
+		setPowerOwner     string
 	)
 
 	BeforeEach(func() {
@@ -3470,9 +3484,10 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 
 		setPowerCallCount = 0
 
-		mockMgmtClient.setPowerStateFunc = func(_ context.Context, _ string, target management.PowerState) error {
+		mockMgmtClient.setPowerStateFunc = func(ctx context.Context, _ string, target management.PowerState) error {
 			setPowerCallCount++
 			setPowerTarget = target
+			setPowerOwner, _ = management.OwnerUIDFromContext(ctx)
 			return nil
 		}
 
@@ -3491,19 +3506,17 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 		)
 
 		bareMetalInstance = &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "offboard-test-bmi",
-				Namespace: "default",
-				UID:       "test-uid-offboard",
-				Labels:    map[string]string{bareMetalInstanceIDLabel: "offboard-test-bmi-id"},
-			},
+			Name:      "offboard-test-bmi",
+			Namespace: "default",
+			UID:       "test-uid-offboard",
+			Labels:    map[string]string{bareMetalInstanceIDLabel: "offboard-test-bmi-id"},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID: "test-host-offboard",
 				Selector: v1alpha1.HostSelectorSpec{
 					HostSelector: map[string]string{"type": "fc430"},
 				},
 				HostClass:  "metal3",
-				TemplateID: "ubuntu_22_04",
+				TemplateID: shared.OsacNoopTemplate,
 				NetworkAttachments: []v1alpha1.BareMetalNetworkAttachment{
 					{SubnetRef: "subnet-1", Interface: "eth0", Primary: true},
 				},
@@ -3521,6 +3534,8 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 		Expect(result.RequeueAfter).To(Equal(networkRetryInterval))
 		Expect(setPowerCallCount).To(Equal(1))
 		Expect(setPowerTarget).To(Equal(management.PowerOff))
+		Expect(setPowerOwner).To(Equal("test-uid-offboard"),
+			"offboard power writes must carry the requesting BMI UID")
 
 		cond := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionNetworkOffboardComplete)
 		Expect(cond).NotTo(BeNil())
@@ -3803,11 +3818,9 @@ var _ = Describe("BareMetalInstance networking feature gate (OSAC_ENABLE_NETWORK
 		}
 
 		bareMetalInstance = &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "feature-gate-test-bmi",
-				Namespace: "default",
-				UID:       "test-uid-gate",
-			},
+			Name:      "feature-gate-test-bmi",
+			Namespace: "default",
+			UID:       "test-uid-gate",
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				Selector: v1alpha1.HostSelectorSpec{
 					HostSelector: map[string]string{"type": "fc430"},

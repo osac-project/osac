@@ -226,11 +226,25 @@ class MCPClient:
             self._validate_response(message, request_id)
             return message
         if "text/event-stream" in content_type:
-            received_message = False
+            events: list[str] = []
+            data_lines: list[str] = []
             for line in response.text.splitlines():
-                if not line.startswith("data:"):
+                if line.startswith("data:"):
+                    payload = line.removeprefix("data:")
+                    if payload.startswith(" "):
+                        payload = payload[1:]
+                    data_lines.append(payload)
                     continue
-                payload = line.removeprefix("data:").strip()
+                if line:
+                    continue
+                if data_lines:
+                    events.append("\n".join(data_lines))
+                    data_lines.clear()
+            if data_lines:
+                events.append("\n".join(data_lines))
+
+            received_message = False
+            for payload in events:
                 if not payload:
                     continue
                 message = json.loads(payload)

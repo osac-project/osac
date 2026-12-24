@@ -183,9 +183,15 @@ def browser_secret(
 def _assert_secret_reference_discovery(
     secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
 ) -> None:
-    owner = mcp_client_factory()
-    foreign_tenant = mcp_client_factory(username="tenant2_admin", password=jwt_password)
-    try:
+    def close_client(client: MCPClient) -> None:
+        with contextlib.suppress(Exception):
+            client.close()
+
+    with contextlib.ExitStack() as stack:
+        owner = mcp_client_factory()
+        stack.callback(close_client, owner)
+        foreign_tenant = mcp_client_factory(username="tenant2_admin", password=jwt_password)
+        stack.callback(close_client, foreign_tenant)
         items = _secret_items(owner, secret["name"], secret["value"])
         assert len(items) == 1
         assert items[0]["id"] == secret["id"]
@@ -194,9 +200,6 @@ def _assert_secret_reference_discovery(
         foreign_items = _secret_items(foreign_tenant, secret["name"], secret["value"])
         if foreign_items != []:
             pytest.fail("MCP Secret discovery returned items to a foreign tenant")
-    finally:
-        foreign_tenant.close()
-        owner.close()
 
 
 def test_secret_reference_discovery(

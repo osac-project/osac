@@ -433,6 +433,29 @@ def test_mcp_client_accepts_empty_sse_priming_events(monkeypatch: pytest.MonkeyP
     assert client._protocol_version == "2025-11-25"
 
 
+def test_mcp_client_accepts_multiline_sse_data_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    session.post.side_effect = [
+        _response(
+            status_code=200,
+            url="https://mcp.example",
+            headers={"Content-Type": "text/event-stream", "Mcp-Session-Id": "session-id"},
+            text=(
+                "event: message\n"
+                'data: {"jsonrpc": "2.0",\n'
+                'data: "id": 1, "result": {"protocolVersion": "2025-11-25"}}\n'
+            ),
+        ),
+        _accepted_response(),
+    ]
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+    client.connect()
+
+    assert client._protocol_version == "2025-11-25"
+
+
 def test_mcp_client_transport_failure_uses_safe_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
     session = Mock()
     session.post.side_effect = requests.ConnectionError("connection to https://internal-mcp.example failed")

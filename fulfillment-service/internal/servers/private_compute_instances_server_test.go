@@ -2266,6 +2266,85 @@ var _ = Describe("Private compute instances server", func() {
 				Expect(err).To(HaveOccurred())
 			})
 
+			DescribeTable("honors catalog user-data policies and explicit none", func(catalogSource string, editable, explicitNone bool) {
+				By("preparing a catalog user-data policy")
+				source := privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build()
+				switch catalogSource {
+				case "inline":
+				case "none":
+					source = &privatev1.UserDataSource{}
+				case "secret":
+					secret := createUserDataSecret()
+					source = privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()}.Build()
+				default:
+					Fail("unknown catalog source: " + catalogSource)
+				}
+				policy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
+				if editable {
+					policy.SetEditable(privatev1.EditableUserDataSourceField_builder{DefaultValue: source}.Build())
+				}
+				By("saving the policy through the catalog API")
+				catalogs, err := NewPrivateComputeInstanceCatalogItemsServer().SetLogger(logger).
+					SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				Expect(err).NotTo(HaveOccurred())
+				catalog, err := catalogs.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+					Object: privatev1.ComputeInstanceCatalogItem_builder{
+						Metadata:  privatev1.Metadata_builder{Name: "ci-cat-explicit-none"}.Build(),
+						Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+						Published: true,
+						Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{UserDataSource: policy}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				var callerSource *privatev1.UserDataSource
+				if explicitNone {
+					callerSource = &privatev1.UserDataSource{}
+				}
+				By("creating with omitted or explicitly empty user data")
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "catalog-explicit-none"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem:    privatev1.ComputeInstanceCatalogItemReference_builder{Id: catalog.GetObject().GetId()}.Build(),
+							UserDataSource: callerSource,
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build()}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				if !editable && explicitNone {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				By("reading the instance back through the API")
+				stored, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: response.GetObject().GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				for _, instance := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+					actual := instance.GetSpec().GetUserDataSource()
+					Expect(actual).NotTo(BeNil())
+					if explicitNone || catalogSource == "none" {
+						Expect(actual.HasInline()).To(BeFalse())
+						Expect(actual.HasSecret()).To(BeFalse())
+					} else if catalogSource == "secret" {
+						Expect(actual.GetSecret().GetId()).To(Equal(source.GetSecret().GetId()))
+					} else {
+						Expect(actual.GetInline()).To(Equal("#cloud-config"))
+					}
+				}
+			},
+				Entry("inherits omitted inline default", "inline", true, false),
+				Entry("inherits omitted Secret default", "secret", true, false),
+				Entry("inherits an explicitly empty default", "none", true, false),
+				Entry("inherits locked empty user data", "none", false, false),
+				Entry("opts out of inline default", "inline", true, true),
+				Entry("opts out of Secret default", "secret", true, true),
+				Entry("rejects overriding locked inline", "inline", false, true),
+				Entry("rejects overriding locked Secret", "secret", false, true),
+				Entry("rejects overriding locked empty user data", "none", false, true),
+			)
+
 			It("Applies the whole user data source catalog policy to caller Secrets", func() {
 				secret := createUserDataSecret()
 				for _, editable := range []bool{false, true} {
@@ -2371,6 +2450,115 @@ var _ = Describe("Private compute instances server", func() {
 				Entry("Linux with default regular Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, false),
 				Entry("rejects regular default for Windows", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, true),
 				Entry("rejects locked Windows Secret for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true, true),
+			)
+
+			DescribeTable("handles caller user data when a Windows image overrides Linux catalog defaults", func(sourceMode string) {
+				image, err := server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				image.GetObject().GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
+				_, err = server.diskImagesDao.Update().SetObject(image.GetObject()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Id: "caller-selected-windows-image",
+					Metadata: privatev1.Metadata_builder{
+						Name: "caller-selected-windows-image", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle:     privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+						GuestOsFamily: privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				secret := createUserDataSecret()
+				createCICatalogItem("ci-cat-linux-defaults", true, privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+						Editable: privatev1.EditableDiskImageReferenceField_builder{
+							DefaultValue: privatev1.DiskImageReference_builder{Id: "test-disk-image"}.Build(),
+						}.Build(),
+					}.Build(),
+					UserDataSource: privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{
+							DefaultValue: privatev1.UserDataSource_builder{
+								Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+
+				var callerSource *privatev1.UserDataSource
+				var callerSecret *privatev1.Secret
+				switch sourceMode {
+				case "omitted":
+				case "none":
+					callerSource = &privatev1.UserDataSource{}
+				case "inline":
+					callerSource = privatev1.UserDataSource_builder{Inline: new("<unattend><settings/></unattend>")}.Build()
+				case "invalid-inline":
+					callerSource = privatev1.UserDataSource_builder{Inline: new("<unattend>")}.Build()
+				case "secret":
+					callerSecret = createUserDataSecret()
+					callerSecret.SetType(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA)
+					callerSecret.SetData(map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+					_, err = server.secretsDao.Update().SetObject(callerSecret).Do(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					callerSource = privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: callerSecret.GetId()}.Build(),
+					}.Build()
+				default:
+					Fail("unknown caller source mode: " + sourceMode)
+				}
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "windows-catalog-override"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem:    privatev1.ComputeInstanceCatalogItemReference_builder{Id: "ci-cat-linux-defaults"}.Build(),
+							DiskImage:      privatev1.DiskImageReference_builder{Id: "caller-selected-windows-image"}.Build(),
+							UserDataSource: callerSource,
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				switch sourceMode {
+				case "omitted":
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_WINDOWS_USER_DATA"))
+					return
+				case "invalid-inline":
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("user_data_source.inline is not well-formed XML"))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				stored, err := server.generic.dao.Get().SetId(response.GetObject().GetId()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				for _, object := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+					source := object.GetSpec().GetUserDataSource()
+					switch sourceMode {
+					case "none":
+						Expect(source).NotTo(BeNil())
+						Expect(source.HasInline()).To(BeFalse())
+						Expect(source.HasSecret()).To(BeFalse())
+					case "inline":
+						Expect(source.GetInline()).To(Equal("<unattend><settings/></unattend>"))
+					case "secret":
+						Expect(source.GetSecret().GetId()).To(Equal(callerSecret.GetId()))
+						Expect(source.GetSecret().GetName()).To(Equal(callerSecret.GetMetadata().GetName()))
+					}
+					Expect(object.GetSpec().GetDiskImage().GetId()).To(Equal("caller-selected-windows-image"))
+				}
+			},
+				Entry("rejects the incompatible inherited Secret when user data is omitted", "omitted"),
+				Entry("preserves explicit none for a Windows image", "none"),
+				Entry("retains caller-provided inline data instead of the catalog Secret", "inline"),
+				Entry("rejects malformed caller-provided inline data", "invalid-inline"),
+				Entry("retains a compatible caller-provided Secret instead of the catalog Secret", "secret"),
 			)
 
 			It("Creates compute instance with catalog item specified by name", func() {

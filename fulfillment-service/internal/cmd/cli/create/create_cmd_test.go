@@ -14,6 +14,8 @@ language governing permissions and limitations under the License.
 package create
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
@@ -46,6 +48,40 @@ import (
 )
 
 var _ = Describe("Create command", func() {
+	DescribeTable("file decoding preserves user_data_source presence",
+		func(input string, sourcePresent bool) {
+			runner := &runnerContext{}
+			objects, err := runner.decodeObjects(strings.NewReader(input))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(objects).To(HaveLen(1))
+			instance, ok := objects[0].(*publicv1.ComputeInstance)
+			Expect(ok).To(BeTrue())
+			Expect(instance.GetSpec().HasUserDataSource()).To(Equal(sourcePresent))
+			if sourcePresent {
+				source := instance.GetSpec().GetUserDataSource()
+				Expect(source.HasInline()).To(BeFalse())
+				Expect(source.GetSecret()).To(BeNil())
+			}
+		},
+		Entry("YAML explicit opt-out", `
+'@type': type.googleapis.com/osac.public.v1.ComputeInstance
+spec:
+  user_data_source: {}
+`, true),
+		Entry("YAML omitted source", `
+'@type': type.googleapis.com/osac.public.v1.ComputeInstance
+spec: {}
+`, false),
+		Entry("JSON explicit opt-out", `{
+  "@type": "type.googleapis.com/osac.public.v1.ComputeInstance",
+  "spec": {"user_data_source": {}}
+}`, true),
+		Entry("JSON omitted source", `{
+  "@type": "type.googleapis.com/osac.public.v1.ComputeInstance",
+  "spec": {}
+}`, false),
+	)
+
 	DescribeTable("Subcommand aliases",
 		func(cmdFunc func() *cobra.Command, protoMsg proto.Message) {
 			cmd := cmdFunc()

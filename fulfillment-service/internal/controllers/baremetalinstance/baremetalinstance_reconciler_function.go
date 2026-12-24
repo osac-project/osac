@@ -258,7 +258,8 @@ func (t *task) update(ctx context.Context) error {
 		return fmt.Errorf("failed to resolve ssh key: %w", err)
 	}
 
-	if t.bareMetalInstance.GetSpec().GetUserDataSource() != nil {
+	source := t.bareMetalInstance.GetSpec().GetUserDataSource()
+	if source.WhichSource() != privatev1.UserDataSource_Source_not_set_case {
 		t.userDataSecretName = fmt.Sprintf("%s%s", t.bareMetalInstance.GetId(), userDataSecretSuffix)
 	}
 
@@ -1307,6 +1308,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 	}
 	if t.userDataSecretName != "" {
 		params["userDataSecret"] = t.userDataSecretName
+	} else if t.bareMetalInstance.GetSpec().GetUserDataSource() != nil {
+		delete(params, "userDataSecret")
 	}
 	if diskImageRef := t.bareMetalInstance.GetSpec().GetDiskImage(); diskImageRef != nil {
 		diskImageKey := controllers.RefKeyStr(diskImageRef)

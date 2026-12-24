@@ -272,7 +272,9 @@
 
 # The controller verifies fulfillment and its issuer with the CA bundle, which
 # the chart mounts from the driver namespace as a required volume. trust-manager
-# writes the bundle only into the platform namespaces, so copy its key across
+# writes the bundle only into the platform namespaces (the Bundle's
+# namespaceSelector in osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh
+# lists the release, OSAC and Keycloak namespaces), so copy its key across
 # on every dispatch, like the credential Secret above. The bundle is public
 # material, so these tasks need no no_log.
 - name: Read the fulfillment CA bundle ConfigMap

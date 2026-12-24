@@ -51,7 +51,8 @@ def run(tmp_path, tasks, extra_vars=None):
     }))
     return subprocess.run(
         ["ansible-playbook", "-i", "localhost,", "-e", f"@{inputs}", str(playbook)], cwd=OSAC_AAP,
-        env={**os.environ, "ANSIBLE_CONFIG": str(OSAC_AAP / "ansible.cfg")},
+        env={**os.environ, "ANSIBLE_CONFIG": str(OSAC_AAP / "ansible.cfg"),
+             "ANSIBLE_LIBRARY": str(tmp_path / "library")},
         capture_output=True, text=True, timeout=120, check=False,
     )
 
@@ -127,15 +128,17 @@ def restart(tmp_path, recorded, credential_version="42", bundle=PEM):
     """The annotations the converged restart task patches, or None when it does not patch."""
     restart_task = next(t for t in flat_tasks() if (t.get("name") or "").startswith("Restart the controller when"))
     patched = tmp_path / "patched.json"
-    # The task as written, with the Kubernetes patch recorded to a file
-    # instead: its own when and vars decide whether it runs.
-    recorder = {key: value for key, value in restart_task.items() if key not in ("name", "kubernetes.core.k8s")}
-    recorder["block"] = [
-        {"name": "Template the patch", "ansible.builtin.set_fact": {
-            "_patch": restart_task["kubernetes.core.k8s"]["definition"]}},
-        {"name": "Record the patch", "ansible.builtin.copy": {
-            "dest": str(patched), "mode": "0600", "content": "{{ _patch | to_json }}"}},
-    ]
+    # The task as written, with kubernetes.core.k8s swapped for a module that
+    # records the arguments it receives: they are templated exactly as for the
+    # real module, so their types are what the Kubernetes API would get.
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "record_args.py").write_text(
+        "#!/usr/bin/python\n# WANT_JSON\nimport json, sys\n"
+        f"args = json.load(open(sys.argv[1]))\njson.dump(args, open({str(patched)!r}, 'w'))\n"
+        "print(json.dumps({'changed': True}))\n")
+    recorder = {key: value for key, value in restart_task.items() if key != "kubernetes.core.k8s"}
+    recorder["record_args"] = restart_task["kubernetes.core.k8s"]
     result = run(tmp_path, [recorder], {
         **source({"bundle.pem": bundle}),
         "_csi_driver_install_converged": True,
@@ -146,8 +149,10 @@ def restart(tmp_path, recorded, credential_version="42", bundle=PEM):
     assert result.returncode == 0, result.stdout + result.stderr
     if not patched.exists():
         return None
-    annotations = json.loads(patched.read_text())["spec"]["template"]["metadata"]["annotations"]
-    return {key: str(value) for key, value in annotations.items()}
+    annotations = json.loads(patched.read_text())["definition"]["spec"]["template"]["metadata"]["annotations"]
+    # Annotation values must reach the API as strings; compare without coercing.
+    assert all(isinstance(value, str) for value in annotations.values()), annotations
+    return annotations
 
 
 def test_a_changed_ca_bundle_alone_restarts_the_controller_once(tmp_path):

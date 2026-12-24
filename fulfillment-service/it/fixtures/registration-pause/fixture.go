@@ -71,17 +71,9 @@ type State struct {
 	ObjectUIDs     map[string]types.UID `json:"objectUIDs"`
 }
 
-type leaseDocument struct {
-	Version   int       `json:"version"`
-	RunID     string    `json:"runID"`
-	Tenant    string    `json:"tenant"`
-	Project   string    `json:"project"`
-	VMName    string    `json:"vmName"`
-	ArmedAt   time.Time `json:"armedAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	VMID      string    `json:"vmID"`
-	Released  bool      `json:"released"`
-}
+// leaseDocument shares the controller's lease schema so both sides always
+// agree on the JSON encoding and its content-addressed name.
+type leaseDocument = computeinstance.TestRegistrationLease
 
 type Fixture struct {
 	client clnt.Client
@@ -158,7 +150,11 @@ func Install(ctx context.Context, options Options) (*Fixture, error) {
 			f.state.LeaseUID = object.GetUID()
 		}
 		if err = f.checkpoint(); err != nil {
-			return f, err
+			// The object exists in Kubernetes but its UID may not be journaled.
+			// Attempt to delete it using the in-memory state to prevent an orphan.
+			uid := object.GetUID()
+			_ = f.client.Delete(ctx, object, clnt.Preconditions{UID: &uid})
+			return f, errors.New("cannot persist fixture checkpoint; the created object was removed; retry installation")
 		}
 	}
 	f.state.Flag = flagPrefix + f.state.Namespace + "/" + name + "@" + string(f.state.LeaseUID)

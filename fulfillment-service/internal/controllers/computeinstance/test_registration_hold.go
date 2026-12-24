@@ -48,7 +48,10 @@ type TestRegistrationHoldOptions struct {
 	Now       func() time.Time
 }
 
-type testRegistrationReservation struct {
+// TestRegistrationReservation is the immutable part of a lease document.
+// It is exported so the fixture helper can construct lease documents that
+// match the controller's schema without duplicating the definition.
+type TestRegistrationReservation struct {
 	Version   int       `json:"version"`
 	RunID     string    `json:"runID"`
 	Tenant    string    `json:"tenant"`
@@ -58,11 +61,17 @@ type testRegistrationReservation struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-type testRegistrationLease struct {
-	testRegistrationReservation
+// TestRegistrationLease is the full lease document including the mutable
+// binding and release fields. Exported for the fixture helper.
+type TestRegistrationLease struct {
+	TestRegistrationReservation
 	VMID     string `json:"vmID"`
 	Released bool   `json:"released"`
 }
+
+// Aliases for internal use.
+type testRegistrationReservation = TestRegistrationReservation
+type testRegistrationLease = TestRegistrationLease
 
 type testRegistrationHold struct {
 	mu sync.Mutex
@@ -79,7 +88,7 @@ func TestRegistrationHoldName(leaseJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return testRegistrationLeaseName(lease.testRegistrationReservation)
+	return testRegistrationLeaseName(lease.TestRegistrationReservation)
 }
 
 func testRegistrationLeaseName(reservation testRegistrationReservation) (string, error) {
@@ -176,7 +185,7 @@ func NewTestRegistrationHold(ctx context.Context, options TestRegistrationHoldOp
 	if err != nil {
 		return nil, err
 	}
-	name, err := testRegistrationLeaseName(lease.testRegistrationReservation)
+	name, err := testRegistrationLeaseName(lease.TestRegistrationReservation)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +197,7 @@ func NewTestRegistrationHold(ctx context.Context, options TestRegistrationHoldOp
 	}
 	return &testRegistrationHold{
 		TestRegistrationHoldOptions: options,
-		reservation:                 lease.testRegistrationReservation,
+		reservation:                 lease.TestRegistrationReservation,
 		uid:                         object.UID,
 		boundID:                     lease.VMID,
 		finished:                    lease.Released || !object.DeletionTimestamp.IsZero() || !options.Now().Before(lease.ExpiresAt),
@@ -235,7 +244,7 @@ func (h *testRegistrationHold) Held(ctx context.Context, instance *privatev1.Com
 		if err != nil {
 			return false, err
 		}
-		if name, nameErr := testRegistrationLeaseName(lease.testRegistrationReservation); nameErr != nil ||
+		if name, nameErr := testRegistrationLeaseName(lease.TestRegistrationReservation); nameErr != nil ||
 			name != h.ConfigMap.Name || (h.boundID != "" && lease.VMID != h.boundID) {
 			return false, errors.New("test registration hold reservation changed")
 		}

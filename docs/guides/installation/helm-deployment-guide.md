@@ -579,7 +579,8 @@ helm upgrade --install osac-infra ./charts/osac-infra \
 When bundled Keycloak is enabled, `osac-infra` reconciles the `osac-api`
 client scope, its audience mapper, and the scope's first-party client
 assignments during install and upgrade. This repairs an existing realm without
-requiring `keycloak.realmOverwrite`. When `keycloak.enabled` is `false`,
+re-importing it; Keycloak skips the startup import whenever the `osac` realm
+already exists. When `keycloak.enabled` is `false`,
 configure the same scope, mapper, and default-scope assignment in the external
 realm. If MCP token exchange fails, inspect the Keycloak hook job logs; the
 exchanged token must contain the `osac-api` audience.
@@ -874,7 +875,6 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `keycloak.route.hostname` | External route host name for Keycloak. The installation sets it. | `""` |
 | `keycloak.route.publicIngress` | Changes the Keycloak route from `passthrough` to `reencrypt` for clusters with publicly trusted ingress certificates. See [Infrastructure Configuration](#infrastructure-configuration). | `false` |
 | `keycloak.uiUrl` | Browser-facing OSAC UI URL registered for the `osac-ui` client's redirect URIs, `rootUrl`, and `webOrigins`. Required on OpenShift when bundled Keycloak and the UI are enabled; set it to the UI Route, `https://osac-ui-<namespace>.<cluster-domain>`. The default targets the kind `dev-full` UI, so an unset value makes login fail with `Invalid parameter: redirect_uri`. See [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris). | `http://ui.osac.localhost:8080` |
-| `keycloak.realmOverwrite` | Re-imports the realm definition on upgrade. | `true` |
 | `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.8.4` |
 | `keycloak.images.postgres` | Keycloak database image. | `postgresql-18-c10s` |
 | `osacNamespace` | Namespace that the `osac` platform release uses. `osac-infra` stamps cross-namespace resources with it. Set it to your namespace. | `osac` |

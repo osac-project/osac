@@ -71,6 +71,7 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 		secretsClient privatev1.SecretsClient
 		extRealm      *ExtRealmState
 		tenantName    string
+		tenantDomain  string
 		tenantID      string
 		idpAlias      string
 		osacIdpID     string
@@ -91,6 +92,7 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 
 		// Create a fresh OSAC tenant for each test.
 		tenantName = fmt.Sprintf("idp-login-%s", uuid.New())
+		tenantDomain = fmt.Sprintf("%s.example.com", tenantName)
 		createResp, err := tenantsClient.Create(ctx, privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
 				Metadata: privatev1.Metadata_builder{
@@ -106,6 +108,22 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 			}.Build())
 		})
 		waitForTenantSynced(ctx, tenantsClient, tenantID)
+
+		getTenantResp, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{
+			Id: tenantID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		tenant := getTenantResp.GetObject()
+		tenant.GetSpec().SetDomains([]string{tenantDomain})
+		updateTenantResp, updateErr := tenantsClient.Update(ctx, privatev1.TenantsUpdateRequest_builder{
+			Object: tenant,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.domains"},
+			},
+			Lock: true,
+		}.Build())
+		Expect(updateErr).ToNot(HaveOccurred())
+		Expect(updateTenantResp.GetObject().GetSpec().GetDomains()).To(Equal([]string{tenantDomain}))
 
 		// Create a temporary Keycloak realm that acts as the external IdP.
 		// Both the test runner and Keycloak pods inside Kind reach this realm via the
@@ -183,7 +201,7 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 		GinkgoHelper()
 		username = fmt.Sprintf("idp-user-%s", uuid.New())
 		password = uuid.New()
-		email := username + "@example.com"
+		email := fmt.Sprintf("%s@%s", username, tenantDomain)
 
 		// Step 1: create the user in the ext realm with real credentials.
 		extUserID, err := extRealm.AddUser(ctx, username, password, email, groups...)
@@ -443,6 +461,31 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 		Expect(token).ToNot(BeEmpty())
 		Expect(upstreamQuery["acr_values"]).To(Equal([]string{"urn:example:configured-mfa"}))
 		Expect(upstreamQuery).ToNot(HaveKey(requestParamName))
+	})
+
+	It("Routes by the e-mail domain without a Keycloak IdP alias", func() {
+		code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet,
+			fmt.Sprintf("/identity-provider/instances/%s", url.PathEscape(idpAlias)), nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(code).To(Equal(http.StatusOK))
+		var keycloakProvider struct {
+			Config map[string]string `json:"config"`
+		}
+		Expect(json.Unmarshal(body, &keycloakProvider)).To(Succeed())
+		Expect(keycloakProvider.Config).To(HaveKeyWithValue(
+			"kc.org.broker.redirect.mode.email-matches", "true",
+		))
+		Expect(keycloakProvider.Config).To(HaveKeyWithValue("kc.org.domain", "ANY"))
+
+		username, password := provisionUser(ctx, tenantName, idpAlias)
+		email := fmt.Sprintf("%s@%s", username, tenantDomain)
+
+		token, loginErr := tool.simulateOIDCLoginWithRequestParams(
+			ctx, "osac-cli", "http://localhost", "", "", username, password,
+			url.Values{"login_hint": {email}}, nil,
+		)
+		Expect(loginErr).ToNot(HaveOccurred())
+		Expect(token).ToNot(BeEmpty())
 	})
 
 	It("Scopes IdP user access to their tenant", func() {

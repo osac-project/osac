@@ -43,6 +43,18 @@ var _ = Describe("Keycloak identity provider conversion", func() {
 		Expect(keycloakProvider.Config).To(HaveKeyWithValue(keycloakHideIdPWhenOrganizationUnknown, "true"))
 	})
 
+	It("sets organization email-domain routing for providers", func() {
+		keycloakProvider := toKeycloakIdentityProvider(&IdentityProvider{
+			Alias:  "tenant-example",
+			Config: map[string]string{"clientId": "example-client"},
+		})
+
+		Expect(keycloakProvider.Config).To(HaveKeyWithValue(
+			"kc.org.broker.redirect.mode.email-matches", "true",
+		))
+		Expect(keycloakProvider.Config).To(HaveKeyWithValue("kc.org.domain", "ANY"))
+	})
+
 	It("does not expose the visibility setting as provider-specific config", func() {
 		provider := fromKeycloakIdentityProvider(&keycloakIdentityProvider{
 			Alias:      "tenant-example",

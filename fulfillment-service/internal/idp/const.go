@@ -22,6 +22,14 @@ const realmManagementClientID = "realm-management"
 // email resolves to their organization.
 const keycloakHideIdPWhenOrganizationUnknown = "kc.org.broker.login.hide-when-org-unknown"
 
+// Organization-linked IdPs use Keycloak's supported email-match routing. "ANY"
+// lets the IdP serve every domain configured on the organization.
+const (
+	keycloakIdPRedirectByEmail       = "kc.org.broker.redirect.mode.email-matches"
+	keycloakOrganizationDomainConfig = "kc.org.domain"
+	keycloakAnyOrganizationDomain    = "ANY"
+)
+
 // Authorization group constants for hierarchical project access control. These define the group
 // names used in Keycloak organization groups. The "system:" prefix prevents collisions with
 // user-created project names, since the colon character is not valid in DNS labels.

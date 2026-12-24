@@ -329,6 +329,8 @@ func toKeycloakIdentityProvider(idpProvider *IdentityProvider) *keycloakIdentity
 	// Keycloak defaults this to false, exposing the provider before its
 	// organization can be resolved from the user's email domain.
 	config[keycloakHideIdPWhenOrganizationUnknown] = "true"
+	config[keycloakIdPRedirectByEmail] = "true"
+	config[keycloakOrganizationDomainConfig] = keycloakAnyOrganizationDomain
 
 	return &keycloakIdentityProvider{
 		Alias:       idpProvider.Alias,
@@ -346,6 +348,8 @@ func fromKeycloakIdentityProvider(kcIdp *keycloakIdentityProvider) *IdentityProv
 	}
 	config := maps.Clone(kcIdp.Config)
 	delete(config, keycloakHideIdPWhenOrganizationUnknown)
+	delete(config, keycloakIdPRedirectByEmail)
+	delete(config, keycloakOrganizationDomainConfig)
 
 	return &IdentityProvider{
 		Alias:       kcIdp.Alias,

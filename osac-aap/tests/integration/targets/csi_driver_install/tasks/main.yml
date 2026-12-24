@@ -679,9 +679,29 @@
             client-secret: "{{ _rotated_client_secret }}"
       no_log: true
 
+    - name: Rotate the fixture CA bundle before the converged dispatch
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: "rotated fixture CA bundle for the csi_driver_install target\n"
+
     - name: Call csi_driver_install role with only the node-local provider (lvms)
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
+
+    - name: Read the CA bundle copy in the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _rotated_ca_copy_check
 
     - name: Read installed csi-driver release after the lvms-only re-dispatch
       kubernetes.core.helm_info:
@@ -728,16 +748,34 @@
           - >-
             _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-credentials-version']
             == _rotated_source_check.resources[0].metadata.resourceVersion
+          - >-
+            _rotated_ca_copy_check.resources[0].data['bundle.pem']
+            == 'rotated fixture CA bundle for the csi_driver_install target\n'
+          - >-
+            _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-ca-bundle-digest']
+            == 'sha256:' ~ ('rotated fixture CA bundle for the csi_driver_install target\n' | hash('sha256'))
         quiet: true
         fail_msg: >-
           The converged re-dispatch must skip the Helm upgrade yet refresh the rotated
           credential copy and restart the controller
           (revision before={{ _driver_release_before_noop_dispatch.status.revision | default('none') }},
           after={{ _driver_release_after_noop_dispatch.status.revision | default('none') }}).
-        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and restarted the controller"
+        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and CA bundle and restarted the controller"
 
     - name: Restore the fixture fulfillment credential Secret
       ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
+
+    - name: Restore the fixture CA bundle
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: "fixture CA bundle for the csi_driver_install target\n"
 
 # ── Test 4.7: A dispatch without complete fulfillment configuration must
 # fail at the role's fail-fast guard, before any cluster mutation: no

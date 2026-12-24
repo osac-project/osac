@@ -423,22 +423,25 @@
           {% endif -%}
           {{ _ns.ok | bool }}
 
-# The driver reads the credential Secret file once at startup, so a rotated
-# credential copied onto a converged release would never reach the running
-# controller: the Helm upgrade that would restart the pods is skipped. To
-# close that gap in a retry-safe way, the controller's pod template records
-# the identity (the source Secret's resourceVersion) of the credential it
-# was last started with. Every converged dispatch compares that recorded
-# identity with the source Secret read above: when they differ — a rotation
-# the running pods never picked up, a failed restart from an earlier
-# dispatch, or a missing record after a Helm upgrade replaced the template —
-# the comparison still fires, so patching the template annotation rolls the
-# pods and they re-read the credential. Keying on the comparison rather
-# than the copy task's changed status makes a failed patch retry cleanly:
-# the next dispatch sees the stale record again and patches once more. When
-# the record matches, the pods keep running undisturbed. The annotation is
-# dropped by the next Helm upgrade, which is harmless: an upgrade restarts
-# the pods regardless.
+# The driver reads the credential Secret file and the CA bundle file once at
+# startup, so a rotated credential or bundle copied onto a converged release
+# would never reach the running controller: the Helm upgrade that would
+# restart the pods is skipped. To close that gap in a retry-safe way, the
+# controller's pod template records what it was last started with: the
+# source Secret's resourceVersion, and a sha256 of the CA bundle content.
+# The bundle is keyed on its content rather than the ConfigMap's
+# resourceVersion because trust-manager can rewrite the ConfigMap without
+# changing the bundle, and identical content must never restart anything.
+# Every converged dispatch compares both records with the sources read above:
+# when either differs — a rotation the running pods never picked up, a failed
+# restart from an earlier dispatch, or missing records after a Helm upgrade
+# replaced the template — one patch updates both annotations, so one rotation
+# is one rollout and the pods re-read both files. Keying on the comparison
+# rather than the copy tasks' changed status makes a failed patch retry
+# cleanly: the next dispatch sees the stale record again and patches once
+# more. When both records match, the pods keep running undisturbed. The
+# annotations are dropped by the next Helm upgrade, which is harmless: an
+# upgrade restarts the pods regardless.
 - name: Read the controller Deployment on a converged dispatch
   kubernetes.core.k8s_info:
     api_version: apps/v1
@@ -484,7 +487,19 @@
     - _csi_driver_install_converged | default(false)
     - _csi_driver_install_controller_for_rotation.resources | default([]) | length != 1
 
-- name: Restart the controller when its recorded credential identity lags the source Secret
+# Both records are compared as strings, and the sha256: prefix keeps the
+# digest one: templating can turn an all-digit value into a number, which
+# would never equal the string annotation and restart on every dispatch.
+- name: Restart the controller when its recorded credential or CA bundle lags the source
+  vars:
+    _csi_driver_install_recorded: >-
+      {{ _csi_driver_install_controller_for_rotation.resources[0].spec.template.metadata.annotations
+         | default({}, true) }}
+    _csi_driver_install_credentials_version: >-
+      {{ _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion | string }}
+    _csi_driver_install_ca_bundle_digest: >-
+      sha256:{{ _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]
+                | hash('sha256') }}
   kubernetes.core.k8s:
     state: patched
     definition:
@@ -497,17 +512,18 @@
         template:
           metadata:
             annotations:
-              osac.openshift.io/fulfillment-credentials-version: >-
-                {{ _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion }}
+              osac.openshift.io/fulfillment-credentials-version: "{{ _csi_driver_install_credentials_version }}"
+              osac.openshift.io/fulfillment-ca-bundle-digest: "{{ _csi_driver_install_ca_bundle_digest }}"
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
     - _csi_driver_install_converged | default(false)
     - _csi_driver_install_controller_for_rotation.resources | default([]) | length == 1
     - >-
-      ((_csi_driver_install_controller_for_rotation.resources[0].spec.template.metadata.annotations
-        | default({})).get('osac.openshift.io/fulfillment-credentials-version') | default(''))
-      != _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion
+      (_csi_driver_install_recorded.get('osac.openshift.io/fulfillment-credentials-version') | default('') | string)
+      != (_csi_driver_install_credentials_version | string)
+      or (_csi_driver_install_recorded.get('osac.openshift.io/fulfillment-ca-bundle-digest') | default(''))
+      != _csi_driver_install_ca_bundle_digest
 
 # Skipped entirely when zero csi-driver-servable providers are dispatched, and
 # when a dispatch is already fully converged (see the pre-check above). The

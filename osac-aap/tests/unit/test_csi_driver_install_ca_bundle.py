@@ -5,6 +5,7 @@ required volume, and nothing else puts it there, so the role copies it from
 the platform namespace on every dispatch.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -111,6 +112,61 @@ def test_a_missing_source_bundle_fails_clearly(tmp_path, data):
     assert result.returncode != 0
     assert "osac/ca-bundle" in result.stdout
     assert "bundle.pem" in result.stdout
+
+
+CREDENTIALS = "osac.openshift.io/fulfillment-credentials-version"
+CA_DIGEST = "osac.openshift.io/fulfillment-ca-bundle-digest"
+NEW_PEM = PEM.replace("MIIB", "MIIC")
+
+
+def sha256(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def restart(tmp_path, recorded, credential_version="42", bundle=PEM):
+    """The annotations the converged restart task patches, or None when it does not patch."""
+    restart_task = next(t for t in flat_tasks() if (t.get("name") or "").startswith("Restart the controller when"))
+    patched = tmp_path / "patched.json"
+    # The task as written, with the Kubernetes patch recorded to a file
+    # instead: its own when and vars decide whether it runs.
+    recorder = {key: value for key, value in restart_task.items() if key not in ("name", "kubernetes.core.k8s")}
+    recorder["block"] = [
+        {"name": "Template the patch", "ansible.builtin.set_fact": {
+            "_patch": restart_task["kubernetes.core.k8s"]["definition"]}},
+        {"name": "Record the patch", "ansible.builtin.copy": {
+            "dest": str(patched), "mode": "0600", "content": "{{ _patch | to_json }}"}},
+    ]
+    result = run(tmp_path, [recorder], {
+        **source({"bundle.pem": bundle}),
+        "_csi_driver_install_converged": True,
+        "_csi_driver_install_fulfillment_secret_info": {"resources": [{"metadata": {"resourceVersion": credential_version}}]},
+        "_csi_driver_install_controller_for_rotation": {"resources": [
+            {"spec": {"template": {"metadata": {"annotations": recorded}}}}]},
+    })
+    assert result.returncode == 0, result.stdout + result.stderr
+    if not patched.exists():
+        return None
+    annotations = json.loads(patched.read_text())["spec"]["template"]["metadata"]["annotations"]
+    return {key: str(value) for key, value in annotations.items()}
+
+
+def test_a_changed_ca_bundle_alone_restarts_the_controller_once(tmp_path):
+    annotations = restart(tmp_path, {CREDENTIALS: "42", CA_DIGEST: sha256(PEM)}, bundle=NEW_PEM)
+    assert annotations == {CREDENTIALS: "42", CA_DIGEST: sha256(NEW_PEM)}
+
+
+def test_nothing_changed_does_not_restart(tmp_path):
+    assert restart(tmp_path, {CREDENTIALS: "42", CA_DIGEST: sha256(PEM)}) is None
+
+
+def test_a_changed_credential_alone_still_restarts(tmp_path):
+    annotations = restart(tmp_path, {CREDENTIALS: "41", CA_DIGEST: sha256(PEM)})
+    assert annotations == {CREDENTIALS: "42", CA_DIGEST: sha256(PEM)}
+
+
+def test_a_fresh_install_records_both_in_one_restart(tmp_path):
+    annotations = restart(tmp_path, {})
+    assert annotations == {CREDENTIALS: "42", CA_DIGEST: sha256(PEM)}
 
 
 def test_a_present_source_bundle_passes(tmp_path):

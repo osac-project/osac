@@ -31,7 +31,7 @@ message PriceEstimateConfiguration {
   oneof service {
     option (buf.validate.oneof).required = true;
 
-    // A selected VMaaS catalog item and its explicit billable values.
+    // A selected VMaaS catalog item and any billable values supplied by the caller.
     ComputeInstancePriceEstimate compute_instance = 2;
 
     // A selected CaaS catalog item and its explicit node-set values.
@@ -48,7 +48,8 @@ message ComputeInstancePriceEstimate {
   // Visible VMaaS catalog item used for the estimate.
   ComputeInstanceCatalogItemReference catalog_item = 1 [(buf.validate.field).required = true];
 
-  // Explicit selected instance type when the catalog policy allows a choice.
+  // Instance type selected by the caller, if allowed by the catalog policy. Omit to use the catalog item's locked
+  // value or default, or the linked template's default when there is no instance type policy.
   InstanceTypeReference instance_type = 2;
 
   // Additional disks selected for the estimate. Omit to use the catalog item's locked value or default; set `items`

@@ -1093,47 +1093,62 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		}, computeClient, volumesClient
 	}
 
-	DescribeTable("registers only CSP-managed and LVMS disks before creating the CR", func(cspManaged, lvms bool) {
+	Describe("routing disk registration by storage backend", func() {
 		ctx := context.Background()
-		instance := newInstance()
-		volumes := &registrationVolumesClient{}
-		f, stored, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
-		bootProvider := "pure"
-		if lvms {
-			bootProvider = "lvms"
-		}
-		f.storageBackendsClient = diskRegistrationTestBackendsClient{specs: map[string]*privatev1.StorageBackendSpec{
-			"boot-tier-id":     {Provider: bootProvider, CspManaged: cspManaged},
-			"fast-tier-id":     {Provider: "pure"},
-			"capacity-tier-id": {Provider: "pure"},
-		}}
-		volumes.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
-			Expect(request.GetObject().GetMetadata().GetName()).To(HaveSuffix("-boot"))
-			return privatev1.VolumesCreateResponse_builder{
-				Object: registrationTestVolume(request, "volume-boot", "system"),
-			}.Build(), nil
-		}
+		var (
+			instance     *privatev1.ComputeInstance
+			volumes      *registrationVolumesClient
+			f            *function
+			stored       *registrationComputeInstancesClient
+			hub          clnt.Client
+			backendSpecs map[string]*privatev1.StorageBackendSpec
+		)
 
-		Expect(f.run(ctx, instance)).To(Succeed())
-		resources := &osacv1alpha1.ComputeInstanceList{}
-		Expect(hub.List(ctx, resources)).To(Succeed())
-		Expect(resources.Items).To(HaveLen(1))
-		if cspManaged || lvms {
+		BeforeEach(func() {
+			instance = newInstance()
+			volumes = &registrationVolumesClient{}
+			f, stored, hub = newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+			backendSpecs = map[string]*privatev1.StorageBackendSpec{
+				"boot-tier-id":     {Provider: "pure"},
+				"fast-tier-id":     {Provider: "pure"},
+				"capacity-tier-id": {Provider: "pure"},
+			}
+			f.storageBackendsClient = diskRegistrationTestBackendsClient{specs: backendSpecs}
+		})
+
+		DescribeTable("registers only the directly managed boot disk when using mixed backends", func(provider string, cspManaged bool) {
+			backendSpecs["boot-tier-id"] = &privatev1.StorageBackendSpec{Provider: provider, CspManaged: cspManaged}
+			volumes.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+				Expect(request.GetObject().GetMetadata().GetName()).To(HaveSuffix("-boot"))
+				return privatev1.VolumesCreateResponse_builder{
+					Object: registrationTestVolume(request, "volume-boot", "system"),
+				}.Build(), nil
+			}
+
+			Expect(f.run(ctx, instance)).To(Succeed())
+			resources := &osacv1alpha1.ComputeInstanceList{}
+			Expect(hub.List(ctx, resources)).To(Succeed())
+			Expect(resources.Items).To(HaveLen(1))
 			Expect(volumes.createRequests).To(HaveLen(1))
 			Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
 			Expect(stored.object.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(registrationStates(stored.object)).To(HaveKey("boot"))
 			Expect(registrationStates(stored.object)).To(HaveLen(1))
-		} else {
+		},
+			Entry("CSP-managed tier alongside OSAC CSI tiers", "pure", true),
+			Entry("LVMS tier alongside OSAC CSI tiers", "lvms", false),
+		)
+
+		It("creates the CR without registering volumes when all disks use OSAC CSI", func() {
+			Expect(f.run(ctx, instance)).To(Succeed())
+			resources := &osacv1alpha1.ComputeInstanceList{}
+			Expect(hub.List(ctx, resources)).To(Succeed())
+			Expect(resources.Items).To(HaveLen(1))
 			Expect(volumes.createRequests).To(BeEmpty())
 			Expect(stored.object.GetStatus().GetVolumes()).To(BeEmpty())
 			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
-		}
-	},
-		Entry("CSP-managed tier alongside OSAC CSI tiers", true, false),
-		Entry("LVMS tier alongside OSAC CSI tiers", false, true),
-		Entry("OSAC CSI only", false, false),
-	)
+		})
+	})
 
 	It("refreshes the owned Volume IDs and preserves the registered boot disk mapping", func() {
 		By("creating a workload with a CSP-managed boot disk and OSAC CSI additional disks")

@@ -279,6 +279,11 @@ jobs:
             osac-metering/metering-service/Containerfile \
             bare-metal-fulfillment-operator/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+      - name: Enable the CaaS execution image build cache
+        id: caas-ee-cache
+        if: inputs.kind == 'it-caas'
+        continue-on-error: true
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5  # v4.1.0
       - name: Prepare CaaS integration environment
         if: inputs.kind == 'it-caas'
         env:
@@ -287,12 +292,19 @@ jobs:
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           EXTRA_VALUES: ${{ inputs.extra_values }}
+          EE_BUILD_CACHE: ${{ steps.caas-ee-cache.outcome == 'success' }}
+          # The default leg of the Integration Tests workflow alone publishes the shared cache.
+          EE_BUILD_CACHE_WRITE: >-
+            ${{ github.workflow == 'Integration Tests' && inputs.test_suites == ''
+                && (inputs.commit == '' || inputs.commit == github.sha) }}
         run: |
+          started=$SECONDS
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
             PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
             EXTRA_VALUES="${EXTRA_VALUES}"
+          printf '\nCaaS environment preparation: %s s\n' "$((SECONDS - started))" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Run CaaS integration tests
         if: inputs.kind == 'it-caas'

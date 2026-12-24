@@ -121,7 +121,7 @@ Run prepared OSAC UI Playwright flows. Run prepare-setup-for-ui-run.sh first.
 
 Flow tags:
   vmaas_all  - all VMaaS flows (happy basic, resize and storage)
-  vmaas_storage - VM storage UI checks; automatic mode provisions prerequisites and tenants, fixture mode uses pre-provisioned ones
+  vmaas_storage - VM storage UI checks with automatic prerequisite and tenant provisioning
   vmaas_full_happy_basic - complete VMaaS happy basic flow (no features, includes creation of all requires resources, create VM, delete VM and delete all pre-created resources)
   vmaas_resize - complete VM resize flow and cleanup
   create_pre-resources, delete_pre-resources, full_pre-resources - infrastructure resource group: create and delete resources requred for VM creation

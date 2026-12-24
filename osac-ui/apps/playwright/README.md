@@ -254,14 +254,11 @@ provider networking is enabled, an available ExternalIP pool are also required.
 `vmaas-all-full-flows` aggregates the happy, resize, and `vmaas-storage`
 projects. Storage runs after the other full flows and behaves like the other
 vmaas flows — it uses automatic provisioning via the provider and identity-
-provider administrators (`OSAC_STORAGE_E2E_AUTO_TENANTS`,
-`OSAC_STORAGE_E2E_AUTO_PREREQUISITES` with the corresponding `ALLOW_*`
-flags). Until the admin RBAC issue is fixed, prepare once with
-`prepare-setup-for-ui-run.sh` and the suite reports Not run / Blocked via
-`test.skip`. See the [storage suite](../e2e-tests/README.md#vm-storage-suite)
-for fixture variables, quota, capacity, and cleanup requirements.
-`--tag=vmaas_storage` supports both automatic provisioning and externally
-prepared fixtures.
+provider administrators. On a deployment whose provider admin can write the
+private API, the storage cases run end to end; on one where it cannot, they
+report Not run / Blocked via `test.skip`. See the
+[storage suite](../e2e-tests/README.md#vm-storage-suite) for credentials,
+quota, capacity, and cleanup requirements.
 
 The VM power-actions test (`lifecycle.vm.spec.ts`, project
 `vm-flow-power-actions`) is not part of the happy flow. It stops, starts, and

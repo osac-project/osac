@@ -122,6 +122,7 @@
   "At least one node set is required": "At least one node set is required",
   "At least one node set is required when this field is locked": "At least one node set is required when this field is locked",
   "At least one secret entry is required": "At least one secret entry is required",
+  "At least one security group is required": "At least one security group is required",
   "At least one user is required": "At least one user is required",
   "At limit": "At limit",
   "Attach": "Attach",

@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useMemo } from 'react';
 import { Alert, AlertActionLink, Modal } from '@patternfly/react-core';
 
-import { useDownloadKubeconfig } from '@osac/ui-components/api/v1/cluster';
+import { useDownloadKubeconfig } from '@osac/ui-components/components/Cluster/cluster';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 

@@ -4046,7 +4046,7 @@ func (b0 EditableBareMetalNetworkAttachmentList_builder) Build() *EditableBareMe
 	return m0
 }
 
-// Wraps add-on operator references for use in a field policy.
+// Wraps a complete list of add-on operator references.
 type AddOnOperatorReferenceList struct {
 	state            protoimpl.MessageState     `protogen:"opaque.v1"`
 	xxx_hidden_Items *[]*AddOnOperatorReference `protobuf:"bytes,1,rep,name=items,proto3"`

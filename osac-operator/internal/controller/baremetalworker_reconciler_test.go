@@ -80,12 +80,10 @@ var _ = Describe("Worker instance status", Label("baremetalworker"), func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, co)).To(Succeed())
-		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, co)).To(Succeed()) })
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, co))).To(Succeed()) })
 		co.Status.Workers = []osacv1alpha1.WorkerStatus{{
 			Name: "worker-slot", NodeSet: "vm-workers", Kind: osacv1alpha1.WorkerKindComputeInstance,
-			Instance: osacv1alpha1.WorkerInstanceReference{
-				Name: "worker-slot", ID: "compute-id",
-			},
+			Instance:    osacv1alpha1.WorkerInstanceReference{Name: "worker-slot", ID: "compute-id"},
 			CreateState: osacv1alpha1.WorkerCreateStateAttempted,
 			Phase:       "Provisioning", CreationTimestamp: metav1.Now(),
 		}}
@@ -113,6 +111,39 @@ var _ = Describe("Worker instance status", Label("baremetalworker"), func() {
 		Entry("kind", osacv1alpha1.WorkerKind("Other"), osacv1alpha1.WorkerCreateStateAttempted),
 		Entry("Create state", osacv1alpha1.WorkerKindComputeInstance, osacv1alpha1.WorkerCreateState("Rejected")),
 	)
+
+	It("cleans recorded VM workers through the shared finalizer after the desired node set is removed", func() {
+		fc := newWorkerFulfillmentStub()
+		fc.AddCluster(privatev1.Cluster_builder{Id: "vm-cluster", Metadata: privatev1.Metadata_builder{Tenant: "tenant"}.Build()}.Build())
+		r := baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme, fc, nil, events.NewFakeRecorder(30), testNamespace)
+		workers := co.Status.Workers
+		co.Labels = map[string]string{"osac.openshift.io/clusterorder-uuid": "vm-cluster"}
+		co.Annotations = map[string]string{"osac.openshift.io/tenant": "tenant"}
+		co.Finalizers = append(co.Finalizers, "osac.openshift.io/baremetalworker-finalizer")
+		co.Spec.NodeRequests = nil
+		Expect(k8sClient.Update(ctx, co)).To(Succeed())
+		co.Status.Workers = workers
+		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+		fc.computes["compute-id"] = privatev1.ComputeInstance_builder{
+			Id: "compute-id", Metadata: privatev1.Metadata_builder{
+				Name: "worker-slot", Tenant: "tenant",
+				Labels:      map[string]string{"osac.openshift.io/cluster-order": co.Name},
+				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
+			}.Build(), Status: privatev1.ComputeInstanceStatus_builder{}.Build(),
+		}.Build()
+		Expect(k8sClient.Delete(ctx, co)).To(Succeed())
+		for range 6 {
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		stored := &osacv1alpha1.ClusterOrder{}
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), stored))).To(BeTrue())
+		Expect(fc.ComputeCalls()).To(ContainElement("Delete:compute-id"))
+		Expect(fc.CreateCalls()).To(BeEmpty())
+		Expect(fc.GetCalls()).To(BeEmpty())
+		Expect(fc.ListCalls()).To(BeEmpty())
+		Expect(fc.DeleteCalls()).To(BeEmpty())
+	})
 })
 
 var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalworker"), func() {
@@ -1354,7 +1385,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		// reconcileWorkers — which fails on Create.
 		_, err = runReconcile("bmw-unavail")
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("creating BMI"))
+		Expect(err.Error()).To(ContainSubstring("creating instance"))
 	})
 
 	It("updates status.workers with phase WaitingForAgent", func() {
@@ -2718,14 +2749,15 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		Expect(co.Status.Workers[1].Name).To(Equal(failed.Name))
 		Expect(co.Status.Workers[1].Instance.Name).To(Equal(failed.Instance.Name))
 		Expect(co.Status.Workers[1].Phase).To(Equal("Failed"))
-		Expect(co.Status.Workers[1].NextRetryTime).ToNot(BeNil())
-		_, err = runReconcile("bmw-scalefail") // The independent reservation still converges.
+		Expect(co.Status.Workers[1].NextRetryTime).To(BeNil())
+		_, err = runReconcile("bmw-scalefail") // Create the independent reservation.
 		Expect(err).ToNot(HaveOccurred())
 		_, err = runReconcile("bmw-scalefail")
 		Expect(err).ToNot(HaveOccurred())
 
 		co = getClusterOrder("bmw-scalefail")
 		Expect(co.Status.Workers).To(HaveLen(3))
+		Expect(co.Status.Workers[1].NextRetryTime).NotTo(BeNil())
 		Expect(co.Status.Workers).To(ContainElement(healthy))
 		Expect(co.Status.Workers).To(ContainElement(SatisfyAll(
 			HaveField("Name", failed.Name),

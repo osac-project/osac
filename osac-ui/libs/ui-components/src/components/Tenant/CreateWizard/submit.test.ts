@@ -253,7 +253,6 @@ describe('submitTenantWizard', () => {
       warning: {
         state: 'failed',
         message: assignmentChangedMessage(t),
-        operation: 'reassigned',
       },
     });
   });
@@ -296,7 +295,6 @@ describe('submitTenantWizard', () => {
         state: 'failed',
         message:
           'This billing account is no longer active. The lists have been refreshed. Choose an active account.',
-        operation: 'reassigned',
       },
     });
   });

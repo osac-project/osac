@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -194,16 +195,14 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 		err = t.update(ctx)
 	}
 	var reconcileRetryErr error
-	var secretErr *controllers.SSHKeyResolutionError
-	var userDataErr *controllers.UserDataResolutionError
-	if errors.As(err, &secretErr) {
+	if secretErr, ok := errors.AsType[*controllers.SSHKeyResolutionError](err); ok {
 		if !secretErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
 			return controllers.RequeueAfter(err, controllers.SSHKeyResolutionRetryDelay)
 		}
 		t.setSecretResolutionFailed(oldBareMetalInstance, secretErr.Reason, messageFailureSSHKey)
-	} else if errors.As(err, &userDataErr) {
+	} else if userDataErr, ok := errors.AsType[*controllers.UserDataResolutionError](err); ok {
 		if !userDataErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
@@ -266,10 +265,8 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		object = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: t.hubNamespace,
-				Name:      fmt.Sprintf("%s%s", objectPrefix, t.bareMetalInstance.GetId()),
-			},
+			Namespace: t.hubNamespace,
+			Name:      fmt.Sprintf("%s%s", objectPrefix, t.bareMetalInstance.GetId()),
 		}
 	}
 	storedNetworkAttachments := slices.Clone(object.Spec.NetworkAttachments)
@@ -387,10 +384,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 			if err = t.rejectDeleteIfProjectedHostReferenced(ctx); err != nil {
 				return controllers.RequeueAfter(err, time.Second)
 			}
-			t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-			t.updateCondition(
-				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+			t.setDeleting()
 			if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 				return err
 			}
@@ -408,10 +402,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 		if err = t.rejectDeleteIfProjectedHostReferenced(ctx); err != nil {
 			return controllers.RequeueAfter(err, time.Second)
 		}
-		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+		t.setDeleting()
 		t.r.logger.DebugContext(
 			ctx,
 			"Bare metal instance doesn't exist",
@@ -433,10 +424,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err = t.rejectDeleteIfFabricDomainReferencesHost(ctx, object); err != nil {
 		return controllers.RequeueAfter(err, time.Second)
 	}
-	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-	t.updateCondition(
-		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+	t.setDeleting()
 	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 		return err
 	}
@@ -627,6 +615,30 @@ func (t *task) removeFinalizer() {
 			return item == finalizers.Controller
 		})
 		t.bareMetalInstance.GetMetadata().SetFinalizers(list)
+	}
+}
+
+func (t *task) setDeleting() {
+	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+
+	// Provisioning progress is no longer active after deletion is accepted.
+	// Preserve successful and terminal outcomes, but do not present an in-flight
+	// provisioning stage while deprovisioning keeps the record in DELETING.
+	for _, condition := range t.bareMetalInstance.GetStatus().GetConditions() {
+		if condition.GetType() != privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED ||
+			condition.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE {
+			continue
+		}
+		switch condition.GetReason() {
+		case string(bmfov1alpha1.StageHostAllocation),
+			string(bmfov1alpha1.StageProvisioning),
+			string(bmfov1alpha1.StageNetworkSetup):
+			t.updateCondition(condition.GetType(), condition.GetStatus(), "", "")
+		}
+		return
 	}
 }
 
@@ -1259,9 +1271,7 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 
 	instanceType := instanceTypeResp.GetObject()
 	if instanceType.GetSpec().HasHostLabelSelector() {
-		for key, value := range instanceType.GetSpec().GetHostLabelSelector().GetMatchLabels() {
-			object.Spec.Selector.HostSelector[key] = value
-		}
+		maps.Copy(object.Spec.Selector.HostSelector, instanceType.GetSpec().GetHostLabelSelector().GetMatchLabels())
 	}
 
 	// Validate that HostSelector is non-empty after resolving from instance type or template.

@@ -105,10 +105,18 @@ func (r *VirtualNetworkReconciler) create(ctx context.Context, vn *v1alpha1.Virt
 				}
 				return nil
 			}
-			return req, true
+			// A standalone NetworkClass has no Fabric Manager, so the
+			// Kubernetes create is the only one that runs.
+			return req, hasFabric(vn)
 		},
 		func() (networktask.Request, bool) {
-			return taskRequest(vn, kindVirtualNetwork, networktask.CreateVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, input), hasKubernetes(vn)
+			req := taskRequest(vn, kindVirtualNetwork, networktask.CreateVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, input)
+			// The Fabric create stores the input before the first status write.
+			// A standalone NetworkClass runs no Fabric create, so this one does.
+			if !hasFabric(vn) {
+				req.BeforeLaunch = store
+			}
+			return req, hasKubernetes(vn)
 		},
 	)
 	if err != nil {

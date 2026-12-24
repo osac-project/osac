@@ -33,6 +33,7 @@ var _ = Describe("Keycloak identity provider conversion", func() {
 
 		Expect(keycloakProvider.Config).To(HaveKeyWithValue(keycloakHideIdPWhenOrganizationUnknown, "true"))
 		Expect(keycloakProvider.Config).To(HaveKeyWithValue("clientId", "example-client"))
+		Expect(keycloakProvider.TrustEmail).To(BeTrue())
 		Expect(provider.Config).To(HaveKeyWithValue(keycloakHideIdPWhenOrganizationUnknown, "false"))
 	})
 

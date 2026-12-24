@@ -207,7 +207,7 @@ test('returns from subscription cancel and save, follows a saved notification af
     })
     .click();
   await page.getByRole('button', { name: 'View subscription', exact: true }).click();
-  await expect(page).toHaveURL(details);
+  await expect(page).toHaveURL(grid.shell ? `${details}?subscription-api=provider` : details);
   await page.getByRole('button', { name: 'Actions for Research access' }).click();
   await page.getByRole('menuitem', { name: 'Delete' }).click();
   await page.getByLabel(/^Type .* to confirm/).fill('Research access');

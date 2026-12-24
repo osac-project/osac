@@ -332,8 +332,9 @@ as follows:
   Retry-safe persistence and orphan cleanup remain tracked by
   [OSAC-6655](https://redhat.atlassian.net/browse/OSAC-6655).
 - **CaaS workers:** worker BareMetalInstances live in tenant `system` and
-  record their Cluster in status. The agent registration timeout (30 minutes)
-  starts at the latest of the attempt start, the BMI network-ready time and
+  record their Cluster in status. The agent registration timeout (45 minutes
+  by default, configurable via `agentRegistration.timeout`) starts at the
+  latest of the attempt start, the BMI network-ready time and
   the management publication, so network setup time does not count against it.
 
 ## Networking reference coverage boundaries

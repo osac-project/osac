@@ -174,8 +174,8 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	catalogItem, err := lookup.FindScopedOrShared(ctx, c.args.catalogItem, "bare metal instance catalog item",
 		func(filter string, limit int32) ([]*publicv1.BareMetalInstanceCatalogItem, error) {
 			resp, err := catalogItemsClient.List(ctx, publicv1.BareMetalInstanceCatalogItemsListRequest_builder{
-				Filter: proto.String(filter),
-				Limit:  proto.Int32(limit),
+				Filter: new(filter),
+				Limit:  new(limit),
 			}.Build())
 			if err != nil {
 				return nil, fmt.Errorf("failed to list catalog items: %w", err)
@@ -246,7 +246,7 @@ func (c *runnerContext) buildSpec(catalogItemID, catalogItemTenant string, exter
 		spec.SecureBoot = secureBoot
 	}
 	if externalIPAttachmentSet {
-		spec.AutoExternalIpAttachment = proto.Bool(c.args.externalIPAttachment)
+		spec.AutoExternalIpAttachment = new(c.args.externalIPAttachment)
 	}
 
 	if err := c.applyNetworkingFlags(&spec); err != nil {
@@ -359,7 +359,7 @@ func (c *runnerContext) applyNetworkingFlags(spec *publicv1.BareMetalInstanceSpe
 
 func (c *runnerContext) applyUserDataFlags(spec *publicv1.BareMetalInstanceSpec_builder) {
 	if c.args.userData != "" {
-		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: proto.String(c.args.userData)}.Build()
+		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: new(c.args.userData)}.Build()
 	}
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
@@ -392,7 +392,7 @@ func parseBareMetalNetworkAttachmentFlag(s string) (*publicv1.BareMetalNetworkAt
 	var primary bool
 	var subnetSeen, ifaceSeen bool
 
-	for _, fragment := range strings.Split(prefix, ",") {
+	for fragment := range strings.SplitSeq(prefix, ",") {
 		fragment = strings.TrimSpace(fragment)
 		if fragment == "" {
 			continue

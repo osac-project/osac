@@ -718,6 +718,93 @@ var _ = Describe("Role authorization evaluator", func() {
 			})
 		})
 
+		It("keeps platform-admin scope when system assignments include an IdP manager", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().SetUserRoleBindings(testRoleIssuer,
+				func(_ context.Context, _ []string, _, subject string) (map[string][]authz.RoleKey, error) {
+					bindings := make(map[string][]authz.RoleKey)
+					for _, role := range strings.Split(subject, ",")[1:] {
+						key := authz.RoleKey{ID: humanRoleIDs[role], Tenant: SharedTenant}
+						if key.ID == "" {
+							continue
+						}
+						tenant := SystemTenant
+						if role == TenantAdminRole {
+							tenant = "tenant-a"
+						}
+						bindings[tenant] = append(bindings[tenant], key)
+					}
+					return bindings, nil
+				}).Build()
+			Expect(err).NotTo(HaveOccurred())
+			for _, subject := range []string{
+				"subject,cloud-provider-idp-manager,cloud-provider-admin",
+				"subject,cloud-provider-admin,cloud-provider-idp-manager",
+			} {
+				identity := &AuthContext{
+					AuthMethod:   "jwt",
+					Issuer:       testRoleIssuer,
+					Username:     "system-osac-break-glass",
+					TokenSubject: subject,
+					Organization: []any{SystemTenant},
+				}
+
+				bindingDecision, evaluateErr := evaluateAs(evaluator, ctx, identity,
+					"/osac.public.v1.RoleBindings/Create")
+				Expect(evaluateErr).NotTo(HaveOccurred())
+				Expect(bindingDecision.Allowed).To(BeTrue())
+				Expect(bindingDecision.SubjectTenants).To(ContainElement("*"))
+				Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeFalse())
+				Expect(bindingDecision.PlatformScoped).To(BeTrue())
+				Expect(bindingDecision.SubjectHomeTenant).To(Equal(SystemTenant))
+				Expect(bindingDecision.TenantGrants).To(BeNil())
+			}
+
+			identity := &AuthContext{
+				AuthMethod:   "jwt",
+				Issuer:       testRoleIssuer,
+				Username:     "system-osac-break-glass",
+				TokenSubject: "subject,cloud-provider-idp-manager",
+				Organization: []any{SystemTenant},
+			}
+			bindingDecision, err := evaluateAs(evaluator, ctx, identity,
+				"/osac.public.v1.RoleBindings/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bindingDecision.Allowed).To(BeTrue())
+			Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeTrue())
+			Expect(bindingDecision.SubjectTenants).To(Equal([]string{SystemTenant}))
+
+			identity = &AuthContext{
+				AuthMethod:   "jwt",
+				Issuer:       testRoleIssuer,
+				Username:     "system-osac-break-glass",
+				TokenSubject: "subject,cloud-provider-idp-manager,tenant-admin",
+				Organization: []any{SystemTenant, "tenant-a"},
+				Tenant:       "tenant-a",
+			}
+			bindingDecision, err = evaluateAs(evaluator, ctx, identity,
+				"/osac.public.v1.RoleBindings/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bindingDecision.Allowed).To(BeTrue())
+			Expect(bindingDecision.AllowSystemRoleBindingMutation).To(BeTrue())
+			Expect(bindingDecision.TenantGrants).To(HaveKey(SystemTenant))
+			Expect(bindingDecision.TenantGrants).To(HaveKey("tenant-a"))
+		})
+
+		It("platform-scopes tenant IdP manager reads without granting system binding mutation", func() {
+			key := authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant}
+			subject := &authorizationSubject{}
+			expanded := map[authz.RoleKey][]string{key: {"osac.public.v1.IdentityProviders/List"}}
+			assignment := roleAssignment{key: key, tenant: "tenant-a"}
+
+			decision, handled := subject.evaluatePrivilegedAssignment(false, false, assignment, expanded)
+			Expect(handled).To(BeTrue())
+			Expect(decision.PlatformScoped).To(BeTrue())
+
+			_, handled = subject.evaluatePrivilegedAssignment(true, true, assignment, expanded)
+			Expect(handled).To(BeFalse())
+			Expect(subject.decision.AllowSystemRoleBindingMutation).To(BeFalse())
+		})
+
 		Context("With context extensions", func() {
 			It("Uses tenant from context extensions", func(ctx context.Context) {
 				authContext := &AuthContext{
@@ -1472,6 +1559,62 @@ var _ = Describe("Role authorization evaluator", func() {
 					Expect(evaluateErr).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeFalse(), "resolved roles %v on %q", roles, method)
 				}
+			}
+		})
+	})
+
+	Describe("Cloud Provider Admin MaaS catalog authorization", func() {
+		It("allows model management only to the Cloud Provider Admin role", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			makeUser := func(roles []any) *AuthContext {
+				return testRoleIdentity(&AuthContext{
+					Username:     "model-admin-test",
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}, roles)
+			}
+			evaluate := func(authContext *AuthContext, method string) bool {
+				GinkgoHelper()
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				return decision.Allowed
+			}
+			admin := makeUser([]any{"cloud-provider-admin"})
+			cloudProviderReader := makeUser([]any{"cloud-provider-reader"})
+			tenantRoles := map[string]*AuthContext{
+				"ordinary user": makeUser([]any{"user"}),
+				"tenant admin":  makeUser([]any{"tenant-admin"}),
+				"tenant reader": makeUser([]any{"tenant-reader"}),
+			}
+			reads := []string{
+				"/osac.public.v1.Models/Get",
+				"/osac.public.v1.Models/List",
+				"/osac.public.v1.PlacementClusters/Get",
+				"/osac.public.v1.PlacementClusters/List",
+			}
+			mutations := []string{
+				"/osac.public.v1.Models/Create",
+				"/osac.public.v1.Models/Delete",
+				"/osac.public.v1.Models/Update",
+			}
+			methods := append(append([]string{}, reads...), mutations...)
+
+			for _, method := range methods {
+				Expect(evaluate(admin, method)).To(BeTrue(), "cloud provider admin on %q", method)
+				for role, authContext := range tenantRoles {
+					Expect(evaluate(authContext, method)).To(BeFalse(), "%s on %q", role, method)
+				}
+			}
+			// The Cloud Provider Reader can read the catalog and the placement clusters but not change them.
+			for _, method := range reads {
+				Expect(evaluate(cloudProviderReader, method)).To(BeTrue(), "cloud provider reader on %q", method)
+			}
+			for _, method := range mutations {
+				Expect(evaluate(cloudProviderReader, method)).To(BeFalse(), "cloud provider reader on %q", method)
 			}
 		})
 	})

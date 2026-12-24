@@ -627,7 +627,7 @@ var _ = Describe("Public clusters", Label("area:caas"), func() {
 		Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(expectedMessage))
 	},
 		Entry("disabled version", "disabled", privatev1.ClusterVersionSpec_builder{
-			Enabled: proto.Bool(false),
+			Enabled: new(false),
 		}.Build(), "disabled"),
 		Entry("obsolete version", "obsolete", privatev1.ClusterVersionSpec_builder{
 			State: privatev1.ClusterVersionState_CLUSTER_VERSION_STATE_OBSOLETE,

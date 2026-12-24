@@ -6,7 +6,6 @@ import * as Yup from 'yup';
 
 import { ExternalIPs } from '@osac/types';
 
-import { unallocatedExternalIpFilter } from '../../api/v1/networking';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import OsacForm from '../Form/OsacForm';
@@ -15,6 +14,7 @@ import {
   type ResourceSelectValue,
   emptyResourceSelectValue,
 } from '../Form/ResourceSelectField';
+import { unallocatedExternalIpFilter } from '../networking/networking';
 
 export interface ExternalIpAttachModalProps {
   title: string;

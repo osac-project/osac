@@ -23,7 +23,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -58,8 +57,8 @@ func run(cmd *cobra.Command, args []string) error {
 	client := publicv1.NewRoleBindingsClient(conn)
 	binding, err := lookup.FindScoped(ctx, args[0], "role binding", func(filter string, limit int32) ([]*publicv1.RoleBinding, error) {
 		response, err := client.List(ctx, publicv1.RoleBindingsListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe role binding: %w", err)

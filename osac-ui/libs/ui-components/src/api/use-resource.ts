@@ -10,7 +10,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { UseMutationOptions, UseQueryOptions } from '@tanstack/react-query';
 
 import { useApiFetch } from './api-context';
-import { buildUpdateMaskPaths } from './v1/update-mask';
+import { buildUpdateMaskPaths } from './update-mask';
 
 export type ResourceService<
   Operation extends string,

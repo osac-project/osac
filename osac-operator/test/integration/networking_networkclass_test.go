@@ -18,6 +18,7 @@ package integration
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -51,9 +52,7 @@ type registration struct {
 
 func fabricRegistration(configMap, name string, data map[string]string) registration {
 	base := map[string]string{"name": name, "ansible_role": "acme.network.fabric_" + name, "network_types": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
+	maps.Copy(base, data)
 	for k, v := range base {
 		if v == "<delete>" {
 			delete(base, k)
@@ -64,9 +63,7 @@ func fabricRegistration(configMap, name string, data map[string]string) registra
 
 func k8sRegistration(configMap, name string, data map[string]string) registration {
 	base := map[string]string{"name": name, "ansible_role": "osac.templates.k8s_" + name, "network_type": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
+	maps.Copy(base, data)
 	for k, v := range base {
 		if v == "<delete>" {
 			delete(base, k)
@@ -451,8 +448,12 @@ var _ = Describe("NetworkClass resolution "+
 		Entry(
 			"a Kubernetes Manager without network_type",
 			invalidCase{k8s: map[string]string{"network_type": "<delete>"}, k8sName: true,
-				message: func(_, k8s, _, _ string) string {
-					return fmt.Sprintf("Kubernetes Manager %q has no network_type", k8s)
+				message: func(fabric, k8s, _, _ string) string {
+					return fmt.Sprintf(
+						"Kubernetes Manager %q has no network_type to pair with Fabric Manager %q",
+						k8s,
+						fabric,
+					)
 				}},
 		),
 		Entry(

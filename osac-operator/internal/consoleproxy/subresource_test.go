@@ -95,7 +95,7 @@ var _ = Describe("handleSubresource", func() {
 			Entry("missing VM reference returns service unavailable",
 				[]client.Object{
 					&osacv1alpha1.ComputeInstance{
-						ObjectMeta: metav1.ObjectMeta{Name: "vm-a", Namespace: "tenant-a"},
+						Name: "vm-a", Namespace: "tenant-a",
 					},
 				},
 				func() (ConfigResolver, func()) {
@@ -205,7 +205,7 @@ var _ = Describe("resolveVMReference", func() {
 		Entry("missing VM reference returns service unavailable",
 			[]client.Object{
 				&osacv1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{Name: "vm-a", Namespace: "tenant-a"},
+					Name: "vm-a", Namespace: "tenant-a",
 				},
 			},
 			"", "", http.StatusServiceUnavailable, metav1.StatusReasonServiceUnavailable,
@@ -213,7 +213,7 @@ var _ = Describe("resolveVMReference", func() {
 		Entry("incomplete VM reference returns service unavailable",
 			[]client.Object{
 				&osacv1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{Name: "vm-a", Namespace: "tenant-a"},
+					Name: "vm-a", Namespace: "tenant-a",
 					Status: osacv1alpha1.ComputeInstanceStatus{
 						VirtualMachineReference: &osacv1alpha1.VirtualMachineReferenceType{
 							Namespace: "tenant-a",
@@ -357,10 +357,8 @@ func newTestServer(objects []client.Object, resolver ConfigResolver) *Server {
 
 func newComputeInstance(namespace, name, vmNS, vmName string) *osacv1alpha1.ComputeInstance {
 	return &osacv1alpha1.ComputeInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
+		Name:      name,
+		Namespace: namespace,
 		Status: osacv1alpha1.ComputeInstanceStatus{
 			VirtualMachineReference: &osacv1alpha1.VirtualMachineReferenceType{
 				Namespace:                  vmNS,
@@ -405,10 +403,8 @@ func configForTLSServer(ts *httptest.Server) *rest.Config {
 	caData := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})
 
 	return &rest.Config{
-		Host: ts.URL,
-		TLSClientConfig: rest.TLSClientConfig{
-			CAData: caData,
-		},
+		Host:   ts.URL,
+		CAData: caData,
 	}
 }
 
@@ -419,8 +415,8 @@ func closedPortConfig() *rest.Config {
 	_ = listener.Close()
 
 	return &rest.Config{
-		Host:            fmt.Sprintf("https://127.0.0.1:%d", port),
-		TLSClientConfig: rest.TLSClientConfig{Insecure: true},
+		Host:     fmt.Sprintf("https://127.0.0.1:%d", port),
+		Insecure: true,
 	}
 }
 

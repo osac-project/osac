@@ -332,12 +332,10 @@ var _ = Describe("run user-data failure handling", func() {
 
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.BareMetalInstanceUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.BareMetalInstanceUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -1610,14 +1608,12 @@ var _ = Describe("update", func() {
 		)
 
 		existingCR := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels: map[string]string{
-					labels.BareMetalInstanceUuid: bmiID,
-				},
-				Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels: map[string]string{
+				labels.BareMetalInstanceUuid: bmiID,
 			},
+			Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
 			Spec: bmfov1alpha1.BareMetalInstanceSpec{
 				TemplateID:     "osac.templates.default",
 				ExternalHostID: "host-42",
@@ -2033,6 +2029,55 @@ var _ = Describe("delete", func() {
 		Expect(condition.GetMessage()).ToNot(ContainSubstring("private provider diagnostic"))
 	})
 
+	DescribeTable("should retain only completed provisioning outcomes while deprovisioning is failing",
+		func(status privatev1.ConditionStatus, reason, message, expectedReason, expectedMessage string) {
+			cr := newBareMetalInstanceCR(bmiID, hubNamespace, crName, nil)
+			cr.Status.Phase = bmfov1alpha1.BareMetalInstancePhaseDeleting
+			cr.Status.Conditions = []metav1.Condition{{
+				Type:    string(bmfov1alpha1.HostConditionDeprovisionTemplateComplete),
+				Status:  metav1.ConditionFalse,
+				Reason:  bmfov1alpha1.HostConditionReasonTemplateFailed,
+				Message: "private provider diagnostic",
+			}}
+			fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(cr).Build()
+			hubCache := controllers.NewMockHubCache(ctrl)
+			hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
+				Namespace: hubNamespace, Client: fakeClient,
+			}, nil)
+
+			t := newTaskForDelete(bmiID, hubID, hubCache)
+			t.updateCondition(
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				status, reason, message)
+
+			Expect(t.delete(ctx)).To(MatchError("kubernetes bare metal instance deletion is still in progress"))
+
+			condition := findProtoCondition(t.bareMetalInstance,
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED)
+			Expect(condition).ToNot(BeNil())
+			Expect(condition.GetStatus()).To(Equal(status))
+			Expect(condition.GetReason()).To(Equal(expectedReason))
+			Expect(condition.GetMessage()).To(Equal(expectedMessage))
+		},
+		Entry("clears host allocation progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageHostAllocation), messageStepHostAllocation, "", ""),
+		Entry("clears retrying provisioning progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageProvisioning), messageStepProvisioningRetrying, "", ""),
+		Entry("clears network setup progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageNetworkSetup), messageStepNetworkSetupAttachment, "", ""),
+		Entry("preserves a terminal provisioning failure",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.FailureProvisionJob), messageFailureProvisionJob,
+			string(bmfov1alpha1.FailureProvisionJob), messageFailureProvisionJob),
+		Entry("preserves successful provisioning",
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			string(bmfov1alpha1.StateProvisioned), messageProvisioned,
+			string(bmfov1alpha1.StateProvisioned), messageProvisioned),
+	)
+
 	It("should remove finalizer when no hub is assigned", func() {
 		bmi := privatev1.BareMetalInstance_builder{
 			Id: bmiID,
@@ -2070,11 +2115,9 @@ var _ = Describe("ensureUserDataSecret", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		owner = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      crName,
-				UID:       crUID,
-			},
+			Namespace: hubNamespace,
+			Name:      crName,
+			UID:       crUID,
 		}
 	})
 
@@ -2162,7 +2205,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix},
+			Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix,
 			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
@@ -2338,13 +2381,11 @@ var _ = Describe("syncStatus", func() {
 			hubNamespace = "hub-ns"
 		)
 		operatorObject := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
-			},
-			Spec:   bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
-			Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
+			Spec:      bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
+			Status:    bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
 		}
 		fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(operatorObject).Build()
 		ctrl := gomock.NewController(GinkgoT())
@@ -2592,7 +2633,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{
@@ -2616,7 +2657,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{

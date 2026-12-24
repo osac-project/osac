@@ -47,6 +47,9 @@ import (
 // the merged candidate rather than resolving a replacement in the interceptor.
 // Notification event/object fields are producer-set opaque or typed wrappers
 // (not DAO id/name references); servers validate shape and object visibility.
+// Model placement clusters are not DAO objects: the Models handler resolves them
+// against the currently eligible AI Grid inference placements, and keeps clusters
+// already in the placement valid on update.
 // Other references continue through the interceptor's registered lookups.
 func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, registerer prometheus.Registerer) (*references.ReferenceValidator, error) {
 	validator, err := references.NewReferenceValidator().SetLogger(logger).SetMetricsRegisterer(registerer).
@@ -65,6 +68,7 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(clusterSshKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
 		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object").
+		SetExcludedReferencePaths(modelPlacementMethods(), "object.spec.placement.clusters").
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create reference validator: %w", err)
@@ -218,5 +222,16 @@ func notificationReferenceMethods() []string {
 		privatev1.Notifications_Create_FullMethodName,
 		publicv1.Notifications_Update_FullMethodName,
 		privatev1.Notifications_Update_FullMethodName,
+	}
+}
+
+// modelPlacementMethods covers the requests whose placement cluster references are resolved by the
+// Models handler against the eligible placement clusters rather than by a registered DAO lookup.
+func modelPlacementMethods() []string {
+	return []string{
+		publicv1.Models_Create_FullMethodName,
+		privatev1.Models_Create_FullMethodName,
+		publicv1.Models_Update_FullMethodName,
+		privatev1.Models_Update_FullMethodName,
 	}
 }

@@ -99,11 +99,11 @@ func (c *transientAgentConflictClient) Patch(
 
 var _ = It("matches compatible Agents by MAC and skips incompatible evidence", func() {
 	makeAgent := func(name string, macs ...string) *unstructured.Unstructured {
-		interfaces := make([]interface{}, 0, len(macs))
+		interfaces := make([]any, 0, len(macs))
 		for _, mac := range macs {
-			interfaces = append(interfaces, map[string]interface{}{"macAddress": mac})
+			interfaces = append(interfaces, map[string]any{"macAddress": mac})
 		}
-		agent := &unstructured.Unstructured{Object: map[string]interface{}{}}
+		agent := &unstructured.Unstructured{Object: map[string]any{}}
 		agent.SetGroupVersionKind(agentGVK)
 		agent.SetName(name)
 		agent.SetNamespace("osac")
@@ -116,14 +116,13 @@ var _ = It("matches compatible Agents by MAC and skips incompatible evidence", f
 		{Name: "w-1", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-1", ID: "bmi-1"}, Phase: workerPhaseWaitingForAgent},
 		{Name: "w-2", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-2", ID: "bmi-2"}, Phase: workerPhaseBinding},
 	}
-	// bmi-1 reports two NICs — correlation must match against any of them.
-	hostMACs := map[string][]string{
-		"bmi-0": {"aa:bb:cc:dd:ee:00"},
-		"bmi-1": {"aa:bb:cc:dd:ee:11", "aa:bb:cc:dd:ee:1f"},
-		"bmi-2": {"aa:bb:cc:dd:ee:22"},
+	// w-1 reports two NICs — correlation must match against any of them.
+	workerMACs := map[string][]string{
+		"w-0": {"aa:bb:cc:dd:ee:00"},
+		"w-1": {"aa:bb:cc:dd:ee:11", "aa:bb:cc:dd:ee:1f"},
+		"w-2": {"aa:bb:cc:dd:ee:22"},
 	}
-	resolver := func(_ context.Context, id string) []string { return hostMACs[id] }
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 
 	for _, tt := range []struct {
 		name       string
@@ -144,7 +143,7 @@ var _ = It("matches compatible Agents by MAC and skips incompatible evidence", f
 		By(tt.name)
 		func() {
 			agent := makeAgent("agent", tt.agentMACs...)
-			got := matchUnboundAgents(context.Background(), co, []unstructured.Unstructured{*agent}, workers, resolver)
+			got := matchUnboundAgents(co, []unstructured.Unstructured{*agent}, workers, workerMACs)
 			var established []string
 			for name, association := range got {
 				if association.state == agentEstablished {
@@ -163,7 +162,7 @@ var _ = It("matches compatible Agents by MAC and skips incompatible evidence", f
 
 var _ = Describe("extractAgentMACs", func() {
 	DescribeTable("extracts MAC addresses from agent inventory",
-		func(obj map[string]interface{}, want []string) {
+		func(obj map[string]any, want []string) {
 			agent := &unstructured.Unstructured{Object: obj}
 			got := extractAgentMACs(agent)
 			if want == nil {
@@ -173,11 +172,11 @@ var _ = Describe("extractAgentMACs", func() {
 			}
 		},
 		Entry("single interface",
-			map[string]interface{}{
-				"status": map[string]interface{}{
-					"inventory": map[string]interface{}{
-						"interfaces": []interface{}{
-							map[string]interface{}{"macAddress": "aa:bb:cc:dd:ee:ff"},
+			map[string]any{
+				"status": map[string]any{
+					"inventory": map[string]any{
+						"interfaces": []any{
+							map[string]any{"macAddress": "aa:bb:cc:dd:ee:ff"},
 						},
 					},
 				},
@@ -185,12 +184,12 @@ var _ = Describe("extractAgentMACs", func() {
 			[]string{"aa:bb:cc:dd:ee:ff"},
 		),
 		Entry("multiple interfaces",
-			map[string]interface{}{
-				"status": map[string]interface{}{
-					"inventory": map[string]interface{}{
-						"interfaces": []interface{}{
-							map[string]interface{}{"macAddress": "11:22:33:44:55:66"},
-							map[string]interface{}{"macAddress": "aa:bb:cc:dd:ee:ff"},
+			map[string]any{
+				"status": map[string]any{
+					"inventory": map[string]any{
+						"interfaces": []any{
+							map[string]any{"macAddress": "11:22:33:44:55:66"},
+							map[string]any{"macAddress": "aa:bb:cc:dd:ee:ff"},
 						},
 					},
 				},
@@ -198,14 +197,14 @@ var _ = Describe("extractAgentMACs", func() {
 			[]string{"11:22:33:44:55:66", "aa:bb:cc:dd:ee:ff"},
 		),
 		Entry("no inventory",
-			map[string]interface{}{},
+			map[string]any{},
 			nil,
 		),
 		Entry("empty interfaces",
-			map[string]interface{}{
-				"status": map[string]interface{}{
-					"inventory": map[string]interface{}{
-						"interfaces": []interface{}{},
+			map[string]any{
+				"status": map[string]any{
+					"inventory": map[string]any{
+						"interfaces": []any{},
 					},
 				},
 			},
@@ -216,14 +215,14 @@ var _ = Describe("extractAgentMACs", func() {
 
 var _ = Describe("Agent Installed phase projection", func() {
 	makeAgent := func(workerName, conditionStatus string, debugInstalled bool) unstructured.Unstructured {
-		agent := unstructured.Unstructured{Object: map[string]interface{}{}}
+		agent := unstructured.Unstructured{Object: map[string]any{}}
 		agent.SetGroupVersionKind(agentGVK)
 		agent.SetName("agent")
 		agent.SetUID("agent-uid")
 		agent.SetLabels(map[string]string{workerNameLabel: workerName})
 		if conditionStatus != "" {
-			_ = unstructured.SetNestedSlice(agent.Object, []interface{}{
-				map[string]interface{}{"type": "Installed", "status": conditionStatus},
+			_ = unstructured.SetNestedSlice(agent.Object, []any{
+				map[string]any{"type": "Installed", "status": conditionStatus},
 			}, "status", "conditions")
 		}
 		if debugInstalled {
@@ -284,7 +283,7 @@ var _ = Describe("requestedBareMetalWorkersByNodeSet", func() {
 var _ = Describe("BareMetalWorker direct ClusterOrder validation", func() {
 	It("rejects a bare-metal node request without an instance type before provisioning", func() {
 		co := &v1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{Name: "invalid-workers", Namespace: "osac"},
+			Name: "invalid-workers", Namespace: "osac",
 			Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{{
 				NodeSet: "compute", NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{},
 			}}},
@@ -294,7 +293,7 @@ var _ = Describe("BareMetalWorker direct ClusterOrder validation", func() {
 		k8sClient := clientfake.NewClientBuilder().WithScheme(s).WithObjects(co).Build()
 		r := &Reconciler{Client: k8sClient, apiReader: k8sClient}
 
-		_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: co.Name, Namespace: co.Namespace}})
+		_, err := r.Reconcile(context.Background(), ctrl.Request{Name: co.Name, Namespace: co.Namespace})
 		Expect(err).To(MatchError(ContainSubstring("bareMetal.instanceType is required")))
 	})
 })
@@ -312,7 +311,7 @@ var _ = Describe("reconcileNodePoolReplicas", func() {
 		s.AddKnownTypeWithName(nodePoolListGVK, &unstructured.UnstructuredList{})
 
 		co := &v1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{Name: "co-replicas", Namespace: "osac"},
+			Name: "co-replicas", Namespace: "osac",
 			Spec: v1alpha1.ClusterOrderSpec{
 				NodeRequests: []v1alpha1.NodeRequest{
 					{NodeSet: "compute", NumberOfNodes: 2,
@@ -327,7 +326,7 @@ var _ = Describe("reconcileNodePoolReplicas", func() {
 		}
 
 		makeNodePool := func(name, nodeSet string) *unstructured.Unstructured {
-			np := &unstructured.Unstructured{Object: map[string]interface{}{}}
+			np := &unstructured.Unstructured{Object: map[string]any{}}
 			np.SetGroupVersionKind(nodePoolGVK)
 			np.SetName(name)
 			np.SetNamespace("workload")
@@ -370,9 +369,9 @@ var _ = It("unions Agent selectors and deduplicates shared objects", func() {
 	agentListGVK.Kind = "AgentList"
 	s.AddKnownTypeWithName(agentListGVK, &unstructured.UnstructuredList{})
 
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	makeAgent := func(name, uid string, labels map[string]string) *unstructured.Unstructured {
-		agent := &unstructured.Unstructured{Object: map[string]interface{}{}}
+		agent := &unstructured.Unstructured{Object: map[string]any{}}
 		agent.SetGroupVersionKind(agentGVK)
 		agent.SetName(name)
 		agent.SetNamespace(co.Namespace)
@@ -425,7 +424,7 @@ var _ = It("rejects ambiguous Agents with duplicate worker labels", func() {
 	}
 	agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*first, *second}}
 
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	got, err := projectAgentWorkerPhases(co, workers, agents)
 	Expect(err).ToNot(HaveOccurred(), "duplicate worker labels returned an error instead of failing closed: %v", err)
 	// A shared worker-name label is not authorization: readiness needs exactly one
@@ -439,25 +438,24 @@ var _ = It("rejects incompatible MAC matches without binding an Agent", func() {
 		c := clientfake.NewClientBuilder().WithObjects(agent).Build()
 		return &Reconciler{
 			Client: c, apiReader: c, recorder: events.NewFakeRecorder(10),
-			macResolver: func(context.Context, string) []string { return []string{"aa"} },
 		}, c
 	}
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	worker := newWorkerStatus("standard", "standard", "worker", "bmi-0", workerPhaseWaitingForAgent)
 
 	By("foreign cluster deployment")
 	func() {
 		agent := agentPhaseFixture("", false)
 		agent.SetUID("uid-foreign")
-		_ = unstructured.SetNestedSlice(agent.Object, []interface{}{
-			map[string]interface{}{"macAddress": "aa"},
+		_ = unstructured.SetNestedSlice(agent.Object, []any{
+			map[string]any{"macAddress": "aa"},
 		}, "status", "inventory", "interfaces")
-		_ = unstructured.SetNestedMap(agent.Object, map[string]interface{}{
+		_ = unstructured.SetNestedMap(agent.Object, map[string]any{
 			jsonNameField: "another-cluster", "namespace": "osac",
 		}, "spec", "clusterDeploymentName")
 		r, c := buildReconciler(agent)
 		workers := []v1alpha1.WorkerStatus{worker}
-		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, r.macResolver, nil)
+		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, map[string][]string{worker.Name: {"aa"}}, nil)
 		Expect(err).To(HaveOccurred(), "a conflicting cluster binding must fail closed, not correlate")
 		Expect(bound).To(BeZero(), "bound %d workers despite a conflicting binding", bound)
 		got := &unstructured.Unstructured{}
@@ -470,12 +468,12 @@ var _ = It("rejects incompatible MAC matches without binding an Agent", func() {
 	func() {
 		agent := agentPhaseFixture("", false)
 		agent.SetUID("uid-malformed")
-		_ = unstructured.SetNestedSlice(agent.Object, []interface{}{
+		_ = unstructured.SetNestedSlice(agent.Object, []any{
 			"not-a-map",
 		}, "status", "inventory", "interfaces")
 		r, _ := buildReconciler(agent)
 		workers := []v1alpha1.WorkerStatus{worker}
-		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, r.macResolver, nil)
+		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, map[string][]string{worker.Name: {"aa"}}, nil)
 		Expect(err).ToNot(HaveOccurred(), "uninterpretable inventory is unknown, not invalid: %v", err)
 		// A MAC that cannot be read is unknown association, never a match.
 		Expect(bound).To(Equal(0), "malformed inventory correlated: bound=%d phase=%s", bound, workers[0].Phase)
@@ -493,20 +491,20 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 		)
 
 		makeAgent := func(name, mac string) *unstructured.Unstructured {
-			agent := &unstructured.Unstructured{Object: map[string]interface{}{}}
+			agent := &unstructured.Unstructured{Object: map[string]any{}}
 			agent.SetGroupVersionKind(agentGVK)
 			agent.SetName(name)
 			agent.SetNamespace(namespace)
 			agent.SetUID(types.UID(name + "-uid"))
 			agent.SetLabels(map[string]string{clusterOrderLabel: clusterOrderName})
-			Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{
-				map[string]interface{}{"macAddress": mac},
+			Expect(unstructured.SetNestedSlice(agent.Object, []any{
+				map[string]any{"macAddress": mac},
 			}, "status", "inventory", "interfaces")).To(Succeed())
 			return agent
 		}
 
 		co := &v1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{Name: clusterOrderName, Namespace: namespace},
+			Name: clusterOrderName, Namespace: namespace,
 			Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{
 				{
 					NodeSet:      "compute",
@@ -526,6 +524,7 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 				},
 			}},
 		}
+		workerMACs := map[string][]string{"ci-worker-bm": {computeMAC}, "ci-worker-bm-gpu": {gpuMAC}}
 		computeAgent := makeAgent("agent-compute", computeMAC)
 		gpuAgent := makeAgent("agent-gpu", gpuMAC)
 
@@ -549,20 +548,10 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 			apiReader: baseClient,
 			recorder:  events.NewFakeRecorder(2),
 		}
-		r.SetMACResolver(func(_ context.Context, resourceID string) []string {
-			switch resourceID {
-			case "bmi-compute":
-				return []string{computeMAC}
-			case "bmi-gpu":
-				return []string{gpuMAC}
-			default:
-				return nil
-			}
-		})
 
 		agents, err := r.listAgents(context.Background(), co)
 		Expect(err).ToNot(HaveOccurred())
-		workers, result, err := reconcileAgentStage(r, co, co.Status.Workers, agents)
+		workers, result, err := reconcileAgentStage(r, co, co.Status.Workers, agents, workerMACs)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(conflictClient.conflictInjected).To(BeTrue())
 		Expect(workers).To(HaveLen(2))
@@ -573,19 +562,9 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 		// The next explicit invocation observes the changed Agent and binds it;
 		// the conflict did not trigger an in-call retry or take over the Agent.
 		r = &Reconciler{Client: baseClient, apiReader: baseClient, recorder: events.NewFakeRecorder(2)}
-		r.SetMACResolver(func(_ context.Context, resourceID string) []string {
-			switch resourceID {
-			case "bmi-compute":
-				return []string{computeMAC}
-			case "bmi-gpu":
-				return []string{gpuMAC}
-			default:
-				return nil
-			}
-		})
 		agents, err = r.listAgents(context.Background(), co)
 		Expect(err).ToNot(HaveOccurred())
-		workers, result, err = reconcileAgentStage(r, co, workers, agents)
+		workers, result, err = reconcileAgentStage(r, co, workers, agents, workerMACs)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(workers).To(HaveLen(2))
 		Expect(workers[0].Phase).To(Equal(workerPhaseBinding), "workers=%+v agents=%+v", workers, agents.Items)

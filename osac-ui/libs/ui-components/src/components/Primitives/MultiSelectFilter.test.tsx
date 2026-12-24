@@ -92,6 +92,24 @@ describe('MultiSelectFilter', () => {
     expect(onToggle).toHaveBeenCalledWith('running');
   });
 
+  it('disables an individual option', async () => {
+    const onToggle = vi.fn();
+    const { user } = renderWithProviders(
+      <MultiSelectFilter
+        label="Status"
+        options={[{ value: 'running', label: 'Running', isDisabled: true }, options[1]]}
+        selected={[]}
+        onToggle={onToggle}
+        onClear={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Status' }));
+
+    expect(screen.getByRole('checkbox', { name: 'Running' })).toBeDisabled();
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
   it('shows a spinner while loading options', async () => {
     const { user } = renderWithProviders(<MultiSelectFilterHarness isLoading />);
 

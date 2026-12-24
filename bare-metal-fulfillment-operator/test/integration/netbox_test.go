@@ -309,8 +309,8 @@ func createNetBoxBMI(
 	GinkgoHelper()
 	netboxRuntimeSecret := netboxHost + "-bmc-secret"
 	request, err := json.Marshal(bmfv1alpha1.BareMetalInstance{
-		TypeMeta:   metav1.TypeMeta{APIVersion: bmfv1alpha1.GroupVersion.String(), Kind: "BareMetalInstance"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Annotations: netboxFixtureAnnotations(name)},
+		APIVersion: bmfv1alpha1.GroupVersion.String(), Kind: "BareMetalInstance",
+		Name: name, Namespace: ns, Annotations: netboxFixtureAnnotations(name),
 		Spec: bmfv1alpha1.BareMetalInstanceSpec{
 			Selector:    bmfv1alpha1.HostSelectorSpec{HostSelector: selector},
 			TemplateID:  "noop",

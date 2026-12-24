@@ -20,7 +20,9 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -48,6 +50,12 @@ const (
 	DataKeyNetworkTypes = "network_types"
 	// DataKeyNetworkType is the network type of a Kubernetes Manager.
 	DataKeyNetworkType = "network_type"
+	// DataKeyFabricManagerRequired declares whether the Kubernetes Manager needs a Fabric
+	// Manager. It defaults to true; a standalone manager sets it to false.
+	DataKeyFabricManagerRequired = "fabric_manager_required"
+	// DataKeyEgressGuardRequired declares whether the Kubernetes Manager requires the OSAC
+	// egress guard. It defaults to false.
+	DataKeyEgressGuardRequired = "egress_guard_required"
 
 	// CapabilityEastWestEthernet means the Fabric Manager implements the FabricDomain tasks.
 	CapabilityEastWestEthernet = "eastWestEthernet"
@@ -101,6 +109,7 @@ var (
 		KubernetesManager: {
 			DataKeyName: true, DataKeyAnsibleRole: true, DataKeyDescription: true,
 			DataKeyCapabilities: true, DataKeyNetworkType: true,
+			DataKeyFabricManagerRequired: true, DataKeyEgressGuardRequired: true,
 		},
 	}
 )
@@ -115,26 +124,22 @@ type Manager struct {
 	NetworkType  string
 	Type         ManagerType
 	ConfigMapRef types.NamespacedName
+	// FabricManagerRequired reports whether the manager needs a Fabric Manager. It is
+	// true unless the Kubernetes Manager registration sets fabric_manager_required: false.
+	FabricManagerRequired bool
+	// EgressGuardRequired reports whether the manager requires the OSAC egress guard. It is
+	// false unless the Kubernetes Manager registration sets egress_guard_required: true.
+	EgressGuardRequired bool
 }
 
 // HasCapability reports whether the manager declares the capability.
 func (m *Manager) HasCapability(capability string) bool {
-	for _, c := range m.Capabilities {
-		if c == capability {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.Capabilities, capability)
 }
 
 // HasNetworkType reports whether a Fabric Manager declares the network type.
 func (m *Manager) HasNetworkType(networkType string) bool {
-	for _, t := range m.NetworkTypes {
-		if t == networkType {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.NetworkTypes, networkType)
 }
 
 // ParseConfigMap validates a registration ConfigMap as a manager of the given
@@ -168,6 +173,10 @@ func ParseConfigMap(cm *corev1.ConfigMap, managerType ManagerType) (*Manager, er
 		Description:  cm.Data[DataKeyDescription],
 		Type:         managerType,
 		ConfigMapRef: types.NamespacedName{Namespace: cm.Namespace, Name: cm.Name},
+		// Every manager needs a Fabric Manager unless a Kubernetes Manager
+		// registration says otherwise, and no manager requires the OSAC egress
+		// guard unless its registration asks for it.
+		FabricManagerRequired: true,
 	}
 	var err error
 	if m.Capabilities, err = parseList(ref, DataKeyCapabilities, cm.Data[DataKeyCapabilities], validCapabilities[managerType], "capability"); err != nil {
@@ -177,11 +186,16 @@ func ParseConfigMap(cm *corev1.ConfigMap, managerType ManagerType) (*Manager, er
 		return nil, err
 	}
 	if managerType == KubernetesManager {
-		m.NetworkType = cm.Data[DataKeyNetworkType]
-		if m.NetworkType == "" {
-			return nil, fmt.Errorf("Kubernetes Manager %q has no network_type", name) //nolint:staticcheck // user-facing NetworkClass message
+		if m.FabricManagerRequired, err = parseBool(ref, DataKeyFabricManagerRequired, cm.Data[DataKeyFabricManagerRequired], true); err != nil {
+			return nil, err
 		}
-		if !validNetworkTypes[m.NetworkType] {
+		if m.EgressGuardRequired, err = parseBool(ref, DataKeyEgressGuardRequired, cm.Data[DataKeyEgressGuardRequired], false); err != nil {
+			return nil, err
+		}
+		m.NetworkType = cm.Data[DataKeyNetworkType]
+		// The network type is optional: a standalone manager pairs with no fabric
+		// network type. Resolve requires it when the class does select a Fabric.
+		if m.NetworkType != "" && !validNetworkTypes[m.NetworkType] {
 			return nil, fmt.Errorf("%s: unknown network type %q", ref, m.NetworkType)
 		}
 		if !strings.HasPrefix(role, "osac.") {
@@ -189,6 +203,19 @@ func ParseConfigMap(cm *corev1.ConfigMap, managerType ManagerType) (*Manager, er
 		}
 	}
 	return m, nil
+}
+
+// parseBool parses an optional boolean registration property. An absent value returns the default; anything other
+// than a Go boolean literal is an error, so a misspelled value never silently selects the default.
+func parseBool(ref, key, raw string, defaultValue bool) (bool, error) {
+	if raw == "" {
+		return defaultValue, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s: %s %q is not true or false", ref, key, raw)
+	}
+	return value, nil
 }
 
 // parseList parses a comma-separated list without spaces. An empty value is absent.
@@ -269,7 +296,7 @@ type Resolution struct {
 
 // SecurityGroupICMP reports whether every resolved manager declares security_group_icmp.
 func (r *Resolution) SecurityGroupICMP() bool {
-	if !r.Fabric.HasCapability(CapabilitySecurityGroupICMP) {
+	if r.Fabric != nil && !r.Fabric.HasCapability(CapabilitySecurityGroupICMP) {
 		return false
 	}
 	return r.Kubernetes == nil || r.Kubernetes.HasCapability(CapabilitySecurityGroupICMP)
@@ -282,25 +309,50 @@ func (r *Resolution) SecurityGroupPhysicalNoop() bool {
 }
 
 // Resolve resolves the managers a NetworkClass selects (contract §4.2).
-// k8sName may be empty. eastWestEthernet is the NetworkClass
+// fabricName may be empty when the selected Kubernetes Manager permits standalone
+// operation, and k8sName may be empty. eastWestEthernet is the NetworkClass
 // supports_east_west_ethernet setting.
 func (d *Discovery) Resolve(ctx context.Context, fabricName, k8sName string, eastWestEthernet bool) (*Resolution, error) {
-	fabric, err := d.Find(ctx, fabricName, FabricManager)
-	if err != nil {
-		return nil, err
+	if fabricName == "" && k8sName == "" {
+		return nil, fmt.Errorf("a NetworkClass needs a Fabric Manager or a Kubernetes Manager")
 	}
-	res := &Resolution{Fabric: fabric}
+	res := &Resolution{}
+	var fabric *Manager
+	if fabricName != "" {
+		var err error
+		if fabric, err = d.Find(ctx, fabricName, FabricManager); err != nil {
+			return nil, err
+		}
+		res.Fabric = fabric
+	}
 	if k8sName != "" {
 		k8s, err := d.Find(ctx, k8sName, KubernetesManager)
 		if err != nil {
 			return nil, err
 		}
-		if !fabric.HasNetworkType(k8s.NetworkType) {
+		if fabric == nil && k8s.FabricManagerRequired {
+			return nil, fmt.Errorf("Kubernetes Manager %q requires a Fabric Manager but the NetworkClass has none; "+ //nolint:staticcheck // user-facing NetworkClass message
+				"its registration must set %s: false to run without one",
+				k8s.Name, DataKeyFabricManagerRequired)
+		}
+		if fabric != nil && k8s.NetworkType == "" {
+			return nil, fmt.Errorf("Kubernetes Manager %q has no network_type to pair with Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
+				k8s.Name, fabric.Name)
+		}
+		if fabric != nil && k8s.NetworkType != "" && !fabric.HasNetworkType(k8s.NetworkType) {
 			return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
 				k8s.Name, k8s.NetworkType, fabric.Name)
 		}
 		res.Kubernetes = k8s
-		res.NetworkType = k8s.NetworkType
+		// The network type is the pairing with a Fabric Manager's network_types:
+		// a standalone class selects no Fabric Manager, so it publishes none
+		// even if its registration declares one for the paired case.
+		if fabric != nil {
+			res.NetworkType = k8s.NetworkType
+		}
+	}
+	if eastWestEthernet && fabric == nil {
+		return nil, fmt.Errorf("east-west Ethernet needs a Fabric Manager, and the NetworkClass selects none")
 	}
 	if eastWestEthernet && !fabric.HasCapability(CapabilityEastWestEthernet) {
 		return nil, fmt.Errorf("east-west Ethernet is enabled but Fabric Manager %q does not declare eastWestEthernet", fabric.Name)

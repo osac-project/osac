@@ -12,6 +12,7 @@ import {
   BillingProviderState,
   BillingProviderStatusSchema,
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignmentReason,
   TenantBillingAssignmentSchema,
   TenantBillingAssignments,
 } from '@osac/types/private';
@@ -106,6 +107,7 @@ const assignments = [
     spec: { billingAccount: { id: 'acct-pending' } },
     status: {
       connectionState: TenantBillingAssignmentConnectionState.PENDING,
+      reason: TenantBillingAssignmentReason.MANUAL_PROVIDER_REMEDIATION,
       effectiveFromTimestamp: assignedFrom,
     },
   }),
@@ -130,6 +132,7 @@ const pendingAssignment = () =>
   create(TenantBillingAssignmentSchema, {
     status: {
       connectionState: TenantBillingAssignmentConnectionState.PENDING,
+      reason: TenantBillingAssignmentReason.MANUAL_PROVIDER_REMEDIATION,
       effectiveFromTimestamp: assignedFrom,
       message: `${PENDING_REASON}: ${RAW_PROVIDER_TEXT} ${EXTERNAL_ID}`,
     },

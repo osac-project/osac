@@ -356,6 +356,14 @@ spec:
                           of the manager.
                         minLength: 1
                         type: string
+                      cluster:
+                        description: |-
+                          Cluster is the registered management hub that hosts the Kubernetes Manager
+                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          hub is the only VM-hosting cluster: every task of that manager receives it as
+                          cluster.id, which selects the hub's per-cluster credential.
+                        maxLength: 63
+                        type: string
                       name:
                         description: Name is the registration name of the manager.
                         minLength: 1
@@ -372,6 +380,14 @@ spec:
                         description: AnsibleRole is the fully qualified Ansible role
                           of the manager.
                         minLength: 1
+                        type: string
+                      cluster:
+                        description: |-
+                          Cluster is the registered management hub that hosts the Kubernetes Manager
+                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          hub is the only VM-hosting cluster: every task of that manager receives it as
+                          cluster.id, which selects the hub's per-cluster credential.
+                        maxLength: 63
                         type: string
                       name:
                         description: Name is the registration name of the manager.

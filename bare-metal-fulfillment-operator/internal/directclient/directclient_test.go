@@ -25,7 +25,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
@@ -80,7 +79,7 @@ func TestNewReadsThroughToAPIServer(t *testing.T) {
 	}
 
 	key := client.ObjectKey{Namespace: "default", Name: "present"}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := direct.Get(context.Background(), key, &corev1.ConfigMap{}); err != nil {
 			t.Fatalf("Get %d through direct client: %v", i+1, err)
 		}
@@ -103,7 +102,7 @@ func TestWrappingRejectsNilClient(t *testing.T) {
 
 func TestWrappingForwardsToUnderlyingClient(t *testing.T) {
 	underlying := fake.NewClientBuilder().WithObjects(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "present", Namespace: "default"},
+		Name: "present", Namespace: "default",
 	}).Build()
 
 	direct, err := WrapForTest(underlying)

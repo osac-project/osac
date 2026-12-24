@@ -21,10 +21,10 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -40,6 +40,10 @@ import (
 const (
 	objectPrefix = "externalippool-"
 )
+
+// retryDelay is the initial delay before retrying a reconciliation that failed with a transient error. The
+// reconciler doubles it after each failed retry, up to one minute.
+const retryDelay = time.Second
 
 var (
 	errUnsupportedIPFamily     = errors.New("unsupported or unspecified IP family")
@@ -162,9 +166,9 @@ func (r *function) run(ctx context.Context, externalIPPool *privatev1.ExternalIP
 	}.Build())
 
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return hubResolutionRetryErr
+	return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -198,21 +202,19 @@ func (t *task) update(ctx context.Context) error {
 
 	if existingObject == nil {
 		object := &osacv1alpha1.ExternalIPPool{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.ExternalIPPoolUuid: t.externalIPPool.GetId(),
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: t.externalIPPool.GetMetadata().GetTenant(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: map[string]string{
+				labels.ExternalIPPoolUuid: t.externalIPPool.GetId(),
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: t.externalIPPool.GetMetadata().GetTenant(),
 			},
 			Spec: spec,
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -225,7 +227,7 @@ func (t *task) update(ctx context.Context) error {
 		update.Spec = spec
 		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(existingObject))
 		if err != nil {
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -304,7 +306,7 @@ func (t *task) delete(ctx context.Context) error {
 	if object.GetDeletionTimestamp() == nil {
 		err = t.hubClient.Delete(ctx, object)
 		if err != nil {
-			return err
+			return controllers.RequeueAfter(err, retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -344,7 +346,7 @@ func (t *task) getHub(ctx context.Context) error {
 	t.hubId = t.externalIPPool.GetStatus().GetHub()
 	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	t.hubNamespace = hubEntry.Namespace
 	t.hubClient = hubEntry.Client
@@ -361,7 +363,7 @@ func (t *task) getKubeObject(ctx context.Context) (*osacv1alpha1.ExternalIPPool,
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, controllers.RequeueAfter(err, retryDelay)
 	}
 	items := list.Items
 	count := len(items)

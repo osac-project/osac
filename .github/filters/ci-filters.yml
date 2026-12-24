@@ -96,7 +96,7 @@ config-yaml-json:
   - '!bare-metal-fulfillment-operator/**'
 
 # Informational only: nothing reads this filter. The VMaaS and BMaaS Netris suites
-# (real EC2/Netris-SDN provisioning) run for the `connectivity` filter below instead;
+# (real EC2/Netris-SDN provisioning) run for the `networking`, `shared`, service and manager filters below instead;
 # stretched connectivity runs only by hand from osac-test-infra. `git grep -il netris` confirms
 # osac-aap/collections/ansible_collections/{netris,agentless_net}/** is the
 # actual Ansible automation those two backends run. tests/e2e/networking/**
@@ -106,17 +106,259 @@ config-yaml-json:
 netris-relevant:
   - '{osac-aap/collections/ansible_collections/netris/**,osac-aap/collections/ansible_collections/agentless_net/**,tests/e2e/networking/**,fulfillment-service/**/*network_class*,proto/**/*network_class*}'
 
-# The Netris suites of .github/e2e-policy.yml run for shared networking paths, Netris deploy code and workflows,
-# and the networking test helpers of tests/e2e/vmaas.
-connectivity:
-  - '{proto/*/osac/*/v1/*network*.proto,proto/*/osac/*/v1/*subnet*.proto,proto/*/osac/*/v1/*external_ip*.proto,proto/*/osac/*/v1/*nat_gateway*.proto,proto/*/osac/*/v1/*security_group*.proto,proto/*/osac/*/v1/*fabric_domain*.proto,osac-operator/api/v1alpha1/*network*.go,osac-operator/api/v1alpha1/*subnet*.go,osac-operator/api/v1alpha1/*externalip*.go,osac-operator/api/v1alpha1/*natgateway*.go,osac-operator/api/v1alpha1/*securitygroup*.go,osac-operator/api/v1alpha1/*fabricdomain*.go,osac-operator/config/crd/bases/*network*.yaml,osac-operator/config/crd/bases/*subnet*.yaml,osac-operator/config/crd/bases/*externalip*.yaml,osac-operator/config/crd/bases/*natgateway*.yaml,osac-operator/config/crd/bases/*securitygroup*.yaml,osac-operator/config/crd/bases/*fabricdomain*.yaml,osac-operator/config/samples/network-manager-fabric-netris.yaml,osac-operator/internal/controller/networking_*.go,osac-operator/internal/controller/networkattachment_*.go,osac-operator/internal/controller/networkclass_*.go,osac-operator/internal/controller/workload_networking_*.go,osac-operator/internal/controller/*subnet*.go,osac-operator/internal/controller/*externalip*.go,osac-operator/internal/controller/*natgateway*.go,osac-operator/internal/controller/*securitygroup*.go,osac-operator/internal/controller/*fabricdomain*.go,osac-operator/internal/controller/*virtualnetwork*.go,osac-operator/internal/networktask/**,osac-operator/pkg/networkmanager/**,fulfillment-service/internal/controllers/autoexternalipattachment/**,fulfillment-service/internal/controllers/defaultnetworking/**,fulfillment-service/internal/controllers/externalip/**,fulfillment-service/internal/controllers/externalipattachment/**,fulfillment-service/internal/controllers/externalippool/**,fulfillment-service/internal/controllers/fabricdomain/**,fulfillment-service/internal/controllers/natgateway/**,fulfillment-service/internal/controllers/networkclass/**,fulfillment-service/internal/controllers/securitygroup/**,fulfillment-service/internal/controllers/subnet/**,fulfillment-service/internal/controllers/virtualnetwork/**,fulfillment-service/internal/controllers/networking_*.go,fulfillment-service/internal/controllers/workload_networking_*.go,fulfillment-service/internal/controllers/security_rules.go,fulfillment-service/internal/servers/*network*.go,fulfillment-service/internal/servers/*subnet*.go,fulfillment-service/internal/servers/*external_ip*.go,fulfillment-service/internal/servers/*nat_gateway*.go,fulfillment-service/internal/servers/*security_group*.go,fulfillment-service/internal/servers/*fabric_domain*.go,fulfillment-service/internal/servers/ip_pool_helpers*.go,fulfillment-service/internal/servers/cidr_validation*.go,fulfillment-service/internal/servers/default_network*.go,fulfillment-service/internal/servers/default_networking*.go,fulfillment-service/internal/cmd/cli/create/externalip*/**,fulfillment-service/internal/cmd/cli/create/fabricdomain/**,fulfillment-service/internal/cmd/cli/create/natgateway/**,fulfillment-service/internal/cmd/cli/create/netutil/**,fulfillment-service/internal/cmd/cli/create/securitygroup/**,fulfillment-service/internal/cmd/cli/create/subnet/**,fulfillment-service/internal/cmd/cli/create/virtualnetwork/**,fulfillment-service/internal/cmd/cli/describe/externalip*/**,fulfillment-service/internal/cmd/cli/describe/fabricdomain/**,fulfillment-service/internal/cmd/cli/describe/natgateway/**,fulfillment-service/internal/cmd/cli/describe/securitygroup/**,fulfillment-service/internal/cmd/cli/describe/subnet/**,fulfillment-service/internal/cmd/cli/describe/virtualnetwork/**,fulfillment-service/internal/cmd/cli/get/externalippool/**,fulfillment-service/it/*networking*.go,fulfillment-service/it/*subnet*.go,fulfillment-service/it/*external_ip*.go,fulfillment-service/it/*nat_gateway*.go,fulfillment-service/it/*fabric_domain*.go,fulfillment-service/it/README.fabric-domain.md,osac-aap/playbook_osac_*network*.yml,osac-aap/playbook_osac_*external_ip*.yml,osac-aap/playbook_osac_*subnet*.yml,osac-aap/playbook_osac_*security_group*.yml,osac-aap/playbook_osac_*virtual_network*.yml,osac-aap/contracts/netris-protected-inputs.json,osac-aap/charts/aap/files/netris-protected-inputs.json,osac-aap/group_vars/all/netris.yaml,osac-aap/collections/ansible_collections/netris/**,osac-aap/collections/ansible_collections/osac/service/roles/cleanup_stale_network_resources/**,osac-aap/collections/ansible_collections/osac/service/roles/external_access/**,osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_private_network/**,osac-aap/collections/ansible_collections/osac/templates/roles/cudn_evpn/**,osac-aap/collections/ansible_collections/osac/templates/roles/cudn_net/**,osac-aap/collections/ansible_collections/osac/templates/roles/netris/**,osac-aap/collections/ansible_collections/osac/templates/roles/network_policy/**,osac-aap/collections/ansible_collections/osac/templates/roles/security_group_validation/**,osac-aap/collections/ansible_collections/osac/templates/plugins/*/netris_*.py,osac-aap/collections/ansible_collections/osac/templates/plugins/*/cudn_*.py,osac-aap/tests/integration/fixtures/netris/**,osac-aap/tests/integration/targets/cudn_evpn/**,osac-aap/tests/integration/targets/netris_fabric/**,osac-aap/tests/integration/targets/netris_protected_launch/**,osac-aap/tests/integration/targets/network_task_playbook/**,osac-aap/tests/unit/*network*.py,osac-aap/tests/unit/*netris*.py,osac-aap/tests/unit/*cudn_evpn*.py,osac-aap/tests/unit/test_external_access_*.py,osac-installer/charts/osac/templates/networking/**,osac-installer/charts/osac/templates/_networking.tpl,osac-installer/charts/osac/templates/hooks/create-network-class.yaml,osac-installer/charts/osac/files/netris-protected-inputs.json,osac-installer/charts/osac/files/network-class-step.py,osac-installer/scripts/*network*.py,osac-installer/scripts/*fabric-domain*.py,osac-installer/values/bmaas-ci/netris.yaml,osac-installer/values/full-ci/netris.yaml,tests/e2e/networking/**,tests/contract/network-task/**,.github/workflows/e2e-bmaas-netris-full-install.yml,.github/workflows/e2e-vmaas-netris-full-install.yml,osac-installer/values/vmaas-ci/netris.yaml,osac-installer/charts/osac-infra/files/hooks/configure-evpn.sh,osac-installer/charts/osac-infra/templates/evpn.yaml,osac-installer/charts/osac-infra/templates/hooks/configure-evpn.yaml,osac-installer/charts/osac/files/validate-netris-ca.sh,osac-installer/charts/osac/templates/netris-ca-*.yaml,osac-installer/charts/osac/templates/hooks/*netris-ca*.yaml,osac-operator/charts/operator-crds/templates/*network*.yaml,osac-operator/charts/operator-crds/templates/*subnet*.yaml,osac-operator/charts/operator-crds/templates/*externalip*.yaml,osac-operator/charts/operator-crds/templates/*natgateway*.yaml,osac-operator/charts/operator-crds/templates/*securitygroup*.yaml,osac-operator/charts/operator-crds/templates/*fabricdomain*.yaml,osac-operator/charts/operator/templates/fabric-domain-inventory.yaml,osac-operator/charts/operator/templates/network-manager*.yaml,osac-operator/pkg/aap/netris_*,osac-operator/internal/controller/auto_external_ip_*.go,bare-metal-fulfillment-operator/cmd/networking_config*.go,bare-metal-fulfillment-operator/internal/controller/baremetalinstance_networking*.go,fulfillment-service/internal/networking/**,fulfillment-service/internal/computeinstancespec/validate_network*.go,fulfillment-service/internal/utils/cidr*.go,fulfillment-service/internal/validation/cidr*.go,osac-aap/collections/ansible_collections/osac/service/plugins/filter/network.py,osac-aap/collections/ansible_collections/osac/service/plugins/lookup/network_task_file.py,tests/e2e/vmaas/conftest.py,tests/e2e/vmaas/networking_lifecycle_helpers.py}'
+# Networking suites that need a real lab (.github/e2e-policy.yml). A suite combines
+# `networking`, `shared`, the filter of its service (`vmaas` or `bmaas`) and one filter per network manager of its lab (`netris`,
+# `cudn-evpn`):
+#   bmaas-netris: networking, shared, bmaas, netris
+#   vmaas-netris: networking, shared, vmaas, netris, cudn-evpn
+# A new backend needs only a filter for its manager. No other job uses these filters: the regular `vmaas` and `bmaas`
+# suites run for almost every change (`vmaas-outside-known-safe`, `bmaas-outside-known-safe`).
+#
+# The lists are kept by hand. A path belongs here when these suites test it in a way no other job does: VM code, say, runs
+# in the regular suite too, but only here on a real EVPN network. Unit, integration and contract tests run in their own
+# jobs and do not belong here. A brace list has one path per line; the trailing backslash joins the lines.
+
+# Networking code that is the same for every service and backend: the API, controllers, playbooks and the shared parts of
+# these suites. tests/e2e/conftest.py is here because only in these labs it creates the ExternalIPPool and the
+# BareMetalInstanceType.
+networking:
+  - "{fulfillment-service/internal/cmd/cli/create/externalip*/**,\
+    fulfillment-service/internal/cmd/cli/create/fabricdomain/**,\
+    fulfillment-service/internal/cmd/cli/create/natgateway/**,\
+    fulfillment-service/internal/cmd/cli/create/netutil/**,\
+    fulfillment-service/internal/cmd/cli/create/securitygroup/**,\
+    fulfillment-service/internal/cmd/cli/create/subnet/**,\
+    fulfillment-service/internal/cmd/cli/create/virtualnetwork/**,\
+    fulfillment-service/internal/cmd/cli/describe/externalip*/**,\
+    fulfillment-service/internal/cmd/cli/describe/fabricdomain/**,\
+    fulfillment-service/internal/cmd/cli/describe/natgateway/**,\
+    fulfillment-service/internal/cmd/cli/describe/securitygroup/**,\
+    fulfillment-service/internal/cmd/cli/describe/subnet/**,\
+    fulfillment-service/internal/cmd/cli/describe/virtualnetwork/**,\
+    fulfillment-service/internal/cmd/cli/get/externalippool/**,\
+    fulfillment-service/internal/controllers/autoexternalipattachment/**,\
+    fulfillment-service/internal/controllers/defaultnetworking/**,\
+    fulfillment-service/internal/controllers/externalip/**,\
+    fulfillment-service/internal/controllers/externalipattachment/**,\
+    fulfillment-service/internal/controllers/externalippool/**,\
+    fulfillment-service/internal/controllers/fabricdomain/**,\
+    fulfillment-service/internal/controllers/natgateway/**,\
+    fulfillment-service/internal/controllers/networkclass/**,\
+    fulfillment-service/internal/controllers/networking_*.go,\
+    fulfillment-service/internal/controllers/security_rules.go,\
+    fulfillment-service/internal/controllers/securitygroup/**,\
+    fulfillment-service/internal/controllers/subnet/**,\
+    fulfillment-service/internal/controllers/virtualnetwork/**,\
+    fulfillment-service/internal/controllers/workload_networking_*.go,\
+    fulfillment-service/internal/networking/**,\
+    fulfillment-service/internal/servers/*external_ip*.go,\
+    fulfillment-service/internal/servers/*fabric_domain*.go,\
+    fulfillment-service/internal/servers/*nat_gateway*.go,\
+    fulfillment-service/internal/servers/*network*.go,\
+    fulfillment-service/internal/servers/*security_group*.go,\
+    fulfillment-service/internal/servers/*subnet*.go,\
+    fulfillment-service/internal/servers/cidr_validation*.go,\
+    fulfillment-service/internal/servers/default_network*.go,\
+    fulfillment-service/internal/servers/default_networking*.go,\
+    fulfillment-service/internal/servers/ip_pool_helpers*.go,\
+    fulfillment-service/internal/utils/cidr*.go,\
+    fulfillment-service/internal/validation/cidr*.go,\
+    osac-aap/collections/ansible_collections/osac/service/plugins/filter/network.py,\
+    osac-aap/collections/ansible_collections/osac/service/plugins/lookup/network_task_file.py,\
+    osac-aap/collections/ansible_collections/osac/service/roles/cleanup_stale_network_resources/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/external_access/**,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/network_policy/**,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/security_group_validation/**,\
+    osac-aap/playbook_osac_*external_ip*.yml,\
+    osac-aap/playbook_osac_*network*.yml,\
+    osac-aap/playbook_osac_*security_group*.yml,\
+    osac-aap/playbook_osac_*subnet*.yml,\
+    osac-aap/playbook_osac_*virtual_network*.yml,\
+    osac-installer/charts/osac/files/network-class-step.py,\
+    osac-installer/charts/osac/templates/_networking.tpl,\
+    osac-installer/charts/osac/templates/hooks/create-network-class.yaml,\
+    osac-installer/charts/osac/templates/networking/**,\
+    osac-operator/api/v1alpha1/*externalip*.go,\
+    osac-operator/api/v1alpha1/*fabricdomain*.go,\
+    osac-operator/api/v1alpha1/*natgateway*.go,\
+    osac-operator/api/v1alpha1/*network*.go,\
+    osac-operator/api/v1alpha1/*securitygroup*.go,\
+    osac-operator/api/v1alpha1/*subnet*.go,\
+    osac-operator/charts/operator-crds/templates/*externalip*.yaml,\
+    osac-operator/charts/operator-crds/templates/*fabricdomain*.yaml,\
+    osac-operator/charts/operator-crds/templates/*natgateway*.yaml,\
+    osac-operator/charts/operator-crds/templates/*network*.yaml,\
+    osac-operator/charts/operator-crds/templates/*securitygroup*.yaml,\
+    osac-operator/charts/operator-crds/templates/*subnet*.yaml,\
+    osac-operator/charts/operator/templates/fabric-domain-inventory.yaml,\
+    osac-operator/charts/operator/templates/network-manager*.yaml,\
+    osac-operator/config/crd/bases/*externalip*.yaml,\
+    osac-operator/config/crd/bases/*fabricdomain*.yaml,\
+    osac-operator/config/crd/bases/*natgateway*.yaml,\
+    osac-operator/config/crd/bases/*network*.yaml,\
+    osac-operator/config/crd/bases/*securitygroup*.yaml,\
+    osac-operator/config/crd/bases/*subnet*.yaml,\
+    osac-operator/internal/controller/*externalip*.go,\
+    osac-operator/internal/controller/*fabricdomain*.go,\
+    osac-operator/internal/controller/*natgateway*.go,\
+    osac-operator/internal/controller/*securitygroup*.go,\
+    osac-operator/internal/controller/*subnet*.go,\
+    osac-operator/internal/controller/*virtualnetwork*.go,\
+    osac-operator/internal/controller/auto_external_ip_*.go,\
+    osac-operator/internal/controller/networkattachment_*.go,\
+    osac-operator/internal/controller/networkclass_*.go,\
+    osac-operator/internal/controller/networking_*.go,\
+    osac-operator/internal/controller/workload_networking_*.go,\
+    osac-operator/internal/networktask/**,\
+    osac-operator/pkg/networkmanager/**,\
+    proto/*/osac/*/v1/*external_ip*.proto,\
+    proto/*/osac/*/v1/*fabric_domain*.proto,\
+    proto/*/osac/*/v1/*nat_gateway*.proto,\
+    proto/*/osac/*/v1/*network*.proto,\
+    proto/*/osac/*/v1/*security_group*.proto,\
+    proto/*/osac/*/v1/*subnet*.proto,\
+    tests/e2e/conftest.py,\
+    tests/e2e/networking/*.py}"
   - '!**/*.md'
-  # Agentless-specific AAP collection and role files already fall outside connectivity, as do Agentless-specific
-  # installer values. These exclusions cover the Agentless AAP unit tests and installer registration caught
-  # by the broad networking globs. A qualifying shared Operator or AAP networking path still selects both Netris
-  # suites in a mixed PR.
-  - '!osac-aap/tests/unit/test_agentless_{net,network}_*.py'
-  - '!osac-installer/charts/osac/templates/networking/agentless-net-registration.yaml'
+  # Files of one manager that the networking templates glob above also matches.
+  - '!osac-installer/charts/osac/templates/networking/{agentless-net,cudn-evpn,netris}-registration.yaml'
+
+# Code of the shared components that is not about networking but that every networking object goes through: tenancy,
+# permissions, references and database access in fulfillment, the reconcile code of its controllers, the start, permissions
+# and status feedback of the operator, and how jobs are configured and launched in AAP. A change here broke ExternalIP
+# creation and only the Netris suites noticed (#3173, #3268). Not here: database migrations, dependencies and image builds.
+shared:
+  - "{fulfillment-service/internal/auth/attribution_logic.go,\
+    fulfillment-service/internal/auth/auth_context*.go,\
+    fulfillment-service/internal/auth/auth_subject.go,\
+    fulfillment-service/internal/auth/authorization_evaluator.go,\
+    fulfillment-service/internal/auth/default_tenancy_logic.go,\
+    fulfillment-service/internal/auth/grpc_authz_interceptor.go,\
+    fulfillment-service/internal/auth/role_assignments.go,\
+    fulfillment-service/internal/authz/**,\
+    fulfillment-service/internal/cmd/service/start/controller/**,\
+    fulfillment-service/internal/cmd/service/start/grpcserver/**,\
+    fulfillment-service/internal/controllers/*.go,\
+    fulfillment-service/internal/controllers/finalizers/**,\
+    fulfillment-service/internal/database/*.go,\
+    fulfillment-service/internal/database/dao/*.go,\
+    fulfillment-service/internal/masks/**,\
+    fulfillment-service/internal/references/**,\
+    fulfillment-service/internal/servers/generic_server.go,\
+    fulfillment-service/internal/work/**,\
+    osac-aap/ansible.cfg,\
+    osac-aap/charts/aap/**,\
+    osac-aap/collections/ansible_collections/osac/config_as_code/**,\
+    osac-aap/collections/ansible_collections/osac/service/plugins/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/common/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/finalizer/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/lease/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/wait_for/**,\
+    osac-aap/group_vars/all/configuration.yaml,\
+    osac-aap/group_vars/all/infrastructure.yaml,\
+    osac-operator/api/v1alpha1/conditions.go,\
+    osac-operator/api/v1alpha1/job_types.go,\
+    osac-operator/charts/operator/templates/clusterrole.yaml,\
+    osac-operator/charts/operator/templates/deployment.yaml,\
+    osac-operator/cmd/*.go,\
+    osac-operator/config/rbac/role.yaml,\
+    osac-operator/helpers/**,\
+    osac-operator/internal/controller/constants_common.go,\
+    osac-operator/internal/controller/feedback/**,\
+    osac-operator/internal/controller/feedback_*.go,\
+    osac-operator/internal/controller/provisioning_conditions.go,\
+    osac-operator/pkg/aap/**,\
+    osac-operator/pkg/provisioning/**}"
+  - '!**/*.md'
+  - '!**/*_test.go'
+
+# The main virtual machine code: whole files, because the same controllers and playbooks also attach the networks. Not here:
+# console, disk images and CLI, which only the regular suite needs. Also the networking tests of this
+# service, and the usage rules, because only these tests bill ExternalIPs and NAT gateways.
+vmaas:
+  - "{fulfillment-service/internal/computeinstancespec/**,\
+    fulfillment-service/internal/controllers/computeinstance/**,\
+    fulfillment-service/internal/servers/*compute_instance*.go,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/ocp_virt_vm/**,\
+    osac-aap/collections/ansible_collections/osac/workflows/playbooks/compute_instance/**,\
+    osac-aap/playbook_osac_*_compute_instance.yml,\
+    osac-metering/charts/osac-metering/rules/**,\
+    osac-metering/metering-service/internal/rules/**,\
+    osac-metering/schema/resource.go,\
+    osac-operator/api/v1alpha1/computeinstance*.go,\
+    osac-operator/charts/operator-crds/templates/*computeinstances.yaml,\
+    osac-operator/config/crd/bases/*computeinstances.yaml,\
+    osac-operator/internal/controller/computeinstance_*.go,\
+    proto/*/osac/*/v1/*compute_instance*.proto,\
+    tests/e2e/networking/vmaas/**,\
+    tests/e2e/vmaas/conftest.py,\
+    tests/e2e/vmaas/networking_lifecycle_helpers.py}"
+  - '!**/*.md'
+  - '!**/*_test.go'
+
+# The same for bare metal instances and the operator that manages them. The labs use Metal3, so the other inventory and management
+# backends are left out.
+bmaas:
+  - "{bare-metal-fulfillment-operator/api/**,\
+    bare-metal-fulfillment-operator/charts/**,\
+    bare-metal-fulfillment-operator/cmd/**,\
+    bare-metal-fulfillment-operator/config/**,\
+    bare-metal-fulfillment-operator/internal/baremetalhost/**,\
+    bare-metal-fulfillment-operator/internal/controller/**,\
+    bare-metal-fulfillment-operator/internal/credentials/*.go,\
+    bare-metal-fulfillment-operator/internal/credentials/bmh/**,\
+    bare-metal-fulfillment-operator/internal/directclient/**,\
+    bare-metal-fulfillment-operator/internal/inventory/client.go,\
+    bare-metal-fulfillment-operator/internal/inventory/lock.go,\
+    bare-metal-fulfillment-operator/internal/inventory/metal3.go,\
+    bare-metal-fulfillment-operator/internal/inventory/nic.go,\
+    bare-metal-fulfillment-operator/internal/management/capabilities.go,\
+    bare-metal-fulfillment-operator/internal/management/client.go,\
+    bare-metal-fulfillment-operator/internal/management/metal3.go,\
+    bare-metal-fulfillment-operator/internal/secretapi/**,\
+    bare-metal-fulfillment-operator/internal/shared/**,\
+    fulfillment-service/internal/controllers/baremetalinstance/**,\
+    fulfillment-service/internal/servers/*baremetal_instance*.go,\
+    fulfillment-service/internal/servers/bare_metal_instance*.go,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_private_network/**,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_provisioning/**,\
+    osac-aap/playbook_osac_*_bare_metal_instance.yml,\
+    osac-operator/internal/controller/baremetalinstance_*.go,\
+    proto/*/osac/*/v1/*baremetal_instance*.proto,\
+    tests/e2e/networking/bmaas/**}"
+  - '!**/*.md'
+  - '!**/*_test.go'
+
+# The Netris Fabric Manager, its installation, and the workflows and values of the suites that deploy it.
+netris:
+  - "{.github/workflows/e2e-bmaas-netris-full-install.yml,\
+    .github/workflows/e2e-vmaas-netris-full-install.yml,\
+    osac-aap/collections/ansible_collections/netris/**,\
+    osac-aap/collections/ansible_collections/osac/templates/plugins/*/netris_*.py,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/netris/**,\
+    osac-aap/contracts/netris-protected-inputs.json,\
+    osac-aap/group_vars/all/netris.yaml,\
+    osac-installer/charts/osac/files/netris-protected-inputs.json,\
+    osac-installer/charts/osac/files/validate-netris-ca.sh,\
+    osac-installer/charts/osac/templates/hooks/*netris-ca*.yaml,\
+    osac-installer/charts/osac/templates/netris-ca-*.yaml,\
+    osac-installer/charts/osac/templates/networking/netris-registration.yaml,\
+    osac-installer/values/bmaas-ci/netris.yaml,\
+    osac-installer/values/full-ci/netris.yaml,\
+    osac-installer/values/vmaas-ci/netris.yaml,\
+    osac-operator/config/samples/network-manager-fabric-netris.yaml}"
+  - '!**/*.md'
+
+# The CUDN EVPN Kubernetes manager (with the plain CUDN role) and the EVPN setup of the hub.
+cudn-evpn:
+  - "{osac-aap/collections/ansible_collections/osac/templates/plugins/*/cudn_*.py,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/cudn_evpn/**,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/cudn_net/**,\
+    osac-installer/charts/osac-infra/files/hooks/configure-evpn.sh,\
+    osac-installer/charts/osac-infra/templates/evpn.yaml,\
+    osac-installer/charts/osac-infra/templates/hooks/configure-evpn.yaml,\
+    osac-installer/charts/osac/templates/networking/cudn-evpn-registration.yaml}"
+  - '!**/*.md'
 
 # --- E2E full-install gating (used by .github/e2e-policy.yml) ---
 # Which changes need an E2E run. Deliberately NOT named `code`: that key
@@ -150,7 +392,6 @@ e2e-code:
   - '!**/conftest.py'
   - '!**/fixtures/**'
   - '!osac-ui/**'
-  - '!tools/pr-notify/**'
 e2e-suite:
   - 'tests/e2e/**'
 
@@ -207,13 +448,11 @@ vmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
-  - '!tests/e2e/maas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/bmaas/**'
   # Netris network tests run only in their separate manual Netris suites.
   - '!tests/e2e/networking/**'
   - '!tests/e2e/references/test_cluster_baremetal_references.py'
-  - '!tools/pr-notify/**'
 caas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
@@ -227,11 +466,9 @@ caas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
-  - '!tests/e2e/maas/**'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
-  - '!tools/pr-notify/**'
 bmaas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
@@ -245,11 +482,9 @@ bmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
-  - '!tests/e2e/maas/**'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/networking/**'
-  - '!tools/pr-notify/**'
 maas-outside-known-safe:
   - '**'
   - '!**/*.md'
@@ -266,7 +501,6 @@ maas-outside-known-safe:
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
   - '!tests/e2e/references/**'
-  - '!tools/pr-notify/**'
 
 # --- Every other cheap-check category ------------------------------------
 # One filter (or a few) per check that ci.yml runs: the unit and integration
@@ -292,7 +526,6 @@ code:
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
   - '!osac-ui/**'
-  - '!tools/pr-notify/**'
 
 # unit-tests.yml's own `ui` filter -- gates run-osac-ui-tests, which `code`
 # above deliberately excludes.
@@ -394,7 +627,7 @@ unit-tests-osac-metering-schema:
 # The selector policy tests read this repository's workflow callers and the
 # companion runner/decision implementations used by those callers.
 unit-tests-e2e-policy:
-  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/e2e/maas/**,tests/workflow_policy/**,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
+  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/workflows/integration-tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/integration/maas/**,tests/workflow_policy/**,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:
@@ -445,6 +678,11 @@ integration-tests-machine-client-realm-auth:
   - '!**/LICENSE'
 integration-tests-osac-operator:
   - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,osac-csi-driver/charts/csi-backends/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+integration-tests-maas:
+  - '{fulfillment-service/internal/controllers/workloadcluster/**,fulfillment-service/internal/servers/private_workload_clusters_*,fulfillment-service/internal/database/migrations/*workload*cluster*,fulfillment-service/internal/database/migrations.sha256,fulfillment-service/internal/cmd/cli/**/workloadcluster/**,fulfillment-service/internal/rendering/tables/osac.private.v1.WorkloadCluster.yaml,fulfillment-service/Containerfile,fulfillment-service/go.mod,fulfillment-service/go.sum,osac-operator/api/v1alpha1/workloadcluster*,osac-operator/cmd/workloadcluster_cache*,osac-operator/internal/controller/maas_*,osac-operator/internal/controller/*workloadcluster*,osac-operator/charts/operator/templates/workloadcluster-role.yaml,osac-operator/charts/operator-crds/templates/osac.openshift.io_workloadclusters.yaml,osac-operator/config/crd/bases/osac.openshift.io_workloadclusters.yaml,osac-operator/test/integration/workloadcluster_crd_validation_test.go,osac-operator/Containerfile,osac-operator/go.mod,osac-operator/go.sum,osac-installer/**,proto/private/osac/private/v1/workload_cluster*.proto,proto/gen/osac/private/v1/workload_cluster*,go.work,go.work.sum,tests/e2e/core/**,tests/integration/maas/**,tests/workflow_policy/test_maas_integration_wiring.py,pyproject.toml,uv.lock,.github/workflows/tests.yml,.github/ci-tests.yml,.github/filters/ci-filters.yml,.github/actions/setup-go/**,.github/actions/setup-python/**}'
+  - '!**/*.md'
+  - '!**/docs/**'
+  - '!**/LICENSE'
 integration-tests-bare-metal-fulfillment-operator:
   - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-aap:
@@ -452,3 +690,13 @@ integration-tests-osac-aap:
 # The install preflight Kind test (a preflight-only copy of the osac chart, not the full stack).
 integration-tests-osac-installer-preflight:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+
+# --- Gateway API ingress-driver suite gating (used by .github/e2e-policy.yml) ---
+# The ingress driver's own surfaces: the gateway-api and ingress-proxy chart
+# templates, the gatewayapi-conditional deployment and UI templates, the
+# suite's own tests and their fixtures, the installer's driver gating and
+# bridge, and the driver's CI wiring. The Gateway API suite of
+# .github/e2e-policy.yml runs for these.
+gatewayapi-ingress:
+  - '{fulfillment-service/charts/service/templates/gateway-api/**,fulfillment-service/charts/service/templates/ingress-proxy/**,fulfillment-service/charts/service/templates/route.yaml,fulfillment-service/charts/service/templates/mcp-server/route.yaml,fulfillment-service/charts/service/templates/rest-gateway/deployment.yaml,fulfillment-service/charts/service/templates/controller/deployment.yaml,fulfillment-service/charts/service/templates/mcp-server/deployment.yaml,fulfillment-service/charts/service/templates/_helpers.tpl,fulfillment-service/charts/service/values.yaml,fulfillment-service/charts/service/values.schema.json,osac-installer/Makefile,osac-installer/scripts/gateway-bridge.sh,osac-installer/scripts/check-gateway-address.py,osac-installer/scripts/test-ingress-driver-offline.sh,osac-installer/charts/osac/values.yaml,osac-installer/charts/osac/values.schema.json,osac-installer/charts/osac/tests/gatewayapi_ingress_test.yaml,osac-installer/charts/osac/tests/caller_change_test.yaml,osac-installer/charts/osac-infra/values.yaml,osac-installer/charts/osac-infra/templates/cio-gatewayclass.yaml,osac-installer/charts/osac-infra/templates/hooks/wait-cio-gatewayclass.yaml,osac-installer/charts/osac-infra/files/hooks/wait-cio-gatewayclass.sh,tests/e2e/conftest.py,tests/e2e/vmaas/sanity/test_jwt_auth_smoke.py,tests/e2e/vmaas/sanity/test_networking_api_contract.py,tests/e2e/vmaas/sanity/test_self_subject_access_review.py,tests/workflow_policy/test_caas_full_variant.py,osac-ui/charts/ui/templates/_helpers.tpl,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-gatewayapi-full-install.yml,.github/workflows/e2e-pr-gatewayapi.yml}'
+  - '!**/*.md'

@@ -111,6 +111,7 @@ const (
 	// External fulfillment configuration passed to tenant-cluster AAP jobs
 	envFulfillmentEndpoint  = "OSAC_FULFILLMENT_ENDPOINT"
 	envFulfillmentIssuerURL = "OSAC_FULFILLMENT_ISSUER_URL"
+	envFulfillmentCredsNS   = "OSAC_FULFILLMENT_CREDENTIALS_NAMESPACE"
 
 	// Cluster (ClusterOrder) AAP template overrides
 	envIgnitionTrustIngressCA                       = "OSAC_IGNITION_TRUST_INGRESS_CA"
@@ -123,6 +124,7 @@ const (
 	envClusterUpgradePendingTimeout                 = "OSAC_CLUSTER_UPGRADE_PENDING_TIMEOUT"
 	envClusterUpgradeControlPlaneTimeout            = "OSAC_CLUSTER_UPGRADE_CONTROL_PLANE_TIMEOUT"
 	envClusterUpgradeNodePoolPerNodeTimeout         = "OSAC_CLUSTER_UPGRADE_NODE_POOL_PER_NODE_TIMEOUT"
+	envClusterWorkersAgentRegistrationTimeout       = "OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT"
 	envEnableFulfillmentTrust                       = "OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER"
 	envFulfillmentTrustTenantNamespace              = "OSAC_FULFILLMENT_TRUST_TENANT_NAMESPACE"
 
@@ -135,6 +137,12 @@ const (
 	// Per-ClusterOrder CSI install job
 	envCSIInstallEnabled           = "OSAC_CSI_INSTALL_ENABLED"
 	envCSIInstallProvisionTemplate = "OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE"
+
+	// Tenant storage-dispatch CSI driver install gate.
+	// Temporary rollout gate for the VMaaS CSI driver install; tracked for
+	// removal by OSAC-9424 once the full VMaaS volume lifecycle lands
+	// (StorageClass flip, per-tenant credentials, attach/detach).
+	envVMaaSCSIDriverInstallEnabled = "OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED"
 
 	// Job history configuration
 	envMaxJobHistory = "OSAC_MAX_JOB_HISTORY"
@@ -324,12 +332,13 @@ func createAAPProvider(
 	aapClient := aap.NewClient(aapURL, aapToken, aapInsecureSkipVerify)
 	fulfillmentEndpoint, fulfillmentIssuerURL := fulfillmentConfigFromEnv()
 	config := provisioning.ProviderConfig{
-		AAPClient:            aapClient,
-		ProvisionTemplate:    provisionTemplate,
-		DeprovisionTemplate:  deprovisionTemplate,
-		TemplatePrefix:       templatePrefix,
-		FulfillmentEndpoint:  fulfillmentEndpoint,
-		FulfillmentIssuerURL: fulfillmentIssuerURL,
+		AAPClient:                       aapClient,
+		ProvisionTemplate:               provisionTemplate,
+		DeprovisionTemplate:             deprovisionTemplate,
+		TemplatePrefix:                  templatePrefix,
+		FulfillmentEndpoint:             fulfillmentEndpoint,
+		FulfillmentIssuerURL:            fulfillmentIssuerURL,
+		FulfillmentCredentialsNamespace: os.Getenv(envFulfillmentCredsNS),
 	}
 
 	provider, err := provisioning.NewProvider(config)
@@ -499,6 +508,14 @@ func csiInstallEnabled() bool {
 	return helpers.GetEnvWithDefault(envCSIInstallEnabled, false)
 }
 
+// vmaasCSIDriverInstallEnabled reports whether the storage controller passes
+// csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs, which
+// makes the osac.service.csi_driver_install role install the OSAC CSI driver
+// during tenant onboarding.
+func vmaasCSIDriverInstallEnabled() bool {
+	return helpers.GetEnvWithDefault(envVMaaSCSIDriverInstallEnabled, false)
+}
+
 // csiInstallProvisionTemplate returns the AAP template of the CSI install job:
 // OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE, or <prefix>-install-cluster-csi.
 func csiInstallProvisionTemplate() string {
@@ -570,6 +587,7 @@ func setupClusterControllers(
 		os.Getenv(envClusterOrderNamespace),
 	)
 	baremetalworkerReconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
+	baremetalworkerReconciler.AgentRegistrationTimeout = agentRegistrationTimeoutFromEnv()
 	// The MAC-driven worker NMStateConfig producer is not part of this change
 	// yet; keep the approval gate off until it ships.
 	baremetalworkerReconciler.SetWorkerNetworkConfigGate(false)
@@ -664,6 +682,15 @@ func clusterOrderStallThresholdsFromEnv() controller.ClusterOrderStallThresholds
 		thresholds.WorkersJoiningByInstanceType[instanceType] = duration
 	}
 	return thresholds
+}
+
+// agentRegistrationTimeoutFromEnv reads the bare-metal agent registration
+// window override from OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT.
+// Non-positive or unparsable values keep the built-in 45m default.
+func agentRegistrationTimeoutFromEnv() time.Duration {
+	return helpers.GetEnvWithDefault(envClusterWorkersAgentRegistrationTimeout,
+		baremetalworker.DefaultAgentRegistrationTimeout,
+		func(value time.Duration) bool { return value > 0 })
 }
 
 // clusterUpgradeTimeoutsFromEnv reads positive upgrade timeout overrides from
@@ -813,6 +840,7 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		maxJobHistory,
 	)
 	reconciler.CSIInstallEnabled = csiInstallEnabled()
+	reconciler.VMaaSCSIDriverInstallEnabled = vmaasCSIDriverInstallEnabled()
 	if grpcConn != nil {
 		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
 		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)
@@ -1070,7 +1098,7 @@ func parseVendorControllers(s string) (map[string]string, error) {
 	if s == "" {
 		return result, nil
 	}
-	for _, pair := range strings.Split(s, ",") {
+	for pair := range strings.SplitSeq(s, ",") {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue

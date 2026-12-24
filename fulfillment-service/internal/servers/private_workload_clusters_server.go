@@ -133,6 +133,7 @@ func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *pri
 	}
 	var response *privatev1.WorkloadClustersCreateResponse
 	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _, candidate *privatev1.WorkloadCluster) error {
+		defaultMaaSManualAcceptanceName(candidate)
 		if err := validateMaaSWorkloadCluster(candidate); err != nil {
 			return err
 		}
@@ -152,6 +153,7 @@ func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *pri
 func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *privatev1.WorkloadClustersUpdateRequest) (*privatev1.WorkloadClustersUpdateResponse, error) {
 	var response *privatev1.WorkloadClustersUpdateResponse
 	err := s.generic.UpdateWithValidation(ctx, request, &response, func(ctx context.Context, candidate, current *privatev1.WorkloadCluster) error {
+		defaultMaaSManualAcceptanceName(candidate)
 		if err := validateMaaSWorkloadCluster(candidate); err != nil {
 			return err
 		}
@@ -160,13 +162,13 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSecret(), current.GetSpec().GetSecret()) ||
 			!sameWorkloadClusterTypes(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
-			!sameMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec()) {
-			return status.Error(codes.InvalidArgument, "WorkloadCluster name, project, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
+			!sameMaaSWorkloadClusterIdentity(candidate, current) {
+			return status.Error(codes.InvalidArgument, "WorkloadCluster name, project, source hub, credential Secret, types, MaaS Hub reference, ManagedCluster name, and discovery mode are immutable")
 		}
-		identity := current.GetStatus().GetManagedClusterIdentity()
-		supplied := candidate.GetStatus().GetManagedClusterIdentity()
+		identity := workloadClusterManagedClusterIdentity(current.GetStatus())
+		supplied := workloadClusterManagedClusterIdentity(candidate.GetStatus())
 		mask := request.GetUpdateMask()
-		updatesConditions := mask == nil || (len(mask.GetPaths()) > 0 && updateIncludesField(mask, "status.conditions"))
+		updatesStatus := mask == nil || (len(mask.GetPaths()) > 0 && updateIncludesField(mask, "status"))
 		if !isMaaSObserver(ctx) {
 			if len(mask.GetPaths()) > 0 && updateIncludesField(mask, "status") {
 				return status.Error(codes.PermissionDenied, "only the MaaS observer can update WorkloadCluster status")
@@ -176,8 +178,8 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 			}
 			// A full-object registration edit can carry an older observation.
 			candidate.SetStatus(current.GetStatus())
-		} else if current.GetSpec().HasMaasSpokeConfig() && updatesConditions {
-			// Spoke conditions describe the desired labels at the observed registration version.
+		} else if current.GetSpec().HasMaasSpokeConfig() && updatesStatus {
+			// MaaS observations describe the ManagedCluster and desired config at this registration version.
 			metadata := request.GetObject().GetMetadata()
 			if metadata == nil || metadata.GetVersion() != current.GetMetadata().GetVersion() {
 				return status.Error(codes.Aborted, "spoke registration changed before status feedback; fetch it again")
@@ -190,7 +192,7 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 			if !candidate.HasStatus() {
 				candidate.SetStatus(current.GetStatus())
 			} else {
-				candidate.GetStatus().SetManagedClusterIdentity(identity)
+				setWorkloadClusterManagedClusterIdentity(candidate.GetStatus(), identity)
 			}
 		}
 		candidate.GetSpec().SetClusterTypes(current.GetSpec().GetClusterTypes())

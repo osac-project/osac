@@ -162,8 +162,8 @@ describe('SecurityGroupsListPage', () => {
     expect(webRow).toBeDefined();
     expect(dbRow).toBeDefined();
 
-    expect(getTableCellByLabel(webRow as HTMLElement, 'Project')).toHaveTextContent('Default');
-    expect(getTableCellByLabel(dbRow as HTMLElement, 'Project')).toHaveTextContent('Default');
+    expect(getTableCellByLabel(webRow as HTMLElement, 'Project')).toHaveTextContent('Root');
+    expect(getTableCellByLabel(dbRow as HTMLElement, 'Project')).toHaveTextContent('Root');
     expect(getTableCellByLabel(webRow as HTMLElement, 'Inbound Rules')).toHaveTextContent('1');
     expect(getTableCellByLabel(webRow as HTMLElement, 'Outbound Rules')).toHaveTextContent('0');
     expect(getTableCellByLabel(dbRow as HTMLElement, 'Inbound Rules')).toHaveTextContent('1');
@@ -216,6 +216,26 @@ describe('SecurityGroupsListPage', () => {
       expect(screen.queryByRole('link', { name: 'sg-db' })).not.toBeInTheDocument();
     });
     expect(screen.getByRole('link', { name: 'sg-web' })).toBeInTheDocument();
+  });
+
+  it('explains a disabled Delete for a system-managed row', async () => {
+    const defaultGroup = {
+      ...mockSecurityGroups[0],
+      id: 'sg-default',
+      metadata: { name: 'sg-default', labels: { 'osac.openshift.io/default': 'true' } },
+    } as unknown as SecurityGroup;
+    const { user } = renderPage({ securityGroups: [defaultGroup] });
+
+    await screen.findByRole('link', { name: 'sg-default' });
+    await user.click(screen.getByRole('button', { name: /Actions for sg-default/ }));
+
+    const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
+    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
+
+    await user.hover(deleteItem);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 
   it('opens the create page when Create is clicked', async () => {

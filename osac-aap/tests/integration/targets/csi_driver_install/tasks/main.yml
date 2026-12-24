@@ -1,22 +1,26 @@
 ---
 # Integration test for osac.service.csi_driver_install.
-# Tests the idempotent, provider-agnostic OSAC CSI driver Helm install: a fresh
-# install rejected by Helm's own ownership-adoption pre-check, first-call
-# install, second-call idempotency, cross-dispatch vendor accumulation, a mixed
-# supported/unsupported provider dispatch, a pinned chart-version bump
+# Tests the idempotent OSAC CSI driver Helm install: a fresh install rejected
+# by Helm's own ownership-adoption pre-check, first-call install, second-call
+# idempotency, cross-dispatch vendor accumulation, a mixed network/local
+# provider dispatch (lvms adds its attach no-op route without vendor wiring),
+# an lvms-only re-dispatch that is converged, a pinned chart-version bump
 # triggering a real upgrade, and a fail-fast validation path (a dispatched
 # vendor's controller Service does not exist yet) that also proves a later
 # dispatch's validation failure does not disturb an already-installed, shared
-# release from an earlier dispatch.
+# release from an earlier dispatch. The fulfillment wiring (endpoint, issuer,
+# shared credential Secret copy, CA bundle) is exercised throughout with
+# fixtures, and asserted on the release values in Test 1.
 #
 # Requires: kind cluster (provided by setup_test_env.sh) and the local TLS OCI registry
 # setup_test_env.sh stands up under STORAGE_TESTS_ENABLED. The registry packages the
 # csi-driver chart at versions 0.1.0/0.1.1 for deterministic upgrade coverage; the
 # umbrella-owned csi-backends release is represented by the Service fixtures below.
-# The published osac-csi-driver/v0.0.1 release is used when the local registry is
-# unavailable (for example, when running this file directly without setup_test_env.sh).
 # The chart-registry override is set once in the Setup play and persists across later
 # plays targeting the same host. Runs unconditionally alongside STORAGE_TESTS.
+# The scenarios pin chart versions 0.1.0/0.1.1, which exist only in the local
+# registry: the target cannot run without it (Linux-only in the harness; the
+# pinned versions do not exist on GHCR).
 #
 # Does NOT require the mock VMS server: this role never talks to a vendor's control
 # plane at all -- it only reads live Service objects' ports (fixtures below) to build
@@ -42,6 +46,7 @@
           {{ lookup('env', 'CSI_DRIVER_INSTALL_TEST_REGISTRY') | default('oci://ghcr.io/osac-project/charts', true) }}
         csi_driver_install_enabled: true
         # Test 3 and Test 5 exercise product-key routing to Pure and Trident.
+        # The servable set derives from this list plus lvms at the use site.
         csi_driver_install_supported_vendors:
           - vast
           - netapp
@@ -50,6 +55,23 @@
           vast: /var/lib/kubelet/plugins/csi.vast.vastdata.com
           netapp: /var/lib/kubelet/plugins/csi.trident.netapp.io
           pure: /var/lib/kubelet/plugins/csi.pure.purestorage.com
+        # Fulfillment wiring fixtures: the role requires endpoint/issuer
+        # together and copies the shared credential Secret from the platform
+        # namespace into osac-csi before installing. The values are fake -- no
+        # real fulfillment service runs in this harness; the assertions below
+        # only check that the wiring reached the Helm release values.
+        csi_driver_install_fulfillment_endpoint: "fulfillment-internal-api.osac.svc.cluster.local:8001"
+        csi_driver_install_fulfillment_issuer_url: "https://keycloak-keycloak.example.com/realms/osac"
+    - name: Create the platform namespace fixture
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: osac
+    - name: Create the shared fulfillment credential Secret fixture
+      ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
     - name: Uninstall any pre-existing csi-driver release
       kubernetes.core.helm:
         name: csi-driver
@@ -127,11 +149,8 @@
         provider: vast
 
   tasks:
-    - name: Pre-create csi-driver namespace
-      kubernetes.core.k8s:
-        state: present
-        kind: Namespace
-        name: osac-csi
+    - name: Create the driver namespace fixture (Test 0)
+      ansible.builtin.include_tasks: driver_ns_fixture.yml
 
     - name: Plant a bare, unannotated DaemonSet so Helm's ownership-adoption check rejects the install
       kubernetes.core.k8s:
@@ -233,6 +252,9 @@
         provider: vast
 
   tasks:
+    - name: Create the driver namespace fixture (Test 1)
+      ansible.builtin.include_tasks: driver_ns_fixture.yml
+
     - name: Call csi_driver_install role (vast dispatch)
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
@@ -281,6 +303,24 @@
         fail_msg: "DaemonSet 'csi-driver-node' was not created in namespace 'osac-csi'"
         success_msg: "Node DaemonSet exists"
 
+    - name: Read the pre-created csi-driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "osac-csi"
+      register: _csi_namespace_result
+
+    - name: Assert the namespace carries the Helm ownership metadata for adoption
+      ansible.builtin.assert:
+        that:
+          - _csi_namespace_result.resources[0].metadata.labels['app.kubernetes.io/managed-by'] == 'Helm'
+          - _csi_namespace_result.resources[0].metadata.annotations['meta.helm.sh/release-name'] == 'csi-driver'
+          - _csi_namespace_result.resources[0].metadata.annotations['meta.helm.sh/release-namespace'] == 'osac-csi'
+        fail_msg: >-
+          The role must stamp Helm ownership metadata on the pre-created namespace so that
+          Helm 3.14+ can adopt it when the pinned chart renders a Namespace object.
+        success_msg: "Namespace carries the Helm ownership metadata"
+
     - name: Read vast-csi-controller Service fixture's actual port
       kubernetes.core.k8s_info:
         api_version: v1
@@ -312,6 +352,41 @@
           csi-driver release values did not reflect the dispatched vast vendor with live controller and
           node sockets
         success_msg: "csi-driver release correctly enables vast with the live-resolved controller socket and node socket populated"
+
+    - name: Read the credential Secret copied into the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: fulfillment-controller-credentials
+        namespace: osac-csi
+      register: _copied_fulfillment_secret
+      # Matches the no_log on the role's read/copy tasks: only fake fixture
+      # values exist in this harness, but the pattern must never leak real
+      # credentials if the target is later pointed at real values.
+      no_log: true
+
+    - name: Assert the fulfillment wiring reached the release values and the credential Secret was copied
+      ansible.builtin.assert:
+        that:
+          - >-
+            _driver_release_info.status['values'].controller.fulfillment.endpoint
+            == 'fulfillment-internal-api.osac.svc.cluster.local:8001'
+          - >-
+            _driver_release_info.status['values'].controller.fulfillment.issuerUrl
+            == 'https://keycloak-keycloak.example.com/realms/osac'
+          - not (_driver_release_info.status['values'].controller.fulfillment.allowStub | default(true) | bool)
+          - >-
+            _driver_release_info.status['values'].controller.fulfillment.credentials.secretName
+            == 'fulfillment-controller-credentials'
+          - _driver_release_info.status['values'].controller.fulfillment.tls.useCABundle | bool
+          - _copied_fulfillment_secret.resources | length == 1
+          - "'client-id' in (_copied_fulfillment_secret.resources[0].data | default({}))"
+          - "'client-secret' in (_copied_fulfillment_secret.resources[0].data | default({}))"
+        fail_msg: >-
+          The hub driver install must carry real fulfillment configuration (endpoint, issuerUrl,
+          allowStub false, credentials, CA bundle) and copy the shared credential Secret into
+          the driver namespace: {{ _driver_release_info.status['values'].controller | default({}) }}
+        success_msg: "Fulfillment wiring reached the release values and the credential Secret was copied"
 
 # ── Test 2: Second, identical dispatch is idempotent ──
 - name: "CSI Driver Install - Second dispatch (idempotent no-op)"
@@ -416,12 +491,12 @@
           -- installed chart is still: {{ _driver_release_after_bump.status.chart }}
         success_msg: "Chart version bump correctly triggered a real Helm upgrade"
 
-# ── Test 4.5: A dispatch mixing a csi-driver-chart-unsupported provider with a
-# supported one warns and skips the unsupported provider without failing the
-# whole dispatch, and does not disturb the supported provider's own wiring
-# (matches the real-world JIT compute-instance case, which can dispatch a
-# provider -- e.g. lvms -- this chart doesn't yet know about) ──
-- name: "CSI Driver Install - Mixed supported/unsupported provider dispatch (lvms + vast)"
+# ── Test 4.5: A dispatch mixing the node-local lvms provider with a network
+# vendor adds the "lvms=none" attach no-op route without touching vendor
+# wiring: no csi-backends Service read, no vendor node plugin, no vendors.*
+# entry for lvms (the chart defaults route the node plane to TopoLVM's
+# socket), while the network vendor's own wiring accumulates as before ──
+- name: "CSI Driver Install - Mixed network/local provider dispatch (vast + lvms)"
   hosts: localhost
   gather_facts: false
 
@@ -437,7 +512,7 @@
         backend_id: "lvms-backend-1"
 
   tasks:
-    - name: Call csi_driver_install role with an unsupported provider (lvms) alongside a supported one (vast)
+    - name: Call csi_driver_install role with the node-local provider (lvms) alongside a network vendor (vast)
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
 
@@ -447,32 +522,31 @@
         release_namespace: osac-csi
       register: _driver_release_after_mixed_dispatch
 
-    - name: Assert the unsupported provider (lvms) was excluded while the supported one (vast) remains enabled
+    - name: Assert the lvms attach no-op route was added while the network vendor remained enabled
       ansible.builtin.assert:
         that:
+          - "'lvms=none' in (_driver_release_after_mixed_dispatch.status['values'].controller.vendorControllers | default(''))"
           - "'lvms' not in _driver_release_after_mixed_dispatch.status['values'].vendors"
-          - "'lvms=' not in (_driver_release_after_mixed_dispatch.status['values'].controller.vendorControllers | default(''))"
-          - "'lvms=' not in _driver_release_after_mixed_dispatch.status['values'].node.vendorSockets"
+          - "'lvms=' not in (_driver_release_after_mixed_dispatch.status['values'].node.vendorSockets | default(''))"
           - _driver_release_after_mixed_dispatch.status['values'].vendors.vast.enabled | bool
           - "'vast=' in (_driver_release_after_mixed_dispatch.status['values'].controller.vendorControllers | default(''))"
           - "'vast=/var/lib/kubelet/plugins/csi.vast.vastdata.com/csi.sock' in _driver_release_after_mixed_dispatch.status['values'].node.vendorSockets"
         fail_msg: >-
-          Dispatching an unsupported provider (lvms) alongside a supported one (vast) must warn
-          and skip lvms while leaving vast enabled: {{ _driver_release_after_mixed_dispatch.status['values'] }}
-        success_msg: "Unsupported provider (lvms) correctly excluded; supported provider (vast) remained enabled"
-
-# ── Test 4.6: A dispatch with ZERO csi-driver-supported providers is a
-# complete no-op -- the entire install block (lock acquire, namespace
-# pre-create, one Helm call) is skipped outright, not merely idempotent.
-# Matches the real-world JIT compute-instance case today, where every
-# dispatch sends only the not-yet-supported 'lvms' provider. Proven by
-# comparing the csi-driver release revision before and after the dispatch --
-# an unchanged revision proves no Helm install/upgrade ran at all. ──
-- name: "CSI Driver Install - Zero supported providers dispatch is a complete no-op (lvms only)"
+          Dispatching lvms alongside vast must add the lvms=none attach route without vendor
+          wiring while leaving vast enabled: {{ _driver_release_after_mixed_dispatch.status['values'] }}
+        success_msg: "lvms attach no-op route added; network vendor (vast) remained enabled"
+# ── Test 4.6: An lvms-only re-dispatch against a release that already carries
+# the lvms route and this dispatch's fulfillment configuration is converged --
+# the install block (lock acquire, namespace apply, Helm upgrade) is skipped
+# entirely. Proven by comparing the csi-driver release revision before and
+# after the dispatch: an unchanged revision proves no Helm install/upgrade ran
+# at all. ──
+- name: "CSI Driver Install - lvms-only re-dispatch is converged (complete no-op)"
   hosts: localhost
   gather_facts: false
 
   vars:
+    csi_driver_install_chart_version: "0.1.1"
     csi_driver_install_tiers:
       - name: local
         protocol: block
@@ -480,40 +554,360 @@
         backend_id: "lvms-backend-1"
 
   tasks:
-    - name: Read installed csi-driver release before the zero-supported-vendor dispatch
+    - name: Read installed csi-driver release before the lvms-only re-dispatch
       kubernetes.core.helm_info:
         name: csi-driver
         release_namespace: osac-csi
       register: _driver_release_before_noop_dispatch
 
-    - name: Call csi_driver_install role with only an unsupported provider (lvms)
+    # Simulate a rotation of the platform credential: the converged
+    # re-dispatch below must refresh the copy in osac-csi without touching
+    # the Helm release, and must restart the controller pods so the running
+    # process re-reads the credential — exactly what the role's rotation
+    # handling promises.
+    - name: Generate rotated fixture credential values
+      ansible.builtin.set_fact:
+        _rotated_client_id: "{{ lookup('community.general.random_string', length=16, special=false, numbers=false, upper=false) }}"
+        _rotated_client_secret: "{{ lookup('community.general.random_string', length=24, special=false, upper=false) }}"
+      no_log: true
+
+    - name: Rotate the fixture fulfillment credential Secret before the converged dispatch
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: fulfillment-controller-credentials
+            namespace: osac
+          type: Opaque
+          stringData:
+            client-id: "{{ _rotated_client_id }}"
+            client-secret: "{{ _rotated_client_secret }}"
+      no_log: true
+
+    - name: Call csi_driver_install role with only the node-local provider (lvms)
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
 
-    - name: Read installed csi-driver release after the zero-supported-vendor dispatch
+    - name: Read installed csi-driver release after the lvms-only re-dispatch
       kubernetes.core.helm_info:
         name: csi-driver
         release_namespace: osac-csi
       register: _driver_release_after_noop_dispatch
 
-    - name: Assert the csi-driver release revision was not incremented (install/upgrade skipped)
+    - name: Read the credential Secret copy in the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: fulfillment-controller-credentials
+        namespace: osac-csi
+      register: _rotated_copy_check
+      no_log: true
+
+    - name: Read the rotated source credential Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: fulfillment-controller-credentials
+        namespace: osac
+      register: _rotated_source_check
+      no_log: true
+
+    - name: Read the controller Deployment after the converged dispatch
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: csi-driver-controller
+        namespace: osac-csi
+      register: _controller_after_rotation
+
+    - name: Assert the converged dispatch refreshed the rotated credential and restarted the controller
       ansible.builtin.assert:
         that:
           - _driver_release_before_noop_dispatch.status.revision == _driver_release_after_noop_dispatch.status.revision
-        fail_msg: >-
-          The csi-driver release revision changed on a zero-supported-vendor
-          dispatch (before={{ _driver_release_before_noop_dispatch.status.revision | default('none') }},
-          after={{ _driver_release_after_noop_dispatch.status.revision | default('none') }}), meaning a
-          Helm upgrade ran instead of being skipped entirely.
-        success_msg: "Zero-supported-vendor dispatch correctly skipped the install block -- Helm revision unchanged"
-    - name: Assert the csi-driver release is unchanged from the prior (Test 4.5) dispatch
-      ansible.builtin.assert:
-        that:
+          - "'lvms=none' in (_driver_release_after_noop_dispatch.status['values'].controller.vendorControllers | default(''))"
           - "'0.1.1' in _driver_release_after_noop_dispatch.status.chart"
           - _driver_release_after_noop_dispatch.status['values'].vendors.vast.enabled | bool
-          - "'lvms' not in _driver_release_after_noop_dispatch.status['values'].vendors"
-        fail_msg: "A zero-supported-vendor dispatch modified the csi-driver release values"
-        success_msg: "csi-driver release state correctly unchanged after the zero-supported-vendor dispatch"
+          - >-
+            (_rotated_copy_check.resources[0].data['client-secret'] | b64decode)
+            == _rotated_client_secret
+          - >-
+            _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-credentials-version']
+            == _rotated_source_check.resources[0].metadata.resourceVersion
+        quiet: true
+        fail_msg: >-
+          The converged re-dispatch must skip the Helm upgrade yet refresh the rotated
+          credential copy and restart the controller
+          (revision before={{ _driver_release_before_noop_dispatch.status.revision | default('none') }},
+          after={{ _driver_release_after_noop_dispatch.status.revision | default('none') }}).
+        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and restarted the controller"
+
+    - name: Restore the fixture fulfillment credential Secret
+      ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
+
+# ── Test 4.7: A dispatch without complete fulfillment configuration must
+# fail at the role's fail-fast guard, before any cluster mutation: no
+# Service reads, no lock, no Helm call. Proven by the release revision
+# staying unchanged and the failing task being the guard itself. Play vars
+# override the Setup play's persistent facts (play vars outrank host facts),
+# so this dispatch sees an empty endpoint and issuer. ──
+- name: "CSI Driver Install - Missing fulfillment configuration fails before any cluster mutation"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+
+  tasks:
+    # Setup play's set_fact values outrank play vars (set_facts sit above
+    # play vars in the variable-precedence list), so empty play vars would
+    # NOT hide them. Clearing them with a later set_fact does: it replaces
+    # the fact, and the role's guard sees an empty endpoint and issuer.
+    - name: Clear the Setup play's fulfillment facts
+      ansible.builtin.set_fact:
+        csi_driver_install_fulfillment_endpoint: ""
+        csi_driver_install_fulfillment_issuer_url: ""
+
+    - name: Read the csi-driver release revision before the dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_fulfillment_guard
+
+    - name: Attempt a dispatch without fulfillment configuration (expected to fail at the guard)
+      block:
+        - name: Call csi_driver_install role without fulfillment configuration
+          ansible.builtin.include_role:
+            name: osac.service.csi_driver_install
+
+        - name: This task should not be reached -- the guard must fail the role
+          ansible.builtin.fail:
+            msg: "Role did not fail when fulfillment configuration was missing"
+
+      rescue:
+        - name: Assert the role failed specifically at the fulfillment guard
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require fulfillment configuration for the OSAC CSI driver install'
+              - "'csi_driver_install_fulfillment_endpoint and csi_driver_install_fulfillment_issuer_url are both required' in (ansible_failed_result.msg | default(''))"
+            fail_msg: >-
+              Role failed but not at the fulfillment guard: task={{ ansible_failed_task.name | default('unknown') }},
+              msg={{ ansible_failed_result.msg | default('unknown') }}
+            success_msg: "Role correctly failed at the fulfillment-configuration guard"
+
+    - name: Read the csi-driver release revision after the failed dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_fulfillment_guard
+
+    - name: Assert the failed dispatch mutated nothing
+      ansible.builtin.assert:
+        that:
+          - _driver_release_before_fulfillment_guard.status.revision == _driver_release_after_fulfillment_guard.status.revision
+        fail_msg: "The fulfillment guard must fail before any Helm mutation"
+        success_msg: "Fulfillment guard failed before any cluster mutation"
+
+    - name: Restore the Setup play's fulfillment facts for the later scenarios
+      ansible.builtin.set_fact:
+        csi_driver_install_fulfillment_endpoint: "fulfillment-internal-api.osac.svc.cluster.local:8001"
+        csi_driver_install_fulfillment_issuer_url: "https://keycloak-keycloak.example.com/realms/osac"
+
+# ── Test 4.8: With the fulfillment configuration present, a dispatch whose
+# credential Secret is missing must fail at the copy-site guard before any
+# Helm call. The fixture Secret is deleted for the dispatch and restored
+# afterwards. ──
+- name: "CSI Driver Install - Missing credential Secret fails before any Helm mutation"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+
+  tasks:
+    - name: Read the csi-driver release revision before the dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_secret_guard
+
+    - name: Delete the fixture fulfillment credential Secret
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: fulfillment-controller-credentials
+        namespace: osac
+
+    - name: Attempt a dispatch without the credential Secret (expected to fail at the guard)
+      block:
+        - name: Call csi_driver_install role without the credential Secret
+          ansible.builtin.include_role:
+            name: osac.service.csi_driver_install
+
+        - name: This task should not be reached -- the guard must fail the role
+          ansible.builtin.fail:
+            msg: "Role did not fail when the credential Secret was missing"
+
+      rescue:
+        - name: Assert the role failed specifically at the credential-Secret guard
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require the shared fulfillment credential Secret'
+              - "'not found in namespace osac' in (ansible_failed_result.msg | default(''))"
+            fail_msg: >-
+              Role failed but not at the credential-Secret guard: task={{ ansible_failed_task.name | default('unknown') }},
+              msg={{ ansible_failed_result.msg | default('unknown') }}
+            success_msg: "Role correctly failed at the credential-Secret guard"
+
+    - name: Read the csi-driver release revision after the failed dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_secret_guard
+
+    - name: Assert the failed dispatch mutated nothing
+      ansible.builtin.assert:
+        that:
+          - _driver_release_before_secret_guard.status.revision == _driver_release_after_secret_guard.status.revision
+          - "'0.1.1' in _driver_release_after_secret_guard.status.chart"
+        fail_msg: "The credential-Secret guard must fail before any Helm mutation"
+        success_msg: "Credential-Secret guard failed before any Helm mutation"
+
+    - name: Restore the fixture fulfillment credential Secret
+      ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
+
+# ── Test 4.9: A dispatch whose providers are all outside the servable set
+# (supported vendors plus lvms) is a complete no-op: the warn task fires, the
+# install block is skipped, the release is untouched. Proven by the derived
+# facts and an unchanged Helm revision. ──
+- name: "CSI Driver Install - Zero servable providers dispatch is a complete no-op"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_tiers:
+      - name: unknown
+        protocol: block
+        provider: unmapped
+        backend_id: "be-unmapped"
+
+  tasks:
+    - name: Read the csi-driver release revision before the zero-servable dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_no_servable
+
+    - name: Call csi_driver_install role with an unmapped provider
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+
+    - name: Read the csi-driver release revision after the zero-servable dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_no_servable
+
+    - name: Assert the zero-servable dispatch skipped the install block entirely
+      ansible.builtin.assert:
+        that:
+          - _csi_driver_install_dispatched_servable | length == 0
+          - _csi_driver_install_dispatched_vendors | length == 0
+          - _driver_release_before_no_servable.status.revision == _driver_release_after_no_servable.status.revision
+          - "'0.1.1' in _driver_release_after_no_servable.status.chart"
+        fail_msg: >-
+          A dispatch with no servable providers must warn and skip the install block
+          (servable={{ _csi_driver_install_dispatched_servable | default('undefined') }},
+          vendors={{ _csi_driver_install_dispatched_vendors | default('undefined') }})
+        success_msg: "Zero-servable dispatch correctly skipped the install block"
+
+# ── Test 4.11: A converged dispatch against a release whose controller
+# Deployment was manually deleted must treat the release as not converged
+# and force the Helm upgrade to recreate it. Without the force flag, Helm
+# compares only the release metadata (chart version + values), sees nothing
+# changed, and skips the upgrade — the Deployment stays missing. ──
+- name: "CSI Driver Install - Missing controller Deployment is recreated by a converged dispatch"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+
+  tasks:
+    - name: Read the csi-driver release revision before deleting the Deployment
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_missing_deployment
+
+    - name: Delete the controller Deployment (simulating manual removal)
+      kubernetes.core.k8s:
+        state: absent
+        api_version: apps/v1
+        kind: Deployment
+        namespace: osac-csi
+        name: csi-driver-controller
+
+    - name: Confirm the Deployment is gone before the dispatch
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: osac-csi
+        name: csi-driver-controller
+      register: _deployment_before_recovery
+      retries: 6
+      delay: 5
+      until: _deployment_before_recovery.resources | default([]) | length == 0
+
+    - name: Call csi_driver_install role on the damaged release
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+
+    - name: Read the csi-driver release revision after the recovery dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_recovery
+
+    - name: Read the recreated controller Deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: osac-csi
+        name: csi-driver-controller
+      register: _deployment_after_recovery
+
+    - name: Assert the recovery dispatch recreated the missing Deployment
+      ansible.builtin.assert:
+        that:
+          - _deployment_after_recovery.resources | default([]) | length == 1
+          - _driver_release_before_missing_deployment.status.revision != _driver_release_after_recovery.status.revision
+          - "'0.1.1' in _driver_release_after_recovery.status.chart"
+        fail_msg: >-
+          A converged dispatch against a release with a missing controller Deployment must
+          force the Helm upgrade and recreate it
+          (revision before={{ _driver_release_before_missing_deployment.status.revision | default('none') }},
+          after={{ _driver_release_after_recovery.status.revision | default('none') }},
+          deployments={{ _deployment_after_recovery.resources | default([]) | length }}).
+        success_msg: "Missing controller Deployment was recreated by the forced upgrade"
 
 # ── Test 5: A dispatched, chart-supported vendor with no live controller
 # Service on the hub -- fail-fast before the block (before any lock/Helm
@@ -525,6 +919,7 @@
   gather_facts: false
 
   vars:
+    csi_driver_install_chart_version: "0.1.1"
     csi_driver_install_tiers:
       - name: default
         protocol: nfs

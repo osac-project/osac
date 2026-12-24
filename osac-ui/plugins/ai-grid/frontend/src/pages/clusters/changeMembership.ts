@@ -2,7 +2,7 @@ import type { GridMembership } from '../../api/clusters';
 import { ServiceError } from '../../api/ConsoleService';
 import type { WriteTarget } from '../../notifications/writeText';
 import { ClusterChangedError } from './ClusterChangedError';
-import type { ClusterView } from './clusterView';
+import { clusterId, LABEL_ENABLED, LABEL_LOCATION, LABEL_ROLE, type ClusterView } from './clusterView';
 import { canSetRole } from './gridSettings';
 import type { MembershipChange } from './MembershipModal';
 import { roleOf } from './roles';
@@ -12,10 +12,19 @@ import type { MembershipWrites } from './useClusters';
  * Add to AI grid (with the membership the dialog set) or Remove, as the notification center
  * follows it (followWrite): an add until the cluster is provisioned, a remove until it has left.
  */
-export const membershipTarget = (name: string, membership: GridMembership | undefined): WriteTarget =>
-  membership
-    ? { subject: 'cluster', op: 'add', id: name, name, role: membership.role }
-    : { subject: 'cluster', op: 'remove', id: name, name };
+export const membershipTarget = (cluster: ClusterView, membership: GridMembership | undefined): WriteTarget => ({
+  subject: 'cluster',
+  op: membership ? 'add' : 'remove',
+  id: clusterId(cluster),
+  name: cluster.name,
+  ...(membership ? { role: membership.role } : {}),
+  ...(cluster.registration && membership
+    ? {
+        origin: 'fulfillment',
+        expected: { [LABEL_ENABLED]: 'true', [LABEL_ROLE]: membership.role, [LABEL_LOCATION]: membership.location },
+      }
+    : {}),
+});
 
 /**
  * An Edit as the notification center follows it: with the role it set on a cluster that had none
@@ -24,7 +33,22 @@ export const membershipTarget = (name: string, membership: GridMembership | unde
  */
 export const editTarget = (cluster: ClusterView, labels: Record<string, string>): WriteTarget => {
   const role = canSetRole(cluster) ? roleOf(labels)?.value : undefined;
-  return { subject: 'cluster', op: 'update', id: cluster.name, name: cluster.name, ...(role ? { role } : {}) };
+  return {
+    subject: 'cluster',
+    op: 'update',
+    id: clusterId(cluster),
+    name: cluster.name,
+    ...(role ? { role } : {}),
+    ...(cluster.registration
+      ? {
+          origin: 'fulfillment',
+          expected: {
+            ...(role ? { [LABEL_ROLE]: role } : {}),
+            ...(LABEL_LOCATION in labels ? { [LABEL_LOCATION]: labels[LABEL_LOCATION] } : {}),
+          },
+        }
+      : {}),
+  };
 };
 
 type Options = {
@@ -48,14 +72,14 @@ type Options = {
  */
 const withConflictReload = async (
   cluster: ClusterView,
-  write: () => Promise<ClusterView>,
+  write: () => Promise<ClusterView | undefined>,
   { reload, onConflict }: Options,
-): Promise<ClusterView> => {
+): Promise<ClusterView | undefined> => {
   try {
     return await write();
   } catch (err) {
     if (err instanceof ServiceError && err.status === 409) {
-      const current = await reload(cluster.name).catch(() => undefined);
+      const current = await reload(clusterId(cluster)).catch(() => undefined);
       onConflict(current);
       throw new ClusterChangedError(current);
     }
@@ -73,13 +97,13 @@ export const changeMembership = async (
   { cluster, join }: MembershipChange,
   membership: GridMembership | undefined,
   options: Options,
-): Promise<ClusterView> => {
+): Promise<ClusterView | undefined> => {
   const updated = await withConflictReload(
     cluster,
     () => (membership ? service.enrollCluster(cluster, membership) : service.removeClusterFromGrid(cluster)),
     options,
   );
-  if (updated.aiGridEnabled !== join) {
+  if (updated && !updated.registration && updated.aiGridEnabled !== join) {
     throw new Error('The hub did not confirm the change. Refresh the page and try again.');
   }
   return updated;
@@ -95,4 +119,5 @@ export const editCluster = (
   cluster: ClusterView,
   labels: Record<string, string>,
   options: Options,
-): Promise<ClusterView> => withConflictReload(cluster, () => service.updateLabels(cluster, labels), options);
+): Promise<ClusterView | undefined> =>
+  withConflictReload(cluster, () => service.updateLabels(cluster, labels), options);

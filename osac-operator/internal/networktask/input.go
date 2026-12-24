@@ -19,6 +19,7 @@ package networktask
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -125,12 +126,8 @@ func LoadInput(obj v1alpha1.NetworkInputObject) (map[string]any, error) {
 // example network_type and network_segment, which are never stored).
 func WithLaunchKeys(input map[string]any, keys map[string]any) map[string]any {
 	out := make(map[string]any)
-	for k, v := range input {
-		out[k] = v
-	}
-	for k, v := range keys {
-		out[k] = v
-	}
+	maps.Copy(out, input)
+	maps.Copy(out, keys)
 	return out
 }
 

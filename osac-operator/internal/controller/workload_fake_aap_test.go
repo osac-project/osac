@@ -80,13 +80,17 @@ func (f *wlFakeAAP) LaunchJobTemplate(_ context.Context, req aap.LaunchJobTempla
 			label = name
 		}
 	}
-	f.jobs[f.nextID] = &aap.Job{ID: f.nextID, Status: "pending"}
 	f.jobLabel[f.nextID] = label
 	vars, _ := req.ExtraVars["osac_job_vars"].(map[string]any)
 	// Round-trip through JSON so assertions see what AAP would receive.
 	data, _ := json.Marshal(vars)
 	decoded := map[string]any{}
 	_ = json.Unmarshal(data, &decoded)
+	extraVars, err := json.Marshal(req.ExtraVars)
+	if err != nil {
+		return nil, err
+	}
+	f.jobs[f.nextID] = &aap.Job{ID: f.nextID, Status: "pending", ExtraVars: string(extraVars)}
 	launch := wlLaunch{id: f.nextID, template: req.TemplateName, label: label, vars: decoded}
 	f.launches = append(f.launches, launch)
 	if f.onLaunch != nil {

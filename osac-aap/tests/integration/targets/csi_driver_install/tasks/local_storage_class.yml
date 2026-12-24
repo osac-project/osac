@@ -14,6 +14,11 @@
         backend_id: "lvms-backend-1"
     tenant_name: test-local-tier
     tenant_namespace: test-local-tier-ns
+    # This play runs after main.yml's Cleanup removed the release and the
+    # osac-csi namespace, so its enabled=true lvms-only role call performs a
+    # fresh driver install — pin the same chart version the local registry
+    # packages (the role's 0.0.1 default is not pushed there).
+    csi_driver_install_chart_version: "0.1.1"
 
   tasks:
     - name: Remove any previous local-tier StorageClass
@@ -24,11 +29,39 @@
         name: osac-test-local-tier-local
       failed_when: false
 
+    - name: Create the driver namespace fixture (fresh lvms-only install)
+      ansible.builtin.include_tasks: driver_ns_fixture.yml
+
     - name: Call csi_driver_install with generic installation enabled and the local selector unset
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
       vars:
         csi_driver_install_enabled: true
+
+    - name: Read the freshly installed csi-driver release (lvms-only dispatch)
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_fresh_lvms
+
+    - name: Assert the lvms-only fresh install carries only the attach no-op route and no vendor wiring
+      ansible.builtin.assert:
+        that:
+          - "'lvms=none' in (_driver_release_fresh_lvms.status['values'].controller.vendorControllers | default(''))"
+          - "'lvms' not in (_driver_release_fresh_lvms.status['values'].vendors | default({}))"
+          - >-
+            (_driver_release_fresh_lvms.status['values'].vendors | default({}))
+            | dict2items | selectattr('value.enabled', 'defined')
+            | selectattr('value.enabled') | list | length == 0
+          - "(_driver_release_fresh_lvms.status['values'].node.vendorSockets | default('')) | length == 0"
+          - >-
+            _driver_release_fresh_lvms.status['values'].controller.fulfillment.endpoint
+            == 'fulfillment-internal-api.osac.svc.cluster.local:8001'
+          - not (_driver_release_fresh_lvms.status['values'].controller.fulfillment.allowStub | default(true) | bool)
+        fail_msg: >-
+          An lvms-only dispatch must install the bare driver core: the lvms=none attach route,
+          fulfillment wiring, and no vendor plugins: {{ _driver_release_fresh_lvms.status['values'] }}
+        success_msg: "lvms-only fresh install carries the attach no-op route and fulfillment wiring only"
 
     - name: Read local-tier StorageClass while the local selector uses its default
       kubernetes.core.k8s_info:

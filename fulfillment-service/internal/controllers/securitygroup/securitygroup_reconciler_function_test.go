@@ -16,6 +16,7 @@ package securitygroup
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -405,11 +408,9 @@ var _ = Describe("delete", func() {
 		oldHubClient := fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(&osacv1alpha1.SecurityGroup{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "securitygroup-old",
-					Namespace: "old-hub-ns",
-					Labels:    map[string]string{labels.SecurityGroupUuid: sgID},
-				},
+				Name:      "securitygroup-old",
+				Namespace: "old-hub-ns",
+				Labels:    map[string]string{labels.SecurityGroupUuid: sgID},
 			}).
 			Build()
 		newHubClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -699,5 +700,229 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED),
 		)
 		Expect(sg.GetStatus().GetMessage()).To(ContainSubstring("spec.virtualNetwork"))
+	})
+})
+
+// etcdTimeoutError is what the API server returns when etcd does not answer a request in time.
+func etcdTimeoutError() error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status:  metav1.StatusFailure,
+		Code:    http.StatusInternalServerError,
+		Message: "etcdserver: request timed out",
+	}}
+}
+
+var _ = Describe("Transient errors", func() {
+	const (
+		sgID         = "sg-transient"
+		hubID        = "hub-1"
+		hubNamespace = "hub-ns"
+	)
+
+	var (
+		ctx    context.Context
+		ctrl   *gomock.Controller
+		scheme *runtime.Scheme
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		ctrl = gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		scheme = runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+	})
+
+	newSecurityGroup := func() *privatev1.SecurityGroup {
+		return privatev1.SecurityGroup_builder{
+			Id: sgID,
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "test-tenant",
+			}.Build(),
+			Spec: privatev1.SecurityGroupSpec_builder{
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "vnet-1"}.Build(),
+			}.Build(),
+			Status: privatev1.SecurityGroupStatus_builder{
+				State: privatev1.SecurityGroupState_SECURITY_GROUP_STATE_PENDING,
+			}.Build(),
+		}.Build()
+	}
+
+	It("retries a Create that timed out after committing, and adopts the object instead of creating another", func() {
+		failedCreates := 0
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(ctx context.Context, c clnt.WithWatch, obj clnt.Object, opts ...clnt.CreateOption) error {
+					if failedCreates > 0 {
+						return c.Create(ctx, obj, opts...)
+					}
+					failedCreates++
+					Expect(c.Create(ctx, obj, opts...)).To(Succeed())
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+
+		var saved []*privatev1.SecurityGroupsUpdateRequest
+		securityGroupsClient := NewMockSecurityGroupsClient(ctrl)
+		securityGroupsClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, req *privatev1.SecurityGroupsUpdateRequest, _ ...grpc.CallOption) (*privatev1.SecurityGroupsUpdateResponse, error) {
+				saved = append(saved, req)
+				return &privatev1.SecurityGroupsUpdateResponse{Object: req.GetObject()}, nil
+			}).
+			AnyTimes()
+
+		f := &function{
+			logger:               logger,
+			securityGroupsClient: securityGroupsClient,
+			networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			maskCalculator:       masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newSecurityGroup())
+		Expect(err).To(MatchError(ContainSubstring("etcdserver: request timed out")))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(saved).To(BeEmpty())
+
+		// The retry starts again from the stored object, which has no Hub yet.
+		sg := newSecurityGroup()
+		Expect(f.run(ctx, sg)).To(Succeed())
+		Expect(sg.GetStatus().GetHub()).To(Equal(hubID))
+		Expect(saved).To(HaveLen(1))
+		Expect(saved[0].GetUpdateMask().GetPaths()).To(ContainElement("status.hub"))
+		Expect(sg.GetStatus().GetState()).ToNot(Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED))
+
+		objects := &osacv1alpha1.SecurityGroupList{}
+		Expect(kubeClient.List(ctx, objects, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(objects.Items).To(HaveLen(1))
+	})
+
+	It("retries when listing the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			},
+			securityGroup: newSecurityGroup(),
+		}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when patching the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(&osacv1alpha1.SecurityGroup{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "securitygroup-existing",
+					Namespace: hubNamespace,
+					Labels:    map[string]string{labels.SecurityGroupUuid: sgID},
+				},
+			}).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(context.Context, clnt.WithWatch, clnt.Object, clnt.Patch, ...clnt.PatchOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		sg := newSecurityGroup()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			},
+			securityGroup: sg,
+		}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(sg.GetStatus().GetState()).ToNot(Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED))
+	})
+
+	It("retries when deleting the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(&osacv1alpha1.SecurityGroup{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "securitygroup-existing",
+					Namespace: hubNamespace,
+					Labels:    map[string]string{labels.SecurityGroupUuid: sgID},
+				},
+			}).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(&controllers.HubEntry{Namespace: hubNamespace, Client: kubeClient}, nil)
+		sg := newSecurityGroup()
+		sg.GetStatus().SetHub(hubID)
+		t := &task{r: &function{logger: logger, hubCache: hubCache}, securityGroup: sg}
+
+		err := t.delete(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(sg)).To(BeTrue())
+	})
+
+	It("retries when the canonical hub is unavailable", func() {
+		securityGroupsClient := NewMockSecurityGroupsClient(ctrl)
+		securityGroupsClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(&privatev1.SecurityGroupsUpdateResponse{}, nil)
+		f := &function{
+			logger:               logger,
+			securityGroupsClient: securityGroupsClient,
+			networkingHubReader:  &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
+			maskCalculator:       masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newSecurityGroup())
+		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when saving the status fails", func() {
+		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		securityGroupsClient := NewMockSecurityGroupsClient(ctrl)
+		securityGroupsClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
+		f := &function{
+			logger:               logger,
+			securityGroupsClient: securityGroupsClient,
+			networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			maskCalculator:       masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newSecurityGroup())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when getting the recorded hub fails during deletion", func() {
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(nil, errors.New("failed to get kubeconfig secret"))
+		sg := newSecurityGroup()
+		sg.GetStatus().SetHub(hubID)
+		t := &task{r: &function{logger: logger, hubCache: hubCache}, securityGroup: sg}
+
+		err := t.delete(ctx)
+		Expect(err).To(MatchError("failed to get kubeconfig secret"))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(sg)).To(BeTrue())
 	})
 })

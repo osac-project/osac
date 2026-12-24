@@ -1,0 +1,196 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+language governing permissions and limitations under the License.
+*/
+
+package baremetalworker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+)
+
+func ownedComputeFixture(co *v1alpha1.ClusterOrder, name, id string) *privatev1.ComputeInstance {
+	return privatev1.ComputeInstance_builder{Id: id, Metadata: privatev1.Metadata_builder{
+		Name: name, Tenant: "tenant", Labels: map[string]string{clusterOrderLabel: co.Name},
+		Annotations: map[string]string{ownerReferenceAnnotation: "ClusterOrder/" + co.Name},
+	}.Build(), Status: privatev1.ComputeInstanceStatus_builder{}.Build()}.Build()
+}
+
+// computeStageClient stores ComputeInstances in memory for worker recovery tests.
+// responseErr simulates a lost Create response after the instance is stored.
+type computeStageClient struct {
+	*nodeSetClient
+	instances   []*privatev1.ComputeInstance
+	created     []*privatev1.ComputeInstance
+	deletes     int
+	responseErr error
+}
+
+func (f *computeStageClient) CreateComputeInstance(ctx context.Context, obj *privatev1.ComputeInstance) (*privatev1.ComputeInstance, error) {
+	f.created = append(f.created, proto.Clone(obj).(*privatev1.ComputeInstance))
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	co := &v1alpha1.ClusterOrder{}
+	if err := f.kube.Get(ctx, f.order, co); err != nil {
+		return nil, err
+	}
+	recorded := false
+	for _, w := range co.Status.Workers {
+		if w.Kind == v1alpha1.WorkerKindComputeInstance && w.Instance.Name == obj.GetMetadata().GetName() && w.CreateState == v1alpha1.WorkerCreateStateAttempted {
+			recorded = true
+		}
+	}
+	if !recorded {
+		f.reservationMissing = true
+	}
+	instance := proto.Clone(obj).(*privatev1.ComputeInstance)
+	instance.SetId(fmt.Sprintf("compute-%d", len(f.instances)+1))
+	f.instances = append(f.instances, instance)
+	if f.responseErr != nil {
+		return nil, f.responseErr
+	}
+	return instance, nil
+}
+
+func (f *computeStageClient) GetComputeInstance(_ context.Context, id string) (*privatev1.ComputeInstance, error) {
+	for _, instance := range f.instances {
+		if instance.GetId() == id {
+			return instance, nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "missing compute instance")
+}
+
+func (f *computeStageClient) ListComputeInstances(context.Context, string) ([]*privatev1.ComputeInstance, error) {
+	return f.instances, nil
+}
+
+func (f *computeStageClient) DeleteComputeInstance(_ context.Context, id string) error {
+	f.deletes++
+	for _, instance := range f.instances {
+		if instance.GetId() == id {
+			instance.GetStatus().SetState(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING)
+			instance.GetStatus().SetInterfaces(nil)
+		}
+	}
+	return nil
+}
+
+func computeStageHarness() (*Reconciler, *computeStageClient, *v1alpha1.ClusterOrder, workerCreationInputs) {
+	GinkgoHelper()
+	ctx := context.Background()
+	r, base, co := nodeSetHarness("compute-stage", v1alpha1.NodeRequest{
+		NodeSet: "vm-workers", NumberOfNodes: 1, VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-worker"},
+	})
+	co.Annotations = map[string]string{tenantAnnotationKey: "tenant"}
+	Expect(r.Update(ctx, co)).To(Succeed())
+	now := metav1.Now()
+	co.Status.Workers = []v1alpha1.WorkerStatus{{
+		Name: "slot", NodeSet: "vm-workers", Kind: v1alpha1.WorkerKindComputeInstance,
+		Instance:    v1alpha1.WorkerInstanceReference{Name: "reserved-compute"},
+		CreateState: v1alpha1.WorkerCreateStateReserved, Phase: workerPhaseProvisioning,
+		CreationTimestamp: now, AttemptStartedAt: &now,
+	}}
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+	fc := &computeStageClient{nodeSetClient: base}
+	r.fulfillment = fc
+	return r, fc, co, workerCreationInputs{image: privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), ignition: []byte("discovery-ignition")}
+}
+
+var _ = Describe("shared ComputeInstance creation and recovery", func() {
+	It("creates a VM with discovery boot inputs and recovers a lost response after restart", func() {
+		ctx := context.Background()
+		r, fc, co, inputs := computeStageHarness()
+		fc.responseErr = status.Error(codes.DeadlineExceeded, "lost acknowledgement")
+		prev := co.Status.Workers[0]
+		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev, inputs, &workerObservation{
+			instances: map[v1alpha1.WorkerKind]*instanceObservation{
+				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
+			},
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(stop).To(BeFalse())
+		Expect(fc.reservationMissing).To(BeFalse())
+		Expect(fc.created).To(HaveLen(1))
+		spec := fc.created[0].GetSpec()
+		Expect(spec.GetTemplate().GetId()).To(Equal("osac.templates.ocp_virt_vm"))
+		Expect(spec.GetInstanceType().GetName()).To(Equal("vm-worker"))
+		Expect(spec.GetDiskImage().GetId()).To(Equal("rhcos"))
+		Expect(spec.GetUserDataSource().GetInline()).To(Equal(string(inputs.ignition)))
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted))
+		Expect(co.Status.Workers[0].Instance.ID).To(BeEmpty())
+		restarted := &Reconciler{Client: r.Client, apiReader: r.apiReader, fulfillment: fc, recorder: r.recorder}
+		observed, _, err := restarted.observeWorkerResources(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		prev = co.Status.Workers[0]
+		stop, _, err = restarted.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, restarted, co), &co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, observed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stop).To(BeTrue())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		Expect(co.Status.Workers[0].Instance.ID).To(Equal("compute-1"))
+		Expect(fc.created).To(HaveLen(1))
+	})
+
+	It("records the ComputeInstance Create rejection reason", func() {
+		ctx := context.Background()
+		r, fc, co, inputs := computeStageHarness()
+		fc.createErr = status.Error(codes.InvalidArgument, "rejected compute worker")
+		prev := co.Status.Workers[0]
+		_, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev, inputs, &workerObservation{
+			instances: map[v1alpha1.WorkerKind]*instanceObservation{
+				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved))
+		Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseFailed))
+		Expect(co.Status.Workers[0].LastFailureReason).To(Equal("ComputeInstanceCreateRejected"))
+	})
+
+	DescribeTable("validates VM creation inputs before recording Attempted", func(image *privatev1.DiskImageReference, ignition []byte) {
+		ctx := context.Background()
+		r, fc, co, _ := computeStageHarness()
+		prev := co.Status.Workers[0]
+		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev,
+			workerCreationInputs{image: image, ignition: ignition}, &workerObservation{
+				instances: map[v1alpha1.WorkerKind]*instanceObservation{
+					v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
+				},
+			})
+		Expect(stop).To(BeFalse())
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse())
+		Expect(fc.created).To(BeEmpty())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved))
+	},
+		Entry("missing image", nil, []byte("ignition")),
+		Entry("missing Ignition", privatev1.DiskImageReference_builder{Id: "rhcos"}.Build(), []byte(nil)),
+	)
+})

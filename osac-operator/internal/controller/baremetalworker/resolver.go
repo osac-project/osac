@@ -14,8 +14,6 @@ language governing permissions and limitations under the License.
 package baremetalworker
 
 import (
-	"context"
-
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -37,15 +35,4 @@ func nicMACs(bmi *privatev1.BareMetalInstance) []string {
 		return nil
 	}
 	return macs
-}
-
-// resolveHostMACs is the production MACResolver: it fetches the BMI from the fulfillment
-// service and returns its host NIC MACs. Returns nil on error or when no NIC data exists yet
-// (correlation simply waits and retries).
-func (r *Reconciler) resolveHostMACs(ctx context.Context, bmiID string) []string {
-	bmi, err := r.fulfillment.GetBareMetalInstance(ctx, bmiID)
-	if err != nil {
-		return nil
-	}
-	return nicMACs(bmi)
 }

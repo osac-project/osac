@@ -60,7 +60,8 @@ test('creates a security group with inbound and outbound rules', async ({ page }
     await expectSecurityGroupListed(page, securityGroupCreateName, {
       inbound: 1,
       outbound: 1,
-      project: network.project || 'Default',
+      // The list renders an empty project as "Root" (tenant scope), like the UI table.
+      project: network.project || 'Root',
     });
   });
 });

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"sync"
 	"time"
@@ -776,22 +777,41 @@ func (c *Reconciler[O]) watchEvents(ctx context.Context) error {
 }
 
 func (c *Reconciler[O]) syncObjects(ctx context.Context) error {
-	type requestIface interface {
-	}
 	type responseIface interface {
 		GetItems() []O
 	}
-	requestMsg := proto.Clone(c.listRequest).(requestIface)
-	responseMsg := proto.Clone(c.listResponse).(responseIface)
-	err := c.grpcClient.Invoke(ctx, c.listMethod, requestMsg, responseMsg)
-	if err != nil {
-		return err
+	// The server caps the page size, so walk all the pages using the offset of the request and the total of the
+	// response. List methods without those fields are invoked once.
+	requestMsg := proto.Clone(c.listRequest)
+	offsetField := requestMsg.ProtoReflect().Descriptor().Fields().ByName("offset")
+	totalField := c.listResponse.ProtoReflect().Descriptor().Fields().ByName("total")
+	paged := offsetField != nil && offsetField.Kind() == protoreflect.Int32Kind &&
+		totalField != nil && totalField.Kind() == protoreflect.Int32Kind
+	var offset int64
+	for {
+		if paged {
+			if offset > math.MaxInt32 {
+				return fmt.Errorf("list offset %d exceeds the maximum supported", offset)
+			}
+			requestMsg.ProtoReflect().Set(offsetField, protoreflect.ValueOfInt32(int32(offset)))
+		}
+		responseMsg := proto.Clone(c.listResponse)
+		err := c.grpcClient.Invoke(ctx, c.listMethod, requestMsg, responseMsg)
+		if err != nil {
+			return err
+		}
+		items := responseMsg.(responseIface).GetItems()
+		for _, item := range items {
+			c.objectChannel <- item
+		}
+		if !paged || len(items) == 0 {
+			return nil
+		}
+		offset += int64(len(items))
+		if offset >= responseMsg.ProtoReflect().Get(totalField).Int() {
+			return nil
+		}
 	}
-	items := responseMsg.GetItems()
-	for _, item := range items {
-		c.objectChannel <- item
-	}
-	return nil
 }
 
 func (c *Reconciler[O]) reportHealth(ctx context.Context, status healthv1.HealthCheckResponse_ServingStatus) {

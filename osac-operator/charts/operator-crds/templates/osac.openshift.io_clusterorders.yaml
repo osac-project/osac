@@ -318,6 +318,90 @@ spec:
                   - type
                   type: object
                 type: array
+              apiDNS:
+                description: APIDNS tracks the marker lifecycle for the held API attachment.
+                properties:
+                  activationConfirmed:
+                    description: |-
+                      ActivationConfirmed records that this order established the active
+                      generation. Cleanup alone cannot establish predecessor ownership.
+                    type: boolean
+                  address:
+                    type: string
+                  attachmentName:
+                    type: string
+                  attachmentNamespace:
+                    type: string
+                  attachmentUID:
+                    type: string
+                  attemptID:
+                    type: string
+                  baseDomain:
+                    type: string
+                  externalIPName:
+                    type: string
+                  externalIPNamespace:
+                    type: string
+                  externalIPRef:
+                    type: string
+                  externalIPUID:
+                    type: string
+                  firstInitAttemptID:
+                    description: |-
+                      FirstInitAttemptID identifies the first initialization independently of
+                      any later revoke attempt.
+                    type: string
+                  firstInitPreWriteRejected:
+                    description: |-
+                      FirstInitPreWriteRejected retains matching evidence for diagnosis. It
+                      does not authorize releasing a hold after revocation starts.
+                    type: boolean
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  hostedClusterName:
+                    type: string
+                  kind:
+                    type: string
+                  operation:
+                    type: string
+                  orderUID:
+                    type: string
+                  phase:
+                    enum:
+                    - Reserved
+                    - Active
+                    - Published
+                    - Deleting
+                    - CleanupVerified
+                    - FirstInitRejected
+                    - Released
+                    type: string
+                  predecessor:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  priorInitUncertain:
+                    type: boolean
+                  verifiedRevocation:
+                    description: |-
+                      VerifiedRevocation distinguishes release after cleanup from release after
+                      first-init rejection, which does not establish a revoked predecessor.
+                    type: boolean
+                required:
+                - address
+                - baseDomain
+                - externalIPName
+                - externalIPNamespace
+                - externalIPRef
+                - externalIPUID
+                - generation
+                - hostedClusterName
+                - kind
+                - orderUID
+                - phase
+                type: object
               apiDNSHostedClusterName:
                 description: |-
                   APIDNSHostedClusterName records the HostedCluster name used for API DNS
@@ -581,6 +665,91 @@ spec:
                 description: FulfillmentTrustBundleHash is the hash of the last synchronized
                   fulfillment trust bundle.
                 type: string
+              ingressDNS:
+                description: IngressDNS tracks the marker lifecycle for the held ingress
+                  attachment.
+                properties:
+                  activationConfirmed:
+                    description: |-
+                      ActivationConfirmed records that this order established the active
+                      generation. Cleanup alone cannot establish predecessor ownership.
+                    type: boolean
+                  address:
+                    type: string
+                  attachmentName:
+                    type: string
+                  attachmentNamespace:
+                    type: string
+                  attachmentUID:
+                    type: string
+                  attemptID:
+                    type: string
+                  baseDomain:
+                    type: string
+                  externalIPName:
+                    type: string
+                  externalIPNamespace:
+                    type: string
+                  externalIPRef:
+                    type: string
+                  externalIPUID:
+                    type: string
+                  firstInitAttemptID:
+                    description: |-
+                      FirstInitAttemptID identifies the first initialization independently of
+                      any later revoke attempt.
+                    type: string
+                  firstInitPreWriteRejected:
+                    description: |-
+                      FirstInitPreWriteRejected retains matching evidence for diagnosis. It
+                      does not authorize releasing a hold after revocation starts.
+                    type: boolean
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  hostedClusterName:
+                    type: string
+                  kind:
+                    type: string
+                  operation:
+                    type: string
+                  orderUID:
+                    type: string
+                  phase:
+                    enum:
+                    - Reserved
+                    - Active
+                    - Published
+                    - Deleting
+                    - CleanupVerified
+                    - FirstInitRejected
+                    - Released
+                    type: string
+                  predecessor:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  priorInitUncertain:
+                    type: boolean
+                  verifiedRevocation:
+                    description: |-
+                      VerifiedRevocation distinguishes release after cleanup from release after
+                      first-init rejection, which does not establish a revoked predecessor.
+                    type: boolean
+                required:
+                - address
+                - baseDomain
+                - externalIPName
+                - externalIPNamespace
+                - externalIPRef
+                - externalIPUID
+                - generation
+                - hostedClusterName
+                - kind
+                - orderUID
+                - phase
+                type: object
               ingressDNSBaseDomain:
                 description: |-
                   IngressDNSBaseDomain records the base domain supplied to the bootstrap
@@ -693,9 +862,9 @@ spec:
                 items:
                   description: |-
                     NodeRequestStatus records the observed node count and version for a node set.
-                    Neither value is refreshed while the NodePool has zero observed replicas
-                    (e.g. during initial provisioning or node drain), so an existing entry
-                    retains its last positive count and last observed version.
+                    An existing entry retains its last positive count while the NodePool has zero
+                    observed replicas (e.g. during node drain). Its version is refreshed from the
+                    selected NodePool's nonempty status.version independently of the replica count.
                   properties:
                     bareMetal:
                       description: BareMetalNodeSpec holds configuration specific

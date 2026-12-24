@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 import subprocess
 import time
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -128,6 +129,56 @@ def pytest_configure(config: pytest.Config) -> None:
         config.option.log_file = str(log_dir / f"e2e_{worker_id}.log")
 
 
+def _conformance_token_file() -> str | None:
+    path = os.environ.get("OSAC_CONFORMANCE_TOKEN_FILE")
+    return path or None
+
+
+def _file_token_factory(path: str) -> Callable[[], str]:
+    """Reread a conformance token file every time the gRPC client refreshes."""
+    return lambda: Path(path).read_text().strip()
+
+
+def _conformance_public_token_file() -> str | None:
+    path = os.environ.get("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE")
+    return path or None
+
+
+def _conformance_tenant2_token_file() -> str | None:
+    path = os.environ.get("OSAC_CONFORMANCE_TENANT2_TOKEN_FILE")
+    return path or None
+
+
+def _conformance_target() -> bool:
+    """True when the pytest session runs inside the conformance suite.
+
+    A conformance run receives the operator's least-privilege kubeconfig, not a
+    cluster-admin one: it must not create or modify hub objects, and kubectl
+    must use the kubeconfig's own identity instead of impersonating.
+    """
+    return os.environ.get("OSAC_CONFORMANCE_TARGET") == "1"
+
+
+def _make_file_token_script(path: str) -> str:
+    # Resolve first so a leading dash is never parsed as a cat option, and pass
+    # the absolute path after -- so the script is independent of its cwd.
+    return f"cat -- {shlex.quote(str(Path(path).resolve()))}"
+
+
+def _cluster_domain() -> str:
+    configured = os.environ.get("OSAC_CLUSTER_DOMAIN")
+    if configured:
+        return configured
+    return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
+
+
+def _keycloak_url() -> str:
+    configured = os.environ.get("OSAC_KEYCLOAK_URL")
+    if configured:
+        return configured
+    return f"https://keycloak-keycloak.{_cluster_domain()}"
+
+
 @pytest.fixture(scope="session")
 def namespace() -> str:
     return env("OSAC_NAMESPACE", "osac-devel")
@@ -186,6 +237,8 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
 def shared_storage(private_grpc: GRPCClient) -> None:
     """Register the storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
     __tracebackhide__ = True  # the frame's locals hold the password
+    if _conformance_target():
+        return
     endpoint = os.environ.get("OSAC_STORAGE_BACKEND_ENDPOINT", "").strip()
     if not endpoint:
         return
@@ -225,7 +278,13 @@ def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, shared_s
     fixture teardown cannot do that, because pytest-xdist finalizes a worker's
     fixtures when that worker runs its last test, while other workers may
     still create resources that need the defaults.
+
+    A conformance run validates the installation as configured. It never seeds
+    or restores these installation-wide defaults; an installation that lacks
+    sufficient quota limits fails the relevant create operations.
     """
+    if _conformance_target():
+        return
     for dimension in _quota_default_dimensions(default_storage_tier):
         _set_quota_default(private_grpc, dimension)
 
@@ -239,14 +298,15 @@ _quota_defaults_before: dict[str, tuple[str, int]] | None = None
 def _private_grpc_for_hooks() -> GRPCClient:
     """A private-API client for the session hooks, which run outside the fixture graph."""
     namespace = env("OSAC_NAMESPACE", "osac-devel")
-    service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
-    cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env(
-        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
-    )
-    token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
-    return GRPCClient(address=address, token=token)
+    address = _fulfillment_address(namespace, _cluster_domain, private=True)
+    token_file = _conformance_token_file()
+    if token_file is None:
+        service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+        token = run(
+            "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
+        )
+        return GRPCClient(address=address, token=token)
+    return GRPCClient(address=address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 
 def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
@@ -279,9 +339,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     fixtures and xdist finalizes each worker's fixtures as soon as it runs its
     last test, while other workers may still be running. This hook runs before
     xdist starts the workers, so the snapshot is the state the run found.
+    Conformance never seeds the defaults, so it also skips the snapshot.
     """
     global _quota_defaults_before
-    if hasattr(session.config, "workerinput") or session.config.getoption("collectonly", False):
+    if (
+        _conformance_target()
+        or hasattr(session.config, "workerinput")
+        or session.config.getoption("collectonly", False)
+    ):
         return
     try:
         _quota_defaults_before = _quota_default_values(_private_grpc_for_hooks())
@@ -292,7 +357,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Restore the seeded quota defaults after the last worker exits."""
-    if hasattr(session.config, "workerinput") or session.config.getoption("collectonly", False):
+    if (
+        _conformance_target()
+        or hasattr(session.config, "workerinput")
+        or session.config.getoption("collectonly", False)
+    ):
         return
     if _quota_defaults_before is None:
         return
@@ -304,22 +373,35 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def cluster_tenants(quota_defaults: None, namespace: str, k8s_hub_client: K8sClient) -> None:
-    """Apply the install namespace's Tenant and the shared Tenant before tests.
+    """Ensure the install namespace's Tenant and the shared Tenant exist.
 
     The E2E workflows apply these two CRs between install and test; doing it
     here keeps a bare pytest run against a deployed install self-sufficient.
     Applying is idempotent, so parallel workers and repeated runs converge on
     the same objects.
+
+    A conformance run gets a read-only kubeconfig, so it validates that the
+    installation already provides both Tenants instead of applying them. The
+    suite must not write to the hub it is verifying; the storage-readiness
+    wait below is read-only and still runs.
     """
-    for name in sorted({namespace, "shared"}):
-        _apply_manifest(
-            "apiVersion: osac.openshift.io/v1alpha1\n"
-            "kind: Tenant\n"
-            "metadata:\n"
-            f"  name: {name}\n"
-            f"  namespace: {namespace}\n"
-            "spec: {}\n"
+    tenants = sorted({namespace, "shared"})
+    if _conformance_target():
+        missing = [name for name in tenants if k8s_hub_client.get_json_optional(resource="tenant", name=name) is None]
+        assert not missing, (
+            "the conformance kubeconfig is read-only, so the installation must already provide the Tenant CRs "
+            f"{missing} in namespace {namespace!r}; create them with an administrator kubeconfig before the run"
         )
+    else:
+        for name in tenants:
+            _apply_manifest(
+                "apiVersion: osac.openshift.io/v1alpha1\n"
+                "kind: Tenant\n"
+                "metadata:\n"
+                f"  name: {name}\n"
+                f"  namespace: {namespace}\n"
+                "spec: {}\n"
+            )
     # Per-tenant StorageClasses come from an AAP job; wait for the test
     # tenant's classes so provisioning jobs do not queue behind storage jobs.
     # When the condition never appears the environment has no storage
@@ -338,7 +420,7 @@ def cluster_tenants(quota_defaults: None, namespace: str, k8s_hub_client: K8sCli
 
 @pytest.fixture(scope="session")
 def cluster_domain() -> str:
-    return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
+    return _cluster_domain()
 
 
 def _in_cluster_gatewayapi(namespace: str) -> str | None:
@@ -362,20 +444,22 @@ def _in_cluster_gatewayapi(namespace: str) -> str | None:
     return f"{gateway_name}-{class_name}.{gateway_namespace}.svc:443"
 
 
-@pytest.fixture(scope="session")
-def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env(
-        "OSAC_FULFILLMENT_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443",
-    )
+def _fulfillment_address(namespace: str, get_domain: Callable[[], str], *, private: bool = False) -> str:
+    configured = os.environ.get("OSAC_FULFILLMENT_PRIVATE_ADDRESS" if private else "OSAC_FULFILLMENT_ADDRESS")
+    if configured is not None:
+        return configured
+    route = "fulfillment-internal-api" if private else "fulfillment-api"
+    return _in_cluster_gatewayapi(namespace) or f"{route}-{namespace}.{get_domain()}:443"
 
 
 @pytest.fixture(scope="session")
-def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env(
-        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
-    )
+def fulfillment_address(namespace: str, request: pytest.FixtureRequest) -> str:
+    return _fulfillment_address(namespace, lambda: request.getfixturevalue("cluster_domain"))
+
+
+@pytest.fixture(scope="session")
+def fulfillment_private_address(namespace: str, request: pytest.FixtureRequest) -> str:
+    return _fulfillment_address(namespace, lambda: request.getfixturevalue("cluster_domain"), private=True)
 
 
 @pytest.fixture(scope="session")
@@ -409,32 +493,38 @@ def jwt_tenant(jwt_username: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def grpc(
-    fulfillment_address: str,
-    keycloak_url: str,
-    keycloak_realm: str,
-    keycloak_client_id: str,
-    jwt_username: str,
-    jwt_password: str,
-) -> GRPCClient:
+def grpc(fulfillment_address: str) -> GRPCClient:
+    token_file = _conformance_public_token_file()
+    if token_file is not None:
+        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
+    # Resolve the token endpoint once per session: GRPCClient re-invokes the
+    # factory whenever its 60-second token cache expires.
+    keycloak_url = _keycloak_url()
+    realm = env("OSAC_KEYCLOAK_REALM", "osac")
+    client_id = env("OSAC_KEYCLOAK_CLIENT_ID", "osac-cli")
+    username = env("OSAC_JWT_USERNAME", "tenant1_admin")
+    password = env("OSAC_JWT_PASSWORD", "foobar")
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
-            keycloak_url=keycloak_url,
-            realm=keycloak_realm,
-            client_id=keycloak_client_id,
-            username=jwt_username,
-            password=jwt_password,
+            keycloak_url=keycloak_url, realm=realm, client_id=client_id, username=username, password=password
         ),
     )
 
 
 @pytest.fixture(scope="session")
-def private_grpc(fulfillment_private_address: str, namespace: str, service_account: str) -> GRPCClient:
-    token: str = run(
-        "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
-    )
-    return GRPCClient(address=fulfillment_private_address, token=token)
+def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient:
+    token_file = _conformance_token_file()
+    if token_file is None:
+        service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+        # OSAC-9416: long-running suites can outlive a token minted at fixture setup.
+        return GRPCClient(
+            address=fulfillment_private_address,
+            token_factory=lambda: run(
+                "oc", "create", "token", service_account, "-n", namespace, "--duration", "10m", "--as", "system:admin"
+            ),
+        )
+    return GRPCClient(address=fulfillment_private_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 
 @pytest.fixture(scope="session")
@@ -462,7 +552,12 @@ def shared_external_ip_pool(private_grpc: GRPCClient) -> str | None:
     cidr = os.environ.get("OSAC_EXTERNAL_IP_POOL_CIDR", "").strip()
     if not cidr:
         return None
-    return ensure_external_ip_pool(private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr)
+    return ensure_external_ip_pool(
+        private_grpc,
+        name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"),
+        cidr=cidr,
+        require_existing=_conformance_target(),
+    )
 
 
 @pytest.fixture(scope="session")
@@ -476,6 +571,8 @@ def shared_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
     host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
     if not name or not host_label:
         return None
+    if _conformance_target():
+        return None  # The networking fixture resolves configured types read-only.
     ensure_shared_bmi_instance_type(
         private_grpc,
         name=name,
@@ -487,11 +584,36 @@ def shared_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
     return name
 
 
-@pytest.fixture(scope="session", autouse=True)
-def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient, shared_external_ip_pool: str | None) -> None:
-    # The pool must be READY before a tenant onboards: default NAT needs it.
+def _require_existing_test_tenants(private_grpc: GRPCClient) -> None:
+    """Fail unless the two shared test tenants already exist."""
+    missing = [name for name in ("tenant1", "tenant2") if private_grpc.get_tenant_by_name(name=name) is None]
+    assert not missing, (
+        "conformance requires pre-created Tenants tenant1 and tenant2; "
+        f"missing {missing}. Create them with an administrator kubeconfig before the run"
+    )
+
+
+def _create_missing_test_tenants(private_grpc: GRPCClient) -> None:
+    """Create the two shared test tenants when they are absent."""
     for name in ("tenant1", "tenant2"):
         private_grpc.ensure_tenant(name=name)
+
+
+@pytest.fixture(scope="session")
+def tenant_setup() -> Callable[[GRPCClient], None]:
+    """Select the tenant setup policy for the current run."""
+    return _require_existing_test_tenants if _conformance_target() else _create_missing_test_tenants
+
+
+@pytest.fixture(scope="session", autouse=True)
+def ensure_tenants(
+    quota_defaults: None,
+    private_grpc: GRPCClient,
+    shared_external_ip_pool: str | None,
+    tenant_setup: Callable[[GRPCClient], None],
+) -> None:
+    # The pool must be READY before a tenant onboards: default NAT needs it.
+    tenant_setup(private_grpc)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -557,6 +679,8 @@ def _wait_for_default_networking_ready(
 @pytest.fixture(scope="session", autouse=True)
 def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCClient) -> None:
     """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
+    if _conformance_target():
+        return
     for username, tenant in [
         ("tenant1_admin", "tenant1"),
         ("tenant1_user", "tenant1"),
@@ -632,12 +756,21 @@ def keycloak_admin_password() -> str:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_organization_memberships(ensure_tenants: None, keycloak_url: str, keycloak_admin_password: str) -> None:
+def setup_organization_memberships(ensure_tenants: None) -> None:
     """
     Add test users to their corresponding Keycloak organizations.
     This runs after ensure_tenants creates the Tenant resources, which the
     tenant controller syncs to Keycloak as organizations.
+
+    Conformance uses identities and organization memberships provisioned on
+    the target. These shared records can also be used by another run.
     """
+    if _conformance_target() or (
+        _conformance_public_token_file() is not None and _conformance_tenant2_token_file() is not None
+    ):
+        return
+    keycloak_url = _keycloak_url()
+    keycloak_admin_password = env("OSAC_KEYCLOAK_ADMIN_PASSWORD", "admin")
     # Get admin token for Keycloak admin API
     admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
 
@@ -684,19 +817,26 @@ def setup_organization_memberships(ensure_tenants: None, keycloak_url: str, keyc
 @pytest.fixture(scope="session")
 def k8s_hub_client(namespace: str) -> K8sClient:
     client = K8sClient(namespace=namespace)
-    # Fail on broken initial hub access before entering retrying polls.
-    client.get_json(resource="namespace", name=namespace)
+    # Fail on broken initial hub access before entering retrying polls. Listing
+    # pods is a read the least-privilege conformance role grants; reading the
+    # Namespace object itself is cluster-scoped and is not granted there.
+    client.list_json(resource="pods", namespace=namespace)
     return client
 
 
 @pytest.fixture(scope="session")
-def cli(
-    namespace: str, fulfillment_address: str, keycloak_url: str, jwt_username: str, jwt_password: str
-) -> Iterator[OsacCLI]:
+def cli(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
+    token_file = _conformance_public_token_file()
+    if token_file is not None:
+        token_script = _make_file_token_script(token_file)
+    else:
+        token_script = _make_jwt_token_script(
+            _keycloak_url(), env("OSAC_JWT_USERNAME", "tenant1_admin"), env("OSAC_JWT_PASSWORD", "foobar")
+        )
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
-        token_script=_make_jwt_token_script(keycloak_url, jwt_username, jwt_password),
+        address=f"https://{fulfillment_address}",
+        token_script=token_script,
         namespace=namespace,
     )
     yield instance
@@ -715,11 +855,17 @@ def pull_secret_name(cli: OsacCLI, pull_secret_path: str) -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def private_cli(namespace: str, fulfillment_private_address: str, service_account: str) -> Iterator[OsacCLI]:
+def private_cli(namespace: str, fulfillment_private_address: str) -> Iterator[OsacCLI]:
+    token_file = _conformance_token_file()
+    if token_file is not None:
+        token_script = _make_file_token_script(token_file)
+    else:
+        service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+        token_script = f"oc create token -n {namespace} {service_account} --as system:admin"
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_private_address.rsplit(':', 1)[0]}",
-        token_script=f"oc create token -n {namespace} {service_account} --as system:admin",
+        address=f"https://{fulfillment_private_address}",
+        token_script=token_script,
         namespace=namespace,
         private=True,
     )
@@ -728,8 +874,8 @@ def private_cli(namespace: str, fulfillment_private_address: str, service_accoun
 
 
 @pytest.fixture(scope="session")
-def keycloak_url(cluster_domain: str) -> str:
-    return env("OSAC_KEYCLOAK_URL", f"https://keycloak-keycloak.{cluster_domain}")
+def keycloak_url() -> str:
+    return _keycloak_url()
 
 
 @pytest.fixture(scope="session")
@@ -738,19 +884,23 @@ def jwt_password() -> str:
 
 
 def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> str:
-    return (
-        f"curl -sk -X POST {keycloak_url}/realms/osac/protocol/openid-connect/token"
-        f" -d grant_type=password -d client_id=osac-cli"
-        f" -d username={username} -d password={password} -d 'scope=openid organization'"
-        " | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
-    )
+    url = shlex.quote(f"{keycloak_url}/realms/osac/protocol/openid-connect/token")
+    form = {
+        "grant_type": "password",
+        "client_id": "osac-cli",
+        "username": username,
+        "password": password,
+        "scope": "openid organization",
+    }
+    data = " ".join(f"--data-urlencode {shlex.quote(f'{key}={value}')}" for key, value in form.items())
+    return f"curl -sk -X POST {url} {data} | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
 
 
 @pytest.fixture(scope="session")
 def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant1_user", jwt_password),
         namespace=namespace,
     )
@@ -762,7 +912,7 @@ def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jw
 def jwt_cli_admin(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant1_admin", jwt_password),
         namespace=namespace,
     )
@@ -771,13 +921,20 @@ def jwt_cli_admin(namespace: str, fulfillment_address: str, keycloak_url: str, j
 
 
 @pytest.fixture(scope="session")
-def jwt_cli_tenant2_admin(
-    namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str
-) -> Iterator[OsacCLI]:
+def jwt_cli_tenant2_admin(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
+    # Deliberately a separate identity from the tenant-1 public client: the
+    # cross-tenant isolation checks are meaningless if both sides share one
+    # identity. A conformance run can supply that identity as a token file
+    # instead of Keycloak credentials.
+    token_file = _conformance_tenant2_token_file()
+    if token_file is not None:
+        token_script = _make_file_token_script(token_file)
+    else:
+        token_script = _make_jwt_token_script(_keycloak_url(), "tenant2_admin", env("OSAC_JWT_PASSWORD", "foobar"))
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
-        token_script=_make_jwt_token_script(keycloak_url, "tenant2_admin", jwt_password),
+        address=f"https://{fulfillment_address}",
+        token_script=token_script,
         namespace=namespace,
     )
     yield instance
@@ -785,15 +942,18 @@ def jwt_cli_tenant2_admin(
 
 
 @pytest.fixture(scope="session")
-def jwt_grpc_tenant2_admin(fulfillment_address: str, keycloak_url: str, jwt_password: str) -> GRPCClient:
+def jwt_grpc_tenant2_admin(fulfillment_address: str) -> GRPCClient:
+    token_file = _conformance_tenant2_token_file()
+    if token_file is not None:
+        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
+    # Resolve the token endpoint once per session: GRPCClient re-invokes the
+    # factory whenever its 60-second token cache expires.
+    keycloak_url = _keycloak_url()
+    password = env("OSAC_JWT_PASSWORD", "foobar")
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
-            keycloak_url=keycloak_url,
-            realm="osac",
-            client_id="osac-cli",
-            username="tenant2_admin",
-            password=jwt_password,
+            keycloak_url=keycloak_url, realm="osac", client_id="osac-cli", username="tenant2_admin", password=password
         ),
     )
 
@@ -858,8 +1018,9 @@ def _expose_metering_adapter_route(namespace: str) -> str:
     )
     if rc != 0 or not service:
         raise RuntimeError(f"no echo-adapter Service found in namespace {namespace}")
-    # Exposing an existing route fails; the route itself is what matters.
-    run_unchecked("oc", "expose", "svc", service, "-n", namespace, "--name=metering-test-adapter")
+    if not _conformance_target():
+        # Exposing an existing route fails; the route itself is what matters.
+        run_unchecked("oc", "expose", "svc", service, "-n", namespace, "--name=metering-test-adapter")
     host, rc = run_unchecked(
         "oc", "get", "route", "metering-test-adapter", "-n", namespace, "-o", "jsonpath={.spec.host}"
     )

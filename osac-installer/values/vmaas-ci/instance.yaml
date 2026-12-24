@@ -38,9 +38,11 @@ operator:
   # Install the OSAC CSI driver on the hub during tenant onboarding: the
   # storage controller passes csi_driver_install_enabled to the Tenant
   # storage-dispatch AAP jobs, whose csi_driver_install role Helm-installs
-  # the csi-driver chart.
+  # the csi-driver chart. Off in CI: the nightly stamps a csi-driver chart
+  # version that is published only after E2E passes, so the install cannot
+  # find it. While this is off, test_csi_driver_install.py skips itself.
   vmaasCsiDriverInstall:
-    enabled: true
+    enabled: false
   aap:
     insecureSkipVerify: "true"
     tokenSecret:

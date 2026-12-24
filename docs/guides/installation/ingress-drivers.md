@@ -91,7 +91,10 @@ attempt the wrong issuer.
 
 ### What the chart renders
 
-This is the shared-mode topology (the default single-Gateway shape).
+This is the shared-mode topology (the single-Gateway shape, selected
+with `INTERNAL_SHARED_INGRESS=true` on the installer; a gatewayapi
+install without a private class and without that flag fails closed
+rather than rendering it).
 [Split mode](#the-private-gateway-for-the-internal-hostname-osac-8612) moves the internal hostname
 and the private-API listeners to a dedicated private Gateway instead.
 

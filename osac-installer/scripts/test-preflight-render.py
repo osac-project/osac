@@ -24,6 +24,8 @@ import tempfile
 import jsonschema
 import yaml
 
+from _render import hook_weight
+
 INSTALLER = pathlib.Path(__file__).resolve().parents[1]
 CHART = INSTALLER / "charts/osac"
 CSI_CHART = INSTALLER.parent / "osac-csi-driver/charts/csi-driver"
@@ -66,7 +68,6 @@ def render_osac(*extra: str, values: str = "ci/default-values.yaml") -> list[str
         str(CHART),
         "--values",
         str(CHART / values),
-        *extra,
         "--set",
         "global.osacDeploymentId=ci/osac",
         "--set-string",
@@ -79,6 +80,7 @@ def render_osac(*extra: str, values: str = "ci/default-values.yaml") -> list[str
         "clusterVersions.enabled=true",
         "--set",
         "aap.instanceGroups.publishTemplates.enabled=true",
+        *extra,
     )
 
 
@@ -122,6 +124,44 @@ def hook_jobs(docs: list[str]) -> dict[str, str]:
 def has_log_policy(job: str) -> bool:
     return bool(
         re.search(r'(?m)^    "helm\.sh/hook-output-log-policy": hook-failed$', job)
+    )
+
+
+def check_cluster_version_hook_gating() -> None:
+    """ClusterVersion seeding requires both CaaS and the seed flag."""
+    cases = [
+        (True, True, True),
+        (False, True, False),
+        (True, False, False),
+        (False, False, False),
+    ]
+    for caas_enabled, seed_enabled, expected in cases:
+        extra: list[str] = []
+        if not caas_enabled:
+            extra.extend(("--set", "global.services.caas.enabled=false"))
+        if not seed_enabled:
+            extra.extend(("--set", "clusterVersions.enabled=false"))
+
+        jobs = hook_jobs(render_osac(*extra))
+        assert ("seed-cluster-versions" in jobs) is expected, (
+            f"caas={caas_enabled}, seed={seed_enabled}: unexpected seed-cluster-versions render"
+        )
+        assert "osac-publish-templates" in jobs, (
+            f"caas={caas_enabled}, seed={seed_enabled}: publishing hook disappeared"
+        )
+        if expected:
+            assert hook_weight(jobs["seed-cluster-versions"], "seed-cluster-versions") < hook_weight(
+                jobs["osac-publish-templates"], "osac-publish-templates"
+            ), "seed-cluster-versions must run before osac-publish-templates"
+
+    disabled_publishing = hook_jobs(
+        render_osac("--set", "aap.instanceGroups.publishTemplates.enabled=false")
+    )
+    assert "seed-cluster-versions" in disabled_publishing, (
+        "seed-cluster-versions must not depend on template publishing"
+    )
+    assert "osac-publish-templates" not in disabled_publishing, (
+        "osac-publish-templates must be disabled by publishTemplates.enabled=false"
     )
 
 
@@ -242,6 +282,7 @@ def check_chart_archive_carries_the_preflight() -> None:
 
 if __name__ == "__main__":
     check_hook_log_policy()
+    check_cluster_version_hook_gating()
     check_csi_hook_deadlines()
     check_report_schema()
     check_offline_never_blocks()

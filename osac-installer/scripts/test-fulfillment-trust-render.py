@@ -7,6 +7,8 @@ import pathlib
 import re
 import subprocess
 
+from _render import hook_weight
+
 CHART = pathlib.Path(__file__).resolve().parents[1] / "charts/osac"
 VALUES = CHART.parents[1] / "values"
 HOOKS = {
@@ -86,6 +88,16 @@ def select(docs: list[str], source: str, name: str | None = None) -> str:
     if len(matches) != 1:
         raise AssertionError(f"expected one rendered {source} {name or ''}, found {len(matches)}")
     return matches[0]
+
+
+def check_hook_order() -> None:
+    """ClusterVersions must be seeded before templates are published."""
+    docs = render(True)
+    seed = select(docs, "osac/templates/hooks/seed-cluster-versions.yaml", "seed-cluster-versions")
+    publish = select(docs, "osac/templates/hooks/publish-templates.yaml", "osac-publish-templates")
+    assert hook_weight(seed, "seed-cluster-versions") < hook_weight(
+        publish, "osac-publish-templates"
+    ), "seed-cluster-versions must run before osac-publish-templates"
 
 
 def trust_reconciler_enabled(operator: str) -> bool:
@@ -365,6 +377,7 @@ def check_infra_ca_bundle_targets() -> None:
 
 
 if __name__ == "__main__":
+    check_hook_order()
     check(False)
     check(True)
     check_production_default()

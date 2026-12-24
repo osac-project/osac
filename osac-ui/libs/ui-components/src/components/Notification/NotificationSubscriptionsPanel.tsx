@@ -13,7 +13,10 @@ import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteR
 import ResourceActionsMenu, {
   type ResourceAction,
 } from '@osac/ui-components/components/Resource/ResourceActionsMenu';
-import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
+import {
+  ResourceStatusLabel,
+  type StatusKind,
+} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -25,13 +28,17 @@ const PAGE_SIZE = 10;
 
 const SubscriptionStatusLabel = ({ subscription }: { subscription: NotificationSubscription }) => {
   const { t } = useTranslation();
-  if (subscription.status?.autoPaused) {
-    return <ResourceStatusLabel status="failed" text={t('Auto-paused')} isCompact />;
-  }
-  if (subscription.spec?.paused) {
-    return <ResourceStatusLabel status="unspecified" text={t('Paused')} isCompact />;
-  }
-  return <ResourceStatusLabel status="ready" text={t('Active')} isCompact />;
+  const status: StatusKind = subscription.status?.autoPaused
+    ? 'failed'
+    : subscription.spec?.paused
+      ? 'unspecified'
+      : 'ready';
+  const text = subscription.status?.autoPaused
+    ? t('Auto-paused')
+    : subscription.spec?.paused
+      ? t('Paused')
+      : t('Active');
+  return <ResourceStatusLabel status={status} text={text} isCompact />;
 };
 
 const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
@@ -40,13 +47,15 @@ const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
     return <>—</>;
   }
   const normalized = status.toLowerCase();
-  if (normalized === 'failed') {
-    return <ResourceStatusLabel status="failed" text={t('Failed')} isCompact />;
-  }
-  if (normalized === 'delivered') {
-    return <ResourceStatusLabel status="ready" text={t('Delivered')} isCompact />;
-  }
-  return <ResourceStatusLabel status="unspecified" text={t('Unspecified')} isCompact />;
+  const kind: StatusKind =
+    normalized === 'failed' ? 'failed' : normalized === 'delivered' ? 'ready' : 'unspecified';
+  const text =
+    normalized === 'failed'
+      ? t('Failed')
+      : normalized === 'delivered'
+        ? t('Delivered')
+        : t('Unspecified');
+  return <ResourceStatusLabel status={kind} text={text} isCompact />;
 };
 
 const NotificationSubscriptionsPanel = () => {

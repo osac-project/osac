@@ -43,6 +43,40 @@ spec:
             AUTH_TOKEN=$(get_fulfillment_access_token)
             API="https://fulfillment-internal-api:8001/api/private/v1"
 
+            request_resource() {
+              local method="$1"
+              local url="$2"
+              local payload="$3"
+              local response="$4"
+              local query="${5:-}"
+              local request_args=()
+              local code
+
+              if [[ "${method}" == "GET" ]]; then
+                request_args+=(--get --data-urlencode "filter=${query}")
+              else
+                request_args+=(
+                  -X "${method}"
+                  -H "Content-Type: application/json"
+                  --data-binary "${payload}"
+                )
+              fi
+
+              if ! code=$(curl -sS {{ include "osac.fulfillmentCurlTLS" . }} \
+                --connect-timeout 5 \
+                --max-time 30 \
+                -H "Authorization: Bearer ${AUTH_TOKEN}" \
+                -o "${response}" \
+                -w '%{http_code}' \
+                "${request_args[@]}" \
+                "${url}"); then
+                printf 'ERROR: Failed to send %s request to %s.\n' "${method}" "${url}" >&2
+                return 1
+              fi
+
+              printf '%s\n' "${code}"
+            }
+
             create_resource() {
               local collection="$1"
               local name="$2"
@@ -50,16 +84,9 @@ spec:
               local response="/tmp/seed-response.json"
               local code
 
-              code=$(curl -sS {{ include "osac.fulfillmentCurlTLS" . }} \
-                --connect-timeout 5 \
-                --max-time 30 \
-                -o "${response}" \
-                -w '%{http_code}' \
-                -X POST \
-                -H "Authorization: Bearer ${AUTH_TOKEN}" \
-                -H "Content-Type: application/json" \
-                --data-binary "${payload}" \
-                "${API}/${collection}")
+              if ! code=$(request_resource POST "${API}/${collection}" "${payload}" "${response}"); then
+                return 1
+              fi
 
               case "${code}" in
                 2??)
@@ -70,6 +97,142 @@ spec:
                   ;;
                 *)
                   printf 'ERROR: Failed to create %s %s (HTTP %s)\n' "${collection}" "${name}" "${code}" >&2
+                  cat "${response}" >&2
+                  return 1
+                  ;;
+              esac
+            }
+
+            lookup_cluster_version() {
+              local version_name="$1"
+              local disk_image_name="$2"
+              local response="/tmp/seed-response.json"
+              local code
+
+              if ! code=$(request_resource GET "${API}/cluster_versions" "" \
+                "${response}" "this.metadata.name == \"${version_name}\""); then
+                return 1
+              fi
+
+              case "${code}" in
+                200)
+                  ;;
+                *)
+                  printf 'ERROR: Failed to look up cluster version %s (HTTP %s).\n' \
+                    "${version_name}" "${code}" >&2
+                  cat "${response}" >&2
+                  return 1
+                  ;;
+              esac
+
+              python3 - "${response}" "${version_name}" "${disk_image_name}" <<'PY'
+            import json
+            import sys
+
+            with open(sys.argv[1], encoding="utf-8") as stream:
+                payload = json.load(stream)
+
+            items = payload.get("items", [])
+            if len(items) != 1:
+                print(
+                    f"ERROR: Expected exactly one ClusterVersion named {sys.argv[2]}, "
+                    f"found {len(items)}.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
+
+            existing = items[0]
+            metadata = existing.get("metadata", {})
+            spec = existing.get("spec", {})
+            version_name = metadata.get("name", "")
+
+            if not existing.get("id"):
+                print(f"ERROR: ClusterVersion {version_name} has no id.", file=sys.stderr)
+                raise SystemExit(1)
+
+            if spec.get("enabled", True) is False:
+                print(f"ERROR: ClusterVersion {version_name} is disabled.", file=sys.stderr)
+                raise SystemExit(1)
+
+            if spec.get("state") == "CLUSTER_VERSION_STATE_OBSOLETE":
+                print(f"ERROR: ClusterVersion {version_name} is obsolete.", file=sys.stderr)
+                raise SystemExit(1)
+
+            current_disk_image = spec.get("disk_image") or {}
+            if current_disk_image.get("id") or current_disk_image.get("name"):
+                print("noop\t\t")
+            else:
+                patch = {
+                    "id": existing["id"],
+                    "metadata": {"version": metadata.get("version", 0)},
+                    "spec": {"disk_image": {"name": sys.argv[3], "shared": True}},
+                }
+                print(f"patch\t{existing['id']}\t{json.dumps(patch)}")
+            PY
+            }
+
+            upsert_cluster_version() {
+              local version_name="$1"
+              local disk_image_name="$2"
+              local payload="$3"
+              local response="/tmp/seed-response.json"
+              local code
+              local decision
+              local action
+              local cluster_version_id
+              local patch
+
+              if ! code=$(request_resource POST "${API}/cluster_versions" \
+                "${payload}" "${response}"); then
+                return 1
+              fi
+
+              case "${code}" in
+                2??)
+                  printf 'Created cluster version %s.\n' "${version_name}"
+                  ;;
+                409)
+                  if ! decision=$(lookup_cluster_version "${version_name}" "${disk_image_name}"); then
+                    return 1
+                  fi
+
+                  IFS=$'\t' read -r action cluster_version_id patch <<< "${decision}"
+
+                  case "${action}" in
+                    noop)
+                      printf 'Cluster version %s already exists with a DiskImage, skipping.\n' \
+                        "${version_name}"
+                      ;;
+                    patch)
+                      if ! code=$(request_resource PATCH \
+                        "${API}/cluster_versions/${cluster_version_id}?update_mask=spec.disk_image&lock=true" \
+                        "${patch}" "${response}"); then
+                        return 1
+                      fi
+
+                      case "${code}" in
+                        2??)
+                          printf 'Attached DiskImage %s to cluster version %s.\n' \
+                            "${disk_image_name}" "${version_name}"
+                          ;;
+                        *)
+                          printf 'ERROR: Failed to attach DiskImage %s to cluster version %s (HTTP %s).\n' \
+                            "${disk_image_name}" "${version_name}" "${code}" >&2
+                          cat "${response}" >&2
+                          return 1
+                          ;;
+                      esac
+                      ;;
+                    *)
+                      printf 'ERROR: Unexpected repair decision for cluster version %s.\n' \
+                        "${version_name}" >&2
+                      return 1
+                      ;;
+                  esac
+                  ;;
+                *)
+                  printf 'ERROR: Failed to create cluster version %s (HTTP %s).\n' \
+                    "${version_name}" "${code}" >&2
                   cat "${response}" >&2
                   return 1
                   ;;
@@ -93,11 +256,17 @@ spec:
               {{ dict "metadata" (dict "name" .diskImage.name "tenant" "shared") "spec" $diskSpec
                 | toJson | replace "'" "'\"'\"'" | squote }}
             {{- $_ := set $spec "disk_image" (dict "name" .diskImage.name "shared" true) }}
-            {{- end }}
+            upsert_cluster_version \
+              {{ .version | replace "'" "'\"'\"'" | squote }} \
+              {{ .diskImage.name | replace "'" "'\"'\"'" | squote }} \
+              {{ dict "metadata" (dict "name" (.version | replace "." "-")) "spec" $spec
+                | toJson | replace "'" "'\"'\"'" | squote }}
+            {{- else }}
             create_resource cluster_versions \
               {{ .version | replace "'" "'\"'\"'" | squote }} \
               {{ dict "metadata" (dict "name" (.version | replace "." "-")) "spec" $spec
                 | toJson | replace "'" "'\"'\"'" | squote }}
+            {{- end }}
             {{- end }}
         env:
         - name: HOME

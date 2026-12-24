@@ -15,6 +15,7 @@ Run: uv run --script scripts/test-preflight-render.py
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -24,7 +25,7 @@ import tempfile
 import jsonschema
 import yaml
 
-from _render import hook_weight
+from _render import hook_weight, select_one
 
 INSTALLER = pathlib.Path(__file__).resolve().parents[1]
 CHART = INSTALLER / "charts/osac"
@@ -107,6 +108,195 @@ def render_csi() -> list[str]:
     )
 
 
+def seed_hook_command(*extra: str, values: str = "../../values/dev/instance.yaml") -> str:
+    """Return the rendered seed-cluster-versions shell command."""
+    docs = render_osac(
+        "--set", "service.internalHostname=fulfillment-internal-api.test",
+        "--set", "service.externalHostname=fulfillment.test",
+        "--set", "service.mcp.externalHostname=mcp.osac.localhost",
+        values=values,
+        *extra,
+    )
+    job = select_one(
+        docs,
+        lambda doc: "name: seed-cluster-versions" in doc,
+        "seed-cluster-versions Job",
+    )
+    parsed = yaml.safe_load(job)
+    commands = parsed["spec"]["template"]["spec"]["containers"][0]["command"]
+    return next(command for command in commands if "get_fulfillment_access_token" in command)
+
+
+def write_mock_curl(directory: pathlib.Path) -> pathlib.Path:
+    """Write a curl double that models fresh and upgrade ClusterVersion states."""
+    path = directory / "curl"
+    path.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+method = "GET"
+if "-X" in args:
+    method = args[args.index("-X") + 1].upper()
+elif "--request" in args:
+    method = args[args.index("--request") + 1].upper()
+
+url = next(arg for arg in args if arg.startswith("http"))
+payload = None
+if "--data-binary" in args:
+    payload = json.loads(args[args.index("--data-binary") + 1])
+elif "-d" in args:
+    payload = json.loads(args[args.index("-d") + 1])
+
+output = None
+if "-o" in args:
+    output = args[args.index("-o") + 1]
+
+headers = []
+for index, arg in enumerate(args):
+    if arg in ("-H", "--header"):
+        headers.append(args[index + 1])
+
+state = os.environ["SEED_TEST_STATE"]
+status = 200
+body = {}
+if "/protocol/openid-connect/token" in url:
+    body = {"access_token": "test-token"}
+elif url.endswith("/disk_images"):
+    if state == "fresh":
+        body = {"id": "disk-1"}
+    else:
+        status = 409
+        body = {"code": 6}
+elif url.endswith("/cluster_versions"):
+    if method == "POST":
+        if state == "fresh":
+            body = {"id": "cv-1"}
+        else:
+            status = 409
+            body = {"code": 6}
+    elif method == "GET":
+        if state == "lookup_empty":
+            body = {"items": []}
+        else:
+            item = {
+                "id": "cv-1",
+                "metadata": {"name": "4-22-0", "version": 7},
+                "spec": {
+                    "enabled": True,
+                    "is_default": True,
+                    "state": "CLUSTER_VERSION_STATE_ACTIVE",
+                    "version": "4.22.0",
+                    "image": "quay.io/openshift-release-dev/ocp-release:4.22.0-multi",
+                },
+            }
+            if state == "valid":
+                item["spec"]["disk_image"] = {"id": "disk-1", "name": "rhcos-4-22"}
+            elif state == "disabled":
+                item["spec"]["enabled"] = False
+            elif state == "obsolete":
+                item["spec"]["state"] = "CLUSTER_VERSION_STATE_OBSOLETE"
+            body = {"items": [item]}
+elif "/cluster_versions/" in url and method == "PATCH":
+    if state == "patch_fail":
+        status = 500
+        body = {"code": 13}
+    else:
+        body = {"id": "cv-1"}
+
+if url.startswith("https://fulfillment-internal-api:8001/api/private/v1/") and not any(
+    header == "Authorization: Bearer test-token" for header in headers
+):
+    status = 401
+    body = {"code": 16}
+
+with open(os.environ["SEED_TEST_CALLS"], "a") as stream:
+    stream.write(json.dumps({"method": method, "payload": payload, "url": url}) + chr(10))
+
+if output:
+    with open(output, "w") as stream:
+        json.dump(body, stream)
+
+if "-w" in args:
+    print(status, end="")
+else:
+    print(json.dumps(body))
+""",
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+    return path
+
+
+def run_seed_hook(state: str) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
+    """Run the rendered seed hook against the mock Fulfillment API."""
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = pathlib.Path(temporary)
+        write_mock_curl(directory)
+        secret = directory / "client-secret"
+        secret.write_text("test-secret", encoding="utf-8")
+        calls = directory / "calls.jsonl"
+        calls.write_text("", encoding="utf-8")
+        command = seed_hook_command().replace(
+            "/tmp/seed-response.json", str(directory / "seed-response.json")
+        )
+        env = {
+            **os.environ,
+            "PATH": f"{directory}:{os.environ['PATH']}",
+            "SEED_TEST_CALLS": str(calls),
+            "SEED_TEST_STATE": state,
+            "FULFILLMENT_ISSUER_URL": "https://keycloak.example.com/realms/osac",
+            "FULFILLMENT_CLIENT_ID": "test-client",
+            "FULFILLMENT_CLIENT_SECRET_FILE": str(secret),
+        }
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", command],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        logged_calls = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
+        return result, logged_calls
+
+
+def check_cluster_version_upgrade() -> None:
+    """Seeding must repair only a missing DiskImage on upgrade."""
+    result, calls = run_seed_hook("fresh")
+    assert result.returncode == 0, result.stderr
+    methods = [(call["method"], call["url"]) for call in calls]
+    assert ("POST", "https://fulfillment-internal-api:8001/api/private/v1/disk_images") in methods
+    assert ("POST", "https://fulfillment-internal-api:8001/api/private/v1/cluster_versions") in methods
+    assert not any(call["method"] == "PATCH" for call in calls)
+
+    result, calls = run_seed_hook("missing")
+    assert result.returncode == 0, result.stderr
+    patches = [call for call in calls if call["method"] == "PATCH"]
+    assert len(patches) == 1, calls
+    assert patches[0]["url"].startswith(
+        "https://fulfillment-internal-api:8001/api/private/v1/cluster_versions/cv-1?"
+    ), patches[0]
+    assert "update_mask=spec.disk_image" in patches[0]["url"], patches[0]
+    assert "lock=true" in patches[0]["url"], patches[0]
+    assert patches[0]["payload"] == {
+        "id": "cv-1",
+        "metadata": {"version": 7},
+        "spec": {"disk_image": {"name": "rhcos-4-22", "shared": True}},
+    }, patches[0]
+
+    result, calls = run_seed_hook("valid")
+    assert result.returncode == 0, result.stderr
+    assert not any(call["method"] == "PATCH" for call in calls)
+
+    for state in ("disabled", "obsolete", "lookup_empty", "patch_fail"):
+        result, calls = run_seed_hook(state)
+        assert result.returncode != 0, f"{state}: expected failure"
+        if state != "patch_fail":
+            assert not any(call["method"] == "PATCH" for call in calls), state
+
+
 def hook_jobs(docs: list[str]) -> dict[str, str]:
     """Return the rendered Job documents that are Helm hooks, by name."""
     jobs = {}
@@ -150,6 +340,24 @@ def check_profile_cluster_versions() -> None:
         assert disk_image["sha256Digest"] == (
             "40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73"
         ), profile
+
+
+def check_non_default_version_without_disk_image() -> None:
+    """A non-default ClusterVersion may omit a DiskImage and still render."""
+    with tempfile.TemporaryDirectory() as temporary:
+        values = pathlib.Path(temporary) / "no-disk-image.yaml"
+        values.write_text(
+            """clusterVersions:
+  enabled: true
+  versions:
+  - version: "4.21.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.21.0-multi"
+""",
+            encoding="utf-8",
+        )
+        command = seed_hook_command("--values", str(values))
+        assert "create_resource cluster_versions" in command
+        assert "upsert_cluster_version \\" not in command
 
 
 def check_cluster_version_hook_gating() -> None:
@@ -309,6 +517,8 @@ if __name__ == "__main__":
     check_hook_log_policy()
     check_cluster_version_hook_gating()
     check_profile_cluster_versions()
+    check_non_default_version_without_disk_image()
+    check_cluster_version_upgrade()
     check_csi_hook_deadlines()
     check_report_schema()
     check_offline_never_blocks()

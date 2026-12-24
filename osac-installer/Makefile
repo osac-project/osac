@@ -1606,7 +1606,7 @@ ifneq ($(filter $(SUITE),fulfillment fulfillment-service-only),)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="$(FULFILLMENT_SERVICE_ONLY_VALUES)"
 	kubectl apply --server-side --field-manager=helm --force-conflicts \
-		-f ../fulfillment-service/it/crds
+		-f ../fulfillment-service/it/crds/hostedcluster.yaml
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" IT_MCP_SCOPE_UPGRADE=true $(GINKGO) run $(FULFILLMENT_SERVICE_ONLY_ARGS)
 endif
 ifneq ($(filter $(SUITE),fulfillment fulfillment-networking),)

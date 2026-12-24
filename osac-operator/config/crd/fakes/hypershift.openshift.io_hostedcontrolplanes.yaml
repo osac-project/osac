@@ -36,6 +36,12 @@ spec:
             description: HostedControlPlaneStatus defines the observed state
             type: object
             properties:
+              controlPlaneVersion:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              versionStatus:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
               ready:
                 type: boolean
               kubeConfig:

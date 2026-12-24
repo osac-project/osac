@@ -35,6 +35,10 @@ import (
 
 const clusterUpgradeProbeTimeout = 2 * time.Second
 
+// Each probe retains its request's database connection. Leave connections
+// available for unrelated requests when the Hub is slow.
+var clusterUpgradeProbeSlots = make(chan struct{}, 2)
+
 // ClusterUpgradeHubClient obtains a read-only client for a release observation.
 type ClusterUpgradeHubClient func(context.Context, string) (*HubClientInfo, error)
 
@@ -95,6 +99,12 @@ func (s *PrivateClustersServer) observeClusterUpgrade(ctx context.Context, reque
 	image := target.GetSpec().GetImage()
 	if s.clusterUpgradeHubClient == nil || hypershift.ReleaseDigest(image) == "" ||
 		!updateIncludesField(request.GetUpdateMask(), "spec.version") {
+		return nil
+	}
+	select {
+	case clusterUpgradeProbeSlots <- struct{}{}:
+		defer func() { <-clusterUpgradeProbeSlots }()
+	default:
 		return nil
 	}
 	tx, err := database.TxFromContext(ctx)

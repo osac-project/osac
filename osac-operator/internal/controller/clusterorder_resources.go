@@ -17,6 +17,8 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
+const clusterRoleKind = "ClusterRole"
+
 func (r *ClusterOrderReconciler) newNamespace(ctx context.Context, instance *v1alpha1.ClusterOrder) (*appResource, error) {
 	log := ctrllog.FromContext(ctx)
 
@@ -108,7 +110,7 @@ func (r *ClusterOrderReconciler) newAdminRoleBinding(ctx context.Context, instan
 
 	roleref := rbacv1.RoleRef{
 		APIGroup: rbacv1.GroupName,
-		Kind:     "ClusterRole",
+		Kind:     clusterRoleKind,
 		Name:     "admin",
 	}
 
@@ -159,7 +161,7 @@ func (r *ClusterOrderReconciler) newHubAccessRoleBinding(ctx context.Context, in
 		}
 		roleBinding.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
-			Kind:     "ClusterRole",
+			Kind:     clusterRoleKind,
 			Name:     r.hubAccessClusterRoleName(),
 		}
 		return nil
@@ -212,7 +214,7 @@ func (r *ClusterOrderReconciler) bindUpgradeObservationRole(ctx context.Context,
 			Kind: subjectKindServiceAccount, Name: hubAccessServiceAccountName, Namespace: r.ClusterOrderNamespace,
 		}}
 		binding.RoleRef = rbacv1.RoleRef{
-			APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: r.ClusterOrderNamespace + "-hub-upgrade-" + role,
+			APIGroup: rbacv1.GroupName, Kind: clusterRoleKind, Name: r.ClusterOrderNamespace + "-hub-upgrade-" + role,
 		}
 		return nil
 	})

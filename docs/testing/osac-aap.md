@@ -106,6 +106,14 @@ in `osac-aap/Makefile`.
   AAP server. The CUDN target refuses pre-existing CUDN/VTEP CRDs.
   The Netris fake covers EVPN physical-range DHCP creation and repair; live
   DHCP leases and port behavior remain [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
+- `openperouter_evpn` (also in `make test`): the role's input, credential and
+  prerequisite checks through the generic playbook. Fixture CRDs, statuses and
+  webhooks without rules stand in for OpenPERouter, NMState and KubeVirt, and a
+  small controller creates NetworkAttachmentDefinitions from namespace labels;
+  a proxy's request log proves that a refused task changes nothing. It proves no
+  provider behavior. The target refuses a cluster that already has these
+  fixtures, except the ClusterUserDefinedNetwork, VTEP, MultiNetworkPolicy and
+  NetworkAttachmentDefinition CRDs, which it uses and leaves in place.
 - `config_as_code_job_templates`, `config_as_code_pod_specs`: rendered AAP
   template/pod configuration only; no controller, Kubernetes objects or live
   provider.
@@ -144,7 +152,8 @@ ingress reservation or release task.
 
 ## Network role coverage gate
 
-`make test` measures `roles/netris`, `roles/cudn_evpn` and their four plugins.
+`make test` measures `roles/netris`, `roles/cudn_evpn`,
+`roles/openperouter_evpn` and their five plugins.
 `make role-coverage` runs the focused Unit/Kind targets on its own cluster;
 `make role-coverage-report` prints the report. The callback and reporter in
 `tests/coverage/` check task execution, both outcomes of each `when`, entered

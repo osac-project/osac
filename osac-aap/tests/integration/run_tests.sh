@@ -103,6 +103,7 @@ ROLE_TESTS=(
   "netris_protected_launch"
   "netris_fabric"
   "cudn_evpn"
+  "openperouter_evpn"
   "network_task_playbook"
   "osac_csi_storage_class"
   "cluster_csi_install"

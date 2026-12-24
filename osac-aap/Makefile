@@ -3,7 +3,8 @@
 
 .PHONY: test lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
 
-# Task and Python coverage of the network manager roles (netris, cudn_evpn).
+# Task and Python coverage of the network manager roles (netris, cudn_evpn,
+# openperouter_evpn).
 # `make test` measures it on every run and fails on a gap; see
 # docs/INTEGRATION-TESTING.md and tests/coverage/role_coverage.py.
 ROLE_COVERAGE_DIR ?= $(CURDIR)/tests/coverage/.runs
@@ -26,7 +27,7 @@ test:
 	}
 	$(MAKE) role-coverage-report
 
-# Only what measures the two roles: the unit tests, then their targets on a
+# Only what measures these roles: the unit tests, then their targets on a
 # small Kind cluster of its own, without the setup of the whole of `make test`.
 role-coverage:
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"

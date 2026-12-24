@@ -1,0 +1,27 @@
+---
+# ope_preflight_only ends the second run after its preflight, so a preflight that
+# wrongly passes cannot start the cases again.
+- name: Run the target again
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+      - "{{ playbook_dir }}/baseline.yml"
+      - -e
+      - ope_preflight_only=true
+      - -e
+      - "ansible_python_interpreter={{ ansible_playbook_python }}"
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ sft.kubeconfig }}"
+    ANSIBLE_STDOUT_CALLBACK: ansible.posix.json
+  register: _ope_second
+  failed_when: false
+  changed_when: false
+
+- name: Check it refused and named what it found
+  ansible.builtin.assert:
+    that:
+      - _ope_second.rc != 0
+      - _ope_second.stdout is search('This cluster already has .*l3vnis.network.openperouter.io')
+      - _ope_second.stdout is search('ope-node-a')
+    fail_msg: "rc={{ _ope_second.rc }} {{ _ope_second.stdout[-1500:] }}"
+    quiet: true

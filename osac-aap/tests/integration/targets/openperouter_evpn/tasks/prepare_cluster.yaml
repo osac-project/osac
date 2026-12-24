@@ -1,0 +1,19 @@
+---
+# Bring the fixture cluster to the fully prepared state. Also the restore after a
+# case broke a prerequisite, so the manifests name every field a case changes.
+- name: Install the fixture CRDs
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ ope_crd_manifests }}"
+
+- name: Wait until the API server serves the fixture APIs
+  kubernetes.core.k8s_cluster_info:
+  register: _ope_info
+  until: ope_crds | map(attribute='kind') | difference(_ope_info.apis.values() | map('list') | flatten) | length == 0
+  retries: 30
+  delay: 1
+
+- name: Write the prerequisites
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ ope_base_objects + ope_prerequisites }}"

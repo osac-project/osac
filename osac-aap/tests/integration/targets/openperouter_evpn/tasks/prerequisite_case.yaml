@@ -1,0 +1,48 @@
+---
+# Break prerequisites, run every task that checks them, and restore the cluster.
+# Input: ope_case {label, break, error, policy_error, gone, retry}
+#   break         steps of cudn_evpn's hub.yaml
+#   error         the message of create_virtual_network, create_subnet and
+#                 apply_network_attachment
+#   policy_error  the message of create_security_group; without it the task succeeds
+#   gone          kinds whose removal the API server must have noticed
+#   retry         run create_virtual_network again after the restore
+- name: "Break the prerequisite - {{ ope_case.label }}"
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps: "{{ ope_case.break }}"
+
+- name: "Wait until the API is no longer served - {{ ope_case.label }}"
+  when: ope_case.gone is defined
+  kubernetes.core.k8s_cluster_info:
+  register: _ope_info
+  until: _ope_info.apis.values() | map('list') | flatten | intersect(ope_case.gone) | length == 0
+  retries: 30
+  delay: 1
+
+- name: "Run the tasks on the unprepared cluster - {{ ope_case.label }}"
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _all: {expect: retryable, error: "{{ ope_case.error }}"}
+    _policy: "{{ {'expect': 'retryable', 'error': ope_case.policy_error} if ope_case.policy_error is defined else {'expect': 'success'} }}"
+    ope_batch:
+      - "{{ {'label': ope_case.label ~ '-vn', 'job': ope_jobs.create_virtual_network} | combine(_all) }}"
+      - "{{ {'label': ope_case.label ~ '-subnet', 'job': ope_jobs.create_subnet} | combine(_all) }}"
+      - "{{ {'label': ope_case.label ~ '-attach', 'job': ope_jobs.apply_network_attachment} | combine(_all) }}"
+      - "{{ {'label': ope_case.label ~ '-sg', 'job': ope_jobs.create_security_group} | combine(_policy) }}"
+
+- name: "Check the audit - {{ ope_case.label }}"
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars:
+    ope_label: "{{ ope_case.label }}"
+    ope_reviews: 4
+
+- name: "Restore the prerequisite - {{ ope_case.label }}"
+  ansible.builtin.include_tasks: prepare_cluster.yaml
+
+- name: "Retry on the prepared cluster - {{ ope_case.label }}"
+  when: ope_case.retry | default(false)
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: "{{ ope_case.label }}-retry", job: "{{ ope_jobs.create_virtual_network }}", expect: success}

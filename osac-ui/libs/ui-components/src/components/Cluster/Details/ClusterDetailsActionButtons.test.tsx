@@ -65,7 +65,10 @@ const mockCluster = (state: ClusterState): Cluster => ({
     templateParameters: {},
     nodeSets: {},
     catalogItem: create(ClusterCatalogItemReferenceSchema, { id: '' }),
-    addOnOperators: [],
+    addOnOperators: {
+      $typeName: 'osac.public.v1.AddOnOperatorReferenceList',
+      items: [],
+    },
   },
 });
 

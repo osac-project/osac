@@ -137,6 +137,10 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) error {
 			if _, err := fmt.Fprintf(writer, "Pull Secret:\t%s\n", refformat.FormatFullRef(pullSecret)); err != nil {
 				return err
 			}
+		} else if di.GetStatus().GetPullSecretSet() {
+			if _, err := fmt.Fprintf(writer, "Pull Secret:\tset\n"); err != nil {
+				return err
+			}
 		}
 
 		secureBoot := "not declared (incompatible)"

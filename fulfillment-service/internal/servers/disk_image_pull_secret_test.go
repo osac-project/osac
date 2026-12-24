@@ -49,13 +49,14 @@ var _ = Describe("rejectDiskImagePullSecretFilter", func() {
 			}
 			Expect(err).To(HaveOccurred())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err.Error()).To(ContainSubstring("spec.pull_secret"))
+			Expect(err.Error()).To(ContainSubstring("is not allowed"))
 		},
 		Entry("empty", "", false),
 		Entry("id only", "this.id == 'di-1'", false),
 		Entry("name", "this.metadata.name == 'img'", false),
 		Entry("pull_secret id", "this.spec.pull_secret.id == 'sec-1'", true),
 		Entry("pull_secret presence", "this.spec.pull_secret != null", true),
+		Entry("pull_secret_set", "this.status.pull_secret_set == true", true),
 		Entry("nested under and", "this.metadata.name == 'x' && this.spec.pull_secret.id == 's'", true),
 	)
 })
@@ -80,6 +81,7 @@ var _ = Describe("redactDiskImagePullSecret", func() {
 
 		redactDiskImagePullSecret(ctx, logger, secretsDao, image)
 		Expect(image.GetSpec().GetPullSecret()).To(BeNil())
+		Expect(image.GetStatus().GetPullSecretSet()).To(BeTrue())
 	})
 
 	It("keeps pull_secret when the Secret is discoverable", func() {
@@ -111,5 +113,6 @@ var _ = Describe("redactDiskImagePullSecret", func() {
 
 		redactDiskImagePullSecret(ctx, logger, secretsDao, image)
 		Expect(image.GetSpec().GetPullSecret().GetId()).To(Equal(created.GetObject().GetId()))
+		Expect(image.GetStatus().GetPullSecretSet()).To(BeTrue())
 	})
 })

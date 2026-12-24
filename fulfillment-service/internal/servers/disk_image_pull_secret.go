@@ -27,8 +27,13 @@ import (
 
 const diskImagePullSecretField = "spec.pull_secret"
 
-// CEL path root used by List filters (this.spec.pull_secret / nested selects).
-const diskImagePullSecretFilterPrefix = "this.spec.pull_secret"
+const diskImagePullSecretSetField = "status.pull_secret_set"
+
+// CEL path roots used by List filters.
+const (
+	diskImagePullSecretFilterPrefix    = "this.spec.pull_secret"
+	diskImagePullSecretSetFilterPrefix = "this.status.pull_secret_set"
+)
 
 // isEmptySecretReference reports whether a SecretReference is unset or fully
 // empty (no id, name, project, tenant, or shared). Only a fully empty
@@ -86,8 +91,9 @@ func resolveAndCanonicalizeDiskImagePullSecret(
 }
 
 // rejectDiskImagePullSecretFilter rejects List filters that reference
-// spec.pull_secret. Filtering on that field would disclose presence of a
-// hidden reference via membership; redaction alone is not enough.
+// spec.pull_secret or status.pull_secret_set. Filtering on the reference
+// would disclose a hidden id via membership. The presence bit is computed
+// on the response and is not stored, so a SQL filter on it would not match.
 func rejectDiskImagePullSecretFilter(filter string) error {
 	if filter == "" {
 		return nil
@@ -97,17 +103,32 @@ func rejectDiskImagePullSecretFilter(filter string) error {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %v", err)
 	}
 	for field := range fields {
-		if fieldMatchesPrefix(field, diskImagePullSecretFilterPrefix) {
+		switch {
+		case fieldMatchesPrefix(field, diskImagePullSecretFilterPrefix):
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"filter on %q is not allowed", diskImagePullSecretField)
+		case field == diskImagePullSecretSetFilterPrefix:
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"filter on %q is not allowed", diskImagePullSecretSetField)
 		}
 	}
 	return nil
 }
 
+// setDiskImagePullSecretSet records whether a pull secret is stored. The bit
+// stays when the reference itself is omitted.
+func setDiskImagePullSecretSet(image *privatev1.DiskImage, set bool) {
+	status := image.GetStatus()
+	if status == nil {
+		status = &privatev1.DiskImageStatus{}
+		image.SetStatus(status)
+	}
+	status.SetPullSecretSet(set)
+}
+
 // redactDiskImagePullSecret hides pull_secret from callers who cannot discover
-// the referenced Secret. Matches the design rule that protected ids must not
-// appear on Get/List responses.
+// the referenced Secret. status.pull_secret_set stays true so the response
+// still says a secret is stored, without its id or name.
 func redactDiskImagePullSecret(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -118,16 +139,13 @@ func redactDiskImagePullSecret(
 		return
 	}
 	ref := image.GetSpec().GetPullSecret()
-	if isEmptySecretReference(ref) {
+	if isEmptySecretReference(ref) || ref.GetId() == "" {
 		image.GetSpec().ClearPullSecret()
+		setDiskImagePullSecretSet(image, false)
 		return
 	}
-	id := ref.GetId()
-	if id == "" {
-		image.GetSpec().ClearPullSecret()
-		return
-	}
-	_, err := secretsDao.Get().SetId(id).Do(ctx)
+	setDiskImagePullSecretSet(image, true)
+	_, err := secretsDao.Get().SetId(ref.GetId()).Do(ctx)
 	if err == nil {
 		return
 	}
@@ -140,7 +158,7 @@ func redactDiskImagePullSecret(
 	if logger != nil {
 		logger.ErrorContext(ctx, "Failed to check pull_secret discoverability",
 			slog.String("disk_image_id", image.GetId()),
-			slog.String("secret_id", id),
+			slog.String("secret_id", ref.GetId()),
 			slog.Any("error", err),
 		)
 	}

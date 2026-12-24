@@ -1885,6 +1885,7 @@ var _ = Describe("Private disk images server", func() {
 			Expect(updated.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("env", "test"))
 			// Redaction still hides the undiscoverable Secret on the response.
 			Expect(updated.GetObject().GetSpec().GetPullSecret()).To(BeNil())
+			Expect(updated.GetObject().GetStatus().GetPullSecretSet()).To(BeTrue())
 
 			stored, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{
 				Id: image.GetId(),
@@ -1957,6 +1958,7 @@ var _ = Describe("Private disk images server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(updated.GetObject().GetSpec().GetPullSecret()).To(BeNil())
+			Expect(updated.GetObject().GetStatus().GetPullSecretSet()).To(BeTrue())
 
 			stored, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{
 				Id: image.GetId(),
@@ -1969,6 +1971,7 @@ var _ = Describe("Private disk images server", func() {
 		It("allows create without a pull_secret", func() {
 			image := createImage("public-image", nil)
 			Expect(image.GetSpec().GetPullSecret()).To(BeNil())
+			Expect(image.GetStatus().GetPullSecretSet()).To(BeFalse())
 		})
 
 		It("rejects a wrong secret type", func() {
@@ -2183,6 +2186,7 @@ var _ = Describe("Private disk images server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(got.GetObject().GetSpec().GetPullSecret()).To(BeNil())
+			Expect(got.GetObject().GetStatus().GetPullSecretSet()).To(BeTrue())
 
 			listed, err := restrictedServer.List(ctx, privatev1.DiskImagesListRequest_builder{
 				Filter: new(fmt.Sprintf("this.id == '%s'", image.GetId())),
@@ -2190,6 +2194,7 @@ var _ = Describe("Private disk images server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(listed.GetItems()).To(HaveLen(1))
 			Expect(listed.GetItems()[0].GetSpec().GetPullSecret()).To(BeNil())
+			Expect(listed.GetItems()[0].GetStatus().GetPullSecretSet()).To(BeTrue())
 		})
 
 		It("rejects List filters on spec.pull_secret so membership cannot disclose a hidden reference", func() {
@@ -2251,6 +2256,7 @@ var _ = Describe("Private disk images server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(listed.GetItems()).To(HaveLen(1))
 			Expect(listed.GetItems()[0].GetSpec().GetPullSecret()).To(BeNil())
+			Expect(listed.GetItems()[0].GetStatus().GetPullSecretSet()).To(BeTrue())
 		})
 	})
 })

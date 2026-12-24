@@ -200,6 +200,8 @@ import type {
   BareMetalInstanceTypesUpdateRequest,
   BareMetalInstanceTypesUpdateResponse,
   BillingAccountsListRequest,
+  CatalogPricingInput,
+  CatalogPricingInputsListRequest,
   ExternalIPPool,
   ExternalIPPoolsCreateRequest,
   ExternalIPPoolsCreateResponse,
@@ -223,6 +225,8 @@ import type {
   BareMetalInstanceType as PrivateBareMetalInstanceType,
   InstanceType as PrivateInstanceType,
   Tenant as PrivateTenant,
+  ProviderRateCardItem,
+  ProviderRateCardItemsListRequest,
   StorageBackend,
   StorageBackendsCreateRequest,
   StorageBackendsCreateResponse,
@@ -260,6 +264,8 @@ import {
   BillingProviderState,
   BillingProviderStatuses,
   BillingProviderStatusesGetResponseSchema,
+  CatalogPricingInputs,
+  CatalogPricingInputsListResponseSchema,
   ExternalIPPoolState,
   ExternalIPPools,
   ExternalIPPoolsListResponseSchema,
@@ -270,6 +276,8 @@ import {
   BareMetalInstanceTypes as PrivateBareMetalInstanceTypes,
   InstanceTypes as PrivateInstanceTypes,
   Tenants as PrivateTenants,
+  ProviderRateCardItems,
+  ProviderRateCardItemsListResponseSchema,
   StorageBackendState,
   StorageBackends,
   StorageBackendsDeleteResponseSchema,
@@ -332,6 +340,8 @@ export type MockApiFixtures = {
   quotaLimits?: QuotaLimit[];
   quotaLimitRequests?: QuotaLimitRequest[];
   quotaUsageReports?: Record<string, QuotaUsageReport>;
+  catalogPricingInputs?: CatalogPricingInput[];
+  providerRateCardItems?: ProviderRateCardItem[];
 };
 
 export const wrapWithAuthInterceptor = (transport: Transport): Transport => {
@@ -619,6 +629,16 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof TenantBillingAssignmentsUpdateResponseSchema>
     | Promise<MessageInitShape<typeof TenantBillingAssignmentsUpdateResponseSchema>>;
+  onCatalogPricingInputsList?: (
+    req: CatalogPricingInputsListRequest,
+  ) =>
+    | MessageInitShape<typeof CatalogPricingInputsListResponseSchema>
+    | Promise<MessageInitShape<typeof CatalogPricingInputsListResponseSchema>>;
+  onProviderRateCardItemsList?: (
+    req: ProviderRateCardItemsListRequest,
+  ) =>
+    | MessageInitShape<typeof ProviderRateCardItemsListResponseSchema>
+    | Promise<MessageInitShape<typeof ProviderRateCardItemsListResponseSchema>>;
   onAddOnOperatorList?: (
     req: AddOnOperatorsListRequest,
   ) =>
@@ -965,6 +985,8 @@ export const createMockConnectTransport = (
   const quotaLimits = [...(fixtures.quotaLimits ?? [])];
   const quotaLimitRequests = [...(fixtures.quotaLimitRequests ?? [])];
   const quotaUsageReports = fixtures.quotaUsageReports ?? {};
+  const catalogPricingInputs = fixtures.catalogPricingInputs ?? [];
+  const providerRateCardItems = fixtures.providerRateCardItems ?? [];
 
   return wrapWithAuthInterceptor(
     createRouterTransport((router) => {
@@ -1022,6 +1044,32 @@ export const createMockConnectTransport = (
           overrides.onTenantBillingAssignmentsList?.(req) ?? { items: [], size: 0, total: 0 },
         create: (req) => overrides.onTenantBillingAssignmentCreate?.(req) ?? { object: req.object },
         update: (req) => overrides.onTenantBillingAssignmentUpdate?.(req) ?? { object: req.object },
+      });
+
+      router.service(CatalogPricingInputs, {
+        list: (req) => {
+          if (overrides.onCatalogPricingInputsList) {
+            return overrides.onCatalogPricingInputsList(req);
+          }
+          const page = catalogPricingInputs.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? catalogPricingInputs.length),
+          );
+          return { items: page, size: page.length, total: catalogPricingInputs.length };
+        },
+      });
+
+      router.service(ProviderRateCardItems, {
+        list: (req) => {
+          if (overrides.onProviderRateCardItemsList) {
+            return overrides.onProviderRateCardItemsList(req);
+          }
+          const page = providerRateCardItems.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? providerRateCardItems.length),
+          );
+          return { items: page, size: page.length, total: providerRateCardItems.length };
+        },
       });
 
       router.service(SelfSubjectAccessReviews, {

@@ -41,7 +41,9 @@ export type ApiRoute =
   | 'v1/roles'
   | 'v1/role_bindings'
   | 'v1/projects'
-  | 'v1/project_memberships';
+  | 'v1/project_memberships'
+  | 'v1/private/billing/provider_rate_card_items'
+  | 'v1/private/billing/catalog_pricing_inputs';
 
 /**
  * Strict 3-part tuple that encodes an API address.

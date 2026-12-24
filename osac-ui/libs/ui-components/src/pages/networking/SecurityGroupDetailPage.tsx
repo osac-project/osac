@@ -30,7 +30,10 @@ import { securityGroupRulesEditingDisabledReason } from '@osac/ui-components/com
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
 import { useGetResource, useListResource } from '../../api/use-resource';
-import { isDefaultNetworkingResource, resourceDisplayName } from '../../api/v1/networking';
+import {
+  isDefaultNetworkingResource,
+  resourceDisplayName,
+} from '../../components/networking/networking';
 import { SecurityGroupRulesTable } from '../../components/networking/SecurityGroupRulesTable';
 import { SecurityGroupStatusLabel } from '../../components/networking/SecurityGroupStatusLabel';
 import ListPage from '../../components/Page/ListPage';

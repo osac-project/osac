@@ -1,6 +1,6 @@
 import { type ClusterVersion, ClusterVersionState } from '@osac/types';
 
-import { cel } from '../cel';
+import { cel } from '../../api/cel';
 
 export const CLUSTER_VERSION_ACTIVE_LIST_FILTER = cel<ClusterVersion>((filter) =>
   filter.and(

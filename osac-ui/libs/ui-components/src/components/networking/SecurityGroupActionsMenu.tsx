@@ -6,9 +6,9 @@ import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v
 import type { SecurityGroup } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
+import { isDefaultNetworkingResource } from './networking';
 import { securityGroupDetailsPath } from './security-group-list-utils';
 import SecurityGroupDeleteConfirmModal from './SecurityGroupDeleteConfirmModal';
-import { isDefaultNetworkingResource } from '../../api/v1/networking';
 import { useTranslation } from '../../hooks/useTranslation';
 import { defaultResourceDeleteReason } from '../../utils/networking';
 

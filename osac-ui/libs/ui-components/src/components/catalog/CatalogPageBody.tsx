@@ -15,7 +15,7 @@ import {
 } from '@patternfly/react-core';
 
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { buildCatalogListFilter } from '@osac/ui-components/api/v1/catalog-item-list-filter';
+import { buildCatalogListFilter } from '@osac/ui-components/components/catalog/catalog-item-list-filter';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';

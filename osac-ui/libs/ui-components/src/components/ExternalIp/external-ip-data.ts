@@ -3,10 +3,10 @@ import { useMemo } from 'react';
 import type { ExternalIP, ExternalIPAttachment, ExternalIPPool, NATGateway } from '@osac/types';
 import { ExternalIPAttachments, ExternalIPPools, ExternalIPs, NATGateways } from '@osac/types';
 
-import { cel, escapeCelStringLiteral } from '../cel';
-import type { CelFilter } from '../cel';
-import { type ListParams } from '../types';
-import { useListResource } from '../use-resource';
+import { cel, escapeCelStringLiteral } from '../../api/cel';
+import type { CelFilter } from '../../api/cel';
+import { type ListParams } from '../../api/types';
+import { useListResource } from '../../api/use-resource';
 
 export type ExternalIpAttachedTargetKind =
   | 'computeInstance'

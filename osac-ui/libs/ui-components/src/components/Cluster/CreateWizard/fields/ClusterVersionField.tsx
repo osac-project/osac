@@ -5,11 +5,11 @@ import { useField } from 'formik';
 import { ClusterVersions } from '@osac/types';
 
 import { useListResource } from '../../../../api/use-resource';
-import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../../../../api/v1/cluster-versions';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../../utils/error';
 import { SelectField } from '../../../Form/SelectField';
 import type { ProvisioningFieldControlProps } from '../../../ProvisioningWizard/fields/provisioningFieldValue';
+import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../../cluster-versions';
 import { findVersionByName, isDeprecatedVersion, versionDisplayName } from '../versionUtils';
 
 interface ClusterVersionFieldProps extends ProvisioningFieldControlProps {

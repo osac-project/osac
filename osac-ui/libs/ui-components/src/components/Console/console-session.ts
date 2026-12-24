@@ -3,8 +3,8 @@ import { useMutation } from '@tanstack/react-query';
 
 import { ConsoleSessionSchema, ConsoleSessions } from '@osac/types';
 
+import { useApiFetch } from '../../api/api-context';
 import { useTranslation } from '../../hooks/useTranslation';
-import { useApiFetch } from '../api-context';
 
 export const useCreateConsoleSession = () => {
   const { t } = useTranslation();

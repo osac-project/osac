@@ -4,8 +4,8 @@ import type {
   ComputeInstanceCatalogItem,
 } from '@osac/types';
 
-import { type CatalogPublishedFilter } from '../../components/catalog/catalogItemDisplay';
-import { type CelFilter, cel } from '../cel';
+import { type CatalogPublishedFilter } from './catalogItemDisplay';
+import { type CelFilter, cel } from '../../api/cel';
 
 export type CatalogListFilterCriteria = {
   search?: string;

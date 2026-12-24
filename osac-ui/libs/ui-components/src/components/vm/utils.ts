@@ -1,5 +1,5 @@
 import { InstanceType, InstanceTypeState } from '@osac/types';
-import { resourceDisplayName } from '@osac/ui-components/api/v1/networking';
+import { resourceDisplayName } from '@osac/ui-components/components/networking/networking';
 
 export interface GpuSpecFields {
   count?: number;

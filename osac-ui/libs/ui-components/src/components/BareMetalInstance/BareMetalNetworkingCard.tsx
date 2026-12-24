@@ -16,9 +16,9 @@ import type { BareMetalInstance, ExternalIPAttachment } from '@osac/types';
 
 import { type CelFilter, escapeCelStringLiteral } from '../../api/cel';
 import { useListResource } from '../../api/use-resource';
-import { formatResourceIdsForReview, resourceDisplayName } from '../../api/v1/networking';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
+import { formatResourceIdsForReview, resourceDisplayName } from '../networking/networking';
 import { SubtleContent } from '../SubtleContent/SubtleContent';
 
 interface Props {

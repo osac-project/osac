@@ -56,6 +56,16 @@ Engine, created in cmd/main.go with New, is shared by every controller.
     becomes Cancelled, so that LaunchDue reports it. A caller that launches
     only after a check (a storage gate) asks LaunchDue first and then holds
     every Run it did not check for.
+  - Physical slot: with Request.PhysicalSlot (apply and delete of a physical
+    NetworkAttachment) at most one job runs at a time per Fabric Manager. Run
+    takes the Lease PhysicalLeaseName in the object's namespace before it writes
+    the Running entry, and releases it after the job's end is persisted. The
+    Lease guards the launch; the Running entries of the NetworkAttachments
+    decide whether a holder still runs, so a restart keeps the slot of a running
+    job and an unreleased Lease does not block others. Before the launch Run
+    checks that it still holds the Lease; an attempt that lost it launches no
+    job and becomes Retrying. A request that waits returns
+    Outcome.WaitingForSlot.
   - Deletion: no non-cleanup job starts while the object (or, with
     Request.TargetDeleting, its target) is being deleted. With
     Request.TargetDeleting a running non-cleanup job is cancelled in AAP and its

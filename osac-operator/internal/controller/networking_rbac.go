@@ -32,3 +32,6 @@ package controller
 //
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=computeinstances;clusterorders;baremetalinstances,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
+//
+// The physical-attachment Lease of the network task engine lives in the
+// operator namespace, where the leader-election Role of the chart grants it.

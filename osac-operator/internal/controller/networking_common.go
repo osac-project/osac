@@ -79,6 +79,7 @@ const networkingWaitInterval = 10 * time.Second
 const (
 	msgWaitingForNetworkClass = "waiting for the NetworkClass to be READY"
 	msgWaitingForSlot         = "waiting for another Subnet task of the VirtualNetwork to finish"
+	msgWaitingForPhysicalSlot = "waiting for another physical attachment task of the Fabric Manager to finish"
 	msgWaitingForEndpoint     = "waiting for the target endpoint address"
 	msgWaitingForVMAddress    = "waiting for the VM address"
 	msgWaitingForL3VNI        = "waiting for the VirtualNetwork's l3_vni"

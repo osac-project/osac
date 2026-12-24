@@ -46,6 +46,7 @@ const handoffRecheckInterval = 30 * time.Second
 //     then Kubernetes;
 //   - physical (bare metal): the Fabric apply, then query_dhcp_lease once the
 //     BareMetalInstance reports NetworkHandoffComplete; delete on the Fabric.
+//     One physical apply or delete runs at a time per Fabric Manager.
 type NetworkAttachmentReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
@@ -291,6 +292,7 @@ func interfaceVars(input map[string]any) map[string]any {
 func (r *NetworkAttachmentReconciler) applyPhysical(ctx context.Context, na *v1alpha1.NetworkAttachment, subnet *v1alpha1.Subnet,
 	workload attachmentWorkload, input map[string]any, store func() error) (ctrl.Result, error) {
 	req := taskRequest(na, kindNetworkAttachment, networktask.ApplyNetworkAttachment, v1alpha1.NetworkJobManagerFabric, input)
+	req.PhysicalSlot = true
 	req.BeforeLaunch = store
 	req.TargetDeleting = workload.deleting()
 	out, err := r.Engine.Run(ctx, na, req)
@@ -333,6 +335,10 @@ func (r *NetworkAttachmentReconciler) report(na *v1alpha1.NetworkAttachment, out
 		networktask.SetProgressing(na, fmt.Sprintf("%s %s is being deleted", na.Spec.Target.Kind, na.Spec.Target.ID))
 		return waitResult(), nil
 	}
+	if out.WaitingForSlot {
+		networktask.SetProgressing(na, msgWaitingForPhysicalSlot)
+		return outcomeResult(out), nil
+	}
 	reportOutcome(na, out)
 	return outcomeResult(out), nil
 }
@@ -348,7 +354,9 @@ func (r *NetworkAttachmentReconciler) remove(ctx context.Context, na *v1alpha1.N
 					vars = r.kubernetesVars(subnet, input)
 				}
 			}
-			return taskRequest(na, kindNetworkAttachment, networktask.DeleteNetworkAttachment, manager, vars)
+			req := taskRequest(na, kindNetworkAttachment, networktask.DeleteNetworkAttachment, manager, vars)
+			req.PhysicalSlot = manager == v1alpha1.NetworkJobManagerFabric && na.Spec.Interface.Type == v1alpha1.NetworkInterfacePhysical
+			return req
 		}
 	}
 	return runCleanup(ctx, r.Engine, na, kindNetworkAttachment,

@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -904,6 +905,91 @@ var _ = Describe("NetworkAttachment controller", func() {
 		reconcileNet(r, na)
 		Expect(jobState(na, networktask.QueryDHCPLease, v1alpha1.NetworkJobManagerFabric)).To(Equal(v1alpha1.NetworkJobStateCancelled))
 		Expect(h.aap.tasks(bmiID)).To(Equal([]string{"apply_network_attachment/fabric", "query_dhcp_lease/fabric"}))
+	})
+
+	It("runs one physical attachment task at a time per Fabric Manager", func() {
+		h.readySubnet("sn-1", "vn-1", true, testPlan)
+		h.readySubnet("sn-2", "vn-1", true, testPlan)
+		newAttachment := func(id, subnet string) *v1alpha1.NetworkAttachment {
+			h.bareMetalInstance(id, "host-"+id)
+			na := &v1alpha1.NetworkAttachment{
+				ObjectMeta: metav1.ObjectMeta{Name: "baremetalinstance-" + id, Namespace: h.ns,
+					Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"}},
+				Spec: v1alpha1.NetworkAttachmentSpec{Target: v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetBareMetalInstance, ID: id},
+					Subnet: subnet, SecurityGroups: []string{"sg-1"},
+					Interface: v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfacePhysical, Name: "data-0", MACAddress: "aa:bb:cc:dd:ee:ff"}},
+			}
+			Expect(k8sClient.Create(ctx, na)).To(Succeed())
+			return na
+		}
+		first, second, third := newAttachment(bmiID+"-1", "sn-1"), newAttachment(bmiID+"-2", "sn-1"), newAttachment(bmiID+"-3", "sn-2")
+		all := []*v1alpha1.NetworkAttachment{first, second, third}
+		apply := func(na *v1alpha1.NetworkAttachment) v1alpha1.NetworkJobState {
+			return jobState(na, networktask.ApplyNetworkAttachment, v1alpha1.NetworkJobManagerFabric)
+		}
+		reconcileAll := func() {
+			for _, na := range all {
+				reconcileNet(r, na)
+			}
+		}
+
+		reconcileAll()
+		reconcileAll()
+		Expect(h.aap.tasks("")).To(HaveLen(1), "the attachments of both Subnets wait for the running job")
+		Expect(apply(first)).To(Equal(v1alpha1.NetworkJobStateRunning))
+		for _, waiting := range all[1:] {
+			Expect(waiting.Status.Jobs).To(BeEmpty())
+			Expect(expectReady(waiting, metav1.ConditionFalse, v1alpha1.ReasonProgressing).Message).To(Equal(msgWaitingForPhysicalSlot))
+		}
+
+		for launched := 2; launched <= len(all); launched++ {
+			h.aap.succeed(networktask.ApplyNetworkAttachment, netFabric)
+			reconcileAll()
+			reconcileAll()
+			Expect(h.aap.tasks("")).To(HaveLen(launched), "exactly one next job starts after the previous one ended")
+		}
+		h.aap.succeed(networktask.ApplyNetworkAttachment, netFabric)
+		reconcileAll()
+		for _, na := range all {
+			Expect(apply(na)).To(Equal(v1alpha1.NetworkJobStateSucceeded))
+		}
+
+		By("serializing the deletes as well")
+		for _, na := range all {
+			deleteNet(na)
+		}
+		reconcileAll()
+		Expect(h.aap.tasks("")).To(HaveLen(len(all)+1), "one delete runs, the others wait")
+		h.aap.succeed(networktask.DeleteNetworkAttachment, netFabric)
+		_, exists := reconcileNet(r, first)
+		Expect(exists).To(BeFalse(), "the first attachment is gone")
+		reconcileNet(r, second)
+		reconcileNet(r, third)
+		Expect(h.aap.tasks("")).To(HaveLen(len(all)+2), "the next delete starts after the first ended")
+	})
+
+	It("lets one of two operator replicas start a physical attachment task", func() {
+		h.readySubnet("sn-1", "vn-1", true, testPlan)
+		attachments := make([]*v1alpha1.NetworkAttachment, 0, 2)
+		for _, id := range []string{bmiID + "-1", bmiID + "-2"} {
+			h.bareMetalInstance(id, "host-"+id)
+			attachments = append(attachments, physical(id))
+		}
+		start := make(chan struct{})
+		var replicas sync.WaitGroup
+		for _, na := range attachments {
+			replica := &NetworkAttachmentReconciler{Client: k8sClient, NetworkingNamespace: h.ns,
+				Engine: networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
+					TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: true})}
+			replicas.Go(func() {
+				defer GinkgoRecover()
+				<-start
+				reconcileNet(replica, na)
+			})
+		}
+		close(start)
+		replicas.Wait()
+		Expect(h.aap.tasks("")).To(HaveLen(1), "only one replica starts a job")
 	})
 
 	It("records an accepted DHCP lease", func() {

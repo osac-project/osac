@@ -1,87 +1,53 @@
-import { Button, Content, Flex, FlexItem, Spinner } from '@patternfly/react-core';
+import { useState } from 'react';
+import {
+  Button,
+  Content,
+  ExpandableSection,
+  Spinner,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 
-import { AddOnOperatorInstallState, Clusters } from '@osac/types';
+import { Clusters } from '@osac/types';
 import type { AddOnOperator } from '@osac/types/private';
 import { useClusters } from '@osac/ui-components/api/v1/cluster';
-import AddOnOperatorInstallStatusLabel from '@osac/ui-components/components/Cluster/AddOnOperatorInstallStatusLabel';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import AddOnOperatorFleetStatusCounts from './AddOnOperatorFleetStatusCounts';
 import { operatorFleetFilter } from './operatorFleetFilter';
 
 interface AddOnOperatorFleetSummaryProps {
   operator: AddOnOperator;
-  poll?: boolean;
+  clusterTotal?: number;
 }
 
-const AddOnOperatorFleetSummary = ({ operator, poll = false }: AddOnOperatorFleetSummaryProps) => {
+const AddOnOperatorFleetSummary = ({ operator, clusterTotal }: AddOnOperatorFleetSummaryProps) => {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   const permission = usePermissions(Clusters, 'list');
-  const refetchInterval = poll ? undefined : false;
-  const request = { limit: 0 };
+  const isCard = clusterTotal === undefined;
   const fleet = useClusters(
-    { ...request, filter: operatorFleetFilter(operator) },
-    permission.allowed,
-    refetchInterval,
-  );
-  const total = fleet.data?.total;
-  const hasStatusName = Boolean(operator.metadata?.name);
-  const enabled = permission.allowed && Boolean(total) && hasStatusName;
-  const installed = useClusters(
-    { ...request, filter: operatorFleetFilter(operator, AddOnOperatorInstallState.INSTALLED) },
-    enabled,
-    refetchInterval,
-  );
-  const failed = useClusters(
-    { ...request, filter: operatorFleetFilter(operator, AddOnOperatorInstallState.FAILED) },
-    enabled,
-    refetchInterval,
-  );
-  const installing = useClusters(
-    { ...request, filter: operatorFleetFilter(operator, AddOnOperatorInstallState.INSTALLING) },
-    enabled,
-    refetchInterval,
-  );
-  const pending = useClusters(
-    { ...request, filter: operatorFleetFilter(operator, AddOnOperatorInstallState.PENDING) },
-    enabled,
-    refetchInterval,
-  );
-  const counts = [
-    { state: AddOnOperatorInstallState.INSTALLED, query: installed },
-    { state: AddOnOperatorInstallState.FAILED, query: failed },
-    { state: AddOnOperatorInstallState.INSTALLING, query: installing },
-    { state: AddOnOperatorInstallState.PENDING, query: pending },
-  ];
-  const failedQueries = [fleet, ...(enabled ? counts.map(({ query }) => query) : [])].filter(
-    (query) => query.isError,
+    { limit: 0, filter: operatorFleetFilter(operator) },
+    permission.allowed && isCard,
+    false,
   );
 
   if (
     permission.isLoading ||
-    fleet.isLoading ||
-    fleet.isPlaceholderData ||
-    (enabled && counts.some(({ query }) => query.isLoading))
+    (permission.allowed && isCard && (fleet.isPending || fleet.isPlaceholderData))
   ) {
     return <Spinner size="sm" aria-label={t('Loading fleet summary…')} />;
   }
 
-  if (!permission.allowed || failedQueries.length > 0) {
+  if (!permission.allowed || (isCard && fleet.isError)) {
     return (
       <Content component="p" role="alert">
         {t('Fleet summary unavailable.')}
         {permission.allowed && (
           <>
             {' '}
-            <Button
-              variant="link"
-              isInline
-              onClick={() => {
-                for (const query of failedQueries) {
-                  void query.refetch();
-                }
-              }}
-            >
+            <Button variant="link" isInline onClick={() => void fleet.refetch()}>
               {t('Retry')}
             </Button>
           </>
@@ -90,30 +56,38 @@ const AddOnOperatorFleetSummary = ({ operator, poll = false }: AddOnOperatorFlee
     );
   }
 
-  if (total === 0) {
-    return (
-      <Content component="p">
-        {t('Fleet')}: {t('No clusters yet')}
-      </Content>
-    );
-  }
-
+  const total = clusterTotal ?? fleet.data?.total;
   return (
-    <Flex alignItems={{ default: 'alignItemsCenter' }} spaceItems={{ default: 'spaceItemsSm' }}>
-      <FlexItem>
-        {t('Fleet')}:{' '}
-        {total === 1 ? t('1 cluster') : t('{{clusterCount}} clusters', { clusterCount: total })}
-      </FlexItem>
-      {enabled &&
-        counts.map(({ state, query }) => {
-          const count = query.data?.total;
-          return count === undefined || query.isPlaceholderData || count === 0 ? null : (
-            <FlexItem key={state}>
-              <AddOnOperatorInstallStatusLabel state={state} count={count} />
-            </FlexItem>
-          );
-        })}
-    </Flex>
+    <Stack hasGutter>
+      <StackItem>
+        <Content component="p">
+          {t('Fleet')}:{' '}
+          {total === 0
+            ? t('No clusters yet')
+            : total === 1
+              ? t('1 cluster')
+              : t('{{clusterCount}} clusters', { clusterCount: total })}
+        </Content>
+      </StackItem>
+      {Boolean(total) && operator.metadata?.name && (
+        <StackItem>
+          {isCard ? (
+            <ExpandableSection
+              toggleText={t('Installation status counts')}
+              toggleAriaLabel={t('Installation status counts for {{operator}}', {
+                operator: operator.title || operator.id,
+              })}
+              isExpanded={expanded}
+              onToggle={(_event, isExpanded) => setExpanded(isExpanded)}
+            >
+              {expanded && <AddOnOperatorFleetStatusCounts operator={operator} />}
+            </ExpandableSection>
+          ) : (
+            <AddOnOperatorFleetStatusCounts operator={operator} poll />
+          )}
+        </StackItem>
+      )}
+    </Stack>
   );
 };
 

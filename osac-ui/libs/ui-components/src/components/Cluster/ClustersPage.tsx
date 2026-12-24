@@ -70,6 +70,7 @@ export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
   const canInspect = readOnly || scopeToCatalog;
   const catalog = useListAllResources(ClusterCatalogItems, undefined, {
     enabled: allowed && scopeToCatalog && Boolean(tenantId),
+    refetchInterval: 60_000,
   });
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [statusFilters, toggleStatusFilter, clearStatusFilters] = useArrayPageFilter(

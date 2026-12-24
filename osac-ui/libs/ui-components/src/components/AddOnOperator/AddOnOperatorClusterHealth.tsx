@@ -47,40 +47,42 @@ const AddOnOperatorClusterHealth = ({ operator }: AddOnOperatorClusterHealthProp
 
   return (
     <Stack hasGutter>
+      {permission.allowed && result.total > 0 && (
+        <StackItem>
+          <AddOnOperatorFleetSummary operator={operator} clusterTotal={result.total} />
+        </StackItem>
+      )}
       <StackItem>
         <ListPageBody mode="inline" isLoading={permission.isLoading || result.loading}>
           {clusters.length === 0 ? (
             <EmptyState titleText={t('No clusters use this operator')} headingLevel="h2" />
           ) : (
-            <>
-              <AddOnOperatorFleetSummary operator={operator} poll />
-              <Table
-                role="table"
-                aria-label={t('Clusters using {{operator}}', {
-                  operator: operator.title || operator.id,
-                })}
-                variant="compact"
-                isExpandable
-              >
-                <Thead>
-                  <Tr>
-                    <Th aria-label={t('Failure details')} />
-                    <Th>{t('Cluster')}</Th>
-                    <Th>{t('Tenant')}</Th>
-                    <Th>{t('Catalog item')}</Th>
-                    <Th>{t('Status')}</Th>
-                    <Th>{t('Last update')}</Th>
-                  </Tr>
-                </Thead>
-                {clusters.map((cluster) => (
-                  <AddOnOperatorClusterHealthRow
-                    key={cluster.id}
-                    cluster={cluster}
-                    operator={operator}
-                  />
-                ))}
-              </Table>
-            </>
+            <Table
+              role="table"
+              aria-label={t('Clusters using {{operator}}', {
+                operator: operator.title || operator.id,
+              })}
+              variant="compact"
+              isExpandable
+            >
+              <Thead>
+                <Tr>
+                  <Th aria-label={t('Failure details')} />
+                  <Th>{t('Cluster')}</Th>
+                  <Th>{t('Tenant')}</Th>
+                  <Th>{t('Catalog item')}</Th>
+                  <Th>{t('Status')}</Th>
+                  <Th>{t('Last update')}</Th>
+                </Tr>
+              </Thead>
+              {clusters.map((cluster) => (
+                <AddOnOperatorClusterHealthRow
+                  key={cluster.id}
+                  cluster={cluster}
+                  operator={operator}
+                />
+              ))}
+            </Table>
           )}
         </ListPageBody>
       </StackItem>

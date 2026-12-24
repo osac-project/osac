@@ -198,6 +198,9 @@ describe('Add-on operator cluster health', () => {
     expect(await screen.findByText('1 Failed')).toBeInTheDocument();
     expect(screen.getByText('10 Installed')).toBeInTheDocument();
     expect(screen.getByText(/11 clusters/)).toBeInTheDocument();
+    expect(
+      list.mock.calls.filter(([req]) => req.limit === 0 && !req.filter?.includes('status.state')),
+    ).toHaveLength(0);
     expect(screen.queryByRole('link', { name: 'cluster-11' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Publish GPU Operator' })).toHaveLength(1);
     expect(

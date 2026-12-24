@@ -248,12 +248,13 @@ reachability to the private API: an external client can connect to the
 public address using the internal hostname as SNI, so keeping that
 hostname unresolvable in public DNS does not close the path (for
 example, `curl --resolve` supplies the address without changing the
-SNI). Before rolling back, enforce an external traffic block (firewall
-or load-balancer rule) that rejects the internal SNI at the public
-endpoint, and keep it in place until split mode is restored. Private
-DNS is an additional precaution, never a substitute for that control.
-API authentication alone does not preserve the provider-network
-boundary.
+SNI), and the same applies to the restored `int-svc` and `int-svc-fqdn`
+Service hostnames. Before rolling back, block external access to the
+public Gateway (or apply controls that cover every restored
+private-API listener and route), and keep the block in place until
+split mode is restored. Private DNS is an additional precaution, never
+a substitute for that control. API authentication alone does not
+preserve the provider-network boundary.
 
 Single-network environments (labs, CI, offline harnesses) may set
 `INTERNAL_SHARED_INGRESS=true` instead, which keeps the pre-OSAC-8612

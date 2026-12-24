@@ -36,8 +36,8 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.conftest import DEFAULT_DISK_IMAGE_SOURCE_REF
 from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _assert_tenant_user,
-    _created_secret_id,
     _create_owned_secret,
+    _created_secret_id,
     _OwnedProjectLifecycle,
     _project_ids_named,
     _project_secrets,
@@ -175,6 +175,21 @@ def _decode_userdata(value: str) -> bytes:
         raise AssertionError("Secret userdata was not valid base64; output withheld") from None
 
 
+def _require_secret_absent(cli: OsacCLI, name: str) -> None:
+    """Prove the Secret is gone by name; failures never echo the get output.
+
+    The shared absence poll goes through ``_secrets``, whose command and JSON
+    parse failures carry the captured output in the exception, so this boundary
+    re-raises a fixed, content-free error. Successful absence detection and the
+    cleanup listing are unchanged.
+    """
+    __tracebackhide__ = True
+    try:
+        _wait_for_secret_absent(cli, name)
+    except Exception:
+        raise AssertionError("Secret did not disappear after delete; output withheld") from None
+
+
 def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path: Path) -> None:
     """Create, read back and delete a Windows user-data Secret through the CLI (TC-FR1-03)."""
     cli = jwt_cli_user
@@ -231,7 +246,7 @@ def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path
         delete_line_ok = deleted_line == f"Deleted secret '{secret_id}'."
         assert delete_line_ok, "delete output did not match the fixed deleted-secret line"
         secret_id = None
-        _wait_for_secret_absent(cli, name)
+        _require_secret_absent(cli, name)
     finally:
         # Best-effort cleanup. A create that never confirmed its ID may still
         # have persisted, so resolve leftovers by name; a confirmed ID is

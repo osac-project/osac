@@ -22,6 +22,14 @@ resources:
     cpu: 500m
     memory: 256Mi
 
+# Pod security context merged into the Deployment's pod-level securityContext.
+# The image runs as 65532:65532 and mounts the client secret with
+# defaultMode: 0440 (group-readable), so platforms that assign no fsGroup
+# (e.g. kind, which has no SCC) must set one matching the image GID, or the
+# process cannot open the secret and crash-loops. OpenShift's restricted SCC
+# assigns its own fsGroup, so the default stays empty there.
+podSecurityContext: {}
+
 # Kafka connection. The service discovers the tenant ingest topics by the
 # osac.notifications. prefix (hard-coded in the service) and consumes them
 # as the group osac-notifications. TLS trust uses certs.caBundle (the

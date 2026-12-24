@@ -26,6 +26,7 @@ func defaultsCmd() *cobra.Command {
 		Long:    defaultsLongHelp,
 	}
 	result.AddCommand(defaultsListCmd())
+	result.AddCommand(defaultsSetCmd())
 	return result
 }
 
@@ -36,5 +37,11 @@ List and set the default quota limits that apply to every tenant without an over
 
 {{ bt 3 }}shell
 {{ binary }} quota defaults list
+{{ bt 3 }}
+
+To set a default limit:
+
+{{ bt 3 }}shell
+{{ binary }} quota defaults set --dimension compute.vcpus --value 8
 {{ bt 3 }}
 `

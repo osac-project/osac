@@ -309,10 +309,10 @@ var _ = Describe("User data secret validation", func() {
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
 
-		resolved, err := validateUserDataSecret(ctx, logger, secretsDao, nil,
+		_, err = validateUserDataSecret(ctx, logger, secretsDao, nil,
 			privatev1.SecretLocalReference_builder{Id: created.GetObject().GetId()}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-		Expect(resolved).To(BeNil())
+		Expect(err.Error()).To(ContainSubstring("shared secrets cannot be used"))
 	})
 
 	It("rejects a Secret owned by another tenant", func() {

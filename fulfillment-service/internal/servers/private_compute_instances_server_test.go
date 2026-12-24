@@ -2395,8 +2395,14 @@ var _ = Describe("Private compute instances server", func() {
 						}.Build(),
 					}.Build(),
 				}.Build())
-				if sourceMode == "invalid-inline" || sourceMode == "omitted" {
+				switch sourceMode {
+				case "omitted":
 					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_WINDOWS_USER_DATA"))
+					return
+				case "invalid-inline":
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("user_data_source.inline is not well-formed XML"))
 					return
 				}
 				Expect(err).NotTo(HaveOccurred())

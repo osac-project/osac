@@ -12,6 +12,7 @@ For the Keycloak client and OIDC settings needed by Vault or OpenBao, see the
 
 - [Overview](#overview)
   - [Keycloak Version Requirement](#keycloak-version-requirement)
+  - [Identity-provider ownership](#identity-provider-ownership)
 - [OSAC Realm](#osac-realm)
   - [Clients](#clients)
   - [Client Scopes](#client-scopes)
@@ -87,6 +88,13 @@ creates the provider at realm level, links it through the organization-scoped
 endpoint, and removes the realm-level provider when the tenant deletes it. This
 is safe only while aliases are not shared across Organizations; changing that
 invariant requires organization-scoped unlinking instead of realm-level deletion.
+
+OSAC also owns Organization-domain routes that are empty, point to a provider linked
+to that Organization, or are being removed for an OSAC-managed provider during deletion
+or rollback cleanup. When exactly one enabled linked provider exists, OSAC assigns that
+provider and enables automatic routing; otherwise it clears the owned routes. Manual
+per-domain choices among linked providers are therefore not preserved. Routes pointing
+to providers outside the Organization are preserved.
 
 ### Trusted upstream email
 

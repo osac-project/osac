@@ -405,6 +405,8 @@ jobs:
         if: inputs.kind == 'it-maas'
         env:
           OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: tests/integration/maas/run-kind.sh --setup-only
       - name: Run MaaS integration tests
         if: inputs.kind == 'it-maas'
@@ -476,6 +478,8 @@ jobs:
         timeout-minutes: 15
         env:
           CONTAINER_TOOL: docker
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-fulfillment-service'
@@ -744,6 +748,8 @@ jobs:
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         env:
           CONTAINER_TOOL: docker
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
           BMF_INFRA_VALUES: ${{ inputs.bmf_suite == 'bmf-netbox' && '-f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-infra-values.yaml' || '' }}
         run: >-
           make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
@@ -891,6 +897,8 @@ jobs:
         env:
           OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
 
   # osac-installer's own smoke test: deploy the umbrella chart (which
   # composes every other component's chart via file:// dependencies, plus
@@ -982,6 +990,8 @@ jobs:
         if: inputs.kind == 'it-osac-installer'
         env:
           CONTAINER_TOOL: docker
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
       # Docker resolves the retagged source names from local storage, so the
@@ -1222,6 +1232,8 @@ jobs:
         with:
           version: v0.31.0
           kubectl_version: v1.35.0
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          node_image: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
       # The failed-hook case renders the real db-init Job, which needs the chart's subchart archives (not committed).
       - name: Build chart dependencies
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')

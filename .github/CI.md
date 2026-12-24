@@ -229,18 +229,43 @@ request in osac-test-infra runs no E2E suite.
 
 ## Operator integration Kind node image
 
-The operator integration step in [`workflows/tests.yml`](workflows/tests.yml) pulls its Kind node image from the
-public `quay.io/osac-project/kind-node` repository. When bumping Kind, coordinate the mirror update with an authorized
-maintainer for that repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy.
-CI pulls anonymously.
+CI jobs that create a Kind cluster pull the node image from the public `quay.io/osac-project/kind-node` repository.
+When bumping Kind or adding a Kubernetes version, coordinate the mirror update with an authorized maintainer for that
+repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy. CI pulls anonymously.
 
-Take the default node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
-for the Kind version being installed. The Docker Hub tag can move independently of the release. Keep previous tags and
-their pinned images available while older commits and merge queue runs can still use them. If a destination tag already
-exists, reuse it only if the digest matches. Choose an unused tag for a different digest.
+Take the node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
+for the Kind version being installed, or for the Kubernetes version a job pins itself. The Docker Hub tag can move
+independently of the release. Keep previous tags and their pinned images available while older commits and merge queue
+runs can still use them. If a destination tag already exists, reuse it only if the digest matches. Choose an unused
+tag for a different digest.
 
-The example uses the [Kind v0.31.0 default image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
-Run the copy with authorized write access after checking the destination tag. `--all` copies the index and all its
+Kind v0.31.0's default image is Kubernetes 1.35.0. These jobs in [`workflows/tests.yml`](workflows/tests.yml) pin
+`quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f`:
+
+- operator, fulfillment, bare-metal fulfillment, and the installer smoke test set `KIND_NODE_IMAGE` on the
+  `install-infra` step. `osac-installer/scripts/lib.sh` passes it to `kind create cluster` when it is non-empty.
+- the MaaS setup step sets `KIND_NODE_IMAGE`. `tests/integration/maas/run-kind.sh` passes it to `kind create cluster`
+  when it is non-empty.
+- the AAP integration step sets `KIND_NODE_IMAGE`. The AAP scripts that call `kind create cluster` pass it when it is
+  non-empty: `osac-aap/tests/integration/setup_test_env.sh`,
+  `osac-aap/tests/integration/run_storage_target_routing_tests.sh`, and `osac-aap/tests/coverage/run_role_targets.sh`.
+- the installer preflight step sets the `node_image` input of `helm/kind-action`. That action creates the cluster, so
+  `KIND_NODE_IMAGE` never reaches it. One step covers the Helm v4.2.2, v3.22.0, and v3.18.0 jobs.
+
+A local run leaves `KIND_NODE_IMAGE` unset and keeps Kind's own default. `build-image.yaml` and `build-bmf-image.yaml`
+install the Kind binary and do not create a cluster.
+
+CaaS keeps Kubernetes 1.32.8. `osac-installer/kind-config-dev-caas.yaml` sets the node image, and that field selects the
+image for `kind create cluster`. The [Kind v0.30.0 release notes](https://github.com/kubernetes-sigs/kind/releases/tag/v0.30.0)
+publish `kindest/node:v1.32.8@sha256:abd489f042d2b644e2d033f5c2d900bc707798d075e8186cb65e3f1367a9d5a1`. An anonymous
+`skopeo inspect --raw` of that digest returns an index with the same hash. `quay.io/osac-project/kind-node:v1.32.8`
+is not published yet, so the config file still names `kindest/node:v1.32.8`. After the 1.32.8 copy below succeeds and
+the tag check matches, change that image line to
+`quay.io/osac-project/kind-node:v1.32.8@sha256:abd489f042d2b644e2d033f5c2d900bc707798d075e8186cb65e3f1367a9d5a1`.
+Keep CaaS on 1.32.8.
+
+The first example copies the [Kind v0.31.0 default image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
+Run each copy with authorized write access after checking the destination tag. `--all` copies the index and all its
 platform images. `--preserve-digests` makes the copy fail if the registry or client would change a digest.
 
 ```bash
@@ -269,11 +294,16 @@ exact tag-and-digest reference in the Docker CI run described below.
 )
 ```
 
-Update the operator step's `KIND_NODE_IMAGE` tag and digest together. On a clean Docker runner with an empty image
-cache and no registry credentials, verify that `docker pull --platform linux/amd64 "$mirror:$tag@$digest"` succeeds.
-Run the operator integration job on the candidate commit. Confirm `install-infra PLATFORM=kind PROFILE=dev NS=osac`
-creates a Ready Kind control-plane node using the pinned image and the `SUITE=operator` step passes. When the change
-enters the merge queue, confirm the operator integration job passes there on the merge commit as well.
+For the CaaS image, repeat the copy and the check with `tag=v1.32.8` and
+`digest=sha256:abd489f042d2b644e2d033f5c2d900bc707798d075e8186cb65e3f1367a9d5a1`, then update
+`kind-config-dev-caas.yaml`.
+
+Update each pin's tag and digest together. On a clean Docker runner with an empty image cache and no registry
+credentials, verify that `docker pull --platform linux/amd64 "$mirror:$tag@$digest"` succeeds. Run the changed jobs on
+the candidate commit: operator, fulfillment, bare-metal fulfillment, installer smoke, MaaS, AAP, and installer
+preflight. Confirm each Kind control-plane node uses the pinned image and the job passes. Run CaaS after its 1.32.8
+image is on Quay and the config file points at that digest. When the change enters the merge queue, confirm those jobs
+pass there on the merge commit as well.
 
 ## What you see on a pull request
 

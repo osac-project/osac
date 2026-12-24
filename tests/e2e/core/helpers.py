@@ -249,11 +249,11 @@ def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_running(*, k8s: K8sClient, name: str) -> None:
+def wait_for_running(*, k8s: K8sClient, name: str, retries: int = 90) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_phase(name=name, checked=False),
         until=lambda v: v == "Running",
-        retries=90,
+        retries=retries,
         delay=10,
         description=f"{name} Running",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,

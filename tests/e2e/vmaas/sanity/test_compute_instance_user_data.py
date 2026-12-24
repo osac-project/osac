@@ -72,7 +72,8 @@ def _wait_for_first_boot_banner(
     )
 
 
-# Pin linux/amd64 manifests: an upstream tag update must not silently change first-boot behavior.
+# Pin cloud-init guests to linux/amd64 manifests to preserve first-boot behavior.
+# Fedora CoreOS follows the stable stream.
 IMAGES = [
     pytest.param(
         "quay.io/containerdisks/ubuntu@sha256:2b5ff51129962719239c359bf721bfe99757cb49884447f1b49b2e585d9e6ddf",
@@ -94,11 +95,7 @@ IMAGES = [
         cloud_config,
         id="opensuse-leap-16-cloud-init",
     ),
-    pytest.param(
-        "quay.io/fedora/fedora-coreos-kubevirt@sha256:2caef8c34c4630fdae654f7c93d778207169426c05f3b13a72a714acf8cc2cd8",
-        ignition_config,
-        id="fedora-coreos-ignition",
-    ),
+    pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, id="fedora-coreos-ignition"),
 ]
 if rhcos := os.environ.get("OSAC_E2E_RHCOS_IMAGE"):
     IMAGES.append(pytest.param(rhcos, ignition_config, id="rhcos-ignition"))

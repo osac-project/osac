@@ -126,13 +126,11 @@ describe('notificationsListFilter', () => {
 });
 
 describe('UNREAD_INBOX_FILTER', () => {
-  it('matches exactly the three inbox kinds and unread state', () => {
-    expect(UNREAD_INBOX_FILTER).toBe(
-      `this.spec.kind in [${NotificationKind.EVENT}, ${NotificationKind.QUOTA}, ${NotificationKind.BILLING}] && this.spec.state == ${NotificationState.UNREAD}`,
-    );
+  it('matches unread state without restricting kinds', () => {
+    expect(UNREAD_INBOX_FILTER).toBe(`this.spec.state == ${NotificationState.UNREAD}`);
   });
 
-  it('excludes UNSPECIFIED and ANNOUNCEMENT from the unread inbox count', async () => {
+  it('counts unread rows of every kind, including announcement copies', async () => {
     const fixtures = {
       notifications: [
         makeNotification('unread-event', NotificationKind.EVENT, NotificationState.UNREAD),
@@ -157,10 +155,10 @@ describe('UNREAD_INBOX_FILTER', () => {
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.total).toBe(3);
+    expect(result.current.data?.total).toBe(5);
   });
 
-  it('covers every inbox kind and excludes announcements', () => {
+  it('keeps the inbox kind constants for dismiss rules only', () => {
     expect(INBOX_NOTIFICATION_KINDS).toEqual([
       NotificationKind.EVENT,
       NotificationKind.QUOTA,

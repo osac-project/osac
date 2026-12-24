@@ -38,8 +38,8 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import ResourceActionsMenu, { type ResourceAction } from '../../Resource/ResourceActionsMenu';
 import QuotaRequestReviewDialog from '../dialogs/QuotaRequestReviewDialog';
-import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import {
   describeQuotaDimension,
@@ -297,7 +297,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                 {requests.map((request) => {
                   const info = describeQuotaDimension(request.spec?.dimension ?? '');
                   const state = request.status?.state;
-                  const actions: QuotaAction[] = [];
+                  const actions: ResourceAction[] = [];
                   const showReviewButtons = state === QuotaLimitRequestState.PENDING && canReview;
                   if (state === QuotaLimitRequestState.PENDING && canWithdraw) {
                     actions.push({
@@ -352,7 +352,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                             </Button>
                           </Flex>
                         ) : (
-                          <QuotaActionsMenu
+                          <ResourceActionsMenu
                             ariaLabel={t('Actions for {{label}} request from {{tenant}}', {
                               label: info.label,
                               tenant: request.metadata?.tenant ?? '',

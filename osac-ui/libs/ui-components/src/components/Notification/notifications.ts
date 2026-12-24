@@ -70,9 +70,13 @@ export const canDismissAnnouncement = (
   return false;
 };
 
-/** Inbox items may be dismissed by their reader; announcements follow the scope role rules. */
+/**
+ * Inbox items may be dismissed by their reader, and so may a per-user
+ * announcement copy: it is an ordinary personal row, so its owner dismisses
+ * it whatever the scope. Masters keep the scope role rules.
+ */
 export const canDismiss = (notification: Notification, role: UserRole): boolean => {
-  if (isInboxKind(notification.spec?.kind)) {
+  if (isInboxKind(notification.spec?.kind) || notification.spec?.recipientId !== '') {
     return true;
   }
   return canDismissAnnouncement(role, notification.spec?.scope);

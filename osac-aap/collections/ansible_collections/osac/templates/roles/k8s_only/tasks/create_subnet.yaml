@@ -1,8 +1,151 @@
 ---
-# k8s_only delegates Subnet provisioning to cudn_net (Namespace + ClusterUserDefinedNetwork).
-# See README.md for the rationale.
+# Kubernetes create_subnet: the VirtualNetwork's hub network.
+#
+# k8s_only builds one plain Layer 2 ClusterUserDefinedNetwork per
+# VirtualNetwork, named osac-vn-<VN API ID> and owned by one Subnet (the same
+# one-VM-Subnet limit as cudn_evpn). Creating it is the atomic claim: the API
+# server lets one create of that name succeed, and the CUDN records the owner
+# Subnet's API ID.
+#   - absent:                 create it for this Subnet;
+#   - owned by this Subnet:   check it matches, fix its metadata and selector;
+#   - owned by another:       succeed without changes (VM attachments on this
+#                             Subnet then fail with the implementation limit);
+#   - being deleted:          retry, so this Subnet can claim it once it is gone.
+# The owner waits until OVN-Kubernetes reports the network ready. There is no
+# fabric prerequisite: the CUDN uses the cluster's default transport.
+- name: Run k8s_only create_subnet
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate Subnet creation to cudn_net role
-  ansible.builtin.include_role:
-    name: osac.templates.cudn_net
-    tasks_from: create_subnet
+    - name: Read the VirtualNetwork's hub network
+      kubernetes.core.k8s_info:
+        api_version: k8s.ovn.org/v1
+        kind: ClusterUserDefinedNetwork
+        name: "{{ k8s_only.cudn_name }}"
+      register: _k8s_only_live
+
+    - name: Assess the existing hub network
+      ansible.builtin.set_fact:
+        _k8s_only_assess: >-
+          {{ (_k8s_only_live.resources | first | osac.templates.k8s_only_cudn_assess(k8s_only))
+             if _k8s_only_live.resources | length > 0 else {'state': 'absent'} }}
+
+    - name: Stop when the hub network belongs to something else
+      when: _k8s_only_assess.state == 'foreign'
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_subnet: ClusterUserDefinedNetwork {{ k8s_only.cudn_name }} exists
+            without this VirtualNetwork's tenant and VirtualNetwork labels. A cluster administrator
+            must remove it.
+          retryable: false
+
+    - name: Stop while the previous hub network is being deleted
+      when: _k8s_only_assess.state == 'terminating'
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_subnet: the VirtualNetwork's hub network is still being deleted;
+            OSAC retries the task, and this Subnet claims the network once it is gone.
+          retryable: true
+
+    - name: Leave a hub network owned by another Subnet unchanged
+      when: _k8s_only_assess.state == 'other'
+      ansible.builtin.debug:
+        msg: >-
+          Subnet {{ k8s_only.subnet_id }} does not own the hub network {{ k8s_only.cudn_name }}
+          (owner Subnet {{ _k8s_only_assess.owner }}); nothing to change. VM attachments on this
+          Subnet fail with the k8s_only implementation limit.
+
+    - name: Stop when the owned hub network no longer matches the Subnet
+      when:
+        - _k8s_only_assess.state == 'owner'
+        - _k8s_only_assess.drift | length > 0
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_subnet: ClusterUserDefinedNetwork {{ k8s_only.cudn_name }} differs from
+            this Subnet's address layout ({{ _k8s_only_assess.drift | join(', ') }}). k8s_only does
+            not change an owned network that workloads may be using; reconcile the Subnet and CUDN
+            through the dependency-ordered delete and recreate flow.
+          retryable: false
+
+    # Server-side apply without force under this Subnet's own field manager:
+    # it creates the network when it is absent, and when another Subnet's
+    # network appeared since the read, the owner fields it manages conflict
+    # (HTTP 409, retryable), so the claim can never take over another owner.
+    - name: Claim the hub network for this Subnet
+      when: _k8s_only_assess.state == 'absent'
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        server_side_apply:
+          field_manager: "k8s-only-{{ k8s_only.subnet_id }}"
+          force_conflicts: false
+        definition: "{{ k8s_only.cudn_manifest }}"
+
+    - name: Restore the hub network's namespace selector
+      when:
+        - _k8s_only_assess.state == 'owner'
+        - _k8s_only_assess.selector_patch is not none
+      kubernetes.core.k8s_json_patch:
+        api_version: k8s.ovn.org/v1
+        kind: ClusterUserDefinedNetwork
+        name: "{{ k8s_only.cudn_name }}"
+        patch: "{{ _k8s_only_assess.selector_patch }}"
+
+    - name: Restore the hub network's labels and annotations
+      when:
+        - _k8s_only_assess.state == 'owner'
+        - _k8s_only_assess.metadata_patch is not none
+      kubernetes.core.k8s:
+        state: patched
+        api_version: k8s.ovn.org/v1
+        kind: ClusterUserDefinedNetwork
+        name: "{{ k8s_only.cudn_name }}"
+        definition: "{{ _k8s_only_assess.metadata_patch }}"
+
+    - name: Wait until the hub network is ready
+      when: _k8s_only_assess.state in ['absent', 'owner']
+      block:
+        - name: Wait for the OVN-Kubernetes conditions of the hub network
+          kubernetes.core.k8s_info:
+            api_version: k8s.ovn.org/v1
+            kind: ClusterUserDefinedNetwork
+            name: "{{ k8s_only.cudn_name }}"
+          register: _k8s_only_wait
+          until: (_k8s_only_wait.resources | default([]) | first | default({}) | osac.templates.k8s_only_cudn_ready).ready
+          retries: "{{ k8s_only_ready_retries }}"
+          delay: "{{ k8s_only_ready_delay }}"
+          ignore_errors: true
+
+        - name: Stop when the hub network is not ready
+          when: _k8s_only_wait is failed
+          ansible.builtin.include_tasks: _stop.yaml
+          vars:
+            _ready: "{{ _k8s_only_wait.resources | default([]) | first | default({}) | osac.templates.k8s_only_cudn_ready }}"
+            k8s_only_stop:
+              message: >-
+                k8s_only create_subnet: the hub network {{ k8s_only.cudn_name }} is not ready after
+                {{ k8s_only_ready_retries * k8s_only_ready_delay }} seconds
+                ({{ _ready.pending | join(', ') }}); OSAC retries the task.
+              retryable: true
+
+    - name: Publish compute eligibility independently of Subnet readiness
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_result:
+            compute_instance_supported: "{{ _k8s_only_assess.state != 'other' }}"
+            compute_instance_unsupported_reason: >-
+              {{ 'k8s_only supports VMs only on its VirtualNetwork owner Subnet'
+                 if _k8s_only_assess.state == 'other' else '' }}
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

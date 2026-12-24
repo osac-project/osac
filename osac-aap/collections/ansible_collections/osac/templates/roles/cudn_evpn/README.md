@@ -9,8 +9,8 @@ publishes `osac_result` / `osac_error` with `set_stats`. It never reads or
 writes OSAC CRs or VMs, and it takes no locks.
 
 All decisions about inputs, names and manifests live in the filter plugin
-`osac.templates.cudn_evpn_*` (`plugins/filter/cudn_evpn.py`); the task files
-only read and write hub objects.
+`osac.templates.cudn_evpn_*` (`plugins/filter/cudn.py`, shared with the
+`k8s_only` manager); the task files only read and write hub objects.
 
 ## Registration
 

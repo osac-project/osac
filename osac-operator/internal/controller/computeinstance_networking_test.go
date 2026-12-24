@@ -325,6 +325,75 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		Expect(f.aap.tasks()).To(BeEmpty())
 	})
 
+	It("keeps the VM unlaunched when a standalone attachment fails on the one-VM-Subnet limit", func() {
+		f := newFixture("vmaas-standalone-limit", true)
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
+		})
+		message := "k8s_only implementation limit: VMs can attach only to the Subnet that owns its " +
+			"VirtualNetwork's hub network, and Subnet sn-sibling does not own it (the owner is Subnet sn-owner). " +
+			"The owner is the VirtualNetwork's first Subnet; create the VM on that Subnet."
+		setAttachmentStatus(f, attached("", metav1.ConditionFalse, osacv1alpha1.ReasonFailed, message))
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			c := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
+			g.Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(c.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonNetworkAttachmentFailed))
+			g.Expect(c.Message).To(Equal(message))
+			g.Expect(ci.Status.Phase).To(Equal(osacv1alpha1.ComputeInstancePhaseFailed))
+		})
+		Expect(f.aap.tasks()).To(BeEmpty(), "no VM is launched on a non-owner Subnet")
+	})
+
+	It("recovers a standalone VM after a retryable Kubernetes attachment failure", func() {
+		f := newFixture("vmaas-standalone-retry", true)
+		vmNamespace := "vmaas-standalone-retry-net"
+		createNamespace(vmNamespace)
+		createSubnet(f, []string{"10.9.0.0/25"})
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
+		})
+		retryMessage := "k8s_only apply_network_attachment: the hub network osac-vn-1 is not ready " +
+			"(NetworkCreated=pending, NetworkAllocationSucceeded=pending); OSAC retries the task."
+		setAttachmentStatus(f, attached("", metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, retryMessage))
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			c := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
+			g.Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(c.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonNetworkAttachmentProgressing))
+			g.Expect(c.Message).To(Equal(retryMessage))
+		})
+		Expect(f.aap.tasks()).To(BeEmpty(), "the retryable attachment failure launches no VM")
+
+		setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionTrue, osacv1alpha1.ReasonSucceeded, ""))
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			g.Expect(ci.Status.Jobs).To(HaveLen(1))
+			g.Expect(ci.Status.Jobs[0].Task).To(Equal(computeInstanceProvisionTask))
+			g.Expect(ci.Status.VirtualMachineReference).To(Equal(&osacv1alpha1.VirtualMachineReferenceType{
+				Namespace: vmNamespace, KubeVirtVirtualMachineName: f.key.Name,
+			}))
+		})
+		launch := f.aap.last(computeInstanceProvisionTask)
+		Expect(launch.vars["vm_network"]).To(Equal(map[string]any{
+			"namespace":  vmNamespace,
+			"networks":   []any{map[string]any{"name": "tenant", "pod": map[string]any{}}},
+			"interfaces": []any{map[string]any{"name": "tenant", "binding": map[string]any{"name": "l2bridge"}}},
+			"labels":     map[string]any{computeInstanceIDVMLabel: f.id},
+		}))
+		Expect(launch.vars).NotTo(HaveKey("network_segment"))
+		Expect(f.aap.tasks()).To(Equal([]string{computeInstanceProvisionTask}), "no Fabric task runs")
+
+		f.aap.finish(computeInstanceProvisionTask, "successful", "")
+		createVM(f, vmNamespace, kubevirtv1.Running,
+			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", MAC: "02:00:00:00:00:02", IPs: []string{"10.9.0.20"}})
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			c := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
+			g.Expect(c.Status).To(Equal(metav1.ConditionTrue))
+			g.Expect(c.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonIPDiscovered))
+			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(Equal([]osacv1alpha1.ComputeNetworkAttachmentStatus{{
+				SubnetRef: "vmaas-standalone-retry-subnet", IPAddress: "10.9.0.20",
+			}}))
+		})
+	})
+
 	It("provisions in the vm_attachment namespace, discovers the address and reports NetworkReady", func() {
 		f := newFixture("vmaas-flow", true)
 		vmNamespace := "vmaas-flow-net"

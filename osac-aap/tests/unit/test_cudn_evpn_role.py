@@ -17,7 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "collections/ansible_collections/osac/templates/roles/cudn_evpn"
-FILTER = ROOT / "collections/ansible_collections/osac/templates/plugins/filter/cudn_evpn.py"
+FILTER = ROOT / "collections/ansible_collections/osac/templates/plugins/filter/cudn.py"
 
 _spec = importlib.util.spec_from_file_location("cudn_evpn_filter", FILTER)
 assert _spec and _spec.loader
@@ -816,4 +816,6 @@ def test_the_filter_plugin_publishes_every_helper() -> None:
     assert set(ce.FilterModule().filters()) == {
         "cudn_evpn_plan", "cudn_evpn_vtep_state", "cudn_evpn_cudn_ready", "cudn_evpn_cudn_assess",
         "cudn_evpn_owned", "cudn_evpn_rules_patch", "cudn_evpn_membership_patch",
+        "k8s_only_plan", "k8s_only_cudn_ready", "k8s_only_cudn_assess", "k8s_only_owned",
+        "k8s_only_rules_patch", "k8s_only_membership_patch",
     }

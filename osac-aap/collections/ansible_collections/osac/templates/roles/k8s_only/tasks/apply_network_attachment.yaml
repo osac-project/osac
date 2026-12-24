@@ -1,0 +1,89 @@
+---
+# Kubernetes apply_network_attachment (overlay, before the VM exists): make
+# sure the VM's namespace is ready, bind the VM's pod to its SecurityGroups,
+# and return the namespace where VMaaS creates the VM.
+#   - The namespace is the VirtualNetwork namespace; its primary network is
+#     the VirtualNetwork's hub network, which only the owner Subnet builds.
+#     An attachment on any other Subnet fails with the implementation limit.
+#   - Binding adds the ComputeInstance API ID to each group policy's
+#     podSelector (the VM pod label osac.openshift.io/compute-instance-id), so
+#     the VM gets the union of its groups' rules and follows rule updates.
+#   - The VM is never read or changed; interface.ipv4_address is ignored.
+- name: Run k8s_only apply_network_attachment
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
+
+    - name: Read the VirtualNetwork namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ k8s_only.namespace }}"
+      register: _k8s_only_ns
+
+    - name: Stop while the VirtualNetwork namespace is not usable
+      when: >-
+        _k8s_only_ns.resources | length == 0
+        or not (_k8s_only_ns.resources[0] | osac.templates.k8s_only_owned('virtualnetwork', k8s_only.vn_id, k8s_only.tenant))
+        or _k8s_only_ns.resources[0].metadata.deletionTimestamp is defined
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only apply_network_attachment: the VirtualNetwork namespace {{ k8s_only.namespace }}
+            does not exist or is being deleted; OSAC retries the task.
+          retryable: true
+
+    - name: Read the VirtualNetwork's hub network
+      kubernetes.core.k8s_info:
+        api_version: k8s.ovn.org/v1
+        kind: ClusterUserDefinedNetwork
+        name: "{{ k8s_only.cudn_name }}"
+      register: _k8s_only_live
+
+    - name: Assess the hub network
+      ansible.builtin.set_fact:
+        _k8s_only_assess: >-
+          {{ (_k8s_only_live.resources | first | osac.templates.k8s_only_cudn_assess(k8s_only))
+             if _k8s_only_live.resources | length > 0 else {'state': 'absent', 'owner': ''} }}
+
+    - name: Stop when this Subnet does not own the hub network
+      when: _k8s_only_assess.state in ['absent', 'other', 'foreign']
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only implementation limit: VMs can attach only to the Subnet that owns its
+            VirtualNetwork's hub network, and Subnet {{ k8s_only.subnet_id }} does not own it
+            {{- (' (the owner is Subnet ' ~ _k8s_only_assess.owner ~ ')') if _k8s_only_assess.state == 'other' else '' }}.
+            The owner is the VirtualNetwork's first Subnet; create the VM on that Subnet.
+          retryable: false
+
+    - name: Stop while the hub network is being deleted or not ready
+      when: _k8s_only_assess.state == 'terminating' or not _ready.ready
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        _ready: "{{ _k8s_only_live.resources | first | default({}) | osac.templates.k8s_only_cudn_ready }}"
+        k8s_only_stop:
+          message: >-
+            k8s_only apply_network_attachment: the hub network {{ k8s_only.cudn_name }} is
+            {{ 'being deleted' if _k8s_only_assess.state == 'terminating' else 'not ready (' ~ (_ready.pending | join(', ')) ~ ')' }};
+            OSAC retries the task.
+          retryable: true
+
+    - name: Bind the VM to its SecurityGroups
+      ansible.builtin.include_tasks: _bind.yaml
+      loop: "{{ k8s_only.security_group_ids }}"
+      loop_control:
+        loop_var: k8s_only_sg_id
+
+    - name: Return the VM namespace to OSAC
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_result: "{{ k8s_only.result }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

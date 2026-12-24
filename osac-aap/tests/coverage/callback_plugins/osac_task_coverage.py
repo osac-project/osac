@@ -48,7 +48,7 @@ requirements:
 
 ROLE_PATTERN = re.compile(
     r"ansible_collections/("
-    r"(?:osac/templates/roles/(?:netris|cudn_evpn)|netris/controller/roles/[^/]+)"
+    r"(?:osac/templates/roles/(?:netris|cudn_evpn|k8s_only)|netris/controller/roles/[^/]+)"
     r"/tasks/[^:]+:\d+)$"
 )
 FAIL_INCLUDES = re.compile(r"(^|/)(_fail|_stop)\.yaml$")

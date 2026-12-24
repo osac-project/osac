@@ -17,6 +17,7 @@
         label_selectors:
           - "{{ cudn_evpn.labels.owner_kind }}=securitygroup"
           - "{{ cudn_evpn.labels.vn }}={{ cudn_evpn.vn_id }}"
+          - "{{ cudn_evpn.labels.tenant }}={{ cudn_evpn.tenant }}"
       register: _cudn_evpn_policies
 
     - name: Remove the VM from each policy that selects it

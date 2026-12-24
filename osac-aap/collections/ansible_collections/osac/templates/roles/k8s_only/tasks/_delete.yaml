@@ -1,0 +1,40 @@
+---
+# Delete one hub object that this resource owns and wait until it is gone.
+# Input: k8s_only_object (the object as read). The uid precondition makes the
+# delete apply only to the object that was read, never to a newer one.
+- name: Delete the hub object
+  when: not (k8s_only_object.metadata.deletionTimestamp | default(false))
+  kubernetes.core.k8s:
+    state: absent
+    api_version: "{{ k8s_only_object.apiVersion }}"
+    kind: "{{ k8s_only_object.kind }}"
+    name: "{{ k8s_only_object.metadata.name }}"
+    namespace: "{{ k8s_only_object.metadata.namespace | default(omit) }}"
+    delete_options:
+      preconditions:
+        uid: "{{ k8s_only_object.metadata.uid }}"
+
+- name: Wait until the hub object is gone
+  kubernetes.core.k8s_info:
+    api_version: "{{ k8s_only_object.apiVersion }}"
+    kind: "{{ k8s_only_object.kind }}"
+    name: "{{ k8s_only_object.metadata.name }}"
+    namespace: "{{ k8s_only_object.metadata.namespace | default(omit) }}"
+  register: _k8s_only_gone
+  until: >-
+    _k8s_only_gone.resources | default([])
+    | selectattr('metadata.uid', 'equalto', k8s_only_object.metadata.uid) | list | length == 0
+  retries: "{{ k8s_only_gone_retries }}"
+  delay: "{{ k8s_only_gone_delay }}"
+  ignore_errors: true
+
+- name: Stop when the hub object is still there
+  when: _k8s_only_gone is failed
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    k8s_only_stop:
+      message: >-
+        k8s_only {{ k8s_only.task }}: {{ k8s_only_object.kind }} {{ k8s_only_object.metadata.name }}
+        is not gone after {{ k8s_only_gone_retries * k8s_only_gone_delay }} seconds
+        (something on the hub still uses it); OSAC retries the delete.
+      retryable: true

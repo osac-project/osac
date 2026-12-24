@@ -1,9 +1,76 @@
 ---
-# k8s_only delegates SecurityGroup enforcement to the standalone network_policy
-# role (NetworkPolicy-based), which is reusable across any K8s-based NetworkClass.
-# See README.md for the rationale.
+# Kubernetes create_security_group: one NetworkPolicy per SecurityGroup,
+# osac-sg-<SecurityGroup API ID>, in the VirtualNetwork namespace. Its rules
+# are the group's rules (policyTypes always Ingress and Egress); its
+# podSelector holds the VMs bound to the group and matches no pod until an
+# attachment binds one, so the create needs no Subnet, hub network or VM.
+# A re-run (rule update) replaces the rules and keeps the bound VMs.
+# NetworkPolicy cannot match ICMP: an icmp rule fails as final before any write.
+- name: Run k8s_only create_security_group
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate SecurityGroup creation to network_policy role
-  ansible.builtin.include_role:
-    name: osac.templates.network_policy
-    tasks_from: create_security_group
+    - name: Read the VirtualNetwork namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ k8s_only.namespace }}"
+      register: _k8s_only_ns
+
+    - name: Stop while the VirtualNetwork namespace is not usable
+      when: >-
+        _k8s_only_ns.resources | length == 0
+        or not (_k8s_only_ns.resources[0] | osac.templates.k8s_only_owned('virtualnetwork', k8s_only.vn_id, k8s_only.tenant))
+        or _k8s_only_ns.resources[0].metadata.deletionTimestamp is defined
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_security_group: the VirtualNetwork namespace {{ k8s_only.namespace }}
+            does not exist or is being deleted; OSAC retries the task.
+          retryable: true
+
+    - name: Read the SecurityGroup policy
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: NetworkPolicy
+        namespace: "{{ k8s_only.namespace }}"
+        name: "{{ k8s_only.policy_name }}"
+      register: _k8s_only_policy
+
+    # Server-side apply without force under this group's field manager, so a
+    # policy that appeared since the read conflicts instead of being merged.
+    - name: Create the SecurityGroup policy
+      when: _k8s_only_policy.resources | length == 0
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        server_side_apply:
+          field_manager: "k8s-only-{{ k8s_only.sg_id }}"
+          force_conflicts: false
+        definition: "{{ k8s_only.policy_manifest }}"
+
+    - name: Replace the rules of the existing policy
+      when: _k8s_only_policy.resources | length > 0
+      block:
+        - name: Stop when the policy belongs to something else
+          when: not (_k8s_only_policy.resources[0] | osac.templates.k8s_only_owned('securitygroup', k8s_only.sg_id, k8s_only.tenant))
+          ansible.builtin.include_tasks: _stop.yaml
+          vars:
+            k8s_only_stop:
+              message: >-
+                k8s_only create_security_group: NetworkPolicy {{ k8s_only.policy_name }} in
+                {{ k8s_only.namespace }} exists without this SecurityGroup's owner labels. A cluster
+                administrator must remove it.
+              retryable: false
+
+        - name: Replace the rules and keep the bound VMs
+          ansible.builtin.include_tasks: _patch_policy.yaml
+          vars:
+            k8s_only_policy: "{{ _k8s_only_policy.resources[0] }}"
+            k8s_only_patch: "{{ _k8s_only_policy.resources[0] | osac.templates.k8s_only_rules_patch(k8s_only.rules) }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

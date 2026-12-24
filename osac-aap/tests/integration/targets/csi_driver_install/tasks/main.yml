@@ -388,6 +388,41 @@
           the driver namespace: {{ _driver_release_info.status['values'].controller | default({}) }}
         success_msg: "Fulfillment wiring reached the release values and the credential Secret was copied"
 
+    - name: Read the CA bundle ConfigMap copied into the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _copied_ca_bundle
+
+    - name: Read the csi-driver controller Deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: csi-driver-controller
+        namespace: osac-csi
+      register: _driver_controller_deployment
+
+    - name: Assert the controller mounts the CA bundle the role copied
+      vars:
+        _ca_volumes: >-
+          {{ _driver_controller_deployment.resources[0].spec.template.spec.volumes
+             | selectattr('configMap', 'defined') | map(attribute='configMap') | list }}
+      ansible.builtin.assert:
+        that:
+          - _copied_ca_bundle.resources | length == 1
+          - >-
+            _copied_ca_bundle.resources[0].data
+            == {'bundle.pem': _fixture_ca_certificate.content | b64decode}
+          - _ca_volumes | length == 1
+          - _ca_volumes[0].name == 'ca-bundle'
+          - _ca_volumes[0]['items'] | map(attribute='key') | list == ['bundle.pem']
+        fail_msg: >-
+          The controller must mount the CA bundle ConfigMap the role copied into
+          osac-csi: copied {{ _copied_ca_bundle.resources | length }}, volumes {{ _ca_volumes }}
+        success_msg: "The CA bundle was copied into osac-csi and the controller mounts it"
+
 # ── Test 2: Second, identical dispatch is idempotent ──
 - name: "CSI Driver Install - Second dispatch (idempotent no-op)"
   hosts: localhost

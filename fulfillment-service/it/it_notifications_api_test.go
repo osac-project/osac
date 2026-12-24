@@ -220,9 +220,9 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 		Expect(err).ToNot(HaveOccurred())
 		Expect(containsId(adminListed.GetItems(), id)).To(BeTrue())
 
-		got, err := userClient.Get(ctx, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(got.GetObject().GetId()).To(Equal(id))
+		// The master stays admin-gated: a regular user cannot fetch it by id:
+		_, err = userClient.Get(ctx, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
 	})
 
 	It("rejects announcement Create with spec.state set", func(ctx context.Context) {

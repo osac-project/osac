@@ -64,10 +64,10 @@ enabled; it produces deliveries but no inbox rows.
    subscriptions, and creates one inbox row per `USER` recipient through the
    private API. Permanent failures go to `osac.notifications.dlq.<tenant>`.
 4. The UI lists rows through the public API. A regular user sees only the rows
-   addressed to them, including their announcement copies. Platform and tenant
-   admins additionally see the recipient-less masters, limited by tenancy to
-   the tenants they administer — that is what the broadcasts panel lists.
-   Nobody sees another user's rows.
+   addressed to them, including their announcement copies. Each admin class
+   sees only the masters of the scope it manages — platform admins the
+   platform masters, tenant admins the tenant masters of their tenants —
+   which is what the broadcasts panel lists. Nobody sees another user's rows.
 
 The CloudEvent on the wire:
 

@@ -188,7 +188,7 @@ operator:
   enabled: true
   image:
     repository: ghcr.io/osac-project/osac-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-1dac21b
     pullPolicy: IfNotPresent
   replicaCount: 1
   # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
@@ -338,7 +338,7 @@ service:
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+      tag: sha-1dac21b
       pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -488,7 +488,7 @@ aap:
       redisImageVersion: ""
   bootstrap:
     enabled: true
-    image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    image: ghcr.io/osac-project/osac-aap:sha-1dac21b
     backoffLimit: 15
     # The bootstrap job is a post-upgrade hook, so it runs on every upgrade.
     # Skip it when the inputs the last successful run applied are unchanged
@@ -506,9 +506,9 @@ aap:
     secret: "config-as-code-ig"
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
-    eeImage: ""
-    projectGitUri: ""
-    projectGitBranch: ""
+    eeImage: ghcr.io/osac-project/osac-aap:sha-1dac21b
+    projectGitUri: https://github.com/osac-project/osac
+    projectGitBranch: 1dac21b0ddf95b4c9b01ee2af6a3d46e38da5303
     projectArchiveUri: ""
     # Override with the internal API Route when AAP runs on a separate cluster.
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
@@ -519,11 +519,11 @@ aap:
   # Those jobs fail while a version they need is empty.
   csiCharts:
     driver:
-      ref: oci://ghcr.io/osac-project/charts/csi-driver
-      version: ""
+      ref: "oci://ghcr.io/osac-project/charts/csi-driver"
+      version: "0.6.0-nightly.20261224.1dac21b.219.1"
     backends:
-      ref: oci://ghcr.io/osac-project/charts/csi-backends
-      version: ""
+      ref: "oci://ghcr.io/osac-project/charts/csi-backends"
+      version: "0.6.0-nightly.20261224.1dac21b.219.1"
   instanceGroups:
     clusterFulfillment:
       enabled: false
@@ -590,7 +590,7 @@ ui:
   log:
     level: info
   images:
-    ui: ghcr.io/osac-project/osac-ui:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    ui: ghcr.io/osac-project/osac-ui:sha-1dac21b
     pullPolicy: auto
 
 # --- Metering ---
@@ -601,7 +601,7 @@ ui:
 metering:
   image:
     repository: ghcr.io/osac-project/metering-service
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-1dac21b
     pullPolicy: Always
   # Outside systems that read every tenant's heartbeat topics with their own
   # credentials. Each entry names one reader and no tenant; the reader name is
@@ -635,7 +635,7 @@ bmfCrds: {}
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-1dac21b
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:

@@ -237,7 +237,7 @@ generated. It can run from a CI pipeline or a GitHub Actions job.
 
 ### The startup check in OSAC CI
 
-[`osac-ui-e2e-container.yaml`](../../../../.github/workflows/osac-ui-e2e-container.yaml)
+[`osac-ui-runner-image.yaml`](../../../../.github/workflows/osac-ui-runner-image.yaml)
 builds this image on a pull request that changes `osac-ui/**` and starts it with
 its default command. The check passes when the container exits 0, which needs the
 image to build, the entrypoint to run and `run-ui-e2e.sh` to print its options;

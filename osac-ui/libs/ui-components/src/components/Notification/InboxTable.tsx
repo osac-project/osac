@@ -44,6 +44,7 @@ import DebounceSearchInput from '@osac/ui-components/components/Primitives/Debou
 import MultiSelectFilter, {
   type FilterOption,
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
+import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -99,13 +100,11 @@ const InboxTable = () => {
     SEVERITY_PARAM,
     isSeverityFilterValue,
   );
-  const [stateParamFilter, toggleStateFilter, clearStateFilter] = useArrayPageFilter(
-    STATE_PARAM,
-    isStateFilterValue,
-  );
+  // Read and unread are mutually exclusive, so the state filter is single-select.
+  const [stateParam, setStateParam] = usePageFilter(STATE_PARAM);
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
-  const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
+  const stateFilter = isStateFilterValue(stateParam) ? [STATE_FILTER_TO_ENUM[stateParam]] : [];
   // No kinds restriction: announcement copies are normal inbox rows.
   const filter = notificationsListFilter({
     severity: severityFilter,
@@ -133,7 +132,7 @@ const InboxTable = () => {
 
   const rows = data?.items ?? [];
 
-  const isFiltered = Boolean(search || severityParamFilter.length || stateParamFilter.length);
+  const isFiltered = Boolean(search || severityParamFilter.length || stateParam);
 
   const clearAllFilters = () => {
     setSearchParams(
@@ -220,12 +219,12 @@ const InboxTable = () => {
                   onToggle={toggleSeverityFilter}
                   onClear={clearSeverityFilter}
                 />
-                <MultiSelectFilter
+                <SingleSelectFilter
                   label={t('State')}
                   options={stateOptions}
-                  selected={stateParamFilter}
-                  onToggle={toggleStateFilter}
-                  onClear={clearStateFilter}
+                  selected={isStateFilterValue(stateParam) ? stateParam : undefined}
+                  onSelect={(value) => setStateParam(value)}
+                  onClear={() => setStateParam('')}
                 />
               </ToolbarGroup>
             </ToolbarToggleGroup>

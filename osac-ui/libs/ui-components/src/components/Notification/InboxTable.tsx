@@ -16,7 +16,6 @@ import {
   ToolbarItem,
   ToolbarToggleGroup,
   Tooltip,
-  Truncate,
 } from '@patternfly/react-core';
 import InboxIcon from '@patternfly/react-icons/dist/esm/icons/inbox-icon';
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
@@ -46,6 +45,7 @@ import MultiSelectFilter, {
   type FilterOption,
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import ResourceActionsMenu, {
   type ResourceAction,
@@ -318,7 +318,7 @@ const InboxTable = () => {
                       <Td dataLabel={t('Severity')}>
                         <SeverityLabel severity={spec?.severity} />
                       </Td>
-                      <Td dataLabel={t('Title')} modifier="truncate">
+                      <Td dataLabel={t('Title')} tooltip={title}>
                         <Flex
                           alignItems={{ default: 'alignItemsCenter' }}
                           gap={{ default: 'gapSm' }}
@@ -331,12 +331,12 @@ const InboxTable = () => {
                             {isUnread ? (
                               <>
                                 <strong>
-                                  <Truncate content={title} />
+                                  <TruncatedText content={title} maxCharsDisplayed={48} />
                                 </strong>
                                 <span className="pf-v6-screen-reader">{t('Unread')}</span>
                               </>
                             ) : (
-                              <Truncate content={title} />
+                              <TruncatedText content={title} maxCharsDisplayed={48} />
                             )}
                           </Button>
                           {isAnnouncement ? (
@@ -346,8 +346,8 @@ const InboxTable = () => {
                           ) : null}
                         </Flex>
                       </Td>
-                      <Td dataLabel={t('Source')} modifier="truncate">
-                        {source ? <Truncate content={source} /> : '—'}
+                      <Td dataLabel={t('Source')} tooltip={source}>
+                        <TruncatedText content={source} maxCharsDisplayed={48} />
                       </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />

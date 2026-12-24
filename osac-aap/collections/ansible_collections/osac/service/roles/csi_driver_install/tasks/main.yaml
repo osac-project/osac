@@ -326,7 +326,7 @@
   kubernetes.core.k8s:
     state: present
     kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
-    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}
+    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
     definition:
       apiVersion: v1
       kind: ConfigMap
@@ -335,7 +335,6 @@
         namespace: "{{ csi_driver_install_namespace }}"
         labels:
           app.kubernetes.io/managed-by: osac-aap
-<<<<<<< HEAD
       data: >-
         {{ {csi_driver_install_fulfillment_ca_bundle_key:
             _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]} }}
@@ -343,13 +342,6 @@
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
 
-=======
-      data: "{{ _csi_driver_install_ca_bundle_info.resources[0].data }}"
-  when:
-    - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_servable | length > 0
-    - csi_driver_install_kubeconfig | default('') | length > 0
->>>>>>> d355d2416 (OSAC-9316: Support a remote workload cluster as the install target)
 
 # Convergence pre-check (lock-free). Read the currently-deployed csi-driver
 # release and decide whether this dispatch would change anything at all: same

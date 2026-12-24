@@ -108,6 +108,13 @@ csi_driver_install_fulfillment_ca_bundle_key: "bundle.pem"
 # where the DataVolumes are created. The credential and CA-bundle reads
 # always use the hub context: their sources (the platform namespace secret
 # and the trust-manager bundle) only exist there.
+#
+# Nothing verifies that OSAC_REMOTE_CLUSTER_KUBECONFIG names a non-hub
+# cluster: a kubeconfig pointing back at the hub silently installs the
+# driver there through an unnecessary kubeconfig path. Real cluster-identity
+# enforcement belongs in the operator (it knows the hub's own identity) and
+# is deferred to OSAC-9317. Until then, the deployment configuration is
+# trusted to name the workload cluster.
 csi_driver_install_kubeconfig: ""
 
 # Skip TLS verification of the target cluster's API server when its serving

@@ -126,7 +126,10 @@ describe('BroadcastsPanel', () => {
     await user.click(dismiss);
 
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
+    const confirm = within(dialog).getByRole('button', { name: 'Dismiss' });
+    expect(confirm).toHaveClass('pf-m-primary');
+    expect(confirm).not.toHaveClass('pf-m-danger');
+    await user.click(confirm);
 
     await waitFor(() => expect(deleted).toHaveLength(1));
     expect(deleted[0].id).toBe('notification-platform');

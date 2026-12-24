@@ -406,7 +406,10 @@ describe('NotificationBell', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Dismiss all' }));
 
     const dialog = await screen.findByRole('dialog', { name: /Dismiss all?/ });
-    await user.click(within(dialog).getByRole('button', { name: 'Dismiss all' }));
+    const confirm = within(dialog).getByRole('button', { name: 'Dismiss all' });
+    expect(confirm).toHaveClass('pf-m-primary');
+    expect(confirm).not.toHaveClass('pf-m-danger');
+    await user.click(confirm);
 
     expect(await within(dialog).findByText('Failed to dismiss notifications')).toBeInTheDocument();
     expect(screen.queryByText(/Dismissed \d+ notification/)).not.toBeInTheDocument();

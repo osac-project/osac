@@ -446,6 +446,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
       {dismissTarget ? (
         <DeleteResourceModal
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
+          confirmVariant="primary"
           label={
             dismissTarget.spec?.kind === NotificationKind.ANNOUNCEMENT
               ? t(

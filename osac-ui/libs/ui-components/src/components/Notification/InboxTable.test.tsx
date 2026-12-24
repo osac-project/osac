@@ -150,6 +150,36 @@ describe('InboxTable', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
   });
 
+  it('confirms dismiss with a normal primary button, not danger', async () => {
+    const user = userEvent.setup();
+    renderTable([unreadEvent]);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Actions for Quota hard limit reached' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
+
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Dismiss' });
+    expect(confirm).toHaveClass('pf-m-primary');
+    expect(confirm).not.toHaveClass('pf-m-danger');
+  });
+
+  it('renders titles through Truncate, bold for unread rows only', async () => {
+    renderTable([unreadEvent, readEvent]);
+
+    await screen.findByText('Quota hard limit reached');
+    const unreadTruncate = screen
+      .getByText('Quota hard limit reached')
+      .closest('.pf-v6-c-truncate');
+    expect(unreadTruncate).not.toBeNull();
+    expect(unreadTruncate).toHaveClass('pf-v6-u-font-weight-bold');
+
+    const readTruncate = screen.getByText('Instance ready').closest('.pf-v6-c-truncate');
+    expect(readTruncate).not.toBeNull();
+    expect(readTruncate).not.toHaveClass('pf-v6-u-font-weight-bold');
+  });
+
   it('marks unread announcement copies read with mark all as read', async () => {
     const user = userEvent.setup();
     const updates: NotificationsUpdateRequest[] = [];

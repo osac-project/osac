@@ -21,6 +21,7 @@ const ClearAllDialog = ({
       error={error}
       errorTitle={t('Failed to dismiss notifications')}
       confirmLabel={t('Dismiss all')}
+      confirmVariant="primary"
       confirmDisabled={isPending}
       isPending={isPending}
       onConfirm={onConfirm}

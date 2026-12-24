@@ -118,8 +118,11 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     },
     { enabled: open },
   );
-  // Announcements are dismissible only by the role that owns their scope;
-  // the platform-admin route lands with the broadcasts surface (#3209).
+  // Bulk dismissal must only clear recipient-owned rows: inbox items and the
+  // caller's own announcement copies. Master announcements (no recipient) are
+  // shared records, so they are never part of clear-all; the role that owns
+  // their scope dismisses them individually (the platform-admin broadcast
+  // surface lands separately, #3209).
   const dismissFilter = useMemo(
     () =>
       celRequired<Notification>((filter) => {
@@ -132,6 +135,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
           inboxKinds,
           filter.and(
             filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+            filter.field('spec.recipientId').notEquals(''),
             filter.field('spec.scope').equals(scope),
           ),
         );

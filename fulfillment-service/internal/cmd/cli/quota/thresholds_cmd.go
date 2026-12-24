@@ -27,6 +27,7 @@ func thresholdsCmd() *cobra.Command {
 	}
 	result.AddCommand(thresholdsListCmd())
 	result.AddCommand(thresholdsSetCmd())
+	result.AddCommand(thresholdsClearCmd())
 	return result
 }
 
@@ -43,5 +44,11 @@ To set a threshold:
 
 {{ bt 3 }}shell
 {{ binary }} --tenant my-tenant quota thresholds set --dimension compute.vcpus --percent 80
+{{ bt 3 }}
+
+To clear a threshold:
+
+{{ bt 3 }}shell
+{{ binary }} --tenant my-tenant quota thresholds clear --dimension compute.vcpus
 {{ bt 3 }}
 `

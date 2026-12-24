@@ -52,12 +52,6 @@ type rateCardRow struct {
 	} `json:"attributeValues"`
 }
 
-type rateCardsResponse struct {
-	Content *[]rateCard `json:"content"`
-}
-
-func (r *rateCardsResponse) valid() bool { return r.Content != nil }
-
 // ListServices implements billing.Adapter.
 func (a *adapter) ListServices(ctx context.Context) ([]billing.Service, error) {
 	const op = "ListServices"
@@ -80,12 +74,12 @@ type rateCardSummary struct {
 	IsCurrent bool   `json:"isCurrent"`
 }
 
-type rateCardPage struct {
-	Content       []rateCardSummary `json:"content"`
-	Page          int               `json:"page"`
-	Size          int               `json:"size"`
-	TotalElements int               `json:"totalElements"`
-	TotalPages    int               `json:"totalPages"`
+type rateCardPage[T any] struct {
+	Content       []T  `json:"content"`
+	Page          *int `json:"page"`
+	Size          *int `json:"size"`
+	TotalElements *int `json:"totalElements"`
+	TotalPages    *int `json:"totalPages"`
 }
 
 // FindServiceByName implements billing.Adapter.
@@ -131,47 +125,67 @@ func (a *adapter) ListPriceableAttributes(ctx context.Context, svc billing.Servi
 	return attrs, nil
 }
 
+func getRateCardPages[T any](ctx context.Context, c *client, op, path string, missing error) ([]T, error) {
+	var items []T
+	var totalPages, totalElements int
+	for page := 0; page < maxPages; page++ {
+		query := url.Values{"page": {strconv.Itoa(page)}, "size": {strconv.Itoa(maxPageSize)}}
+		var raw rateCardPage[T]
+		if err := c.get(ctx, op, path, query, &raw); err != nil {
+			if page == 0 && missing != nil && isNotFound(err) {
+				return nil, missing
+			}
+			return nil, err
+		}
+		if raw.Content == nil || raw.Page == nil || *raw.Page != page || raw.Size == nil || *raw.Size < 0 ||
+			*raw.Size > maxPageSize || len(raw.Content) > maxPageSize || raw.TotalElements == nil ||
+			raw.TotalPages == nil || *raw.TotalPages < 0 || *raw.TotalPages > maxPages {
+			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+		}
+		if page == 0 {
+			totalPages, totalElements = *raw.TotalPages, *raw.TotalElements
+		} else if *raw.TotalPages != totalPages || *raw.TotalElements != totalElements {
+			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+		}
+		if totalPages == 0 && (totalElements != 0 || len(raw.Content) != 0) {
+			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+		}
+		items = append(items, raw.Content...)
+		if page+1 >= totalPages {
+			if len(items) != totalElements {
+				return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+			}
+			return items, nil
+		}
+	}
+	return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+}
+
 // ListServiceRateCardCurrencies implements billing.Adapter.
 func (a *adapter) ListServiceRateCardCurrencies(ctx context.Context, svc billing.ServiceRef) ([]string, error) {
 	const op = "ListServiceRateCardCurrencies"
 	path := "/services/" + url.PathEscape(svc.ID()) + "/rate-cards"
+	cards, err := getRateCardPages[rateCardSummary](ctx, a.client, op, path, nil)
+	if err != nil {
+		return nil, err
+	}
 	currencies := make([]string, 0)
 	seen := make(map[string]struct{})
-	for page := 0; page < maxPages; page++ {
-		query := url.Values{"page": {strconv.Itoa(page)}, "size": {strconv.Itoa(maxPageSize)}}
-		var raw rateCardPage
-		if err := a.client.get(ctx, op, path, query, &raw); err != nil {
-			return nil, err
+	for _, card := range cards {
+		if !card.IsCurrent {
+			continue
 		}
-		if raw.Page != page || raw.Size < 0 || raw.Size > maxPageSize || len(raw.Content) > maxPageSize ||
-			raw.TotalPages < 0 || raw.TotalPages > maxPages {
+		currency := strings.ToUpper(card.Currency)
+		if !validCurrencyCode(currency) {
 			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
 		}
-		if raw.TotalPages == 0 {
-			if raw.TotalElements != 0 || len(raw.Content) != 0 {
-				return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
-			}
-			return currencies, nil
-		}
-		for _, card := range raw.Content {
-			if !card.IsCurrent {
-				continue
-			}
-			currency := strings.ToUpper(card.Currency)
-			if !validCurrencyCode(currency) {
-				return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
-			}
-			if _, ok := seen[currency]; !ok {
-				seen[currency] = struct{}{}
-				currencies = append(currencies, currency)
-			}
-		}
-		if page+1 >= raw.TotalPages {
-			sort.Strings(currencies)
-			return currencies, nil
+		if _, ok := seen[currency]; !ok {
+			seen[currency] = struct{}{}
+			currencies = append(currencies, currency)
 		}
 	}
-	return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+	sort.Strings(currencies)
+	return currencies, nil
 }
 
 // GetServiceRateCard implements billing.Adapter.
@@ -204,15 +218,12 @@ func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef
 func (a *adapter) ListServiceRateCards(ctx context.Context, svc billing.ServiceRef) ([]billing.RateCard, error) {
 	const op = "ListServiceRateCards"
 	path := "/services/" + url.PathEscape(svc.ID()) + "/rate-cards"
-	var raw rateCardsResponse
-	if err := a.client.get(ctx, op, path, nil, &raw); err != nil {
-		if isNotFound(err) {
-			return nil, billing.ErrRateCardNotFound
-		}
+	items, err := getRateCardPages[rateCard](ctx, a.client, op, path, billing.ErrRateCardNotFound)
+	if err != nil {
 		return nil, err
 	}
-	cards := make([]billing.RateCard, 0, len(*raw.Content))
-	for _, item := range *raw.Content {
+	cards := make([]billing.RateCard, 0, len(items))
+	for _, item := range items {
 		if !item.IsCurrent {
 			continue
 		}

@@ -142,6 +142,8 @@ describe('InboxTable', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Actions for Planned maintenance' }),
     );
+    // The copy is the signed-in user's own row, so dismiss is offered too.
+    expect(await screen.findByRole('menuitem', { name: 'Dismiss' })).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(1));

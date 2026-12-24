@@ -25,6 +25,7 @@ const makeNotification = (
   state: NotificationState,
   title: string,
   recipientId = 'user-1',
+  scope?: NotificationScope,
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -40,9 +41,10 @@ const makeNotification = (
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
       recipientId,
       scope:
-        kind === NotificationKind.ANNOUNCEMENT
+        scope ??
+        (kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
-          : NotificationScope.UNSPECIFIED,
+          : NotificationScope.UNSPECIFIED),
       title,
       description: `${title} description`,
       state,
@@ -239,11 +241,13 @@ describe('NotificationDetailModal', () => {
         NotificationKind.ANNOUNCEMENT,
         NotificationState.UNREAD,
         'Planned maintenance',
+        'user-1',
+        NotificationScope.PLATFORM,
       ),
       vi.fn(),
       undefined,
       (request) => deletes.push(request),
-      { role: 'tenant-admin' },
+      { role: 'tenant-user' },
     );
 
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -269,6 +273,7 @@ describe('NotificationDetailModal', () => {
         NotificationKind.ANNOUNCEMENT,
         NotificationState.UNSPECIFIED,
         'Planned maintenance',
+        '',
       ),
     );
 

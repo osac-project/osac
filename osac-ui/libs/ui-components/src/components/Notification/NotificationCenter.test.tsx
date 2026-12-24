@@ -296,6 +296,8 @@ describe('NotificationBell', () => {
     expect(within(item as HTMLElement).getAllByText('Announcement').length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole('button', { name: 'Actions for Planned maintenance' }));
+    // The copy is the user's own row, so dismiss is offered without scope rules.
+    expect(await screen.findByRole('menuitem', { name: 'Dismiss' })).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(1));

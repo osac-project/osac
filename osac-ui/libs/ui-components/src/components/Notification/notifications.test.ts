@@ -25,6 +25,7 @@ import {
 import {
   INBOX_NOTIFICATION_KINDS,
   UNREAD_INBOX_FILTER,
+  canDismiss,
   masterAnnouncementsFilter,
   myRowsListFilter,
   notificationResourcePath,
@@ -50,6 +51,7 @@ const makeNotification = (
   kind: NotificationKind = NotificationKind.EVENT,
   state: NotificationState = NotificationState.UNREAD,
   recipientId = 'user-1',
+  scope?: NotificationScope,
 ) =>
   create(NotificationSchema, {
     id,
@@ -61,6 +63,7 @@ const makeNotification = (
       title: id,
       type: 'osac.notification.event.test',
       recipientId,
+      scope,
     },
   });
 
@@ -187,6 +190,61 @@ describe('UNREAD_INBOX_FILTER', () => {
       NotificationKind.BILLING,
     ]);
     expect(INBOX_NOTIFICATION_KINDS).not.toContain(NotificationKind.ANNOUNCEMENT);
+  });
+});
+
+describe('canDismiss', () => {
+  it('lets any reader dismiss the inbox kinds', () => {
+    for (const kind of INBOX_NOTIFICATION_KINDS) {
+      expect(canDismiss(makeNotification('n-1', kind), 'tenant-user')).toBe(true);
+    }
+  });
+
+  it('lets the owner dismiss their own announcement copy whatever the scope', () => {
+    // A copy is a personal row, so scope rules apply to masters only: a
+    // tenant user dismisses even a platform-scope copy of their own.
+    const platformCopy = makeNotification(
+      'n-1',
+      NotificationKind.ANNOUNCEMENT,
+      NotificationState.UNREAD,
+      'user-1',
+      NotificationScope.PLATFORM,
+    );
+    expect(canDismiss(platformCopy, 'tenant-user')).toBe(true);
+    expect(canDismiss(platformCopy, 'admin')).toBe(true);
+
+    const tenantCopy = makeNotification(
+      'n-2',
+      NotificationKind.ANNOUNCEMENT,
+      NotificationState.UNREAD,
+      'user-1',
+      NotificationScope.TENANT,
+    );
+    expect(canDismiss(tenantCopy, 'tenant-user')).toBe(true);
+  });
+
+  it('keeps masters on the scope role rules', () => {
+    const platformMaster = makeNotification(
+      'n-1',
+      NotificationKind.ANNOUNCEMENT,
+      NotificationState.UNREAD,
+      '',
+      NotificationScope.PLATFORM,
+    );
+    expect(canDismiss(platformMaster, 'admin')).toBe(true);
+    expect(canDismiss(platformMaster, 'tenant-admin')).toBe(false);
+    expect(canDismiss(platformMaster, 'tenant-user')).toBe(false);
+
+    const tenantMaster = makeNotification(
+      'n-2',
+      NotificationKind.ANNOUNCEMENT,
+      NotificationState.UNREAD,
+      '',
+      NotificationScope.TENANT,
+    );
+    expect(canDismiss(tenantMaster, 'tenant-admin')).toBe(true);
+    expect(canDismiss(tenantMaster, 'admin')).toBe(false);
+    expect(canDismiss(tenantMaster, 'tenant-user')).toBe(false);
   });
 });
 

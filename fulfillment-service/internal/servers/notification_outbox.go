@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/work"
 )
@@ -33,11 +34,18 @@ const defaultNotificationOutboxBatch = 50
 
 // notificationOutboxPayload is stored in notification_outbox.data.
 type notificationOutboxPayload struct {
+	// Kind is the CloudEvent kind. Empty means event, preserving rows written
+	// before the field existed.
+	Kind string `json:"kind,omitempty"`
+	// LegacyRecipient is the single-recipient key rows written before the
+	// field became a list carry. The reader folds it into Recipients; new
+	// rows never set it.
+	LegacyRecipient    string                `json:"recipient,omitempty"`
 	TypeName           string                `json:"type_name"`
 	Severity           string                `json:"severity"`
 	Title              string                `json:"title"`
 	Description        string                `json:"description,omitempty"`
-	Recipient          string                `json:"recipient,omitempty"`
+	Recipients         []string              `json:"recipients,omitempty"`
 	MatchSubscriptions bool                  `json:"match_subscriptions"`
 	Details            map[string]string     `json:"details,omitempty"`
 	Resource           *NotificationResource `json:"resource,omitempty"`
@@ -48,6 +56,15 @@ func enqueueNotificationOutbox(ctx context.Context, tenant string, payload notif
 	if tenant == "" {
 		return fmt.Errorf("tenant is required")
 	}
+	kind := payload.Kind
+	if kind == "" {
+		kind = notificationKindEvent
+	}
+	if _, ok := notificationProducerKinds[kind]; !ok {
+		return fmt.Errorf("unsupported notification kind %q", kind)
+	}
+	// Persist the kind on every new row so the publisher never has to guess.
+	payload.Kind = kind
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return err
@@ -169,6 +186,18 @@ type notificationOutboxRow struct {
 	createdAt time.Time
 }
 
+// notificationOutboxKind extracts the kind for diagnostics. It returns an
+// empty string when the payload is not valid JSON.
+func notificationOutboxKind(data []byte) string {
+	var header struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return ""
+	}
+	return header.Kind
+}
+
 // Drain publishes up to batchSize outbox rows. Publish failures leave the row
 // for retry and continue so other tenants in the batch still commit.
 func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
@@ -224,16 +253,35 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 		if err = ctx.Err(); err != nil {
 			return fmt.Errorf("notification outbox drain aborted: %w", err)
 		}
-		event, convErr := notificationEventFromOutbox(row)
+		event, legacyRecipients, convErr := notificationEventFromOutbox(row)
 		if convErr != nil {
+			// Invalid rows are poison. Enqueue-time validation prevents new
+			// ones, but a bad row left by an older writer must not block the
+			// queue: drop it and continue with the rest of the batch.
 			p.logger.ErrorContext(ctx, "Invalid notification outbox row; dropping",
 				slog.String("id", row.id.String()),
+				slog.String("tenant", row.tenant),
+				slog.String("kind", notificationOutboxKind(row.data)),
 				slog.Any("error", convErr),
 			)
 			if err = p.deleteOutboxRow(ctx, tx, row.id); err != nil {
 				return err
 			}
 			continue
+		}
+		if len(legacyRecipients) > 0 {
+			// Rows written by the previous writer carry the raw creator value,
+			// often a user id rather than a login. Resolve it the way the
+			// enqueue paths do, so the inbox row matches a real login. A
+			// resolution failure is transient, not poison: abort the drain so
+			// the row is retried with the next batch.
+			for _, creator := range legacyRecipients {
+				username, resolveErr := auth.ResolveUsernameWithTx(ctx, tx, creator)
+				if resolveErr != nil {
+					return fmt.Errorf("resolve recipient of notification outbox row %s: %w", row.id, resolveErr)
+				}
+				event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: username})
+			}
 		}
 		if pubErr := p.publisher.Publish(ctx, event); pubErr != nil {
 			p.logger.ErrorContext(ctx, "Failed to publish notification outbox row; leaving for retry",
@@ -266,17 +314,39 @@ func (p *NotificationOutboxPublisher) deleteOutboxRow(ctx context.Context, tx pg
 	return nil
 }
 
-func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, error) {
+// notificationEventFromOutbox converts one outbox row into a publishable
+// event. Rows written before the recipients rename carry a single `recipient`
+// key; its value is returned separately so the drain can resolve it to a
+// login username before publishing.
+func notificationEventFromOutbox(row notificationOutboxRow) (event NotificationEvent, legacyRecipients []string, err error) {
 	var body notificationOutboxPayload
-	if err := json.Unmarshal(row.data, &body); err != nil {
-		return NotificationEvent{}, fmt.Errorf("unmarshal notification outbox data: %w", err)
+	if err = json.Unmarshal(row.data, &body); err != nil {
+		return NotificationEvent{}, nil, fmt.Errorf("unmarshal notification outbox data: %w", err)
 	}
 	if body.TypeName == "" || body.Title == "" {
-		return NotificationEvent{}, fmt.Errorf("type_name and title are required")
+		return NotificationEvent{}, nil, fmt.Errorf("type_name and title are required")
 	}
-	event := NotificationEvent{
+	kind := body.Kind
+	if kind == "" {
+		// Rows written before the kind field existed are lifecycle events.
+		kind = notificationKindEvent
+	}
+	if _, ok := notificationProducerKinds[kind]; !ok {
+		return NotificationEvent{}, nil, fmt.Errorf("unsupported notification kind %q", kind)
+	}
+	// Rows written by the previous writer carry the recipient in a single
+	// legacy string key instead of the recipients list.
+	if body.LegacyRecipient != "" {
+		if len(body.Recipients) > 0 {
+			return NotificationEvent{}, nil, fmt.Errorf(
+				"notification outbox row %s carries both recipient and recipients", row.id)
+		}
+		legacyRecipients = append(legacyRecipients, body.LegacyRecipient)
+	}
+	event = NotificationEvent{
 		ID:                 row.id.String(),
 		Tenant:             row.tenant,
+		Kind:               kind,
 		TypeName:           body.TypeName,
 		Severity:           body.Severity,
 		Time:               row.createdAt,
@@ -286,8 +356,8 @@ func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, 
 		Details:            body.Details,
 		Resource:           body.Resource,
 	}
-	if body.Recipient != "" {
-		event.Recipients = []NotificationRecipient{{Type: "user", ID: body.Recipient}}
+	for _, id := range body.Recipients {
+		event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: id})
 	}
-	return event, nil
+	return event, legacyRecipients, nil
 }

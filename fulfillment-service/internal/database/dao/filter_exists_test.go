@@ -38,7 +38,7 @@ var _ = Describe("Repeated message exists translation", func() {
 	It("translates a nested field predicate", func(ctx context.Context) {
 		sql, _, err := translator.Translate(ctx, `this.my_repeated.exists(item, item.my_msg.my_string == 'target')`, 0)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(sql).To(Equal(`exists (select 1 from jsonb_array_elements(data->'my_repeated') as cel_element_0(value) where cel_element_0.value->'my_msg'->>'my_string' = 'target')`))
+		Expect(sql).To(Equal(`exists (select 1 from jsonb_array_elements(data->'my_repeated') as cel_element_0(value) where coalesce(cel_element_0.value->'my_msg'->>'my_string', '') = 'target')`))
 	})
 
 	DescribeTable("rejects unsupported comprehensions and ranges", func(ctx context.Context, filter string) {

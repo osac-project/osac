@@ -285,38 +285,11 @@ func (s *PrivateProjectsServer) Update(ctx context.Context,
 
 func (s *PrivateProjectsServer) Delete(ctx context.Context,
 	request *privatev1.ProjectsDeleteRequest) (response *privatev1.ProjectsDeleteResponse, err error) {
-	// The project's unsent quota warnings reference the project with a foreign key and have
-	// no API of their own. Remove them here, when the deletion is accepted, so they cannot
-	// block the final removal of the project row:
-	if err = s.deleteQuotaOutbox(ctx, request.GetId()); err != nil {
-		return
-	}
-
 	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
 	return
-}
-
-// deleteQuotaOutbox removes the project's unsent quota warnings, the way the tenants server
-// removes a tenant's. The outbox rows reference the project with a foreign key and have no API
-// of their own, so they are removed in the Projects/Delete transaction: leaving them behind
-// would keep the project from being archived after its finalizers are gone.
-func (s *PrivateProjectsServer) deleteQuotaOutbox(ctx context.Context, id string) error {
-	getResponse, err := s.dao.Get().SetId(id).Do(ctx)
-	if err != nil {
-		// The generic Delete below refuses a missing project the same way:
-		return ConvertDAOErrorToGRPC(err, "get", id)
-	}
-	metadata := getResponse.GetObject().GetMetadata()
-	return deleteQuotaOutboxRows(ctx, s.logger,
-		`delete from quota_outbox where tenant = $1 and project::text = $2`,
-		[]any{metadata.GetTenant(), metadata.GetName()},
-		fmt.Sprintf("failed to delete project '%s'", metadata.GetName()),
-		slog.String("tenant", metadata.GetTenant()),
-		slog.String("project", metadata.GetName()),
-	)
 }
 
 func (s *PrivateProjectsServer) Signal(ctx context.Context,

@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -40,34 +39,6 @@ func fnv32a(value string) uint32 {
 	hash := fnv.New32a()
 	_, _ = hash.Write([]byte(value))
 	return hash.Sum32()
-}
-
-// deleteQuotaOutboxRows removes the unsent quota warnings the SQL matches, inside the context's
-// transaction. The outbox rows reference tenants and projects with foreign keys and have no API of
-// their own, so each Delete path removes its own rows there: leaving them behind would keep the
-// parent from being archived after its finalizers are gone. The message names the parent in the
-// Internal error a failure returns; the attrs enter the failure logs.
-func deleteQuotaOutboxRows(
-	ctx context.Context,
-	logger *slog.Logger,
-	sql string,
-	args []any,
-	message string,
-	attrs ...slog.Attr,
-) error {
-	tx, err := database.TxFromContext(ctx)
-	if err != nil {
-		logger.LogAttrs(ctx, slog.LevelError, "Failed to get transaction for quota outbox deletion",
-			append(slices.Clone(attrs), slog.Any("error", err))...)
-		return grpcstatus.Error(grpccodes.Internal, message)
-	}
-	_, err = tx.Exec(ctx, sql, args...)
-	if err != nil {
-		logger.LogAttrs(ctx, slog.LevelError, "Failed to delete quota outbox rows",
-			append(slices.Clone(attrs), slog.Any("error", err))...)
-		return grpcstatus.Error(grpccodes.Internal, message)
-	}
-	return nil
 }
 
 // quotaNameFromDimension converts a dimension to a DNS-1123 name: lowercased, non-alphanumerics

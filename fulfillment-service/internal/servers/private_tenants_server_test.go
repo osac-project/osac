@@ -2196,14 +2196,6 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		// An unsent quota warning, which has no API of its own:
-		tx, err := database.TxFromContext(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		_, err = tx.Exec(ctx,
-			`insert into quota_outbox (tenant, project, dimension, data) values ($1, '', 'compute.vcpus', '{}')`,
-			"quota-tenant")
-		Expect(err).ToNot(HaveOccurred())
-
 		// Accept the tenant deletion:
 		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: tenantID,
@@ -2213,13 +2205,6 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(deleted).ToNot(BeNil())
 		Expect(deleted.GetId()).To(Equal(tenantID))
 		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
-
-		// The unsent warnings are gone with the accepted delete:
-		var outboxCount int
-		err = tx.QueryRow(ctx,
-			`select count(*) from quota_outbox where tenant = $1`, "quota-tenant").Scan(&outboxCount)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(outboxCount).To(Equal(0))
 
 		// The tenant reconciler deletes the tenant's quota rows through the
 		// quota API before the projects are archived:

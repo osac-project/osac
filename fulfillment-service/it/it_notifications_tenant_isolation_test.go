@@ -50,6 +50,17 @@ var _ = Describe("Notifications tenant isolation", Label("notifications", "area:
 		publicA := publicv1.NewNotificationsClient(extConnA)
 		publicB := publicv1.NewNotificationsClient(extConnB)
 
+		// The break-glass users are provisioned on their first request. Make
+		// that request before the announcement exists so the fan-out reaches
+		// tenant A; a user provisioned later gets no copy, because there is no
+		// backfill.
+		_, err = publicA.List(ctx, &publicv1.NotificationsListRequest{})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = publicB.List(ctx, &publicv1.NotificationsListRequest{})
+		Expect(err).ToNot(HaveOccurred())
+
+		announcementTitle := fmt.Sprintf("Tenant A only %s", uuid.New()[:8])
+
 		// Break-glass alone is not tenant-admin; seed via private API. Public Create
 		// authz is covered by the Notifications API suite.
 		announcement, err := privateClient.Create(ctx, privatev1.NotificationsCreateRequest_builder{
@@ -63,7 +74,7 @@ var _ = Describe("Notifications tenant isolation", Label("notifications", "area:
 					Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
 					Type:     "osac.notification.announcement.maintenance",
 					Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-					Title:    "Tenant A only",
+					Title:    announcementTitle,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -97,13 +108,31 @@ var _ = Describe("Notifications tenant isolation", Label("notifications", "area:
 
 		listA, err := publicA.List(ctx, &publicv1.NotificationsListRequest{})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(containsId(listA.GetItems(), annID)).To(BeTrue())
 		Expect(containsId(listA.GetItems(), inboxID)).To(BeTrue())
+
+		// Break-glass is not a tenant admin, so the master stays out of their
+		// list. They see the copy fanned out to their login instead:
+		Expect(containsId(listA.GetItems(), annID)).To(BeFalse())
+		announcementA, err := publicA.List(ctx, publicv1.NotificationsListRequest_builder{
+			Filter: new(fmt.Sprintf(`this.spec.title == %q`, announcementTitle)),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(announcementA.GetItems()).To(HaveLen(1))
+		Expect(announcementA.GetItems()[0].GetId()).ToNot(Equal(annID))
+		Expect(announcementA.GetItems()[0].GetSpec().GetRecipientId()).To(
+			Equal(fmt.Sprintf("%s-osac-break-glass", nameA)))
 
 		listB, err := publicB.List(ctx, &publicv1.NotificationsListRequest{})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(containsId(listB.GetItems(), annID)).To(BeFalse())
 		Expect(containsId(listB.GetItems(), inboxID)).To(BeFalse())
+
+		// Tenant B has no copy of the announcement either:
+		announcementB, err := publicB.List(ctx, publicv1.NotificationsListRequest_builder{
+			Filter: new(fmt.Sprintf(`this.spec.title == %q`, announcementTitle)),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(announcementB.GetItems()).To(BeEmpty())
 
 		_, err = publicB.Get(ctx, publicv1.NotificationsGetRequest_builder{Id: annID}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))

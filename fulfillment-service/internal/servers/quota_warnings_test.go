@@ -15,11 +15,13 @@ License.
 package servers
 
 import (
+	"encoding/json"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -57,23 +59,81 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 	}
 
-	outbox := func() []map[string]any {
+	// insertUser seeds one live human user. The name is the sanitized
+	// metadata.name; the username is the login the inbox recipient id must carry.
+	insertUser := func(id, name, username, tenant string) {
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = tx.Exec(ctx,
+			`insert into users (id, name, tenant, data)
+			values ($1, $2, $3, jsonb_build_object('spec',
+			jsonb_build_object('username', $4::text)))`,
+			id, name, tenant, username)
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	// insertRoleBinding binds user references to a role in tenant. The references
+	// carry the canonical id and sanitized name, the way the API stores them.
+	insertRoleBinding := func(id, tenant, roleID string, refs []map[string]string) {
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		refsJSON, err := json.Marshal(refs)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = tx.Exec(ctx,
+			`insert into role_bindings (id, name, tenant, data)
+			values ($1, $1, $2, jsonb_build_object('spec', jsonb_build_object(
+			'role', jsonb_build_object('id', $3::text), 'users', $4::jsonb)))`,
+			id, tenant, roleID, refsJSON)
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	// seedTenantAdmin seeds one live user and a tenant-admin binding referencing
+	// it by id. The name is the sanitized metadata.name, which may differ from
+	// the login username.
+	seedTenantAdmin := func(bindingID, userID, name, login string) {
+		insertUser(userID, name, login, testTenant)
+		insertRoleBinding(bindingID, testTenant, auth.TenantAdminRoleID,
+			[]map[string]string{{"id": userID, "name": name}})
+	}
+
+	// notificationOutbox returns the enqueued notification payloads of the test tenant.
+	notificationOutbox := func() []map[string]any {
 		tx, err := database.TxFromContext(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		rows, err := tx.Query(ctx,
-			`select tenant, project::text, data from quota_outbox order by created_at, id`)
+			`select data from notification_outbox where tenant = $1 order by created_at, id`, testTenant)
 		Expect(err).ToNot(HaveOccurred())
 		defer rows.Close()
 		var result []map[string]any
 		for rows.Next() {
-			var tenant, project, data string
-			Expect(rows.Scan(&tenant, &project, &data)).To(Succeed())
-			result = append(result, map[string]any{
-				"tenant": tenant, "project": project, "data": data,
-			})
+			var data []byte
+			Expect(rows.Scan(&data)).To(Succeed())
+			payload := map[string]any{}
+			Expect(json.Unmarshal(data, &payload)).To(Succeed())
+			result = append(result, payload)
 		}
 		Expect(rows.Err()).To(Succeed())
 		return result
+	}
+
+	// crossThreshold runs the warning of a default that tightens the seeded project.
+	crossThreshold := func() {
+		setDefault(10)
+		enforcer, err := newQuotaEnforcer(logger, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
+	}
+
+	// quotaWarningDetails returns the details of the single quota warning
+	// waiting in the notification outbox.
+	quotaWarningDetails := func() map[string]any {
+		rows := notificationOutbox()
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0]["kind"]).To(Equal("quota"))
+		Expect(rows[0]["type_name"]).To(Equal("warning"))
+		details, ok := rows[0]["details"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		return details
 	}
 
 	It("warns the project a new default tightens below its own limit", func() {
@@ -85,12 +145,12 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
 
-		rows := outbox()
-		Expect(rows).To(HaveLen(1))
-		Expect(rows[0]["tenant"]).To(Equal(testTenant))
-		Expect(rows[0]["project"]).To(Equal("team"))
-		Expect(rows[0]["data"]).To(MatchJSON(
-			`{"dimension":"` + dimension + `","percent":80,"usage":16,"limit":10}`))
+		details := quotaWarningDetails()
+		Expect(details["project"]).To(Equal("team"))
+		Expect(details["dimension"]).To(Equal(dimension))
+		Expect(details["percent"]).To(Equal("80"))
+		Expect(details["usage"]).To(Equal("16"))
+		Expect(details["limit"]).To(Equal("10"))
 	})
 
 	It("writes no warning when the new default is looser than the project's own limit", func() {
@@ -101,7 +161,7 @@ var _ = Describe("Quota warnings", func() {
 		enforcer, err := newQuotaEnforcer(logger, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
-		Expect(outbox()).To(BeEmpty())
+		Expect(notificationOutbox()).To(BeEmpty())
 	})
 
 	It("writes no warning for a tenant whose override keeps its limit", func() {
@@ -117,7 +177,7 @@ var _ = Describe("Quota warnings", func() {
 		enforcer, err := newQuotaEnforcer(logger, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
-		Expect(outbox()).To(BeEmpty())
+		Expect(notificationOutbox()).To(BeEmpty())
 	})
 
 	It("warns when a lowered default tightens a scope it already bound", func() {
@@ -129,9 +189,79 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 10)).To(Succeed())
 
-		rows := outbox()
+		details := quotaWarningDetails()
+		Expect(details["dimension"]).To(Equal(dimension))
+		Expect(details["percent"]).To(Equal("80"))
+		Expect(details["usage"]).To(Equal("16"))
+		Expect(details["limit"]).To(Equal("5"))
+	})
+
+	It("notifies the tenant admins, and only them, when a threshold is crossed", func() {
+		seedTightenedProject()
+		// The first admin's sanitized name differs from their login, so the
+		// recipients must be logins, not binding names.
+		seedTenantAdmin("admin-binding-a", "admin-user-a", "tenant1-admin", "tenant1_admin")
+		seedTenantAdmin("admin-binding-b", "admin-user-b", "bob", "bob")
+		crossThreshold()
+
+		rows := notificationOutbox()
 		Expect(rows).To(HaveLen(1))
-		Expect(rows[0]["data"]).To(MatchJSON(
-			`{"dimension":"` + dimension + `","percent":80,"usage":16,"limit":5}`))
+		payload := rows[0]
+		Expect(payload["kind"]).To(Equal("quota"))
+		Expect(payload["type_name"]).To(Equal("warning"))
+		Expect(payload["severity"]).To(Equal("warning"))
+		Expect(payload["recipients"]).To(Equal([]any{"bob", "tenant1_admin"}))
+		Expect(payload["match_subscriptions"]).To(BeTrue())
+		Expect(payload["title"]).To(ContainSubstring(dimension))
+		details, ok := payload["details"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		Expect(details["dimension"]).To(Equal(dimension))
+		Expect(details["percent"]).To(Equal("80"))
+		Expect(details["usage"]).To(Equal("16"))
+		Expect(details["limit"]).To(Equal("10"))
+	})
+
+	It("still records the event when the tenant has no admins", func() {
+		seedTightenedProject()
+		crossThreshold()
+
+		rows := notificationOutbox()
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0]["type_name"]).To(Equal("warning"))
+		Expect(rows[0]).ToNot(HaveKey("recipients"))
+	})
+
+	Describe("TenantAdminUsernames", func() {
+		It("returns the login usernames bound to the tenant-admin role in the tenant", func() {
+			seedTenantAdmin("helper-binding-a", "helper-admin-user-a", "tenant1-admin", "tenant1_admin")
+			seedTenantAdmin("helper-binding-b", "helper-admin-user-b", "bob", "bob")
+
+			// A different role, a deleted binding, a deleted user, and another
+			// tenant's admins don't count:
+			insertUser("helper-reader-user", "carol", "carol", testTenant)
+			insertRoleBinding("helper-reader-binding", testTenant,
+				"019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
+				[]map[string]string{{"id": "helper-reader-user", "name": "carol"}})
+			seedTenantAdmin("helper-deleted-binding", "helper-deleted-user", "dave", "dave")
+			seedTenantAdmin("helper-gone-binding", "helper-gone-user", "erin", "erin")
+			createTenant("other-tenant")
+			insertUser("helper-other-user", "frank", "frank", "other-tenant")
+			insertRoleBinding("helper-binding-other", "other-tenant", auth.TenantAdminRoleID,
+				[]map[string]string{{"id": "helper-other-user", "name": "frank"}})
+			tx, err := database.TxFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tx.Exec(ctx,
+				`update role_bindings set deletion_timestamp = now() where id = $1`,
+				"helper-deleted-binding")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tx.Exec(ctx,
+				`update users set deletion_timestamp = now() where id = $1`,
+				"helper-gone-user")
+			Expect(err).ToNot(HaveOccurred())
+
+			recipients, err := auth.TenantAdminUsernames(ctx, testTenant)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(recipients).To(Equal([]string{"bob", "tenant1_admin"}))
+		})
 	})
 })

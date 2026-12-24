@@ -186,7 +186,9 @@ type NotificationsListRequest_builder struct {
 	Limit *int32
 	// CEL expression selecting which notifications to return.
 	Filter *string
-	// Ordering of results.
+	// Ordering of results. Supported fields are `id` and
+	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+	// The default is `metadata.creation_timestamp desc`.
 	Order *string
 }
 

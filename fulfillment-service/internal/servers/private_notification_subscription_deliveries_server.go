@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -104,6 +105,17 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		SetAllowOrder(true).
+		SetOrderColumns(map[string]dao.OrderColumn{
+			// Unscheduled deliveries have no next attempt time; the epoch
+			// sentinel places them before every scheduled time in ascending
+			// order and after it in descending order, so NULL placement is
+			// explicit and direction-symmetric.
+			"status.next_attempt_time": {
+				Inner: "coalesce((data->'status'->>'next_attempt_time')::timestamptz, 'epoch')",
+				Outer: "coalesce((page.data->'status'->>'next_attempt_time')::timestamptz, 'epoch')",
+			},
+		}).
 		Build()
 	if err != nil {
 		return

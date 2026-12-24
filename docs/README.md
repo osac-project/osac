@@ -33,6 +33,8 @@ To upgrade a CaaS cluster to a new whole-cluster target, see
 - [Metering and billing](guides/admin/metering-and-billing.md): what metering
   publishes, granting a billing reader, the reading rule, and billing
   integration.
+- [Notifications](notifications.md): the notification model, default
+  recipients, announcement fan-out, preferences, and CEL matching.
 - [Networking](networking/README.md): overview of tenant networking, the
   network backends (Fabric and Kubernetes Managers), and which combinations
   support VMs, bare metal, clusters, and east-west fabrics.

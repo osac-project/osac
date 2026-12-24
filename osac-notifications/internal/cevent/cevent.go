@@ -22,7 +22,7 @@ import (
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	"github.com/osac-project/osac/osac-notifications/internal/grant"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
@@ -37,6 +37,21 @@ const (
 	MaxIDLen     = 1024
 	MaxSourceLen = 1024
 )
+
+// The <kind> segments of osac.notification.<kind>.<name>. These are the
+// CloudEvent kind attribute values and the source→kind grant keys.
+const (
+	KindEvent        = "event"
+	KindQuota        = "quota"
+	KindBilling      = "billing"
+	KindAnnouncement = "announcement"
+)
+
+// GrantChecker authorizes a producer source to publish a CloudEvent kind. The
+// grant map implements it.
+type GrantChecker interface {
+	Check(source, kind string) error
+}
 
 var (
 	typePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
@@ -117,7 +132,7 @@ func Parse(body []byte) (cloudevents.Event, error) {
 }
 
 // Validate checks CE fields against the design Validation (Kafka ingest) rules.
-func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
+func Validate(topic string, body []byte, grants GrantChecker) (*Accepted, error) {
 	if !TopicMatches(topic) {
 		return nil, fmt.Errorf("topic %q is not an ingest topic", topic)
 	}
@@ -167,7 +182,7 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	if kind == "" {
 		return nil, fmt.Errorf("%s extension is required", extKind)
 	}
-	if kind == "announcement" {
+	if kind == KindAnnouncement {
 		return nil, fmt.Errorf("kind announcement is not allowed on Kafka ingest")
 	}
 
@@ -199,9 +214,6 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	if data.Title == "" {
 		return nil, fmt.Errorf("data.title is required")
 	}
-	if len(UserRecipientIDs(data.Recipients)) == 0 {
-		return nil, fmt.Errorf("data.recipients must include at least one recipient")
-	}
 
 	matchSubs := true
 	if raw, ok := event.Extensions()[extMatchSubscriptions]; ok {
@@ -213,6 +225,13 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 		default:
 			matchSubs = false
 		}
+	}
+
+	// A recipient-less event is valid only when subscription matching can
+	// still produce deliveries. With matching disabled it would produce
+	// neither inbox rows nor deliveries, so reject it.
+	if len(UserRecipientIDs(data.Recipients)) == 0 && !matchSubs {
+		return nil, fmt.Errorf("data.recipients must include at least one recipient when subscription matching is disabled")
 	}
 
 	return &Accepted{
@@ -248,6 +267,24 @@ func UserRecipientIDs(recipients []Recipient) []string {
 		ids = append(ids, r.ID)
 	}
 	return ids
+}
+
+// KindFromSegment maps a CloudEvent kind segment to the Notification kind it
+// names. This is the single segment→kind mapping; fan-out, subscription
+// matching, and the grant map all share it.
+func KindFromSegment(segment string) (privatev1.NotificationKind, error) {
+	switch segment {
+	case KindEvent:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_EVENT, nil
+	case KindQuota:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA, nil
+	case KindBilling:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_BILLING, nil
+	case KindAnnouncement:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT, nil
+	default:
+		return 0, fmt.Errorf("unsupported kind %q", segment)
+	}
 }
 
 func extensionString(event cloudevents.Event, name string) (string, bool) {

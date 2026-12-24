@@ -82,15 +82,15 @@ const renderPanel = (
   );
 
 describe('BroadcastsPanel', () => {
-  it('shows platform and tenant broadcasts with tenant identity to provider admins', async () => {
+  it('lists only platform-wide masters to provider admins, with no tenant column', async () => {
     renderPanel([platformBroadcast, tenantBroadcast], 'admin');
 
     expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
-    expect(screen.getByText('Tenant maintenance')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Tenant' })).toBeInTheDocument();
-    // Platform-wide rows carry no tenant cell; only tenant rows do.
-    expect(screen.queryByText('All tenants')).not.toBeInTheDocument();
-    expect(screen.getByText('tenant-1')).toBeInTheDocument();
+    // Tenant-internal broadcasts never reach the CSP list.
+    expect(screen.queryByText('Tenant maintenance')).not.toBeInTheDocument();
+    expect(screen.queryByText('tenant-1')).not.toBeInTheDocument();
+    // Every row is platform-wide, so the tenant column is gone entirely.
+    expect(screen.queryByRole('columnheader', { name: 'Tenant' })).not.toBeInTheDocument();
   });
 
   it('lists only master announcements, never per-user copies', async () => {

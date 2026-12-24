@@ -44,9 +44,9 @@ type NotificationSubscriptionDeliveriesListRequest struct {
 	Offset *int32                 `protobuf:"varint,1,opt,name=offset,proto3,oneof" json:"offset,omitempty"`
 	Limit  *int32                 `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
 	Filter *string                `protobuf:"bytes,3,opt,name=filter,proto3,oneof" json:"filter,omitempty"`
-	// Ordering of results. Supported fields are `id` and
-	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
-	// The default is `id asc`.
+	// Ordering of results. Supported fields are `id`,
+	// `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+	// optional `asc` or `desc` direction. The default is `id asc`.
 	Order         *string `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -171,9 +171,9 @@ type NotificationSubscriptionDeliveriesListRequest_builder struct {
 	Offset *int32
 	Limit  *int32
 	Filter *string
-	// Ordering of results. Supported fields are `id` and
-	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
-	// The default is `id asc`.
+	// Ordering of results. Supported fields are `id`,
+	// `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+	// optional `asc` or `desc` direction. The default is `id asc`.
 	Order *string
 }
 

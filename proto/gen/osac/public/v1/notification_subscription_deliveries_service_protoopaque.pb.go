@@ -181,9 +181,9 @@ type NotificationSubscriptionDeliveriesListRequest_builder struct {
 	Offset *int32
 	Limit  *int32
 	Filter *string
-	// Ordering of results. Supported fields are `id` and
-	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
-	// The default is `id asc`.
+	// Ordering of results. Supported fields are `id`,
+	// `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+	// optional `asc` or `desc` direction. The default is `id asc`.
 	Order *string
 }
 

@@ -73,9 +73,16 @@ func ResolveUsername(ctx context.Context, creator string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return ResolveUsernameWithTx(ctx, tx, creator)
+}
+
+// ResolveUsernameWithTx is ResolveUsername against an explicit transaction, so
+// callers that own a pg transaction but do not keep it in the context (the
+// notification outbox drain) resolve the same way.
+func ResolveUsernameWithTx(ctx context.Context, tx usernameQuerier, creator string) (string, error) {
 	var username string
-	err = tx.QueryRow(ctx, `
-		select data -> 'spec' ->> 'username'
+	err := tx.QueryRow(ctx, `
+		select coalesce(data -> 'spec' ->> 'username', '')
 		from users
 		where id = $1
 		  and deletion_timestamp = 'epoch'`, creator).Scan(&username)
@@ -85,5 +92,16 @@ func ResolveUsername(ctx context.Context, creator string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A User row may exist without a username. The stored creator is the
+	// best recipient we have, so pass it through unchanged.
+	if username == "" {
+		return creator, nil
+	}
 	return username, nil
+}
+
+// usernameQuerier is the part of a transaction ResolveUsernameWithTx needs;
+// both the managed transactions in the context and plain pgx.Tx satisfy it.
+type usernameQuerier interface {
+	QueryRow(ctx context.Context, query string, args ...any) pgx.Row
 }

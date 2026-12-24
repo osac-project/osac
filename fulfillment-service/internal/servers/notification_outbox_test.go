@@ -46,7 +46,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		event, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, legacyRecipients, err := notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -63,6 +63,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 			{Type: "user", ID: "alice"},
 			{Type: "user", ID: "bob"},
 		}))
+		Expect(legacyRecipients).To(BeEmpty())
 		Expect(event.Details["dimension"]).To(Equal("storage.slow.gib"))
 		Expect(event.Resource.ComputeInstance.ID).To(Equal("ci-1"))
 	})
@@ -76,7 +77,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		event, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, _, err := notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -86,25 +87,27 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		Expect(event.Kind).To(Equal(notificationKindEvent))
 	})
 
-	It("folds the legacy single-recipient key into the recipient list", func() {
-		// Rows the previous writer wrote carry one recipient under the
-		// "recipient" key instead of the "recipients" list.
+	It("returns the legacy single-recipient value for the drain to resolve", func() {
+		// Rows the previous writer wrote carry the raw creator — often a user
+		// id, not a login — under the "recipient" key. The drain resolves it
+		// to a login username before publishing.
 		id := uuid.MustParse("019a0000-0000-7000-8000-000000000005")
 		data := []byte(`{
 			"type_name": "resource_ready",
 			"severity": "info",
 			"title": "Compute instance vm-1 is ready",
-			"recipient": "alice"
+			"recipient": "user-019a7f3e-6b2d-7c1a-9e0f-1a2b3c4d5e6f"
 		}`)
 
-		event, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, legacyRecipients, err := notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
 			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
 		})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(event.Recipients).To(Equal([]NotificationRecipient{{Type: "user", ID: "alice"}}))
+		Expect(event.Recipients).To(BeEmpty())
+		Expect(legacyRecipients).To(Equal([]string{"user-019a7f3e-6b2d-7c1a-9e0f-1a2b3c4d5e6f"}))
 	})
 
 	It("rejects a row carrying both the legacy and the current recipient keys", func() {
@@ -117,7 +120,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 			"recipients": ["bob"]
 		}`)
 
-		_, err := notificationEventFromOutbox(notificationOutboxRow{
+		_, _, err := notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -135,7 +138,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = notificationEventFromOutbox(notificationOutboxRow{
+		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,

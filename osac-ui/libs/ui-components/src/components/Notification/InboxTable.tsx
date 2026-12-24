@@ -317,7 +317,7 @@ const InboxTable = () => {
                       <Td dataLabel={t('Severity')}>
                         <SeverityLabel severity={spec?.severity} />
                       </Td>
-                      <Td dataLabel={t('Title')} tooltip={title}>
+                      <Td dataLabel={t('Title')}>
                         <Flex
                           alignItems={{ default: 'alignItemsCenter' }}
                           gap={{ default: 'gapSm' }}
@@ -345,7 +345,7 @@ const InboxTable = () => {
                           ) : null}
                         </Flex>
                       </Td>
-                      <Td dataLabel={t('Source')} tooltip={source}>
+                      <Td dataLabel={t('Source')}>
                         <TruncatedText content={source} maxCharsDisplayed={48} />
                       </Td>
                       <Td dataLabel={t('Created')}>

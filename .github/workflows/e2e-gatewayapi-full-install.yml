@@ -9,6 +9,11 @@
 # changes, the same way the Netris lab suites are selected for networking
 # changes. Reuses the VMaaS full-install machinery with its ingress-driver
 # and test-paths inputs; needs that machinery on osac-test-infra main.
+# OSAC-8428: a scheduled run deploys main with the gatewayapi driver every
+# five hours on the same runner pool as the other full installs, running
+# the full VMaaS sanity tier through the gateway (the per-PR selection is
+# the three ingress-facing files). Coverage does not depend on the chart
+# default, so it survives a default-driver rollback.
 name: E2E Gateway API Full Install
 
 permissions:
@@ -19,12 +24,25 @@ on:
     inputs:
       repo:
         description: Repository that holds the commit to test, owner/name
-        required: true
+        required: false
         type: string
+        default: ""
       sha:
-        description: The commit to test
-        required: true
+        description: The commit to test; empty on schedule and dispatch
+        required: false
         type: string
+        default: ""
+  # 5x/day, offset like the other full installs so the shared cron
+  # scheduler does not queue everyone on the hour. Runs on main: the
+  # driver is explicit, so the chart default does not matter (OSAC-8428).
+  schedule:
+    - cron: "43 2,7,12,17,22 * * *"
+  workflow_dispatch:
+    inputs:
+      test-infra-ref:
+        description: "Branch/ref of osac-test-infra"
+        required: false
+        default: "main"
       pr-number:
         description: The pull request, empty for a merge queue entry
         required: false
@@ -64,32 +82,36 @@ jobs:
       # CIO-managed Gateway API (the machinery also enables the infra
       # chart's cluster-scoped GatewayClass for it).
       ingress-driver: gatewayapi
-      # The exact test files whose traffic crosses the gateway, selected by
-      # the edge-16 validation run (48 tests, ~3 minutes). test-paths
-      # replaces the suite/marker selection in the machinery.
+      # Per-PR and merge queue: the exact test files whose traffic crosses
+      # the gateway, selected by the edge-16 validation run (48 tests, ~3
+      # minutes). test-paths replaces the suite/marker selection in the
+      # machinery. Scheduled and manual runs on main leave test-paths empty
+      # and run the full VMaaS sanity tier through the gateway (OSAC-8428).
       test-paths: >-
-        vmaas/sanity/test_jwt_auth_smoke.py
-        vmaas/sanity/test_networking_api_contract.py
-        vmaas/sanity/test_self_subject_access_review.py
+        ${{
+          inputs.sha != '' && 'vmaas/sanity/test_jwt_auth_smoke.py vmaas/sanity/test_networking_api_contract.py vmaas/sanity/test_self_subject_access_review.py' ||
+          ''
+        }}
+      test-suite: ${{ inputs.sha == '' && 'vmaas/sanity' || '' }}
       test-marker: sanity
       # osac-installer lives as a subdirectory of this same monorepo checkout
       # (its Chart.yaml deps resolve fulfillment-service/osac-operator/osac-aap/BMF
       # as ../../../<name> siblings within it), so a PR touching those components
       # must deploy from this PR's own fork/ref, not the reusable workflow's
       # standalone-repo default.
-      installer-repo: ${{ inputs.repo }}
-      installer-ref: ${{ inputs.sha }}
+      installer-repo: ${{ inputs.repo || github.repository }}
+      installer-ref: ${{ inputs.sha || github.sha }}
       # Build all component images from the PR's fork/branch (same monorepo
       # checkout); same imageKey set and reasoning as the VMaaS suite.
       components: >-
         [
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "fulfillment-service/Containerfile", "context": ".", "imageKey": "service.images.service.repository" },
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "osac-operator/Containerfile", "context": ".", "imageKey": "operator.image.repository" },
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.bootstrap.image", "buildType": "ansible-builder" },
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.configAsCode.eeImage", "buildType": "ansible-builder" },
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "bare-metal-fulfillment-operator/Containerfile", "context": ".", "imageKey": "bmf.image.repository" },
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "osac-metering/metering-service/Containerfile", "context": ".", "imageKey": "metering.image.repository" },
-        { "repo": "${{ inputs.repo }}", "ref": "${{ inputs.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "fulfillment-service/Containerfile", "context": ".", "imageKey": "service.images.service.repository" },
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-operator/Containerfile", "context": ".", "imageKey": "operator.image.repository" },
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.bootstrap.image", "buildType": "ansible-builder" },
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.configAsCode.eeImage", "buildType": "ansible-builder" },
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "bare-metal-fulfillment-operator/Containerfile", "context": ".", "imageKey": "bmf.image.repository" },
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/metering-service/Containerfile", "context": ".", "imageKey": "metering.image.repository" },
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }
         ]
       pr-number: ${{ inputs.pr-number }}
       # A fork pull request is authorized by the suite (an org member, or the ok-to-test label) before it gets any
@@ -98,13 +120,17 @@ jobs:
       fork-pr-author: ${{ inputs.fork-pr-author }}
       # Checkout osac-test-infra for tests/Containerfile (not the caller repo)
       test-infra-repository: osac-project/osac-test-infra
-      test-infra-ref: main
+      test-infra-ref: ${{ inputs.test-infra-ref || 'main' }}
       # Every run captures telemetry: the capture never changes the test
       # outcome; a failed collector deploy only warns, and the run continues
       # without it.
       ci-observe: true
-      test-repository: ${{ inputs.repo }}
-      test-ref: ${{ inputs.sha }}
+      notify-on-failure: ${{ github.event_name == 'schedule' }}
+      # Only a run on main (schedule, or a manual run against main): that
+      # is where the workload identity trusts this workflow.
+      enable-ai-diagnostic: ${{ github.ref == 'refs/heads/main' && inputs.sha == '' }}
+      test-repository: ${{ inputs.repo || github.repository }}
+      test-ref: ${{ inputs.sha || github.sha }}
     secrets:
       ci-observe-otlp-password: ${{ secrets.CI_OBSERVE_OTLP_PASSWORD }}
       osac-ci-app-id: ${{ secrets.OSAC_CI_APP_ID }}

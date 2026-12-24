@@ -104,6 +104,7 @@ const conflictRetryDelay = time.Second
 // ReconcilerBuilder contains the data and logic needed to create a controller. Don't create instances f this directly,
 // use the NewReconciler function instead.
 type ReconcilerBuilder[O dao.Object] struct {
+	relatedObject  func(*privatev1.Event) O
 	logger         *slog.Logger
 	name           string
 	flags          *pflag.FlagSet
@@ -119,6 +120,7 @@ type ReconcilerBuilder[O dao.Object] struct {
 
 // Reconciler simplifies use of the API for clients.
 type Reconciler[O dao.Object] struct {
+	relatedObject  func(*privatev1.Event) O
 	logger         *slog.Logger
 	name           string
 	function       ReconcilerFunction[O]
@@ -182,6 +184,13 @@ func (b *ReconcilerBuilder[O]) SetFunction(value ReconcilerFunction[O]) *Reconci
 // by default all events affecting objects of the type supported by the reconciler will trigger a reconciliation.
 func (b *ReconcilerBuilder[O]) SetEventFilter(value string) *ReconcilerBuilder[O] {
 	b.eventFilter = value
+	return b
+}
+
+// SetRelatedObject maps a related event to the object ID that should be re-read.
+// Return a nil object for events that still require a full sync.
+func (b *ReconcilerBuilder[O]) SetRelatedObject(value func(*privatev1.Event) O) *ReconcilerBuilder[O] {
+	b.relatedObject = value
 	return b
 }
 
@@ -307,6 +316,7 @@ func (b *ReconcilerBuilder[O]) Build() (result *Reconciler[O], err error) {
 		function:       b.function,
 		name:           b.name,
 		eventFilter:    eventFilter,
+		relatedObject:  b.relatedObject,
 		objectFilter:   b.objectFilter,
 		grpcClient:     b.grpcClient,
 		healthName:     healthName,
@@ -762,6 +772,12 @@ func (c *Reconciler[O]) watchEvents(ctx context.Context) error {
 			object := event.Get(c.payloadField).Message().Interface().(O)
 			c.objectChannel <- object
 		} else {
+			if c.relatedObject != nil {
+				if object := c.relatedObject(response.Event); object.GetId() != "" {
+					c.objectChannel <- object
+					continue
+				}
+			}
 			// A related resource changed. Reconcilers subscribe to these events to retry dependent objects, so
 			// they must still be processed when the background sync loop is disabled.
 			c.logger.DebugContext(

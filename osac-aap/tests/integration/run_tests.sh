@@ -110,8 +110,8 @@ ROLE_SCENARIO_TESTS=(
   "caas_core_lifecycle:delete"
   "compute_instance_create:sysprep_secret_copy"
   "compute_instance_create:user_data_sources"
-  "compute_instance_create:volume_id_validation"
-  "compute_instance_create:volume_id_annotations"
+  "compute_instance_create:tenant_annotation_validation"
+  "compute_instance_create:tenant_annotations"
   "compute_instance_create:storage_tier_mapping"
   "compute_instance_create:csp_storage_tiers"
   "bmaas_metal3:lifecycle"
@@ -208,7 +208,7 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
   echo "----------------------------------------"
 
   if (
-    if [ "$entry" = "compute_instance_create:volume_id_annotations" ]; then
+    if [ "$entry" = "compute_instance_create:tenant_annotations" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
     if [ "$entry" = "compute_instance_create:user_data_sources" ]; then

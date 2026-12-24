@@ -76,7 +76,7 @@ func newGitModelsBackend(writer gitops.Writer, logger *slog.Logger) *gitModelsBa
 		logger:                   logger,
 		modelsNamespace:          envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
 		gridNamespace:            envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
-		subscriptionNamespace:    SubscriptionNamespace(),
+		subscriptionNamespace:    DefaultSubscriptionNamespace,
 		catalogOwnershipSoftFail: envBoolOrDefault("AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL", false),
 	}
 }

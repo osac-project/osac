@@ -194,6 +194,7 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs. The controllers accept it for symmetry with the "+
 			"gRPC server, which checks it.",
 	)
+	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	vault.AddBaseFlags(flags)
 	vault.AddLifecycleFlags(flags)
 	network.AddGrpcClientFlags(flags, network.GrpcClientName, network.DefaultGrpcAddress)
@@ -226,6 +227,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		subscriptionNamespace         string
 	}
 	client *grpc.ClientConn
 }
@@ -270,6 +272,9 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	if r.args.authClientSecret == "" && r.args.authClientSecretFile == "" {
 		return fmt.Errorf("flag '--auth-client-secret' or '--auth-client-secret-file' is required")
+	}
+	if err := modelcatalog.ValidateSubscriptionNamespace(r.args.subscriptionNamespace); err != nil {
+		return err
 	}
 
 	// Prepare the metrics registerer:
@@ -1392,7 +1397,8 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		if err != nil {
 			return fmt.Errorf("failed to create Models Git projector: %w", err)
 		}
-		projector.SetWorkloadClustersClient(workloadClustersClient)
+		projector.SetWorkloadClustersClient(workloadClustersClient).
+			SetSubscriptionNamespace(r.args.subscriptionNamespace)
 		function, err := modelscontroller.NewFunction().
 			SetLogger(r.logger).
 			SetConnection(r.client).
@@ -1448,7 +1454,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		subscriptionProjector, err := modelcatalog.NewSubscriptionsGitProjector().
 			SetLogger(r.logger).
 			SetWriter(gitWriter).
-			SetNamespace(modelcatalog.SubscriptionNamespace()).
+			SetNamespace(r.args.subscriptionNamespace).
 			SetOrganizationIDForTenant(organizationIDForTenant).
 			Build()
 		if err != nil {
@@ -1456,7 +1462,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}
 		subscriptionStatusObserver, err := modelcatalog.NewSubscriptionsStatusObserver().
 			SetLogger(r.logger).
-			SetNamespace(modelcatalog.SubscriptionNamespace()).
+			SetNamespace(r.args.subscriptionNamespace).
 			SetWorkloadClustersClient(workloadClustersClient).
 			SetOrganizationIDForTenant(organizationIDForTenant).
 			Build()

@@ -28,7 +28,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
-	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
@@ -74,6 +73,12 @@ type ResourceServerDeps struct {
 	// startup publishes them before it builds any server. Set them; a zero
 	// value means networking and BMaaS are off, not that defaults apply.
 	NetworkingSettings servers.NetworkingSettings
+
+	// SubscriptionNamespace is the namespace of the objects that the AI Grid
+	// catalog projects for subscriptions, from the
+	// --ai-grid-subscription-namespace flag. Empty means
+	// modelcatalog.DefaultSubscriptionNamespace.
+	SubscriptionNamespace string
 }
 
 // ResourceServers exposes the constructed servers and shared infrastructure that code outside the
@@ -1311,7 +1316,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetFilterDesc((*publicv1.Subscription)(nil).ProtoReflect().Descriptor()).
 			SetModelsServer(privateModelsServer).
 			SetTenantsServer(privateTenantsServer).
-			SetNamespace(modelcatalog.SubscriptionNamespace()).
+			SetNamespace(deps.SubscriptionNamespace).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create private subscriptions server: %w", err)
@@ -1328,7 +1333,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			// attribution logic, so public creates record the calling user.
 			SetTenantsServer(privateTenantsServer).
 			SetModelsServer(privateModelsServer).
-			SetNamespace(modelcatalog.SubscriptionNamespace()).
+			SetNamespace(deps.SubscriptionNamespace).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create subscriptions server: %w", err)

@@ -22,6 +22,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/pflag"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 )
@@ -71,6 +72,34 @@ var _ = Describe("Models Git configuration", func() {
 			_, err := newModelsGitWriterFromEnv()
 			Expect(err).To(MatchError(ContainSubstring("token is sent only over https")))
 		})
+	})
+
+	Describe("subscription namespace flag", func() {
+		It("defaults to the default subscription namespace and accepts overrides", func() {
+			var namespace string
+			flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			AddSubscriptionNamespaceFlag(flags, &namespace)
+			Expect(flags.Parse(nil)).To(Succeed())
+			Expect(namespace).To(Equal(DefaultSubscriptionNamespace))
+			Expect(flags.Parse([]string{"--" + SubscriptionNamespaceFlagName, "custom-maas"})).To(Succeed())
+			Expect(namespace).To(Equal("custom-maas"))
+		})
+
+		DescribeTable("validates the namespace",
+			func(namespace string, valid bool) {
+				err := ValidateSubscriptionNamespace(namespace)
+				if valid {
+					Expect(err).ToNot(HaveOccurred())
+				} else {
+					Expect(err).To(MatchError(ContainSubstring(SubscriptionNamespaceFlagName)))
+				}
+			},
+			Entry("default", DefaultSubscriptionNamespace, true),
+			Entry("custom", "custom-maas", true),
+			Entry("empty", "", false),
+			Entry("uppercase", "Custom", false),
+			Entry("dot", "custom.maas", false),
+		)
 	})
 
 	Describe("envOrDefault", func() {

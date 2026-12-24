@@ -26,6 +26,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 )
 
@@ -102,10 +105,33 @@ func NewModelsGitWriterFromEnv() (gitops.Writer, error) {
 	return newModelsGitWriterFromEnv()
 }
 
-// SubscriptionNamespace returns the namespace of the MaaS objects that the AI
-// Grid catalog projects for models and subscriptions.
-func SubscriptionNamespace() string {
-	return envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", DefaultSubscriptionNamespace)
+// SubscriptionNamespaceFlagName is the name of the flag that sets the
+// namespace of the objects that the AI Grid catalog projects for models and
+// subscriptions. The gRPC server and the controller must use the same value.
+const SubscriptionNamespaceFlagName = "ai-grid-subscription-namespace"
+
+// AddSubscriptionNamespaceFlag adds the subscription namespace flag to flags,
+// storing its value in target.
+func AddSubscriptionNamespaceFlag(flags *pflag.FlagSet, target *string) {
+	flags.StringVar(
+		target,
+		SubscriptionNamespaceFlagName,
+		DefaultSubscriptionNamespace,
+		"Namespace of the objects that the AI Grid catalog projects for models and subscriptions. "+
+			"The gRPC server and the controller must use the same value.",
+	)
+}
+
+// ValidateSubscriptionNamespace checks that namespace is a valid Kubernetes
+// namespace name.
+func ValidateSubscriptionNamespace(namespace string) error {
+	if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
+		return fmt.Errorf(
+			"flag --%s value %q is not a valid namespace: %s",
+			SubscriptionNamespaceFlagName, namespace, strings.Join(problems, "; "),
+		)
+	}
+	return nil
 }
 
 func envOrDefault(name, fallback string) string {

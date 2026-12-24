@@ -175,7 +175,7 @@ var _ = Describe("actual Root billing acceptance", func() {
 		}
 		Expect(names).To(ConsistOf(
 			"billingproviderstatus", "externalippool", "model", "model-placement-clusters", "models",
-			"storagetier", "subscription", "subscriptions", "token",
+			"storagetier", "token",
 		))
 	})
 
@@ -388,7 +388,7 @@ var _ = Describe("CLI root --project flag", func() {
 })
 
 var _ = Describe("CLI MaaS verb-first commands", func() {
-	It("registers model and subscription commands below verbs", func() {
+	It("registers model commands below verbs", func() {
 		cmd, err := Root()
 		Expect(err).NotTo(HaveOccurred())
 		for _, path := range [][]string{
@@ -398,11 +398,6 @@ var _ = Describe("CLI MaaS verb-first commands", func() {
 			{"get", "model-placement-clusters"},
 			{"edit", "model"},
 			{"delete", "model"},
-			{"create", "subscription"},
-			{"get", "subscriptions"},
-			{"get", "subscription"},
-			{"edit", "subscription"},
-			{"delete", "subscription"},
 		} {
 			// Find returns the deepest registered command and the arguments it
 			// did not match, so check that it reached the requested leaf.
@@ -419,5 +414,31 @@ var _ = Describe("CLI MaaS verb-first commands", func() {
 		for _, name := range []string{"model", "models", "subscription", "subscriptions"} {
 			Expect(names).NotTo(ContainElement(name), "root command %q should not be registered", name)
 		}
+	})
+
+	It("leaves subscriptions to the generic verbs", func() {
+		cmd, err := Root()
+		Expect(err).NotTo(HaveOccurred())
+		for _, verb := range []string{"create", "get", "edit", "delete"} {
+			found, remaining, err := cmd.Find([]string{verb, "subscription"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found.Name()).To(Equal(verb), "%s subscription should use the generic command", verb)
+			Expect(remaining).To(Equal([]string{"subscription"}))
+		}
+	})
+
+	It("gets a subscription by name through the generic get command", func() {
+		var calls atomic.Int32
+		stdout, err := executeRootWithRPC(false, func(path string, request, response proto.Message) error {
+			calls.Add(1)
+			Expect(path).To(Equal("/osac.public.v1.Subscriptions/List"))
+			filter := request.ProtoReflect().Get(request.ProtoReflect().Descriptor().Fields().ByName("filter")).String()
+			Expect(filter).To(ContainSubstring(`this.metadata.name in ["team-a"]`))
+			return protojson.Unmarshal([]byte(`{"items":[{"id":"team-a","metadata":{"name":"team-a"},"spec":{"priority":7}}],"size":1,"total":1}`), response)
+		}, "get", "subscription", "team-a", "-o", "json")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Load()).To(Equal(int32(1)))
+		Expect(stdout).To(ContainSubstring(`"id": "team-a"`))
+		Expect(stdout).To(ContainSubstring(`"priority": 7`))
 	})
 })

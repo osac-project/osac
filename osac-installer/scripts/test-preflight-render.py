@@ -127,6 +127,31 @@ def has_log_policy(job: str) -> bool:
     )
 
 
+def check_profile_cluster_versions() -> None:
+    """Each rollout profile seeds exactly the supported 4.22 ClusterVersion."""
+    for profile in ("dev/instance.yaml", "caas-ci/instance.yaml", "full-ci/instance.yaml"):
+        values = yaml.safe_load((INSTALLER / "values" / profile).read_text(encoding="utf-8"))
+        assert values["clusterVersions"]["enabled"] is True, profile
+        versions = values["clusterVersions"]["versions"]
+        assert len(versions) == 1, f"{profile}: expected one ClusterVersion, got {len(versions)}"
+        version = versions[0]
+        assert version["version"] == "4.22.0", profile
+        assert version["default"] is True, profile
+        assert version["image"] == (
+            "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+        ), profile
+        disk_image = version["diskImage"]
+        assert disk_image["name"] == "rhcos-4-22", profile
+        assert disk_image["sourceType"] == "SOURCE_TYPE_HTTP_URL", profile
+        assert disk_image["sourceRef"] == (
+            "https://quay.io/v2/osac-project/rhcos/blobs/"
+            "sha256:40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73"
+        ), profile
+        assert disk_image["sha256Digest"] == (
+            "40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73"
+        ), profile
+
+
 def check_cluster_version_hook_gating() -> None:
     """ClusterVersion seeding requires both CaaS and the seed flag."""
     cases = [
@@ -283,6 +308,7 @@ def check_chart_archive_carries_the_preflight() -> None:
 if __name__ == "__main__":
     check_hook_log_policy()
     check_cluster_version_hook_gating()
+    check_profile_cluster_versions()
     check_csi_hook_deadlines()
     check_report_schema()
     check_offline_never_blocks()

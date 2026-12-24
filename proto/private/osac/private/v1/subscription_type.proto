@@ -76,8 +76,8 @@ message SubscriptionSpec {
   // on create and immutable once set.
   SubscriptionOrganization organization = 4 [(buf.validate.field).required = true];
 
-  // Metadata for token attribution and metering.
-  TokenMetadata token_metadata = 5;
+  reserved 5;
+  reserved "token_metadata";
 
   // Scheduling priority for inference under this subscription. When unset,
   // inference is not prioritized.
@@ -146,8 +146,8 @@ message SubscriptionModelRef {
   // Access without a token budget. Mutually exclusive with token_rate_limits.
   bool unlimited = 4;
 
-  // Cost per token, when set.
-  BillingRate billing_rate = 5;
+  reserved 5;
+  reserved "billing_rate";
 
   // Guardrails for this model within the subscription.
   repeated GuardrailAttachment guardrails = 6;
@@ -186,22 +186,6 @@ message TokenRateLimit {
       expression: "!this.matches('^[1-9][0-9]{0,3}(s|m|h)$') || duration(this) <= duration('8784h')"
     }
   ];
-}
-
-// BillingRate defines cost per token.
-message BillingRate {
-  // Cost of one token, as a decimal string.
-  string per_token = 1;
-}
-
-// TokenMetadata contains metadata for token attribution and metering.
-message TokenMetadata {
-  // Legacy organization ID for metering when organization.id is unset.
-  string organization_id = 1;
-  // Cost center that token usage is attributed to.
-  string cost_center = 2;
-  // Labels attached to token usage records.
-  map<string, string> labels = 3;
 }
 
 // GuardrailAttachment attaches a guardrail policy by name.

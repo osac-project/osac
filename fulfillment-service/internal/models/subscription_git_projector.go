@@ -168,7 +168,7 @@ func (p *SubscriptionsGitProjector) projectAt(ctx context.Context, head gitops.S
 			return "", err
 		}
 		data, err := renderSubscriptionDocForOrganizations(
-			subscription, p.store.namespace, subscription.GetMetadata().GetVersion(), groupOrganizationID, groupOrganizationID,
+			subscription, p.store.namespace, groupOrganizationID, groupOrganizationID,
 		)
 		if err != nil {
 			return "", err
@@ -191,7 +191,6 @@ func (p *SubscriptionsGitProjector) projectAt(ctx context.Context, head gitops.S
 	data, err := renderSubscriptionDocForOrganizations(
 		subscription,
 		p.store.namespace,
-		subscription.GetMetadata().GetVersion(),
 		associationOrganizationID,
 		groupOrganizationID,
 	)

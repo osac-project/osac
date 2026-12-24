@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -102,8 +101,9 @@ func ValidateSubscriptionID(id string) error {
 var (
 	projectedMetadataKeyPrefixes = []string{"ai-grid/", "argocd.argoproj.io/"}
 	projectedMetadataKeys        = map[string]struct{}{
-		"app.kubernetes.io/instance":   {},
-		"app.kubernetes.io/managed-by": {},
+		"app.kubernetes.io/instance":    {},
+		"app.kubernetes.io/managed-by":  {},
+		RetainAPIKeysOnDeleteAnnotation: {},
 	}
 )
 
@@ -265,10 +265,6 @@ func SubscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subsc
 			paths.organization = true
 		case strings.HasPrefix(p, "spec.organization."):
 			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use spec.organization", raw)
-		case p == "spec.token_metadata":
-			paths.tokenMetadata = true
-		case strings.HasPrefix(p, "spec.token_metadata."):
-			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use spec.token_metadata", raw)
 		case p == "spec.inference_priority":
 			paths.inferencePriority = true
 		case p == "spec.guardrails":
@@ -284,7 +280,7 @@ func SubscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subsc
 
 // SubscriptionPaths describes the Subscription fields selected by an Update mask.
 type SubscriptionPaths struct {
-	labels, annotations, wholeSpec, owner, modelRefs, priority, organization, tokenMetadata, inferencePriority, guardrails bool
+	labels, annotations, wholeSpec, owner, modelRefs, priority, organization, inferencePriority, guardrails bool
 	// allLabels and allAnnotations select the whole map. Otherwise only the
 	// keys named by metadata.labels.KEY or metadata.annotations.KEY change.
 	allLabels, allAnnotations bool
@@ -319,13 +315,12 @@ func (p SubscriptionPaths) Owner() bool             { return p.owner }
 func (p SubscriptionPaths) ModelRefs() bool         { return p.modelRefs }
 func (p SubscriptionPaths) Priority() bool          { return p.priority }
 func (p SubscriptionPaths) Organization() bool      { return p.organization }
-func (p SubscriptionPaths) TokenMetadata() bool     { return p.tokenMetadata }
 func (p SubscriptionPaths) InferencePriority() bool { return p.inferencePriority }
 func (p SubscriptionPaths) Guardrails() bool        { return p.guardrails }
 
 // AnySpec reports whether the mask selects any spec field.
 func (p SubscriptionPaths) AnySpec() bool {
-	return p.wholeSpec || p.owner || p.modelRefs || p.priority || p.organization || p.tokenMetadata || p.inferencePriority || p.guardrails
+	return p.wholeSpec || p.owner || p.modelRefs || p.priority || p.organization || p.inferencePriority || p.guardrails
 }
 
 // MergeSubscription applies the selected update paths to a copy of the stored Subscription.
@@ -379,13 +374,6 @@ func MergeSubscription(stored, incoming *publicv1.Subscription, paths Subscripti
 			out.GetSpec().Organization = nil
 		} else {
 			out.GetSpec().Organization = proto.Clone(in.GetOrganization()).(*publicv1.SubscriptionOrganization)
-		}
-	}
-	if paths.tokenMetadata {
-		if in.GetTokenMetadata() == nil {
-			out.GetSpec().TokenMetadata = nil
-		} else {
-			out.GetSpec().TokenMetadata = proto.Clone(in.GetTokenMetadata()).(*publicv1.TokenMetadata)
 		}
 	}
 	if paths.inferencePriority {
@@ -468,12 +456,15 @@ func (s *subscriptionGitStore) ensureSubscriptionModelsExist(head gitops.Snapsho
 	return read, nil
 }
 
-func renderSubscriptionDoc(object *publicv1.Subscription, namespace string, version int32) ([]byte, error) {
+func renderSubscriptionDoc(object *publicv1.Subscription, namespace string) ([]byte, error) {
 	organizationID := object.GetSpec().GetOrganization().GetId()
-	return renderSubscriptionDocForOrganizations(object, namespace, version, organizationID, organizationID)
+	return renderSubscriptionDocForOrganizations(object, namespace, organizationID, organizationID)
 }
 
-func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namespace string, version int32, associationOrganizationID, groupOrganizationID string) ([]byte, error) {
+// renderSubscriptionDocForOrganizations renders only desired state. It leaves
+// out metadata.version: status writes increment it, and a version in the
+// manifest would turn every status write into a new catalog revision.
+func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namespace string, associationOrganizationID, groupOrganizationID string) ([]byte, error) {
 	qualified := proto.Clone(object).(*publicv1.Subscription)
 	groups, err := qualifiedSubscriptionGroupsForOrganization(
 		qualified.GetSpec(), groupOrganizationID, qualified.GetSpec().GetOrganization().GetId(),
@@ -489,13 +480,15 @@ func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namesp
 		}
 	}
 	subscription := subscriptionToUnstructured(qualified, namespace)
+	// Never request retain-api-keys-on-delete, even when a stored record
+	// carries it: pruning a removed subscription must revoke the grants that
+	// only it made.
 	annotations := subscription.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
+	delete(annotations, RetainAPIKeysOnDeleteAnnotation)
+	delete(annotations, subscriptionVersionAnnotation)
+	if len(annotations) == 0 {
+		annotations = nil
 	}
-	annotations[subscriptionVersionAnnotation] = strconv.FormatInt(int64(version), 10)
-	// Do not set retain-api-keys-on-delete: pruning a removed subscription must
-	// revoke grants made only by it within the five-minute access-removal target.
 	subscription.SetAnnotations(annotations)
 	policy, err := authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID)
 	if err != nil {
@@ -530,11 +523,7 @@ func parseSubscriptionDocForOrganization(id string, data []byte, groupOrganizati
 		return nil, fmt.Errorf("no MaaSSubscription %q in the file", id)
 	}
 	meta := doc.object.GetMetadata()
-	version, err := strconv.ParseInt(meta.GetAnnotations()[subscriptionVersionAnnotation], 10, 32)
-	if err != nil {
-		return nil, fmt.Errorf("annotation %s: %w", subscriptionVersionAnnotation, err)
-	}
-	meta.Version = int32(version)
+	// Manifests written before the version was left out still carry it.
 	delete(meta.Annotations, subscriptionVersionAnnotation)
 	delete(meta.Annotations, RetainAPIKeysOnDeleteAnnotation)
 	if len(meta.Annotations) == 0 {
@@ -615,9 +604,6 @@ func subscriptionSpecToMap(spec *publicv1.SubscriptionSpec) map[string]any {
 			}
 			entry["tokenRateLimits"] = limits
 		}
-		if rate := ref.GetBillingRate(); rate != nil && rate.GetPerToken() != "" {
-			entry["billingRate"] = map[string]any{"perToken": rate.GetPerToken()}
-		}
 		if guardrails := guardrailsToMap(ref.GetGuardrails()); len(guardrails) > 0 {
 			entry["guardrails"] = guardrails
 		}
@@ -626,21 +612,6 @@ func subscriptionSpecToMap(spec *publicv1.SubscriptionSpec) map[string]any {
 	out["modelRefs"], out["priority"] = refs, int64(spec.GetPriority())
 	if org := spec.GetOrganization(); org != nil {
 		out["organization"] = map[string]any{"id": org.GetId()}
-	}
-	if tm := spec.GetTokenMetadata(); tm != nil {
-		metadata := map[string]any{}
-		if tm.GetOrganizationId() != "" {
-			metadata["organizationId"] = tm.GetOrganizationId()
-		}
-		if tm.GetCostCenter() != "" {
-			metadata["costCenter"] = tm.GetCostCenter()
-		}
-		if len(tm.GetLabels()) > 0 {
-			metadata["labels"] = stringMapToInterfaceMap(tm.GetLabels())
-		}
-		if len(metadata) > 0 {
-			out["tokenMetadata"] = metadata
-		}
 	}
 	if spec.InferencePriority != nil {
 		out["inferencePriority"] = int64(spec.GetInferencePriority())
@@ -709,7 +680,7 @@ func guardrailsToMap(items []*publicv1.GuardrailAttachment) []any {
 
 func subscriptionFromUnstructured(item *unstructured.Unstructured) *publicv1.Subscription {
 	name := item.GetName()
-	meta := &publicv1.Metadata{Name: name, Labels: item.GetLabels(), Annotations: item.GetAnnotations(), Version: unstructuredInt32(item.Object, "metadata", "annotations", subscriptionVersionAnnotation)}
+	meta := &publicv1.Metadata{Name: name, Labels: item.GetLabels(), Annotations: item.GetAnnotations()}
 	if created := item.GetCreationTimestamp(); !created.IsZero() {
 		meta.CreationTimestamp = timestamppb.New(created.Time)
 	}
@@ -726,9 +697,6 @@ func subscriptionFromUnstructured(item *unstructured.Unstructured) *publicv1.Sub
 	}
 	if id, found, _ := unstructured.NestedString(item.Object, "spec", "organization", "id"); found {
 		spec.Organization = &publicv1.SubscriptionOrganization{Id: id}
-	}
-	if tm, found, _ := unstructured.NestedMap(item.Object, "spec", "tokenMetadata"); found {
-		spec.TokenMetadata = tokenMetadataFromMap(tm)
 	}
 	if value, found, _ := unstructured.NestedFieldNoCopy(item.Object, "spec", "inferencePriority"); found {
 		if v, ok := int32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value")); ok {
@@ -848,22 +816,10 @@ func modelRefFromSubscriptionMap(raw map[string]any) *publicv1.SubscriptionModel
 			ref.TokenRateLimits = append(ref.TokenRateLimits, &publicv1.TokenRateLimit{Limit: unstructuredInt64(m, "limit"), Window: subscriptionString(m, "window")})
 		}
 	}
-	if rate, found, _ := unstructured.NestedString(raw, "billingRate", "perToken"); found && rate != "" {
-		ref.BillingRate = &publicv1.BillingRate{PerToken: rate}
-	}
 	if guards, found, _ := unstructured.NestedSlice(raw, "guardrails"); found {
 		ref.Guardrails = guardrailsFromMap(guards)
 	}
 	return ref
-}
-
-func tokenMetadataFromMap(raw map[string]any) *publicv1.TokenMetadata {
-	labels, _, _ := unstructured.NestedStringMap(raw, "labels")
-	metadata := &publicv1.TokenMetadata{OrganizationId: subscriptionString(raw, "organizationId"), CostCenter: subscriptionString(raw, "costCenter"), Labels: labels}
-	if metadata.GetOrganizationId() == "" && metadata.GetCostCenter() == "" && len(metadata.GetLabels()) == 0 {
-		return nil
-	}
-	return metadata
 }
 
 func guardrailsFromMap(raw []any) []*publicv1.GuardrailAttachment {

@@ -142,9 +142,9 @@ service Subscriptions {
     };
   }
 
-  // Removes a subscription. The change is applied
-  // asynchronously; API access granted only by this subscription is revoked
-  // within five minutes.
+  // Removes a subscription. The change is applied asynchronously: API access
+  // granted only by this subscription is revoked once the platform applies the
+  // removal, with no guaranteed time.
   rpc Delete(SubscriptionsDeleteRequest) returns (SubscriptionsDeleteResponse) {
     option (google.api.http) = {
       delete: "/api/fulfillment/v1/subscriptions/{id}"

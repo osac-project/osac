@@ -45,11 +45,14 @@ const (
 	SubscriptionConditionMirrored              = "Mirrored"
 	SubscriptionConditionSpecPriorityDuplicate = "SpecPriorityDuplicate"
 
+	// ReasonSavedToGit is the condition reason, shared by Models and
+	// Subscriptions, for objects saved to Git that no cluster has reported.
+	ReasonSavedToGit = "SavedToGit"
+
 	// Reasons of a SubscriptionCondition.
 	SubscriptionReasonReady                   = "Ready"
 	SubscriptionReasonNotReady                = "NotReady"
 	SubscriptionReasonFailed                  = "Failed"
-	SubscriptionReasonSavedToGit              = "SavedToGit"
 	SubscriptionReasonHubUnavailable          = "HubUnavailable"
 	SubscriptionReasonObservationsUnavailable = "ObservationsUnavailable"
 )
@@ -169,7 +172,7 @@ func SubscriptionModelRegistrations(sub *publicv1.Subscription, namespace string
 		}
 		registration := &publicv1.ModelRegistration{Name: ref.GetName(), Namespace: refNamespace}
 		if len(ready)+len(pending)+len(failed)+len(missing) == 0 {
-			registration.Conditions = []*publicv1.SubscriptionCondition{{Type: SubscriptionConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, Reason: proto.String(SubscriptionReasonSavedToGit), Message: proto.String("Saved to Git; no cluster has reported the model's status")}}
+			registration.Conditions = []*publicv1.SubscriptionCondition{{Type: SubscriptionConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, Reason: proto.String(ReasonSavedToGit), Message: proto.String("Saved to Git; no cluster has reported the model's status")}}
 		} else {
 			condition := subscriptionReadyCondition(failed, pending, ready, missing)
 			registration.Conditions = []*publicv1.SubscriptionCondition{condition}

@@ -635,7 +635,7 @@ func setBackendModelClusterState(
 ) {
 	if !deployment.reported {
 		statusValue.State = "MODEL_STATE_SAVED_TO_GIT"
-		statusValue.Reason = "SavedToGit"
+		statusValue.Reason = ReasonSavedToGit
 		statusValue.Message = "The model is saved to Git; no cluster has reported its status."
 		return
 	}

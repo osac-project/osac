@@ -21,6 +21,7 @@ import (
 	"fmt"
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -81,6 +82,9 @@ type subscriptionTestDelegate struct {
 	privatev1.UnimplementedSubscriptionsServer
 	objects    map[string]*privatev1.Subscription
 	lastDelete *privatev1.SubscriptionsDeleteRequest
+	// beforeUpdate, when set, runs once before the next Update, to model a
+	// concurrent write.
+	beforeUpdate func()
 }
 
 func newSubscriptionTestDelegate() *subscriptionTestDelegate {
@@ -144,9 +148,16 @@ func (s *subscriptionTestDelegate) Create(_ context.Context, request *privatev1.
 }
 
 func (s *subscriptionTestDelegate) Update(_ context.Context, request *privatev1.SubscriptionsUpdateRequest) (*privatev1.SubscriptionsUpdateResponse, error) {
+	if hook := s.beforeUpdate; hook != nil {
+		s.beforeUpdate = nil
+		hook()
+	}
 	current := s.objects[request.GetObject().GetId()]
 	if current == nil {
 		return nil, status.Error(codes.NotFound, "not found")
+	}
+	if request.GetLock() && request.GetObject().GetMetadata().GetVersion() != current.GetMetadata().GetVersion() {
+		return nil, status.Error(codes.Aborted, "modified")
 	}
 	updated := proto.Clone(current).(*privatev1.Subscription)
 	for _, path := range request.GetUpdateMask().GetPaths() {
@@ -159,6 +170,8 @@ func (s *subscriptionTestDelegate) Update(_ context.Context, request *privatev1.
 			updated.SetSpec(proto.Clone(request.GetObject().GetSpec()).(*privatev1.SubscriptionSpec))
 		case "spec.priority":
 			updated.GetSpec().SetPriority(request.GetObject().GetSpec().GetPriority())
+		case "metadata.labels":
+			updated.GetMetadata().SetLabels(maps.Clone(request.GetObject().GetMetadata().GetLabels()))
 		}
 	}
 	updated.GetMetadata().SetVersion(current.GetMetadata().GetVersion() + 1)
@@ -267,6 +280,30 @@ var _ = Describe("Public subscriptions server", func() {
 		Expect(deleted.GetObject().GetId()).To(Equal("tenant-a-access"))
 	})
 
+	It("keeps a concurrent change to another label during an unlocked key update", func(specCtx SpecContext) {
+		delegate := newSubscriptionTestDelegate()
+		subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+		object := testSubscription("tenant-a-access")
+		object.GetMetadata().SetLabels(map[string]string{"example.com/a": "1"})
+		_, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
+		Expect(err).ToNot(HaveOccurred())
+		delegate.beforeUpdate = func() {
+			stored := delegate.objects["tenant-a-access"]
+			stored.GetMetadata().GetLabels()["example.com/c"] = "3"
+			stored.GetMetadata().SetVersion(stored.GetMetadata().GetVersion() + 1)
+		}
+
+		updated := testSubscription("tenant-a-access")
+		updated.GetMetadata().SetLabels(map[string]string{"example.com/b": "2"})
+		_, err = subscriptionsServer.Update(specCtx, &publicv1.SubscriptionsUpdateRequest{
+			Object: updated, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels.example.com/b"}},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(delegate.objects["tenant-a-access"].GetMetadata().GetLabels()).To(Equal(map[string]string{
+			"example.com/a": "1", "example.com/b": "2", "example.com/c": "3",
+		}))
+	})
+
 	It("returns the response fields that existing clients read", func(specCtx SpecContext) {
 		delegate := newSubscriptionTestDelegate()
 		subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
@@ -311,6 +348,12 @@ var _ = Describe("Public subscriptions server", func() {
 		}
 		object = testSubscription("tenant-a-other")
 		object.GetMetadata().SetAnnotations(map[string]string{"argocd.argoproj.io/hook": "PreSync"})
+		_, err = subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+
+		// Key retention would keep access after the Subscription is deleted.
+		object = testSubscription("tenant-a-other")
+		object.GetMetadata().SetAnnotations(map[string]string{modelcatalog.RetainAPIKeysOnDeleteAnnotation: "true"})
 		_, err = subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: object})
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 	})

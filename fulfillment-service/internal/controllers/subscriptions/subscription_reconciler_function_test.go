@@ -136,7 +136,7 @@ var _ = Describe("Subscription reconciler function", func() {
 		// No MAAS_HUB WorkloadCluster is registered, which is the soft case:
 		// desired state is in Git, so status reports SavedToGit and nothing
 		// as observed.
-		Expect(statusUpdate.GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal(models.SubscriptionReasonSavedToGit))
+		Expect(statusUpdate.GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal(models.ReasonSavedToGit))
 		Expect(statusUpdate.GetObject().GetStatus().GetPhase()).To(BeEmpty())
 		Expect(statusUpdate.GetObject().GetMetadata().GetVersion()).To(Equal(subscription.GetMetadata().GetVersion()))
 

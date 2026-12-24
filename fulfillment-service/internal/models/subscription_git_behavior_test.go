@@ -110,11 +110,10 @@ var _ = Describe("Subscription persistence behavior", func() {
 	It("round trips generated objects through the Subscription document", func() {
 		subscription := publicTestSubscription("tenant-a-access")
 		subscription.GetMetadata().SetAnnotations(map[string]string{"custom": "kept"})
-		data, err := renderSubscriptionDoc(subscription, DefaultSubscriptionNamespace, 7)
+		data, err := renderSubscriptionDoc(subscription, DefaultSubscriptionNamespace)
 		Expect(err).NotTo(HaveOccurred())
 		doc, err := parseSubscriptionDoc(subscription.GetId(), data)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(doc.object.GetMetadata().GetVersion()).To(Equal(int32(7)))
 		Expect(doc.object.GetMetadata().GetAnnotations()).NotTo(HaveKey(subscriptionVersionAnnotation))
 		Expect(doc.object.GetMetadata().GetAnnotations()["custom"]).To(Equal("kept"))
 		Expect(doc.object.GetSpec().GetOwner().GetGroups()).To(Equal([]string{"developers"}))

@@ -57,9 +57,9 @@ type SubscriptionsClient interface {
 	Create(ctx context.Context, in *SubscriptionsCreateRequest, opts ...grpc.CallOption) (*SubscriptionsCreateResponse, error)
 	// Updates a subscription.
 	Update(ctx context.Context, in *SubscriptionsUpdateRequest, opts ...grpc.CallOption) (*SubscriptionsUpdateResponse, error)
-	// Removes a subscription. The change is applied
-	// asynchronously; API access granted only by this subscription is revoked
-	// within five minutes.
+	// Removes a subscription. The change is applied asynchronously: API access
+	// granted only by this subscription is revoked once the platform applies the
+	// removal, with no guaranteed time.
 	Delete(ctx context.Context, in *SubscriptionsDeleteRequest, opts ...grpc.CallOption) (*SubscriptionsDeleteResponse, error)
 	// Signals the subscription after an asynchronous operation changes its state.
 	// Controllers write observed status through Update.
@@ -148,9 +148,9 @@ type SubscriptionsServer interface {
 	Create(context.Context, *SubscriptionsCreateRequest) (*SubscriptionsCreateResponse, error)
 	// Updates a subscription.
 	Update(context.Context, *SubscriptionsUpdateRequest) (*SubscriptionsUpdateResponse, error)
-	// Removes a subscription. The change is applied
-	// asynchronously; API access granted only by this subscription is revoked
-	// within five minutes.
+	// Removes a subscription. The change is applied asynchronously: API access
+	// granted only by this subscription is revoked once the platform applies the
+	// removal, with no guaranteed time.
 	Delete(context.Context, *SubscriptionsDeleteRequest) (*SubscriptionsDeleteResponse, error)
 	// Signals the subscription after an asynchronous operation changes its state.
 	// Controllers write observed status through Update.

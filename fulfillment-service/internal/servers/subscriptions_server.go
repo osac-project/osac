@@ -48,6 +48,9 @@ const (
 	// subscriptionListMaxDatabaseLimit is the default maximum page size of the
 	// generic DAO. Larger pages are assembled in memory.
 	subscriptionListMaxDatabaseLimit int32 = 1000
+	// subscriptionUpdateAttempts bounds the merges of an unlocked Update that
+	// keep losing to concurrent writes.
+	subscriptionUpdateAttempts = 3
 )
 
 var _ publicv1.SubscriptionsServer = (*SubscriptionsServer)(nil)
@@ -482,6 +485,23 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if err != nil {
 		return nil, err
 	}
+	// The write always locks on the version it merged with, so a concurrent
+	// change to an unselected label or annotation key is never reverted.
+	// Callers that did not ask for a lock get the merge retried instead.
+	for attempt := 1; ; attempt++ {
+		response, err := s.updateOnce(ctx, request, id, paths)
+		if request.GetLock() || status.Code(err) != codes.Aborted || attempt == subscriptionUpdateAttempts {
+			return response, err
+		}
+	}
+}
+
+// updateOnce merges the request into the current Subscription and writes it
+// locked on the version that was read.
+func (s *SubscriptionsServer) updateOnce(
+	ctx context.Context, request *publicv1.SubscriptionsUpdateRequest, id string, paths modelcatalog.SubscriptionPaths,
+) (*publicv1.SubscriptionsUpdateResponse, error) {
+	object := request.GetObject()
 	privateCurrent, err := s.delegate.Get(withPublicAPIView(ctx), &privatev1.SubscriptionsGetRequest{Id: id})
 	if err != nil {
 		return nil, err
@@ -527,7 +547,7 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 		return nil, status.Errorf(codes.InvalidArgument, "failed to map Subscription request: %v", err)
 	}
 	privateResponse, err := s.delegate.Update(withPublicAPIView(ctx), &privatev1.SubscriptionsUpdateRequest{
-		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: maskPaths}, Lock: request.GetLock(),
+		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: maskPaths}, Lock: true,
 	})
 	if err != nil {
 		return nil, err
@@ -617,7 +637,6 @@ func subscriptionDAOUpdateMask(paths modelcatalog.SubscriptionPaths) []string {
 		{paths.ModelRefs(), "spec.model_refs"},
 		{paths.Priority(), "spec.priority"},
 		{paths.Organization(), "spec.organization"},
-		{paths.TokenMetadata(), "spec.token_metadata"},
 		{paths.InferencePriority(), "spec.inference_priority"},
 		{paths.Guardrails(), "spec.guardrails"},
 	} {

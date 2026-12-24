@@ -148,7 +148,7 @@ var _ = Describe("Subscription status when MaaS Hub status is unavailable", func
 		ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
 		Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
 		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
-		Expect(ready.GetReason()).To(Equal(SubscriptionReasonSavedToGit))
+		Expect(ready.GetReason()).To(Equal(ReasonSavedToGit))
 		Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
 		Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
@@ -166,7 +166,7 @@ var _ = Describe("Subscription status when MaaS Hub status is unavailable", func
 		ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
 		Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
 		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
-		Expect(ready.GetReason()).To(Equal(SubscriptionReasonSavedToGit))
+		Expect(ready.GetReason()).To(Equal(ReasonSavedToGit))
 		Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
 		Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
@@ -184,7 +184,7 @@ var _ = Describe("Subscription status when MaaS Hub status is unavailable", func
 		ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
 		Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
 		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
-		Expect(ready.GetReason()).To(Equal(SubscriptionReasonSavedToGit))
+		Expect(ready.GetReason()).To(Equal(ReasonSavedToGit))
 		Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
 		Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
@@ -323,6 +323,10 @@ var _ = Describe("Subscription status observation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(value.GetPhase()).To(Equal(SubscriptionPhasePending))
 		Expect(value.GetModelRefStatuses()).To(BeEmpty())
+		// Nothing was reported, so desired policies and registrations are not
+		// stored as observed.
+		Expect(value.GetAuthPolicies()).To(BeEmpty())
+		Expect(value.GetModelRegistrations()).To(BeEmpty())
 	})
 
 	It("does not accept readiness reported for an older catalog revision", func(ctx SpecContext) {
@@ -397,6 +401,34 @@ var _ = Describe("Subscription Git projector", func() {
 		second, err := writer.Head(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second.Revision()).To(Equal(first.Revision()))
+	})
+
+	It("does not commit when a status write only increments the version", func(ctx SpecContext) {
+		projector := newTestSubscriptionsGitProjector(writer)
+		subscription := testPrivateSubscription()
+		first, err := projector.ReconcileRevision(ctx, subscription)
+		Expect(err).NotTo(HaveOccurred())
+		// Saving observed status increments metadata.version without changing
+		// desired state.
+		subscription.GetMetadata().SetVersion(subscription.GetMetadata().GetVersion() + 1)
+		second, err := projector.ReconcileRevision(ctx, subscription)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second).To(Equal(first))
+	})
+
+	It("does not project key retention from a stored annotation", func(ctx SpecContext) {
+		subscription := testPrivateSubscription()
+		subscription.GetMetadata().SetAnnotations(map[string]string{
+			RetainAPIKeysOnDeleteAnnotation: "true",
+			"example.com/kept":              "yes",
+		})
+		Expect(newTestSubscriptionsGitProjector(writer).Reconcile(ctx, subscription)).To(Succeed())
+		head, err := writer.Head(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		data, err := head.Read(subscriptionGitPath(subscription.GetId()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).NotTo(ContainSubstring(RetainAPIKeysOnDeleteAnnotation))
+		Expect(string(data)).To(ContainSubstring("example.com/kept"))
 	})
 
 	It("deletes the projection of a deleted Subscription", func(ctx SpecContext) {

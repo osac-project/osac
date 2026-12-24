@@ -174,20 +174,27 @@ func (o *SubscriptionsStatusObserver) ObserveAtRevision(
 	if err := copyProtoMessage(observed.GetStatus(), privateStatus); err != nil {
 		return nil, status.Errorf(codes.Internal, "map observed Subscription status: %v", err)
 	}
-	privatePolicy := &privatev1.AuthPolicy{}
-	if err := copyProtoMessage(policy, privatePolicy); err != nil {
-		return nil, status.Errorf(codes.Internal, "map observed AuthPolicy status: %v", err)
-	}
-	privateStatus.SetAuthPolicies([]*privatev1.AuthPolicy{privatePolicy})
-	privateRegistrations := make([]*privatev1.ModelRegistration, 0, len(registrations))
-	for _, registration := range registrations {
-		mapped := &privatev1.ModelRegistration{}
-		if err := copyProtoMessage(registration, mapped); err != nil {
-			return nil, status.Errorf(codes.Internal, "map observed ModelRegistration: %v", err)
+	// Store policies and registrations only when the catalog reported them;
+	// otherwise they would be desired state presented as observed. Get and
+	// Create still return the desired ones when status has none.
+	if len(reports[policyReportsKey]) > 0 {
+		privatePolicy := &privatev1.AuthPolicy{}
+		if err := copyProtoMessage(policy, privatePolicy); err != nil {
+			return nil, status.Errorf(codes.Internal, "map observed AuthPolicy status: %v", err)
 		}
-		privateRegistrations = append(privateRegistrations, mapped)
+		privateStatus.SetAuthPolicies([]*privatev1.AuthPolicy{privatePolicy})
 	}
-	privateStatus.SetModelRegistrations(privateRegistrations)
+	if len(reports[modelReportsKey]) > 0 {
+		privateRegistrations := make([]*privatev1.ModelRegistration, 0, len(registrations))
+		for _, registration := range registrations {
+			mapped := &privatev1.ModelRegistration{}
+			if err := copyProtoMessage(registration, mapped); err != nil {
+				return nil, status.Errorf(codes.Internal, "map observed ModelRegistration: %v", err)
+			}
+			privateRegistrations = append(privateRegistrations, mapped)
+		}
+		privateStatus.SetModelRegistrations(privateRegistrations)
+	}
 	return privateStatus, nil
 }
 
@@ -203,7 +210,7 @@ func (o *SubscriptionsStatusObserver) unobservedStatus(
 	soft := isSoftStatusErr(reportErr)
 	reason, message := SubscriptionReasonHubUnavailable, subscriptionStatusUnavailableMessage
 	if soft {
-		reason, message = SubscriptionReasonSavedToGit, subscriptionStatusNotObservedMessage
+		reason, message = ReasonSavedToGit, subscriptionStatusNotObservedMessage
 		o.logger.WarnContext(ctx, "Subscription status is not observed because the MaaS Hub catalog observations are unavailable",
 			slog.String("subscription", object.GetId()), slog.String("maas_hub", maasHubID), slog.Any("error", reportErr))
 	} else {

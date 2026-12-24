@@ -87,4 +87,12 @@ var _ = Describe("quota validation", func() {
 			Expect(nameFromDimension("compute.vcpus")).To(HavePrefix("compute-vcpus-"))
 		})
 	})
+
+	Describe("requestNameFromDimension", func() {
+		It("extends the limit name with a unique suffix", func() {
+			name := requestNameFromDimension("compute.vcpus")
+			Expect(name).To(HavePrefix(nameFromDimension("compute.vcpus") + "-"))
+			Expect(name).To(MatchRegexp(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`))
+		})
+	})
 })

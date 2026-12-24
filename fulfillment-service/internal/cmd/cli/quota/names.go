@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"hash/fnv"
 
+	"github.com/google/uuid"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/utils"
 )
 
@@ -33,4 +35,14 @@ func fnv32a(value string) uint32 {
 	hash := fnv.New32a()
 	_, _ = hash.Write([]byte(value))
 	return hash.Sum32()
+}
+
+// requestNameFromDimension builds a unique DNS-1123 name for a quota increase request,
+// matching privateQuotaLimitRequestsServer.quotaRequestName.
+func requestNameFromDimension(dimension string) string {
+	name := nameFromDimension(dimension)
+	if len(name) > 54 {
+		name = name[:54]
+	}
+	return name + "-" + uuid.NewString()[:8]
 }

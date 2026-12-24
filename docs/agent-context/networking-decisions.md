@@ -218,7 +218,15 @@ as follows:
   `network_types` and `capabilities`, which apply to both manager types). The
   operator discovers registrations and derives NetworkClass capabilities from
   them. Manager-specific registration content and provider behavior remain with
-  the owning teams.
+  the owning teams. A Kubernetes Manager registration may also set
+  `interface_roles` (`primary`, `secondary` or both; default `primary`).
+- **Kubernetes Manager per interface role:** `k8s_manager` must name a
+  registration that lists `primary`, and the optional `secondary_k8s_manager`
+  one that lists `secondary`. The secondary one needs `k8s_manager` and
+  `fabric_manager`, pairs with the Fabric Manager's `network_types` like the
+  primary, and cannot set `fabric_manager_required: false` or
+  `egress_guard_required: true`. Only the NetworkClass records it, as
+  `status.networkManagers.secondaryKubernetes`.
 - **Capability types:** the operator fixes them. `eastWestEthernet` (Fabric
   Manager only) means the manager implements the FabricDomain tasks.
   `security_group_icmp` (any manager) means its `create_security_group` accepts

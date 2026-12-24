@@ -38,6 +38,7 @@ var _ = Describe("installed networking managers", Label("caas-it"), func() {
 			tool := fixtures.NewFulfillmentTool(environment)
 			DeferCleanup(tool.Close, NodeTimeout(2*time.Minute))
 			Expect(tool.Connect(ctx)).To(Succeed())
+			fixtures.ExpectReportedNetworkManagers(ctx, tool, class)
 
 			tenantID := fixtures.CreateNetworkingTenant(ctx, tool)
 

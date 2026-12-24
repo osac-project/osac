@@ -25,6 +25,7 @@ import (
 	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"google.golang.org/protobuf/proto"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -162,6 +163,47 @@ func expectResolvedNetworkManagers(class *osacv1.NetworkClass) {
 
 	Expect(managers.Kubernetes).NotTo(BeNil())
 	Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
+}
+
+// ExpectReportedNetworkManagers waits until the fulfillment NetworkClass reports the managers of the hub CR: the
+// deployed operator copies every role, and leaves out a role the CR does not record.
+func ExpectReportedNetworkManagers(ctx SpecContext, tool *fulfillmentit.Tool, class *osacv1.NetworkClass) {
+	GinkgoHelper()
+
+	expected := &privatev1.NetworkManagers{}
+	reference := func(manager *osacv1.NetworkManagerRef) *privatev1.NetworkManager {
+		if manager == nil {
+			return nil
+		}
+
+		return privatev1.NetworkManager_builder{
+			Name: manager.Name, AnsibleRole: manager.AnsibleRole, Cluster: manager.Cluster,
+		}.Build()
+	}
+
+	if managers := class.Status.NetworkManagers; managers != nil {
+		expected = privatev1.NetworkManagers_builder{
+			Fabric:              reference(managers.Fabric),
+			Kubernetes:          reference(managers.Kubernetes),
+			SecondaryKubernetes: reference(managers.SecondaryKubernetes),
+		}.Build()
+	}
+
+	classes := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
+
+	Eventually(func(g Gomega) {
+		response, err := classes.List(ctx, privatev1.NetworkClassesListRequest_builder{}.Build())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(response.GetItems()).To(HaveLen(1))
+
+		reported := response.GetItems()[0].GetStatus().GetNetworkManagers()
+		if reported == nil {
+			reported = &privatev1.NetworkManagers{}
+		}
+
+		g.Expect(proto.Equal(reported, expected)).To(BeTrue(), "reported %v, the CR records %v", reported, expected)
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
+		Should(Succeed(), "fulfillment must report the managers the operator resolved")
 }
 
 // reportNetworkClass records the installed manager choices in the test report.

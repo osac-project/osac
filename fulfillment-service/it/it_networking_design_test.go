@@ -153,6 +153,9 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 						}.Build(),
 					})
 				}},
+				{"secondary_k8s_manager", func(o *privatev1.NetworkClass) {
+					o.SetSecondaryK8SManager("openperouter_evpn")
+				}},
 				{"metadata.labels", func(o *privatev1.NetworkClass) {
 					o.GetMetadata().SetLabels(map[string]string{"it.osac.openshift.io/changed": "true"})
 				}},
@@ -172,6 +175,7 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			ndLog("NetworkClass after the rejected updates", current)
 			Expect(current.GetFabricManager()).To(Equal(nc.GetFabricManager()))
 			Expect(current.GetK8SManager()).To(Equal(nc.GetK8SManager()))
+			Expect(current.HasSecondaryK8SManager()).To(BeFalse())
 			Expect(current.GetTitle()).To(Equal(nc.GetTitle()))
 			Expect(proto.Equal(current.GetSpec(), nc.GetSpec())).To(BeTrue(), "spec changed: %s", ndText(current))
 			Expect(current.GetMetadata().GetLabels()).To(Equal(nc.GetMetadata().GetLabels()))
@@ -223,6 +227,45 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			By("checking that the NetworkClass is not being deleted")
 			current := ndSingletonNetworkClass(ctx, c)
 			Expect(current.GetMetadata().HasDeletionTimestamp()).To(BeFalse(), "NetworkClass: %s", ndText(current))
+		})
+
+	It("stores the secondary Kubernetes Manager reported by the operator",
+		func(ctx context.Context) {
+			setManagers := func(ctx context.Context, managers *privatev1.NetworkManagers) {
+				GinkgoHelper()
+				ndStatusUpdate(ctx, fmt.Sprintf("set status.network_managers of NetworkClass %s", nc.GetId()), func() error {
+					object := ndSingletonNetworkClass(ctx, c)
+					if !object.HasStatus() {
+						object.SetStatus(&privatev1.NetworkClassStatus{})
+					}
+					object.GetStatus().SetNetworkManagers(managers)
+					_, err := c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+						Object:     object,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.network_managers"}},
+						Lock:       true,
+					}.Build())
+					return err
+				})
+			}
+			previous := ndSingletonNetworkClass(ctx, c).GetStatus().GetNetworkManagers()
+			DeferCleanup(func(cleanupCtx context.Context) { setManagers(cleanupCtx, previous) })
+
+			By("reporting the resolved managers, as the operator's feedback controller does")
+			managers := privatev1.NetworkManagers_builder{
+				Fabric: privatev1.NetworkManager_builder{
+					Name: "netris", AnsibleRole: "osac.templates.netris",
+				}.Build(),
+				Kubernetes: privatev1.NetworkManager_builder{
+					Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn",
+				}.Build(),
+				SecondaryKubernetes: privatev1.NetworkManager_builder{
+					Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+				}.Build(),
+			}.Build()
+			setManagers(ctx, managers)
+			current := ndSingletonNetworkClass(ctx, c)
+			Expect(proto.Equal(current.GetStatus().GetNetworkManagers(), managers)).To(BeTrue(),
+				"NetworkClass: %s", ndText(current))
 		})
 
 	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",

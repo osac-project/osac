@@ -143,6 +143,11 @@ type NetworkManagers struct {
 	// Kubernetes is the OSAC Kubernetes Manager; absent when none is selected.
 	// +kubebuilder:validation:Optional
 	Kubernetes *NetworkManagerRef `json:"kubernetes,omitempty"`
+
+	// SecondaryKubernetes is the OSAC Kubernetes Manager of secondary-role VirtualNetworks. Only a NetworkClass
+	// records it, and only when it selects one.
+	// +kubebuilder:validation:Optional
+	SecondaryKubernetes *NetworkManagerRef `json:"secondaryKubernetes,omitempty"`
 }
 
 // NetworkType names the multi-tenancy technology of a network (contract §4.9).

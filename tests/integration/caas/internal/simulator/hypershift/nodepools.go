@@ -5,6 +5,7 @@ package hypershift
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,15 +30,20 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 )
 
-const nodePoolFinalizer = "hypershift.openshift.io/finalizer"
+const (
+	nodePoolFinalizer    = "hypershift.openshift.io/finalizer"
+	currentConfigVersion = "hypershift.openshift.io/nodePoolCurrentConfigVersion"
+	targetConfigVersion  = "hypershift.openshift.io/nodePoolTargetConfigVersion"
+)
 
 var stepCounterMessage = regexp.MustCompile(`\d+ of \d+ completed`)
 
 // NodePoolReconciler publishes worker demand and observes available Machines.
 type NodePoolReconciler struct {
-	Client    client.Client
-	APIReader client.Reader
-	Scope     kube.Scope
+	Client          client.Client
+	APIReader       client.Reader
+	Scope           kube.Scope
+	ReleaseVersions map[string]string
 }
 
 // Reconcile supplies Agent-platform worker inputs and observes available capacity.
@@ -85,6 +91,7 @@ func (r *NodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
+	next := pool.DeepCopy()
 	cluster := &capiv1.Cluster{}
 	key := client.ObjectKey{Namespace: hc.Namespace + "-" + hc.Name, Name: hc.Spec.InfraID}
 
@@ -94,25 +101,46 @@ func (r *NodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	if err != nil {
-		return ctrl.Result{}, r.unknown(ctx, pool, err)
+		return ctrl.Result{}, r.unknown(ctx, pool, next, err)
 	}
 
 	if !hostedClusterOutput(cluster, hc) {
-		return ctrl.Result{}, r.unknown(ctx, pool, fmt.Errorf("CAPI Cluster belongs to another HostedCluster"))
+		return ctrl.Result{}, r.unknown(ctx, pool, next, fmt.Errorf("CAPI Cluster belongs to another HostedCluster"))
 	}
 
 	if paused, duration := reconciliationPaused(pool.Spec.PausedUntil); paused {
 		return ctrl.Result{RequeueAfter: duration}, r.pause(ctx, pool, cluster)
 	}
 
-	worker, err := r.inputs(ctx, pool, cluster)
-	if err != nil {
-		return ctrl.Result{}, r.unknown(ctx, pool, err)
+	return ctrl.Result{}, r.reconcileWorkers(ctx, pool, cluster)
+}
+
+// reconcileWorkers publishes versioned demand and observes worker capacity and health.
+func (r *NodePoolReconciler) reconcileWorkers(
+	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster,
+) error {
+	next := pool.DeepCopy()
+	targetVersion := r.ReleaseVersions[pool.Spec.Release.Image]
+	if targetVersion == "" {
+		cause := fmt.Errorf("release metadata unavailable for %q", pool.Spec.Release.Image)
+		setPoolCondition(next, hypershiftv1.NodePoolValidReleaseImageConditionType,
+			corev1.ConditionFalse, hypershiftv1.NodePoolValidationFailedReason, "Failed to get release image: "+cause.Error())
+
+		return errors.Join(cause, r.patchStatus(ctx, pool, next))
 	}
 
-	next := pool.DeepCopy()
+	setPoolCondition(next, hypershiftv1.NodePoolValidReleaseImageConditionType,
+		corev1.ConditionTrue, hypershiftv1.AsExpectedReason, "Using release image: "+pool.Spec.Release.Image)
+	setUpdatingVersionCondition(next, targetVersion)
 
-	next.Status.Replicas = worker.Status.AvailableReplicas
+	worker, rolloutChanged, err := r.inputs(ctx, pool, cluster, targetVersion)
+	if err != nil {
+		return r.unknown(ctx, pool, next, err)
+	}
+
+	if rolloutChanged {
+		return r.patchStatus(ctx, pool, next)
+	}
 
 	if condition := conditions.Get(worker, capiv1.ReadyCondition); condition != nil {
 		reason := condition.Reason
@@ -124,15 +152,13 @@ func (r *NodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	if err := r.observeMachines(ctx, next, worker); err != nil {
-		return ctrl.Result{}, r.unknown(ctx, pool, err)
+		return r.unknown(ctx, pool, next, err)
 	}
 
-	if equality.Semantic.DeepEqual(pool.Status, next.Status) {
-		return ctrl.Result{}, nil
-	}
+	observePoolVersion(next, worker, targetVersion)
+	next.Status.Replicas = worker.Status.AvailableReplicas
 
-	return ctrl.Result{}, r.Client.Status().Patch(ctx, next,
-		client.MergeFromWithOptions(pool, client.MergeFromWithOptimisticLock{}))
+	return r.patchStatus(ctx, pool, next)
 }
 
 // adoptPool establishes native parent ownership and protects the pool's teardown.
@@ -183,21 +209,25 @@ func (r *NodePoolReconciler) pause(ctx context.Context, pool *hypershiftv1.NodeP
 // inputs writes a template, bootstrap Secret and MachineSet for InPlace demand.
 // Upgrades and rolling replacement are outside this model.
 func (r *NodePoolReconciler) inputs(
-	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster,
-) (*capiv1.MachineSet, error) {
+	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster, targetVersion string,
+) (*capiv1.MachineSet, bool, error) {
 	if pool.Spec.Management.UpgradeType != hypershiftv1.UpgradeTypeInPlace {
-		return nil, fmt.Errorf("unsupported NodePool upgrade type %q", pool.Spec.Management.UpgradeType)
+		return nil, false, fmt.Errorf("unsupported NodePool upgrade type %q", pool.Spec.Management.UpgradeType)
+	}
+
+	if len(pool.Spec.Config) != 0 || len(pool.Spec.TuningConfig) != 0 {
+		return nil, false, fmt.Errorf("custom worker configuration is outside the release-only NodePool simulator model")
 	}
 
 	if err := r.ensureTemplate(ctx, pool, cluster); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if err := r.ensureBootstrap(ctx, pool, cluster); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return r.ensureWorkers(ctx, pool, cluster)
+	return r.ensureWorkers(ctx, pool, cluster, targetVersion)
 }
 
 // ensureTemplate keeps the pool's host selector on its original Cluster's template.
@@ -280,7 +310,7 @@ func (r *NodePoolReconciler) ensureBootstrap(
 	}
 
 	if current.DeletionTimestamp != nil {
-		return nil
+		return fmt.Errorf("bootstrap Secret is deleting")
 	}
 
 	next := current.DeepCopy()
@@ -298,11 +328,11 @@ func (r *NodePoolReconciler) ensureBootstrap(
 		client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))
 }
 
-// ensureWorkers publishes pool demand, selector and bootstrap references on the
-// original Cluster's MachineSet, retaining status and unrelated metadata.
+// ensureWorkers publishes demand and bootstrap references on the original Cluster's
+// MachineSet. Its boolean result identifies rollout transitions that need a later observation.
 func (r *NodePoolReconciler) ensureWorkers(
-	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster,
-) (*capiv1.MachineSet, error) {
+	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster, targetVersion string,
+) (*capiv1.MachineSet, bool, error) {
 	desired := &capiv1.MachineSet{
 		Namespace: cluster.Namespace, Name: pool.Name,
 		Annotations: map[string]string{kube.NodePoolAnnotation: pool.Namespace + "/" + pool.Name},
@@ -330,31 +360,45 @@ func (r *NodePoolReconciler) ensureWorkers(
 			},
 		},
 	}
+	// This release-only model keeps mutable Ignition credentials outside the rollout identity.
+	configID := fmt.Sprintf("%x", sha256.Sum256([]byte(targetVersion)))
+	desired.Spec.Template.Spec.Version = new(targetVersion)
+	desired.Annotations[targetConfigVersion] = configID
 	current := &capiv1.MachineSet{}
 
 	err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(desired), current)
 	if apierrors.IsNotFound(err) {
+		desired.Annotations[currentConfigVersion] = configID
 		setWorkerReplicas(pool, desired)
-		return desired, r.Client.Create(ctx, desired)
+		return desired, true, r.Client.Create(ctx, desired)
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if !nodePoolOutput(current, pool) {
-		return nil, fmt.Errorf("MachineSet belongs to another NodePool")
+		return nil, false, fmt.Errorf("MachineSet belongs to another NodePool")
 	}
 
 	if !matchesWorkerCluster(current, cluster) {
-		return nil, fmt.Errorf("MachineSet belongs to another Cluster incarnation")
+		return nil, false, fmt.Errorf("MachineSet belongs to another Cluster incarnation")
 	}
 
 	if current.DeletionTimestamp != nil {
-		return current, nil
+		return current, false, nil
+	}
+
+	if current.Spec.Template.Spec.Version == nil || *current.Spec.Template.Spec.Version != targetVersion {
+		return nil, false, fmt.Errorf("release upgrades are outside the NodePool simulator model")
+	}
+
+	if target := current.Annotations[targetConfigVersion]; target != "" && target != configID {
+		return nil, false, fmt.Errorf("configuration rollouts are outside the NodePool simulator model")
 	}
 
 	next := current.DeepCopy()
+	metav1.SetMetaDataAnnotation(&next.ObjectMeta, targetConfigVersion, configID)
 	next.Spec.ClusterName = desired.Spec.ClusterName
 	setWorkerReplicas(pool, next)
 
@@ -370,10 +414,15 @@ func (r *NodePoolReconciler) ensureWorkers(
 
 	if equality.Semantic.DeepEqual(current.Spec, next.Spec) && equality.Semantic.DeepEqual(current.Labels, next.Labels) &&
 		equality.Semantic.DeepEqual(current.Annotations, next.Annotations) {
-		return current, nil
+		return current, false, nil
 	}
 
-	return next, r.Client.Patch(ctx, next,
+	rolloutChanged := !equality.Semantic.DeepEqual(current.Spec.Template.Spec.Bootstrap.DataSecretName,
+		next.Spec.Template.Spec.Bootstrap.DataSecretName) ||
+		current.Spec.Template.Spec.InfrastructureRef.Name != next.Spec.Template.Spec.InfrastructureRef.Name ||
+		current.Annotations[targetConfigVersion] != next.Annotations[targetConfigVersion]
+
+	return next, rolloutChanged, r.Client.Patch(ctx, next,
 		client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))
 }
 
@@ -723,15 +772,46 @@ func setPoolCondition(pool *hypershiftv1.NodePool, kind string, status corev1.Co
 
 // unknown retains the measured worker count while marking both readiness
 // conditions Unknown. The original failure remains visible if the status write fails.
-func (r *NodePoolReconciler) unknown(ctx context.Context, pool *hypershiftv1.NodePool, cause error) error {
-	next := pool.DeepCopy()
+func (r *NodePoolReconciler) unknown(
+	ctx context.Context, pool, next *hypershiftv1.NodePool, cause error,
+) error {
 	setPoolCondition(next, "Ready", corev1.ConditionUnknown, "ObservationFailed", cause.Error())
 	setPoolCondition(next, "AllMachinesReady", corev1.ConditionUnknown, "ObservationFailed", cause.Error())
 
+	return errors.Join(cause, r.patchStatus(ctx, pool, next))
+}
+
+// patchStatus preserves concurrent writes and skips unchanged observations.
+func (r *NodePoolReconciler) patchStatus(ctx context.Context, pool, next *hypershiftv1.NodePool) error {
 	if equality.Semantic.DeepEqual(pool.Status, next.Status) {
-		return cause
+		return nil
 	}
 
-	return errors.Join(cause, r.Client.Status().Patch(ctx, next,
-		client.MergeFromWithOptions(pool, client.MergeFromWithOptimisticLock{})))
+	return r.Client.Status().Patch(ctx, next,
+		client.MergeFromWithOptions(pool, client.MergeFromWithOptimisticLock{}))
+}
+
+// observePoolVersion records the version after persisted rollout inputs converge.
+func observePoolVersion(pool *hypershiftv1.NodePool, set *capiv1.MachineSet, targetVersion string) {
+	if set.DeletionTimestamp != nil || set.Spec.Template.Spec.Version == nil ||
+		*set.Spec.Template.Spec.Version != targetVersion {
+		return
+	}
+
+	current := set.Annotations[currentConfigVersion]
+	if current != "" && current == set.Annotations[targetConfigVersion] {
+		pool.Status.Version = targetVersion
+	}
+}
+
+// setUpdatingVersionCondition compares the requested release with the last observed version.
+func setUpdatingVersionCondition(pool *hypershiftv1.NodePool, targetVersion string) {
+	status, message := corev1.ConditionFalse, ""
+	if pool.Status.Version != targetVersion {
+		status = corev1.ConditionTrue
+		message = fmt.Sprintf("Updating version in progress. Target version: %s", targetVersion)
+	}
+
+	setPoolCondition(pool, hypershiftv1.NodePoolUpdatingVersionConditionType,
+		status, hypershiftv1.AsExpectedReason, message)
 }

@@ -1,0 +1,62 @@
+---
+# Reads the shared fulfillment credential Secret and the trust-manager CA
+# bundle from the platform namespace, and fails when either is missing.
+# main.yaml includes this twice: lock-free, to decide whether the driver
+# namespace copies are current, and again under the install lock, so the
+# copies and the recorded identities come from one snapshot.
+- name: Read the shared fulfillment credential Secret
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_credentials_secret_name }}"
+  register: _csi_driver_install_fulfillment_secret_info
+  no_log: true
+
+- name: Require the shared fulfillment credential Secret
+  ansible.builtin.fail:
+    msg: >-
+      Secret {{ csi_driver_install_fulfillment_credentials_secret_name }} not found in
+      namespace {{ csi_driver_install_fulfillment_credentials_namespace }}. The hub driver
+      authenticates to fulfillment with the shared osac-controller client credentials;
+      osac-infra's create-controller-credentials hook must have provisioned them
+      (csi_driver_install_fulfillment_credentials_namespace /
+      csi_driver_install_fulfillment_credentials_secret_name select the source).
+  when: (_csi_driver_install_fulfillment_secret_info.resources | default([])) | length == 0
+
+# The CA bundle is public material, so these tasks need no no_log.
+- name: Read the fulfillment CA bundle ConfigMap
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+  register: _csi_driver_install_ca_bundle_info
+
+- name: Require the fulfillment CA bundle in the platform namespace
+  ansible.builtin.fail:
+    msg: >-
+      CA ConfigMap {{ csi_driver_install_fulfillment_credentials_namespace }}/{{ csi_driver_install_fulfillment_ca_bundle_config_map }}
+      is missing or has no non-empty key {{ csi_driver_install_fulfillment_ca_bundle_key }}. The hub
+      driver verifies fulfillment with this trust-manager bundle.
+  when: >-
+    (_csi_driver_install_ca_bundle_info.resources | default([])) | length == 0
+    or ((_csi_driver_install_ca_bundle_info.resources[0].data | default({}, true))[csi_driver_install_fulfillment_ca_bundle_key]
+        | default('')) | length == 0
+
+# The identities the controller's restart record compares against: the
+# Secret's resourceVersion, and a sha256 of the bundle content. The bundle is
+# keyed on content rather than its ConfigMap's resourceVersion because
+# trust-manager can rewrite the ConfigMap without changing the bundle, and
+# identical content must never restart anything. The sha256: prefix and the
+# string filter keep both values strings: templating would turn an all-digit
+# value into a number, which never equals the string annotation the API
+# returns.
+- name: Record the source identities of the credential and the CA bundle
+  ansible.builtin.set_fact:
+    _csi_driver_install_source_identities:
+      osac.openshift.io/fulfillment-credentials-version: >-
+        {{ _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion | string }}
+      osac.openshift.io/fulfillment-ca-bundle-digest: >-
+        sha256:{{ _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]
+                  | hash('sha256') }}

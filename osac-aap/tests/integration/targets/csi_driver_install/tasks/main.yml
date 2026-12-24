@@ -72,6 +72,19 @@
             name: osac
     - name: Create the shared fulfillment credential Secret fixture
       ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
+    # Stands in for trust-manager's bundle in the platform namespace; the
+    # role copies its key into the driver namespace. Not a real CA.
+    - name: Create the trust-manager CA bundle fixture
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: "fixture CA bundle for the csi_driver_install target\n"
     - name: Uninstall any pre-existing csi-driver release
       kubernetes.core.helm:
         name: csi-driver
@@ -388,6 +401,44 @@
           the driver namespace: {{ _driver_release_info.status['values'].controller | default({}) }}
         success_msg: "Fulfillment wiring reached the release values and the credential Secret was copied"
 
+    - name: Read the CA bundle ConfigMap copied into the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _copied_ca_bundle
+
+    - name: Read the csi-driver controller Deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: csi-driver-controller
+        namespace: osac-csi
+      register: _driver_controller_deployment
+
+    - name: Assert the controller mounts the CA bundle the role copied and records it
+      vars:
+        _ca_volumes: >-
+          {{ _driver_controller_deployment.resources[0].spec.template.spec.volumes
+             | selectattr('configMap', 'defined') | map(attribute='configMap') | list }}
+      ansible.builtin.assert:
+        that:
+          - _copied_ca_bundle.resources | length == 1
+          - >-
+            _copied_ca_bundle.resources[0].data
+            == {'bundle.pem': 'fixture CA bundle for the csi_driver_install target\n'}
+          - _ca_volumes | length == 1
+          - _ca_volumes[0].name == 'ca-bundle'
+          - _ca_volumes[0]['items'] | map(attribute='key') | list == ['bundle.pem']
+          - >-
+            _driver_controller_deployment.resources[0].metadata.annotations['osac.openshift.io/fulfillment-ca-bundle-digest']
+            == 'sha256:' ~ ('fixture CA bundle for the csi_driver_install target\n' | hash('sha256'))
+        fail_msg: >-
+          The controller must mount and record the CA bundle ConfigMap the role copied into
+          osac-csi: copied {{ _copied_ca_bundle.resources | length }}, volumes {{ _ca_volumes }}
+        success_msg: "The CA bundle was copied into osac-csi, and the controller mounts and records it"
+
 # ── Test 2: Second, identical dispatch is idempotent ──
 - name: "CSI Driver Install - Second dispatch (idempotent no-op)"
   hosts: localhost
@@ -586,9 +637,29 @@
             client-secret: "{{ _rotated_client_secret }}"
       no_log: true
 
+    - name: Rotate the fixture CA bundle before the converged dispatch
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: "rotated fixture CA bundle for the csi_driver_install target\n"
+
     - name: Call csi_driver_install role with only the node-local provider (lvms)
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
+
+    - name: Read the CA bundle copy in the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _rotated_ca_copy_check
 
     - name: Read installed csi-driver release after the lvms-only re-dispatch
       kubernetes.core.helm_info:
@@ -635,16 +706,40 @@
           - >-
             _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-credentials-version']
             == _rotated_source_check.resources[0].metadata.resourceVersion
+          - >-
+            _rotated_ca_copy_check.resources[0].data['bundle.pem']
+            == 'rotated fixture CA bundle for the csi_driver_install target\n'
+          - >-
+            _controller_after_rotation.resources[0].spec.template.metadata.annotations['osac.openshift.io/fulfillment-ca-bundle-digest']
+            == 'sha256:' ~ ('rotated fixture CA bundle for the csi_driver_install target\n' | hash('sha256'))
+          - >-
+            _controller_after_rotation.resources[0].metadata.annotations['osac.openshift.io/fulfillment-credentials-version']
+            == _rotated_source_check.resources[0].metadata.resourceVersion
+          - >-
+            _controller_after_rotation.resources[0].metadata.annotations['osac.openshift.io/fulfillment-ca-bundle-digest']
+            == 'sha256:' ~ ('rotated fixture CA bundle for the csi_driver_install target\n' | hash('sha256'))
         quiet: true
         fail_msg: >-
           The converged re-dispatch must skip the Helm upgrade yet refresh the rotated
-          credential copy and restart the controller
+          credential and CA bundle copies, restart the controller and record both
           (revision before={{ _driver_release_before_noop_dispatch.status.revision | default('none') }},
           after={{ _driver_release_after_noop_dispatch.status.revision | default('none') }}).
-        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and restarted the controller"
+        success_msg: "Converged re-dispatch skipped Helm, refreshed the credential and CA bundle and restarted the controller"
 
     - name: Restore the fixture fulfillment credential Secret
       ansible.builtin.include_tasks: fulfillment_secret_fixture.yml
+
+    - name: Restore the fixture CA bundle
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: "fixture CA bundle for the csi_driver_install target\n"
 
 # ── Test 4.7: A dispatch without complete fulfillment configuration must
 # fail at the role's fail-fast guard, before any cluster mutation: no

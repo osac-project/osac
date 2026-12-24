@@ -175,15 +175,10 @@
       {{ _map }}
   when: csi_driver_install_enabled | default(false) | bool
 
-# The driver namespace and the fulfillment credential refresh run on EVERY
-# enabled dispatch with a servable provider — not only when the Helm release
-# needs an upgrade — so a rotated osac-controller credential is re-copied on
-# the next converged dispatch instead of leaving the stale client-secret
-# mounted in osac-csi. Both applies are idempotent and lock-independent: the
-# namespace and Secret contents are fixed by the role's variables, with no
-# read-modify-write to serialize (unlike the vendorSockets accumulation,
-# which stays inside the install lock below). The vendor Service fail-fast
-# above still runs before any of this cluster mutation.
+# The driver namespace pre-create runs on every enabled dispatch with a
+# servable provider. It is idempotent and lock-independent: the namespace is
+# fixed by the role's variables. The vendor Service fail-fast above still runs
+# before any of this cluster mutation.
 #
 # The Node DaemonSet runs privileged (hostPath mount to /var/lib/kubelet) --
 # matches ensure_csi_backends.yaml's identical PSA labeling for the same reason.
@@ -214,60 +209,49 @@
     - _csi_driver_install_dispatched_servable | length > 0
 
 # The driver controller authenticates to fulfillment with the shared
-# osac-controller client. The chart mounts the Secret from the driver
-# namespace, while osac-infra's hook created it in the platform
-# namespace — copy it across on every dispatch so rotations propagate.
-# The Secret is cluster-shared (like the release itself), never
-# tenant-scoped, and the copy is idempotent.
-- name: Read the shared fulfillment credential Secret
+# osac-controller client, and verifies fulfillment and its issuer with the
+# trust-manager CA bundle. The chart mounts both from the driver namespace,
+# but osac-infra's hook creates the Secret, and trust-manager writes the
+# bundle, only in the platform namespaces (the Bundle's namespaceSelector in
+# osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh lists the
+# release, OSAC and Keycloak namespaces). The role copies both into the driver
+# namespace. Both are cluster-shared (like the release itself), never
+# tenant-scoped.
+#
+# These reads are lock-free and read-only. A dispatch whose copies and
+# recorded identities already match the sources changes nothing; any
+# difference makes the dispatch not converged, and the install block below
+# re-reads the sources, copies them and restarts the controller under the
+# install lock (see "Determine whether the controller runs the current
+# credential and CA bundle").
+- name: Read the fulfillment credential and CA bundle sources
+  ansible.builtin.include_tasks: read_sources.yaml
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+
+- name: Read the credential Secret copy in the driver namespace
   kubernetes.core.k8s_info:
     api_version: v1
     kind: Secret
-    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
+    namespace: "{{ csi_driver_install_namespace }}"
     name: "{{ csi_driver_install_fulfillment_credentials_secret_name }}"
-  register: _csi_driver_install_fulfillment_secret_info
+  register: _csi_driver_install_fulfillment_secret_copy
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
   no_log: true
 
-- name: Require the shared fulfillment credential Secret
-  ansible.builtin.fail:
-    msg: >-
-      Secret {{ csi_driver_install_fulfillment_credentials_secret_name }} not found in
-      namespace {{ csi_driver_install_fulfillment_credentials_namespace }}. The hub driver
-      authenticates to fulfillment with the shared osac-controller client credentials;
-      osac-infra's create-controller-credentials hook must have provisioned them
-      (csi_driver_install_fulfillment_credentials_namespace /
-      csi_driver_install_fulfillment_credentials_secret_name select the source).
+- name: Read the CA bundle copy in the driver namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ csi_driver_install_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+  register: _csi_driver_install_ca_bundle_copy
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
-    - (_csi_driver_install_fulfillment_secret_info.resources | default([])) | length == 0
-
-# The copy uses a snapshot read above. A concurrent rotation finishing
-# between that read and this apply can overwrite a fresher credential with
-# this dispatch's snapshot; the next dispatch re-reads the source and
-# self-heals, so the window is accepted rather than paying for a lock
-# around an idempotent apply (the vendorSockets read-modify-write, which
-# has no self-healing next-read, is what actually needs the lock below).
-- name: Copy the fulfillment credential Secret into the driver namespace
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: Secret
-      metadata:
-        name: "{{ csi_driver_install_fulfillment_credentials_secret_name }}"
-        namespace: "{{ csi_driver_install_namespace }}"
-        labels:
-          app.kubernetes.io/managed-by: osac-aap
-      type: "{{ _csi_driver_install_fulfillment_secret_info.resources[0].type | default('Opaque') }}"
-      data: "{{ _csi_driver_install_fulfillment_secret_info.resources[0].data }}"
-  when:
-    - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_servable | length > 0
-  no_log: true
 
 
 # Convergence pre-check (lock-free). Read the currently-deployed csi-driver
@@ -368,22 +352,16 @@
           {% endif -%}
           {{ _ns.ok | bool }}
 
-# The driver reads the credential Secret file once at startup, so a rotated
-# credential copied onto a converged release would never reach the running
-# controller: the Helm upgrade that would restart the pods is skipped. To
-# close that gap in a retry-safe way, the controller's pod template records
-# the identity (the source Secret's resourceVersion) of the credential it
-# was last started with. Every converged dispatch compares that recorded
-# identity with the source Secret read above: when they differ — a rotation
-# the running pods never picked up, a failed restart from an earlier
-# dispatch, or a missing record after a Helm upgrade replaced the template —
-# the comparison still fires, so patching the template annotation rolls the
-# pods and they re-read the credential. Keying on the comparison rather
-# than the copy task's changed status makes a failed patch retry cleanly:
-# the next dispatch sees the stale record again and patches once more. When
-# the record matches, the pods keep running undisturbed. The annotation is
-# dropped by the next Helm upgrade, which is harmless: an upgrade restarts
-# the pods regardless.
+# The driver reads the credential and the CA bundle files once at startup, so
+# a copy that changes under a converged release would never reach the running
+# controller. The controller Deployment's metadata records the identities of
+# the credential and bundle its pods were started with (see "Record what the
+# controller runs" in the install block). A converged dispatch checks, without
+# writing anything, that both copies equal the sources and that the record
+# matches them. Any difference — a rotation, a copy that is missing or
+# overwritten, a failed restart from an earlier dispatch, or no record yet —
+# makes the dispatch not converged, and the install block re-reads the
+# sources, copies them and restarts the controller under the install lock.
 - name: Read the controller Deployment on a converged dispatch
   kubernetes.core.k8s_info:
     api_version: apps/v1
@@ -429,36 +407,46 @@
     - _csi_driver_install_converged | default(false)
     - _csi_driver_install_controller_for_rotation.resources | default([]) | length != 1
 
-- name: Restart the controller when its recorded credential identity lags the source Secret
-  kubernetes.core.k8s:
-    state: patched
-    definition:
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: csi-driver-controller
-        namespace: "{{ csi_driver_install_namespace }}"
-      spec:
-        template:
-          metadata:
-            annotations:
-              osac.openshift.io/fulfillment-credentials-version: >-
-                {{ _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion }}
+- name: Determine whether the controller runs the current credential and CA bundle
+  ansible.builtin.set_fact:
+    _csi_driver_install_trust_current: >-
+      {% set _secret_copy = (_csi_driver_install_fulfillment_secret_copy.resources | default([])) -%}
+      {% set _ca_copy = (_csi_driver_install_ca_bundle_copy.resources | default([])) -%}
+      {% set _recorded = (_csi_driver_install_controller_for_rotation.resources[0].metadata.annotations
+                          | default({}, true)) -%}
+      {% set _key = csi_driver_install_fulfillment_ca_bundle_key -%}
+      {% set _ns = namespace(ok=(
+          _secret_copy | length == 1
+          and (_secret_copy[0].data | default({}, true))
+              == (_csi_driver_install_fulfillment_secret_info.resources[0].data | default({}, true))
+          and _ca_copy | length == 1
+          and (_ca_copy[0].data | default({}, true)).get(_key)
+              == _csi_driver_install_ca_bundle_info.resources[0].data[_key])) -%}
+      {% for _name, _identity in _csi_driver_install_source_identities.items() -%}
+      {% if (_recorded.get(_name) | default('') | string) != (_identity | string) -%}
+      {% set _ns.ok = false -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ _ns.ok | bool }}
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
     - _csi_driver_install_converged | default(false)
-    - _csi_driver_install_controller_for_rotation.resources | default([]) | length == 1
-    - >-
-      ((_csi_driver_install_controller_for_rotation.resources[0].spec.template.metadata.annotations
-        | default({})).get('osac.openshift.io/fulfillment-credentials-version') | default(''))
-      != _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion
+  no_log: true
+
+- name: Treat a changed credential or CA bundle as not converged
+  ansible.builtin.set_fact:
+    _csi_driver_install_converged: false
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - _csi_driver_install_converged | default(false)
+    - not (_csi_driver_install_trust_current | default(false) | bool)
 
 # Skipped entirely when zero csi-driver-servable providers are dispatched, and
 # when a dispatch is already fully converged (see the pre-check above). The
-# namespace pre-create and credential copy above already ran, so a converged
-# dispatch still refreshes those; only the lock, the Helm read-modify-write
-# and the upgrade are skipped. An lvms-only dispatch is NOT skipped: it
+# namespace pre-create above already ran; on a converged dispatch only the
+# lock, the copies, the Helm read-modify-write and the upgrade are skipped. An lvms-only dispatch is NOT skipped: it
 # installs the driver core with the "none" attach route and no vendor wiring —
 # the TopoLVM node plugin is already on the hub, so the driver's node plane
 # routes to its socket through the chart defaults.
@@ -514,6 +502,52 @@
     - name: Mark the lock as acquired by this dispatch
       ansible.builtin.set_fact:
         _csi_driver_install_lock_acquired: true
+
+    # Every write of the copies and of the controller's record happens here,
+    # under the install lock, from sources read under it. A dispatch that read
+    # the sources before a rotation therefore never writes its older snapshot
+    # over a newer one, and the record always names the copy the controller
+    # loads.
+    - name: Re-read the fulfillment credential and CA bundle sources under the install lock
+      ansible.builtin.include_tasks: read_sources.yaml
+
+    - name: Copy the fulfillment credential Secret into the driver namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ csi_driver_install_fulfillment_credentials_secret_name }}"
+            namespace: "{{ csi_driver_install_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+          type: "{{ _csi_driver_install_fulfillment_secret_info.resources[0].type | default('Opaque') }}"
+          data: "{{ _csi_driver_install_fulfillment_secret_info.resources[0].data }}"
+      no_log: true
+
+    - name: Copy the fulfillment CA bundle into the driver namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+            namespace: "{{ csi_driver_install_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+          data: >-
+            {{ {csi_driver_install_fulfillment_ca_bundle_key:
+                _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]} }}
+
+    - name: Read the controller Deployment before the Helm step
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: csi-driver-controller
+        namespace: "{{ csi_driver_install_namespace }}"
+      register: _csi_driver_install_controller_before
 
     - name: Check currently installed csi-driver release
       kubernetes.core.helm_info:
@@ -641,9 +675,8 @@
             vendorControllers: "{{ _csi_driver_install_controller_vendor_sockets }}"
             # The hub driver always talks to the real fulfillment service:
             # allowStub false makes the chart reject rendering without it.
-            # Credentials were copied into the driver namespace above; the CA
-            # bundle ConfigMap is trust-manager propagated into every
-            # namespace, including the driver's.
+            # The credential Secret and the CA bundle ConfigMap were copied
+            # into the driver namespace above.
             fulfillment: "{{ _csi_driver_install_expected_fulfillment }}"
           node:
             vendorSockets: "{{ _csi_driver_install_node_vendor_sockets }}"
@@ -673,6 +706,48 @@
         # deleted Deployment. force bypasses the change detection.
         force: "{{ _csi_driver_install_force_upgrade | default(false) | bool }}"
       register: _csi_driver_install_driver_result
+
+    - name: Read the controller Deployment after the Helm step
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: csi-driver-controller
+        namespace: "{{ csi_driver_install_namespace }}"
+      register: _csi_driver_install_controller_after
+
+    # The record lives on the Deployment's own metadata, so writing it never
+    # restarts a pod. The pods need a restart only when they may still hold
+    # files older than the copies above: the Deployment existed before this
+    # dispatch, its record differs from the sources, and the Helm step left its
+    # pod template unchanged. When Helm created the Deployment or changed its
+    # template, the new pods start after the copies and load them, so a second
+    # rollout would add nothing. One patch writes the record and, when needed,
+    # the same identities into the pod template, which rolls the pods once.
+    - name: Record what the controller runs, restarting it when it may hold older files
+      vars:
+        _before: "{{ _csi_driver_install_controller_before.resources | default([]) }}"
+        _after: "{{ _csi_driver_install_controller_after.resources | default([]) }}"
+        _restart: >-
+          {% set _ns = namespace(stale=false) -%}
+          {% if _before | length == 1 -%}
+          {% set _recorded = _before[0].metadata.annotations | default({}, true) -%}
+          {% for _name, _identity in _csi_driver_install_source_identities.items() -%}
+          {% if (_recorded.get(_name) | default('') | string) != (_identity | string) -%}
+          {% set _ns.stale = true -%}
+          {% endif -%}
+          {% endfor -%}
+          {% endif -%}
+          {{ (_ns.stale and _after | length == 1
+              and _before[0].spec.template == _after[0].spec.template) | bool }}
+      kubernetes.core.k8s:
+        state: patched
+        definition: >-
+          {{ {'apiVersion': 'apps/v1', 'kind': 'Deployment',
+              'metadata': {'name': 'csi-driver-controller', 'namespace': csi_driver_install_namespace,
+                           'annotations': _csi_driver_install_source_identities}}
+             | combine({'spec': {'template': {'metadata': {'annotations': _csi_driver_install_source_identities}}}}
+                       if _restart | bool else {}) }}
+      when: _csi_driver_install_controller_after.resources | default([]) | length == 1
 
   rescue:
     - name: Report OSAC CSI driver install failure

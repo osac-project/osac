@@ -217,11 +217,11 @@ func projectOnboardingComponent(
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
 		return OnboardingComponentStateSucceeded, condition.GetReason(), condition.GetMessage()
 	}
-	if attempt.Active {
-		return OnboardingComponentStateInProgress, "AttemptActive", "Onboarding attempt is active"
-	}
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED {
 		return OnboardingComponentStateFailed, condition.GetReason(), condition.GetMessage()
+	}
+	if attempt.Active {
+		return OnboardingComponentStateInProgress, "AttemptActive", "Onboarding attempt is active"
 	}
 	if reason := condition.GetReason(); reason == "" || reason == definition.pendingReason {
 		return OnboardingComponentStateInProgress, condition.GetReason(), condition.GetMessage()

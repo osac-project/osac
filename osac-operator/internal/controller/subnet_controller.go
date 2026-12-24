@@ -79,8 +79,10 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 			return waitResult(), nil
 		}
 		// With a network type the stored input carries the VirtualNetwork's
-		// l3_vni (EP #427): store nothing and launch nothing until it is recorded.
-		if hasKubernetes(vn) && vn.Status.NetworkType != "" && vn.Status.L3VNI == 0 {
+		// l3_vni (EP #427): store nothing and launch nothing until the Fabric
+		// create records it. A standalone NetworkClass has no Fabric Manager,
+		// so no l3_vni is ever recorded.
+		if hasFabric(vn) && hasKubernetes(vn) && vn.Status.NetworkType != "" && vn.Status.L3VNI == 0 {
 			networktask.SetProgressing(subnet, msgWaitingForL3VNI)
 			return waitResult(), nil
 		}
@@ -138,10 +140,17 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 			req.Accept = func(ctx context.Context, result networktask.Result) error {
 				return networktask.AcceptSegment(ctx, r.Engine.APIReader(), subnet, networkType, result)
 			}
-			return req, true
+			// A standalone NetworkClass runs only the Kubernetes create.
+			return req, hasFabric(subnet)
 		},
 		func() (networktask.Request, bool) {
 			req := taskRequest(subnet, kindSubnet, networktask.CreateSubnet, v1alpha1.NetworkJobManagerKubernetes, r.kubernetesVars(subnet, input))
+			// The Fabric create stores the input and the IPAM layout before the
+			// first status write. A standalone NetworkClass runs no Fabric
+			// create, so this one does.
+			if !hasFabric(subnet) {
+				req.BeforeLaunch = store
+			}
 			req.Slot = slot
 			req.Accept = func(_ context.Context, result networktask.Result) error {
 				return networktask.AcceptSubnetEligibility(subnet, result)
@@ -177,6 +186,9 @@ func (r *SubnetReconciler) fabricVars(subnet *v1alpha1.Subnet, input map[string]
 }
 
 func (r *SubnetReconciler) kubernetesVars(subnet *v1alpha1.Subnet, input map[string]any) map[string]any {
+	if subnet.Status.NetworkSegment == nil {
+		return input
+	}
 	return networktask.WithLaunchKeys(input, map[string]any{"network_segment": networktask.SegmentVars(subnet.Status.NetworkSegment)})
 }
 

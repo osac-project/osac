@@ -229,6 +229,7 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 	}
 
 	var reconcileErr error
+	projectedOnboardingStatus := false
 	if task.addFinalizer() {
 		// Persist both barriers before doing any external work.
 	} else if tenant.HasMetadata() && tenant.GetMetadata().HasDeletionTimestamp() {
@@ -243,9 +244,14 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 		reconcileErr = task.update(ctx)
 		tenant = task.tenant
 		task.applyOnboardingStatus(time.Now())
+		projectedOnboardingStatus = true
 	}
 
 	updateMask := r.maskCalculator.Calculate(oldTenant, tenant)
+	if projectedOnboardingStatus && controllers.UsingFallbackSnapshot(ctx) &&
+		!slices.Contains(updateMask.GetPaths(), "status.onboarded") {
+		updateMask.Paths = append(updateMask.GetPaths(), "status.onboarded")
+	}
 	if len(updateMask.GetPaths()) == 0 {
 		return reconcileErr
 	}

@@ -139,8 +139,10 @@ var _ = Describe("Network classes server", func() {
 				Expect(err.Error()).To(ContainSubstring(message))
 			},
 			Entry("missing title", func(o *privatev1.NetworkClass) { o.SetTitle("") }, "title"),
-			Entry("missing fabric manager", func(o *privatev1.NetworkClass) { o.SetFabricManager("") },
-				"fabric_manager"),
+			Entry("missing both managers", func(o *privatev1.NetworkClass) {
+				o.SetFabricManager("")
+				o.ClearK8SManager()
+			}, "fabric_manager"),
 			Entry("empty Kubernetes manager", func(o *privatev1.NetworkClass) { o.SetK8SManager("") },
 				"k8s_manager"),
 			Entry("missing defaults", func(o *privatev1.NetworkClass) { o.GetSpec().ClearDefaults() },
@@ -218,6 +220,43 @@ var _ = Describe("Network classes server", func() {
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
 			}.Build()
 			Expect(validator.Validate(request)).To(Succeed())
+		})
+
+		Describe("Kubernetes-only deployment", func() {
+			// standaloneObject is what the installer sends when global.networking.fabricManager
+			// is empty and global.networking.k8sManager selects the standalone manager.
+			standaloneObject := func() *privatev1.NetworkClass {
+				object := installerObject()
+				object.SetFabricManager("")
+				object.SetK8SManager("k8s_only")
+				object.GetSpec().SetEastWestCapabilities(nil)
+				return object
+			}
+
+			It("accepts an empty fabric_manager when a Kubernetes Manager is selected", func() {
+				object, err := create(standaloneObject())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(object.GetFabricManager()).To(BeEmpty())
+				Expect(object.GetK8SManager()).To(Equal("k8s_only"))
+				Expect(object.GetMetadata().GetName()).To(Equal("k8s-only"))
+				Expect(object.GetSpec().GetExternalIpProtocolPorts()).To(HaveLen(1))
+			})
+
+			It("rejects an empty fabric_manager without a Kubernetes Manager", func() {
+				object := standaloneObject()
+				object.ClearK8SManager()
+				_, err := create(object)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("fabric_manager"))
+			})
+
+			It("rejects an empty fabric_manager without an ExternalIP pair", func() {
+				object := standaloneObject()
+				object.GetSpec().SetExternalIpProtocolPorts(nil)
+				_, err := create(object)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("at least one pair"))
+			})
 		})
 
 		It("rejects a default range that overlaps an excluded range", func() {

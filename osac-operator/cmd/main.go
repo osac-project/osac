@@ -111,6 +111,7 @@ const (
 	// External fulfillment configuration passed to tenant-cluster AAP jobs
 	envFulfillmentEndpoint  = "OSAC_FULFILLMENT_ENDPOINT"
 	envFulfillmentIssuerURL = "OSAC_FULFILLMENT_ISSUER_URL"
+	envFulfillmentCredsNS   = "OSAC_FULFILLMENT_CREDENTIALS_NAMESPACE"
 
 	// Cluster (ClusterOrder) AAP template overrides
 	envIgnitionTrustIngressCA                       = "OSAC_IGNITION_TRUST_INGRESS_CA"
@@ -136,6 +137,12 @@ const (
 	// Per-ClusterOrder CSI install job
 	envCSIInstallEnabled           = "OSAC_CSI_INSTALL_ENABLED"
 	envCSIInstallProvisionTemplate = "OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE"
+
+	// Tenant storage-dispatch CSI driver install gate.
+	// Temporary rollout gate for the VMaaS CSI driver install; tracked for
+	// removal by OSAC-9424 once the full VMaaS volume lifecycle lands
+	// (StorageClass flip, per-tenant credentials, attach/detach).
+	envVMaaSCSIDriverInstallEnabled = "OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED"
 
 	// Job history configuration
 	envMaxJobHistory = "OSAC_MAX_JOB_HISTORY"
@@ -325,12 +332,13 @@ func createAAPProvider(
 	aapClient := aap.NewClient(aapURL, aapToken, aapInsecureSkipVerify)
 	fulfillmentEndpoint, fulfillmentIssuerURL := fulfillmentConfigFromEnv()
 	config := provisioning.ProviderConfig{
-		AAPClient:            aapClient,
-		ProvisionTemplate:    provisionTemplate,
-		DeprovisionTemplate:  deprovisionTemplate,
-		TemplatePrefix:       templatePrefix,
-		FulfillmentEndpoint:  fulfillmentEndpoint,
-		FulfillmentIssuerURL: fulfillmentIssuerURL,
+		AAPClient:                       aapClient,
+		ProvisionTemplate:               provisionTemplate,
+		DeprovisionTemplate:             deprovisionTemplate,
+		TemplatePrefix:                  templatePrefix,
+		FulfillmentEndpoint:             fulfillmentEndpoint,
+		FulfillmentIssuerURL:            fulfillmentIssuerURL,
+		FulfillmentCredentialsNamespace: os.Getenv(envFulfillmentCredsNS),
 	}
 
 	provider, err := provisioning.NewProvider(config)
@@ -498,6 +506,14 @@ func setupAddOnOperatorController(mgr mcmanager.Manager, maxJobHistory int) erro
 // for each Ready ClusterOrder.
 func csiInstallEnabled() bool {
 	return helpers.GetEnvWithDefault(envCSIInstallEnabled, false)
+}
+
+// vmaasCSIDriverInstallEnabled reports whether the storage controller passes
+// csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs, which
+// makes the osac.service.csi_driver_install role install the OSAC CSI driver
+// during tenant onboarding.
+func vmaasCSIDriverInstallEnabled() bool {
+	return helpers.GetEnvWithDefault(envVMaaSCSIDriverInstallEnabled, false)
 }
 
 // csiInstallProvisionTemplate returns the AAP template of the CSI install job:
@@ -824,6 +840,7 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		maxJobHistory,
 	)
 	reconciler.CSIInstallEnabled = csiInstallEnabled()
+	reconciler.VMaaSCSIDriverInstallEnabled = vmaasCSIDriverInstallEnabled()
 	if grpcConn != nil {
 		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
 		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)

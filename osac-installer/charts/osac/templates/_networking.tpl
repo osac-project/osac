@@ -24,7 +24,10 @@ Returns JSON {overlay, fabric, lbVip, explicit}.
 {{- else -}}
 {{- $services := include "osac.networking.enabledServices" . | fromJson -}}
 {{- $derived := list 0.0 1.0 0.0 -}}
-{{- if $networking.k8sManager -}}
+{{- if and $networking.k8sManager (not $networking.fabricManager) -}}
+  {{- /* Kubernetes-only profile: VMaaS only, no Fabric share. */ -}}
+  {{- $derived = list 1.0 0.0 0.0 -}}
+{{- else if $networking.k8sManager -}}
   {{- if $services.caas -}}{{- $derived = list 0.5 0.25 0.25 -}}
   {{- else if $services.bmaas -}}{{- $derived = list 0.5 0.5 0.0 -}}
   {{- else -}}{{- $derived = list 0.75 0.25 0.0 -}}
@@ -77,15 +80,28 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $networking := .Values.global.networking -}}
 {{- $services := include "osac.networking.enabledServices" . | fromJson -}}
 {{- $nc := $networking.networkClass | default dict -}}
-{{- /* A Kubernetes-only installation has no Fabric Manager, and the rest of the
-stack cannot resolve it yet: Fulfillment still requires fabric_manager and the
-operator resolves the Fabric Manager first. Reject the section until OSAC-7848
-and OSAC-7849 make the profile deployable. */}}
-{{- if $networking.kubernetesOnly -}}
-  {{- fail "global.networking.kubernetesOnly is not available yet: a Kubernetes-only installation needs standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849). Set global.networking.fabricManager and global.networking.k8sManager: cudn_evpn" -}}
-{{- end -}}
+{{- /* The Kubernetes-only profile is derived, never typed: an empty Fabric
+Manager with k8sManager k8s_only is the only selector (design IC-1). */}}
+{{- $standalone := and (not $networking.fabricManager) (eq ($networking.k8sManager | default "") "k8s_only") -}}
 {{- if not $networking.fabricManager -}}
-  {{- fail "global.networking.fabricManager is required: set it to the name in the Fabric Manager registration" -}}
+  {{- if not $standalone -}}
+    {{- fail "global.networking.fabricManager is required unless the installation is Kubernetes-only: set it to the name in the Fabric Manager registration, or set global.networking.k8sManager: k8s_only with an empty global.networking.fabricManager" -}}
+  {{- end -}}
+{{- else if eq ($networking.k8sManager | default "") "k8s_only" -}}
+  {{- fail "global.networking.k8sManager: k8s_only is the Kubernetes-only profile and requires an empty global.networking.fabricManager" -}}
+{{- end -}}
+{{- if $standalone -}}
+  {{- if not $networking.provisioningEnabled -}}
+    {{- fail "the Kubernetes-only profile requires global.networking.provisioningEnabled=true" -}}
+  {{- end -}}
+  {{- if $services.bmaas -}}
+    {{- fail "the Kubernetes-only profile does not support BMaaS: set global.services.bmaas.enabled=false" -}}
+  {{- end -}}
+  {{- if $services.caas -}}
+    {{- fail "the Kubernetes-only profile does not support CaaS: set global.services.caas.enabled=false" -}}
+  {{- end -}}
+{{- else if $networking.kubernetesOnly -}}
+  {{- fail "global.networking.kubernetesOnly applies only to the Kubernetes-only profile: set an empty global.networking.fabricManager with global.networking.k8sManager: k8s_only" -}}
 {{- end -}}
 {{- if and $services.vmaas (not $networking.k8sManager) -}}
   {{- fail "global.networking.k8sManager is required when VMaaS is enabled (set cudn_evpn)" -}}
@@ -217,6 +233,22 @@ and OSAC-7849 make the profile deployable. */}}
 {{- toJson $rules -}}
 {{- end -}}
 
+{{/*
+Inbound protocol and port pairs of a Kubernetes-only installation. The
+Kubernetes-only profile defaults to TCP/22; a Fabric-backed installation
+carries none. The list is rendered, not read from the schema default, because
+Helm applies no JSON Schema defaults.
+*/}}
+{{- define "osac.networking.externalIPProtocolPorts" -}}
+{{- $networking := .Values.global.networking -}}
+{{- $pairs := (($networking.kubernetesOnly | default dict).externalIPProtocolPorts) -}}
+{{- $standalone := and (not $networking.fabricManager) (eq ($networking.k8sManager | default "") "k8s_only") -}}
+{{- if and $standalone (not $pairs) -}}
+  {{- $pairs = list (dict "protocol" "TCP" "port" 22) -}}
+{{- end -}}
+{{- toJson ($pairs | default list) -}}
+{{- end -}}
+
 {{/* Input of the installer's NetworkClass step (files/network-class-step.py). */}}
 {{- define "osac.networking.stepInput" -}}
 {{- $networking := .Values.global.networking -}}
@@ -226,7 +258,7 @@ and OSAC-7849 make the profile deployable. */}}
 {{- $input := dict
   "fabric_manager" $networking.fabricManager
   "k8s_manager" ($networking.k8sManager | default "")
-  "external_ip_protocol_ports" ((($networking.kubernetesOnly | default dict).externalIPProtocolPorts) | default list)
+  "external_ip_protocol_ports" (include "osac.networking.externalIPProtocolPorts" . | fromJsonArray)
   "defaults" (dict
     "virtual_network_ipv4_cidr" $nc.defaults.virtualNetworkIPv4CIDR
     "subnet_ipv4_cidr" $nc.defaults.subnetIPv4CIDR

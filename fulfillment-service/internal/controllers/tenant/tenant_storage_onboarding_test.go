@@ -314,6 +314,38 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		Expect(tenants.updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.onboarded"))
 	})
 
+	It("persists an unchanged false aggregate from a fallback snapshot", func() {
+		observe(clientWith(object(metav1.ConditionFalse)))
+		check(pending)
+		saved := proto.Clone(tenants.updates[0].GetObject()).(*privatev1.Tenant)
+		Expect(saved.GetStatus().GetOnboarded()).To(BeFalse())
+		tenants.updates = nil
+
+		observe(clientWith(object(metav1.ConditionFalse)))
+		Expect(reconciler.Run(controllers.ContextWithFallbackSnapshot(ctx), saved)).To(Succeed())
+
+		Expect(tenants.updates).To(HaveLen(1))
+		Expect(tenants.updates[0].GetUpdateMask().GetPaths()).To(ConsistOf("status.onboarded"))
+		Expect(tenants.updates[0].GetObject().GetStatus().GetOnboarded()).To(BeFalse())
+
+		saved = proto.Clone(tenants.updates[0].GetObject()).(*privatev1.Tenant)
+		tenants.updates = nil
+		observe(clientWith(object(metav1.ConditionFalse)))
+		Expect(reconciler.Run(ctx, saved)).To(Succeed())
+		Expect(tenants.updates).To(BeEmpty())
+	})
+
+	It("preserves the saved aggregate during deletion from a fallback snapshot", func() {
+		tenant.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+		tenant.GetMetadata().SetFinalizers([]string{finalizers.TenantOnboarding})
+		tenant.GetStatus().SetOnboarded(true)
+
+		Expect(reconciler.Run(controllers.ContextWithFallbackSnapshot(ctx), tenant)).To(Succeed())
+
+		Expect(tenants.updates).To(BeEmpty())
+		Expect(tenant.GetStatus().GetOnboarded()).To(BeTrue())
+	})
+
 	It("preserves the saved aggregate during deletion", func() {
 		tenant.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
 		tenant.GetMetadata().SetFinalizers([]string{finalizers.TenantOnboarding})

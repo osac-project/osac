@@ -519,6 +519,30 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			To(Equal(OnboardingComponentStateFailed))
 	})
 
+	It("treats unavailable evidence as failed during an active attempt", func() {
+		conditions := successfulConditions()
+		conditions[3] = condition(
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
+			"CredentialPersistenceStatusUnknown",
+		)
+		now := time.Now()
+		attempts := map[OnboardingComponent]OnboardingAttemptEvidence{
+			OnboardingComponentBreakglass: {
+				ID:       "attempt-1",
+				Active:   true,
+				Deadline: timestamppb.New(now.Add(time.Minute)),
+			},
+		}
+
+		status := projector.Project(tenantWith(conditions...), attempts, now)
+
+		Expect(componentState(status, OnboardingComponentBreakglass)).
+			To(Equal(OnboardingComponentStateFailed))
+		Expect(status.State).To(Equal(OnboardingAggregateStateFailed))
+		Expect(status.Onboarded).To(BeFalse())
+	})
+
 	It("maps missing required evidence to failed", func() {
 		conditions := successfulConditions()[:3]
 

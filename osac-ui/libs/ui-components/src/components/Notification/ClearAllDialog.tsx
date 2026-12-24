@@ -26,11 +26,7 @@ const ClearAllDialog = ({
       onConfirm={onConfirm}
       onClose={onClose}
     >
-      <p>
-        {t(
-          'This dismisses every notification in your inbox and any announcements you can manage. This cannot be undone.',
-        )}
-      </p>
+      <p>{t('This dismisses every notification in your inbox. This cannot be undone.')}</p>
     </NotificationConfirmDialog>
   );
 };

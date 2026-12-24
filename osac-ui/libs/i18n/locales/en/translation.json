@@ -1626,7 +1626,7 @@
   "This dimension belongs to a service that is not enabled on this server.": "This dimension belongs to a service that is not enabled on this server.",
   "This dimension has no ceiling yet. The provider must set a default or override before this project limit can take effect.": "This dimension has no ceiling yet. The provider must set a default or override before this project limit can take effect.",
   "This dimension has no limit yet. The provider must set a default or override before a threshold can watch it.": "This dimension has no limit yet. The provider must set a default or override before a threshold can watch it.",
-  "This dismisses every notification in your inbox and any announcements you can manage. This cannot be undone.": "This dismisses every notification in your inbox and any announcements you can manage. This cannot be undone.",
+  "This dismisses every notification in your inbox. This cannot be undone.": "This dismisses every notification in your inbox. This cannot be undone.",
   "This external IP is being deleted.": "This external IP is being deleted.",
   "This feature is coming soon.": "This feature is coming soon.",
   "This field is required": "This field is required",

@@ -76,7 +76,7 @@ export const SecurityGroupsTable = ({
                 <SecurityGroupStatusLabel securityGroup={securityGroup} />
               </Td>
               <Td dataLabel={columnLabels.project}>
-                {securityGroup.metadata?.project || t('Default')}
+                {securityGroup.metadata?.project || t('Root')}
               </Td>
               <Td dataLabel={columnLabels.virtualNetwork}>
                 {virtualNetworkId ? (

@@ -6,11 +6,10 @@ import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v
 import type { SecurityGroup } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
-import { isDefaultNetworkingResource } from './networking';
 import { securityGroupDetailsPath } from './security-group-list-utils';
 import SecurityGroupDeleteConfirmModal from './SecurityGroupDeleteConfirmModal';
+import { securityGroupDeleteDisabledReason } from './securityGroupRuleUtils';
 import { useTranslation } from '../../hooks/useTranslation';
-import { defaultResourceDeleteReason } from '../../utils/networking';
 
 interface SecurityGroupActionsMenuProps {
   securityGroup: SecurityGroup;
@@ -23,8 +22,8 @@ const SecurityGroupActionsMenu = ({ securityGroup }: SecurityGroupActionsMenuPro
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const name = securityGroup.metadata?.name ?? securityGroup.id;
-  const isDefault = isDefaultNetworkingResource(securityGroup);
-  const canDelete = !isDefault;
+  const deleteDisabledReason = securityGroupDeleteDisabledReason(securityGroup, t);
+  const canDelete = deleteDisabledReason === undefined;
 
   return (
     <>
@@ -62,7 +61,7 @@ const SecurityGroupActionsMenu = ({ securityGroup }: SecurityGroupActionsMenuPro
             isDropdown
             value="delete"
             canDelete={canDelete}
-            disabledReason={isDefault ? defaultResourceDeleteReason(t) : undefined}
+            disabledReason={deleteDisabledReason}
             onClick={() => {
               if (!canDelete) {
                 return;

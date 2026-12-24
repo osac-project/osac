@@ -6,6 +6,7 @@ type SecurityGroupLocator =
         | 'button'
         | 'cell'
         | 'columnheader'
+        | 'dialog'
         | 'grid'
         | 'gridcell'
         | 'group'
@@ -44,13 +45,11 @@ export const SecurityGroupCreatePage = {
 } as const satisfies Record<string, SecurityGroupLocator>;
 
 export const SecurityGroupDetailPage = {
-  detailsTab: ['tab', { name: 'Details', exact: true }],
-  rulesTab: ['tab', { name: 'Rules', exact: true }],
   editRules: ['button', { name: 'Edit rules', exact: true }],
 } as const satisfies Record<string, SecurityGroupLocator>;
 
-export const SecurityGroupEditRulesPage = {
-  pageTitle: ['heading', { name: 'Edit rules', exact: true }],
+export const SecurityGroupEditRulesModal = {
+  dialog: ['dialog', { name: 'Edit rules', exact: true }],
   inboundSection: ['group', { name: 'Inbound rules', exact: true }],
   outboundSection: ['group', { name: 'Outbound rules', exact: true }],
   save: ['button', { name: 'Save', exact: true }],

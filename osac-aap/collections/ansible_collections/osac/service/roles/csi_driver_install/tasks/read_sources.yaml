@@ -48,10 +48,10 @@
 # Secret's resourceVersion, and a sha256 of the bundle content. The bundle is
 # keyed on content rather than its ConfigMap's resourceVersion because
 # trust-manager can rewrite the ConfigMap without changing the bundle, and
-# identical content must never restart anything. The sha256: prefix and the
-# string filter keep both values strings: templating would turn an all-digit
-# value into a number, which never equals the string annotation the API
-# returns.
+# identical content must never restart anything. Templating can turn an
+# all-digit resourceVersion into a number, so every use compares or writes
+# these through the string filter, and the sha256: prefix keeps the digest a
+# string.
 - name: Record the source identities of the credential and the CA bundle
   ansible.builtin.set_fact:
     _csi_driver_install_source_identities:

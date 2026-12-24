@@ -99,28 +99,44 @@ class Cluster:
     def __init__(self, tmp_path):
         self.tmp_path = tmp_path
         self.path = tmp_path / "cluster.json"
-        self.path.write_text(json.dumps({"objects": {}, "releases": {}, "rollouts": [], "writes": 0, "version": 0}))
+        self.path.write_text(json.dumps({"objects": {}, "releases": {}, "rollouts": [], "log": [], "version": 0}))
         self.positions = {}
         self.set_sources("client-secret-1", PEM)
+        self.put({"kind": "Service", "metadata": {"name": "vast-csi-controller", "namespace": "osac-csi-backends"},
+                  "spec": {"ports": [{"port": 50051}]}})
 
     def state(self):
         return json.loads(self.path.read_text())
 
-    def set_sources(self, client_secret, bundle):
+    def put(self, obj):
+        """Store obj as an outside writer would, with a new resourceVersion."""
         state = self.state()
-        for obj in ({"kind": "Secret", "type": "Opaque",
-                     "metadata": {"name": "fulfillment-controller-credentials", "namespace": "osac"},
-                     "data": {"client-id": b64("osac-controller"), "client-secret": b64(client_secret)}},
-                    {"kind": "ConfigMap", "metadata": {"name": "ca-bundle", "namespace": "osac"},
-                     "data": {"bundle.pem": bundle}}):
-            key = "|".join([obj["kind"], "osac", obj["metadata"]["name"]])
-            if (state["objects"].get(key) or {}).get("data") != obj["data"]:
-                state["version"] += 1
-                obj["metadata"]["resourceVersion"] = str(state["version"])
-                state["objects"][key] = obj
+        state["version"] += 1
+        obj["metadata"]["resourceVersion"] = str(state["version"])
+        state["objects"]["|".join([obj["kind"], obj["metadata"]["namespace"], obj["metadata"]["name"]])] = obj
         self.path.write_text(json.dumps(state))
 
-    def run(self, dispatch, until=None):
+    def get(self, kind, namespace, name):
+        return self.state()["objects"].get("|".join([kind, namespace, name]))
+
+    def set_sources(self, client_secret, bundle, **extra_keys):
+        secret_data = {"client-id": b64("osac-controller"), "client-secret": b64(client_secret),
+                       **{k: b64(v) for k, v in extra_keys.items()}}
+        if (self.get("Secret", "osac", "fulfillment-controller-credentials") or {}).get("data") != secret_data:
+            self.put({"kind": "Secret", "type": "Opaque", "data": secret_data,
+                      "metadata": {"name": "fulfillment-controller-credentials", "namespace": "osac"}})
+        if (self.get("ConfigMap", "osac", "ca-bundle") or {}).get("data") != {"bundle.pem": bundle}:
+            self.put({"kind": "ConfigMap", "data": {"bundle.pem": bundle},
+                      "metadata": {"name": "ca-bundle", "namespace": "osac"}})
+
+    def writes(self):
+        """Writes the role made, other than taking and releasing the install lock."""
+        return [kind for kind in self.state()["log"] if kind != "Lease"]
+
+    def revision(self):
+        return self.state()["releases"]["csi-driver"]["revision"]
+
+    def run(self, dispatch, until=None, **inputs):
         """Run dispatch from where it last stopped up to the top-level task named until (or the end)."""
         start = self.positions.get(dispatch, 0)
         stop = len(TASKS) if until is None else top_level_index(until)
@@ -131,7 +147,7 @@ class Cluster:
                        " | selectattr('key', 'match', '^_csi_driver_install') | items2dict | to_json }}"}}
         run_dir = self.tmp_path / f"{dispatch}-{start}"
         run_dir.mkdir()
-        result = ansible(run_dir, TASKS[start:stop] + [save], INPUTS, env={
+        result = ansible(run_dir, TASKS[start:stop] + [save], {**INPUTS, **inputs}, env={
             "ANSIBLE_COLLECTIONS_PATH": f"{FAKE_COLLECTIONS}:{OSAC_AAP / 'collections'}:{OSAC_AAP / 'vendor'}",
             "OSAC_CSI_FAKE_CLUSTER": str(self.path),
             "POD_NAMESPACE": "aap", "POD_NAME": f"job-{dispatch}", "POD_UID": f"uid-{dispatch}",
@@ -151,34 +167,92 @@ def cluster(tmp_path):
     return installed
 
 
-def test_a_fresh_install_rolls_the_controller_once(cluster):
-    assert cluster.state()["rollouts"] == [{"credential": b64("client-secret-1"), "ca": PEM}]
+CURRENT = {"credential": b64("client-secret-1"), "ca": PEM}
+VAST_AND_LVMS = [{"name": "default", "protocol": "nfs", "provider": "vast"},
+                 {"name": "local", "protocol": "block", "provider": "lvms"}]
+PURE = [{"name": "fast", "protocol": "block", "provider": "pure"}]
 
 
-def test_a_steady_dispatch_writes_nothing(cluster):
-    before = cluster.state()
+def test_a_fresh_install_ends_on_the_current_sources(cluster):
+    """Helm's install and then the record patch each roll the pods; both load the copies."""
+    assert cluster.state()["rollouts"] == [CURRENT, CURRENT]
+
+
+def test_a_steady_dispatch_writes_nothing_and_takes_no_lock(cluster):
+    log = cluster.state()["log"]
     cluster.run("steady")
-    after = cluster.state()
-    assert after["writes"] == before["writes"]
-    assert after["rollouts"] == before["rollouts"]
+    assert cluster.state()["log"] == log
 
 
 def test_a_changed_ca_bundle_alone_restarts_the_controller_once(cluster):
-    rollouts = len(cluster.state()["rollouts"])
+    rollouts, revision = len(cluster.state()["rollouts"]), cluster.revision()
     cluster.set_sources("client-secret-1", NEW_PEM)
     cluster.run("rotate")
     cluster.run("after")
     assert len(cluster.state()["rollouts"]) == rollouts + 1
     assert cluster.loaded() == {"credential": b64("client-secret-1"), "ca": NEW_PEM}
+    assert cluster.revision() == revision
 
 
 def test_a_changed_credential_alone_restarts_the_controller_once(cluster):
-    rollouts = len(cluster.state()["rollouts"])
+    rollouts, revision = len(cluster.state()["rollouts"]), cluster.revision()
     cluster.set_sources("client-secret-2", PEM)
     cluster.run("rotate")
     cluster.run("after")
     assert len(cluster.state()["rollouts"]) == rollouts + 1
     assert cluster.loaded() == {"credential": b64("client-secret-2"), "ca": PEM}
+    assert cluster.revision() == revision
+
+
+def test_a_rotation_leaves_a_release_with_vendors_this_dispatch_does_not_name_alone(tmp_path):
+    """The release carries vast, pure and lvms; an lvms-only dispatch after a
+    rotation must restart the controller without upgrading the release."""
+    cluster = Cluster(tmp_path)
+    cluster.run("vast", csi_driver_install_tiers=VAST_AND_LVMS)
+    cluster.run("pure", csi_driver_install_tiers=PURE)
+    rollouts, revision = len(cluster.state()["rollouts"]), cluster.revision()
+    cluster.set_sources("client-secret-1", NEW_PEM)
+    cluster.run("lvms")
+    assert cluster.revision() == revision
+    assert len(cluster.state()["rollouts"]) == rollouts + 1
+    assert cluster.loaded() == {"credential": b64("client-secret-1"), "ca": NEW_PEM}
+
+
+def test_an_extra_key_in_the_credential_copy_keeps_the_dispatch_steady(cluster):
+    """The copy is a merge that never removes a key; only the mounted keys count."""
+    copy = cluster.get("Secret", "osac-csi", "fulfillment-controller-credentials")
+    copy["data"]["retired-key"] = b64("old")
+    cluster.put(copy)
+    log = cluster.state()["log"]
+    cluster.run("steady")
+    assert cluster.state()["log"] == log
+
+
+def test_a_bundle_that_changes_with_an_upgrade_and_then_returns_ends_on_the_source(cluster):
+    """The CA rotates to X; it becomes Y in a dispatch that also upgrades the
+    release; then it returns to X. Helm keeps annotations added outside it, so
+    the controller must still end on X."""
+    x, y = NEW_PEM, PEM.replace("MIIB", "MIID")
+    cluster.set_sources("client-secret-1", x)
+    cluster.run("to-x")
+    cluster.set_sources("client-secret-1", y)
+    cluster.run("to-y", csi_driver_install_chart_version="0.0.1")
+    assert cluster.loaded() == {"credential": b64("client-secret-1"), "ca": y}
+    cluster.set_sources("client-secret-1", x)
+    cluster.run("back-to-x", csi_driver_install_chart_version="0.0.1")
+    assert cluster.loaded() == {"credential": b64("client-secret-1"), "ca": x}
+
+
+def test_a_stale_copy_under_a_matching_record_is_repaired_without_a_restart(cluster):
+    """The pods loaded the right bundle before the copy went stale, so only the copy is fixed."""
+    copy = cluster.get("ConfigMap", "osac-csi", "ca-bundle")
+    copy["data"]["bundle.pem"] = NEW_PEM
+    cluster.put(copy)
+    rollouts = len(cluster.state()["rollouts"])
+    cluster.run("repair")
+    assert cluster.get("ConfigMap", "osac-csi", "ca-bundle")["data"] == {"bundle.pem": PEM}
+    assert len(cluster.state()["rollouts"]) == rollouts
+    assert cluster.loaded() == CURRENT
 
 
 @pytest.mark.parametrize("rotated", [("client-secret-2", PEM), ("client-secret-1", NEW_PEM)],
@@ -201,7 +275,9 @@ def test_two_dispatches_that_both_see_a_rotation_restart_the_controller_once(clu
     cluster.set_sources("client-secret-2", NEW_PEM)
     cluster.run("A", until=INSTALL_BLOCK)
     cluster.run("B")
+    writes = cluster.writes()
     cluster.run("A")
+    assert cluster.writes() == writes, "the dispatch that waited for the lock must find nothing left to do"
     assert len(cluster.state()["rollouts"]) == rollouts + 1
     assert cluster.loaded() == {"credential": b64("client-secret-2"), "ca": NEW_PEM}
 
@@ -255,8 +331,8 @@ def test_a_missing_source_bundle_fails_clearly(tmp_path, data):
 def test_the_recorded_identities_are_strings(cluster):
     """Annotation values must reach the API as strings: templating can turn an
     all-digit resourceVersion into a number."""
-    deployment = cluster.state()["objects"]["Deployment|osac-csi|csi-driver-controller"]
-    recorded = deployment["metadata"]["annotations"]
+    deployment = cluster.get("Deployment", "osac-csi", "csi-driver-controller")
+    recorded = deployment["spec"]["template"]["metadata"]["annotations"]
     assert set(recorded) == {"osac.openshift.io/fulfillment-credentials-version",
                              "osac.openshift.io/fulfillment-ca-bundle-digest"}
     assert all(isinstance(value, str) for value in recorded.values()), recorded

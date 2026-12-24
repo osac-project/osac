@@ -1,0 +1,64 @@
+---
+# Decides whether the controller runs the current credential and CA bundle:
+# both driver-namespace copies equal the sources read by read_sources.yaml,
+# and the controller's pod template records the sources' identities. Only
+# reads. main.yaml includes this lock-free on a converged release, and again
+# under the install lock, so a dispatch that waited for the lock does nothing
+# when another one already brought everything up to date.
+- name: Read the credential Secret copy in the driver namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: "{{ csi_driver_install_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_credentials_secret_name }}"
+  register: _csi_driver_install_fulfillment_secret_copy
+  no_log: true
+
+- name: Read the CA bundle copy in the driver namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ csi_driver_install_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+  register: _csi_driver_install_ca_bundle_copy
+
+- name: Read the controller Deployment
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: csi-driver-controller
+    namespace: "{{ csi_driver_install_namespace }}"
+  register: _csi_driver_install_controller_for_rotation
+
+# Only the keys the chart mounts are compared: the copy is applied as a merge
+# that never removes a key, so a whole-data comparison would never settle
+# once the source gained an extra key.
+- name: Determine whether the controller runs the current credential and CA bundle
+  ansible.builtin.set_fact:
+    _csi_driver_install_trust_current: >-
+      {% set _source = _csi_driver_install_fulfillment_secret_info.resources[0].data | default({}, true) -%}
+      {% set _secret_copy = _csi_driver_install_fulfillment_secret_copy.resources | default([]) -%}
+      {% set _ca_copy = _csi_driver_install_ca_bundle_copy.resources | default([]) -%}
+      {% set _deployment = _csi_driver_install_controller_for_rotation.resources | default([]) -%}
+      {% set _ca_key = csi_driver_install_fulfillment_ca_bundle_key -%}
+      {% set _ns = namespace(ok=(_secret_copy | length == 1 and _ca_copy | length == 1 and _deployment | length == 1)) -%}
+      {% if _ns.ok -%}
+      {% for _key in [csi_driver_install_fulfillment_credentials_client_id_key,
+                      csi_driver_install_fulfillment_credentials_client_secret_key] -%}
+      {% if (_secret_copy[0].data | default({}, true)).get(_key) != _source.get(_key) -%}
+      {% set _ns.ok = false -%}
+      {% endif -%}
+      {% endfor -%}
+      {% if (_ca_copy[0].data | default({}, true)).get(_ca_key)
+            != _csi_driver_install_ca_bundle_info.resources[0].data[_ca_key] -%}
+      {% set _ns.ok = false -%}
+      {% endif -%}
+      {% set _recorded = _deployment[0].spec.template.metadata.annotations | default({}, true) -%}
+      {% for _name, _identity in _csi_driver_install_source_identities.items() -%}
+      {% if (_recorded.get(_name) | default('') | string) != (_identity | string) -%}
+      {% set _ns.ok = false -%}
+      {% endif -%}
+      {% endfor -%}
+      {% endif -%}
+      {{ _ns.ok | bool }}
+  no_log: true

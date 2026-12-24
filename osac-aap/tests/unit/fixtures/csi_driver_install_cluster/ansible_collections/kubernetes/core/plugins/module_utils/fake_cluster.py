@@ -1,8 +1,8 @@
 # Test-only in-memory cluster for csi_driver_install, stored as JSON in the
-# file named by OSAC_CSI_FAKE_CLUSTER. Every write bumps "writes". Every
-# controller Deployment pod template change is a rollout: it appends what the
-# new pods load, the credential Secret and CA bundle copies in the driver
-# namespace at that moment.
+# file named by OSAC_CSI_FAKE_CLUSTER. Every write appends its kind to "log".
+# Every controller Deployment pod template change is a rollout: it appends
+# what the new pods load, the credential Secret and CA bundle copies in the
+# driver namespace at that moment.
 
 import copy
 import json
@@ -44,7 +44,7 @@ def put(state, obj):
     state["version"] += 1
     meta["resourceVersion"] = str(state["version"])
     state["objects"][object_key] = obj
-    state["writes"] += 1
+    state["log"].append(obj.get("kind"))
     if obj.get("kind") == "Deployment" and meta.get("name") == CONTROLLER:
         old_template = (previous or {}).get("spec", {}).get("template")
         if previous is None or old_template != obj.get("spec", {}).get("template"):

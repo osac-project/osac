@@ -176,6 +176,9 @@ func (s *PrivateClustersServer) prepareClusterVersionChange(ctx context.Context,
 		return clusterUpgradeNotAdmissible(current.GetStatus())
 	}
 
+	if observation != nil && observation.busy {
+		return grpcstatus.Error(grpccodes.Unavailable, "live release observation is busy; retry the cluster upgrade")
+	}
 	participants := participatingClusterNodeSetNames(current, candidate)
 	controlPlaneCurrent, allCurrent := observation.payloadAtTarget(current, participants)
 	if allCurrent {

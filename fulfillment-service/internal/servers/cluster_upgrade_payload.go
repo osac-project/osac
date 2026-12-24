@@ -73,6 +73,7 @@ type clusterUpgradeObservation struct {
 	hubID    string
 	deadline time.Time
 	nodeSets map[string]bool
+	busy     bool
 }
 
 // payloadAtTarget applies the live observation only to the row revision it read
@@ -105,7 +106,7 @@ func (s *PrivateClustersServer) observeClusterUpgrade(ctx context.Context, reque
 	case clusterUpgradeProbeSlots <- struct{}{}:
 		defer func() { <-clusterUpgradeProbeSlots }()
 	default:
-		return nil
+		return &clusterUpgradeObservation{busy: true}
 	}
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {

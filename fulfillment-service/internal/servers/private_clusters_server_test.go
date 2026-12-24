@@ -6646,6 +6646,28 @@ var _ = Describe("Private clusters server", func() {
 					Expect(proto.Equal(after.GetObject(), before.GetObject())).To(BeTrue())
 				})
 
+				It("asks the caller to retry when all live probe slots are in use", func() {
+					useHub(hostedCluster, controlPlane, compute, gpu)
+					for range cap(clusterUpgradeProbeSlots) {
+						clusterUpgradeProbeSlots <- struct{}{}
+					}
+					DeferCleanup(func() {
+						for range cap(clusterUpgradeProbeSlots) {
+							<-clusterUpgradeProbeSlots
+						}
+					})
+					before, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+
+					response, err := requestVersion(targetID, nil)
+
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+					Expect(response).To(BeNil())
+					after, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(proto.Equal(after.GetObject(), before.GetObject())).To(BeTrue())
+				})
+
 				It("uses only retained node sets to decide if there is work to do", func() {
 					Expect(unstructured.SetNestedField(gpu.Object, "4.21.0", "status", "version")).To(Succeed())
 					useHub(hostedCluster, controlPlane, compute, gpu)

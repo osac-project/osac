@@ -17,16 +17,21 @@ HELM_BIN=${HELM_BIN:-helm}
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
-# Render the osac chart and extract the notifications Deployment's pod
-# securityContext block.
+# Render the osac chart and extract the notifications Deployment's pod-level
+# securityContext block. Match the Deployment by its component label: in the
+# umbrella render the bare name "osac-notifications" is the KafkaUser, while
+# the Deployment is "osac-osac-notifications". Anchor on the six-space
+# securityContext key so only the pod-level block under spec.template.spec is
+# captured, never a container's securityContext.
 render_notifications_security_context() {
   local values_file=$1
   shift
   "${HELM_BIN}" template osac "${OSAC_CHART}" --values "${values_file}" "$@" \
     | awk '
-      /^kind:/{found=0}
-      /^  name: osac-notifications$/{found=1}
-      found && /securityContext:/{sc=1; indent=0; next}
+      /^kind:/{found=0; deployment=0}
+      /^kind: Deployment$/{deployment=1}
+      deployment && /app.kubernetes.io\/component: notifications/{found=1}
+      found && /^      securityContext:$/{sc=1; indent=0; next}
       sc{
         match($0, /^[[:space:]]*/)
         if(indent==0){indent=RLENGTH}

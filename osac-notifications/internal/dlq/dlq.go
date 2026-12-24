@@ -43,7 +43,7 @@ func NewKafkaPublisher(producer sarama.SyncProducer) *KafkaPublisher {
 
 // TopicForTenant returns the DLQ topic for a tenant.
 func TopicForTenant(tenant string) string {
-	return cevent.TopicPrefix + "dlq." + tenant
+	return cevent.TopicPrefix() + "dlq." + tenant
 }
 
 // Publish sends payload to the tenant DLQ topic with a reason header.

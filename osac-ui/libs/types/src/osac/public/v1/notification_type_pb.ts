@@ -39,7 +39,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/notification_type.proto.
  */
 export const file_osac_public_v1_notification_type: GenFile = /*@__PURE__*/
-  fileDesc("CiZvc2FjL3B1YmxpYy92MS9ub3RpZmljYXRpb25fdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEioAMKG05vdGlmaWNhdGlvbk9iamVjdFJlZmVyZW5jZRIzCgdjbHVzdGVyGAEgASgLMiAub3NhYy5wdWJsaWMudjEuQ2x1c3RlclJlZmVyZW5jZUgAEkQKEGNvbXB1dGVfaW5zdGFuY2UYAiABKAsyKC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VSZWZlcmVuY2VIABJJChNiYXJlX21ldGFsX2luc3RhbmNlGAMgASgLMioub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VSZWZlcmVuY2VIABIxCgZzdWJuZXQYBCABKAsyHy5vc2FjLnB1YmxpYy52MS5TdWJuZXRSZWZlcmVuY2VIABJCCg92aXJ0dWFsX25ldHdvcmsYBSABKAsyJy5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya1JlZmVyZW5jZUgAEjoKC2V4dGVybmFsX2lwGAYgASgLMiMub3NhYy5wdWJsaWMudjEuRXh0ZXJuYWxJUFJlZmVyZW5jZUgAQggKBm9iamVjdCL7BAoQTm90aWZpY2F0aW9uU3BlYxI+CgRraW5kGAEgASgOMiAub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uS2luZEIO4kEBBbpIB4IBBBABIAASRgoIc2V2ZXJpdHkYAiABKA4yJC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25TZXZlcml0eUIO4kEBBbpIB4IBBBABIAASQQoEdHlwZRgDIAEoCUIz4kEBBbpILHIqMiheb3NhY1wubm90aWZpY2F0aW9uXC5bYS16XStcLlthLXowLTlfXSskEhQKBnNvdXJjZRgEIAEoCUIE4kEBBRIaCgxyZWNpcGllbnRfaWQYBSABKAlCBOJBAQUSPgoFc2NvcGUYBiABKA4yIS5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25TY29wZUIM4kEBBbpIBYIBAhABEhoKBXRpdGxlGAcgASgJQgviQQEFukgEcgIQARIZCgtkZXNjcmlwdGlvbhgIIAEoCUIE4kEBBRJBCgZvYmplY3QYCSABKAsyKy5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25PYmplY3RSZWZlcmVuY2VCBOJBAQUSRAoHZGV0YWlscxgKIAMoCzItLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvblNwZWMuRGV0YWlsc0VudHJ5QgTiQQEFEjoKBXN0YXRlGAsgASgOMiEub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uU3RhdGVCCLpIBYIBAhABGi4KDERldGFpbHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIoYBCgxOb3RpZmljYXRpb24SCgoCaWQYASABKAkSMgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YUIGukgDyAEBEjYKBHNwZWMYAyABKAsyIC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25TcGVjQga6SAPIAQEqzwEKEE5vdGlmaWNhdGlvbktpbmQSIQodTk9USUZJQ0FUSU9OX0tJTkRfVU5TUEVDSUZJRUQQABIbChdOT1RJRklDQVRJT05fS0lORF9FVkVOVBABEhsKF05PVElGSUNBVElPTl9LSU5EX1FVT1RBEAISGwoXTk9USUZJQ0FUSU9OX0tJTkRfTUVURVIQAxIdChlOT1RJRklDQVRJT05fS0lORF9CSUxMSU5HEAQSIgoeTk9USUZJQ0FUSU9OX0tJTkRfQU5OT1VOQ0VNRU5UEAUqpAEKFE5vdGlmaWNhdGlvblNldmVyaXR5EiUKIU5PVElGSUNBVElPTl9TRVZFUklUWV9VTlNQRUNJRklFRBAAEh4KGk5PVElGSUNBVElPTl9TRVZFUklUWV9JTkZPEAESIQodTk9USUZJQ0FUSU9OX1NFVkVSSVRZX1dBUk5JTkcQAhIiCh5OT1RJRklDQVRJT05fU0VWRVJJVFlfQ1JJVElDQUwQAyp3ChFOb3RpZmljYXRpb25TY29wZRIiCh5OT1RJRklDQVRJT05fU0NPUEVfVU5TUEVDSUZJRUQQABIdChlOT1RJRklDQVRJT05fU0NPUEVfVEVOQU5UEAESHwobTk9USUZJQ0FUSU9OX1NDT1BFX1BMQVRGT1JNEAIqcwoRTm90aWZpY2F0aW9uU3RhdGUSIgoeTk9USUZJQ0FUSU9OX1NUQVRFX1VOU1BFQ0lGSUVEEAASHQoZTk9USUZJQ0FUSU9OX1NUQVRFX1VOUkVBRBABEhsKF05PVElGSUNBVElPTl9TVEFURV9SRUFEEAJiBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_baremetal_instance_type, file_osac_public_v1_cluster_type, file_osac_public_v1_compute_instance_type, file_osac_public_v1_external_ip_type, file_osac_public_v1_metadata_type, file_osac_public_v1_subnet_type, file_osac_public_v1_virtual_network_type]);
+  fileDesc("CiZvc2FjL3B1YmxpYy92MS9ub3RpZmljYXRpb25fdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEioAMKG05vdGlmaWNhdGlvbk9iamVjdFJlZmVyZW5jZRIzCgdjbHVzdGVyGAEgASgLMiAub3NhYy5wdWJsaWMudjEuQ2x1c3RlclJlZmVyZW5jZUgAEkQKEGNvbXB1dGVfaW5zdGFuY2UYAiABKAsyKC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VSZWZlcmVuY2VIABJJChNiYXJlX21ldGFsX2luc3RhbmNlGAMgASgLMioub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VSZWZlcmVuY2VIABIxCgZzdWJuZXQYBCABKAsyHy5vc2FjLnB1YmxpYy52MS5TdWJuZXRSZWZlcmVuY2VIABJCCg92aXJ0dWFsX25ldHdvcmsYBSABKAsyJy5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya1JlZmVyZW5jZUgAEjoKC2V4dGVybmFsX2lwGAYgASgLMiMub3NhYy5wdWJsaWMudjEuRXh0ZXJuYWxJUFJlZmVyZW5jZUgAQggKBm9iamVjdCL7BAoQTm90aWZpY2F0aW9uU3BlYxI+CgRraW5kGAEgASgOMiAub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uS2luZEIO4kEBBbpIB4IBBBABIAASRgoIc2V2ZXJpdHkYAiABKA4yJC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25TZXZlcml0eUIO4kEBBbpIB4IBBBABIAASQQoEdHlwZRgDIAEoCUIz4kEBBbpILHIqMiheb3NhY1wubm90aWZpY2F0aW9uXC5bYS16XStcLlthLXowLTlfXSskEhQKBnNvdXJjZRgEIAEoCUIE4kEBBRIaCgxyZWNpcGllbnRfaWQYBSABKAlCBOJBAQUSPgoFc2NvcGUYBiABKA4yIS5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25TY29wZUIM4kEBBbpIBYIBAhABEhoKBXRpdGxlGAcgASgJQgviQQEFukgEcgIQARIZCgtkZXNjcmlwdGlvbhgIIAEoCUIE4kEBBRJBCgZvYmplY3QYCSABKAsyKy5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25PYmplY3RSZWZlcmVuY2VCBOJBAQUSRAoHZGV0YWlscxgKIAMoCzItLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvblNwZWMuRGV0YWlsc0VudHJ5QgTiQQEFEjoKBXN0YXRlGAsgASgOMiEub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uU3RhdGVCCLpIBYIBAhABGi4KDERldGFpbHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIoYBCgxOb3RpZmljYXRpb24SCgoCaWQYASABKAkSMgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YUIGukgDyAEBEjYKBHNwZWMYAyABKAsyIC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25TcGVjQga6SAPIAQEqsgEKEE5vdGlmaWNhdGlvbktpbmQSIQodTk9USUZJQ0FUSU9OX0tJTkRfVU5TUEVDSUZJRUQQABIbChdOT1RJRklDQVRJT05fS0lORF9FVkVOVBABEhsKF05PVElGSUNBVElPTl9LSU5EX1FVT1RBEAISHQoZTk9USUZJQ0FUSU9OX0tJTkRfQklMTElORxADEiIKHk5PVElGSUNBVElPTl9LSU5EX0FOTk9VTkNFTUVOVBAEKqQBChROb3RpZmljYXRpb25TZXZlcml0eRIlCiFOT1RJRklDQVRJT05fU0VWRVJJVFlfVU5TUEVDSUZJRUQQABIeChpOT1RJRklDQVRJT05fU0VWRVJJVFlfSU5GTxABEiEKHU5PVElGSUNBVElPTl9TRVZFUklUWV9XQVJOSU5HEAISIgoeTk9USUZJQ0FUSU9OX1NFVkVSSVRZX0NSSVRJQ0FMEAMqdwoRTm90aWZpY2F0aW9uU2NvcGUSIgoeTk9USUZJQ0FUSU9OX1NDT1BFX1VOU1BFQ0lGSUVEEAASHQoZTk9USUZJQ0FUSU9OX1NDT1BFX1RFTkFOVBABEh8KG05PVElGSUNBVElPTl9TQ09QRV9QTEFURk9STRACKnMKEU5vdGlmaWNhdGlvblN0YXRlEiIKHk5PVElGSUNBVElPTl9TVEFURV9VTlNQRUNJRklFRBAAEh0KGU5PVElGSUNBVElPTl9TVEFURV9VTlJFQUQQARIbChdOT1RJRklDQVRJT05fU1RBVEVfUkVBRBACYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_baremetal_instance_type, file_osac_public_v1_cluster_type, file_osac_public_v1_compute_instance_type, file_osac_public_v1_external_ip_type, file_osac_public_v1_metadata_type, file_osac_public_v1_subnet_type, file_osac_public_v1_virtual_network_type]);
 
 /**
  * Optional reference to a related API object (for deep links and visibility).
@@ -117,7 +117,8 @@ export const NotificationObjectReferenceSchema: GenMessage<NotificationObjectRef
  */
 export type NotificationSpec = Message<"osac.public.v1.NotificationSpec"> & {
   /**
-   * EVENT, QUOTA, METER, or BILLING for a per-user inbox item, or ANNOUNCEMENT for a tenant/platform banner.
+   * EVENT, QUOTA, or BILLING for a per-user inbox item, or ANNOUNCEMENT for a
+   * tenant/platform banner.
    *
    * @generated from field: osac.public.v1.NotificationKind kind = 1;
    */
@@ -138,16 +139,18 @@ export type NotificationSpec = Message<"osac.public.v1.NotificationSpec"> & {
   type: string;
 
   /**
-   * Producer of an EVENT notification. Example: `osac-fulfillment`,
-   * `osac-metering`. Empty for ANNOUNCEMENT.
+   * Producer of an EVENT notification. Example: `osac-fulfillment`.
+   * Empty for ANNOUNCEMENT.
    *
    * @generated from field: string source = 4;
    */
   source: string;
 
   /**
-   * OSAC user id of the inbox recipient. Empty for ANNOUNCEMENT.
-   * Example: recipient_id = "user-123".
+   * Login username of the inbox recipient; the inbox matches it against the
+   * caller's login. Empty for master announcements; announcement copies carry
+   * the recipient's username here.
+   * Example: recipient_id = "alice".
    *
    * @generated from field: string recipient_id = 5;
    */
@@ -278,25 +281,18 @@ export enum NotificationKind {
   QUOTA = 2,
 
   /**
-   * A metering notification.
-   *
-   * @generated from enum value: NOTIFICATION_KIND_METER = 3;
-   */
-  METER = 3,
-
-  /**
    * A billing notification.
    *
-   * @generated from enum value: NOTIFICATION_KIND_BILLING = 4;
+   * @generated from enum value: NOTIFICATION_KIND_BILLING = 3;
    */
-  BILLING = 4,
+  BILLING = 3,
 
   /**
    * An announcement banner.
    *
-   * @generated from enum value: NOTIFICATION_KIND_ANNOUNCEMENT = 5;
+   * @generated from enum value: NOTIFICATION_KIND_ANNOUNCEMENT = 4;
    */
-  ANNOUNCEMENT = 5,
+  ANNOUNCEMENT = 4,
 }
 
 /**

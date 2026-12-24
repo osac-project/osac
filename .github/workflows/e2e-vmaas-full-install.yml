@@ -88,7 +88,49 @@ on:
         default: "main"
 
 jobs:
+  # The hub csi-driver install runs the chart of the commit under test, so it
+  # must also run that commit's driver image. Build it only for a commit whose
+  # umbrella schema accepts aap.csiCharts.driver.image: this workflow runs from
+  # the default branch, and an older commit would reject the image override.
+  # Reads the schema as data through the API; no PR code is checked out or run.
+  csi-driver-component:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      component: ${{ steps.decide.outputs.component }}
+    steps:
+      - name: Decide whether to build the csi-driver image
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ inputs.repo || github.repository }}
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          SCHEMA_PATH=osac-installer/charts/osac/values.schema.json
+          if ! schema=$(gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/${REPO}/contents/${SCHEMA_PATH}?ref=${SHA}"); then
+            echo "::error::Could not read ${SCHEMA_PATH} of ${REPO}@${SHA}" >&2
+            exit 1
+          fi
+          if ! accepts=$(jq '
+              (.properties.aap.properties.csiCharts.properties.driver.properties // {})
+              | has("image")' <<<"${schema}") || [[ "${accepts}" != true && "${accepts}" != false ]]; then
+            echo "::error::${SCHEMA_PATH} of ${REPO}@${SHA} is not a readable JSON schema" >&2
+            exit 1
+          fi
+          component=""
+          if [[ "${accepts}" == "true" ]]; then
+            component=", $(jq -nc --arg repo "${REPO}" --arg sha "${SHA}" '{repo: $repo, ref: $sha,
+              containerfile: "osac-csi-driver/Containerfile", context: ".",
+              imageKey: "aap.csiCharts.driver.image.repository"}')"
+          fi
+          echo "Build the csi-driver image: ${accepts}"
+          echo "component=${component}" >> "${GITHUB_OUTPUT}"
+
   e2e-vmaas-full-install:
+    needs: [csi-driver-component]
     permissions:
       contents: read
       # The called workflow declares it for the AI diagnostic and the secrets; a called workflow's job
@@ -140,7 +182,7 @@ jobs:
         { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.configAsCode.eeImage", "buildType": "ansible-builder" },
         { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "bare-metal-fulfillment-operator/Containerfile", "context": ".", "imageKey": "bmf.image.repository" },
         { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/metering-service/Containerfile", "context": ".", "imageKey": "metering.image.repository" },
-        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }
+        { "repo": "${{ inputs.repo || github.repository }}", "ref": "${{ inputs.sha || github.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }${{ needs.csi-driver-component.outputs.component }}
         ]
       pr-number: ${{ inputs.pr-number }}
       # A fork pull request is authorized by the suite (an org member, or the ok-to-test label) before it gets any

@@ -350,7 +350,12 @@ func (s *PrivateBareMetalInstancesServer) Create(ctx context.Context, request *p
 // published Catalog Item or a direct Template, applies Catalog rules and Template defaults,
 // then checks the resulting image, network, and other required inputs.
 func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.BareMetalInstance) (warnings []string, err error) {
-	template, err := s.resolveCreationSource(ctx, candidate)
+	inheritedCluster, err := s.lockCaaSWorkerClusterForCreate(ctx, candidate)
+	if err != nil {
+		return nil, err
+	}
+
+	template, catalogItemSSHKey, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
@@ -360,28 +365,14 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err = s.validateAndResolveUserDataSecret(ctx, candidate.GetSpec(), true); err != nil {
 		return
 	}
-	if err = s.validateAndResolveSshKey(ctx, candidate); err != nil {
+	if err = s.validateAndResolveSshKeyFromClusterWithCatalogItem(
+		ctx, candidate, inheritedCluster, catalogItemSSHKey,
+	); err != nil {
 		return
 	}
 
 	if err = s.validateSpec(candidate); err != nil {
 		return
-	}
-	// A CaaS worker create must acquire its owning Cluster row before any
-	// network-attachment resolution can lock the Subnet. Cluster deletion uses
-	// the same Cluster -> Subnet order; keeping it here prevents the inverse
-	// worker-create order from deadlocking teardown.
-	if clusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]; clusterID != "" {
-		if !auth.IsControllerServiceAccount(ctx) {
-			return nil, grpcstatus.Error(grpccodes.InvalidArgument,
-				"osac.openshift.io/cluster-api-id is accepted only for private CaaS worker creates")
-		}
-		if _, err = lockRecord(ctx, s.clustersDao, clusterID); err != nil {
-			if grpcstatus.Code(err) == grpccodes.NotFound {
-				return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "Cluster '%s' does not exist", clusterID)
-			}
-			return nil, err
-		}
 	}
 	ref := candidate.GetSpec().GetInstanceType()
 	if ref == nil {
@@ -469,6 +460,34 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "disk_image is mandatory")
 }
 
+func (s *PrivateBareMetalInstancesServer) lockCaaSWorkerClusterForCreate(
+	ctx context.Context,
+	candidate *privatev1.BareMetalInstance,
+) (*privatev1.Cluster, error) {
+	clusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+	if clusterID == "" {
+		return nil, nil
+	}
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"osac.openshift.io/cluster-api-id is accepted only for private CaaS worker creates")
+	}
+	// Cluster rows must be locked before Secrets or Subnets, matching deletion's
+	// resource order while validating trusted worker inheritance.
+	cluster, err := lockRecord(ctx, s.clustersDao, clusterID)
+	if err != nil {
+		if grpcstatus.Code(err) == grpccodes.NotFound {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "Cluster '%s' does not exist", clusterID)
+		}
+		return nil, err
+	}
+	if candidate.GetMetadata().GetTenant() == "" ||
+		cluster.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() {
+		return nil, grpcstatus.Error(grpccodes.NotFound, "Cluster does not exist in the BareMetalInstance tenant")
+	}
+	return cluster, nil
+}
+
 // validateAttachmentSecurityGroups resolves and validates the SecurityGroups of
 // one BareMetalInstance network attachment, including their networking Hub.
 func (s *PrivateBareMetalInstancesServer) validateAttachmentSecurityGroups(
@@ -522,22 +541,24 @@ func validateAutomaticClusterSecurityGroupAttachment(
 // resolveCreationSource accepts exactly one provisioning source: spec.catalog_item or
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
 // for a direct Template it resolves that reference under the instance's assigned tenant/project.
+// It also returns an SSH key supplied by a Catalog Item policy when the caller omitted that field.
 func (s *PrivateBareMetalInstancesServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, error) {
+	candidate *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, *privatev1.SecretReference, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
 		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"either catalog_item or template is required")
 	}
-	return resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
+	template, err := resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
 		"template", grpccodes.NotFound)
+	return template, nil, err
 }
 
 func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
@@ -596,16 +617,46 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 	ctx context.Context,
 	bmi *privatev1.BareMetalInstance,
 ) error {
+	return s.validateAndResolveSshKeyFromClusterWithCatalogItem(ctx, bmi, nil, nil)
+}
+
+func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKeyFromClusterWithCatalogItem(
+	ctx context.Context,
+	bmi *privatev1.BareMetalInstance,
+	inheritedCluster *privatev1.Cluster,
+	catalogItemSSHKey *privatev1.SecretReference,
+) error {
 	if bmi == nil {
 		return nil
 	}
-	canonical, err := resolveAndCanonicalizeSSHKeyReference(
+	if inheritedCluster != nil {
+		resolved, err := resolveTenantScopedSSHKeyInheritedFromCluster(
+			ctx,
+			s.logger,
+			s.secretsDao,
+			s.secretStore,
+			bmi.GetMetadata().GetTenant(),
+			bmi.GetSpec().GetSshKey(),
+			"spec.ssh_key",
+			inheritedCluster,
+		)
+		if err != nil {
+			return err
+		}
+		if resolved != nil {
+			bmi.GetSpec().SetSshKey(resolved.reference)
+		}
+		return nil
+	}
+	canonical, err := resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
 		ctx,
 		s.logger,
 		s.secretsDao,
 		s.secretStore,
+		s.tenancyLogic,
 		bmi.GetMetadata(),
 		bmi.GetSpec().GetSshKey(),
+		catalogItemSSHKey,
 	)
 	if err != nil {
 		return err
@@ -961,49 +1012,53 @@ func (s *PrivateBareMetalInstancesServer) resolveDefaultInterface(instanceType *
 
 // resolveCatalogItem finds the instance's published Catalog Item in the selected tenant/project
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
-// and editable field and parameter rules and returns that Template for defaults.
+// and editable field and parameter rules and returns the Template plus an SSH key supplied by the
+// Catalog Item when the caller omitted spec.ssh_key.
 func (s *PrivateBareMetalInstancesServer) resolveCatalogItem(ctx context.Context,
-	bmi *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, error) {
+	bmi *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, *privatev1.SecretReference, error) {
 	if bmi == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "bare metal instance is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "bare metal instance is mandatory")
 	}
 	catalogItemRef := bmi.GetSpec().GetCatalogItem()
 	if catalogItemRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
 	}
 	catalogItemRefStr := refKey(catalogItemRef)
 
 	item, err := resolveAndCanonicalizeLockedReference(ctx, s.catalogItemsDao, bmi.GetMetadata(), catalogItemRef, "catalog item", grpccodes.NotFound)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := validateCatalogItemForCreation(item, catalogItemRefStr); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	catalogItemSSHKey := catalogItemSSHKeyReference(
+		item.GetFields().GetSshKey(), bmi.GetSpec().GetSshKey() != nil,
+	)
 
 	templateRef := item.GetTemplate()
 	if templateRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog item '%s' does not reference a template", catalogItemRefStr)
 	}
 	templateRef = cloneMessage(templateRef)
 	resolvedTemplate, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.templatesDao, item.GetMetadata(), templateRef, "template", grpccodes.NotFound)
 	if resolveErr != nil {
-		return nil, resolveErr
+		return nil, nil, resolveErr
 	}
 
 	if err := applyBareMetalInstanceCatalogItemPolicies(bmi.GetSpec(), item.GetFields()); err != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 	parameters, parameterErr := applyCatalogItemTemplateParameterPolicies(
 		utils.BareMetalInstanceTemplateAdapter{BareMetalInstanceTemplate: resolvedTemplate},
 		item.GetTemplateParameters(), bmi.GetSpec().GetTemplateParameters())
 	if parameterErr != nil {
-		return nil, parameterErr
+		return nil, nil, parameterErr
 	}
 	bmi.GetSpec().SetTemplateParameters(parameters)
-	return resolvedTemplate, nil
+	return resolvedTemplate, catalogItemSSHKey, nil
 }
 
 // applyBareMetalTemplate validates the instance's Template parameters, fills omitted parameter

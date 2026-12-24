@@ -503,6 +503,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 	}
 	// Get the spec:
 	spec := candidate.GetSpec()
+	sshKeyCallerSupplied := spec.GetSshKey() != nil
 
 	// Validate duplicate conditions first:
 	err = s.validateNoDuplicateConditions(candidate)
@@ -510,7 +511,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		return
 	}
 
-	template, err := s.resolveCreationSource(ctx, candidate)
+	template, catalogItemSSHKey, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return err
 	}
@@ -531,8 +532,12 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		candidate.GetSpec().SetAutoExternalIpAttachment(true)
 	}
 	if spec.GetSshKey() != nil {
-		canonical, keyErr := resolveAndCanonicalizeSSHKeyReference(ctx, s.logger, s.secretsDao, s.secretStore,
-			candidate.GetMetadata(), spec.GetSshKey())
+		trustedSSHKey := catalogItemSSHKey
+		if !sshKeyCallerSupplied && trustedSSHKey == nil {
+			trustedSSHKey = template.GetSpecDefaults().GetSshKey()
+		}
+		canonical, keyErr := resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(ctx, s.logger, s.secretsDao,
+			s.secretStore, s.tenancyLogic, candidate.GetMetadata(), spec.GetSshKey(), trustedSSHKey)
 		if keyErr != nil {
 			return keyErr
 		}
@@ -583,21 +588,23 @@ const supportsAutomaticCAASEndpointsCapability = "supports_automatic_caas_endpoi
 // resolveCreationSource accepts exactly one provisioning source: spec.catalog_item or
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
 // for a direct Template it resolves that reference under the Cluster's assigned tenant/project.
+// It also returns an SSH key supplied by a Catalog Item policy when the caller omitted that field.
 func (s *PrivateClustersServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.Cluster) (*privatev1.ClusterTemplate, error) {
+	candidate *privatev1.Cluster) (*privatev1.ClusterTemplate, *privatev1.SecretReference, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
 		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
 	}
-	return resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
+	template, err := resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
 		"template", grpccodes.InvalidArgument)
+	return template, nil, err
 }
 
 // Update validates a partial cluster update and merges accepted
@@ -1994,48 +2001,52 @@ func (s *PrivateClustersServer) resolveClusterNodeSets(ctx context.Context, clus
 
 // resolveCatalogItem finds the Cluster's published Catalog Item in the selected tenant/project
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
-// and editable field and parameter rules and returns that Template for defaults.
+// and editable field and parameter rules and returns the Template plus an SSH key supplied by the
+// Catalog Item when the caller omitted spec.ssh_key.
 func (s *PrivateClustersServer) resolveCatalogItem(ctx context.Context,
-	cluster *privatev1.Cluster) (*privatev1.ClusterTemplate, error) {
+	cluster *privatev1.Cluster) (*privatev1.ClusterTemplate, *privatev1.SecretReference, error) {
 	if cluster == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
 	}
 	catalogItemRef := cluster.GetSpec().GetCatalogItem()
 	if catalogItemRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
 	}
 	catalogItemRefStr := refKey(catalogItemRef)
 
 	catalogItem, err := resolveAndCanonicalizeLockedReference(ctx, s.catalogItemsDao, cluster.GetMetadata(), catalogItemRef, "catalog item", grpccodes.NotFound)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := validateCatalogItemForCreation(catalogItem, catalogItemRefStr); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	catalogItemSSHKey := catalogItemSSHKeyReference(
+		catalogItem.GetFields().GetSshKey(), cluster.GetSpec().GetSshKey() != nil,
+	)
 
 	templateRef := catalogItem.GetTemplate()
 	if templateRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog item '%s' has no template", catalogItemRefStr)
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog item '%s' has no template", catalogItemRefStr)
 	}
 	templateRef = cloneMessage(templateRef)
 	resolvedTemplate, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.templatesDao, catalogItem.GetMetadata(), templateRef, "template", grpccodes.InvalidArgument)
 	if resolveErr != nil {
-		return nil, resolveErr
+		return nil, nil, resolveErr
 	}
 
 	if err := applyClusterCatalogItemPolicies(cluster.GetSpec(), catalogItem.GetFields()); err != nil {
 		if _, ok := grpcstatus.FromError(err); ok {
-			return nil, err
+			return nil, nil, err
 		}
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 
 	parameters, err := applyCatalogItemTemplateParameterPolicies(utils.ClusterTemplateAdapter{ClusterTemplate: resolvedTemplate}, catalogItem.GetTemplateParameters(), cluster.GetSpec().GetTemplateParameters())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cluster.GetSpec().SetTemplateParameters(parameters)
-	return resolvedTemplate, nil
+	return resolvedTemplate, catalogItemSSHKey, nil
 }

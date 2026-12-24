@@ -207,6 +207,29 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 			`{"editable":{"defaultValue":{"name":"catalog-protected-key","project":"system"}}}`,
 		)
 		Expect(err).NotTo(HaveOccurred())
+		lockedPolicy, err := fullSecretReferencePolicyFromJSON(
+			`{"locked":{"name":"catalog-protected-key","project":"system"}}`,
+		)
+		Expect(err).NotTo(HaveOccurred())
+		By("requiring private authorization when only the protected policy mode changes")
+		for _, change := range []struct {
+			description string
+			current     *privatev1.FullSecretReferenceFieldPolicy
+			candidate   *privatev1.FullSecretReferenceFieldPolicy
+		}{
+			{description: "locked to editable", current: lockedPolicy, candidate: currentPolicy},
+			{description: "editable to locked", current: currentPolicy, candidate: lockedPolicy},
+		} {
+			err = authorizeProtectedCatalogItemSSHKeyPolicyChange(
+				ctx, restrictedTenancy, testTenant, change.current, change.candidate,
+			)
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied), change.description)
+		}
+		publicModeChangeErr := authorizeProtectedCatalogItemSSHKeyPolicyChange(
+			platformAdminCtx, tenancy, testTenant, lockedPolicy, currentPolicy,
+		)
+		Expect(status.Code(publicModeChangeErr)).To(Equal(codes.PermissionDenied),
+			"protected policy mode changes must use the private API")
 		clearedPolicy, err := fullSecretReferencePolicyFromJSON(`{"editable":{}}`)
 		Expect(err).NotTo(HaveOccurred())
 		err = authorizeProtectedCatalogItemSSHKeyPolicyChange(

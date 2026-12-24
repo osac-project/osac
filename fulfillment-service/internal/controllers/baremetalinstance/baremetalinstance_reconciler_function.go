@@ -324,7 +324,8 @@ func (t *task) resolveSSHKey(ctx context.Context, object *bmfov1alpha1.BareMetal
 		t.sshPublicKey = materialized
 		return nil
 	}
-	key, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, ref)
+	key, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, ref,
+		t.bareMetalInstance.GetMetadata().GetTenant())
 	if err != nil {
 		return err
 	}

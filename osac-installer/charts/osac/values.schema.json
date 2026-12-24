@@ -417,6 +417,46 @@
               },
               "additionalProperties": false
             },
+            "mcoa": {
+              "type": "object",
+              "description": "MCOA user-workload forwarder settings: the custom allowlist ConfigMap that controls which UWM families the collector forwards to MCO",
+              "properties": {
+                "allowlistConfigMap": {
+                  "type": "string",
+                  "description": "Name of the custom allowlist ConfigMap in the MCO namespace; ACM merges it over its built-in default list so OSAC's entries extend the forward set. The exact live name is deferred to sandbox verification.",
+                  "default": "observability-metrics-custom-allowlist"
+                },
+                "allowlistNamespace": {
+                  "type": "string",
+                  "description": "Namespace holding the custom allowlist ConfigMap",
+                  "default": "open-cluster-management-observability"
+                },
+                "forwardFamilies": {
+                  "type": "array",
+                  "description": "Metric families the MCOA collector forwards to MCO (regexes matched against the metric name); families outside this list are not forwarded",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "default": [
+                    "osac_bcm_.*",
+                    "osac_caas_.*",
+                    "osac_fabric_.*",
+                    "osac_fulfillment_.*",
+                    "osac_metering_.*",
+                    "osac_reference_.*",
+                    "osac_(vm|volume|hosted_cluster)_owner_info",
+                    "event_.*",
+                    "inbound_.*",
+                    "go_.*",
+                    "rest_client_.*",
+                    "controller_runtime_.*",
+                    "workqueue_.*"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
             "admin": {
               "type": "object",
               "description": "Admin query settings",

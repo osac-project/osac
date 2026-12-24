@@ -217,6 +217,65 @@ for forbidden in insecureSkipVerify bearerTokenSecret basicAuth oauth2; do
   reject "${enabled_sms}" "${forbidden}"
 done
 
+echo "checking the visibility stamp on every OSAC ServiceMonitor"
+# Every scraped sample must carry a visibility label so the admin query gates
+# can split platform from provider data. The default is platform; the
+# provider-class families (global.observability.collection.providerOnlyMetrics,
+# osac_metering_.*) are overridden to provider. A monitor missing the stamp would
+# leak provider series to the infrastructure admin, so require both relabelings
+# on every one of the nine scrape endpoints (the interval count above).
+require "${enabled_sms}" 'targetLabel: visibility'
+require "${enabled_sms}" 'replacement: platform'
+require "${enabled_sms}" 'replacement: provider'
+require "${enabled_sms}" 'sourceLabels: [__name__]'
+require "${enabled_sms}" 'regex: "(osac_metering_.*)"'
+# Two relabelings per endpoint (platform default, then the provider override),
+# across all nine endpoints.
+expect_count "${enabled_sms}" 'targetLabel: visibility' 18
+expect_count "${enabled_sms}" 'replacement: platform' 9
+expect_count "${enabled_sms}" 'replacement: provider' 9
+expect_count "${enabled_sms}" 'regex: "(osac_metering_.*)"' 9
+
+echo "checking the MCOA user-workload allowlist"
+# The MCOA user-workload collector forwards only the families listed in the
+# custom allowlist ConfigMap in open-cluster-management-observability; ACM
+# merges that ConfigMap over its built-in default list, so the entries OSAC
+# adds extend the forward set without dropping ACM's existing matches. The
+# ConfigMap name and key are parameterized (the exact live shape is deferred),
+# so the assertions target the values, not one hardcoded shape.
+allowlist_cm="${TMP_DIR}/mcoa-allowlist.yaml"
+extract_kind_name "${enabled}" ConfigMap observability-metrics-custom-allowlist >"${allowlist_cm}"
+require "${allowlist_cm}" 'name: observability-metrics-custom-allowlist'
+require "${allowlist_cm}" 'namespace: open-cluster-management-observability'
+require "${allowlist_cm}" 'uwl_metrics_list.yaml: |'
+require "${allowlist_cm}" 'names:'
+# Every family the OSAC ServiceMonitors expose must be forwarded or the MCO
+# side never sees it: the providers' own osac_ families...
+for entry in \
+  'osac_bcm_.*' \
+  'osac_caas_.*' \
+  'osac_fabric_.*' \
+  'osac_fulfillment_.*' \
+  'osac_metering_.*' \
+  'osac_reference_.*'; do
+  require "${allowlist_cm}" "- \"${entry}\""
+done
+# ...the event publisher's and gRPC interceptor families, the controller
+# runtime go_* series, and the owner-info attribution series Task 3 exports.
+for entry in \
+  'event_.*' \
+  'inbound_.*' \
+  'go_.*' \
+  'rest_client_.*' \
+  'controller_runtime_.*' \
+  'workqueue_.*' \
+  'osac_(vm|volume|hosted_cluster)_owner_info'; do
+  require "${allowlist_cm}" "- \"${entry}\""
+done
+# Additive: OSAC must never render ACM's built-in default allowlist name, which
+# would replace ACM's existing matches instead of extending them.
+reject "${enabled}" 'name: observability-metrics-allowlist'
+
 echo "checking user workload monitoring discovery"
 require "${enabled}" 'name: osac-prometheus-scrape'
 require "${enabled}" 'name: prometheus-user-workload'
@@ -249,6 +308,9 @@ extract_kind "${default_render}" ServiceMonitor >"${default_sms}"
 expect_count "${default_sms}" '^kind: ServiceMonitor' 8
 require "${default_sms}" 'replacement: osac-metering'
 reject "${default_sms}" '__meta_kubernetes_service_label_app_kubernetes_io_component'
+# The visibility stamp is present on every monitor regardless of the adapters.
+require "${default_sms}" 'targetLabel: visibility'
+expect_count "${default_sms}" 'replacement: platform' 8
 
 echo "checking custom scrape interval"
 interval="${TMP_DIR}/interval.yaml"
@@ -493,6 +555,8 @@ reject "${disabled}" 'namespace: osac-observability'
 # A fresh disabled install must not touch openshift-monitoring.
 reject "${disabled}" 'name: osac-observability-remote-write'
 reject "${disabled}" 'namespace: openshift-monitoring'
+# No forward allowlist when the feature is off.
+reject "${disabled}" 'name: observability-metrics-custom-allowlist'
 
 echo "checking monitoring CRD guard"
 no_crd="${TMP_DIR}/no-crd.yaml"

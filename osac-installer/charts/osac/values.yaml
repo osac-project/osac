@@ -124,6 +124,33 @@ global:
       # platform. Regexes are matched against the metric name.
       providerOnlyMetrics:
         - osac_metering_.*
+    mcoa:
+      # The MCOA user-workload collector forwards only the families listed in
+      # the custom allowlist ConfigMap it reads. ACM merges the custom ConfigMap
+      # over its built-in defaults, so the entries below extend the forward set
+      # without dropping ACM's existing matches. The exact live ConfigMap name
+      # and key are deferred to sandbox verification; both are overridable.
+      allowlistConfigMap: observability-metrics-custom-allowlist
+      allowlistNamespace: open-cluster-management-observability
+      # OSAC families to forward to MCO: the components' own osac_ series, the
+      # event publisher's, the gRPC inbound_* interceptors, the controller
+      # runtime and client go_* series, and the owner-info attribution series
+      # the inventory exporter (Task 3) publishes. Regexes are matched against
+      # the metric name by the MCOA collector.
+      forwardFamilies:
+        - osac_bcm_.*
+        - osac_caas_.*
+        - osac_fabric_.*
+        - osac_fulfillment_.*
+        - osac_metering_.*
+        - osac_reference_.*
+        - osac_(vm|volume|hosted_cluster)_owner_info
+        - event_.*
+        - inbound_.*
+        - go_.*
+        - rest_client_.*
+        - controller_runtime_.*
+        - workqueue_.*
     admin:
       # OpenShift group allowed through thanos-query-admin-openshift.
       openshiftGroup: osac-cloud-infrastructure-admins

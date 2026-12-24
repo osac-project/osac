@@ -1,0 +1,22 @@
+{{- if .Values.global.observability.enabled }}
+{{- $mcoa := .Values.global.observability.mcoa }}
+# The MCOA user-workload collector forwards only the families listed in the
+# custom allowlist ConfigMap it reads from the MCO namespace (ACM merges the
+# custom ConfigMap over its built-in default list, so the families OSAC adds
+# extend the forward set without dropping ACM's existing matches). The exact
+# live ConfigMap name, namespace and key are deferred to sandbox verification,
+# so all three and the family list come from global.observability.mcoa.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $mcoa.allowlistConfigMap }}
+  namespace: {{ $mcoa.allowlistNamespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+data:
+  uwl_metrics_list.yaml: |
+    names:
+    {{- range $mcoa.forwardFamilies }}
+    - {{ . | quote }}
+    {{- end }}
+{{- end }}

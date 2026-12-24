@@ -43,6 +43,8 @@ spec:
     relabelings:
     - targetLabel: job
       replacement: osac-operator
+    metricRelabelings:
+{{- include "osac-operator.visibilityMetricRelabelings" . | nindent 4 }}
 {{- end }}
 {{- end }}
 {{- end }}

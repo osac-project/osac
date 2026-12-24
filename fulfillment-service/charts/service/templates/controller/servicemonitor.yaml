@@ -35,5 +35,7 @@ spec:
     relabelings:
     - targetLabel: job
       replacement: fulfillment-controller
+    metricRelabelings:
+{{- include "fulfillment-service.visibilityMetricRelabelings" . | nindent 4 }}
 {{- end }}
 {{- end }}

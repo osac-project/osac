@@ -36,6 +36,8 @@ spec:
     relabelings:
     - targetLabel: job
       replacement: osac-metering
+    metricRelabelings:
+{{- include "osac-metering.visibilityMetricRelabelings" . | nindent 4 }}
 {{- if $adaptersEnabled }}
   # The adapters serve /metrics on the same listener as their health checks.
   # The chart sets METRICS_ADDR=:8080; 2112 is only the binary default and is
@@ -48,6 +50,8 @@ spec:
     relabelings:
     - sourceLabels: [__meta_kubernetes_service_label_app_kubernetes_io_component]
       targetLabel: job
+    metricRelabelings:
+{{- include "osac-metering.visibilityMetricRelabelings" . | nindent 4 }}
 {{- end }}
 {{- end }}
 {{- end }}

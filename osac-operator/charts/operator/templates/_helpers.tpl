@@ -148,3 +148,28 @@ Resolve the scrape interval. Fails rather than hardcoding a default.
 {{- end -}}
 {{- $interval -}}
 {{- end }}
+
+{{/*
+Emit the metricRelabelings that stamp every scraped sample with a visibility
+label: default platform, overridden to provider for the provider-class families.
+The list comes from the umbrella's global.observability.collection.
+providerOnlyMetrics so this stamp and the admin gate's platform scope stay in
+sync. When no provider family is configured only the platform default is emitted.
+
+Keep this in sync with the identical helper in the sibling charts. A subchart
+cannot call a parent or sibling template, so the resolution is duplicated.
+*/}}
+{{- define "osac-operator.visibilityMetricRelabelings" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $collection := $globalObservability.collection | default dict -}}
+{{- $providerMetrics := $serviceMonitor.providerOnlyMetrics | default $collection.providerOnlyMetrics | default (list) -}}
+- targetLabel: visibility
+  replacement: platform
+{{- if $providerMetrics }}
+- sourceLabels: [__name__]
+  regex: {{ printf "(%s)" (join "|" $providerMetrics) | quote }}
+  targetLabel: visibility
+  replacement: provider
+{{- end }}
+{{- end }}

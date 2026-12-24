@@ -9,11 +9,14 @@ uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py
 
 The standard VMaaS sanity selection does not run this regression file; a run
 must select the regression tier or the `regression` marker explicitly. The
-cases authenticate as the Keycloak tenant1 user through the shared
-`jwt_grpc_tenant1` fixture, which drives grpcurl against the public
-Fulfillment API, PostgreSQL and Vault of the deployed stack. The operator,
-AAP and providers are not exercised: the cases prove the installed public
-API validation contract, not Windows guest boot or GUI behavior.
+cases authenticate as Keycloak tenant users and administrators through the
+shared `jwt_*` fixtures and the `osac` CLI, driving grpcurl against the
+public and private Fulfillment APIs, PostgreSQL and Vault of the deployed
+stack. The input-rejection cases prove the installed public API validation
+contract. The isolation cases additionally use the shared VM fixtures, whose
+networking setup waits for operator reconciliation of its own resources; the
+rejected VM specs select a WINDOWS-family DiskImage, while VM provisioning,
+AAP and guest boot are not exercised.
 
 These tests create and delete Secrets in the configured deployment. Check the
 target before a run; an uncertain creation or failed cleanup can require
@@ -27,3 +30,5 @@ manual inspection.
 | TC-FR2-07 | UTF-16LE bytes with a `FF FE` BOM pass the gateway unchanged and are refused by the server with the fixed unsupported-encoding message that echoes no submitted bytes; no Secret persists | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_windows_user_data_secret_non_utf8_is_rejected[utf-16le-with-bom]` |
 | TC-FR2-07 | Raw invalid UTF-8 bytes (`FF 80` followed by an XML tag) are refused the same content-free way; no Secret persists | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_windows_user_data_secret_non_utf8_is_rejected[raw-invalid-utf-8]` |
 | TC-NFR1-03 | A `<!ENTITY ... SYSTEM "file:///etc/hostname">` directive is refused with `prohibited XML directive`; the message contains neither the unique sentinel nor the entity URI, and no Secret persists | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_file_entity_directive_rejection_is_content_free` |
+| TC-NFR2-03 | Deployed VM create rejects cross-project, shared and other-tenant Windows Secret references with an unknown-ID baseline: all four rows return `InvalidArgument` with the per-row message text (`there is no secret with identifier or name '<id>'` for the project and shared rows, `reference validation failed: object.spec.user_data_source.secret` for the tenant2 and unknown-ID rows), disclose no foreign name, project or content, persist no ComputeInstance, and leave each owner's Secret unchanged; each VM spec selects a WINDOWS-family DiskImage (`windows_disk_image`), and a project-2 fixture, its manager membership and the three foreign Secrets are built and cleaned up by the module fixture | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_vm_create_rejects_foreign_windows_user_data_secret_references` (parameterized: project, shared, tenant, unknown) |
+| TC-FR7-02 | Deployed update cannot change data or type: `data` and `type` update masks on a `SECRET_TYPE_WINDOWS_USER_DATA` Secret return `InvalidArgument` containing `immutable` with no content disclosed, `Secrets/Get` keeps returning the original type and bytes, a `metadata.labels` update succeeds with type and bytes unchanged, and delete followed by Get returns `NotFound` | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_windows_user_data_secret_updates_are_restricted` |

@@ -29,6 +29,7 @@ import (
 
 type ClusterCatalogItemsServerBuilder struct {
 	logger            *slog.Logger
+	pricing           *CatalogPricing
 	attributionLogic  auth.AttributionLogic
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
@@ -40,6 +41,7 @@ type ClusterCatalogItemsServer struct {
 	publicv1.UnimplementedClusterCatalogItemsServer
 
 	logger    *slog.Logger
+	pricing   *CatalogPricing
 	delegate  *PrivateClusterCatalogItemsServer
 	inMapper  *GenericMapper[*publicv1.ClusterCatalogItem, *privatev1.ClusterCatalogItem]
 	outMapper *GenericMapper[*privatev1.ClusterCatalogItem, *publicv1.ClusterCatalogItem]
@@ -51,6 +53,12 @@ func NewClusterCatalogItemsServer() *ClusterCatalogItemsServerBuilder {
 
 func (b *ClusterCatalogItemsServerBuilder) SetLogger(value *slog.Logger) *ClusterCatalogItemsServerBuilder {
 	b.logger = value
+	return b
+}
+
+// SetCatalogPricing sets the component that prices the catalog reads. This is mandatory.
+func (b *ClusterCatalogItemsServerBuilder) SetCatalogPricing(value *CatalogPricing) *ClusterCatalogItemsServerBuilder {
+	b.pricing = value
 	return b
 }
 
@@ -78,15 +86,21 @@ func (b *ClusterCatalogItemsServerBuilder) Build() (result *ClusterCatalogItemsS
 		err = errors.New("tenancy logic is mandatory")
 		return
 	}
+	if b.pricing == nil {
+		err = errors.New("catalog pricing is mandatory")
+		return
+	}
 
 	inMapper, err := NewGenericMapper[*publicv1.ClusterCatalogItem, *privatev1.ClusterCatalogItem]().
 		SetLogger(b.logger).
 		SetStrict(true).
+		AddIgnoredFields("pricing").
 		Build()
 	if err != nil {
 		return
 	}
-	outMapper, err := newPublicMapper[*privatev1.ClusterCatalogItem, *publicv1.ClusterCatalogItem](b.logger, b.tenancyLogic)
+	outMapper, err := newPublicMapper[*privatev1.ClusterCatalogItem, *publicv1.ClusterCatalogItem](
+		b.logger, b.tenancyLogic, "pricing")
 	if err != nil {
 		return
 	}
@@ -104,6 +118,7 @@ func (b *ClusterCatalogItemsServerBuilder) Build() (result *ClusterCatalogItemsS
 
 	result = &ClusterCatalogItemsServer{
 		logger:    b.logger,
+		pricing:   b.pricing,
 		delegate:  delegate,
 		inMapper:  inMapper,
 		outMapper: outMapper,
@@ -133,6 +148,7 @@ func (s *ClusterCatalogItemsServer) List(ctx context.Context,
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog items")
 	}
 	publicItems := make([]*publicv1.ClusterCatalogItem, len(privateItems))
+	inputs := make([]catalogPricingInput, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ClusterCatalogItem{}
 		err = s.outMapper.Copy(ctx, privateItem, publicItem)
@@ -140,13 +156,23 @@ func (s *ClusterCatalogItemsServer) List(ctx context.Context,
 			s.logger.ErrorContext(ctx, "Failed to map private cluster catalog item to public", slog.Any("error", err))
 			return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog items")
 		}
+		inputs[i] = s.clusterCatalogPricingInput(privateItem)
 		publicItems[i] = publicItem
 	}
-
 	response = &publicv1.ClusterCatalogItemsListResponse{}
 	response.SetSize(privateResponse.GetSize())
 	response.SetTotal(privateResponse.GetTotal())
 	response.SetItems(publicItems)
+	if err = s.pricing.PriceAfterCommit(ctx, inputs, func(pricings []*publicv1.CatalogItemPricing) {
+		for i, publicItem := range publicItems {
+			if pricings[i] != nil {
+				publicItem.SetPricing(pricings[i])
+			}
+		}
+	}); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to defer cluster catalog pricing until commit", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog items")
+	}
 	return
 }
 
@@ -166,9 +192,18 @@ func (s *ClusterCatalogItemsServer) Get(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private cluster catalog item to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog item")
 	}
-
 	response = &publicv1.ClusterCatalogItemsGetResponse{}
 	response.SetObject(publicCatalogItem)
+	if err = s.pricing.PriceAfterCommit(ctx,
+		[]catalogPricingInput{s.clusterCatalogPricingInput(privateResponse.GetObject())},
+		func(pricings []*publicv1.CatalogItemPricing) {
+			if pricings[0] != nil {
+				publicCatalogItem.SetPricing(pricings[0])
+			}
+		}); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to defer cluster catalog pricing until commit", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog item")
+	}
 	return
 }
 

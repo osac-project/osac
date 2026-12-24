@@ -32,7 +32,7 @@ var _ = Describe("Pricing list proto contract", func() {
 		}
 	}
 
-	DescribeTable("requires a supplied nonempty provider-owned currency",
+	DescribeTable("treats an omitted or empty currency filter as every current currency",
 		func(currency *string, valid bool) {
 			request := privatev1.ProviderRateCardItemsListRequest_builder{CurrencyCode: currency}.Build()
 			check(request, valid)
@@ -40,8 +40,8 @@ var _ = Describe("Pricing list proto contract", func() {
 				Expect(request.GetCurrencyCode()).To(Equal(*currency))
 			}
 		},
-		Entry("omitted", nil, false),
-		Entry("empty", proto.String(""), false),
+		Entry("omitted", nil, true),
+		Entry("empty", proto.String(""), true),
 		Entry("one character", proto.String("X"), true),
 		Entry("short", proto.String("US"), true),
 		Entry("long", proto.String("USDX"), true),

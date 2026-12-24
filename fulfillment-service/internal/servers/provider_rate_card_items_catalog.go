@@ -21,10 +21,6 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// computeInstanceServiceName is the OSAC service name VMaaS compute instances are billed under. It matches the
-// design's own rate-card example (§4.3) and the service name osac-metering already sends for this dimension.
-const computeInstanceServiceName = "compute_instance"
-
 // catalogDimensionIndex retains scalar values and repeated-component boundaries so matching does not need to
 // repeat the field-policy walk over the VMaaS/CaaS catalog item DAOs.
 type catalogDimensionIndex struct {
@@ -50,8 +46,9 @@ const (
 )
 
 type catalogComponents struct {
-	values   []map[string]string
-	editable bool
+	values     []map[string]string
+	qualifiers []string
+	editable   bool
 }
 
 // catalogPricingInventory caches the unchanged public comparison rows, all items for conditionless rows, and

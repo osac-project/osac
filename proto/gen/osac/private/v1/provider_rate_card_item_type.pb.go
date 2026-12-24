@@ -87,7 +87,8 @@ func (x BillingRateMatchOperator) Number() protoreflect.EnumNumber {
 // One match condition on a provider rate-card item.
 type ProviderRateCardItemResourceCondition struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Metered dimension name, using the same names as CatalogPricingInputs (for example `instance_type`).
+	// Provider condition dimension name. OSAC compares it verbatim with catalog dimension names (for example
+	// `instance_type`).
 	Dimension string                   `protobuf:"bytes,1,opt,name=dimension,proto3" json:"dimension,omitempty"`
 	Operator  BillingRateMatchOperator `protobuf:"varint,2,opt,name=operator,proto3,enum=osac.private.v1.BillingRateMatchOperator" json:"operator,omitempty"`
 	// Comparison value for EQUALS; empty for ANY.
@@ -157,7 +158,8 @@ func (x *ProviderRateCardItemResourceCondition) SetValue(v string) {
 type ProviderRateCardItemResourceCondition_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Metered dimension name, using the same names as CatalogPricingInputs (for example `instance_type`).
+	// Provider condition dimension name. OSAC compares it verbatim with catalog dimension names (for example
+	// `instance_type`).
 	Dimension string
 	Operator  BillingRateMatchOperator
 	// Comparison value for EQUALS; empty for ANY.
@@ -256,7 +258,7 @@ func (b0 ProviderRateCardItemRate_builder) Build() *ProviderRateCardItemRate {
 // native account id or raw provider payload.
 type ProviderRateCardItem struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// OSAC service this provider rule prices, such as `compute_instance`.
+	// Provider service name as configured in the billing provider. It may not be an OSAC service name.
 	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
 	// Currency of rate.amount, as the provider reports it. OSAC does not change its case or check it against an OSAC
 	// list.
@@ -269,9 +271,8 @@ type ProviderRateCardItem struct {
 	// item. The rule's conditions alone decide this list; its `dimension` does not narrow it. Empty means no catalog
 	// item offers a configuration the conditions accept, which is still a valid rate-card item.
 	CatalogItemMatches []string `protobuf:"bytes,5,rep,name=catalog_item_matches,json=catalogItemMatches,proto3" json:"catalog_item_matches,omitempty"`
-	// Metered dimension this rate prices, using the same names as CatalogPricingInputs and
-	// resource_conditions[].dimension (for example `instance_type`). Always set: items whose priced attribute has no
-	// OSAC name are never listed.
+	// Provider attribute name of the dimension this rate prices. It may not exist in the OSAC catalog. Always set;
+	// rows whose priced attribute has no provider name are not listed.
 	Dimension     string `protobuf:"bytes,6,opt,name=dimension,proto3" json:"dimension,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -382,7 +383,7 @@ func (x *ProviderRateCardItem) ClearRate() {
 type ProviderRateCardItem_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// OSAC service this provider rule prices, such as `compute_instance`.
+	// Provider service name as configured in the billing provider. It may not be an OSAC service name.
 	Service string
 	// Currency of rate.amount, as the provider reports it. OSAC does not change its case or check it against an OSAC
 	// list.
@@ -395,9 +396,8 @@ type ProviderRateCardItem_builder struct {
 	// item. The rule's conditions alone decide this list; its `dimension` does not narrow it. Empty means no catalog
 	// item offers a configuration the conditions accept, which is still a valid rate-card item.
 	CatalogItemMatches []string
-	// Metered dimension this rate prices, using the same names as CatalogPricingInputs and
-	// resource_conditions[].dimension (for example `instance_type`). Always set: items whose priced attribute has no
-	// OSAC name are never listed.
+	// Provider attribute name of the dimension this rate prices. It may not exist in the OSAC catalog. Always set;
+	// rows whose priced attribute has no provider name are not listed.
 	Dimension string
 }
 

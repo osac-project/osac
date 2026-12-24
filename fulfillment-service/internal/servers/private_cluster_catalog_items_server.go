@@ -226,6 +226,8 @@ func (s *PrivateClusterCatalogItemsServer) prepareCatalogItemCandidate(
 	if candidate == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog item is mandatory")
 	}
+	// Pricing is OUTPUT_ONLY and computed per read, so a caller-supplied value is never stored.
+	candidate.ClearPricing()
 	if current != nil {
 		publishing := !current.GetPublished() && candidate.GetPublished()
 		configurationChanged := current.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() ||

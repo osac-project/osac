@@ -80,11 +80,8 @@ type Request struct {
 	// Account identifies the billing account the rates are resolved for. It is not sent to the provider as a
 	// query by this resolver; it is carried for the caller's and future stories' use.
 	Account billing.AccountRef
-	// Currency is the account's billing currency, already resolved by the caller: provider-supplied, from the
-	// account where the provider exposes one, otherwise from the provider's current rate-card currency (design
-	// §2.3). There is no configured default. Empty yields UNAVAILABLE/BILLING_CURRENCY_UNRESOLVED for every
-	// component: the billing.Adapter boundary has no operation that returns a rate card without naming a
-	// currency, so an unresolved currency can never be turned into a provider call.
+	// Currency is the account's billing currency when the provider supplies it. When empty, the resolver discovers
+	// one common currency from each service's current rate-card currencies. There is no configured default.
 	Currency   string
 	Components []ComponentRequest
 }
@@ -112,4 +109,5 @@ type ComponentResult struct {
 type Result struct {
 	Components []ComponentResult
 	Aggregate  Aggregate
+	Currency   string
 }

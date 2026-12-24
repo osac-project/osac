@@ -48,6 +48,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -256,6 +257,7 @@ func Cmd() *cobra.Command {
 			"provider's infrastructure uses.",
 	)
 	billing.AddFlags(flags)
+	pricing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
 	runner.args.services = services.RegisterFlags(flags)
@@ -326,6 +328,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
+	}
+	catalogOptions, err := pricing.LoadOptions(cmd.Flags())
+	if err != nil {
+		return fmt.Errorf("failed to load catalog pricing options: %w", err)
 	}
 	networkingSettings := servers.NetworkingSettings{
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
@@ -1018,6 +1024,8 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		TenancyLogic:              tenancyLogic,
 		ControllerOAuthIssuer:     controllerOAuthIssuer,
 		MetricsRegisterer:         metricsRegisterer,
+		BillingProvider:           billingProvider,
+		CatalogOptions:            catalogOptions,
 		HubScheme:                 hubScheme,
 		SecretStore:               secretStore,
 		TierResolver:              tierResolver,

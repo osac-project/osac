@@ -29,6 +29,7 @@ import (
 
 type ComputeInstanceCatalogItemsServerBuilder struct {
 	logger            *slog.Logger
+	pricing           *CatalogPricing
 	attributionLogic  auth.AttributionLogic
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
@@ -40,6 +41,7 @@ type ComputeInstanceCatalogItemsServer struct {
 	publicv1.UnimplementedComputeInstanceCatalogItemsServer
 
 	logger    *slog.Logger
+	pricing   *CatalogPricing
 	delegate  *PrivateComputeInstanceCatalogItemsServer
 	inMapper  *GenericMapper[*publicv1.ComputeInstanceCatalogItem, *privatev1.ComputeInstanceCatalogItem]
 	outMapper *GenericMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem]
@@ -51,6 +53,12 @@ func NewComputeInstanceCatalogItemsServer() *ComputeInstanceCatalogItemsServerBu
 
 func (b *ComputeInstanceCatalogItemsServerBuilder) SetLogger(value *slog.Logger) *ComputeInstanceCatalogItemsServerBuilder {
 	b.logger = value
+	return b
+}
+
+// SetCatalogPricing sets the component that prices the catalog reads. This is mandatory.
+func (b *ComputeInstanceCatalogItemsServerBuilder) SetCatalogPricing(value *CatalogPricing) *ComputeInstanceCatalogItemsServerBuilder {
+	b.pricing = value
 	return b
 }
 
@@ -78,15 +86,21 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 		err = errors.New("tenancy logic is mandatory")
 		return
 	}
+	if b.pricing == nil {
+		err = errors.New("catalog pricing is mandatory")
+		return
+	}
 
 	inMapper, err := NewGenericMapper[*publicv1.ComputeInstanceCatalogItem, *privatev1.ComputeInstanceCatalogItem]().
 		SetLogger(b.logger).
 		SetStrict(true).
+		AddIgnoredFields("pricing").
 		Build()
 	if err != nil {
 		return
 	}
-	outMapper, err := newPublicMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem](b.logger, b.tenancyLogic)
+	outMapper, err := newPublicMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem](
+		b.logger, b.tenancyLogic, "pricing")
 	if err != nil {
 		return
 	}
@@ -104,6 +118,7 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 
 	result = &ComputeInstanceCatalogItemsServer{
 		logger:    b.logger,
+		pricing:   b.pricing,
 		delegate:  delegate,
 		inMapper:  inMapper,
 		outMapper: outMapper,
@@ -133,6 +148,7 @@ func (s *ComputeInstanceCatalogItemsServer) List(ctx context.Context,
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog items")
 	}
 	publicItems := make([]*publicv1.ComputeInstanceCatalogItem, len(privateItems))
+	inputs := make([]catalogPricingInput, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ComputeInstanceCatalogItem{}
 		err = s.outMapper.Copy(ctx, privateItem, publicItem)
@@ -140,13 +156,23 @@ func (s *ComputeInstanceCatalogItemsServer) List(ctx context.Context,
 			s.logger.ErrorContext(ctx, "Failed to map private compute instance catalog item to public", slog.Any("error", err))
 			return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog items")
 		}
+		inputs[i] = s.computeInstanceCatalogPricingInput(privateItem)
 		publicItems[i] = publicItem
 	}
-
 	response = &publicv1.ComputeInstanceCatalogItemsListResponse{}
 	response.SetSize(privateResponse.GetSize())
 	response.SetTotal(privateResponse.GetTotal())
 	response.SetItems(publicItems)
+	if err = s.pricing.PriceAfterCommit(ctx, inputs, func(pricings []*publicv1.CatalogItemPricing) {
+		for i, publicItem := range publicItems {
+			if pricings[i] != nil {
+				publicItem.SetPricing(pricings[i])
+			}
+		}
+	}); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to defer compute instance catalog pricing until commit", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog items")
+	}
 	return
 }
 
@@ -166,9 +192,18 @@ func (s *ComputeInstanceCatalogItemsServer) Get(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private compute instance catalog item to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog item")
 	}
-
 	response = &publicv1.ComputeInstanceCatalogItemsGetResponse{}
 	response.SetObject(publicCatalogItem)
+	if err = s.pricing.PriceAfterCommit(ctx,
+		[]catalogPricingInput{s.computeInstanceCatalogPricingInput(privateResponse.GetObject())},
+		func(pricings []*publicv1.CatalogItemPricing) {
+			if pricings[0] != nil {
+				publicCatalogItem.SetPricing(pricings[0])
+			}
+		}); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to defer compute instance catalog pricing until commit", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog item")
+	}
 	return
 }
 

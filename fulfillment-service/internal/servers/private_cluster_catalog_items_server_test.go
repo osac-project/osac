@@ -250,6 +250,45 @@ var _ = Describe("Private cluster catalog items server", func() {
 			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 		})
 
+		It("Does not store caller-supplied pricing", func() {
+			supplied := privatev1.CatalogItemPricing_builder{
+				Status:       privatev1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+				CurrencyCode: proto.String("USD"),
+			}.Build()
+			createResponse, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "test-cluster-pricing", Tenant: testTenant}.Build(),
+					Title:    "Original title",
+					Template: privatev1.ClusterTemplateReference_builder{Id: "my-shared-template-id"}.Build(),
+					Pricing:  supplied,
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			object := createResponse.GetObject()
+			DeferCleanup(func() {
+				_, err := server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+			Expect(object.HasPricing()).To(BeFalse())
+
+			updateResponse, err := server.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Id:       object.GetId(),
+					Metadata: privatev1.Metadata_builder{Name: object.GetMetadata().GetName()}.Build(),
+					Title:    "Updated title",
+					Template: privatev1.ClusterTemplateReference_builder{Id: "my-shared-template-id"}.Build(),
+					Pricing:  supplied,
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(updateResponse.GetObject().HasPricing()).To(BeFalse())
+
+			getResponse, err := server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{Id: object.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResponse.GetObject().GetTitle()).To(Equal("Updated title"))
+			Expect(getResponse.GetObject().HasPricing()).To(BeFalse())
+		})
+
 		It("Creates object", func() {
 			response, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
 				Object: privatev1.ClusterCatalogItem_builder{

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
@@ -157,6 +158,45 @@ var _ = Describe("M360 services", func() {
 		})
 	})
 
+	Describe("ListServices", func() {
+		It("returns every service across pages without a search filter", func() {
+			var queries []string
+			build(func(w http.ResponseWriter, r *http.Request) {
+				queries = append(queries, r.URL.RawQuery)
+				if r.URL.Query().Get("page") == "" {
+					_, _ = w.Write([]byte(listBody(0, false, `[{"Id":"s1","Name":"VMaaS"}]`)))
+					return
+				}
+				_, _ = w.Write([]byte(listBody(1, true, `[{"Id":"s2","Name":"GPU Compute - H100"}]`)))
+			})
+			services, err := adapter.ListServices(context.Background())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(services).To(Equal([]billing.Service{
+				{Ref: billing.NewServiceRef("s1"), Name: "VMaaS"},
+				{Ref: billing.NewServiceRef("s2"), Name: "GPU Compute - H100"},
+			}))
+			Expect(queries).To(Equal([]string{"size=20", "page=1&size=20"}))
+		})
+
+		It("rejects a service without its provider id", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(listBody(0, true, `[{"Id":"","Name":"VMaaS"}]`)))
+			})
+			services, err := adapter.ListServices(context.Background())
+			Expect(services).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+
+		It("rejects a service without its display name", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(listBody(0, true, `[{"Id":"s1","Name":""}]`)))
+			})
+			services, err := adapter.ListServices(context.Background())
+			Expect(services).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+	})
+
 	Describe("ListPriceableAttributes", func() {
 		It("reports NOT_FOUND when the service does not exist", func() {
 			build(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) })
@@ -228,7 +268,7 @@ var _ = Describe("M360 services", func() {
 		// Rate cards are not in the ApiResponse envelope: the card sits at the top level.
 		It("returns every row with its price method and the unit rate exactly as sent", func() {
 			build(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"currency":"USD","versionNo":3,"isCurrent":true,"fromDate":"2026-01-01","rows":[
+				_, _ = w.Write([]byte(`{"currency":"USD","versionNo":3,"isCurrent":true,"rows":[
 					{"id":"r1","label":"GPU","usageType":"Charge","priceDimId":"d1","priceMethod":"QUANTITY","unitRate":9.9E-9,
 					 "attributeValues":[{"attributeName":"gpu_model","attributeValue":"H100"}]},
 					{"id":"r4","label":"Plain","priceDimId":"d4","priceMethod":"QUANTITY","unitRate":0.1000000000000000055}]}`))
@@ -396,6 +436,141 @@ var _ = Describe("M360 services", func() {
 			build(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) })
 			_, err := adapter.GetServiceRateCard(context.Background(), billing.NewServiceRef("s1"), "USD")
 			Expect(reasonOf(err)).To(Equal(billing.ReasonUnavailable))
+		})
+	})
+
+	Describe("ListServiceRateCardCurrencies", func() {
+		It("pages over the unwrapped response and returns only current card currencies", func() {
+			build(func(w http.ResponseWriter, r *http.Request) {
+				Expect(r.URL.Query().Get("size")).To(Equal("20"))
+				switch r.URL.Query().Get("page") {
+				case "0":
+					_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true},{"currency":"EUR","isCurrent":false}],"page":0,"size":20,"totalElements":3,"totalPages":2}`))
+				case "1":
+					_, _ = w.Write([]byte(`{"content":[{"currency":"GBP","isCurrent":true}],"page":1,"size":20,"totalElements":3,"totalPages":2}`))
+				default:
+					Fail("unexpected page " + r.URL.Query().Get("page"))
+				}
+			})
+			currencies, err := adapter.ListServiceRateCardCurrencies(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(currencies).To(Equal([]string{"GBP", "USD"}))
+			Expect(paths).To(Equal([]string{
+				"/api/v1/external/services/s1/rate-cards",
+				"/api/v1/external/services/s1/rate-cards",
+			}))
+		})
+
+		It("rejects a current card without a currency", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"content":[{"isCurrent":true}],"page":0,"size":20,"totalElements":1,"totalPages":1}`))
+			})
+			currencies, err := adapter.ListServiceRateCardCurrencies(context.Background(), billing.NewServiceRef("s1"))
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+			Expect(currencies).To(BeNil())
+		})
+	})
+
+	Describe("ListServiceRateCards", func() {
+		It("returns current cards with their rate rows from every page", func() {
+			var queries []string
+			build(func(w http.ResponseWriter, r *http.Request) {
+				queries = append(queries, r.URL.RawQuery)
+				if r.URL.Query().Get("page") == "1" {
+					_, _ = w.Write([]byte(`{"content":[
+						{"currency":"GBP","versionNo":2,"isCurrent":true,"rows":[
+							{"priceDimId":"d2","priceMethod":"QUANTITY","unitRate":1.5,
+							 "attributeValues":[{"attributeName":"storage_tier","attributeValue":"gold"}]}]}],
+						"page":1,"size":20,"totalElements":4,"totalPages":2}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"content":[
+					{"currency":"USD","versionNo":0,"isCurrent":true,"rows":[
+						{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":0.25,
+						 "attributeValues":[{"attributeName":"instance_type","attributeValue":"large"}]}]},
+					{"currency":"EUR","versionNo":0,"isCurrent":true,"rows":[
+						{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":0.5}]},
+					{"currency":"USD","versionNo":1,"isCurrent":false,"rows":[
+						{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":99}]}
+				],"page":0,"size":20,"totalElements":4,"totalPages":2}`))
+			})
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cards).To(Equal([]billing.RateCard{
+				{Currency: "USD", Rows: []billing.RateRow{{
+					DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "0.25",
+					AttributeValues: []billing.AttributeValue{{Name: "instance_type", Value: "large"}},
+				}}},
+				{Currency: "EUR", Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "0.5"}}},
+				{Currency: "GBP", Rows: []billing.RateRow{{
+					DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "1.5",
+					AttributeValues: []billing.AttributeValue{{Name: "storage_tier", Value: "gold"}},
+				}}},
+			}))
+			Expect(queries).To(Equal([]string{"page=0&size=20", "page=1&size=20"}))
+			Expect(paths).To(ConsistOf("/api/v1/external/services/s1/rate-cards", "/api/v1/external/services/s1/rate-cards"))
+		})
+
+		It("rejects a list that ends before the provider's reported total", func() {
+			build(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") == "1" {
+					_, _ = w.Write([]byte(`{"content":[],"page":1,"size":20,"totalElements":2,"totalPages":2}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true,"rows":[]}],"page":0,"size":20,"totalElements":2,"totalPages":2}`))
+			})
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(cards).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+
+		It("rejects a later page that shrinks the reported totals", func() {
+			build(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") == "1" {
+					_, _ = w.Write([]byte(`{"content":[{"currency":"EUR","isCurrent":true,"rows":[]}],"page":1,"size":20,"totalElements":2,"totalPages":2}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true,"rows":[]}],"page":0,"size":20,"totalElements":3,"totalPages":3}`))
+			})
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(cards).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+
+		It("returns an empty list when there are no current cards", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"content":[],"page":0,"size":20,"totalElements":0,"totalPages":0}`))
+			})
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cards).To(BeEmpty())
+		})
+
+		It("rejects a missing content field", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) })
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(cards).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+
+		DescribeTable("rejects a page without its required pagination metadata",
+			func(body string) {
+				build(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+				cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+				Expect(cards).To(BeNil())
+				Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+			},
+			Entry("bare empty content", `{"content":[]}`),
+			Entry("missing size", `{"content":[],"page":0,"totalElements":0,"totalPages":0}`),
+			Entry("null totalElements", `{"content":[],"page":0,"size":20,"totalElements":null,"totalPages":0}`),
+			Entry("missing totalPages", `{"content":[{"currency":"USD","isCurrent":true,"rows":[]}],"page":0,"size":20,"totalElements":1}`),
+		)
+
+		It("reports a missing service as no rate cards", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(cards).To(BeNil())
+			Expect(err).To(MatchError(billing.ErrRateCardNotFound))
 		})
 	})
 })

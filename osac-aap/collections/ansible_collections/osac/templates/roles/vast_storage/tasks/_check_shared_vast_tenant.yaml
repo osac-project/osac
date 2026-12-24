@@ -65,7 +65,9 @@
         _vast_same_endpoint_backends: >-
           {{
             _vast_same_endpoint_backends +
-            ([_secret.metadata.name] if (_secret.data.vast_endpoint | b64decode) == vast_endpoint else [])
+            ([_secret.metadata.name]
+             if (_secret.data.vast_endpoint | b64decode | regex_replace('^https?://', '') | regex_replace('/+$', '')) == vast_endpoint
+             else [])
           }}
       no_log: true
 

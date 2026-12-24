@@ -15,7 +15,7 @@ FIXTURES = Path(__file__).parent / "fixtures/storage"
 def install_modules(directory):
     for collection, sources in {
         "kubernetes/core": {"k8s": "kubernetes", "k8s_info": "kubernetes", "helm": "helm"},
-        "vastdata/vms": {"viewpolicies": "vms", "views": "vms", "tenants": "vms"},
+        "vastdata/vms": {"viewpolicies": "vms", "views": "vms", "tenants": "vms", "vippools": "vms"},
     }.items():
         modules = directory / "ansible_collections" / collection / "plugins/modules"
         modules.mkdir(parents=True, exist_ok=True)

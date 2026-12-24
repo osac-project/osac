@@ -16,7 +16,7 @@
 #   vast_storage_api_timeout                 — API timeout (seconds)
 #   _vast_tenant_result.tenants.id           — VAST tenant ID
 #   tenant_name                              — play-level var
-#   vast_storage_tenant_config_secret_prefix — from defaults
+#   vast_storage_tenant_backend_config_secret_prefix — from defaults
 #   vast_storage_config_namespace            — from defaults
 #
 # Sets output facts (cleared by setup.yaml always block):
@@ -48,8 +48,11 @@
   kubernetes.core.k8s_info:
     api_version: v1
     kind: Secret
-    name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
     namespace: "{{ vast_storage_config_namespace }}"
+    label_selectors:
+      - "osac.openshift.io/tenant={{ tenant_name }}"
+      - "osac.openshift.io/storage-provider=vast"
+      - "osac.openshift.io/storage-backend-id={{ _vast_backend_id }}"
   register: _vast_tenant_secret_check
   no_log: true
 

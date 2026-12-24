@@ -1307,6 +1307,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 	}
 	if t.userDataSecretName != "" {
 		params["userDataSecret"] = t.userDataSecretName
+	} else if t.bareMetalInstance.GetSpec().GetUserDataSource() != nil {
+		delete(params, "userDataSecret")
 	}
 	if diskImageRef := t.bareMetalInstance.GetSpec().GetDiskImage(); diskImageRef != nil {
 		diskImageKey := controllers.RefKeyStr(diskImageRef)

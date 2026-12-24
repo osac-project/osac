@@ -165,6 +165,28 @@ jobs:
           echo "vmaas-netris ended: ${RESULT}"
           [ "${RESULT}" = success ]
 
+  # The Gateway API suite, only for an entry with an ingress change (the `gatewayapi-ingress` filter of
+  # .github/e2e-policy.yml). Same shape as the vmaas job: the machinery is one reusable workflow, installed
+  # with the gatewayapi driver instead of the bundled Envoy.
+  gatewayapi:
+    needs: [plan, entry]
+    # always() keeps the suite running when `entry` failed (a runner/network failure must not skip the
+    # required check); the plan result still gates it, and telemetry stays non-gating.
+    if: ${{ always() && needs.plan.result == 'success' && contains(needs.plan.outputs.suites, '"gatewayapi"') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-gatewayapi-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ github.event.merge_group.head_sha }}
+      pr-number: ${{ needs.entry.outputs.pr-number }}
+      # Telemetry is always on for every suite run (see the vmaas job).
+    secrets:
+      CI_OBSERVE_OTLP_PASSWORD: ${{ secrets.CI_OBSERVE_OTLP_PASSWORD }}
+      OSAC_CI_APP_ID: ${{ secrets.OSAC_CI_APP_ID }}
+      OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
+
   # One job that looks after the queue entry: it watches the suites and the other required checks of the commit (the
   # unit and integration tests of CI, the Jira check), writes the required E2E check at once when one of them fails, and
   # stops everything that still runs for the commit, so the entry leaves the queue instead of holding its place until

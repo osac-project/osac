@@ -947,6 +947,26 @@ func publicFinalizerCases() []publicFinalizerCase {
 				server.Get, server.Update, (*publicv1.TenantsGetResponse).GetObject,
 			)
 		}},
+		{privatev1.Models_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewModelsServer().
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetWorkloadClustersServer(&eligibleModelsWorkloadClustersServer{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+			ops := newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.ModelsGetResponse).GetObject,
+			)
+			// Models reject a maskless update instead of replacing the whole object, so send the
+			// labels mask that matches the change made by withPublicLabel.
+			update := ops.update
+			ops.update = func(ctx context.Context, object proto.Message, mask *fieldmaskpb.FieldMask) error {
+				if mask == nil {
+					mask = &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}}
+				}
+				return update(ctx, object, mask)
+			}
+			return ops
+		}},
 		{privatev1.Volumes_ServiceDesc.ServiceName, newPublicVolumesOps},
 		{privatev1.Clusters_ServiceDesc.ServiceName, newPublicClustersOps},
 		{privatev1.QuotaLimits_ServiceDesc.ServiceName, func() publicFinalizerOps {

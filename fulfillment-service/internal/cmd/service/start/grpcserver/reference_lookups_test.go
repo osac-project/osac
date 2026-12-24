@@ -649,6 +649,8 @@ func isHandlerOwnedReferenceUse(use referenceUse) bool {
 		}
 		return slices.Contains(catalogAuthoringMethods(), use.method) &&
 			(use.path == "object.fields" || strings.HasPrefix(use.path, "object.fields."))
+	case "osac.private.v1.PlacementClusterReference", "osac.public.v1.PlacementClusterReference":
+		return slices.Contains(modelPlacementMethods(), use.method) && use.path == "object.spec.placement.clusters"
 	default:
 		return false
 	}

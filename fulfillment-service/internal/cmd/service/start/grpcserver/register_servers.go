@@ -135,6 +135,9 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterAuditRecordsServer(registrar, auditRecordsServer)
 
+	var privateModelsServer *servers.PrivateModelsServer
+	var privatePlacementClustersServer *servers.PrivatePlacementClustersServer
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")
@@ -481,6 +484,32 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hub client provider: %w", err)
+	}
+
+	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating private models server")
+		privateModelsServer, err = servers.NewPrivateModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Model)(nil).ProtoReflect().Descriptor()).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private models server: %w", err)
+		}
+		privatev1.RegisterModelsServer(registrar, privateModelsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating private placement clusters server")
+		privatePlacementClustersServer, err = servers.NewPrivatePlacementClustersServer().
+			SetLogger(deps.Logger).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private placement clusters server: %w", err)
+		}
+		privatev1.RegisterPlacementClustersServer(registrar, privatePlacementClustersServer)
 	}
 
 	hubSecretFetcher, err := servers.NewHubSecretFetcher().
@@ -1258,6 +1287,30 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private tenants server: %w", err)
 	}
 	privatev1.RegisterTenantsServer(registrar, privateTenantsServer)
+	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating public models server")
+		modelsServer, err := servers.NewModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public models server: %w", err)
+		}
+		publicv1.RegisterModelsServer(registrar, modelsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public placement clusters server")
+		placementClustersServer, err := servers.NewPlacementClustersServer().
+			SetLogger(deps.Logger).
+			SetDelegate(privatePlacementClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public placement clusters server: %w", err)
+		}
+		publicv1.RegisterPlacementClustersServer(registrar, placementClustersServer)
+	}
 
 	// Create the public identity providers server:
 	deps.Logger.InfoContext(ctx, "Creating public identity providers server")

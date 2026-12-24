@@ -12,9 +12,9 @@ import {
 } from '@osac/types';
 
 import ClusterDetailsActionButtons from './ClusterDetailsActionButtons';
-import * as clusterApi from '../../../api/v1/cluster';
+import * as clusterApi from '../cluster';
 
-vi.mock('../../../api/v1/cluster', async (importOriginal) => {
+vi.mock('../cluster', async (importOriginal) => {
   const actual = await importOriginal<typeof clusterApi>();
   return {
     ...actual,
@@ -65,7 +65,10 @@ const mockCluster = (state: ClusterState): Cluster => ({
     templateParameters: {},
     nodeSets: {},
     catalogItem: create(ClusterCatalogItemReferenceSchema, { id: '' }),
-    addOnOperators: [],
+    addOnOperators: {
+      $typeName: 'osac.public.v1.AddOnOperatorReferenceList',
+      items: [],
+    },
   },
 });
 

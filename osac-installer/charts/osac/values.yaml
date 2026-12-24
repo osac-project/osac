@@ -191,6 +191,8 @@ operator:
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
     pullPolicy: IfNotPresent
   replicaCount: 1
+  # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
+  hostAliases: []
   resources:
     limits:
       cpu: 500m
@@ -243,6 +245,10 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  # Pass csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs so
+  # the OSAC CSI driver is installed during tenant onboarding.
+  vmaasCsiDriverInstall:
+    enabled: false
   vendorCSI:
     tls:
       caBundle:
@@ -262,6 +268,16 @@ operator:
 service:
   enabled: true
   variant: openshift
+  aiGrid:
+    git:
+      # Set the catalog URL when enabling Models API writes. Create the token
+      # Secret separately in the OSAC namespace for private HTTPS repositories.
+      url: ""
+      branch: main
+      readMaxAge: 10s
+      token:
+        secretName: ""
+        secretKey: token
   controller:
     # Enable full synchronization in fulfillment controllers.
     sync: true

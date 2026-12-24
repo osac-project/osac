@@ -14,6 +14,7 @@ from typing import Any
 
 REALM = "osac"
 SCOPE_NAME = "osac-api"
+ADMIN_API_SCOPE_NAME = "kc-admin-api"
 SCOPE_ATTRIBUTES = {
     "include.in.token.scope": "false",
     "display.on.consent.screen": "false",
@@ -38,7 +39,16 @@ _HTTPS_CONTEXT: ssl.SSLContext | None = None
 DEFAULT_CLIENT_SCOPES = ["groups", "basic", "username", "organization", "roles", SCOPE_NAME]
 # Keep these clients aligned with the osac-api default scopes in realm.json. When
 # the scope is deleted and recreated, Keycloak drops its existing client links.
-API_SCOPE_CLIENT_IDS = ("osac-cli", "osac-ui", "osac-admin", "osac-ui-backend", "osac-csi-driver", "osac-mcp-client")
+API_SCOPE_CLIENT_IDS = (
+    "osac-cli",
+    "osac-ui",
+    "osac-controller",
+    "osac-admin",
+    "osac-ui-backend",
+    "osac-csi-driver",
+    "osac-mcp-client",
+)
+ADMIN_API_SCOPE_CLIENT_IDS = ("osac-controller",)
 
 
 class KeycloakError(RuntimeError):
@@ -137,7 +147,10 @@ def _scope_is_current(scope: dict[str, Any]) -> bool:
     return (
         scope.get("protocol") == "openid-connect"
         and isinstance(attributes, dict)
-        and all(attributes.get(key) == value for key, value in SCOPE_ATTRIBUTES.items())
+        # Keycloak omits empty client-scope attributes when it serializes the
+        # resource. Treat an omitted empty value as equivalent to the shipped
+        # realm representation, while still requiring every non-empty value.
+        and all(attributes.get(key, "") == value for key, value in SCOPE_ATTRIBUTES.items())
     )
 
 
@@ -245,6 +258,9 @@ def _ensure_default_scope_assignment(
     client: dict[str, Any] | None = None,
     missing_ok: bool = False,
 ) -> None:
+    scope_name = scope.get("name")
+    if not isinstance(scope_name, str) or not scope_name:
+        raise KeycloakError(f"Keycloak returned a client scope without a name for {client_description}")
     clients_path = f"/admin/realms/{REALM}/clients"
     if client is None:
         query = urllib.parse.urlencode({"clientId": client_id})
@@ -252,9 +268,9 @@ def _ensure_default_scope_assignment(
         client = _find_client(clients, client_id)
     if client is None or not isinstance(client.get("id"), str) or not client["id"]:
         if missing_ok:
-            print(f"Skipping {SCOPE_NAME} assignment for absent {client_description}")
+            print(f"Skipping {scope_name} assignment for absent {client_description}")
             return
-        raise KeycloakError(f"Keycloak did not expose {client_description} while assigning {SCOPE_NAME}")
+        raise KeycloakError(f"Keycloak did not expose {client_description} while assigning {scope_name}")
 
     client_uuid = urllib.parse.quote(client["id"], safe="")
     scope_uuid = urllib.parse.quote(scope["id"], safe="")
@@ -263,35 +279,35 @@ def _ensure_default_scope_assignment(
         admin_request(keycloak_url, token, "GET", f"{clients_path}/{client_uuid}/default-client-scopes"),
         "default client scope",
     )
-    if any(item.get("id") == scope["id"] and item.get("name") == SCOPE_NAME for item in default_scopes):
+    if any(item.get("id") == scope["id"] and item.get("name") == scope_name for item in default_scopes):
         return
 
     optional_scopes = _list(
         admin_request(keycloak_url, token, "GET", f"{clients_path}/{client_uuid}/optional-client-scopes"),
         "optional client scope",
     )
-    if any(item.get("id") == scope["id"] and item.get("name") == SCOPE_NAME for item in optional_scopes):
+    if any(item.get("id") == scope["id"] and item.get("name") == scope_name for item in optional_scopes):
         optional_assignment_path = f"{clients_path}/{client_uuid}/optional-client-scopes/{scope_uuid}"
         try:
             admin_request(keycloak_url, token, "DELETE", optional_assignment_path)
         except KeycloakError as error:
             raise KeycloakError(
-                f"could not promote {SCOPE_NAME} from optional to default scope on {client_description}: {error}"
+                f"could not promote {scope_name} from optional to default scope on {client_description}: {error}"
             ) from None
 
     try:
         admin_request(keycloak_url, token, "PUT", assignment_path)
     except KeycloakError as error:
         raise KeycloakError(
-            f"could not assign {SCOPE_NAME} as a default client scope to {client_description}: {error}"
+            f"could not assign {scope_name} as a default client scope to {client_description}: {error}"
         ) from None
 
     default_scopes = _list(
         admin_request(keycloak_url, token, "GET", f"{clients_path}/{client_uuid}/default-client-scopes"),
         "default client scope",
     )
-    if not any(item.get("id") == scope["id"] and item.get("name") == SCOPE_NAME for item in default_scopes):
-        raise KeycloakError(f"Keycloak did not attach {SCOPE_NAME} to {client_description} default scopes")
+    if not any(item.get("id") == scope["id"] and item.get("name") == scope_name for item in default_scopes):
+        raise KeycloakError(f"Keycloak did not attach {scope_name} to {client_description} default scopes")
 
 
 def _ensure_api_client_scope_assignments(keycloak_url: str, token: str, scope: dict[str, Any]) -> None:
@@ -302,6 +318,23 @@ def _ensure_api_client_scope_assignments(keycloak_url: str, token: str, scope: d
             scope,
             client_id,
             f"API client '{client_id}'",
+            missing_ok=True,
+        )
+
+
+def _ensure_admin_api_scope_assignments(keycloak_url: str, token: str) -> None:
+    scopes_path = f"/admin/realms/{REALM}/client-scopes"
+    scopes = _list(admin_request(keycloak_url, token, "GET", scopes_path), "client scope")
+    scope = next((item for item in scopes if item.get("name") == ADMIN_API_SCOPE_NAME), None)
+    if scope is None or not isinstance(scope.get("id"), str) or not scope["id"]:
+        raise KeycloakError(f"Keycloak did not expose the built-in {ADMIN_API_SCOPE_NAME} client scope")
+    for client_id in ADMIN_API_SCOPE_CLIENT_IDS:
+        _ensure_default_scope_assignment(
+            keycloak_url,
+            token,
+            scope,
+            client_id,
+            f"Admin API client '{client_id}'",
             missing_ok=True,
         )
 
@@ -380,6 +413,7 @@ def reconcile(
     if not resource_url and exchange_secret:
         raise KeycloakError("MCP_RESOURCE_URL must be configured when MCP_EXCHANGE_SECRET is set")
     _ensure_api_client_scope_assignments(keycloak_url, token, scope)
+    _ensure_admin_api_scope_assignments(keycloak_url, token)
     if resource_url and exchange_secret:
         _ensure_exchange_client(keycloak_url, token, scope, resource_url, exchange_secret)
     elif resource_url:

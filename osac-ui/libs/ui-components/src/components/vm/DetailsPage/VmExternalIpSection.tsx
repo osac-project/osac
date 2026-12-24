@@ -19,9 +19,9 @@ import {
 import AttachExternalIpModal from './AttachExternalIpModal';
 import DetachExternalIpModal from './DetachExternalIpModal';
 import { useListResource } from '../../../api/use-resource';
-import { computeInstanceAttachmentFilter } from '../../../api/v1/external-ip-data';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
+import { computeInstanceAttachmentFilter } from '../../ExternalIp/external-ip-data';
 
 interface VmExternalIpSectionProps {
   vm: ComputeInstance;

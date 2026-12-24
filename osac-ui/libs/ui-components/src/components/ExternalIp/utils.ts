@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next';
 
 import { type ExternalIP, ExternalIPState } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
-import type { ExternalIpAttachedTargetKind } from '@osac/ui-components/api/v1/external-ip-data';
-import { isDefaultNetworkingResource } from '@osac/ui-components/api/v1/networking';
+import type { ExternalIpAttachedTargetKind } from '@osac/ui-components/components/ExternalIp/external-ip-data';
+import { isDefaultNetworkingResource } from '@osac/ui-components/components/networking/networking';
 
 import { defaultResourceDeleteReason } from '../../utils/networking';
 

@@ -11,7 +11,7 @@ import {
 import { RhUiLockFillIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-lock-fill-icon';
 
 import type { SecurityGroup, VirtualNetwork } from '@osac/types';
-import { resourceDisplayName } from '@osac/ui-components/api/v1/networking';
+import { resourceDisplayName } from '@osac/ui-components/components/networking/networking';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCardFooterRow';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';

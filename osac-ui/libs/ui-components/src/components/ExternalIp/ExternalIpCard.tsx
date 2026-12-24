@@ -10,8 +10,8 @@ import {
 import { RhUiConnectedIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-connected-icon';
 
 import type { ExternalIP, ExternalIPPool } from '@osac/types';
-import type { ExternalIpAttachedTarget } from '@osac/ui-components/api/v1/external-ip-data';
 import ExternalIpPool from '@osac/ui-components/components/ExternalIp/Details/ExternalIpPool';
+import type { ExternalIpAttachedTarget } from '@osac/ui-components/components/ExternalIp/external-ip-data';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCardFooterRow';
 

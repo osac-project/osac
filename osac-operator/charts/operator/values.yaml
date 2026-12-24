@@ -13,6 +13,10 @@ image:
 
 replicaCount: 1
 
+# Optional pod hostAliases (e.g. resolve an imported hub API hostname that
+# CoreDNS cannot see, while keeping the kubeconfig server name for TLS SANs).
+hostAliases: []
+
 resources:
   limits:
     cpu: 500m
@@ -81,6 +85,16 @@ controllers:
 # <aap.templatePrefix>-install-cluster-csi; override it with
 # OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE in the config Secret.
 csiInstall:
+  enabled: false
+
+# vmaasCsiDriverInstall makes the storage controller pass
+# csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs
+# (osac-create-tenant-storage-backend / osac-create-tenant-cluster-storage),
+# so the osac.service.csi_driver_install role installs the OSAC CSI driver
+# on the hub during tenant onboarding. The ClusterOrder/CaaS dispatch path
+# never receives the flag. The role's convergence pre-check makes repeated
+# dispatches safe.
+vmaasCsiDriverInstall:
   enabled: false
 
 # vendorControllers maps provider routes to vendor CSI controller gRPC

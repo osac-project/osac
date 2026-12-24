@@ -12,7 +12,7 @@ interface ClusterAddOnOperatorsCardProps {
 const ClusterAddOnOperatorsCard = ({ cluster }: ClusterAddOnOperatorsCardProps) => {
   const { t } = useTranslation();
   const statuses = cluster.status?.addOnOperators ?? [];
-  const references = cluster.spec?.addOnOperators ?? [];
+  const references = cluster.spec?.addOnOperators?.items ?? [];
 
   return (
     <Stack hasGutter>

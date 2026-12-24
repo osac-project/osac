@@ -15,7 +15,6 @@ interface ClusterListResultsProps {
   filter?: string;
   viewKey: string;
   resolveClusterVersion: (cluster: Cluster) => ClusterVersion | undefined;
-  readOnly: boolean;
   showOperatorStatus: boolean;
   loading: boolean;
   emptyState: ReactNode;
@@ -25,7 +24,6 @@ const ClusterListResults = ({
   filter,
   viewKey,
   resolveClusterVersion,
-  readOnly,
   showOperatorStatus,
   loading,
   emptyState,
@@ -60,7 +58,6 @@ const ClusterListResults = ({
                   <ClusterCard
                     cluster={cluster}
                     clusterVersion={resolveClusterVersion(cluster)}
-                    readOnly={readOnly}
                     showOperatorStatus={showOperatorStatus}
                   />
                 </GalleryItem>
@@ -70,7 +67,6 @@ const ClusterListResults = ({
             <ClustersTable
               clusters={clusters}
               resolveClusterVersion={resolveClusterVersion}
-              readOnly={readOnly}
               showOperatorStatus={showOperatorStatus}
             />
           )}

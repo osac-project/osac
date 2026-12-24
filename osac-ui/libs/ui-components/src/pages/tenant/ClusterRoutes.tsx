@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { ClusterDetailsPage } from '@osac/ui-components/components/Cluster/ClusterDetailsPage';
 import { ClustersPage } from '@osac/ui-components/components/Cluster/ClustersPage';
@@ -11,7 +11,16 @@ export const ClusterRoutes = () => {
   const readOnly = role === 'admin';
   return (
     <Routes>
-      <Route index element={<ClustersPage readOnly={readOnly} />} />
+      <Route
+        index
+        element={
+          readOnly ? (
+            <Navigate replace to="/admin/infrastructure/add-on-operators" />
+          ) : (
+            <ClustersPage />
+          )
+        }
+      />
       <Route
         path={readOnly ? 'create/*' : 'create'}
         element={readOnly ? <UnauthorizedErrorState headingLevel="h1" /> : <ClusterCreatePage />}

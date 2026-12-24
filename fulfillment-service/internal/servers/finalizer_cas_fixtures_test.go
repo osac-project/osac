@@ -396,6 +396,17 @@ func finalizerCases() []finalizerCase {
 		newFinalizerCase(privatev1.Subscriptions_ServiceDesc,
 			func() *privatev1.Subscription {
 				name := finalizerName("subscription")
+				// The database requires every Model the Subscription references to exist.
+				model := finalizerName("model")
+				_, err := fixtureDAO[*privatev1.Model]().Create().SetObject(privatev1.Model_builder{
+					Id:       model,
+					Metadata: privatev1.Metadata_builder{Name: model, Tenant: auth.SharedTenant}.Build(),
+					Spec: privatev1.ModelSpec_builder{
+						Model:    privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+						Replicas: proto.Int32(1),
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
 				return privatev1.Subscription_builder{
 					Id: name,
 					Metadata: privatev1.Metadata_builder{
@@ -407,7 +418,7 @@ func finalizerCases() []finalizerCase {
 							Users:  []string{"service-account"},
 						}.Build(),
 						ModelRefs: []*privatev1.SubscriptionModelRef{privatev1.SubscriptionModelRef_builder{
-							Name: "granite-3b",
+							Name: model,
 							TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{
 								Limit:  1000,
 								Window: "1m",

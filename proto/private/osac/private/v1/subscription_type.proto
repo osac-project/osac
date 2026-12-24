@@ -27,12 +27,12 @@ import "osac/private/v1/metadata_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
-// Subscription is a MaaS entitlement that binds identity subjects to models
-// with token rate limits and a priority. Its associated OSAC Tenant scopes the
-// supplied users and groups; only Cloud Provider Admins manage this object.
+// Subscription gives the users and groups of a tenant access to models, with
+// token rate limits and a priority. Only Cloud Provider Admins manage this
+// object.
 //
-// It maps to the MaaSSubscription Kubernetes object. It is not an OLM
-// Subscription, an AAP license subscription, or OSAC Metal as a Service.
+// It is not an operator subscription, a license subscription, or OSAC Metal as
+// a Service.
 message Subscription {
   option (buf.validate.message).cel = {
     id: "subscription.id_matches_metadata_name"
@@ -42,7 +42,7 @@ message Subscription {
 
   // Unique identifier, assigned by the system from metadata.name. Clients may
   // omit it on create; when supplied it must match metadata.name. It is at
-  // most 56 characters to leave room for the managed -policy suffix.
+  // most 56 characters, so the name of the managed access policy fits.
   string id = 1 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE
     string: {
@@ -57,11 +57,11 @@ message Subscription {
   // Desired entitlement configuration.
   SubscriptionSpec spec = 3 [(buf.validate.field).required = true];
 
-  // Observed status reported by MaaS. This field is read-only.
+  // Observed status. This field is read-only.
   SubscriptionStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// Desired state of a MaaS Subscription.
+// Desired state of a Subscription.
 message SubscriptionSpec {
   // Identity subjects entitled by this subscription.
   SubscriptionOwner owner = 1 [(buf.validate.field).required = true];
@@ -79,8 +79,8 @@ message SubscriptionSpec {
   // Metadata for token attribution and metering.
   TokenMetadata token_metadata = 5;
 
-  // Scheduling priority for inference under this subscription. When unset, no
-  // InferenceObjective is created.
+  // Scheduling priority for inference under this subscription. When unset,
+  // inference is not prioritized.
   optional int32 inference_priority = 6;
 
   // Guardrail policies attached to every model accessed through this
@@ -101,7 +101,7 @@ message SubscriptionOrganization {
 
 // SubscriptionOwner names the groups and users that own the entitlement.
 message SubscriptionOwner {
-  // External identity provider or Kubernetes group names.
+  // Group names from the identity provider.
   repeated string groups = 1 [(buf.validate.field).repeated.items.string.min_len = 1];
 
   // User identifiers, for example service account names.
@@ -129,8 +129,8 @@ message SubscriptionModelRef {
     pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
   }];
 
-  // Model namespace. Empty means the subscription's MaaS namespace. Reads
-  // return the effective namespace.
+  // Namespace of the model. Empty means the namespace of the models that OSAC
+  // manages. Reads return the effective namespace.
   string namespace = 2 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE
     string: {
@@ -152,14 +152,14 @@ message SubscriptionModelRef {
   // Guardrails for this model within the subscription.
   repeated GuardrailAttachment guardrails = 6;
 
-  // Output enrichment from MaaSModelRef annotations. Ignored on write.
+  // Display name of the referenced model. Ignored on write.
   string display_name = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Output enrichment from MaaSModelRef annotations. Ignored on write.
+  // Description of the referenced model. Ignored on write.
   string description = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Output-only ID of the Models API object this reference names, when it
-  // matches the model's MaaSModelRef in the subscription namespace.
+  // ID of the Model that this reference names, when the Model exists. Ignored
+  // on write.
   string model_id = 9 [
     (google.api.field_behavior) = OUTPUT_ONLY,
     (buf.validate.field) = {
@@ -174,7 +174,7 @@ message SubscriptionModelRef {
 
 // TokenRateLimit caps token usage over a time window.
 message TokenRateLimit {
-  // Maximum tokens allowed in the window. MaaS accepts values from 1 to 1e9.
+  // Maximum tokens allowed in the window, from 1 to 1e9.
   int64 limit = 1 [(buf.validate.field).int64 = {gte: 1, lte: 1000000000}];
 
   // Window duration, for example "1m", "30s", or "2h". At most 8784h.
@@ -183,13 +183,14 @@ message TokenRateLimit {
     (buf.validate.field).cel = {
       id: "token_rate_limit.window.max"
       message: "window must be at most 8784h (366 days)"
-      expression: "!this.matches('^[1-9][0-9]{0,3}h$') || int(this.substring(0, size(this) - 1)) <= 8784"
+      expression: "!this.matches('^[1-9][0-9]{0,3}(s|m|h)$') || duration(this) <= duration('8784h')"
     }
   ];
 }
 
 // BillingRate defines cost per token.
 message BillingRate {
+  // Cost of one token, as a decimal string.
   string per_token = 1;
 }
 
@@ -197,13 +198,15 @@ message BillingRate {
 message TokenMetadata {
   // Legacy organization ID for metering when organization.id is unset.
   string organization_id = 1;
+  // Cost center that token usage is attributed to.
   string cost_center = 2;
+  // Labels attached to token usage records.
   map<string, string> labels = 3;
 }
 
-// GuardrailAttachment attaches an AIGuardrail policy by name.
+// GuardrailAttachment attaches a guardrail policy by name.
 message GuardrailAttachment {
-  // Name of the AIGuardrail in the tenant namespace.
+  // Name of the guardrail policy.
   string ref_name = 1 [(buf.validate.field).string.min_len = 1];
   // Selected check names; empty means all checks in the policy.
   repeated string checks = 2 [(buf.validate.field).repeated = {
@@ -212,7 +215,7 @@ message GuardrailAttachment {
   }];
 }
 
-// Observed state of a MaaS Subscription.
+// Observed state of a Subscription.
 message SubscriptionStatus {
   // Controller-reported phase: Pending, Active or Degraded. Empty until
   // reconciled. It stays a string for compatibility with existing clients.
@@ -221,7 +224,7 @@ message SubscriptionStatus {
   repeated SubscriptionCondition conditions = 2;
   // Per referenced model reconciliation status.
   repeated ResourceRefStatus model_ref_statuses = 3;
-  // Per generated TokenRateLimitPolicy status.
+  // Status of each rate limit policy generated for the subscription.
   repeated TokenRateLimitStatus token_rate_limit_statuses = 4;
 
   // Observed managed AuthPolicy details.
@@ -231,7 +234,7 @@ message SubscriptionStatus {
   repeated ModelRegistration model_registrations = 6;
 }
 
-// One entry of a Kubernetes-style status.conditions list.
+// One condition of a Subscription or of a related object.
 message SubscriptionCondition {
   // Condition type: Ready, Mirrored or SpecPriorityDuplicate. It stays a
   // string for compatibility with existing clients.
@@ -250,23 +253,31 @@ message SubscriptionCondition {
 
 // ResourceRefStatus is the state of one referenced or generated object.
 message ResourceRefStatus {
+  // Name of the object.
   string name = 1;
+  // Namespace of the object.
   string namespace = 2;
+  // Whether the object is ready.
   bool ready = 3;
+  // Machine-readable reason for the readiness, in CamelCase.
   string reason = 4;
+  // Human-readable detail about the readiness.
   string message = 5;
 }
 
-// TokenRateLimitStatus reports a generated policy and its model.
+// TokenRateLimitStatus reports a generated rate limit policy and its model.
 message TokenRateLimitStatus {
+  // State of the rate limit policy.
   ResourceRefStatus ref = 1;
+  // Name of the model the policy limits.
   string model = 2;
 }
 
-// AuthPolicy is a MaaSAuthPolicy managed with a subscription.
+// AuthPolicy is the access policy managed with a subscription.
 message AuthPolicy {
-  // Resource name (equals metadata.name on the CR).
+  // Name of the policy.
   string id = 1;
+  // Metadata of the policy.
   Metadata metadata = 2;
   // Groups entitled by this policy.
   repeated string subject_groups = 3;
@@ -280,19 +291,24 @@ message AuthPolicy {
   repeated SubscriptionCondition conditions = 7;
 }
 
-// AuthPolicyModelRef references a MaaSModelRef granted by an AuthPolicy.
+// AuthPolicyModelRef references a model granted by an AuthPolicy.
 message AuthPolicyModelRef {
+  // Name of the model.
   string name = 1;
+  // Namespace of the model.
   string namespace = 2;
 }
 
-// ModelRegistration is a MaaSModelRef's catalog status for a referenced model.
+// ModelRegistration is the serving status of a referenced model.
 message ModelRegistration {
+  // Name of the model.
   string name = 1;
+  // Namespace of the model.
   string namespace = 2;
   // Pending, Ready, Unhealthy, Failed, or Invalid.
   string phase = 3;
   // Endpoint when Ready; empty otherwise.
   string endpoint = 4;
+  // Conditions of the registration.
   repeated SubscriptionCondition conditions = 5;
 }

@@ -15,13 +15,16 @@ package migrations
 
 import (
 	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 )
 
 var _ = DescribeMigration("Create subscriptions tables", func() {
-	It("stores subscriptions and archived subscription records", func(ctx context.Context) {
+	It("stores subscriptions", func(ctx context.Context) {
 		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
@@ -38,19 +41,9 @@ var _ = DescribeMigration("Create subscriptions tables", func() {
 		var name string
 		Expect(conn.QueryRow(ctx, `select name from subscriptions where id = 'subscription-1'`).Scan(&name)).To(Succeed())
 		Expect(name).To(Equal("subscription-one"))
-
-		_, err = conn.Exec(ctx, `insert into archived_subscriptions
-			(id, name, creation_timestamp, deletion_timestamp, tenant, data)
-			values ('archived-subscription-1', 'subscription-one', now(), now(), 'subscriptions-tenant', '{}')`)
-		Expect(err).ToNot(HaveOccurred())
-
-		var archivedCount int
-		Expect(conn.QueryRow(ctx, `select count(*) from archived_subscriptions where id = 'archived-subscription-1'`).
-			Scan(&archivedCount)).To(Succeed())
-		Expect(archivedCount).To(Equal(1))
 	})
 
-	It("enforces unique names for active subscriptions and allows reuse after deletion", func(ctx context.Context) {
+	It("keeps names reserved until the subscription is archived", func(ctx context.Context) {
 		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
@@ -65,9 +58,15 @@ var _ = DescribeMigration("Create subscriptions tables", func() {
 
 		_, err = conn.Exec(ctx, `insert into subscriptions (id, name, tenant, project, creator, data)
 			values ('subscription-2', 'reusable-name', 'subscriptions-tenant', 'subscriptions-project', 'system', '{}')`)
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(ContainSubstring("subscriptions_unique_name")))
 
 		_, err = conn.Exec(ctx, `update subscriptions set deletion_timestamp = now() where id = 'subscription-1'`)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `insert into subscriptions (id, name, tenant, project, creator, data)
+			values ('subscription-3', 'reusable-name', 'subscriptions-tenant', 'subscriptions-project', 'system', '{}')`)
+		Expect(err).To(MatchError(ContainSubstring("subscriptions_unique_name")))
+
+		_, err = conn.Exec(ctx, `delete from subscriptions where id = 'subscription-1'`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `insert into subscriptions (id, name, tenant, project, creator, data)
 			values ('subscription-3', 'reusable-name', 'subscriptions-tenant', 'subscriptions-project', 'system', '{}')`)
@@ -114,5 +113,70 @@ var _ = DescribeMigration("Create subscriptions tables", func() {
 			Scan(&activeSubscriptions)).To(Succeed())
 		Expect(activeSubscriptions).To(Equal(0))
 		Expect(tool.CheckSchema(ctx)).To(Succeed())
+	})
+
+	Describe("Model references", func() {
+		BeforeEach(func(ctx context.Context) {
+			Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
+			_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
+				values ('refs-tenant', 'refs-tenant', 'refs-tenant', 'system', '{}')`)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = conn.Exec(ctx, `insert into models (id, name, tenant, creator, data)
+				values ('granite-3b', 'granite-3b', 'refs-tenant', 'system', '{}')`)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		insertSubscription := func(ctx context.Context, id, refs string) error {
+			_, err := conn.Exec(ctx, `insert into subscriptions (id, name, tenant, creator, data)
+				values ($1, $1, 'refs-tenant', 'system', jsonb_build_object('spec', jsonb_build_object('model_refs', $2::jsonb)))`,
+				id, refs)
+			return err
+		}
+
+		countReferences := func(ctx context.Context, subscriptionID string) int {
+			var count int
+			Expect(conn.QueryRow(ctx, `select count(*) from subscription_models where subscription_id = $1`, subscriptionID).
+				Scan(&count)).To(Succeed())
+			return count
+		}
+
+		It("tracks only references to models in the subscription namespace", func(ctx context.Context) {
+			Expect(insertSubscription(ctx, "refs-sub", `[{"name": "granite-3b"}, {"name": "external", "namespace": "other"}]`)).
+				To(Succeed())
+			Expect(countReferences(ctx, "refs-sub")).To(Equal(1))
+		})
+
+		It("rejects a reference to a model that does not exist", func(ctx context.Context) {
+			err := insertSubscription(ctx, "refs-sub", `[{"name": "missing"}]`)
+			var pgErr *pgconn.PgError
+			Expect(errors.As(err, &pgErr)).To(BeTrue())
+			Expect(pgErr.Code).To(Equal("Z0002"))
+			Expect(pgErr.Message).To(Equal("model 'missing' does not exist or is being deleted"))
+		})
+
+		It("rejects deleting a referenced model until the subscription is deleted", func(ctx context.Context) {
+			Expect(insertSubscription(ctx, "refs-sub", `[{"name": "granite-3b"}]`)).To(Succeed())
+
+			_, err := conn.Exec(ctx, `update models set deletion_timestamp = now() where id = 'granite-3b'`)
+			var pgErr *pgconn.PgError
+			Expect(errors.As(err, &pgErr)).To(BeTrue())
+			Expect(pgErr.Code).To(Equal("Z0003"))
+			Expect(pgErr.Message).To(Equal("cannot delete model 'granite-3b': it is referenced by subscription 'refs-sub'"))
+
+			_, err = conn.Exec(ctx, `update subscriptions set deletion_timestamp = now() where id = 'refs-sub'`)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(countReferences(ctx, "refs-sub")).To(BeZero())
+			_, err = conn.Exec(ctx, `update models set deletion_timestamp = now() where id = 'granite-3b'`)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("replaces the references when the model references change", func(ctx context.Context) {
+			Expect(insertSubscription(ctx, "refs-sub", `[{"name": "granite-3b"}]`)).To(Succeed())
+			_, err := conn.Exec(ctx, `update subscriptions
+				set data = jsonb_build_object('spec', jsonb_build_object('model_refs', '[]'::jsonb))
+				where id = 'refs-sub'`)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(countReferences(ctx, "refs-sub")).To(BeZero())
+		})
 	})
 })

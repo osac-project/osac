@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -33,14 +34,9 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
-	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
-
-// SubscriptionGitFinalizer keeps a deleted Subscription in PostgreSQL until
-// its Git projection is removed and MaaS can revoke the associated API keys.
-const SubscriptionGitFinalizer = subscriptions.GitFinalizer
 
 type PrivateSubscriptionsServerBuilder struct {
 	logger            *slog.Logger
@@ -48,8 +44,9 @@ type PrivateSubscriptionsServerBuilder struct {
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
-	modelsServer      subscriptionModelsServer
+	modelsServer      privatev1.ModelsServer
 	tenantsServer     privatev1.TenantsServer
+	namespace         string
 }
 
 var _ privatev1.SubscriptionsServer = (*PrivateSubscriptionsServer)(nil)
@@ -57,7 +54,7 @@ var _ privatev1.SubscriptionsServer = (*PrivateSubscriptionsServer)(nil)
 type PrivateSubscriptionsServer struct {
 	privatev1.UnimplementedSubscriptionsServer
 	generic       *GenericServer[*privatev1.Subscription]
-	modelsServer  subscriptionModelsServer
+	modelsServer  privatev1.ModelsServer
 	tenantsServer privatev1.TenantsServer
 	namespace     string
 }
@@ -91,11 +88,10 @@ func (b *PrivateSubscriptionsServerBuilder) SetFilterDesc(value protoreflect.Mes
 	return b
 }
 
-// SetModelsServer sets the Models server used to check, and share-lock for the
-// rest of the transaction, the models that a created or changed Subscription
-// references. Model deletion takes an exclusive lock on the same rows, so a
-// reference cannot be added to a model that is being deleted.
-func (b *PrivateSubscriptionsServerBuilder) SetModelsServer(value subscriptionModelsServer) *PrivateSubscriptionsServerBuilder {
+// SetModelsServer sets the Models server used to check that the models a
+// created or changed Subscription references exist. The database enforces the
+// references when the Subscription is saved.
+func (b *PrivateSubscriptionsServerBuilder) SetModelsServer(value privatev1.ModelsServer) *PrivateSubscriptionsServerBuilder {
 	b.modelsServer = value
 	return b
 }
@@ -104,6 +100,14 @@ func (b *PrivateSubscriptionsServerBuilder) SetModelsServer(value subscriptionMo
 // by spec.organization.id exists when a Subscription is created or changed.
 func (b *PrivateSubscriptionsServerBuilder) SetTenantsServer(value privatev1.TenantsServer) *PrivateSubscriptionsServerBuilder {
 	b.tenantsServer = value
+	return b
+}
+
+// SetNamespace sets the namespace of the projected MaaS objects. Model
+// references to it are stored with an empty namespace. The default is
+// modelcatalog.DefaultSubscriptionNamespace.
+func (b *PrivateSubscriptionsServerBuilder) SetNamespace(value string) *PrivateSubscriptionsServerBuilder {
+	b.namespace = value
 	return b
 }
 
@@ -130,11 +134,15 @@ func (b *PrivateSubscriptionsServerBuilder) Build() (*PrivateSubscriptionsServer
 	if err != nil {
 		return nil, err
 	}
+	namespace := b.namespace
+	if namespace == "" {
+		namespace = modelcatalog.DefaultSubscriptionNamespace
+	}
 	return &PrivateSubscriptionsServer{
 		generic:       generic,
 		modelsServer:  b.modelsServer,
 		tenantsServer: b.tenantsServer,
-		namespace:     envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace),
+		namespace:     namespace,
 	}, nil
 }
 
@@ -202,19 +210,21 @@ func (s *PrivateSubscriptionsServer) listByPriority(
 		}
 		return items[i].GetId() < items[j].GetId()
 	})
-	total, ok := int32FromInt64(int64(len(items)))
-	if !ok {
+	if len(items) > math.MaxInt32 {
 		return nil, status.Error(codes.ResourceExhausted, "subscription collection is too large for an int32 response")
 	}
 	start := min(int(request.GetOffset()), len(items))
 	end := min(start+int(limit), len(items))
 	pageItems := items[start:end]
-	size, _ := int32FromInt64(int64(len(pageItems)))
-	return privatev1.SubscriptionsListResponse_builder{Size: size, Total: total, Items: pageItems}.Build(), nil
+	return privatev1.SubscriptionsListResponse_builder{
+		Size:  int32(len(pageItems)), // #nosec G115 -- bounded by the check above
+		Total: int32(len(items)),     // #nosec G115 -- bounded by the check above
+		Items: pageItems,
+	}.Build(), nil
 }
 
 func (s *PrivateSubscriptionsServer) Get(ctx context.Context, request *privatev1.SubscriptionsGetRequest) (*privatev1.SubscriptionsGetResponse, error) {
-	if err := validateSubscriptionID(request.GetId()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
 	var response *privatev1.SubscriptionsGetResponse
@@ -238,13 +248,14 @@ func (s *PrivateSubscriptionsServer) Create(ctx context.Context, request *privat
 			return status.Error(codes.InvalidArgument, "id must match metadata.name")
 		}
 		metadata := candidate.GetMetadata()
-		if !slices.Contains(metadata.GetFinalizers(), SubscriptionGitFinalizer) {
-			metadata.SetFinalizers(append(metadata.GetFinalizers(), SubscriptionGitFinalizer))
+		if !slices.Contains(metadata.GetFinalizers(), modelcatalog.SubscriptionGitFinalizer) {
+			metadata.SetFinalizers(append(metadata.GetFinalizers(), modelcatalog.SubscriptionGitFinalizer))
 		}
+		s.normalizeModelRefNamespaces(candidate)
 		if err := s.validateSpecReferences(ctx, candidate); err != nil {
 			return err
 		}
-		candidate.SetStatus(&privatev1.SubscriptionStatus{Phase: subscriptions.PhasePending})
+		candidate.SetStatus(&privatev1.SubscriptionStatus{Phase: modelcatalog.SubscriptionPhasePending})
 		return nil
 	})
 	return response, err
@@ -255,6 +266,7 @@ func (s *PrivateSubscriptionsServer) Update(ctx context.Context, request *privat
 	err := s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.Subscription) error {
 		// Status and finalizer updates leave the spec unchanged and stay
 		// available to reconciliation.
+		s.normalizeModelRefNamespaces(candidate)
 		if proto.Equal(current.GetSpec(), candidate.GetSpec()) {
 			return nil
 		}
@@ -267,12 +279,23 @@ func (s *PrivateSubscriptionsServer) Update(ctx context.Context, request *privat
 	return response, err
 }
 
+// normalizeModelRefNamespaces stores references to models in the subscription
+// namespace with an empty namespace. The database tracks those references, and
+// the public server returns the effective namespace.
+func (s *PrivateSubscriptionsServer) normalizeModelRefNamespaces(candidate *privatev1.Subscription) {
+	for _, ref := range candidate.GetSpec().GetModelRefs() {
+		if ref.GetNamespace() == s.namespace {
+			ref.SetNamespace("")
+		}
+	}
+}
+
 // validateSpecReferences rejects owner groups that the Git projector cannot
-// render, checks that the Tenant exists, and share-locks the referenced models,
-// which must exist and must not be being deleted.
+// render, checks that the Tenant exists, and checks that the referenced models
+// exist and are not being deleted.
 func (s *PrivateSubscriptionsServer) validateSpecReferences(ctx context.Context, candidate *privatev1.Subscription) error {
 	spec := candidate.GetSpec()
-	if _, err := subscriptions.QualifyOwnerGroups(spec.GetOwner().GetGroups(), spec.GetOrganization().GetId()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionOwnerGroups(spec.GetOwner().GetGroups(), spec.GetOrganization().GetId()); err != nil {
 		return err
 	}
 	if s.tenantsServer != nil {
@@ -289,8 +312,8 @@ func (s *PrivateSubscriptionsServer) validateSpecReferences(ctx context.Context,
 // validateSubscriptionTenantExists checks that the OSAC Tenant a Subscription
 // is scoped to exists.
 func validateSubscriptionTenantExists(ctx context.Context, tenantsServer privatev1.TenantsServer, tenantID string) error {
-	if !validModelID(tenantID) {
-		return status.Errorf(codes.InvalidArgument, "spec.organization.id %q is not a valid Tenant id", tenantID)
+	if tenantID == "" {
+		return status.Error(codes.InvalidArgument, "spec.organization.id is required")
 	}
 	response, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
 	if status.Code(err) == codes.NotFound {
@@ -306,23 +329,25 @@ func validateSubscriptionTenantExists(ctx context.Context, tenantsServer private
 }
 
 // validateSubscriptionModelReferences checks that the models referenced in the
-// subscription namespace exist and are not being deleted. The lookup
-// share-locks each model row for the rest of the transaction.
+// subscription namespace exist and are not being deleted, so the caller gets a
+// precise error. The database enforces the same rule when the Subscription is
+// saved.
 func validateSubscriptionModelReferences[R interface {
 	GetName() string
 	GetNamespace() string
-}](ctx context.Context, modelsServer subscriptionModelsServer, namespace string, refs []R) error {
+}](ctx context.Context, modelsServer privatev1.ModelsServer, namespace string, refs []R) error {
 	for index, ref := range refs {
 		if ref.GetNamespace() != "" && ref.GetNamespace() != namespace {
 			continue
 		}
-		model, err := modelsServer.getModelForSubscriptionReference(withPublicAPIView(ctx), ref.GetName())
+		response, err := modelsServer.Get(withPublicAPIView(ctx), privatev1.ModelsGetRequest_builder{Id: ref.GetName()}.Build())
 		if status.Code(err) == codes.NotFound {
 			return status.Errorf(codes.FailedPrecondition, "spec.model_refs[%d]: Model %q does not exist", index, ref.GetName())
 		}
 		if err != nil {
 			return err
 		}
+		model := response.GetObject()
 		if model == nil {
 			return status.Errorf(codes.Internal, "Model lookup for %q returned no object", ref.GetName())
 		}
@@ -334,7 +359,7 @@ func validateSubscriptionModelReferences[R interface {
 }
 
 func (s *PrivateSubscriptionsServer) Delete(ctx context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
-	if err := validateSubscriptionID(request.GetId()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
 	if request.GetResourceVersion() != 0 {

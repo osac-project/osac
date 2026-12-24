@@ -76,7 +76,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/networking"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
-	subscriptiondomain "github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	"github.com/osac-project/osac/fulfillment-service/internal/version"
@@ -1446,15 +1445,24 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			}
 			return organization.ID, nil
 		}
-		subscriptionProjector, err := subscriptiondomain.NewSubscriptionsGitProjector(gitWriter, r.logger, "", organizationIDForTenant)
+		subscriptionProjector, err := modelcatalog.NewSubscriptionsGitProjector().
+			SetLogger(r.logger).
+			SetWriter(gitWriter).
+			SetNamespace(modelcatalog.SubscriptionNamespace()).
+			SetOrganizationIDForTenant(organizationIDForTenant).
+			Build()
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
 		}
-		subscriptionStatusObserver, err := subscriptiondomain.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "")
+		subscriptionStatusObserver, err := modelcatalog.NewSubscriptionsStatusObserver().
+			SetLogger(r.logger).
+			SetNamespace(modelcatalog.SubscriptionNamespace()).
+			SetWorkloadClustersClient(workloadClustersClient).
+			SetOrganizationIDForTenant(organizationIDForTenant).
+			Build()
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
 		}
-		subscriptionStatusObserver.SetOrganizationIDForTenant(organizationIDForTenant)
 		subscriptionFunction, err := subscriptionscontroller.NewFunction().
 			SetLogger(r.logger).
 			SetConnection(r.client).

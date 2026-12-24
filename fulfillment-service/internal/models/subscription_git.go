@@ -14,16 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package subscriptions
+package models
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
-	"math"
-	"os"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -44,9 +41,8 @@ import (
 )
 
 const (
-	DefaultNamespace                = "models-as-a-service"
-	defaultSubscriptionNamespace    = DefaultNamespace
-	GitFinalizer                    = "maas.osac.io/subscription-git"
+	DefaultSubscriptionNamespace    = "models-as-a-service"
+	SubscriptionGitFinalizer        = "maas.osac.io/subscription-git"
 	DisplayNameAnnotation           = "openshift.io/display-name"
 	DescriptionAnnotation           = "openshift.io/description"
 	RetainAPIKeysOnDeleteAnnotation = "maas.opendatahub.io/retain-api-keys-on-delete"
@@ -55,26 +51,12 @@ const (
 	subscriptionLabelKey            = "ai-grid/subscription"
 	subscriptionManagedByLabel      = "app.kubernetes.io/managed-by"
 	subscriptionManagedByValue      = "ai-grid-provider-backend"
-	subscriptionDisplayName         = DisplayNameAnnotation
-	subscriptionDescription         = DescriptionAnnotation
 	maasSubscriptionKind            = "MaaSSubscription"
 	maasAuthPolicyKind              = "MaaSAuthPolicy"
 	maasModelRefKind                = "MaaSModelRef"
-	apiKeyRetainOnDeleteAnnotation  = RetainAPIKeysOnDeleteAnnotation
 	subscriptionPolicySuffix        = "-policy"
 	subscriptionMaxIDLength         = 63 - len(subscriptionPolicySuffix)
 )
-
-var modelIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-
-func validModelID(id string) bool { return modelIDPattern.MatchString(id) }
-
-func envOrDefault(name, fallback string) string {
-	if value, ok := os.LookupEnv(name); ok && value != "" {
-		return value
-	}
-	return fallback
-}
 
 type subscriptionDoc struct {
 	object *publicv1.Subscription
@@ -83,10 +65,8 @@ type subscriptionDoc struct {
 
 func subscriptionGitPath(id string) string { return path.Join(subscriptionsGitDir, id+".yaml") }
 
-// GitPath returns the manifest path for a Subscription ID.
-func GitPath(id string) string { return subscriptionGitPath(id) }
-
-func subscriptionID(object *publicv1.Subscription) string {
+// SubscriptionID returns the ID of a Subscription, falling back to metadata.name.
+func SubscriptionID(object *publicv1.Subscription) string {
 	if object == nil {
 		return ""
 	}
@@ -99,12 +79,10 @@ func subscriptionID(object *publicv1.Subscription) string {
 	return ""
 }
 
-// ID returns the ID of a Subscription, falling back to metadata.name for legacy callers.
-func ID(object *publicv1.Subscription) string { return subscriptionID(object) }
-
 func subscriptionPolicyName(id string) string { return id + subscriptionPolicySuffix }
 
-func validateSubscriptionID(id string) error {
+// ValidateSubscriptionID checks that id is a valid Subscription ID.
+func ValidateSubscriptionID(id string) error {
 	if id == "" {
 		return status.Error(codes.InvalidArgument, "id is required")
 	}
@@ -116,8 +94,6 @@ func validateSubscriptionID(id string) error {
 	}
 	return nil
 }
-
-func ValidateSubscriptionID(id string) error { return validateSubscriptionID(id) }
 
 // projectedMetadataKeyPrefixes and projectedMetadataKeys name the label and
 // annotation keys that the Git projector or Argo CD interpret on the projected
@@ -142,7 +118,8 @@ func validateProjectedMetadataKey(field, key string) error {
 	return nil
 }
 
-func validateSubscriptionMetadata(meta *publicv1.Metadata) error {
+// ValidateSubscriptionMetadata rejects labels and annotations that the catalog manages or Kubernetes rejects.
+func ValidateSubscriptionMetadata(meta *publicv1.Metadata) error {
 	for key := range meta.GetLabels() {
 		if err := validateProjectedMetadataKey("metadata.labels", key); err != nil {
 			return err
@@ -167,10 +144,6 @@ func validateSubscriptionMetadata(meta *publicv1.Metadata) error {
 	return nil
 }
 
-func ValidateSubscriptionMetadata(meta *publicv1.Metadata) error {
-	return validateSubscriptionMetadata(meta)
-}
-
 // systemGroupAllowlist lists cluster-scoped OpenShift OAuth groups that may be
 // granted Subscription access without tenant org qualification. Bare names
 // keep Authorino policies matching kubeadmin / cluster-admin tokens. Any other
@@ -181,13 +154,10 @@ var systemGroupAllowlist = map[string]struct{}{
 	"system:masters":        {},
 }
 
-func qualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, error) {
+// QualifiedSubscriptionGroups returns the owner groups qualified with the Subscription Tenant.
+func QualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, error) {
 	org := spec.GetOrganization().GetId()
 	return qualifiedSubscriptionGroupsForOrganization(spec, org, org)
-}
-
-func QualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, error) {
-	return qualifiedSubscriptionGroups(spec)
 }
 
 // qualifiedSubscriptionGroupsForOrganization translates owner groups from
@@ -198,10 +168,11 @@ func qualifiedSubscriptionGroupsForOrganization(spec *publicv1.SubscriptionSpec,
 	return qualifyOwnerGroups(spec.GetOwner().GetGroups(), organizationID, sourceOrganizationID)
 }
 
-// QualifyOwnerGroups checks that owner groups can be projected for a Tenant
-// and returns them qualified with that Tenant's organization.
-func QualifyOwnerGroups(groups []string, organizationID string) ([]string, error) {
-	return qualifyOwnerGroups(groups, organizationID, organizationID)
+// ValidateSubscriptionOwnerGroups checks that owner groups can be projected for
+// a Tenant.
+func ValidateSubscriptionOwnerGroups(groups []string, organizationID string) error {
+	_, err := qualifyOwnerGroups(groups, organizationID, organizationID)
+	return err
 }
 
 func qualifyOwnerGroups(groups []string, organizationID, sourceOrganizationID string) ([]string, error) {
@@ -243,19 +214,16 @@ func qualifyOwnerGroups(groups []string, organizationID, sourceOrganizationID st
 	return out, nil
 }
 
-func QualifiedSubscriptionGroupsForOrganization(spec *publicv1.SubscriptionSpec, organizationID, sourceOrganizationID string) ([]string, error) {
-	return qualifiedSubscriptionGroupsForOrganization(spec, organizationID, sourceOrganizationID)
-}
-
-func subscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subscription) (subscriptionPaths, error) {
+// SubscriptionUpdatePaths parses and validates the supported Subscription update paths.
+func SubscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subscription) (SubscriptionPaths, error) {
 	if mask == nil || len(mask.GetPaths()) == 0 {
 		labels, annotations := len(object.GetMetadata().GetLabels()) > 0, len(object.GetMetadata().GetAnnotations()) > 0
-		return subscriptionPaths{
+		return SubscriptionPaths{
 			labels: labels, allLabels: labels, annotations: annotations, allAnnotations: annotations,
 			wholeSpec: object.GetSpec() != nil,
 		}, nil
 	}
-	var paths subscriptionPaths
+	var paths SubscriptionPaths
 	for _, raw := range mask.GetPaths() {
 		p := strings.TrimPrefix(raw, "object.")
 		switch {
@@ -314,7 +282,8 @@ func subscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subsc
 	return paths, nil
 }
 
-type subscriptionPaths struct {
+// SubscriptionPaths describes the Subscription fields selected by an Update mask.
+type SubscriptionPaths struct {
 	labels, annotations, wholeSpec, owner, modelRefs, priority, organization, tokenMetadata, inferencePriority, guardrails bool
 	// allLabels and allAnnotations select the whole map. Otherwise only the
 	// keys named by metadata.labels.KEY or metadata.annotations.KEY change.
@@ -339,54 +308,28 @@ func mergeStringMapKeys(stored, incoming map[string]string, whole bool, keys []s
 	return out
 }
 
-func cloneStringMap(in map[string]string) map[string]string {
-	if in == nil {
-		return map[string]string{}
-	}
-	out := make(map[string]string, len(in))
-	for key, value := range in {
-		out[key] = value
-	}
-	return out
-}
-
 func modelDeploymentManifestPath(id string) string {
 	return path.Join("catalog/models", id, "deployment", "deployment.yaml")
 }
 
-func subscriptionInt32FromInt64(value int64) (int32, bool) {
-	if value < math.MinInt32 || value > math.MaxInt32 {
-		return 0, false
-	}
-	return int32(value), true // #nosec G115 -- checked against the int32 bounds above
-}
+func (p SubscriptionPaths) Labels() bool            { return p.labels }
+func (p SubscriptionPaths) Annotations() bool       { return p.annotations }
+func (p SubscriptionPaths) WholeSpec() bool         { return p.wholeSpec }
+func (p SubscriptionPaths) Owner() bool             { return p.owner }
+func (p SubscriptionPaths) ModelRefs() bool         { return p.modelRefs }
+func (p SubscriptionPaths) Priority() bool          { return p.priority }
+func (p SubscriptionPaths) Organization() bool      { return p.organization }
+func (p SubscriptionPaths) TokenMetadata() bool     { return p.tokenMetadata }
+func (p SubscriptionPaths) InferencePriority() bool { return p.inferencePriority }
+func (p SubscriptionPaths) Guardrails() bool        { return p.guardrails }
 
-// Paths describes the Subscription fields selected by an Update mask.
-type Paths struct{ value subscriptionPaths }
-
-func (p Paths) Labels() bool            { return p.value.labels }
-func (p Paths) Annotations() bool       { return p.value.annotations }
-func (p Paths) WholeSpec() bool         { return p.value.wholeSpec }
-func (p Paths) Owner() bool             { return p.value.owner }
-func (p Paths) ModelRefs() bool         { return p.value.modelRefs }
-func (p Paths) Priority() bool          { return p.value.priority }
-func (p Paths) Organization() bool      { return p.value.organization }
-func (p Paths) TokenMetadata() bool     { return p.value.tokenMetadata }
-func (p Paths) InferencePriority() bool { return p.value.inferencePriority }
-func (p Paths) Guardrails() bool        { return p.value.guardrails }
-func (p Paths) AnySpec() bool           { return p.value.anySpec() }
-
-// UpdatePaths parses and validates the supported Subscription update paths.
-func UpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subscription) (Paths, error) {
-	value, err := subscriptionUpdatePaths(mask, object)
-	return Paths{value: value}, err
-}
-
-func (p subscriptionPaths) anySpec() bool {
+// AnySpec reports whether the mask selects any spec field.
+func (p SubscriptionPaths) AnySpec() bool {
 	return p.wholeSpec || p.owner || p.modelRefs || p.priority || p.organization || p.tokenMetadata || p.inferencePriority || p.guardrails
 }
 
-func mergeSubscription(stored, incoming *publicv1.Subscription, paths subscriptionPaths) *publicv1.Subscription {
+// MergeSubscription applies the selected update paths to a copy of the stored Subscription.
+func MergeSubscription(stored, incoming *publicv1.Subscription, paths SubscriptionPaths) *publicv1.Subscription {
 	out := proto.Clone(stored).(*publicv1.Subscription)
 	if paths.labels || paths.annotations {
 		if out.GetMetadata() == nil {
@@ -403,7 +346,7 @@ func mergeSubscription(stored, incoming *publicv1.Subscription, paths subscripti
 			)
 		}
 	}
-	if !paths.anySpec() {
+	if !paths.AnySpec() {
 		return out
 	}
 	if paths.wholeSpec {
@@ -459,11 +402,6 @@ func mergeSubscription(stored, incoming *publicv1.Subscription, paths subscripti
 	return out
 }
 
-// Merge applies the selected update paths to a copy of the stored Subscription.
-func Merge(stored, incoming *publicv1.Subscription, paths Paths) *publicv1.Subscription {
-	return mergeSubscription(stored, incoming, paths.value)
-}
-
 func cloneModelRefs(in []*publicv1.SubscriptionModelRef) []*publicv1.SubscriptionModelRef {
 	out := make([]*publicv1.SubscriptionModelRef, 0, len(in))
 	for _, item := range in {
@@ -499,16 +437,13 @@ func subscriptionGitError(op, id string, err error) error {
 	}
 }
 
-func validateSubscriptionOrganizationImmutable(current, next *publicv1.SubscriptionSpec) error {
+// ValidateSubscriptionOrganizationImmutable rejects a change of spec.organization.id.
+func ValidateSubscriptionOrganizationImmutable(current, next *publicv1.SubscriptionSpec) error {
 	oldID, newID := current.GetOrganization().GetId(), next.GetOrganization().GetId()
 	if oldID != "" && oldID != newID {
 		return status.Error(codes.InvalidArgument, "spec.organization.id is immutable")
 	}
 	return nil
-}
-
-func ValidateSubscriptionOrganizationImmutable(current, next *publicv1.SubscriptionSpec) error {
-	return validateSubscriptionOrganizationImmutable(current, next)
 }
 
 type subscriptionGitStore struct {
@@ -526,7 +461,7 @@ func (s *subscriptionGitStore) ensureSubscriptionModelsExist(head gitops.Snapsho
 		if _, err := head.Read(file); errors.Is(err, gitops.ErrNotFound) {
 			return nil, status.Errorf(codes.FailedPrecondition, "spec.model_refs: Model %q does not exist", ref.GetName())
 		} else if err != nil {
-			return nil, subscriptionGitError(operation, subscriptionID(object), err)
+			return nil, subscriptionGitError(operation, SubscriptionID(object), err)
 		}
 		read = append(read, file)
 	}
@@ -568,7 +503,7 @@ func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namesp
 	}
 	data, err := marshalSubscriptionYAML(subscription, policy)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "render Subscription %q: %v", subscriptionID(object), err)
+		return nil, status.Errorf(codes.Internal, "render Subscription %q: %v", SubscriptionID(object), err)
 	}
 	return data, nil
 }
@@ -601,7 +536,7 @@ func parseSubscriptionDocForOrganization(id string, data []byte, groupOrganizati
 	}
 	meta.Version = int32(version)
 	delete(meta.Annotations, subscriptionVersionAnnotation)
-	delete(meta.Annotations, apiKeyRetainOnDeleteAnnotation)
+	delete(meta.Annotations, RetainAPIKeysOnDeleteAnnotation)
 	if len(meta.Annotations) == 0 {
 		meta.Annotations = nil
 	}
@@ -637,7 +572,7 @@ func subscriptionOrganizationIDFromManifest(data []byte) (string, error) {
 }
 
 func subscriptionToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {
-	id := subscriptionID(sub)
+	id := SubscriptionID(sub)
 	meta := map[string]any{"name": id, "namespace": namespace}
 	if len(sub.GetMetadata().GetLabels()) > 0 {
 		meta["labels"] = stringMapToInterfaceMap(sub.GetMetadata().GetLabels())
@@ -723,11 +658,11 @@ func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespa
 	if err != nil {
 		return nil, err
 	}
-	id := subscriptionID(sub)
+	id := SubscriptionID(sub)
 	labels := map[string]any{"app.kubernetes.io/managed-by": subscriptionManagedByValue, subscriptionLabelKey: id}
 	meta := map[string]any{"name": subscriptionPolicyName(id), "namespace": namespace, "labels": labels}
 	annotations := map[string]any{}
-	for _, key := range []string{subscriptionDisplayName, subscriptionDescription} {
+	for _, key := range []string{DisplayNameAnnotation, DescriptionAnnotation} {
 		if value, ok := sub.GetMetadata().GetAnnotations()[key]; ok {
 			annotations[key] = value
 		}
@@ -796,7 +731,7 @@ func subscriptionFromUnstructured(item *unstructured.Unstructured) *publicv1.Sub
 		spec.TokenMetadata = tokenMetadataFromMap(tm)
 	}
 	if value, found, _ := unstructured.NestedFieldNoCopy(item.Object, "spec", "inferencePriority"); found {
-		if v, ok := subscriptionInt32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value")); ok {
+		if v, ok := int32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value")); ok {
 			spec.InferencePriority = &v
 		}
 	}
@@ -871,18 +806,18 @@ func canonicalStatusValue(value string, known ...string) string {
 }
 
 func subscriptionStateFromString(value string) string {
-	return canonicalStatusValue(value, PhasePending, PhaseActive, PhaseDegraded)
+	return canonicalStatusValue(value, SubscriptionPhasePending, SubscriptionPhaseActive, SubscriptionPhaseDegraded)
 }
 
 func authPolicyPhaseFromString(value string) string {
-	return canonicalStatusValue(value, PhasePending, PhaseActive, PhaseDegraded)
+	return canonicalStatusValue(value, SubscriptionPhasePending, SubscriptionPhaseActive, SubscriptionPhaseDegraded)
 }
 
 func subscriptionConditionTypeFromString(value string) string {
 	if strings.EqualFold(value, "spec_priority_duplicate") {
-		return ConditionSpecPriorityDuplicate
+		return SubscriptionConditionSpecPriorityDuplicate
 	}
-	return canonicalStatusValue(value, ConditionReady, ConditionMirrored, ConditionSpecPriorityDuplicate)
+	return canonicalStatusValue(value, SubscriptionConditionReady, SubscriptionConditionMirrored, SubscriptionConditionSpecPriorityDuplicate)
 }
 
 func ownerFromSubscriptionMap(object map[string]any) *publicv1.SubscriptionOwner {
@@ -1014,7 +949,7 @@ func unstructuredInt32(object map[string]any, path ...string) int32 {
 	if !found {
 		return 0
 	}
-	converted, ok := subscriptionInt32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value"))
+	converted, ok := int32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value"))
 	if !ok {
 		return 0
 	}

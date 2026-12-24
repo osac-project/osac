@@ -1276,6 +1276,44 @@ var _ = Describe("Generic DAO", func() {
 				}
 			})
 
+			It("Returns pages in descending ID order", func() {
+				for i := range len(objects) {
+					response, err := generic.List().
+						SetOrderByIDDescending(true).
+						SetOffset(int32(i)).
+						SetLimit(1).
+						Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(response.GetItems()).To(HaveLen(1))
+					Expect(response.GetItems()[0].GetId()).To(Equal(objects[len(objects)-1-i].GetId()))
+					Expect(response.GetTotal()).To(Equal(int32(objectCount)))
+				}
+			})
+
+			It("Returns a multi-object descending page in order", func() {
+				response, err := generic.List().
+					SetOrderByIDDescending(true).
+					SetOffset(1).
+					SetLimit(3).
+					Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetItems()).To(HaveLen(3))
+				for i, item := range response.GetItems() {
+					Expect(item.GetId()).To(Equal(objects[len(objects)-2-i].GetId()))
+				}
+			})
+
+			It("Keeps the total for an empty descending page", func() {
+				response, err := generic.List().
+					SetOrderByIDDescending(true).
+					SetOffset(objectCount).
+					SetLimit(1).
+					Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetItems()).To(BeEmpty())
+				Expect(response.GetTotal()).To(Equal(int32(objectCount)))
+			})
+
 			It("Returns empty list if offset is greater or equal than available items", func() {
 				response, err := generic.List().
 					SetOffset(objectCount).

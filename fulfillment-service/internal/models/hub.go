@@ -93,7 +93,7 @@ func listWorkloadClusters(ctx context.Context, client WorkloadClustersLister, fi
 
 // errNoMaaSHubRegistered reports that the WorkloadClusters API answered and no
 // MAAS_HUB WorkloadCluster is registered, as opposed to a failure to list them.
-var ErrNoMaaSHubRegistered = status.Error(codes.FailedPrecondition, "no MaaS Hub WorkloadCluster is registered")
+var errNoMaaSHubRegistered = status.Error(codes.FailedPrecondition, "no MaaS Hub WorkloadCluster is registered")
 
 func registeredMaaSHub(ctx context.Context, client WorkloadClustersLister) (*privatev1.WorkloadCluster, error) {
 	filter := fmt.Sprintf("%d in this.spec.cluster_types", privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB)
@@ -103,7 +103,7 @@ func registeredMaaSHub(ctx context.Context, client WorkloadClustersLister) (*pri
 	}
 	switch len(clusters) {
 	case 0:
-		return nil, ErrNoMaaSHubRegistered
+		return nil, errNoMaaSHubRegistered
 	case 1:
 		return clusters[0], nil
 	default:
@@ -117,15 +117,6 @@ func registeredMaaSHubID(ctx context.Context, client WorkloadClustersLister) (st
 		return "", err
 	}
 	return hub.GetId(), nil
-}
-
-// RegisteredMaaSHubIDFromLister returns the ID of the single registered MAAS_HUB
-// WorkloadCluster using a WorkloadClusters list implementation.
-func RegisteredMaaSHubIDFromLister(ctx context.Context, client WorkloadClustersLister) (string, error) {
-	if client == nil {
-		return "", status.Error(codes.FailedPrecondition, "WorkloadClusters API client is not configured")
-	}
-	return registeredMaaSHubID(ctx, client)
 }
 
 // RegisteredMaaSHubID returns the ID of the single registered MAAS_HUB WorkloadCluster.
@@ -154,7 +145,7 @@ func CatalogStatusIsFresh(ctx context.Context, client WorkloadClustersLister) bo
 // best-effort checks may soft-fail (log and continue) on this sentinel; every
 // other error from catalogStatusReaderForMaaSHub is a real failure and must
 // be surfaced.
-var ErrCatalogObservationsUnavailable = status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
+var errCatalogObservationsUnavailable = status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
 
 // AI Grid labels of a MaaS spoke ManagedCluster, and the values of its role label. They are declared in
 // spec.maas_spoke_config.managed_cluster.labels, and the hub controller reports them as the ai_grid_member and role of
@@ -183,7 +174,7 @@ func spokeManagedClusterName(cluster *privatev1.WorkloadCluster) string {
 // environments where eligibility must come from controller observations only.
 var spokeSpecFallbackEnabled = envBoolOrDefault("AI_GRID_SPOKE_SPEC_FALLBACK", true)
 
-func CatalogStatusReaderForMaaSHub(ctx context.Context, client WorkloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
+func catalogStatusReaderForMaaSHub(ctx context.Context, client WorkloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
 	hub, err := registeredMaaSHub(ctx, client)
 	if err != nil {
 		return nil, err
@@ -194,15 +185,11 @@ func CatalogStatusReaderForMaaSHub(ctx context.Context, client WorkloadClustersL
 	return catalogStatusReaderFromMaaSHub(hub)
 }
 
-func catalogStatusReaderForMaaSHub(ctx context.Context, client WorkloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
-	return CatalogStatusReaderForMaaSHub(ctx, client, maasHubID)
-}
-
 func catalogStatusReaderFromMaaSHub(hub *privatev1.WorkloadCluster) (*CatalogStatusReader, error) {
 	observation := hub.GetStatus().GetCatalogApplications()
 	if observation == nil || observation.GetObservedAt() == nil ||
 		time.Since(observation.GetObservedAt().AsTime()) > catalogApplicationsObservationMaxAge {
-		return nil, ErrCatalogObservationsUnavailable
+		return nil, errCatalogObservationsUnavailable
 	}
 	return NewCatalogStatusReader(observation.GetApplications(), CatalogApps{
 		Namespace:     envOrDefault("AI_GRID_CATALOG_APP_NAMESPACE", DefaultCatalogAppNamespace),

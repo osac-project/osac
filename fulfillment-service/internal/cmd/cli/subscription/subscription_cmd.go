@@ -23,17 +23,38 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"sigs.k8s.io/yaml"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
+	"github.com/osac-project/osac/fulfillment-service/internal/rendering"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+// Output formats of the list and get commands.
+const (
+	outputFormatTable = "table"
+	outputFormatJSON  = "json"
+	outputFormatYAML  = "yaml"
+)
+
+var outputFormats = []string{outputFormatTable, outputFormatJSON, outputFormatYAML}
+
+func checkOutputFormat(format string) error {
+	if !slices.Contains(outputFormats, format) {
+		return fmt.Errorf("unknown output format '%s', should be '%s'", format, strings.Join(outputFormats, "', '"))
+	}
+	return nil
+}
 
 // ListCmd creates `osac get subscriptions`.
 func ListCmd() *cobra.Command { return listCmd() }
@@ -52,14 +73,18 @@ func DeleteCmd() *cobra.Command { return deleteCmd() }
 
 func listCmd() *cobra.Command {
 	var offset, limit int32
-	var filter, order string
+	var filter, order, format string
 	result := &cobra.Command{Use: "subscriptions", Short: "List MaaS subscriptions", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, ctx, done, err := connect(cmd)
+			if err := checkOutputFormat(format); err != nil {
+				return err
+			}
+			conn, ctx, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer conn.Close()
+			client := publicv1.NewSubscriptionsClient(conn)
 			request := &publicv1.SubscriptionsListRequest{Offset: proto.Int32(offset)}
 			if cmd.Flags().Changed("limit") {
 				request.Limit = proto.Int32(limit)
@@ -74,31 +99,55 @@ func listCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("failed to list subscriptions: %w", err)
 			}
-			return renderList(cmd.OutOrStdout(), response.GetItems())
+			switch format {
+			case outputFormatJSON:
+				return writeJSONList(cmd.OutOrStdout(), response.GetItems())
+			case outputFormatYAML:
+				return writeYAMLList(cmd.OutOrStdout(), response.GetItems())
+			default:
+				return renderTable(ctx, cmd, conn, response.GetItems())
+			}
 		},
 	}
 	result.Flags().Int32Var(&offset, "offset", 0, "_NUMBER_ - Number of subscriptions to skip.")
 	result.Flags().Int32Var(&limit, "limit", 0, "_NUMBER_ - Maximum number of subscriptions to list.")
 	result.Flags().StringVar(&filter, "filter", "", "_CEL_ - CEL expression used to filter subscriptions.")
 	result.Flags().StringVar(&order, "order", "", "_FIELD_ - Sort by id, -id, priority, -priority, metadata.name, or -metadata.name.")
+	result.Flags().StringVarP(&format, "output", "o", outputFormatTable, "_FORMAT_ - Output format: table, json or yaml.")
 	return result
 }
 
 func getCmd() *cobra.Command {
-	return &cobra.Command{Use: "subscription ID", Short: "Get a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
+	var format string
+	// The ID of a subscription is always its name, so either one finds it.
+	result := &cobra.Command{Use: "subscription ID|NAME", Short: "Get a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, ctx, done, err := connect(cmd)
+			if err := checkOutputFormat(format); err != nil {
+				return err
+			}
+			conn, ctx, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
-			response, err := client.Get(ctx, &publicv1.SubscriptionsGetRequest{Id: args[0]})
+			defer conn.Close()
+			response, err := publicv1.NewSubscriptionsClient(conn).Get(ctx, &publicv1.SubscriptionsGetRequest{Id: args[0]})
 			if err != nil {
 				return fmt.Errorf("failed to get subscription %q: %w", args[0], err)
 			}
-			return writeJSON(cmd.OutOrStdout(), response)
+			switch format {
+			case outputFormatTable:
+				return renderTable(ctx, cmd, conn, []*publicv1.Subscription{response.GetObject()})
+			case outputFormatYAML:
+				return writeYAML(cmd.OutOrStdout(), response)
+			default:
+				return writeJSON(cmd.OutOrStdout(), response)
+			}
 		},
 	}
+	// JSON stays the default, because it includes the policies and model
+	// registrations of the response.
+	result.Flags().StringVarP(&format, "output", "o", outputFormatJSON, "_FORMAT_ - Output format: json, yaml or table.")
+	return result
 }
 
 func createCmd() *cobra.Command {
@@ -112,11 +161,12 @@ func createCmd() *cobra.Command {
 			if err := readSubscription(filename, object); err != nil {
 				return err
 			}
-			client, ctx, done, err := connect(cmd)
+			conn, ctx, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer conn.Close()
+			client := publicv1.NewSubscriptionsClient(conn)
 			response, err := client.Create(ctx, &publicv1.SubscriptionsCreateRequest{Object: object})
 			if err != nil {
 				return fmt.Errorf("failed to create subscription: %w", err)
@@ -151,11 +201,12 @@ func editCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("invalid update mask: %w", err)
 			}
-			client, ctx, done, err := connect(cmd)
+			conn, ctx, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer conn.Close()
+			client := publicv1.NewSubscriptionsClient(conn)
 			response, err := client.Update(ctx, &publicv1.SubscriptionsUpdateRequest{Object: object, UpdateMask: fieldMask, Lock: lock})
 			if err != nil {
 				return fmt.Errorf("failed to update subscription %q: %w", object.GetId(), err)
@@ -172,11 +223,12 @@ func editCmd() *cobra.Command {
 func deleteCmd() *cobra.Command {
 	result := &cobra.Command{Use: "subscription ID", Short: "Delete a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, ctx, done, err := connect(cmd)
+			conn, ctx, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer conn.Close()
+			client := publicv1.NewSubscriptionsClient(conn)
 			response, err := client.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: args[0]})
 			if err != nil {
 				return fmt.Errorf("failed to delete subscription %q: %w", args[0], err)
@@ -187,17 +239,42 @@ func deleteCmd() *cobra.Command {
 	return result
 }
 
-func connect(cmd *cobra.Command) (publicv1.SubscriptionsClient, context.Context, func(), error) {
+func connect(cmd *cobra.Command) (*grpc.ClientConn, context.Context, error) {
 	ctx := cmd.Context()
 	settings := config.SettingsFromContext(ctx)
 	if !settings.Armed() {
-		return nil, nil, nil, errors.New("there is no configuration, run the 'login' command")
+		return nil, nil, errors.New("there is no configuration, run the 'login' command")
 	}
 	connection, err := settings.Connect(ctx, cmd.Flags())
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to create gRPC connection: %w", err)
+		return nil, nil, fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	return publicv1.NewSubscriptionsClient(connection), ctx, func() { _ = connection.Close() }, nil
+	return connection, ctx, nil
+}
+
+// renderTable renders subscriptions with the declarative table layout used by
+// the generic get command.
+func renderTable(ctx context.Context, cmd *cobra.Command, conn *grpc.ClientConn, items []*publicv1.Subscription) error {
+	logger := logging.LoggerFromContext(ctx)
+	helper, err := reflection.NewHelper().
+		SetLogger(logger).
+		SetConnection(conn).
+		AddPackages(config.SettingsFromContext(ctx).Packages()).
+		SetTenantFunc(config.TenantFromContext).
+		SetProjectFunc(config.ProjectFromContext).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create reflection tool: %w", err)
+	}
+	renderer, err := rendering.NewTableRenderer().
+		SetLogger(logger).
+		SetHelper(helper).
+		SetWriter(cmd.OutOrStdout()).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create table renderer: %w", err)
+	}
+	return renderer.Render(ctx, items)
 }
 
 // tenantFilter scopes a list filter to the selected Tenant. Subscriptions are
@@ -240,8 +317,10 @@ func readSubscription(filename string, object *publicv1.Subscription) error {
 	return nil
 }
 
+var marshalOptions = protojson.MarshalOptions{UseProtoNames: true, Indent: "  "}
+
 func writeJSON(w io.Writer, message proto.Message) error {
-	data, err := (protojson.MarshalOptions{UseProtoNames: true, Indent: "  "}).Marshal(message)
+	data, err := marshalOptions.Marshal(message)
 	if err != nil {
 		return err
 	}
@@ -249,27 +328,50 @@ func writeJSON(w io.Writer, message proto.Message) error {
 	return err
 }
 
-func renderList(w io.Writer, items []*publicv1.Subscription) error {
-	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(writer, "ID\tTENANT\tPRIORITY\tSTATUS\tMODELS"); err != nil {
+func writeYAML(w io.Writer, message proto.Message) error {
+	data, err := marshalOptions.Marshal(message)
+	if err != nil {
 		return err
 	}
-	for _, item := range items {
-		var names []string
-		for _, ref := range item.GetSpec().GetModelRefs() {
-			names = append(names, ref.GetName())
-		}
-		phase := subscriptionStateLabel(item.GetStatus().GetPhase())
-		if _, err := fmt.Fprintf(writer, "%s\t%s\t%d\t%s\t%s\n", item.GetId(), item.GetSpec().GetOrganization().GetId(), item.GetSpec().GetPriority(), phase, strings.Join(names, ",")); err != nil {
-			return err
-		}
+	data, err = yaml.JSONToYAML(data)
+	if err != nil {
+		return err
 	}
-	return writer.Flush()
+	_, err = w.Write(data)
+	return err
 }
 
-func subscriptionStateLabel(phase string) string {
-	if phase == "" {
-		return "-"
+// listJSON encodes the items as a JSON array.
+func listJSON(items []*publicv1.Subscription) ([]byte, error) {
+	values := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		data, err := marshalOptions.Marshal(item)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, data)
 	}
-	return phase
+	return json.MarshalIndent(values, "", "  ")
+}
+
+func writeJSONList(w io.Writer, items []*publicv1.Subscription) error {
+	data, err := listJSON(items)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, string(data))
+	return err
+}
+
+func writeYAMLList(w io.Writer, items []*publicv1.Subscription) error {
+	data, err := listJSON(items)
+	if err != nil {
+		return err
+	}
+	data, err = yaml.JSONToYAML(data)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
 }

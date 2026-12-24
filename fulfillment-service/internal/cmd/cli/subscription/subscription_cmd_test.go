@@ -21,8 +21,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
-
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
@@ -31,39 +29,16 @@ import (
 )
 
 var _ = Describe("Subscription CLI", func() {
-	It("registers all subscription operations", func() {
-		commands := []struct {
-			command *cobra.Command
-			want    string
-		}{
-			{ListCmd(), "subscriptions"},
-			{GetCmd(), "subscription"},
-			{CreateCmd(), "subscription"},
-			{EditCmd(), "subscription"},
-			{DeleteCmd(), "subscription"},
-		}
-		for _, tt := range commands {
-			Expect(tt.command.Name()).To(Equal(tt.want))
-		}
-	})
-
-	It("renders subscriptions in the list output", func() {
-		item := &publicv1.Subscription{
-			Id: "tenant-a-access",
-			Spec: &publicv1.SubscriptionSpec{
-				Organization: &publicv1.SubscriptionOrganization{Id: "tenant-a"},
-				Priority:     7,
-				ModelRefs:    []*publicv1.SubscriptionModelRef{{Name: "granite-3b"}, {Name: "llama-8b"}},
-			},
-			Status: &publicv1.SubscriptionStatus{Phase: subscriptions.PhaseActive},
-		}
-		var output strings.Builder
-		Expect(renderList(&output, []*publicv1.Subscription{item})).To(Succeed())
-		normalized := strings.Join(strings.Fields(output.String()), " ")
-		for _, want := range []string{"ID TENANT PRIORITY STATUS MODELS", "tenant-a-access tenant-a 7 Active granite-3b,llama-8b"} {
-			Expect(normalized).To(ContainSubstring(want))
-		}
-	})
+	DescribeTable("registers subscription operations",
+		func(command func() *cobra.Command, want string) {
+			Expect(command().Name()).To(Equal(want))
+		},
+		Entry("list", ListCmd, "subscriptions"),
+		Entry("get", GetCmd, "subscription"),
+		Entry("create", CreateCmd, "subscription"),
+		Entry("edit", EditCmd, "subscription"),
+		Entry("delete", DeleteCmd, "subscription"),
+	)
 
 	It("reads back the response that get prints", func() {
 		response := publicv1.SubscriptionsGetResponse_builder{

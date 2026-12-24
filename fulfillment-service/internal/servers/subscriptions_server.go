@@ -20,11 +20,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"buf.build/go/protovalidate"
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/ext"
 	"github.com/prometheus/client_golang/prometheus"
@@ -36,6 +38,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -47,11 +50,6 @@ const (
 	subscriptionListMaxDatabaseLimit int32 = 1000
 )
 
-type subscriptionModelsServer interface {
-	privatev1.ModelsServer
-	getModelForSubscriptionReference(context.Context, string) (*privatev1.Model, error)
-}
-
 var _ publicv1.SubscriptionsServer = (*SubscriptionsServer)(nil)
 
 // SubscriptionsServer is the public API wrapper. PostgreSQL holds desired and
@@ -62,7 +60,7 @@ type SubscriptionsServer struct {
 	logger        *slog.Logger
 	delegate      privatev1.SubscriptionsServer
 	tenantsServer privatev1.TenantsServer
-	modelsServer  subscriptionModelsServer
+	modelsServer  privatev1.ModelsServer
 	inMapper      *GenericMapper[*publicv1.Subscription, *privatev1.Subscription]
 	outMapper     *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
 	namespace     string
@@ -76,7 +74,7 @@ type SubscriptionsServerBuilder struct {
 	filterDesc        protoreflect.MessageDescriptor
 	delegate          privatev1.SubscriptionsServer
 	tenantsServer     privatev1.TenantsServer
-	modelsServer      subscriptionModelsServer
+	modelsServer      privatev1.ModelsServer
 	namespace         string
 }
 
@@ -119,11 +117,13 @@ func (b *SubscriptionsServerBuilder) SetTenantsServer(value privatev1.TenantsSer
 	return b
 }
 
-func (b *SubscriptionsServerBuilder) SetModelsServer(value subscriptionModelsServer) *SubscriptionsServerBuilder {
+func (b *SubscriptionsServerBuilder) SetModelsServer(value privatev1.ModelsServer) *SubscriptionsServerBuilder {
 	b.modelsServer = value
 	return b
 }
 
+// SetNamespace sets the namespace of the projected MaaS objects. The default
+// is modelcatalog.DefaultSubscriptionNamespace.
 func (b *SubscriptionsServerBuilder) SetNamespace(value string) *SubscriptionsServerBuilder {
 	b.namespace = value
 	return b
@@ -138,6 +138,10 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 	}
 	if b.modelsServer == nil {
 		return nil, errors.New("models server is mandatory")
+	}
+	namespace := b.namespace
+	if namespace == "" {
+		namespace = modelcatalog.DefaultSubscriptionNamespace
 	}
 	delegate := b.delegate
 	if delegate == nil {
@@ -156,6 +160,7 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 			SetFilterDesc(filterDesc).
 			SetModelsServer(b.modelsServer).
 			SetTenantsServer(b.tenantsServer).
+			SetNamespace(namespace).
 			Build()
 		if err != nil {
 			return nil, err
@@ -176,10 +181,6 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	namespace := b.namespace
-	if namespace == "" {
-		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
-	}
 	return &SubscriptionsServer{
 		logger: b.logger, delegate: delegate, tenantsServer: b.tenantsServer,
 		modelsServer: b.modelsServer, inMapper: inMapper, outMapper: outMapper,
@@ -195,15 +196,22 @@ func (s *SubscriptionsServer) validateSubscriptionModels(ctx context.Context, ob
 	return validateSubscriptionModelReferences(ctx, s.modelsServer, s.namespace, object.GetSpec().GetModelRefs())
 }
 
-func (s *SubscriptionsServer) enrichSubscription(ctx context.Context, object *publicv1.Subscription) error {
+// fillModelRefNamespaces returns the effective namespace of every model
+// reference, so that it matches its ModelRegistration. The private server
+// stores references to the subscription namespace with an empty namespace.
+func (s *SubscriptionsServer) fillModelRefNamespaces(object *publicv1.Subscription) {
 	for _, ref := range object.GetSpec().GetModelRefs() {
-		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
 		if ref.GetNamespace() == "" {
-			// OSAC-7903: return the effective namespace so this reference matches
-			// its ModelRegistration.
 			ref.Namespace = s.namespace
 		}
-		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
+	}
+}
+
+func (s *SubscriptionsServer) enrichSubscription(ctx context.Context, object *publicv1.Subscription) error {
+	s.fillModelRefNamespaces(object)
+	for _, ref := range object.GetSpec().GetModelRefs() {
+		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
+		if ref.GetNamespace() != s.namespace {
 			continue
 		}
 		response, err := s.modelsServer.Get(withPublicAPIView(ctx), privatev1.ModelsGetRequest_builder{Id: ref.GetName()}.Build())
@@ -219,8 +227,8 @@ func (s *SubscriptionsServer) enrichSubscription(ctx context.Context, object *pu
 		}
 		ref.ModelId = model.GetId()
 		annotations := model.GetMetadata().GetAnnotations()
-		ref.DisplayName = annotations[subscriptionDisplayName]
-		ref.Description = annotations[subscriptionDescription]
+		ref.DisplayName = annotations[modelcatalog.DisplayNameAnnotation]
+		ref.Description = annotations[modelcatalog.DescriptionAnnotation]
 	}
 	return nil
 }
@@ -270,18 +278,17 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 	if err := orderSubscriptions(items, request.GetOrder()); err != nil {
 		return nil, err
 	}
-	total, ok := int32FromInt64(int64(len(items)))
-	if !ok {
+	if len(items) > math.MaxInt32 {
 		return nil, status.Error(codes.ResourceExhausted, "subscription collection is too large for an int32 response")
 	}
 	start := min(int(request.GetOffset()), len(items))
 	end := min(start+int(limit), len(items))
 	page := items[start:end]
-	size, ok := int32FromInt64(int64(len(page)))
-	if !ok {
-		return nil, status.Error(codes.ResourceExhausted, "subscription page is too large for an int32 response")
-	}
-	return publicv1.SubscriptionsListResponse_builder{Size: size, Total: total, Items: page}.Build(), nil
+	return publicv1.SubscriptionsListResponse_builder{
+		Size:  int32(len(page)),  // #nosec G115 -- bounded by the check above
+		Total: int32(len(items)), // #nosec G115 -- bounded by the check above
+		Items: page,
+	}.Build(), nil
 }
 
 // subscriptionListPageInDatabase reports whether the database can return the
@@ -321,12 +328,10 @@ func (s *SubscriptionsServer) listSubscriptionsPage(ctx context.Context, offset,
 	if err != nil {
 		return nil, err
 	}
-	size, ok := int32FromInt64(int64(len(items)))
-	if !ok {
-		return nil, status.Error(codes.ResourceExhausted, "subscription page is too large for an int32 response")
-	}
 	return publicv1.SubscriptionsListResponse_builder{
-		Size: size, Total: privateResponse.GetTotal(), Items: items,
+		Size:  int32(len(items)), // #nosec G115 -- at most one database page
+		Total: privateResponse.GetTotal(),
+		Items: items,
 	}.Build(), nil
 }
 
@@ -338,9 +343,6 @@ func (s *SubscriptionsServer) toPublicSubscriptions(ctx context.Context, private
 			return nil, status.Errorf(codes.Internal, "failed to map Subscription response: %v", err)
 		}
 		if err := s.enrichSubscription(ctx, item); err != nil {
-			return nil, err
-		}
-		if err := s.ensureSubscriptionStatusDetails(ctx, item); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -380,7 +382,7 @@ func (s *SubscriptionsServer) listAllSubscriptions(ctx context.Context) ([]*priv
 }
 
 func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.SubscriptionsGetRequest) (*publicv1.SubscriptionsGetResponse, error) {
-	if err := validateSubscriptionID(request.GetId()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
 	privateResponse, err := s.delegate.Get(withPublicAPIView(ctx), &privatev1.SubscriptionsGetRequest{Id: request.GetId()})
@@ -394,15 +396,16 @@ func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.Subscri
 	if err := s.enrichSubscription(ctx, object); err != nil {
 		return nil, err
 	}
-	if err := s.ensureSubscriptionStatusDetails(ctx, object); err != nil {
+	policies, registrations, err := s.responseStatusDetails(object)
+	if err != nil {
 		return nil, err
 	}
 	// Existing clients read the policies and registrations from the response
 	// rather than from the status.
 	return publicv1.SubscriptionsGetResponse_builder{
 		Object:             object,
-		AuthPolicies:       object.GetStatus().GetAuthPolicies(),
-		ModelRegistrations: object.GetStatus().GetModelRegistrations(),
+		AuthPolicies:       policies,
+		ModelRegistrations: registrations,
 	}.Build(), nil
 }
 
@@ -411,8 +414,8 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if object == nil {
 		return nil, status.Error(codes.InvalidArgument, "object is required")
 	}
-	id := subscriptionID(object)
-	if err := validateSubscriptionID(id); err != nil {
+	id := modelcatalog.SubscriptionID(object)
+	if err := modelcatalog.ValidateSubscriptionID(id); err != nil {
 		return nil, err
 	}
 	if err := validateSubscriptionSchema(object.GetSpec()); err != nil {
@@ -421,10 +424,10 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if object.GetMetadata() == nil || object.GetMetadata().GetName() != id {
 		return nil, status.Error(codes.InvalidArgument, "id must match metadata.name")
 	}
-	if err := validateSubscriptionMetadata(object.GetMetadata()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionMetadata(object.GetMetadata()); err != nil {
 		return nil, err
 	}
-	if _, err := qualifiedSubscriptionGroups(object.GetSpec()); err != nil {
+	if _, err := modelcatalog.QualifiedSubscriptionGroups(object.GetSpec()); err != nil {
 		return nil, err
 	}
 	if err := s.validateSubscriptionTenant(ctx, object.GetSpec().GetOrganization().GetId()); err != nil {
@@ -433,7 +436,7 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if err := s.validateSubscriptionModels(ctx, object); err != nil {
 		return nil, err
 	}
-	publicObject := cleanSubscriptionOutputFields(proto.Clone(object).(*publicv1.Subscription))
+	publicObject := modelcatalog.CleanSubscriptionOutputFields(proto.Clone(object).(*publicv1.Subscription))
 	// The system assigns the ID from metadata.name when the client omits it.
 	publicObject.Id = id
 	privateObject := &privatev1.Subscription{}
@@ -452,13 +455,14 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, created); err != nil {
 		return nil, err
 	}
-	if err := s.ensureSubscriptionStatusDetails(ctx, created); err != nil {
+	policies, _, err := s.responseStatusDetails(created)
+	if err != nil {
 		return nil, err
 	}
 	// Existing clients read the managed policy from the response.
 	return publicv1.SubscriptionsCreateResponse_builder{
 		Object:     created,
-		AuthPolicy: created.GetStatus().GetAuthPolicies()[0],
+		AuthPolicy: policies[0],
 	}.Build(), nil
 }
 
@@ -467,14 +471,14 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if object == nil || object.GetMetadata() == nil {
 		return nil, status.Error(codes.InvalidArgument, "object and object.metadata are required")
 	}
-	id := subscriptionID(object)
-	if err := validateSubscriptionID(id); err != nil {
+	id := modelcatalog.SubscriptionID(object)
+	if err := modelcatalog.ValidateSubscriptionID(id); err != nil {
 		return nil, err
 	}
 	if object.GetMetadata().GetName() != id {
 		return nil, status.Error(codes.InvalidArgument, "id must match metadata.name")
 	}
-	paths, err := subscriptionUpdatePaths(request.GetUpdateMask(), object)
+	paths, err := modelcatalog.SubscriptionUpdatePaths(request.GetUpdateMask(), object)
 	if err != nil {
 		return nil, err
 	}
@@ -489,19 +493,19 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if request.GetLock() && object.GetMetadata().GetVersion() != current.GetMetadata().GetVersion() {
 		return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", id)
 	}
-	candidate := mergeSubscription(current, object, paths)
+	candidate := modelcatalog.MergeSubscription(current, object, paths)
 	candidate.GetMetadata().SetVersion(current.GetMetadata().GetVersion())
-	if err := validateSubscriptionMetadata(candidate.GetMetadata()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionMetadata(candidate.GetMetadata()); err != nil {
 		return nil, err
 	}
 	if paths.AnySpec() {
 		if err := validateSubscriptionSchema(candidate.GetSpec()); err != nil {
 			return nil, err
 		}
-		if _, err := qualifiedSubscriptionGroups(candidate.GetSpec()); err != nil {
+		if _, err := modelcatalog.QualifiedSubscriptionGroups(candidate.GetSpec()); err != nil {
 			return nil, err
 		}
-		if err := validateSubscriptionOrganizationImmutable(current.GetSpec(), candidate.GetSpec()); err != nil {
+		if err := modelcatalog.ValidateSubscriptionOrganizationImmutable(current.GetSpec(), candidate.GetSpec()); err != nil {
 			return nil, err
 		}
 		if err := s.validateSubscriptionTenant(ctx, candidate.GetSpec().GetOrganization().GetId()); err != nil {
@@ -519,7 +523,7 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 		return publicv1.SubscriptionsUpdateResponse_builder{Object: current}.Build(), nil
 	}
 	privateObject := &privatev1.Subscription{}
-	if err := s.inMapper.Copy(ctx, cleanSubscriptionOutputFields(candidate), privateObject); err != nil {
+	if err := s.inMapper.Copy(ctx, modelcatalog.CleanSubscriptionOutputFields(candidate), privateObject); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "failed to map Subscription request: %v", err)
 	}
 	privateResponse, err := s.delegate.Update(withPublicAPIView(ctx), &privatev1.SubscriptionsUpdateRequest{
@@ -535,14 +539,11 @@ func (s *SubscriptionsServer) Update(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, updated); err != nil {
 		return nil, err
 	}
-	if err := s.ensureSubscriptionStatusDetails(ctx, updated); err != nil {
-		return nil, err
-	}
 	return publicv1.SubscriptionsUpdateResponse_builder{Object: updated}.Build(), nil
 }
 
 func (s *SubscriptionsServer) Delete(ctx context.Context, request *publicv1.SubscriptionsDeleteRequest) (*publicv1.SubscriptionsDeleteResponse, error) {
-	if err := validateSubscriptionID(request.GetId()); err != nil {
+	if err := modelcatalog.ValidateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
 	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{
@@ -555,32 +556,76 @@ func (s *SubscriptionsServer) Delete(ctx context.Context, request *publicv1.Subs
 	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), deleted); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to map deleted Subscription response: %v", err)
 	}
+	s.fillModelRefNamespaces(deleted)
 	return publicv1.SubscriptionsDeleteResponse_builder{Object: deleted}.Build(), nil
 }
 
-// ensureSubscriptionStatusDetails fills in the desired AuthPolicy and model
-// registrations until the controller has observed them. These are only shown
-// to the client, so owner groups that cannot be qualified are logged and left
-// out instead of failing the read.
-func (s *SubscriptionsServer) ensureSubscriptionStatusDetails(ctx context.Context, object *publicv1.Subscription) error {
-	if object.Status == nil {
-		object.Status = &publicv1.SubscriptionStatus{}
-	}
-	if len(object.GetStatus().GetAuthPolicies()) == 0 {
-		policy, err := desiredSubscriptionAuthPolicy(object, s.namespace)
+// responseStatusDetails returns the AuthPolicies and ModelRegistrations that
+// the Get and Create responses carry for existing clients: the observed ones
+// or, until the controller observes them, the desired ones. The status of the
+// object holds only what the controller observed.
+func (s *SubscriptionsServer) responseStatusDetails(
+	object *publicv1.Subscription,
+) ([]*publicv1.AuthPolicy, []*publicv1.ModelRegistration, error) {
+	policies := object.GetStatus().GetAuthPolicies()
+	if len(policies) == 0 {
+		policy, err := modelcatalog.DesiredSubscriptionAuthPolicy(object, s.namespace)
 		if err != nil {
-			s.logger.WarnContext(ctx, "Owner groups of stored Subscription cannot be qualified",
-				slog.String("id", subscriptionID(object)), slog.Any("error", err))
+			return nil, nil, status.Errorf(codes.Internal, "build AuthPolicy of stored Subscription %q: %s",
+				modelcatalog.SubscriptionID(object), status.Convert(err).Message())
 		}
-		if policy == nil {
-			return status.Errorf(codes.Internal, "build AuthPolicy of stored Subscription %q: %s", subscriptionID(object), status.Convert(err).Message())
-		}
-		object.GetStatus().AuthPolicies = []*publicv1.AuthPolicy{policy}
+		policies = []*publicv1.AuthPolicy{policy}
 	}
-	if len(object.GetStatus().GetModelRegistrations()) == 0 {
-		object.GetStatus().ModelRegistrations = subscriptionModelRegistrations(object, s.namespace, nil)
+	registrations := object.GetStatus().GetModelRegistrations()
+	if len(registrations) == 0 {
+		registrations = modelcatalog.SubscriptionModelRegistrations(object, s.namespace, nil)
+	}
+	return policies, registrations, nil
+}
+
+// validateSubscriptionSchema applies the proto validation rules of the spec,
+// so the public server rejects an invalid spec before it looks up the Tenant
+// and models. The private server validates the stored object again.
+func validateSubscriptionSchema(spec *publicv1.SubscriptionSpec) error {
+	if spec == nil {
+		return status.Error(codes.InvalidArgument, "spec is required")
+	}
+	if err := protovalidate.Validate(spec); err != nil {
+		return status.Errorf(codes.InvalidArgument, "validation failed: %s", err)
 	}
 	return nil
+}
+
+// subscriptionDAOUpdateMask translates the selected update paths into the
+// update mask of the private server.
+func subscriptionDAOUpdateMask(paths modelcatalog.SubscriptionPaths) []string {
+	var result []string
+	if paths.Labels() {
+		result = append(result, "metadata.labels")
+	}
+	if paths.Annotations() {
+		result = append(result, "metadata.annotations")
+	}
+	if paths.WholeSpec() {
+		return append(result, "spec")
+	}
+	for _, field := range []struct {
+		selected bool
+		path     string
+	}{
+		{paths.Owner(), "spec.owner"},
+		{paths.ModelRefs(), "spec.model_refs"},
+		{paths.Priority(), "spec.priority"},
+		{paths.Organization(), "spec.organization"},
+		{paths.TokenMetadata(), "spec.token_metadata"},
+		{paths.InferencePriority(), "spec.inference_priority"},
+		{paths.Guardrails(), "spec.guardrails"},
+	} {
+		if field.selected {
+			result = append(result, field.path)
+		}
+	}
+	return result
 }
 
 type subscriptionFilter struct {
@@ -625,7 +670,7 @@ func (f *subscriptionFilter) Match(ctx context.Context, object *publicv1.Subscri
 		if ctx.Err() != nil {
 			return false, status.FromContextError(ctx.Err()).Err()
 		}
-		return false, status.Errorf(codes.InvalidArgument, "filter %s failed on %q: %v", f.src, subscriptionID(object), err)
+		return false, status.Errorf(codes.InvalidArgument, "filter %s failed on %q: %v", f.src, modelcatalog.SubscriptionID(object), err)
 	}
 	matched, ok := value.Value().(bool)
 	if !ok {
@@ -663,7 +708,7 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 	switch key {
 	case subscriptionOrderID:
 		sort.SliceStable(items, func(i, j int) bool {
-			a, b := subscriptionID(items[i]), subscriptionID(items[j])
+			a, b := modelcatalog.SubscriptionID(items[i]), modelcatalog.SubscriptionID(items[j])
 			if desc {
 				return a > b
 			}
@@ -678,7 +723,7 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 				}
 				return a < b
 			}
-			return subscriptionID(items[i]) < subscriptionID(items[j])
+			return modelcatalog.SubscriptionID(items[i]) < modelcatalog.SubscriptionID(items[j])
 		})
 	}
 	return nil

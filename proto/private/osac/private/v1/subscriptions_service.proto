@@ -56,14 +56,15 @@ message SubscriptionsGetRequest {
   string id = 1;
 }
 
-// Response containing the subscription and related MaaS state.
+// Response containing the subscription and its related objects.
 message SubscriptionsGetResponse {
   Subscription object = 1;
   // Same as status.auth_policies, kept for existing clients. When the status
   // has none yet, it holds the desired managed policy.
   repeated AuthPolicy auth_policies = 2;
   // Same as status.model_registrations, kept for existing clients. When the
-  // status has none yet, it holds one pending entry per referenced model.
+  // status has none yet, it holds one entry per referenced model, with no
+  // phase and a Ready condition of reason SavedToGit.
   repeated ModelRegistration model_registrations = 3;
 }
 
@@ -77,8 +78,8 @@ message SubscriptionsCreateRequest {
 // Response containing the persisted subscription and its managed AuthPolicy.
 message SubscriptionsCreateResponse {
   Subscription object = 1;
-  // MaaSAuthPolicy created with the subscription (<id>-policy), kept for
-  // existing clients. The same policy is in status.auth_policies.
+  // Access policy managed with the subscription, kept for existing clients.
+  // Once observed, the same policy is in status.auth_policies.
   AuthPolicy auth_policy = 2;
 }
 
@@ -129,7 +130,7 @@ message SubscriptionsSignalResponse {
   option (cleanapi.message).private = true;
 }
 
-// Manages MaaS entitlements and their associated managed AuthPolicies.
+// Manages model access subscriptions and their managed access policies.
 service Subscriptions {
   // Lists subscriptions, optionally filtering, ordering, and paging results.
   rpc List(SubscriptionsListRequest) returns (SubscriptionsListResponse) {
@@ -144,7 +145,7 @@ service Subscriptions {
     };
   }
 
-  // Adds a subscription and its managed <id>-policy.
+  // Adds a subscription and its managed access policy.
   rpc Create(SubscriptionsCreateRequest) returns (SubscriptionsCreateResponse) {
     option (google.api.http) = {
       post: "/api/private/v1/subscriptions"
@@ -162,9 +163,9 @@ service Subscriptions {
     };
   }
 
-  // Removes the subscription and its managed policy. MaaS applies the change
+  // Removes the subscription and its managed policy. The change is applied
   // asynchronously; API access granted only by this subscription is revoked
-  // within the five-minute target.
+  // within five minutes.
   rpc Delete(SubscriptionsDeleteRequest) returns (SubscriptionsDeleteResponse) {
     option (google.api.http) = {
       delete: "/api/private/v1/subscriptions/{id}"

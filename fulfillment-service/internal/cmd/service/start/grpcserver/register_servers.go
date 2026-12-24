@@ -28,6 +28,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
@@ -1310,12 +1311,12 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetFilterDesc((*publicv1.Subscription)(nil).ProtoReflect().Descriptor()).
 			SetModelsServer(privateModelsServer).
 			SetTenantsServer(privateTenantsServer).
+			SetNamespace(modelcatalog.SubscriptionNamespace()).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create private subscriptions server: %w", err)
 		}
 		privatev1.RegisterSubscriptionsServer(registrar, privateSubscriptionsServer)
-		privateModelsServer.SetSubscriptionsServer(privateSubscriptionsServer)
 
 		deps.Logger.InfoContext(ctx, "Creating public subscriptions server")
 		subscriptionsServer, err := servers.NewSubscriptionsServer().
@@ -1327,6 +1328,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			// attribution logic, so public creates record the calling user.
 			SetTenantsServer(privateTenantsServer).
 			SetModelsServer(privateModelsServer).
+			SetNamespace(modelcatalog.SubscriptionNamespace()).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create subscriptions server: %w", err)
@@ -1340,8 +1342,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetWorkloadClustersServer(privateWorkloadClustersServer).
-			// Public deletes check Subscription references like private ones.
-			SetSubscriptionsServer(privateSubscriptionsServer).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create public models server: %w", err)

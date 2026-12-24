@@ -27,7 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
-	subscriptiondomain "github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
+	"github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -71,51 +71,61 @@ func (subscriptionWorkloadClustersAPIStub) List(context.Context, *privatev1.Work
 	return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
 }
 
-type failingWorkloadClustersLister struct{}
+type failingWorkloadClustersAPIStub struct {
+	privatev1.UnimplementedWorkloadClustersServer
+}
 
-func (failingWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+func (failingWorkloadClustersAPIStub) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
 	return nil, status.Error(codes.Unavailable, "hub list failed")
 }
 
-var _ = Describe("Subscription reconciler function", func() {
-	It("stores HubUnavailable and retries when the hub status cannot be read", func() {
-		ctx := context.Background()
-		writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
-		projector, err := subscriptiondomain.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service",
-			func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
-		Expect(err).NotTo(HaveOccurred())
-		observer, err := subscriptiondomain.NewSubscriptionsStatusObserver(failingWorkloadClustersLister{}, slog.New(slog.DiscardHandler), "models-as-a-service")
-		Expect(err).NotTo(HaveOccurred())
-		api := &subscriptionAPIStub{writer: writer}
-		connection, cleanup, err := newSubscriptionReconcilerConnection(api, subscriptionWorkloadClustersAPIStub{})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(cleanup)
-		function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
-			SetProjector(projector).SetStatusObserver(observer).Build()
-		Expect(err).NotTo(HaveOccurred())
+// newSubscriptionReconcilerFunction creates a reconciler function that talks
+// to the given API stubs, and the Git writer it projects to.
+func newSubscriptionReconcilerFunction(
+	api *subscriptionAPIStub, workloadClusters privatev1.WorkloadClustersServer,
+) *function {
+	writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
+	api.writer = writer
+	connection := newSubscriptionReconcilerConnection(api, workloadClusters)
+	logger := slog.New(slog.DiscardHandler)
+	projector, err := models.NewSubscriptionsGitProjector().
+		SetLogger(logger).
+		SetWriter(writer).
+		SetOrganizationIDForTenant(func(_ context.Context, tenantID string) (string, error) { return tenantID, nil }).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+	observer, err := models.NewSubscriptionsStatusObserver().
+		SetLogger(logger).
+		SetWorkloadClustersClient(privatev1.NewWorkloadClustersClient(connection)).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+	function, err := NewFunction().
+		SetLogger(logger).
+		SetConnection(connection).
+		SetProjector(projector).
+		SetStatusObserver(observer).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+	return function
+}
 
-		err = function.Run(ctx, testControllerSubscription())
-		Expect(errors.Is(err, subscriptiondomain.ErrStatusUnavailable)).To(BeTrue())
+var _ = Describe("Subscription reconciler function", func() {
+	It("stores HubUnavailable and retries when the hub status cannot be read", func(ctx SpecContext) {
+		api := &subscriptionAPIStub{}
+		function := newSubscriptionReconcilerFunction(api, failingWorkloadClustersAPIStub{})
+
+		err := function.Run(ctx, testControllerSubscription())
+		Expect(err).To(MatchError(models.ErrSubscriptionStatusUnavailable))
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 		Expect(api.statusUpdates).To(HaveLen(1))
-		Expect(api.statusUpdates[0].GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal("HubUnavailable"))
+		ready := api.statusUpdates[0].GetObject().GetStatus().GetConditions()[0]
+		Expect(ready.GetReason()).To(Equal(models.SubscriptionReasonHubUnavailable))
+		Expect(api.statusUpdates[0].GetObject().GetStatus().GetPhase()).To(BeEmpty())
 	})
 
-	It("projects subscription state and removes Git before releasing its finalizer", func() {
-		ctx := context.Background()
-		writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
-		projector, err := subscriptiondomain.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service",
-			func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
-		Expect(err).NotTo(HaveOccurred())
-		observer, err := subscriptiondomain.NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), "models-as-a-service")
-		Expect(err).NotTo(HaveOccurred())
-		api := &subscriptionAPIStub{writer: writer}
-		connection, cleanup, err := newSubscriptionReconcilerConnection(api, subscriptionWorkloadClustersAPIStub{})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(cleanup)
-		function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
-			SetProjector(projector).SetStatusObserver(observer).Build()
-		Expect(err).NotTo(HaveOccurred())
+	It("projects subscription state and removes Git before releasing its finalizer", func(ctx SpecContext) {
+		api := &subscriptionAPIStub{}
+		function := newSubscriptionReconcilerFunction(api, subscriptionWorkloadClustersAPIStub{})
 
 		subscription := testControllerSubscription()
 		Expect(function.Run(ctx, subscription)).To(Succeed())
@@ -124,8 +134,10 @@ var _ = Describe("Subscription reconciler function", func() {
 		Expect(statusUpdate.GetLock()).To(BeTrue())
 		Expect(statusUpdate.GetUpdateMask().GetPaths()).To(ConsistOf("status"))
 		// No MAAS_HUB WorkloadCluster is registered, which is the soft case:
-		// desired state is in Git, so status reports SavedToGit.
-		Expect(statusUpdate.GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal("SavedToGit"))
+		// desired state is in Git, so status reports SavedToGit and nothing
+		// as observed.
+		Expect(statusUpdate.GetObject().GetStatus().GetConditions()[0].GetReason()).To(Equal(models.SubscriptionReasonSavedToGit))
+		Expect(statusUpdate.GetObject().GetStatus().GetPhase()).To(BeEmpty())
 		Expect(statusUpdate.GetObject().GetMetadata().GetVersion()).To(Equal(subscription.GetMetadata().GetVersion()))
 
 		subscription.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
@@ -141,7 +153,7 @@ func testControllerSubscription() *privatev1.Subscription {
 	return privatev1.Subscription_builder{
 		Id: "tenant-a-access",
 		Metadata: privatev1.Metadata_builder{
-			Name: "tenant-a-access", Version: 1, Finalizers: []string{subscriptiondomain.GitFinalizer},
+			Name: "tenant-a-access", Version: 1, Finalizers: []string{models.SubscriptionGitFinalizer},
 		}.Build(),
 		Spec: privatev1.SubscriptionSpec_builder{
 			Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
@@ -150,31 +162,33 @@ func testControllerSubscription() *privatev1.Subscription {
 				Name: "granite-3b", TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{Limit: 1000, Window: "1m"}.Build()},
 			}.Build()},
 		}.Build(),
-		Status: privatev1.SubscriptionStatus_builder{Phase: subscriptiondomain.PhasePending}.Build(),
+		Status: privatev1.SubscriptionStatus_builder{Phase: models.SubscriptionPhasePending}.Build(),
 	}.Build()
 }
 
-func newSubscriptionReconcilerConnection(subscriptions privatev1.SubscriptionsServer, workloadClusters privatev1.WorkloadClustersServer) (*grpc.ClientConn, func(), error) {
+// newSubscriptionReconcilerConnection serves the stubs on an in-memory
+// listener and returns a connection to them. The cleanup checks that the
+// server and the connection shut down without errors.
+func newSubscriptionReconcilerConnection(
+	subscriptions privatev1.SubscriptionsServer, workloadClusters privatev1.WorkloadClustersServer,
+) *grpc.ClientConn {
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
 	privatev1.RegisterSubscriptionsServer(server, subscriptions)
 	privatev1.RegisterWorkloadClustersServer(server, workloadClusters)
-	go func() { _ = server.Serve(listener) }()
-	cleanup := func() {
-		server.Stop()
-		_ = listener.Close()
-	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
 	connection, err := grpc.NewClient(
 		"passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
-	if err != nil {
-		cleanup()
-		return nil, nil, err
-	}
-	return connection, func() {
-		_ = connection.Close()
-		cleanup()
-	}, nil
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() {
+		Expect(connection.Close()).To(Succeed())
+		server.Stop()
+		Expect(<-served).To(Succeed())
+		Expect(listener.Close()).To(Succeed())
+	})
+	return connection
 }

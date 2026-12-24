@@ -14,12 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package subscriptions
+package models
 
 import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
@@ -53,11 +55,11 @@ var _ = Describe("Subscription persistence behavior", func() {
 	})
 
 	It("applies selected update paths independently and replaces selected maps", func() {
-		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
+		paths, err := SubscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
 			"metadata.labels", "spec.owner", "spec.priority",
 		}}, incoming)
 		Expect(err).NotTo(HaveOccurred())
-		merged := mergeSubscription(stored, incoming, paths)
+		merged := MergeSubscription(stored, incoming, paths)
 		Expect(merged.GetMetadata().GetLabels()).To(Equal(map[string]string{"replace": "me"}))
 		Expect(merged.GetMetadata().GetAnnotations()).To(Equal(map[string]string{"old": "value"}))
 		Expect(merged.GetSpec().GetOwner().GetGroups()).To(BeEmpty())
@@ -69,11 +71,11 @@ var _ = Describe("Subscription persistence behavior", func() {
 	It("changes only the selected keys of a map", func() {
 		stored.GetMetadata().SetLabels(map[string]string{"keep": "yes", "team": "a", "stale": "x"})
 		incoming.GetMetadata().SetLabels(map[string]string{"team": "b", "ignored": "y"})
-		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
+		paths, err := SubscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
 			"metadata.labels.team", "metadata.labels.stale", "metadata.annotations.new",
 		}}, incoming)
 		Expect(err).NotTo(HaveOccurred())
-		merged := mergeSubscription(stored, incoming, paths)
+		merged := MergeSubscription(stored, incoming, paths)
 		Expect(merged.GetMetadata().GetLabels()).To(Equal(map[string]string{"keep": "yes", "team": "b"}))
 		Expect(merged.GetMetadata().GetAnnotations()).To(Equal(map[string]string{"old": "value", "new": "annotation"}))
 	})
@@ -81,33 +83,34 @@ var _ = Describe("Subscription persistence behavior", func() {
 	It("clears inference_priority when the update omits the spec", func() {
 		stored.GetSpec().SetInferencePriority(10)
 		incoming.ClearSpec()
-		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.inference_priority"}}, incoming)
+		paths, err := SubscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.inference_priority"}}, incoming)
 		Expect(err).NotTo(HaveOccurred())
-		merged := mergeSubscription(stored, incoming, paths)
+		merged := MergeSubscription(stored, incoming, paths)
 		Expect(merged.GetSpec().HasInferencePriority()).To(BeFalse())
 		Expect(merged.GetSpec().GetPriority()).To(Equal(int32(5)))
 	})
 
 	It("uses present writable fields when the update mask is empty", func() {
-		paths, err := subscriptionUpdatePaths(nil, incoming)
+		paths, err := SubscriptionUpdatePaths(nil, incoming)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths.labels).To(BeTrue())
 		Expect(paths.annotations).To(BeTrue())
 		Expect(paths.wholeSpec).To(BeTrue())
-		merged := mergeSubscription(stored, incoming, paths)
+		merged := MergeSubscription(stored, incoming, paths)
 		Expect(merged.GetSpec().GetModelRefs()[0].GetName()).To(Equal("llama-8b"))
 		Expect(merged.GetSpec().GetPriority()).To(Equal(int32(9)))
 	})
 
 	It("rejects unsupported nested owner paths", func() {
-		_, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.owner.users"}}, incoming)
-		Expect(err).To(HaveOccurred())
+		_, err := SubscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.owner.users"}}, incoming)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(ContainSubstring(`"spec.owner.users"`))
 	})
 
 	It("round trips generated objects through the Subscription document", func() {
 		subscription := publicTestSubscription("tenant-a-access")
 		subscription.GetMetadata().SetAnnotations(map[string]string{"custom": "kept"})
-		data, err := renderSubscriptionDoc(subscription, defaultSubscriptionNamespace, 7)
+		data, err := renderSubscriptionDoc(subscription, DefaultSubscriptionNamespace, 7)
 		Expect(err).NotTo(HaveOccurred())
 		doc, err := parseSubscriptionDoc(subscription.GetId(), data)
 		Expect(err).NotTo(HaveOccurred())
@@ -115,7 +118,7 @@ var _ = Describe("Subscription persistence behavior", func() {
 		Expect(doc.object.GetMetadata().GetAnnotations()).NotTo(HaveKey(subscriptionVersionAnnotation))
 		Expect(doc.object.GetMetadata().GetAnnotations()["custom"]).To(Equal("kept"))
 		Expect(doc.object.GetSpec().GetOwner().GetGroups()).To(Equal([]string{"developers"}))
-		Expect(doc.object.GetSpec().GetModelRefs()[0].GetNamespace()).To(Equal(defaultSubscriptionNamespace))
+		Expect(doc.object.GetSpec().GetModelRefs()[0].GetNamespace()).To(Equal(DefaultSubscriptionNamespace))
 		Expect(doc.policy).NotTo(BeNil())
 		Expect(doc.policy.GetId()).To(Equal(subscriptionPolicyName(subscription.GetId())))
 	})

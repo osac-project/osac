@@ -348,7 +348,7 @@ func (b0 SubscriptionsGetRequest_builder) Build() *SubscriptionsGetRequest {
 	return m0
 }
 
-// Response containing the subscription and related MaaS state.
+// Response containing the subscription and its related objects.
 type SubscriptionsGetResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
@@ -356,7 +356,8 @@ type SubscriptionsGetResponse struct {
 	// has none yet, it holds the desired managed policy.
 	AuthPolicies []*AuthPolicy `protobuf:"bytes,2,rep,name=auth_policies,json=authPolicies,proto3" json:"auth_policies,omitempty"`
 	// Same as status.model_registrations, kept for existing clients. When the
-	// status has none yet, it holds one pending entry per referenced model.
+	// status has none yet, it holds one entry per referenced model, with no
+	// phase and a Ready condition of reason SavedToGit.
 	ModelRegistrations []*ModelRegistration `protobuf:"bytes,3,rep,name=model_registrations,json=modelRegistrations,proto3" json:"model_registrations,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -439,7 +440,8 @@ type SubscriptionsGetResponse_builder struct {
 	// has none yet, it holds the desired managed policy.
 	AuthPolicies []*AuthPolicy
 	// Same as status.model_registrations, kept for existing clients. When the
-	// status has none yet, it holds one pending entry per referenced model.
+	// status has none yet, it holds one entry per referenced model, with no
+	// phase and a Ready condition of reason SavedToGit.
 	ModelRegistrations []*ModelRegistration
 }
 
@@ -530,8 +532,8 @@ func (b0 SubscriptionsCreateRequest_builder) Build() *SubscriptionsCreateRequest
 type SubscriptionsCreateResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
-	// MaaSAuthPolicy created with the subscription (<id>-policy), kept for
-	// existing clients. The same policy is in status.auth_policies.
+	// Access policy managed with the subscription, kept for existing clients.
+	// Once observed, the same policy is in status.auth_policies.
 	AuthPolicy    *AuthPolicy `protobuf:"bytes,2,opt,name=auth_policy,json=authPolicy,proto3" json:"auth_policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -610,8 +612,8 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// MaaSAuthPolicy created with the subscription (<id>-policy), kept for
-	// existing clients. The same policy is in status.auth_policies.
+	// Access policy managed with the subscription, kept for existing clients.
+	// Once observed, the same policy is in status.auth_policies.
 	AuthPolicy *AuthPolicy
 }
 

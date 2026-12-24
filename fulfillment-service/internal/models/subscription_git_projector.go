@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package subscriptions
+package models
 
 import (
 	"bytes"
@@ -26,8 +26,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -35,26 +33,75 @@ import (
 
 // SubscriptionsGitProjector projects database-backed subscriptions into Git.
 type SubscriptionsGitProjector struct {
+	logger                  *slog.Logger
 	store                   *subscriptionGitStore
 	organizationIDForTenant func(context.Context, string) (string, error)
 }
 
-func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, namespace string, organizationIDForTenant func(context.Context, string) (string, error)) (*SubscriptionsGitProjector, error) {
-	if writer == nil {
-		return nil, errors.New("git writer is mandatory")
-	}
-	if logger == nil {
+// SubscriptionsGitProjectorBuilder contains the data and logic needed to
+// create a SubscriptionsGitProjector.
+type SubscriptionsGitProjectorBuilder struct {
+	logger                  *slog.Logger
+	writer                  gitops.Writer
+	namespace               string
+	organizationIDForTenant func(context.Context, string) (string, error)
+}
+
+// NewSubscriptionsGitProjector creates a builder for a Subscriptions Git
+// projector.
+func NewSubscriptionsGitProjector() *SubscriptionsGitProjectorBuilder {
+	return &SubscriptionsGitProjectorBuilder{}
+}
+
+// SetLogger sets the logger. It is mandatory.
+func (b *SubscriptionsGitProjectorBuilder) SetLogger(value *slog.Logger) *SubscriptionsGitProjectorBuilder {
+	b.logger = value
+	return b
+}
+
+// SetWriter sets the writer of the AI Grid catalog repository. It is
+// mandatory.
+func (b *SubscriptionsGitProjectorBuilder) SetWriter(value gitops.Writer) *SubscriptionsGitProjectorBuilder {
+	b.writer = value
+	return b
+}
+
+// SetNamespace sets the namespace of the projected MaaS objects. The default
+// is DefaultSubscriptionNamespace.
+func (b *SubscriptionsGitProjectorBuilder) SetNamespace(value string) *SubscriptionsGitProjectorBuilder {
+	b.namespace = value
+	return b
+}
+
+// SetOrganizationIDForTenant sets the resolver that maps an OSAC Tenant ID to
+// the identity provider organization ID that qualifies owner groups. It is
+// mandatory.
+func (b *SubscriptionsGitProjectorBuilder) SetOrganizationIDForTenant(
+	value func(context.Context, string) (string, error),
+) *SubscriptionsGitProjectorBuilder {
+	b.organizationIDForTenant = value
+	return b
+}
+
+// Build uses the data stored in the builder to create the projector.
+func (b *SubscriptionsGitProjectorBuilder) Build() (*SubscriptionsGitProjector, error) {
+	if b.logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
-	if organizationIDForTenant == nil {
+	if b.writer == nil {
+		return nil, errors.New("git writer is mandatory")
+	}
+	if b.organizationIDForTenant == nil {
 		return nil, errors.New("tenant organization ID resolver is mandatory")
 	}
+	namespace := b.namespace
 	if namespace == "" {
-		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
+		namespace = DefaultSubscriptionNamespace
 	}
 	return &SubscriptionsGitProjector{
-		store:                   &subscriptionGitStore{writer: writer, namespace: namespace},
-		organizationIDForTenant: organizationIDForTenant,
+		logger:                  b.logger,
+		store:                   &subscriptionGitStore{writer: b.writer, namespace: namespace},
+		organizationIDForTenant: b.organizationIDForTenant,
 	}, nil
 }
 
@@ -72,26 +119,31 @@ func (p *SubscriptionsGitProjector) ReconcileRevision(ctx context.Context, subsc
 		return "", status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
 	}
 	if subscription.GetMetadata().GetDeletionTimestamp() != nil {
-		return "", p.delete(ctx, subscription.GetId())
+		err := p.delete(ctx, subscription.GetId())
+		if err != nil {
+			p.logger.ErrorContext(ctx, "Failed to remove Subscription from the AI Grid catalog",
+				slog.String("subscription", subscription.GetId()), slog.Any("error", err))
+		}
+		return "", err
 	}
 	publicSubscription := &publicv1.Subscription{}
-	if err := mapProto(subscription, publicSubscription); err != nil {
+	if err := copyProtoMessage(subscription, publicSubscription); err != nil {
 		return "", status.Errorf(codes.Internal, "map stored Subscription for Git projection: %v", err)
 	}
-	publicSubscription = CleanOutputFields(publicSubscription)
-	return p.project(ctx, publicSubscription)
-}
-
-func mapProto(from, to proto.Message) error {
-	encoded, err := protojson.Marshal(from)
+	publicSubscription = CleanSubscriptionOutputFields(publicSubscription)
+	revision, err := p.project(ctx, publicSubscription)
 	if err != nil {
-		return err
+		p.logger.ErrorContext(ctx, "Failed to project Subscription to the AI Grid catalog",
+			slog.String("subscription", subscription.GetId()), slog.Any("error", err))
+		return "", err
 	}
-	return (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(encoded, to)
+	p.logger.DebugContext(ctx, "Projected Subscription to the AI Grid catalog",
+		slog.String("subscription", subscription.GetId()), slog.String("revision", revision))
+	return revision, nil
 }
 
 func (p *SubscriptionsGitProjector) project(ctx context.Context, subscription *publicv1.Subscription) (string, error) {
-	id := subscriptionID(subscription)
+	id := SubscriptionID(subscription)
 	osacTenantID := subscription.GetSpec().GetOrganization().GetId()
 	groupOrganizationID, err := p.organizationIDForTenant(ctx, osacTenantID)
 	if err != nil {
@@ -108,7 +160,7 @@ func (p *SubscriptionsGitProjector) project(ctx context.Context, subscription *p
 }
 
 func (p *SubscriptionsGitProjector) projectAt(ctx context.Context, head gitops.Snapshot, subscription *publicv1.Subscription, groupOrganizationID string) (string, error) {
-	id := subscriptionID(subscription)
+	id := SubscriptionID(subscription)
 	current, err := head.Read(subscriptionGitPath(id))
 	if errors.Is(err, gitops.ErrNotFound) {
 		read, err := p.store.ensureSubscriptionModelsExist(head, "create", subscription)

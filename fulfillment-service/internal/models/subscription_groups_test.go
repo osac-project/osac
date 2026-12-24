@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package subscriptions
+package models
 
 import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -35,7 +35,7 @@ func subscriptionSpecWithGroups(org string, groups ...string) *publicv1.Subscrip
 var _ = Describe("Subscription owner group qualification", func() {
 	DescribeTable("qualifies or rejects each group list",
 		func(spec *publicv1.SubscriptionSpec, want []string, wantErr codes.Code) {
-			got, err := qualifiedSubscriptionGroups(spec)
+			got, err := QualifiedSubscriptionGroups(spec)
 			if wantErr != codes.OK {
 				Expect(status.Code(err)).To(Equal(wantErr))
 				return

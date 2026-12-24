@@ -113,13 +113,6 @@ func NewCatalogStatusReader(applications []*privatev1.CatalogApplicationObservat
 	return &CatalogStatusReader{applications: applications, apps: apps.withDefaults()}
 }
 
-// AtRevision makes the reader treat an Application whose desired revision is
-// not revision as out of sync: it cannot attest that the objects as of that
-// revision are applied.
-func (r *CatalogStatusReader) AtRevision(revision string) *CatalogStatusReader {
-	return r.atRevision(revision)
-}
-
 func (r *CatalogStatusReader) atRevision(revision string) *CatalogStatusReader {
 	r.desiredRevision = revision
 	return r

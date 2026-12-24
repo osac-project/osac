@@ -19,7 +19,7 @@ package servers
 import (
 	"context"
 	"fmt"
-	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"log/slog"
 	"slices"
 	"sort"
@@ -39,7 +39,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func newTestSubscriptionsServer(delegate privatev1.SubscriptionsServer, models subscriptionModelsServer) *SubscriptionsServer {
+func newTestSubscriptionsServer(delegate privatev1.SubscriptionsServer, models privatev1.ModelsServer) *SubscriptionsServer {
 	GinkgoHelper()
 	subscriptionsServer, err := NewSubscriptionsServer().SetLogger(slog.New(slog.DiscardHandler)).
 		SetDelegate(delegate).
@@ -75,14 +75,6 @@ func (s subscriptionTestModelsServer) Get(_ context.Context, _ *privatev1.Models
 		return nil, s.err
 	}
 	return privatev1.ModelsGetResponse_builder{Object: s.object}.Build(), nil
-}
-
-func (s subscriptionTestModelsServer) getModelForSubscriptionReference(ctx context.Context, id string) (*privatev1.Model, error) {
-	response, err := s.Get(ctx, privatev1.ModelsGetRequest_builder{Id: id}.Build())
-	if err != nil {
-		return nil, err
-	}
-	return response.GetObject(), nil
 }
 
 type subscriptionTestDelegate struct {
@@ -145,7 +137,7 @@ func (s *subscriptionTestDelegate) Create(_ context.Context, request *privatev1.
 	object := proto.Clone(request.GetObject()).(*privatev1.Subscription)
 	object.GetMetadata().SetVersion(1)
 	if object.GetStatus() == nil {
-		object.SetStatus(&privatev1.SubscriptionStatus{Phase: subscriptions.PhasePending})
+		object.SetStatus(&privatev1.SubscriptionStatus{Phase: modelcatalog.SubscriptionPhasePending})
 	}
 	s.objects[object.GetId()] = object
 	return privatev1.SubscriptionsCreateResponse_builder{Object: proto.Clone(object).(*privatev1.Subscription)}.Build(), nil
@@ -204,7 +196,7 @@ func testSubscriptionModel() *privatev1.Model {
 		Id: "granite-3b",
 		Metadata: privatev1.Metadata_builder{
 			Name: "granite-3b", Annotations: map[string]string{
-				subscriptionDisplayName: "Granite 3B", subscriptionDescription: "Granite model",
+				modelcatalog.DisplayNameAnnotation: "Granite 3B", modelcatalog.DescriptionAnnotation: "Granite model",
 			},
 		}.Build(),
 	}.Build()
@@ -249,9 +241,9 @@ var _ = Describe("Public subscriptions server", func() {
 		created, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(created.GetObject().GetMetadata().GetVersion()).To(BeEquivalentTo(1))
-		policies := created.GetObject().GetStatus().GetAuthPolicies()
-		Expect(policies).To(HaveLen(1))
-		Expect(policies[0].GetId()).To(Equal("tenant-a-access-policy"))
+		Expect(created.GetObject().GetStatus().GetAuthPolicies()).To(BeEmpty(),
+			"status must only carry observed policies")
+		Expect(created.GetAuthPolicy().GetId()).To(Equal("tenant-a-access-policy"))
 		Expect(delegate.objects["tenant-a-access"].GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
 		Expect(delegate.objects["tenant-a-access"].GetSpec().GetOwner().GetGroups()[0]).To(Equal("developers"),
 			"stored owner group should keep its unqualified value")
@@ -284,7 +276,7 @@ var _ = Describe("Public subscriptions server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(created.GetObject().GetId()).To(Equal("tenant-a-access"), "the ID defaults to metadata.name")
 		Expect(created.GetAuthPolicy().GetId()).To(Equal("tenant-a-access-policy"))
-		Expect(created.GetObject().GetStatus().GetPhase()).To(Equal(subscriptions.PhasePending))
+		Expect(created.GetObject().GetStatus().GetPhase()).To(Equal(modelcatalog.SubscriptionPhasePending))
 
 		got, err := subscriptionsServer.Get(specCtx, &publicv1.SubscriptionsGetRequest{Id: "tenant-a-access"})
 		Expect(err).ToNot(HaveOccurred())
@@ -292,7 +284,7 @@ var _ = Describe("Public subscriptions server", func() {
 		Expect(got.GetAuthPolicies()[0].GetId()).To(Equal("tenant-a-access-policy"))
 		Expect(got.GetModelRegistrations()).To(HaveLen(1))
 		Expect(got.GetModelRegistrations()[0].GetName()).To(Equal("granite-3b"))
-		Expect(got.GetModelRegistrations()[0].GetConditions()[0].GetType()).To(Equal(subscriptions.ConditionReady))
+		Expect(got.GetModelRegistrations()[0].GetConditions()[0].GetType()).To(Equal(modelcatalog.SubscriptionConditionReady))
 
 		_, err = subscriptionsServer.Delete(specCtx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 1})
 		Expect(err).ToNot(HaveOccurred())

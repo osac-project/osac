@@ -45,7 +45,6 @@ type ModelsServerBuilder struct {
 	metricsRegisterer      prometheus.Registerer
 	workloadClustersServer privatev1.WorkloadClustersServer
 	delegate               privatev1.ModelsServer
-	subscriptionsServer    privatev1.SubscriptionsServer
 }
 
 type ModelsServer struct {
@@ -86,14 +85,6 @@ func (b *ModelsServerBuilder) SetWorkloadClustersServer(value privatev1.Workload
 
 func (b *ModelsServerBuilder) SetDelegate(value privatev1.ModelsServer) *ModelsServerBuilder {
 	b.delegate = value
-	return b
-}
-
-// SetSubscriptionsServer makes the default delegate refuse to delete a model
-// that a Subscription references, as the private Models server does. It is
-// ignored when SetDelegate supplies the delegate.
-func (b *ModelsServerBuilder) SetSubscriptionsServer(value privatev1.SubscriptionsServer) *ModelsServerBuilder {
-	b.subscriptionsServer = value
 	return b
 }
 
@@ -139,9 +130,6 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 			Build()
 		if err != nil {
 			return nil, err
-		}
-		if b.subscriptionsServer != nil {
-			privateServer.SetSubscriptionsServer(b.subscriptionsServer)
 		}
 		delegate = privateServer
 	}

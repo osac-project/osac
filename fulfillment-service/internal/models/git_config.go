@@ -102,6 +102,12 @@ func NewModelsGitWriterFromEnv() (gitops.Writer, error) {
 	return newModelsGitWriterFromEnv()
 }
 
+// SubscriptionNamespace returns the namespace of the MaaS objects that the AI
+// Grid catalog projects for models and subscriptions.
+func SubscriptionNamespace() string {
+	return envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", DefaultSubscriptionNamespace)
+}
+
 func envOrDefault(name, fallback string) string {
 	if value := os.Getenv(name); value != "" {
 		return value

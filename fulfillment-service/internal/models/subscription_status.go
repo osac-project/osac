@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package subscriptions
+package models
 
 import (
 	"slices"
@@ -22,7 +22,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/models"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -30,40 +29,48 @@ import (
 // existing API clients read these exact values.
 const (
 	// Phases of a Subscription and of its managed AuthPolicy.
-	PhasePending  = "Pending"
-	PhaseActive   = "Active"
-	PhaseDegraded = "Degraded"
+	SubscriptionPhasePending  = "Pending"
+	SubscriptionPhaseActive   = "Active"
+	SubscriptionPhaseDegraded = "Degraded"
 
 	// Phases of a ModelRegistration.
-	RegistrationPending   = "Pending"
-	RegistrationReady     = "Ready"
-	RegistrationUnhealthy = "Unhealthy"
-	RegistrationFailed    = "Failed"
-	RegistrationInvalid   = "Invalid"
+	ModelRegistrationPending   = "Pending"
+	ModelRegistrationReady     = "Ready"
+	ModelRegistrationUnhealthy = "Unhealthy"
+	ModelRegistrationFailed    = "Failed"
+	ModelRegistrationInvalid   = "Invalid"
 
 	// Types of a SubscriptionCondition.
-	ConditionReady                 = "Ready"
-	ConditionMirrored              = "Mirrored"
-	ConditionSpecPriorityDuplicate = "SpecPriorityDuplicate"
+	SubscriptionConditionReady                 = "Ready"
+	SubscriptionConditionMirrored              = "Mirrored"
+	SubscriptionConditionSpecPriorityDuplicate = "SpecPriorityDuplicate"
+
+	// Reasons of a SubscriptionCondition.
+	SubscriptionReasonReady                   = "Ready"
+	SubscriptionReasonNotReady                = "NotReady"
+	SubscriptionReasonFailed                  = "Failed"
+	SubscriptionReasonSavedToGit              = "SavedToGit"
+	SubscriptionReasonHubUnavailable          = "HubUnavailable"
+	SubscriptionReasonObservationsUnavailable = "ObservationsUnavailable"
 )
 
 // withSubscriptionStatus applies a successful observation. The Subscription
 // phase comes from the MaaSSubscription reports and each model reference's
 // readiness from the MaaSModelRef reports. Ready and Mirrored conditions
 // describe an earlier observation, so they are dropped.
-func withSubscriptionStatus(object *publicv1.Subscription, subscriptionReports, modelReports models.ObjectReports, namespace string) *publicv1.Subscription {
+func withSubscriptionStatus(object *publicv1.Subscription, subscriptionReports, modelReports ObjectReports, namespace string) *publicv1.Subscription {
 	if object.Status == nil {
 		object.Status = &publicv1.SubscriptionStatus{}
 	}
 	object.Status.Conditions = slices.DeleteFunc(object.Status.Conditions, func(condition *publicv1.SubscriptionCondition) bool {
-		return condition.GetType() == ConditionReady || condition.GetType() == ConditionMirrored
+		return condition.GetType() == SubscriptionConditionReady || condition.GetType() == SubscriptionConditionMirrored
 	})
 	object.Status.ModelRefStatuses = nil
-	state := subscriptionState(subscriptionReports, ID(object))
+	state := subscriptionState(subscriptionReports, SubscriptionID(object))
 	if state == "" {
 		// No cluster reports this Subscription, so earlier readiness can no
 		// longer be confirmed.
-		object.Status.Phase = PhasePending
+		object.Status.Phase = SubscriptionPhasePending
 		return object
 	}
 	object.Status.Phase = state
@@ -84,63 +91,44 @@ func withSubscriptionStatus(object *publicv1.Subscription, subscriptionReports, 
 	return object
 }
 
-func subscriptionState(reports models.ObjectReports, name string) string {
+func subscriptionState(reports ObjectReports, name string) string {
 	if len(reports) == 0 {
 		return ""
 	}
 	ready, pending, failed, missing := subscriptionObjectClusters(reports, name)
 	switch {
 	case len(failed) > 0:
-		return PhaseDegraded
+		return SubscriptionPhaseDegraded
 	case len(pending)+len(missing) > 0:
-		return PhasePending
+		return SubscriptionPhasePending
 	case len(ready) > 0:
-		return PhaseActive
+		return SubscriptionPhaseActive
 	default:
 		return ""
 	}
 }
 
-func withAuthPolicyStatus(policy *publicv1.AuthPolicy, reports models.ObjectReports) *publicv1.AuthPolicy {
+func withAuthPolicyStatus(policy *publicv1.AuthPolicy, reports ObjectReports) *publicv1.AuthPolicy {
 	if policy == nil || len(reports) == 0 {
 		return policy
 	}
 	ready, pending, failed, missing := subscriptionObjectClusters(reports, policy.GetId())
 	condition := subscriptionReadyCondition(failed, pending, ready, missing)
 	if condition.GetStatus() == publicv1.ConditionStatus_CONDITION_STATUS_TRUE {
-		policy.Phase = PhaseActive
-	} else if condition.GetReason() == "Failed" {
-		policy.Phase = PhaseDegraded
+		policy.Phase = SubscriptionPhaseActive
+	} else if condition.GetReason() == SubscriptionReasonFailed {
+		policy.Phase = SubscriptionPhaseDegraded
 	} else {
-		policy.Phase = PhasePending
+		policy.Phase = SubscriptionPhasePending
 	}
 	policy.Conditions = []*publicv1.SubscriptionCondition{condition}
 	return policy
 }
 
-// ModelRegistrations returns a status entry for every referenced model.
-func ModelRegistrations(sub *publicv1.Subscription, namespace string, reports models.ObjectReports) []*publicv1.ModelRegistration {
-	return subscriptionModelRegistrations(sub, namespace, reports)
-}
-
-// DesiredAuthPolicy builds the AuthPolicy represented by a Subscription, with
-// owner groups qualified by its Tenant ID. When the owner groups cannot be
-// qualified it returns the error together with a policy that has no subject
-// groups, for callers that only display it.
-func DesiredAuthPolicy(sub *publicv1.Subscription, namespace string) (*publicv1.AuthPolicy, error) {
-	policy, err := desiredAuthPolicyForOrganization(sub, namespace, sub.GetSpec().GetOrganization().GetId())
-	if err == nil {
-		return policy, nil
-	}
-	withoutGroups := proto.Clone(sub).(*publicv1.Subscription)
-	if owner := withoutGroups.GetSpec().GetOwner(); owner != nil {
-		owner.SetGroups(nil)
-	}
-	policy, buildErr := desiredAuthPolicyForOrganization(withoutGroups, namespace, "")
-	if buildErr != nil {
-		return nil, err
-	}
-	return policy, err
+// DesiredSubscriptionAuthPolicy builds the AuthPolicy represented by a
+// Subscription, with owner groups qualified by its Tenant ID.
+func DesiredSubscriptionAuthPolicy(sub *publicv1.Subscription, namespace string) (*publicv1.AuthPolicy, error) {
+	return desiredAuthPolicyForOrganization(sub, namespace, sub.GetSpec().GetOrganization().GetId())
 }
 
 // desiredAuthPolicyForOrganization builds the AuthPolicy with owner groups
@@ -159,15 +147,16 @@ func desiredAuthPolicyForOrganization(sub *publicv1.Subscription, namespace, gro
 	return authPolicyFromUnstructured(policy), nil
 }
 
-// CleanOutputFields removes MaaS-derived fields before persisting or projecting a Subscription.
-func CleanOutputFields(object *publicv1.Subscription) *publicv1.Subscription {
+// CleanSubscriptionOutputFields removes MaaS-derived fields before persisting or projecting a Subscription.
+func CleanSubscriptionOutputFields(object *publicv1.Subscription) *publicv1.Subscription {
 	for _, ref := range object.GetSpec().GetModelRefs() {
 		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
 	}
 	return object
 }
 
-func subscriptionModelRegistrations(sub *publicv1.Subscription, namespace string, reports models.ObjectReports) []*publicv1.ModelRegistration {
+// SubscriptionModelRegistrations returns a status entry for every referenced model.
+func SubscriptionModelRegistrations(sub *publicv1.Subscription, namespace string, reports ObjectReports) []*publicv1.ModelRegistration {
 	result := make([]*publicv1.ModelRegistration, 0, len(sub.GetSpec().GetModelRefs()))
 	for _, ref := range sub.GetSpec().GetModelRefs() {
 		refNamespace := ref.GetNamespace()
@@ -180,17 +169,17 @@ func subscriptionModelRegistrations(sub *publicv1.Subscription, namespace string
 		}
 		registration := &publicv1.ModelRegistration{Name: ref.GetName(), Namespace: refNamespace}
 		if len(ready)+len(pending)+len(failed)+len(missing) == 0 {
-			registration.Conditions = []*publicv1.SubscriptionCondition{{Type: ConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, Reason: proto.String("SavedToGit"), Message: proto.String("Saved to Git; no cluster has reported the model's status")}}
+			registration.Conditions = []*publicv1.SubscriptionCondition{{Type: SubscriptionConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, Reason: proto.String(SubscriptionReasonSavedToGit), Message: proto.String("Saved to Git; no cluster has reported the model's status")}}
 		} else {
 			condition := subscriptionReadyCondition(failed, pending, ready, missing)
 			registration.Conditions = []*publicv1.SubscriptionCondition{condition}
 			switch {
 			case condition.GetStatus() == publicv1.ConditionStatus_CONDITION_STATUS_TRUE:
-				registration.Phase = RegistrationReady
-			case condition.GetReason() == "Failed":
-				registration.Phase = RegistrationFailed
+				registration.Phase = ModelRegistrationReady
+			case condition.GetReason() == SubscriptionReasonFailed:
+				registration.Phase = ModelRegistrationFailed
 			default:
-				registration.Phase = RegistrationPending
+				registration.Phase = ModelRegistrationPending
 			}
 		}
 		result = append(result, registration)
@@ -199,14 +188,14 @@ func subscriptionModelRegistrations(sub *publicv1.Subscription, namespace string
 }
 
 func subscriptionReadyCondition(failed, pending, ready, missing []string) *publicv1.SubscriptionCondition {
-	condition := &publicv1.SubscriptionCondition{Type: ConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE, Reason: proto.String("Ready"), Message: proto.String(subscriptionClusterSummary(failed, pending, ready, missing))}
+	condition := &publicv1.SubscriptionCondition{Type: SubscriptionConditionReady, Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE, Reason: proto.String(SubscriptionReasonReady), Message: proto.String(subscriptionClusterSummary(failed, pending, ready, missing))}
 	switch {
 	case len(failed) > 0:
 		condition.Status = publicv1.ConditionStatus_CONDITION_STATUS_FALSE
-		condition.Reason = proto.String("Failed")
+		condition.Reason = proto.String(SubscriptionReasonFailed)
 	case len(pending)+len(missing) > 0:
 		condition.Status = publicv1.ConditionStatus_CONDITION_STATUS_FALSE
-		condition.Reason = proto.String("NotReady")
+		condition.Reason = proto.String(SubscriptionReasonNotReady)
 	}
 	return condition
 }
@@ -238,16 +227,16 @@ func joinSubscriptionNames(names []string) string {
 	return result
 }
 
-func subscriptionObjectClusters(reports models.ObjectReports, name string) (ready, pending, failed, missing []string) {
+func subscriptionObjectClusters(reports ObjectReports, name string) (ready, pending, failed, missing []string) {
 	for cluster, objects := range reports {
 		report, ok := objects[name]
 		if !ok {
 			missing = append(missing, cluster)
 			continue
 		}
-		if report.State == models.StateFailed || report.Sync == models.SyncFailed {
+		if report.State == StateFailed || report.Sync == SyncFailed {
 			failed = append(failed, cluster)
-		} else if report.State == models.StateReady && report.Sync == models.SyncSynced {
+		} else if report.State == StateReady && report.Sync == SyncSynced {
 			ready = append(ready, cluster)
 		} else {
 			pending = append(pending, cluster)

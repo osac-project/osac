@@ -369,7 +369,7 @@ func (b0 SubscriptionsGetRequest_builder) Build() *SubscriptionsGetRequest {
 	return m0
 }
 
-// Response containing the subscription and related MaaS state.
+// Response containing the subscription and its related objects.
 type SubscriptionsGetResponse struct {
 	state                         protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Object             *Subscription          `protobuf:"bytes,1,opt,name=object,proto3"`
@@ -460,7 +460,8 @@ type SubscriptionsGetResponse_builder struct {
 	// has none yet, it holds the desired managed policy.
 	AuthPolicies []*AuthPolicy
 	// Same as status.model_registrations, kept for existing clients. When the
-	// status has none yet, it holds one pending entry per referenced model.
+	// status has none yet, it holds one entry per referenced model, with no
+	// phase and a Ready condition of reason SavedToGit.
 	ModelRegistrations []*ModelRegistration
 }
 
@@ -627,8 +628,8 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// MaaSAuthPolicy created with the subscription (<id>-policy), kept for
-	// existing clients. The same policy is in status.auth_policies.
+	// Access policy managed with the subscription, kept for existing clients.
+	// Once observed, the same policy is in status.auth_policies.
 	AuthPolicy *AuthPolicy
 }
 

@@ -42,6 +42,13 @@ argument_specs:
         description: >
           csi-driver chart version for both halves. Defaults to
           OSAC_CSI_DRIVER_CHART_VERSION; the job fails when it is empty.
+      cluster_csi_install_image:
+        type: dict
+        required: false
+        description: >
+          Optional csi-driver image override for both halves (repository, tag,
+          pullPolicy). Defaults to the non-empty OSAC_CSI_DRIVER_IMAGE_REPOSITORY,
+          _TAG and _PULL_POLICY; empty keeps the chart's image.
       cluster_csi_install_fulfillment_endpoint:
         type: str
         required: false

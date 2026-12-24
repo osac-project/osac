@@ -725,7 +725,7 @@
       kubernetes.core.helm:
         name: csi-driver
         chart_ref: "{{ csi_driver_install_chart_ref }}"
-        chart_version: "{{ csi_driver_install_chart_version }}"
+        chart_version: "{{ omit if '@sha256:' in csi_driver_install_chart_ref else csi_driver_install_chart_version }}"
         release_namespace: "{{ csi_driver_install_namespace }}"
         state: present
         reuse_values: true

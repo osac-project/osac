@@ -208,6 +208,9 @@ Invoked only from templates already gated on driver=gatewayapi.
 {{- if eq $class .Values.ingress.gatewayapi.gatewayClassName -}}
 {{- fail "ingress.gatewayapi.internalGateway.gatewayClassName must differ from ingress.gatewayapi.gatewayClassName: a private Gateway on the public class would be reachable from outside the provider network" -}}
 {{- end -}}
+{{- if and (eq (include "fulfillment-internal-gateway.name" .) (include "fulfillment-api.gatewayName" .)) (eq (include "fulfillment-internal-gateway.namespace" .) .Values.ingress.gatewayapi.gatewayNamespace) -}}
+{{- fail "ingress.gatewayapi.internalGateway.name must differ from the public Gateway name when both Gateways share a namespace: one Gateway object cannot carry both listener sets" -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.ingress.gatewayapi.internalSharedIngress -}}
 shared

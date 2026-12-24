@@ -30,7 +30,8 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
   const { runPowerAction } = useVmPowerAction();
 
   const state = vm.status?.state;
-  const canStart = state === ComputeInstanceState.STOPPED;
+  const isStopped = state === ComputeInstanceState.STOPPED;
+  const canStart = isStopped;
   const canStop = state === ComputeInstanceState.RUNNING || state === ComputeInstanceState.PAUSED;
   const canRestart =
     state === ComputeInstanceState.RUNNING ||
@@ -38,6 +39,9 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
     state === ComputeInstanceState.FAILED;
   const canOpenConsole = state === ComputeInstanceState.RUNNING;
   const canDelete = state !== ComputeInstanceState.DELETING;
+  const restartDisabledReason = t(
+    'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+  );
 
   const onStart = () => {
     if (canStart) {
@@ -115,7 +119,12 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
               <DropdownItem isDisabled={!canStop} onClick={onStop}>
                 {t('Stop')}
               </DropdownItem>
-              <DropdownItem isDisabled={!canRestart} onClick={onRestart}>
+              <DropdownItem
+                isDisabled={!canRestart && !isStopped}
+                isAriaDisabled={isStopped}
+                tooltipProps={isStopped ? { content: restartDisabledReason } : undefined}
+                onClick={onRestart}
+              >
                 {t('Restart')}
               </DropdownItem>
               <DeleteResourceButton isDropdown canDelete={canDelete} onClick={onDelete} />

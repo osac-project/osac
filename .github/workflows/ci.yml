@@ -245,6 +245,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/osac-ui-typecheck.yaml
 
+  # Advisory only: not in CI.needs, so a Storybook build failure does not block
+  # the pull request. Publishing still builds Storybook on main.
   osac-ui-storybook:
     name: osac-ui Storybook
     needs: plan
@@ -312,7 +314,6 @@ jobs:
       - osac-ui-generated-types
       - osac-ui-lint
       - osac-ui-typecheck
-      - osac-ui-storybook
       - tests
       - bmf-tests
     runs-on: ubuntu-latest

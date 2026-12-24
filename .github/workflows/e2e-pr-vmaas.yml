@@ -3,7 +3,8 @@
 # workflow_dispatch for the commit that was approved, because the policy names this file for the suite
 # (`workflow: e2e-pr-vmaas.yml` in .github/e2e-policy.yml). It is a run of its own so that a failed VMaaS suite can be run
 # again at once (GitHub's "Re-run" of this run, or `/test vmaas`) without waiting for the CaaS and BMaaS suites. It does
-# what the `vmaas` job of e2e-pr.yml did: it calls e2e-vmaas-full-install.yml with the same arguments; nothing else runs here.
+# what the `vmaas` job of e2e-pr.yml did: it calls e2e-vmaas-full-install.yml with the same arguments, plus
+# `csi-driver-image`, which the `csi-driver-image` job decides from the commit's values schema.
 #
 # The inputs are given by the decision and checked by `verify` (osac-ci) against the pull request: anyone with write
 # access can start this workflow with any inputs, and the fork author and association, which decide whether a fork's code

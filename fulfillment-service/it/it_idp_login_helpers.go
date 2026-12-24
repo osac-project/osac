@@ -870,6 +870,8 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 		if next.form != nil {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
+		submittingOSACLoginForm := next.method == http.MethodPost &&
+			strings.Contains(req.URL.Path, "/realms/osac/")
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
@@ -878,6 +880,14 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 		}
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		resp.Body.Close()
+
+		// Mark the form as submitted only after Keycloak has accepted the HTTP
+		// request and returned a successful or redirect response. A network or
+		// server failure must not satisfy the negative routing test.
+		if submittingOSACLoginForm && trace != nil &&
+			(resp.StatusCode == http.StatusOK || resp.StatusCode >= 300 && resp.StatusCode < 400) {
+			trace.OSACLoginFormSubmitted = true
+		}
 
 		// Log scheme+host+path only — query params may contain OAuth codes/state.
 		redirectLog = append(redirectLog, fmt.Sprintf("hop %d: %s %s → HTTP %d",
@@ -930,6 +940,10 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 			if formAction == "" {
 				return "", fmt.Errorf("hop %d: got HTTP 200 but response is not a KC login form\nchain:\n%s\nbody (first 500 chars): %.500s",
 					i, strings.Join(redirectLog, "\n"), string(respBody))
+			}
+			if strings.Contains(req.URL.Path, "/realms/osac/") && trace != nil && !trace.OSACLoginFormShown {
+				trace.OSACLoginFormShown = true
+				trace.OSACLoginPageBody = respBody
 			}
 			if username == "" || password == "" {
 				return "", fmt.Errorf("hop %d: KC login form presented but no credentials provided (idpAlias=%s)",

@@ -21,7 +21,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -31,16 +33,24 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/templating"
 	"github.com/osac-project/osac/fulfillment-service/internal/text"
 )
 
+var authorizationHTTPClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 var _ = Describe("OAuth code flow", func() {
 	var (
-		ctx      context.Context
-		ctrl     *gomock.Controller
-		store    auth.TokenStore
-		server   *Server
-		listener *MockFlowListener
+		ctx                  context.Context
+		ctrl                 *gomock.Controller
+		store                auth.TokenStore
+		server               *Server
+		listener             *MockFlowListener
+		lastAuthorizationURI string
 	)
 
 	BeforeEach(func() {
@@ -48,6 +58,7 @@ var _ = Describe("OAuth code flow", func() {
 
 		// Create the context:
 		ctx = context.Background()
+		lastAuthorizationURI = ""
 
 		// Create the mock controller:
 		ctrl = gomock.NewController(GinkgoT())
@@ -84,7 +95,11 @@ var _ = Describe("OAuth code flow", func() {
 		// Create a mock listener that accepts any event:
 		listener = NewMockFlowListener(ctrl)
 		listener.EXPECT().Start(gomock.Any(), gomock.Any()).
-			Return(nil).
+			DoAndReturn(func(ctx context.Context, event FlowStartEvent) error {
+				Expect(event.AuthorizationUri).ToNot(BeEmpty())
+				Expect(event.AuthorizationUri).ToNot(ContainSubstring("login_hint="))
+				return nil
+			}).
 			AnyTimes()
 		listener.EXPECT().End(gomock.Any(), gomock.Any()).
 			Return(nil).
@@ -171,6 +186,37 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(err).ToNot(HaveOccurred())
 	}
 
+	authorizationURI := func(localURI string) string {
+		defer GinkgoRecover()
+
+		response, err := authorizationHTTPClient.Get(localURI)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.StatusCode).To(Equal(http.StatusTemporaryRedirect))
+		Expect(response.Header.Get("Cache-Control")).To(Equal("no-store"))
+		location := response.Header.Get("Location")
+		Expect(response.Body.Close()).To(Succeed())
+		Expect(location).ToNot(BeEmpty())
+		return location
+	}
+
+	openAuthorization := func(ctx context.Context, localURI string) error {
+		lastAuthorizationURI = authorizationURI(localURI)
+		go redirectWithOverrides(lastAuthorizationURI, nil)
+		return nil
+	}
+	openAuthorizationWithError := func(ctx context.Context, localURI string) error {
+		lastAuthorizationURI = authorizationURI(localURI)
+		go redirectWithError(lastAuthorizationURI, "my_error", "My error")
+		return nil
+	}
+	openAuthorizationWithOverrides := func(overrides map[string]any) func(context.Context, string) error {
+		return func(ctx context.Context, localURI string) error {
+			lastAuthorizationURI = authorizationURI(localURI)
+			go redirectWithOverrides(lastAuthorizationURI, overrides)
+			return nil
+		}
+	}
+
 	respondWithToken := RespondWithJSONEncoded(
 		http.StatusOK,
 		tokenEndpointResponse{
@@ -203,7 +249,6 @@ var _ = Describe("OAuth code flow", func() {
 		// Create the source using a open function saves the authorization URL, so that we can verify it
 		// later. Note that the function also returns an error. That is so that we don't need to mock the
 		// rest of the interactions with the server.
-		var authUri string
 		source, err := NewTokenSource().
 			SetLogger(logger).
 			SetStore(store).
@@ -212,11 +257,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetClientId("my_client").
 			SetScopes("read", "write").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				authUri = url
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -225,8 +266,8 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(err).To(HaveOccurred())
 
 		// Verify that the authorization URL contain all the parameters:
-		Expect(authUri).ToNot(BeEmpty())
-		parsedAuthUri, err := url.Parse(authUri)
+		Expect(lastAuthorizationURI).ToNot(BeEmpty())
+		parsedAuthUri, err := url.Parse(lastAuthorizationURI)
 		Expect(err).ToNot(HaveOccurred())
 		authQuery := parsedAuthUri.Query()
 
@@ -270,6 +311,163 @@ var _ = Describe("OAuth code flow", func() {
 		})
 	})
 
+	assertAuthorizationLoginHint := func(username, expectedHint string) {
+		source, err := NewTokenSource().
+			SetLogger(logger).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(listener).
+			SetUsername(username).
+			SetOpenFunc(openAuthorizationWithError).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = source.Token(ctx)
+		Expect(err).To(HaveOccurred())
+
+		parsedAuthUri, parseErr := url.Parse(lastAuthorizationURI)
+		Expect(parseErr).ToNot(HaveOccurred())
+		if expectedHint == "" {
+			Expect(parsedAuthUri.Query()).ToNot(HaveKey("login_hint"))
+			return
+		}
+		Expect(parsedAuthUri.Query().Get("login_hint")).To(Equal(expectedHint))
+	}
+
+	It("Sends the e-mail as the login hint", func() {
+		assertAuthorizationLoginHint("my-user@example.com", "my-user@example.com")
+	})
+
+	It("Does not send a login hint for a plain username", func() {
+		assertAuthorizationLoginHint("my-user", "")
+	})
+
+	It("Keeps a private local fallback usable when opening the browser fails", func() {
+		server.AppendHandlers(respondWithToken)
+
+		fallbackListener := NewMockFlowListener(ctrl)
+		var localFallbackURI string
+		fallbackListener.EXPECT().Start(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, event FlowStartEvent) error {
+				localFallbackURI = event.AuthorizationUri
+				Expect(event.AuthorizationUri).To(ContainSubstring("/osac/login"))
+				Expect(event.AuthorizationUri).ToNot(ContainSubstring("login_hint="))
+				Expect(event.AuthorizationUri).ToNot(ContainSubstring("my-user@example.com"))
+				return nil
+			}).Times(1)
+		fallbackListener.EXPECT().End(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, event FlowEndEvent) error {
+				Expect(event.Outcome).To(BeTrue())
+				return nil
+			}).Times(1)
+
+		var browserURI string
+		source, err := NewTokenSource().
+			SetLogger(logger).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(fallbackListener).
+			SetRedirectUri("http://localhost:0/osac/login").
+			SetUsername("my-user@example.com").
+			SetOpenFunc(func(ctx context.Context, localURI string) error {
+				browserURI = authorizationURI(localURI)
+				go func() {
+					defer GinkgoRecover()
+					invalidURI := strings.Replace(localFallbackURI, "/osac/login/", "/osac/login/invalid-", 1)
+					invalidResponse, invalidErr := authorizationHTTPClient.Get(invalidURI)
+					Expect(invalidErr).ToNot(HaveOccurred())
+					Expect(invalidResponse.StatusCode).To(Equal(http.StatusNotFound))
+					Expect(invalidResponse.Body.Close()).To(Succeed())
+
+					response, requestErr := authorizationHTTPClient.Get(localFallbackURI)
+					Expect(requestErr).ToNot(HaveOccurred())
+					Expect(response.StatusCode).To(Equal(http.StatusTemporaryRedirect))
+					Expect(response.Header.Get("Cache-Control")).To(Equal("no-store"))
+					Expect(response.Header.Get("Location")).To(Equal(browserURI))
+					Expect(response.Body.Close()).To(Succeed())
+					redirectWithOverrides(browserURI, nil)
+				}()
+				return fmt.Errorf("failed to open %s", localURI)
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		token, err := source.Token(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(token.Access).To(Equal("my_access_token"))
+
+		parsedBrowserURI, parseErr := url.Parse(browserURI)
+		Expect(parseErr).ToNot(HaveOccurred())
+		Expect(parsedBrowserURI.Query().Get("login_hint")).To(Equal("my-user@example.com"))
+		Expect(browserURI).To(ContainSubstring("login_hint=my-user%40example.com"))
+
+		parsedLocalURI, localParseErr := url.Parse(localFallbackURI)
+		Expect(localParseErr).ToNot(HaveOccurred())
+		Expect(parsedLocalURI.Hostname()).To(Equal("127.0.0.1"))
+		Expect(parsedLocalURI.Path).To(HavePrefix("/osac/login/"))
+		Expect(parsedLocalURI.Path).ToNot(Equal("/osac/login/"))
+		Expect(localFallbackURI).ToNot(ContainSubstring("login_hint="))
+		Expect(localFallbackURI).ToNot(ContainSubstring("my-user@example.com"))
+
+	})
+
+	It("Returns the context error when the code-flow wait is cancelled", func() {
+		cancelledCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		source, err := NewTokenSource().
+			SetLogger(logger).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(listener).
+			SetOpenFunc(func(_ context.Context, _ string) error {
+				cancel()
+				return nil
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		flow, ok := source.flowRunner.(*codeFlow)
+		Expect(ok).To(BeTrue())
+
+		_, err = source.Token(cancelledCtx)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(flow.waitDone).To(BeClosed())
+	})
+
+	It("Stops callback delivery after the code-flow wait exits", func() {
+		engine, err := templating.NewEngine().
+			SetLogger(logger).
+			AddFS(templatesFS).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		flow := &codeFlow{
+			source:    &TokenSource{templatingEngine: engine},
+			logger:    logger,
+			codeChan:  make(chan string),
+			errorChan: make(chan error),
+			waitDone:  make(chan struct{}),
+			state:     "state",
+		}
+		close(flow.waitDone)
+
+		request := httptest.NewRequest(http.MethodGet, "/callback?code=my-code&state=state", nil)
+		response := httptest.NewRecorder()
+		completed := make(chan struct{})
+		go func() {
+			defer close(completed)
+			flow.serve(response, request)
+		}()
+
+		Eventually(completed).Should(BeClosed())
+	})
+
 	It("Returns an error when the redirect requests contains an error", func() {
 		// Create the source using a open function that produces an error:
 		source, err := NewTokenSource().
@@ -279,10 +477,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -300,12 +495,9 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, map[string]any{
-					"code": nil,
-				})
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithOverrides(map[string]any{
+				"code": nil,
+			})).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -323,12 +515,9 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, map[string]any{
-					"state": "junk",
-				})
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithOverrides(map[string]any{
+				"state": "junk",
+			})).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -353,10 +542,13 @@ var _ = Describe("OAuth code flow", func() {
 			}).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
+		flow, ok := source.flowRunner.(*codeFlow)
+		Expect(ok).To(BeTrue())
 
 		// Request the token:
 		_, err = source.Token(ctx)
 		Expect(err).To(MatchError("failed to obtain token: timeout waiting for code"))
+		Expect(flow.waitDone).To(BeClosed())
 	})
 
 	It("Sends the token request", func() {
@@ -392,10 +584,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -416,10 +605,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -457,8 +643,9 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				parsedAuthUri, err := url.Parse(authUri)
+			SetOpenFunc(func(ctx context.Context, localURI string) error {
+				browserURI := authorizationURI(localURI)
+				parsedAuthUri, err := url.Parse(browserURI)
 				if err != nil {
 					return err
 				}
@@ -506,8 +693,9 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				parsedAuthUri, err := url.Parse(authUri)
+			SetOpenFunc(func(ctx context.Context, localURI string) error {
+				browserURI := authorizationURI(localURI)
+				parsedAuthUri, err := url.Parse(browserURI)
 				if err != nil {
 					return err
 				}
@@ -545,10 +733,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -587,10 +772,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -638,10 +820,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -686,10 +865,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithError(authUri, "my_error", "My error")
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -717,10 +893,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -751,10 +924,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, authUri string) error {
-				go redirectWithOverrides(authUri, nil)
-				return nil
-			}).
+			SetOpenFunc(openAuthorization).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -766,7 +936,6 @@ var _ = Describe("OAuth code flow", func() {
 
 	It("Uses the default redirect URI when not explicitly set", func() {
 		// Create the source and capture the authorization URI to verify the redirect URI:
-		var authUri string
 		source, err := NewTokenSource().
 			SetLogger(logger).
 			SetStore(store).
@@ -774,11 +943,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetFlow(CodeFlow).
 			SetClientId("my_client").
 			SetListener(listener).
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				authUri = url
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -787,7 +952,7 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(err).To(HaveOccurred())
 
 		// Parse the authorization URI and verify the redirect URI uses localhost with a random port:
-		parsedAuthUri, err := url.Parse(authUri)
+		parsedAuthUri, err := url.Parse(lastAuthorizationURI)
 		Expect(err).ToNot(HaveOccurred())
 		authQuery := parsedAuthUri.Query()
 		redirectUri := authQuery.Get("redirect_uri")
@@ -796,7 +961,6 @@ var _ = Describe("OAuth code flow", func() {
 
 	It("Uses the custom redirect URI when explicitly set", func() {
 		// Create the source with a custom redirect URI:
-		var authUri string
 		source, err := NewTokenSource().
 			SetLogger(logger).
 			SetStore(store).
@@ -805,11 +969,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetClientId("my_client").
 			SetListener(listener).
 			SetRedirectUri("http://localhost:9876").
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				authUri = url
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -818,7 +978,7 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(err).To(HaveOccurred())
 
 		// Parse the authorization URI and verify the redirect URI uses the custom address:
-		parsedAuthUri, err := url.Parse(authUri)
+		parsedAuthUri, err := url.Parse(lastAuthorizationURI)
 		Expect(err).ToNot(HaveOccurred())
 		authQuery := parsedAuthUri.Query()
 		redirectUri := authQuery.Get("redirect_uri")
@@ -827,7 +987,6 @@ var _ = Describe("OAuth code flow", func() {
 
 	It("Preserves the path in the redirect URI", func() {
 		// Create the source with a redirect URI that includes a path:
-		var authUri string
 		source, err := NewTokenSource().
 			SetLogger(logger).
 			SetStore(store).
@@ -836,11 +995,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetClientId("my_client").
 			SetListener(listener).
 			SetRedirectUri("http://localhost:9876/callback").
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				authUri = url
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -849,7 +1004,7 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(err).To(HaveOccurred())
 
 		// Parse the authorization URI and verify the redirect URI preserves the path:
-		parsedAuthUri, err := url.Parse(authUri)
+		parsedAuthUri, err := url.Parse(lastAuthorizationURI)
 		Expect(err).ToNot(HaveOccurred())
 		authQuery := parsedAuthUri.Query()
 		redirectUri := authQuery.Get("redirect_uri")
@@ -858,7 +1013,6 @@ var _ = Describe("OAuth code flow", func() {
 
 	It("Uses random port when redirect URI has port 0", func() {
 		// Create the source with a redirect URI that has port 0:
-		var authUri string
 		source, err := NewTokenSource().
 			SetLogger(logger).
 			SetStore(store).
@@ -867,11 +1021,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetClientId("my_client").
 			SetListener(listener).
 			SetRedirectUri("http://localhost:0").
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				authUri = url
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -881,7 +1031,7 @@ var _ = Describe("OAuth code flow", func() {
 
 		// Parse the authorization URI and verify the redirect URI uses localhost with a dynamically
 		// allocated port (not 0):
-		parsedAuthUri, err := url.Parse(authUri)
+		parsedAuthUri, err := url.Parse(lastAuthorizationURI)
 		Expect(err).ToNot(HaveOccurred())
 		authQuery := parsedAuthUri.Query()
 		redirectUri := authQuery.Get("redirect_uri")
@@ -891,7 +1041,6 @@ var _ = Describe("OAuth code flow", func() {
 
 	It("Preserves path when using random port", func() {
 		// Create the source with a redirect URI that has port 0 and a path:
-		var authUri string
 		source, err := NewTokenSource().
 			SetLogger(logger).
 			SetStore(store).
@@ -900,11 +1049,7 @@ var _ = Describe("OAuth code flow", func() {
 			SetClientId("my_client").
 			SetListener(listener).
 			SetRedirectUri("http://localhost:0/oauth/callback").
-			SetOpenFunc(func(ctx context.Context, url string) error {
-				go redirectWithError(url, "my_error", "My error")
-				authUri = url
-				return nil
-			}).
+			SetOpenFunc(openAuthorizationWithError).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -913,7 +1058,7 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(err).To(HaveOccurred())
 
 		// Parse the authorization URI and verify the redirect URI preserves the path with dynamic port:
-		parsedAuthUri, err := url.Parse(authUri)
+		parsedAuthUri, err := url.Parse(lastAuthorizationURI)
 		Expect(err).ToNot(HaveOccurred())
 		authQuery := parsedAuthUri.Query()
 		redirectUri := authQuery.Get("redirect_uri")

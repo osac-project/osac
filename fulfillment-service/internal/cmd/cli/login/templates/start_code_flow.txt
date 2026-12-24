@@ -1,6 +1,10 @@
-To complete authentication, please open the following URL in your browser:
+To protect your e-mail address, the full authorization URL is not shown in this
+terminal or in OSAC logs. Your browser will receive it automatically.
+
+If the browser does not open automatically, open the following local link:
 
   {{ .AuthorizationUri }}
 
-If the browser doesn't open automatically, open it manually and follow the instructions to
-complete authentication.
+The local link redirects your browser to the authorization server. If you use a
+browser on another host, forward the local link's port and the --redirect-uri
+callback port, or use a browser on the same host as the CLI.

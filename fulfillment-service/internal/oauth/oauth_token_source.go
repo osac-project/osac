@@ -204,8 +204,9 @@ func (b *TokenSourceBuilder) SetClientSecretFile(path string) *TokenSourceBuilde
 	return b
 }
 
-// SetUsername sets the username for the resource owner password credentials flow. This is mandatory for the password
-// flow.
+// SetUsername sets the username required by the password flow. In the code
+// flow, an e-mail address is also sent as the optional login_hint; plain
+// usernames are not sent as a hint.
 func (b *TokenSourceBuilder) SetUsername(value string) *TokenSourceBuilder {
 	b.username = value
 	return b

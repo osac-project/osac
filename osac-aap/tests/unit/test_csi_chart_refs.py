@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import subprocess
 
+from jinja2 import Environment
 import pytest
+import yaml
 
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
@@ -100,3 +102,30 @@ def test_image_override_leaves_out_empty_fields(tmp_path, role, variable, stampe
     assert resolve(tmp_path, f"service/roles/{role}", variable,
                    {"OSAC_CSI_DRIVER_IMAGE_TAG": "sha-abc1234"}) == stamped
     assert resolve(tmp_path, f"service/roles/{role}", variable, {}) == {}
+
+
+@pytest.mark.parametrize("task_file", [
+    "service/roles/csi_driver_install/tasks/main.yaml",
+    "service/roles/cluster_csi_install/tasks/hub_controller.yaml",
+    "service/roles/cluster_csi_install/tasks/vast_nfs.yaml",
+    "service/roles/storage_provider/tasks/ensure_csi_backends.yaml",
+    "templates/roles/osac_csi_storage/tasks/install_driver.yaml",
+])
+def test_helm_gets_no_version_with_a_digest_ref(task_file):
+    """Helm refuses a digest ref whose version is already a tag of another digest."""
+    def helm_calls(tasks):
+        for task in tasks:
+            yield from helm_calls(task.get("block", []))
+            if "kubernetes.core.helm" in task:
+                yield task["kubernetes.core.helm"]
+
+    [helm] = helm_calls(yaml.safe_load((ROLES / task_file).read_text()))
+    ref_variable = helm["chart_ref"].strip("{} ")
+    version_variable = ref_variable.removesuffix("_ref") + "_version"
+
+    def version(ref):
+        return Environment().from_string(helm["chart_version"]).render(
+            {ref_variable: ref, version_variable: "1.2.3", "omit": "OMITTED"})
+
+    assert version(DRIVER_REF) == "1.2.3"
+    assert version(f"{DRIVER_REF}@sha256:{'a' * 64}") == "OMITTED"

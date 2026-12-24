@@ -4,7 +4,9 @@
 # as osac_csi_driver_chart_ref and osac_csi_driver_chart_version). The chart must
 # support the hubController and guestNode modes. The release pipeline stamps
 # aap.csiCharts into the AAP chart, which sets these environment variables on
-# the job pods. The job fails when no version is set.
+# the job pods. The job fails when no version is set. Every CSI role leaves the
+# version out of the Helm call for an @sha256: ref, which already names one
+# chart: Helm would also look the version up as a tag and refuse another digest.
 cluster_csi_install_chart_ref: >-
   {{ lookup('env', 'OSAC_CSI_DRIVER_CHART_REF')
      | default('oci://ghcr.io/osac-project/charts/csi-driver', true) }}

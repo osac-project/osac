@@ -446,7 +446,7 @@ jobs:
         } >> "$GITHUB_STEP_SUMMARY"
 
     # Stamp every sub-chart's Chart.yaml, the umbrella's own values.yaml, and
-    # the 4 CI overlay files -- all of it now, before the temp branch is
+    # the CI overlay files -- all of it now, before the temp branch is
     # pushed, so both the parallel build phase and the e2e jobs operate on
     # consistent references.
     #
@@ -562,8 +562,7 @@ jobs:
         stamp_umbrella_nested_field "${UMBRELLA_VALUES}" aap configAsCode projectGitBranch "${GITHUB_SHA}"
         stamp_umbrella_nested_field "${UMBRELLA_VALUES}" aap configAsCode projectGitUri "https://github.com/${GITHUB_REPOSITORY}"
 
-        # The 4 CI overlay values files (osac-installer/values/*/instance.yaml)
-        # have their own separate floating image tag overrides on top of the
+        # The CI overlay values files (NIGHTLY_CI_OVERLAY_VALUES) have their own separate floating image tag overrides on top of the
         # umbrella chart's own values.yaml, and the e2e jobs below install using
         # one of them. Each field must point at whatever image reference
         # actually exists for that component this run: the provisional
@@ -676,8 +675,9 @@ jobs:
         source osac-installer/scripts/nightly-charts.sh
         sudo apt-get update -qq
         sudo apt-get install -y -qq skopeo
-        docker run -d -p 127.0.0.1:5000:5000 \
-          docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        STAGING_REGISTRY=docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        retry_command 120 10 docker pull -q "${STAGING_REGISTRY}"
+        docker run -d -p 127.0.0.1:5000:5000 "${STAGING_REGISTRY}"
         curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://localhost:5000/v2/
 
         CSI_VERSION=$(jq -r '.["osac-csi-driver"]' <<<"${COMPONENT_VERSIONS}")

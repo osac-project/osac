@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -96,8 +97,10 @@ func cacheTestTenant() string {
 }
 
 func cachePriceOf(server *ComputeInstanceCatalogItemsServer, tenantID, itemID string) *publicv1.CatalogItemPricing {
-	got, err := server.Get(catalogPricingCallerContext(tenantID),
-		publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: itemID}.Build())
+	got, err := withCatalogPricingRequest(tenantID, func(requestCtx context.Context) (
+		*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+		return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: itemID}.Build())
+	})
 	Expect(err).ToNot(HaveOccurred())
 	return got.GetObject().GetPricing()
 }
@@ -234,8 +237,10 @@ var _ = Describe("Catalog pricing cache and freshness", func() {
 		}
 
 		started := time.Now()
-		listed, err := server.List(catalogPricingCallerContext(tenantID),
-			publicv1.ComputeInstanceCatalogItemsListRequest_builder{}.Build())
+		listed, err := withCatalogPricingRequest(tenantID, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsListResponse, error) {
+			return server.List(requestCtx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(time.Since(started)).To(BeNumerically("<", 1500*time.Millisecond))
 

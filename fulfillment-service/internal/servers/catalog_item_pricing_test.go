@@ -15,6 +15,8 @@ package servers
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,6 +29,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -61,6 +64,42 @@ func (s *catalogPricingResolverSpy) resolve(_ context.Context, _ *catalogPricing
 
 func catalogPricingCallerContext(tenant string) context.Context {
 	return auth.ContextWithSubject(ctx, &auth.Subject{User: "catalog-pricing-test", Tenant: tenant, Tenants: auth.AllTenants})
+}
+
+func withCatalogPricingCaller[T any](callerCtx context.Context,
+	call func(context.Context) (T, error)) (T, error) {
+	if suiteTx != nil {
+		commitSuiteTxFixtures()
+	}
+	requestBaseCtx := database.TxManagerIntoContext(context.Background(), tm)
+	return database.WithNewTx(requestBaseCtx, func(txCtx context.Context) (T, error) {
+		requestCtx := auth.ContextWithSubject(txCtx, auth.SubjectFromContext(callerCtx))
+		return call(requestCtx)
+	})
+}
+
+func withCatalogPricingRequest[T any](tenant string,
+	call func(context.Context) (T, error)) (T, error) {
+	callerCtx := auth.ContextWithSubject(context.Background(),
+		&auth.Subject{User: "catalog-pricing-test", Tenant: tenant, Tenants: auth.AllTenants})
+	return withCatalogPricingCaller(callerCtx, call)
+}
+
+type blockingCatalogPricingAdapter struct {
+	billing.Adapter
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (a *blockingCatalogPricingAdapter) FindServiceByName(ctx context.Context, name string) (billing.ServiceRef, error) {
+	a.once.Do(func() { close(a.started) })
+	select {
+	case <-a.release:
+		return a.Adapter.FindServiceByName(ctx, name)
+	case <-ctx.Done():
+		return billing.ServiceRef{}, ctx.Err()
+	}
 }
 
 func seedComputeCatalogPricingItem(callCtx context.Context, name, tenant string, published bool,
@@ -160,7 +199,10 @@ var _ = Describe("Public catalog item pricing", func() {
 		id := seedComputeCatalogPricingItem(callCtx, "pricing-vm-"+uuid.NewString(), testTenant, true, computeCatalogPricingFields())
 		secondID := seedComputeCatalogPricingItem(callCtx, "pricing-vm-"+uuid.NewString(), testTenant, true, computeCatalogPricingFields())
 
-		listed, err := server.List(callCtx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{}.Build())
+		listed, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsListResponse, error) {
+			return server.List(requestCtx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		var item *publicv1.ComputeInstanceCatalogItem
 		var second *publicv1.ComputeInstanceCatalogItem
@@ -190,7 +232,10 @@ var _ = Describe("Public catalog item pricing", func() {
 		Expect(bootDisk.request.Values).To(HaveKeyWithValue("instance_type", "small"))
 		Expect(bootDisk.request.Values).To(HaveKeyWithValue("image", "fedora"))
 
-		got, err := server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		got, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).ToNot(BeNil())
 		Expect(resolver.inputs).To(HaveLen(3))
@@ -211,7 +256,10 @@ var _ = Describe("Public catalog item pricing", func() {
 			}.Build(),
 		}.Build()
 		id := seedComputeCatalogPricingItem(callCtx, "condition-only-vm-"+uuid.NewString(), testTenant, true, fields)
-		got, err := server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		got, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).To(BeNil())
 		Expect(resolver.inputs).To(BeEmpty())
@@ -242,7 +290,10 @@ var _ = Describe("Public catalog item pricing", func() {
 		}.Build()
 		id := seedClusterCatalogPricingItem(callCtx, "multi-node-cluster-"+uuid.NewString(), testTenant, true, fields)
 
-		got, err := server.Get(callCtx, publicv1.ClusterCatalogItemsGetRequest_builder{Id: id}.Build())
+		got, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ClusterCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ClusterCatalogItemsGetRequest_builder{Id: id}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).ToNot(BeNil())
 		Expect(resolver.inputs).To(HaveLen(1))
@@ -255,6 +306,163 @@ var _ = Describe("Public catalog item pricing", func() {
 			if component.request.Dimension == "node_count" && component.request.Values["node_count"] == "5" {
 				Expect(component.request.Values).To(HaveKeyWithValue("baremetal_instance_type", "large"))
 			}
+		}
+	})
+
+	It("releases the database connection before provider pricing on all public catalog reads", func() {
+		computeFields := privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Locked: privatev1.InstanceTypeReference_builder{Id: "type-id", Name: "small"}.Build(),
+			}.Build(),
+		}.Build()
+		computeID := seedComputeCatalogPricingItem(ctx, "post-commit-compute-"+uuid.NewString(), testTenant, true,
+			computeFields)
+		clusterFields := privatev1.ClusterCatalogItemFields_builder{
+			NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+				Locked: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
+					"workers-small": privatev1.ClusterCatalogNodeSet_builder{
+						Size: 3, BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+							InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "b1", Name: "small"}.Build(),
+						}.Build(),
+					}.Build(),
+				}}.Build(),
+			}.Build(),
+		}.Build()
+		clusterID := seedClusterCatalogPricingItem(ctx, "post-commit-cluster-"+uuid.NewString(), testTenant, true,
+			clusterFields)
+		accountID := seedCatalogPricingAccount(ctx, "provider-acct-post-commit", "USD",
+			privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		seedCatalogPricingAssignmentWithState(ctx, testTenant, accountID,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED)
+		commitSuiteTxFixtures()
+
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{
+				ID: "compute-service", Name: serviceComputeInstance,
+				Attributes: []billing.PriceableAttribute{{ID: "instance-type-id", Name: dimensionInstanceType}},
+				Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{{
+					DimensionID: "instance-type-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
+					AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "small"}},
+				}}}},
+			},
+			{
+				ID: "cluster-service", Name: serviceCluster,
+				Attributes: []billing.PriceableAttribute{
+					{ID: "node-count-id", Name: dimensionNodeCount},
+					{ID: "node-type-id", Name: dimensionBaremetalInstanceType},
+				},
+				Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+					{DimensionID: "node-count-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
+						AttributeValues: []billing.AttributeValue{
+							{Name: dimensionNodeCount, Value: "3"},
+							{Name: dimensionBaremetalInstanceType, Value: "small"},
+						}},
+					{DimensionID: "node-type-id", PriceMethod: "QUANTITY", UnitRate: "0.50",
+						AttributeValues: []billing.AttributeValue{
+							{Name: dimensionNodeCount, Value: "3"},
+							{Name: dimensionBaremetalInstanceType, Value: "small"},
+						}},
+				}}},
+			},
+		}}
+		type catalogRead func(context.Context, *ComputeInstanceCatalogItemsServer,
+			*ClusterCatalogItemsServer) (func() *publicv1.CatalogItemPricing, error)
+		reads := []struct {
+			name string
+			call catalogRead
+		}{
+			{name: "compute List", call: func(requestCtx context.Context, compute *ComputeInstanceCatalogItemsServer,
+				_ *ClusterCatalogItemsServer) (func() *publicv1.CatalogItemPricing, error) {
+				response, err := compute.List(requestCtx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{}.Build())
+				if err != nil {
+					return nil, err
+				}
+				for _, item := range response.GetItems() {
+					if item.GetId() == computeID {
+						return item.GetPricing, nil
+					}
+				}
+				return nil, fmt.Errorf("compute catalog item %s missing from List", computeID)
+			}},
+			{name: "compute Get", call: func(requestCtx context.Context, compute *ComputeInstanceCatalogItemsServer,
+				_ *ClusterCatalogItemsServer) (func() *publicv1.CatalogItemPricing, error) {
+				response, err := compute.Get(requestCtx,
+					publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: computeID}.Build())
+				if err != nil {
+					return nil, err
+				}
+				return response.GetObject().GetPricing, nil
+			}},
+			{name: "cluster List", call: func(requestCtx context.Context, _ *ComputeInstanceCatalogItemsServer,
+				cluster *ClusterCatalogItemsServer) (func() *publicv1.CatalogItemPricing, error) {
+				response, err := cluster.List(requestCtx, publicv1.ClusterCatalogItemsListRequest_builder{}.Build())
+				if err != nil {
+					return nil, err
+				}
+				for _, item := range response.GetItems() {
+					if item.GetId() == clusterID {
+						return item.GetPricing, nil
+					}
+				}
+				return nil, fmt.Errorf("cluster catalog item %s missing from List", clusterID)
+			}},
+			{name: "cluster Get", call: func(requestCtx context.Context, _ *ComputeInstanceCatalogItemsServer,
+				cluster *ClusterCatalogItemsServer) (func() *publicv1.CatalogItemPricing, error) {
+				response, err := cluster.Get(requestCtx,
+					publicv1.ClusterCatalogItemsGetRequest_builder{Id: clusterID}.Build())
+				if err != nil {
+					return nil, err
+				}
+				return response.GetObject().GetPricing, nil
+			}},
+		}
+
+		for _, read := range reads {
+			By(read.name)
+			fake := billingfake.New(scenario)
+			adapter := &blockingCatalogPricingAdapter{
+				Adapter: fake, started: make(chan struct{}), release: make(chan struct{}),
+			}
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(adapter.release) }) }
+			DeferCleanup(unblock)
+			provider := billing.NewProvider(billingfake.Key, adapter, nil)
+			catalogPricing := testCatalogPricing(provider, nil)
+			compute, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).
+				SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetCatalogPricing(catalogPricing).Build()
+			Expect(err).ToNot(HaveOccurred())
+			cluster, err := NewClusterCatalogItemsServer().SetLogger(logger).
+				SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetCatalogPricing(catalogPricing).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			type result struct {
+				pricing *publicv1.CatalogItemPricing
+				err     error
+			}
+			completed := make(chan result, 1)
+			go func() {
+				getPricing, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+					func() *publicv1.CatalogItemPricing, error) {
+					return read.call(requestCtx, compute, cluster)
+				})
+				var priced *publicv1.CatalogItemPricing
+				if getPricing != nil {
+					priced = getPricing()
+				}
+				completed <- result{pricing: priced, err: err}
+			}()
+
+			Eventually(adapter.started).Should(BeClosed())
+			Expect(testPool.Stat().AcquiredConns()).To(BeZero())
+			unblock()
+			var got result
+			Eventually(completed).Should(Receive(&got))
+			Expect(got.err).ToNot(HaveOccurred())
+			Expect(got.pricing).ToNot(BeNil())
+			Expect(got.pricing.GetStatus()).To(Equal(
+				publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
 		}
 	})
 
@@ -362,14 +570,15 @@ var _ = Describe("Public catalog item pricing", func() {
 	})
 
 	It("does not call the pricing seam when Get returns no item", func() {
-		callCtx := auth.ContextWithSubject(ctx, &auth.Subject{
-			User: "catalog-pricing-test", Tenant: testTenant, Tenants: auth.AllTenants,
-		})
 		resolver := &catalogPricingResolverSpy{}
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(nil, resolver)).Build()
 		Expect(err).ToNot(HaveOccurred())
-		_, err = server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: uuid.NewString()}.Build())
+		_, err = withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx,
+				publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: uuid.NewString()}.Build())
+		})
 		Expect(err).To(HaveOccurred())
 		Expect(resolver.inputs).To(BeEmpty())
 	})
@@ -416,11 +625,15 @@ var _ = Describe("Catalog pricing resolver", func() {
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 
-		usd, err := server.Get(catalogPricingCallerContext(tenantUSD),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		usd, err := withCatalogPricingRequest(tenantUSD, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
-		eur, err := server.Get(catalogPricingCallerContext(tenantEUR),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		eur, err := withCatalogPricingRequest(tenantEUR, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(usd.GetObject().GetPricing().GetStatus()).To(Equal(
 			publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
@@ -459,8 +672,10 @@ var _ = Describe("Catalog pricing resolver", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		before := time.Now().UTC()
-		got, err := server.Get(catalogPricingCallerContext(tenantID),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		got, err := withCatalogPricingRequest(tenantID, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		after := time.Now().UTC()
 		pricing := got.GetObject().GetPricing()
@@ -499,8 +714,10 @@ var _ = Describe("Catalog pricing resolver", func() {
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
-		got, err := server.Get(catalogPricingCallerContext(tenantID),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		got, err := withCatalogPricingRequest(tenantID, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		pricing := got.GetObject().GetPricing()
 		Expect(pricing.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE))
@@ -519,8 +736,10 @@ var _ = Describe("Catalog pricing resolver", func() {
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(unbuilt, nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 
-		got, err := server.Get(catalogPricingCallerContext(tenantID),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		got, err := withCatalogPricingRequest(tenantID, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		pricing := got.GetObject().GetPricing()
 		Expect(pricing).ToNot(BeNil())
@@ -541,25 +760,31 @@ var _ = Describe("Catalog pricing resolver", func() {
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 
-		unassigned, err := server.Get(catalogPricingCallerContext(unassignedTenant),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		unassigned, err := withCatalogPricingRequest(unassignedTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(unassigned.GetObject().GetPricing()).To(BeNil())
-		inactive, err := server.Get(catalogPricingCallerContext(inactiveTenant),
-			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		inactive, err := withCatalogPricingRequest(inactiveTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(inactive.GetObject().GetPricing()).To(BeNil())
 		Expect(fake.Calls()).To(BeEmpty())
 	})
 
 	It("omits pricing when billing is disabled without touching the provider", func() {
-		callCtx := catalogPricingCallerContext(testTenant)
 		id := seedSharedComputeCatalogPricingItem(ctx)
 		fake := billingfake.New(billingfake.Scenario{})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(billing.NewProvider("", fake, nil), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
-		got, err := server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		got, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).To(BeNil())
 		Expect(fake.Calls()).To(BeEmpty())
@@ -582,7 +807,10 @@ var _ = Describe("Catalog pricing resolver", func() {
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
-		got, err := server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		got, err := withCatalogPricingRequest(testTenant, func(requestCtx context.Context) (
+			*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+			return server.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
+		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).To(BeNil())
 		Expect(fake.Calls()).To(BeEmpty())

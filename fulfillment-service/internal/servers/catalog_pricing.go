@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -161,12 +163,40 @@ func (b *CatalogPricingBuilder) newTenantResolver(
 		Build()
 }
 
-// Price prices the inputs that carry metered components within the pricer's budgets, and records the state and
+// PriceAfterCommit prices after the request transaction commits but before the response is returned,
+// so the response still includes prices without holding the transaction's connection during provider calls.
+func (p *CatalogPricing) PriceAfterCommit(ctx context.Context, inputs []catalogPricingInput,
+	apply func([]*publicv1.CatalogItemPricing)) error {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("get transaction for catalog pricing: %w", err)
+	}
+	target := p.prepare(ctx, inputs)
+	tx.OnCommit(func() {
+		apply(p.price(ctx, inputs, target))
+	})
+	return nil
+}
+
+func (p *CatalogPricing) prepare(ctx context.Context, inputs []catalogPricingInput) *catalogPricingTarget {
+	if p.resolver == nil {
+		return nil
+	}
+	for _, input := range inputs {
+		if len(input.components) > 0 {
+			return p.resolver.prepare(ctx)
+		}
+	}
+	return nil
+}
+
+// price prices the inputs that carry metered components within the pricer's budgets, and records the state and
 // latency of each pricing it returns. An item that does not finish within its budget is UNAVAILABLE, so one slow item
 // never fails the page. The result is aligned with inputs; nil means no pricing is shown for that item.
-func (p *CatalogPricing) Price(ctx context.Context, inputs []catalogPricingInput) []*publicv1.CatalogItemPricing {
+func (p *CatalogPricing) price(ctx context.Context, inputs []catalogPricingInput,
+	target *catalogPricingTarget) []*publicv1.CatalogItemPricing {
 	pricings := make([]*publicv1.CatalogItemPricing, len(inputs))
-	if p.resolver == nil {
+	if p.resolver == nil || target == nil {
 		return pricings
 	}
 	priced := make([]int, 0, len(inputs))
@@ -176,10 +206,6 @@ func (p *CatalogPricing) Price(ctx context.Context, inputs []catalogPricingInput
 		}
 	}
 	if len(priced) == 0 {
-		return pricings
-	}
-	target := p.resolver.prepare(ctx)
-	if target == nil {
 		return pricings
 	}
 	start := time.Now()

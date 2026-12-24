@@ -159,17 +159,20 @@ func (s *ClusterCatalogItemsServer) List(ctx context.Context,
 		inputs[i] = s.clusterCatalogPricingInput(privateItem)
 		publicItems[i] = publicItem
 	}
-	pricings := s.pricing.Price(ctx, inputs)
-	for i, publicItem := range publicItems {
-		if pricings[i] != nil {
-			publicItem.SetPricing(pricings[i])
-		}
-	}
-
 	response = &publicv1.ClusterCatalogItemsListResponse{}
 	response.SetSize(privateResponse.GetSize())
 	response.SetTotal(privateResponse.GetTotal())
 	response.SetItems(publicItems)
+	if err = s.pricing.PriceAfterCommit(ctx, inputs, func(pricings []*publicv1.CatalogItemPricing) {
+		for i, publicItem := range publicItems {
+			if pricings[i] != nil {
+				publicItem.SetPricing(pricings[i])
+			}
+		}
+	}); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to defer cluster catalog pricing until commit", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog items")
+	}
 	return
 }
 
@@ -189,13 +192,18 @@ func (s *ClusterCatalogItemsServer) Get(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private cluster catalog item to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog item")
 	}
-	pricings := s.pricing.Price(ctx, []catalogPricingInput{s.clusterCatalogPricingInput(privateResponse.GetObject())})
-	if pricings[0] != nil {
-		publicCatalogItem.SetPricing(pricings[0])
-	}
-
 	response = &publicv1.ClusterCatalogItemsGetResponse{}
 	response.SetObject(publicCatalogItem)
+	if err = s.pricing.PriceAfterCommit(ctx,
+		[]catalogPricingInput{s.clusterCatalogPricingInput(privateResponse.GetObject())},
+		func(pricings []*publicv1.CatalogItemPricing) {
+			if pricings[0] != nil {
+				publicCatalogItem.SetPricing(pricings[0])
+			}
+		}); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to defer cluster catalog pricing until commit", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog item")
+	}
 	return
 }
 

@@ -74,11 +74,17 @@ var _ = Describe("Billing account eligibility for tenant-scoped reads", func() {
 				SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			rows, rowsErr := rateCards.List(callCtx, privatev1.ProviderRateCardItemsListRequest_builder{
-				Service: proto.String("compute_instance"), CurrencyCode: proto.String("USD"),
-				TenantId: proto.String(tenantID),
-			}.Build())
-			got, err := catalog.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: itemID}.Build())
+			rows, rowsErr := withCatalogPricingCaller(callCtx, func(requestCtx context.Context) (
+				*privatev1.ProviderRateCardItemsListResponse, error) {
+				return rateCards.List(requestCtx, privatev1.ProviderRateCardItemsListRequest_builder{
+					Service: proto.String("compute_instance"), CurrencyCode: proto.String("USD"),
+					TenantId: proto.String(tenantID),
+				}.Build())
+			})
+			got, err := withCatalogPricingCaller(callCtx, func(requestCtx context.Context) (
+				*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+				return catalog.Get(requestCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: itemID}.Build())
+			})
 			Expect(err).ToNot(HaveOccurred())
 			pricing := got.GetObject().GetPricing()
 

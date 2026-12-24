@@ -588,11 +588,10 @@ func (s *ExtRealmState) AddUser(
 // needed for that user to authenticate via an external IdP:
 //
 //  1. Creates the user in the osac realm (username, email, enabled).
-//  2. Sets their password (same as username, for direct-grant fallback in other tests).
-//  3. Links the user to the external IdP via a KC federated identity record.
+//  2. Links the user to the external IdP via a KC federated identity record.
 //     externalSubject must be the `sub` claim value in tokens issued by the ext realm
 //     (i.e. the user's UUID in the ext realm — returned by ExtRealmState.AddUser).
-//  4. Adds the user to the KC organization that corresponds to tenantName, and puts them
+//  3. Adds the user to the KC organization that corresponds to tenantName, and puts them
 //     in the /members group so the `organization` claim appears in their JWT.
 //
 // Returns the KC user ID in the osac realm.
@@ -636,18 +635,10 @@ func (t *Tool) ProvisionOIDCUser(
 	}
 	userID = users[0].ID
 
-	// 2. Set password.
-	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
-		fmt.Sprintf("/users/%s/reset-password", userID),
-		map[string]any{"type": "password", "value": username, "temporary": false})
-	if err != nil {
-		return "", fmt.Errorf("set password for KC osac user %q: %w", username, err)
-	}
-	if code != http.StatusNoContent {
-		return "", fmt.Errorf("set password for KC osac user %q: HTTP %d: %s", username, code, body)
-	}
+	// Do not set an osac-realm password. Keycloak only redirects a known user to
+	// their home organization IdP when the user has no first-factor credentials.
 
-	// 3. Link federated identity to the ext realm IdP.
+	// 2. Link federated identity to the ext realm IdP.
 	//    The identityProvider field must match the KC IdP alias exactly.
 	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/users/%s/federated-identity/%s", userID, idpAlias),
@@ -664,7 +655,7 @@ func (t *Tool) ProvisionOIDCUser(
 			username, idpAlias, code, body)
 	}
 
-	// 4. Add user to the KC organization for this tenant and put them in /members.
+	// 3. Add user to the KC organization for this tenant and put them in /members.
 	if addErr := t.addOIDCUserToOrg(ctx, userID, username, tenantName); addErr != nil {
 		return "", addErr
 	}
@@ -782,22 +773,33 @@ func (t *Tool) addOIDCUserToOrg(ctx context.Context, userID, username, tenantNam
 // username and password are credentials for a user in the ext realm.
 // Pass empty strings if login is expected to fail before reaching the login form.
 func (t *Tool) SimulateOIDCLogin(ctx context.Context, idpAlias, username, password string) (string, error) {
-	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-cli", "http://localhost", "", idpAlias, username, password, nil, nil)
+	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-cli", "http://localhost", "", idpAlias, username, password, nil, nil, nil)
 }
 
 // SimulateMCPLogin obtains a user token for the deployed MCP resource using
 // the public development client and the same PKCE flow used by an MCP client.
 func (t *Tool) SimulateMCPLogin(ctx context.Context, resourceURL, username, password string) (string, error) {
-	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-mcp-client", "http://localhost:8091/callback", resourceURL, "", username, password, nil, nil)
+	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-mcp-client", "http://localhost:8091/callback", resourceURL, "", username, password, nil, nil, nil)
 }
 
 func (t *Tool) simulateOIDCLogin(ctx context.Context, clientID, callbackBase, resourceURL, idpAlias, username, password string) (string, error) {
-	return t.simulateOIDCLoginWithRequestParams(ctx, clientID, callbackBase, resourceURL, idpAlias, username, password, nil, nil)
+	return t.simulateOIDCLoginWithRequestParams(ctx, clientID, callbackBase, resourceURL, idpAlias, username, password, nil, nil, nil)
+}
+
+// oidcLoginTrace records the first external IdP redirect and the first OSAC login
+// form. It lets aliasless routing tests prove which login page appeared first.
+type oidcLoginTrace struct {
+	FirstUpstreamURL       string
+	FirstUpstreamQuery     url.Values
+	OSACLoginFormShown     bool
+	OSACLoginPageBody      []byte
+	OSACLoginFormSubmitted bool
 }
 
 func (t *Tool) simulateOIDCLoginWithRequestParams(
 	ctx context.Context, clientID, callbackBase, resourceURL, idpAlias, username, password string,
 	requestedAuthorizationParams url.Values, upstreamAuthorizationQuery *url.Values,
+	trace *oidcLoginTrace,
 ) (string, error) {
 	codeVerifier, codeChallenge, err := generatePKCE()
 	if err != nil {
@@ -838,7 +840,7 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 		"response_type":         {"code"},
 		"redirect_uri":          {callbackBase},
 		"state":                 {"osac-it-" + idpAlias},
-		"scope":                 {"openid organization"},
+		"scope":                 {"openid"},
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
 	}
@@ -908,10 +910,16 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 					i, sanitizeURL(location), resolveErr)
 			}
 			location = locURL.String()
-			if upstreamAuthorizationQuery != nil && *upstreamAuthorizationQuery == nil && idpAlias != "" &&
-				strings.Contains(locURL.Path, "/protocol/openid-connect/auth") &&
-				!strings.Contains(locURL.Path, "/realms/osac/") {
-				*upstreamAuthorizationQuery = locURL.Query()
+			isUpstreamAuthorization := strings.Contains(locURL.Path, "/protocol/openid-connect/auth") &&
+				!strings.Contains(locURL.Path, "/realms/osac/")
+			if isUpstreamAuthorization {
+				if upstreamAuthorizationQuery != nil && *upstreamAuthorizationQuery == nil {
+					*upstreamAuthorizationQuery = locURL.Query()
+				}
+				if trace != nil && trace.FirstUpstreamQuery == nil {
+					trace.FirstUpstreamURL = locURL.String()
+					trace.FirstUpstreamQuery = locURL.Query()
+				}
 			}
 
 			if strings.HasPrefix(location, callbackBase) {

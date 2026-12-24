@@ -44,6 +44,42 @@ func (s *staticTokenSource) Invalidate(_ context.Context) error {
 	return nil
 }
 
+type organizationRoutingFixture struct {
+	organization   keycloakOrganization
+	providers      []keycloakIdentityProvider
+	routingUpdated atomic.Bool
+}
+
+func registerOrganizationRoutingFixture(
+	mux *http.ServeMux, organization keycloakOrganization, providers []keycloakIdentityProvider,
+) *organizationRoutingFixture {
+	fixture := &organizationRoutingFixture{
+		organization: organization,
+		providers:    providers,
+	}
+	mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, _ *http.Request) {
+		defer GinkgoRecover()
+		w.Header().Set("Content-Type", "application/json")
+		Expect(json.NewEncoder(w).Encode([]keycloakOrganization{fixture.organization})).To(Succeed())
+	})
+	mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers", func(
+		w http.ResponseWriter, _ *http.Request,
+	) {
+		defer GinkgoRecover()
+		w.Header().Set("Content-Type", "application/json")
+		Expect(json.NewEncoder(w).Encode(fixture.providers)).To(Succeed())
+	})
+	mux.HandleFunc("PUT /admin/realms/osac/organizations/org-123", func(
+		w http.ResponseWriter, r *http.Request,
+	) {
+		defer GinkgoRecover()
+		Expect(json.NewDecoder(r.Body).Decode(&fixture.organization)).To(Succeed())
+		fixture.routingUpdated.Store(true)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return fixture
+}
+
 var _ = Describe("Client conflict handling", func() {
 	var (
 		ctx    context.Context
@@ -104,6 +140,17 @@ var _ = Describe("Client conflict handling", func() {
 				membershipUpdate.Store(true)
 				w.WriteHeader(http.StatusNoContent)
 			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				if !linked.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`[{"alias":"tenant-1-oidc","providerId":"oidc","enabled":true}]`))
+				Expect(err).ToNot(HaveOccurred())
+			})
 			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
 				w http.ResponseWriter, _ *http.Request,
 			) {
@@ -144,6 +191,261 @@ var _ = Describe("Client conflict handling", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(provider.Alias).To(Equal("tenant-1-oidc"))
 		})
+	})
+
+	It("reports rollback cleanup failure when the link and cleanup both fail", func() {
+		mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+		})
+		mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, _ *http.Request) {
+			defer GinkgoRecover()
+			w.Header().Set("Content-Type", "application/json")
+			Expect(json.NewEncoder(w).Encode([]keycloakOrganization{
+				{ID: "org-123", Name: "tenant-1"},
+			})).To(Succeed())
+		})
+		mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/identity-providers", func(
+			w http.ResponseWriter, _ *http.Request,
+		) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		mux.HandleFunc("DELETE /admin/realms/osac/identity-provider/instances/tenant-1-oidc", func(
+			w http.ResponseWriter, _ *http.Request,
+		) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+
+		_, err := client.CreateIdentityProvider(ctx, "tenant-1", &IdentityProvider{
+			Alias: "tenant-1-oidc",
+			Type:  "oidc",
+		})
+		var rollback *ErrRollbackCleanup
+		Expect(errors.As(err, &rollback)).To(BeTrue())
+		var linkErr *apiclient.APIError
+		Expect(errors.As(rollback.Err, &linkErr)).To(BeTrue())
+		Expect(linkErr.StatusCode).To(Equal(http.StatusServiceUnavailable))
+		var cleanupErr *apiclient.APIError
+		Expect(errors.As(rollback.CleanupErr, &cleanupErr)).To(BeTrue())
+		Expect(cleanupErr.StatusCode).To(Equal(http.StatusServiceUnavailable))
+	})
+
+	Describe("UpdateIdentityProvider", func() {
+		type updateIdentityProviderRequests struct {
+			membership atomic.Bool
+			routing    atomic.Bool
+		}
+
+		registerUpdateIdentityProviderEndpoints := func(
+			linkStatus, membershipStatus, routingStatus int,
+		) *updateIdentityProviderRequests {
+			requests := &updateIdentityProviderRequests{}
+
+			mux.HandleFunc("PUT /admin/realms/osac/identity-provider/instances/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.WriteHeader(http.StatusNoContent)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				Expect(json.NewEncoder(w).Encode([]keycloakOrganization{
+					{
+						ID:      "org-123",
+						Name:    "tenant-1",
+						Domains: []*keycloakOrganizationDomain{{Name: "example.com"}},
+					},
+				})).To(Succeed())
+			})
+			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/identity-providers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.WriteHeader(linkStatus)
+			})
+			mux.HandleFunc("PUT /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				requests.membership.Store(true)
+				w.WriteHeader(membershipStatus)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.Header().Set("Content-Type", "application/json")
+				Expect(json.NewEncoder(w).Encode([]keycloakIdentityProvider{
+					{Alias: "tenant-1-oidc", ProviderID: "oidc", Enabled: true},
+				})).To(Succeed())
+			})
+			mux.HandleFunc("PUT /admin/realms/osac/organizations/org-123", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				requests.routing.Store(true)
+				w.WriteHeader(routingStatus)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/identity-provider/instances/tenant-1-oidc/mappers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.Header().Set("Content-Type", "application/json")
+				Expect(json.NewEncoder(w).Encode([]keycloakIdentityProviderMapper{})).To(Succeed())
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.Header().Set("Content-Type", "application/json")
+				Expect(json.NewEncoder(w).Encode(keycloakIdentityProvider{
+					Alias:      "tenant-1-oidc",
+					ProviderID: "oidc",
+					Enabled:    true,
+				})).To(Succeed())
+			})
+			return requests
+		}
+
+		update := func() (*IdentityProvider, error) {
+			return client.UpdateIdentityProvider(ctx, "tenant-1", &IdentityProvider{
+				Alias: "tenant-1-oidc",
+				Type:  "oidc",
+			})
+		}
+
+		It("ignores only the already-linked conflict from the organization link request", func() {
+			requests := registerUpdateIdentityProviderEndpoints(
+				http.StatusConflict, http.StatusNoContent, http.StatusNoContent,
+			)
+
+			_, err := update()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(requests.membership.Load()).To(BeTrue())
+			Expect(requests.routing.Load()).To(BeTrue())
+		})
+
+		It("returns a membership conflict instead of treating it as already linked", func() {
+			requests := registerUpdateIdentityProviderEndpoints(
+				http.StatusCreated, http.StatusConflict, http.StatusNoContent,
+			)
+
+			_, err := update()
+			var organizationConflict *ErrOrganizationConflict
+			Expect(errors.As(err, &organizationConflict)).To(BeTrue())
+			Expect(organizationConflict.Operation).To(Equal("membership"))
+			var apiErr *apiclient.APIError
+			Expect(errors.As(err, &apiErr)).To(BeTrue())
+			Expect(apiErr.StatusCode).To(Equal(http.StatusConflict))
+			Expect(requests.membership.Load()).To(BeTrue())
+			Expect(requests.routing.Load()).To(BeFalse())
+		})
+
+		It("returns a routing conflict instead of treating it as already linked", func() {
+			requests := registerUpdateIdentityProviderEndpoints(
+				http.StatusCreated, http.StatusNoContent, http.StatusConflict,
+			)
+
+			_, err := update()
+			var organizationConflict *ErrOrganizationConflict
+			Expect(errors.As(err, &organizationConflict)).To(BeTrue())
+			Expect(organizationConflict.Operation).To(Equal("routing"))
+			var apiErr *apiclient.APIError
+			Expect(errors.As(err, &apiErr)).To(BeTrue())
+			Expect(apiErr.StatusCode).To(Equal(http.StatusConflict))
+			Expect(requests.routing.Load()).To(BeTrue())
+		})
+	})
+
+	It("clears a deleted provider route while preserving an external domain choice", func() {
+		deleted := atomic.Bool{}
+		fixture := registerOrganizationRoutingFixture(mux,
+			keycloakOrganization{
+				ID:   "org-123",
+				Name: "tenant-1",
+				Domains: []*keycloakOrganizationDomain{
+					{Name: "example.com", IdentityProviderAlias: "deleted-oidc", AutoRedirect: true},
+					{Name: "external.example.net", IdentityProviderAlias: "external-oidc", AutoRedirect: true},
+				},
+			},
+			[]keycloakIdentityProvider{{Alias: "remaining-oidc", ProviderID: "oidc", Enabled: true}},
+		)
+		mux.HandleFunc("DELETE /admin/realms/osac/identity-provider/instances/deleted-oidc", func(
+			w http.ResponseWriter, _ *http.Request,
+		) {
+			deleted.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		})
+
+		Expect(client.DeleteIdentityProvider(ctx, "tenant-1", "deleted-oidc")).To(Succeed())
+		Expect(deleted.Load()).To(BeTrue())
+		Expect(client.EnsureTenantDomainRouting(ctx, "tenant-1", "deleted-oidc")).To(Succeed())
+
+		Expect(fixture.routingUpdated.Load()).To(BeTrue())
+		Expect(fixture.organization.Domains).To(Equal([]*keycloakOrganizationDomain{
+			{Name: "example.com", IdentityProviderAlias: "remaining-oidc", AutoRedirect: true},
+			{Name: "external.example.net", IdentityProviderAlias: "external-oidc", AutoRedirect: true},
+		}))
+	})
+
+	It("updates domains from fresh Organization state while preserving an external route", func() {
+		fixture := registerOrganizationRoutingFixture(mux,
+			keycloakOrganization{
+				ID:   "org-123",
+				Name: "tenant-1",
+				Domains: []*keycloakOrganizationDomain{
+					{Name: "example.com", IdentityProviderAlias: "old-oidc", AutoRedirect: true},
+					{Name: "external.example.net", IdentityProviderAlias: "external-oidc", AutoRedirect: true},
+				},
+			},
+			[]keycloakIdentityProvider{{Alias: "remaining-oidc", ProviderID: "oidc", Enabled: true}},
+		)
+
+		Expect(client.EnsureTenantDomainRouting(ctx, "tenant-1", "old-oidc")).To(Succeed())
+		updatedTenant, err := client.UpdateTenantDomains(
+			ctx, "tenant-1", []string{"new.example.com", "external.example.net"},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tenantDomainNames(updatedTenant.Domains)).To(ConsistOf(
+			"new.example.com", "external.example.net",
+		))
+		Expect(fixture.routingUpdated.Load()).To(BeTrue())
+		Expect(fixture.organization.Domains).To(Equal([]*keycloakOrganizationDomain{
+			{Name: "new.example.com", IdentityProviderAlias: "remaining-oidc", AutoRedirect: true},
+			{Name: "external.example.net", IdentityProviderAlias: "external-oidc", AutoRedirect: true},
+		}))
+	})
+
+	It("does not rewrite a stable populated realm during routing reconciliation", func() {
+		fixture := registerOrganizationRoutingFixture(mux,
+			keycloakOrganization{
+				ID:   "org-123",
+				Name: "tenant-1",
+				Domains: []*keycloakOrganizationDomain{
+					{Name: "managed.example.com", IdentityProviderAlias: "tenant-1-oidc", AutoRedirect: true},
+					{Name: "external.example.net", IdentityProviderAlias: "external-oidc", AutoRedirect: true},
+				},
+			},
+			[]keycloakIdentityProvider{{Alias: "tenant-1-oidc", ProviderID: "oidc", Enabled: true}},
+		)
+
+		Expect(client.EnsureTenantDomainRouting(ctx, "tenant-1")).To(Succeed())
+		Expect(fixture.routingUpdated.Load()).To(BeFalse())
+	})
+
+	It("does not write matching domains when only their order changes", func() {
+		fixture := registerOrganizationRoutingFixture(mux,
+			keycloakOrganization{
+				ID:   "org-123",
+				Name: "tenant-1",
+				Domains: []*keycloakOrganizationDomain{
+					{Name: "a.example.com", IdentityProviderAlias: "current-oidc", AutoRedirect: true},
+					{Name: "b.example.com", IdentityProviderAlias: "current-oidc", AutoRedirect: true},
+				},
+			},
+			[]keycloakIdentityProvider{{Alias: "current-oidc", ProviderID: "oidc", Enabled: true}},
+		)
+
+		updatedTenant, err := client.UpdateTenantDomains(
+			ctx, "tenant-1", []string{"b.example.com", "a.example.com"},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tenantDomainNames(updatedTenant.Domains)).To(ConsistOf(
+			"a.example.com", "b.example.com",
+		))
+		Expect(fixture.routingUpdated.Load()).To(BeFalse())
 	})
 
 	Describe("CreateTenant", func() {

@@ -15,14 +15,32 @@ package idp
 
 import "maps"
 
+// TenantDomain represents a Keycloak Organization domain and its routing settings.
+type TenantDomain struct {
+	// Name is the e-mail domain.
+	Name string
+
+	// Verified indicates whether Keycloak has verified the domain.
+	Verified bool
+
+	// IdentityProviderAlias is the organization IdP selected for automatic routing.
+	IdentityProviderAlias string
+
+	// AutoRedirect enables automatic redirection to IdentityProviderAlias.
+	AutoRedirect bool
+}
+
 // Tenant represents a Keycloak Organization - a logical grouping of users, groups, and applications.
 // This type provides a Go-idiomatic API over the raw Keycloak JSON representation.
 type Tenant struct {
 	ID          string
 	Name        string
+	Alias       string
 	DisplayName string
+	Description string
+	RedirectURL string
 	Enabled     bool
-	Domains     []string
+	Domains     []TenantDomain
 	Attributes  map[string][]string
 }
 
@@ -132,17 +150,21 @@ type keycloakRole struct {
 }
 
 type keycloakOrganization struct {
-	ID         string                        `json:"id,omitempty"`
-	Name       string                        `json:"name,omitempty"`
-	Alias      string                        `json:"alias,omitempty"`
-	Enabled    *bool                         `json:"enabled,omitempty"`
-	Attributes map[string][]string           `json:"attributes,omitempty"`
-	Domains    []*keycloakOrganizationDomain `json:"domains,omitempty"`
+	ID          string                        `json:"id,omitempty"`
+	Name        string                        `json:"name,omitempty"`
+	Alias       string                        `json:"alias,omitempty"`
+	Description string                        `json:"description,omitempty"`
+	RedirectURL string                        `json:"redirectUrl,omitempty"`
+	Enabled     *bool                         `json:"enabled,omitempty"`
+	Attributes  map[string][]string           `json:"attributes,omitempty"`
+	Domains     []*keycloakOrganizationDomain `json:"domains"`
 }
 
 type keycloakOrganizationDomain struct {
-	Name     string `json:"name,omitempty"`
-	Verified bool   `json:"verified,omitempty"`
+	Name                  string `json:"name,omitempty"`
+	Verified              bool   `json:"verified,omitempty"`
+	IdentityProviderAlias string `json:"identityProviderAlias,omitempty"`
+	AutoRedirect          bool   `json:"autoRedirect,omitempty"`
 }
 
 // Identity Provider types
@@ -278,16 +300,26 @@ func fromKeycloakRole(kcRole *keycloakRole) *Role {
 
 func toKeycloakOrganization(t *Tenant) *keycloakOrganization {
 	enabled := t.Enabled
-	var domains []*keycloakOrganizationDomain
-	for _, d := range t.Domains {
-		domains = append(domains, &keycloakOrganizationDomain{Name: d})
+	// Always send a non-nil array. Keycloak replaces Organization domains only
+	// when the field is present, so an omitted field would retain removed domains.
+	domains := make([]*keycloakOrganizationDomain, 0, len(t.Domains))
+	for _, domain := range t.Domains {
+		domains = append(domains, &keycloakOrganizationDomain{
+			Name:                  domain.Name,
+			Verified:              domain.Verified,
+			IdentityProviderAlias: domain.IdentityProviderAlias,
+			AutoRedirect:          domain.AutoRedirect,
+		})
 	}
 	return &keycloakOrganization{
-		ID:         t.ID,
-		Name:       t.Name,
-		Enabled:    &enabled,
-		Attributes: t.Attributes,
-		Domains:    domains,
+		ID:          t.ID,
+		Name:        t.Name,
+		Alias:       t.Alias,
+		Description: t.Description,
+		RedirectURL: t.RedirectURL,
+		Enabled:     &enabled,
+		Attributes:  t.Attributes,
+		Domains:     domains,
 	}
 }
 
@@ -301,21 +333,65 @@ func fromKeycloakOrganization(kcOrg *keycloakOrganization) *Tenant {
 	if displayName == "" {
 		displayName = kcOrg.Name
 	}
-	var domains []string
-	for _, d := range kcOrg.Domains {
-		if d == nil {
+	var domains []TenantDomain
+	for _, domain := range kcOrg.Domains {
+		if domain == nil {
 			continue
 		}
-		domains = append(domains, d.Name)
+		domains = append(domains, TenantDomain{
+			Name:                  domain.Name,
+			Verified:              domain.Verified,
+			IdentityProviderAlias: domain.IdentityProviderAlias,
+			AutoRedirect:          domain.AutoRedirect,
+		})
 	}
 	return &Tenant{
 		ID:          kcOrg.ID,
 		Name:        kcOrg.Name,
+		Alias:       kcOrg.Alias,
 		DisplayName: displayName,
+		Description: kcOrg.Description,
+		RedirectURL: kcOrg.RedirectURL,
 		Enabled:     enabled,
 		Domains:     domains,
 		Attributes:  kcOrg.Attributes,
 	}
+}
+
+// tenantDomainsFromNames creates unverified domain entries for the given names.
+func tenantDomainsFromNames(names []string) []TenantDomain {
+	domains := make([]TenantDomain, 0, len(names))
+	for _, name := range names {
+		domains = append(domains, TenantDomain{Name: name})
+	}
+	return domains
+}
+
+// tenantDomainNames returns the domain names in their stored order.
+func tenantDomainNames(domains []TenantDomain) []string {
+	names := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		names = append(names, domain.Name)
+	}
+	return names
+}
+
+// mergeTenantDomains replaces the domain names while preserving known details for retained domains.
+func mergeTenantDomains(current []TenantDomain, names []string) []TenantDomain {
+	byName := make(map[string]TenantDomain, len(current))
+	for _, domain := range current {
+		byName[domain.Name] = domain
+	}
+
+	merged := make([]TenantDomain, 0, len(names))
+	for _, name := range names {
+		domain, ok := byName[name]
+		if !ok {
+			domain = TenantDomain{Name: name}
+		}
+		merged = append(merged, domain)
+	}
+	return merged
 }
 
 func toKeycloakIdentityProvider(idpProvider *IdentityProvider) *keycloakIdentityProvider {
@@ -346,6 +422,9 @@ func fromKeycloakIdentityProvider(kcIdp *keycloakIdentityProvider) *IdentityProv
 	}
 	config := maps.Clone(kcIdp.Config)
 	delete(config, keycloakHideIdPWhenOrganizationUnknown)
+	// Keycloak 26.8 replaced these legacy settings with Organization-domain routing.
+	delete(config, "kc.org.broker.redirect.mode.email-matches")
+	delete(config, "kc.org.domain")
 
 	return &IdentityProvider{
 		Alias:       kcIdp.Alias,

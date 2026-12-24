@@ -71,6 +71,7 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 		secretsClient privatev1.SecretsClient
 		extRealm      *ExtRealmState
 		tenantName    string
+		tenantDomain  string
 		tenantID      string
 		idpAlias      string
 		osacIdpID     string
@@ -91,10 +92,14 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 
 		// Create a fresh OSAC tenant for each test.
 		tenantName = fmt.Sprintf("idp-login-%s", uuid.New())
+		tenantDomain = fmt.Sprintf("%s.example.com", tenantName)
 		createResp, err := tenantsClient.Create(ctx, privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
 				Metadata: privatev1.Metadata_builder{
 					Name: tenantName,
+				}.Build(),
+				Spec: privatev1.TenantSpec_builder{
+					Domains: []string{tenantDomain},
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -175,24 +180,36 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 		Expect(tool.PatchKCIdPDisableTrustManager(ctx, idpAlias)).To(Succeed())
 	})
 
+	createExternalUser := func(emailDomain string, groups ...string) (extUserID, username, password string) {
+		GinkgoHelper()
+		username = fmt.Sprintf("idp-user-%s", uuid.New())
+		password = uuid.New()
+		email := fmt.Sprintf("%s@%s", username, emailDomain)
+		extUserID, err := extRealm.AddUser(ctx, username, password, email, groups...)
+		Expect(err).ToNot(HaveOccurred())
+		return extUserID, username, password
+	}
+
+	// createUpstreamUser creates credentials only in the external realm. It must
+	// not create an OSAC user, link a federated identity, or add organization
+	// membership: those shortcuts can hide a missing domain-routing rule.
+	createUpstreamUser := func(emailDomain string) (username, password string) {
+		_, username, password = createExternalUser(emailDomain)
+		return username, password
+	}
+
 	// provisionUser creates a user in both the ext realm (credentials) and the
 	// osac KC realm (federated identity link + org membership), returning the
 	// credentials to use for login.
 	provisionUser := func(ctx context.Context, tenantName, idpAlias string, groups ...string,
 	) (username, password string) {
 		GinkgoHelper()
-		username = fmt.Sprintf("idp-user-%s", uuid.New())
-		password = uuid.New()
-		email := username + "@example.com"
+		extUserID, username, password := createExternalUser(tenantDomain, groups...)
+		email := fmt.Sprintf("%s@%s", username, tenantDomain)
 
-		// Step 1: create the user in the ext realm with real credentials.
-		extUserID, err := extRealm.AddUser(ctx, username, password, email, groups...)
-		Expect(err).ToNot(HaveOccurred())
-
-		// Step 2: link the user in KC osac realm so first-broker-login finds them
-		// without prompting for profile review. extUserID is the `sub` claim KC will
-		// receive from the ext realm when the user authenticates.
-		_, err = tool.ProvisionOIDCUser(ctx, username, email, tenantName, idpAlias, extUserID)
+		// Link the user in the OSAC realm so first-broker-login finds them without
+		// prompting for profile review. extUserID is the `sub` claim Keycloak receives.
+		_, err := tool.ProvisionOIDCUser(ctx, username, email, tenantName, idpAlias, extUserID)
 		Expect(err).ToNot(HaveOccurred())
 		return username, password
 	}
@@ -437,12 +454,107 @@ var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 			ctx, "osac-cli", "http://localhost", "", idpAlias, username, password, url.Values{
 				"acr_values":     {"urn:example:request-acr"},
 				requestParamName: {"must-not-forward"},
-			}, &upstreamQuery,
+			}, &upstreamQuery, nil,
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(token).ToNot(BeEmpty())
 		Expect(upstreamQuery["acr_values"]).To(Equal([]string{"urn:example:configured-mfa"}))
 		Expect(upstreamQuery).ToNot(HaveKey(requestParamName))
+	})
+
+	It("Routes by the e-mail domain without a Keycloak IdP alias", func() {
+		type organizationDomain struct {
+			Name                  string `json:"name"`
+			IdentityProviderAlias string `json:"identityProviderAlias"`
+			AutoRedirect          bool   `json:"autoRedirect"`
+		}
+		type organizationResponse struct {
+			Domains []organizationDomain `json:"domains"`
+		}
+
+		// Keycloak 26.8 stores automatic routing on Organization domains, not on
+		// the realm identity-provider configuration.
+		Eventually(func(g Gomega) {
+			searchCode, searchBody, searchErr := tool.KeycloakAdminRequest(ctx, http.MethodGet,
+				fmt.Sprintf("/organizations?search=%s&exact=true", url.QueryEscape(tenantName)), nil)
+			g.Expect(searchErr).ToNot(HaveOccurred())
+			g.Expect(searchCode).To(Equal(http.StatusOK))
+			var searchResults []struct {
+				ID string `json:"id"`
+			}
+			g.Expect(json.Unmarshal(searchBody, &searchResults)).To(Succeed())
+			g.Expect(searchResults).To(HaveLen(1))
+			orgID := searchResults[0].ID
+
+			code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet,
+				fmt.Sprintf("/organizations/%s", url.PathEscape(orgID)), nil)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(code).To(Equal(http.StatusOK))
+
+			var organization organizationResponse
+			g.Expect(json.Unmarshal(body, &organization)).To(Succeed())
+			var domain *organizationDomain
+			for i := range organization.Domains {
+				if organization.Domains[i].Name == tenantDomain {
+					domain = &organization.Domains[i]
+					break
+				}
+			}
+			g.Expect(domain).ToNot(BeNil(), "tenant domain should remain registered")
+			g.Expect(domain.IdentityProviderAlias).To(Equal(idpAlias))
+			g.Expect(domain.AutoRedirect).To(BeTrue())
+		}, 2*time.Minute, time.Second).Should(Succeed())
+
+		username, password := createUpstreamUser(tenantDomain)
+		email := fmt.Sprintf("%s@%s", username, tenantDomain)
+		var upstreamQuery url.Values
+		var loginTrace oidcLoginTrace
+		token, loginErr := tool.simulateOIDCLoginWithRequestParams(
+			ctx, "osac-cli", "http://localhost", "", "", username, password,
+			url.Values{"login_hint": {email}}, &upstreamQuery, &loginTrace,
+		)
+		Expect(loginErr).ToNot(HaveOccurred())
+		Expect(token).ToNot(BeEmpty())
+
+		// Keycloak must select the external provider before presenting an OSAC form.
+		Expect(loginTrace.OSACLoginFormShown).To(BeFalse())
+		Expect(loginTrace.FirstUpstreamQuery).ToNot(BeNil())
+		expectedUpstream, upstreamParseErr := url.Parse(extRealm.AuthorizationURL())
+		Expect(upstreamParseErr).ToNot(HaveOccurred())
+		actualUpstream, actualParseErr := url.Parse(loginTrace.FirstUpstreamURL)
+		Expect(actualParseErr).ToNot(HaveOccurred())
+		expectedUpstream.RawQuery = ""
+		actualUpstream.RawQuery = ""
+		Expect(actualUpstream.String()).To(Equal(expectedUpstream.String()))
+		Expect(loginTrace.FirstUpstreamQuery.Get("client_id")).To(Equal(extRealm.ClientID()))
+		Expect(loginTrace.FirstUpstreamQuery).ToNot(HaveKey("kc_idp_hint"))
+		Expect(loginTrace.FirstUpstreamQuery).ToNot(HaveKey("login_hint"))
+
+		conn, connErr := tool.MakeOIDCGRPCConn(ctx, token)
+		Expect(connErr).ToNot(HaveOccurred())
+		DeferCleanup(conn.Close)
+		capsClient := publicv1.NewCapabilitiesClient(conn)
+		_, capsErr := capsClient.Get(ctx, publicv1.CapabilitiesGetRequest_builder{}.Build())
+		Expect(capsErr).ToNot(HaveOccurred())
+	})
+
+	It("Does not route an unmatched e-mail domain to the tenant provider", func() {
+		username, password := createUpstreamUser("unmatched.example.invalid")
+		email := fmt.Sprintf("%s@unmatched.example.invalid", username)
+		var upstreamQuery url.Values
+		var loginTrace oidcLoginTrace
+		_, loginErr := tool.simulateOIDCLoginWithRequestParams(
+			ctx, "osac-cli", "http://localhost", "", "", username, password,
+			url.Values{"login_hint": {email}}, &upstreamQuery, &loginTrace,
+		)
+		Expect(loginErr).To(HaveOccurred())
+		Expect(upstreamQuery).To(BeNil(), "unmatched domain must not reach the external provider")
+		Expect(loginTrace.FirstUpstreamQuery).To(BeNil())
+		Expect(loginTrace.OSACLoginFormShown).To(BeTrue(),
+			"an unmatched domain should fall back to the OSAC login form")
+		Expect(loginTrace.OSACLoginFormSubmitted).To(BeTrue())
+		Expect(string(loginTrace.OSACLoginPageBody)).To(ContainSubstring("username"))
+		Expect(string(loginTrace.OSACLoginPageBody)).ToNot(ContainSubstring(idpAlias))
 	})
 
 	It("Scopes IdP user access to their tenant", func() {

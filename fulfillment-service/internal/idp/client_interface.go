@@ -28,7 +28,8 @@ type ClientInterface interface {
 	DeleteServiceAccountClient(ctx context.Context, clientID, clientUUID, registrationAccessToken string) error
 	CreateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error)
 	GetTenant(ctx context.Context, name string) (*Tenant, error)
-	UpdateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error)
+	UpdateTenantDomains(ctx context.Context, tenantName string, domains []string) (*Tenant, error)
+	EnsureTenantDomainRouting(ctx context.Context, tenantName string, removedAliases ...string) error
 	DeleteTenant(ctx context.Context, tenantName string) error
 	AddUserToOrganization(ctx context.Context, tenantName string, userID string) error
 	CreateUserInRealm(ctx context.Context, user *User) (*User, error)

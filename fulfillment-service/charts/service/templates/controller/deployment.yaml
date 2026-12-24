@@ -39,8 +39,10 @@ spec:
     matchLabels:
       app: fulfillment-controller
   replicas: 1
+  # Organization-domain updates are read-modify-write operations against the
+  # external IdP. Do not overlap old and new controller pods during rollout.
   strategy:
-    type: {{ if .Values.debug }}Recreate{{ else }}RollingUpdate{{ end }}
+    type: Recreate
   template:
     metadata:
       labels:

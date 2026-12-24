@@ -27,3 +27,39 @@ func (e *ErrNotFound) Error() string {
 	}
 	return fmt.Sprintf("%s not found", e.Kind)
 }
+
+// ErrRollbackCleanup reports that identity-provider creation failed and the
+// compensating cleanup also failed. The original and cleanup errors remain
+// available to callers for retry classification and diagnostics.
+type ErrRollbackCleanup struct {
+	Err        error
+	CleanupErr error
+}
+
+func (e *ErrRollbackCleanup) Error() string {
+	return fmt.Sprintf("identity provider rollback cleanup failed: %v (cleanup error: %v)", e.Err, e.CleanupErr)
+}
+
+func (e *ErrRollbackCleanup) Unwrap() []error {
+	return []error{e.Err, e.CleanupErr}
+}
+
+// ErrOrganizationConflict reports a conflict while configuring an identity
+// provider's Organization membership or domain routing. It is distinct from a
+// realm-level alias collision: the realm provider operation succeeded, but one
+// of the Organization operations conflicted with Keycloak's current state.
+type ErrOrganizationConflict struct {
+	Operation string
+	Err       error
+}
+
+func (e *ErrOrganizationConflict) Error() string {
+	if e.Operation == "" {
+		return fmt.Sprintf("identity provider organization conflict: %v", e.Err)
+	}
+	return fmt.Sprintf("identity provider organization %s conflict: %v", e.Operation, e.Err)
+}
+
+func (e *ErrOrganizationConflict) Unwrap() error {
+	return e.Err
+}

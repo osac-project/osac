@@ -52,6 +52,12 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("API error: status=%d body=%s", e.StatusCode, e.Body)
 }
 
+// IsNotFound reports whether err is an HTTP API 404.
+func IsNotFound(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+}
+
 // Client is a reusable HTTP client with authentication and error handling.
 // It's designed for calling external REST APIs that require bearer token authentication.
 type Client struct {

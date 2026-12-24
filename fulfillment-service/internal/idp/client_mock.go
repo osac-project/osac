@@ -300,6 +300,25 @@ func (mr *MockClientInterfaceMockRecorder) DeleteUserFromRealm(ctx, userID any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUserFromRealm", reflect.TypeOf((*MockClientInterface)(nil).DeleteUserFromRealm), ctx, userID)
 }
 
+// EnsureTenantDomainRouting mocks base method.
+func (m *MockClientInterface) EnsureTenantDomainRouting(ctx context.Context, tenantName string, removedAliases ...string) error {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, tenantName}
+	for _, a := range removedAliases {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "EnsureTenantDomainRouting", varargs...)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EnsureTenantDomainRouting indicates an expected call of EnsureTenantDomainRouting.
+func (mr *MockClientInterfaceMockRecorder) EnsureTenantDomainRouting(ctx, tenantName any, removedAliases ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, tenantName}, removedAliases...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnsureTenantDomainRouting", reflect.TypeOf((*MockClientInterface)(nil).EnsureTenantDomainRouting), varargs...)
+}
+
 // FindServiceAccountClient mocks base method.
 func (m *MockClientInterface) FindServiceAccountClient(ctx context.Context, clientID, tenantID string) (string, bool, error) {
 	m.ctrl.T.Helper()
@@ -597,17 +616,17 @@ func (mr *MockClientInterfaceMockRecorder) UpdateIdentityProvider(ctx, tenantNam
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateIdentityProvider", reflect.TypeOf((*MockClientInterface)(nil).UpdateIdentityProvider), ctx, tenantName, idpProvider)
 }
 
-// UpdateTenant mocks base method.
-func (m *MockClientInterface) UpdateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
+// UpdateTenantDomains mocks base method.
+func (m *MockClientInterface) UpdateTenantDomains(ctx context.Context, tenantName string, domains []string) (*Tenant, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateTenant", ctx, tenant)
+	ret := m.ctrl.Call(m, "UpdateTenantDomains", ctx, tenantName, domains)
 	ret0, _ := ret[0].(*Tenant)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// UpdateTenant indicates an expected call of UpdateTenant.
-func (mr *MockClientInterfaceMockRecorder) UpdateTenant(ctx, tenant any) *gomock.Call {
+// UpdateTenantDomains indicates an expected call of UpdateTenantDomains.
+func (mr *MockClientInterfaceMockRecorder) UpdateTenantDomains(ctx, tenantName, domains any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateTenant", reflect.TypeOf((*MockClientInterface)(nil).UpdateTenant), ctx, tenant)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateTenantDomains", reflect.TypeOf((*MockClientInterface)(nil).UpdateTenantDomains), ctx, tenantName, domains)
 }

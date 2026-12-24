@@ -21,7 +21,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -42,6 +44,7 @@ type Client struct {
 	httpClient             *apiclient.Client
 	registrationHTTPClient *http.Client
 	baseURL                string
+	organizationLocks      sync.Map
 
 	// realmName is the single Keycloak realm that contains all OSAC organizations
 	realmName               string
@@ -155,22 +158,82 @@ func isConflictError(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict
 }
 
+// organizationLock is a context-aware, process-local lock for one Organization.
+// It serializes read-modify-write updates to Organization domains while allowing
+// unrelated realm work, and it can abort while waiting for another operation.
+type organizationLock struct {
+	semaphore chan struct{}
+}
+
+func newOrganizationLock() *organizationLock {
+	return &organizationLock{semaphore: make(chan struct{}, 1)}
+}
+
+func (l *organizationLock) lock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case l.semaphore <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *organizationLock) unlock() {
+	<-l.semaphore
+}
+
+// organizationLockFor returns the process-local lock for an organization.
+func (c *Client) organizationLockFor(name string) *organizationLock {
+	value, _ := c.organizationLocks.LoadOrStore(name, newOrganizationLock())
+	return value.(*organizationLock)
+}
+
+// withOrganizationLock runs fn while holding the named Organization lock.
+func (c *Client) withOrganizationLock(ctx context.Context, name string, fn func() error) error {
+	lock := c.organizationLockFor(name)
+	if err := lock.lock(ctx); err != nil {
+		return err
+	}
+	defer lock.unlock()
+	return fn()
+}
+
+// withOrganizationLockValue wraps a value-returning operation in the Organization lock.
+func withOrganizationLockValue[T any](c *Client, ctx context.Context, name string, fn func() (T, error)) (T, error) {
+	var result T
+	err := c.withOrganizationLock(ctx, name, func() error {
+		var callErr error
+		result, callErr = fn()
+		return callErr
+	})
+	return result, err
+}
+
 // CreateTenant creates a new tenant (Keycloak organization in the configured realm).
 // Returns the created tenant with server-assigned ID and any server defaults.
 func (c *Client) CreateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
-	kcOrg := toKeycloakOrganization(tenant)
-	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/admin/realms/%s/organizations", c.realmName), kcOrg)
-	if err != nil {
-		if isConflictError(err) {
-			return c.GetTenant(ctx, tenant.Name)
-		}
-		return nil, fmt.Errorf("failed to create organization: %w", err)
+	if tenant == nil {
+		return nil, fmt.Errorf("organization is required")
 	}
-	response.Body.Close()
 
-	// Keycloak's POST /admin/realms returns 201 with no body, so we fetch the created organization
-	// to get the server-assigned ID and verify the organization was actually created
-	return c.GetTenant(ctx, tenant.Name)
+	return withOrganizationLockValue(c, ctx, tenant.Name, func() (*Tenant, error) {
+		kcOrg := toKeycloakOrganization(tenant)
+		response, err := c.httpClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/admin/realms/%s/organizations", c.realmName), kcOrg)
+		if err != nil {
+			if isConflictError(err) {
+				return c.GetTenant(ctx, tenant.Name)
+			}
+			return nil, fmt.Errorf("failed to create organization: %w", err)
+		}
+		response.Body.Close()
+
+		// Keycloak's POST /admin/realms returns 201 with no body, so we fetch the created organization
+		// to get the server-assigned ID and verify the organization was actually created
+		return c.GetTenant(ctx, tenant.Name)
+	})
 }
 
 // GetTenant retrieves a tenant (Keycloak organization in the configured realm) by name.
@@ -196,48 +259,182 @@ func (c *Client) GetTenant(ctx context.Context, name string) (*Tenant, error) {
 	return fromKeycloakOrganization(&kcOrg), nil
 }
 
-// UpdateTenant updates an existing tenant (Keycloak organization in the configured realm).
-// The tenant must have a non-empty ID.
-func (c *Client) UpdateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
+// UpdateTenantDomains replaces a tenant's domain names and recomputes routing.
+// The whole read/merge/routing/write sequence runs under the Client's
+// Organization lock.
+func (c *Client) UpdateTenantDomains(
+	ctx context.Context, tenantName string, domains []string,
+) (*Tenant, error) {
+	if tenantName == "" {
+		return nil, fmt.Errorf("organization name is required for update")
+	}
+
+	return withOrganizationLockValue(c, ctx, tenantName, func() (*Tenant, error) {
+		tenant, changed, err := c.mutateTenantDomainsLocked(ctx, tenantName, func(tenant *Tenant) error {
+			currentNames := tenantDomainNames(tenant.Domains)
+			desiredNames := slices.Clone(domains)
+			slices.Sort(currentNames)
+			slices.Sort(desiredNames)
+			if !slices.Equal(currentNames, desiredNames) {
+				tenant.Domains = mergeTenantDomains(tenant.Domains, domains)
+			}
+			return c.reconcileTenantDomainRouting(ctx, tenant)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !changed {
+			return tenant, nil
+		}
+		return c.GetTenant(ctx, tenant.Name)
+	})
+}
+
+func (c *Client) mutateTenantDomainsLocked(
+	ctx context.Context,
+	tenantName string,
+	mutate func(*Tenant) error,
+) (*Tenant, bool, error) {
+	tenant, err := c.GetTenant(ctx, tenantName)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to get organization: %w", err)
+	}
 	if tenant == nil {
-		return nil, fmt.Errorf("organization is required for update")
+		return nil, false, fmt.Errorf("organization %q not found", tenantName)
 	}
-	if tenant.ID == "" {
-		return nil, fmt.Errorf("organization ID is required for update")
+
+	originalDomains := slices.Clone(tenant.Domains)
+	if err := mutate(tenant); err != nil {
+		return nil, false, err
 	}
+	if slices.Equal(originalDomains, tenant.Domains) {
+		return tenant, false, nil
+	}
+	if err := c.putTenant(ctx, tenant); err != nil {
+		return nil, false, err
+	}
+	return tenant, true, nil
+}
+
+func (c *Client) reconcileTenantDomainRouting(
+	ctx context.Context, tenant *Tenant, removedAliases ...string,
+) error {
+	providers, err := c.listIdentityProvidersForOrganization(ctx, tenant)
+	if err != nil {
+		return fmt.Errorf("failed to list organization identity providers: %w", err)
+	}
+	applyOrganizationDomainRouting(tenant.Domains, providers, removedAliases...)
+	return nil
+}
+
+// EnsureTenantDomainRouting recomputes Organization-domain routing after provider links change.
+//
+// Keycloak 26.8 requires both identityProviderAlias and autoRedirect on each matching
+// Organization domain. OSAC enables automatic routing only when a tenant has exactly one
+// enabled linked provider, avoiding an arbitrary choice between multiple providers.
+func (c *Client) EnsureTenantDomainRouting(ctx context.Context, tenantName string, removedAliases ...string) error {
+	return c.withOrganizationLock(ctx, tenantName, func() error {
+		return c.ensureTenantDomainRoutingLocked(ctx, tenantName, removedAliases...)
+	})
+}
+
+func (c *Client) ensureTenantDomainRoutingLocked(
+	ctx context.Context, tenantName string, removedAliases ...string,
+) error {
+	tenant, changed, err := c.mutateTenantDomainsLocked(ctx, tenantName, func(tenant *Tenant) error {
+		return c.reconcileTenantDomainRouting(ctx, tenant, removedAliases...)
+	})
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	c.logger.DebugContext(ctx, "Updated organization domain routing",
+		slog.String("organization", tenantName),
+		slog.Int("domain_count", len(tenant.Domains)),
+	)
+	return nil
+}
+
+func (c *Client) putTenant(ctx context.Context, tenant *Tenant) error {
 	kcOrg := toKeycloakOrganization(tenant)
 	path := fmt.Sprintf("/admin/realms/%s/organizations/%s", c.realmName, url.PathEscape(tenant.ID))
 	response, err := c.httpClient.DoRequest(ctx, http.MethodPut, path, kcOrg)
 	if err != nil {
-		return nil, fmt.Errorf("failed to update organization: %w", err)
+		return fmt.Errorf("failed to update organization: %w", err)
 	}
 	response.Body.Close()
+	return nil
+}
 
-	return c.GetTenant(ctx, tenant.Name)
+func applyOrganizationDomainRouting(
+	domains []TenantDomain, providers []*IdentityProvider, removedAliases ...string,
+) {
+	linkedAliases := make(map[string]struct{}, len(providers))
+	enabledAliases := make(map[string]struct{}, len(providers))
+	for _, provider := range providers {
+		if provider == nil || provider.Alias == "" {
+			continue
+		}
+		linkedAliases[provider.Alias] = struct{}{}
+		if provider.Enabled {
+			enabledAliases[provider.Alias] = struct{}{}
+		}
+	}
+
+	soleEnabledAlias := ""
+	if len(enabledAliases) == 1 {
+		for alias := range enabledAliases {
+			soleEnabledAlias = alias
+		}
+	}
+
+	for i := range domains {
+		currentAlias := domains[i].IdentityProviderAlias
+		_, isLinked := linkedAliases[currentAlias]
+		isRemoved := slices.Contains(removedAliases, currentAlias)
+
+		switch {
+		case currentAlias == "", isRemoved, isLinked:
+			// OSAC owns routes to linked or just-removed providers. Assign the sole
+			// enabled provider when one exists; otherwise clear the route.
+			if soleEnabledAlias != "" {
+				domains[i].IdentityProviderAlias = soleEnabledAlias
+				domains[i].AutoRedirect = true
+			} else {
+				domains[i].IdentityProviderAlias = ""
+				domains[i].AutoRedirect = false
+			}
+		default:
+			// Preserve externally managed per-domain choices.
+		}
+	}
 }
 
 // DeleteTenant deletes a tenant (Keycloak organization in the configured realm) by name.
 func (c *Client) DeleteTenant(ctx context.Context, tenantName string) error {
-	// Delete the break-glass account first (Keycloak-specific: it belongs to realm, not organization)
-	breakGlassUsername := BreakGlassUsername(tenantName)
-	if err := c.deleteBreakGlassAccount(ctx, tenantName, breakGlassUsername); err != nil {
-		return fmt.Errorf("failed to delete break-glass account: %w", err)
-	}
-
-	org, err := c.GetTenant(ctx, tenantName)
-	if err != nil {
-		if _, ok := errors.AsType[*ErrNotFound](err); ok {
-			return nil
+	return c.withOrganizationLock(ctx, tenantName, func() error {
+		breakGlassUsername := BreakGlassUsername(tenantName)
+		if err := c.deleteBreakGlassAccount(ctx, tenantName, breakGlassUsername); err != nil {
+			return fmt.Errorf("failed to delete break-glass account: %w", err)
 		}
-		return fmt.Errorf("failed to get organization: %w", err)
-	}
-	response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/admin/realms/%s/organizations/%s", c.realmName, org.ID), nil)
-	if err != nil {
-		return fmt.Errorf("failed to delete organization: %w", err)
-	}
-	defer response.Body.Close()
 
-	return nil
+		org, err := c.GetTenant(ctx, tenantName)
+		if err != nil {
+			if _, ok := errors.AsType[*ErrNotFound](err); ok {
+				return nil
+			}
+			return fmt.Errorf("failed to get organization: %w", err)
+		}
+		response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/admin/realms/%s/organizations/%s", c.realmName, org.ID), nil)
+		if err != nil {
+			return fmt.Errorf("failed to delete organization: %w", err)
+		}
+		defer response.Body.Close()
+
+		return nil
+	})
 }
 
 func (c *Client) AddUserToOrganization(ctx context.Context, tenantName string, userID string) error {
@@ -764,9 +961,14 @@ func (c *Client) CreateIdentityProvider(ctx context.Context, tenantName string, 
 	// Step 2: Link to organization
 	err = c.linkIdentityProviderToOrganization(ctx, tenantName, idpProvider.Alias)
 	if err != nil {
-		// Try to clean up the realm-level IdP if linking fails
-		if cleanupErr := c.deleteIdentityProviderFromRealm(ctx, idpProvider.Alias); cleanupErr != nil {
-			return nil, fmt.Errorf("failed to link identity provider to organization: %w (cleanup also failed: %w)", err, cleanupErr)
+		// Try to clean up the realm-level IdP and any Organization-domain route
+		// that may have been written before the link operation failed.
+		cleanupErr := c.deleteIdentityProviderFromRealm(ctx, idpProvider.Alias)
+		if cleanupErr != nil && !apiclient.IsNotFound(cleanupErr) {
+			return nil, &ErrRollbackCleanup{Err: err, CleanupErr: cleanupErr}
+		}
+		if routingErr := c.EnsureTenantDomainRouting(ctx, tenantName, idpProvider.Alias); routingErr != nil {
+			return nil, &ErrRollbackCleanup{Err: err, CleanupErr: routingErr}
 		}
 		return nil, fmt.Errorf("failed to link identity provider to organization: %w", err)
 	}
@@ -831,12 +1033,11 @@ func (c *Client) UpdateIdentityProvider(ctx context.Context, tenantName string, 
 
 	// Re-link to the organization after realm-level PUT.
 	// Keycloak's PUT on realm-level instances may unlink the IdP from its organization.
+	// The helper ignores only the harmless "already linked" 409 from its link POST;
+	// membership and routing conflicts must reach the reconciler.
 	err = c.linkIdentityProviderToOrganization(ctx, tenantName, idpProvider.Alias)
 	if err != nil {
-		if !isConflictError(err) {
-			return nil, fmt.Errorf("failed to re-link identity provider to organization after update: %w", err)
-		}
-		// 409 = already linked, treat as success
+		return nil, fmt.Errorf("failed to re-link identity provider to organization after update: %w", err)
 	}
 
 	// Reconcile the groups mapper for OIDC providers.
@@ -986,8 +1187,9 @@ func (c *Client) GetIdentityProvider(ctx context.Context, tenantName, alias stri
 	return fromKeycloakIdentityProvider(&kcIdp), nil
 }
 
-// DeleteIdentityProvider deletes an identity provider for a specific organization.
-// In Keycloak, this deletes the IdP at realm level (which auto-removes from all organizations).
+// DeleteIdentityProvider deletes the realm-level IdP. The caller remains responsible
+// for separately repairing Organization-domain routing so that cleanup is retryable
+// even after the realm IdP has already disappeared.
 func (c *Client) DeleteIdentityProvider(ctx context.Context, tenantName, alias string) error {
 	c.logger.InfoContext(ctx, "Deleting identity provider",
 		slog.String("realm", c.realmName),
@@ -995,7 +1197,6 @@ func (c *Client) DeleteIdentityProvider(ctx context.Context, tenantName, alias s
 		slog.String("alias", alias),
 	)
 
-	// Delete at realm level - this automatically removes from all organizations
 	return c.deleteIdentityProviderFromRealm(ctx, alias)
 }
 
@@ -1017,56 +1218,62 @@ func (c *Client) deleteIdentityProviderFromRealm(ctx context.Context, alias stri
 
 // linkIdentityProviderToOrganization is an internal helper that links an IdP to an organization.
 func (c *Client) linkIdentityProviderToOrganization(ctx context.Context, tenantName, alias string) error {
-	c.logger.InfoContext(ctx, "Linking identity provider to organization",
-		slog.String("organization", tenantName),
-		slog.String("alias", alias),
-	)
+	return c.withOrganizationLock(ctx, tenantName, func() error {
+		c.logger.InfoContext(ctx, "Linking identity provider to organization",
+			slog.String("organization", tenantName),
+			slog.String("alias", alias),
+		)
 
-	// Get the organization to obtain its ID
-	org, err := c.GetTenant(ctx, tenantName)
-	if err != nil {
-		return fmt.Errorf("failed to get organization: %w", err)
-	}
-
-	// Link the IdP to the organization
-	path := fmt.Sprintf("/admin/realms/%s/organizations/%s/identity-providers",
-		url.PathEscape(c.realmName),
-		url.PathEscape(org.ID),
-	)
-
-	// The body is just the alias as a JSON string (Keycloak expects "alias" not {"alias": "value"})
-	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, path, alias)
-	if err != nil && !isConflictError(err) {
-		return fmt.Errorf("failed to link identity provider to organization: %w", err)
-	}
-	if response != nil {
-		defer response.Body.Close()
-	}
-
-	// Keycloak 26.8 defaults newly created links to unmanaged membership. OSAC
-	// requires brokered users to become members of their tenant organization.
-	linkPath := fmt.Sprintf("%s/%s", path, url.PathEscape(alias))
-	linkSettings := map[string]any{
-		"autoMembership": true,
-		"membershipType": "MANAGED",
-	}
-	linkResponse, err := c.httpClient.DoRequest(ctx, http.MethodPut, linkPath, linkSettings)
-	if err != nil {
-		return fmt.Errorf("failed to configure identity provider organization membership: %w", err)
-	}
-	defer func() {
-		if err := linkResponse.Body.Close(); err != nil {
-			c.logger.WarnContext(
-				ctx,
-				"Failed to close identity provider organization membership response body",
-				slog.String("organization", tenantName),
-				slog.String("alias", alias),
-				slog.Any("error", err),
-			)
+		org, err := c.GetTenant(ctx, tenantName)
+		if err != nil {
+			return fmt.Errorf("failed to get organization: %w", err)
 		}
-	}()
 
-	return nil
+		path := fmt.Sprintf("/admin/realms/%s/organizations/%s/identity-providers",
+			url.PathEscape(c.realmName),
+			url.PathEscape(org.ID),
+		)
+
+		response, err := c.httpClient.DoRequest(ctx, http.MethodPost, path, alias)
+		if err != nil && !isConflictError(err) {
+			return fmt.Errorf("failed to link identity provider to organization: %w", err)
+		}
+		if response != nil {
+			defer response.Body.Close()
+		}
+
+		linkPath := fmt.Sprintf("%s/%s", path, url.PathEscape(alias))
+		linkSettings := map[string]any{
+			"autoMembership": true,
+			"membershipType": "MANAGED",
+		}
+		linkResponse, err := c.httpClient.DoRequest(ctx, http.MethodPut, linkPath, linkSettings)
+		if err != nil {
+			if isConflictError(err) {
+				return &ErrOrganizationConflict{Operation: "membership", Err: err}
+			}
+			return fmt.Errorf("failed to configure identity provider organization membership: %w", err)
+		}
+		defer func() {
+			if err := linkResponse.Body.Close(); err != nil {
+				c.logger.WarnContext(
+					ctx,
+					"Failed to close identity provider organization membership response",
+					slog.String("organization", tenantName),
+					slog.String("alias", alias),
+					slog.Any("error", err),
+				)
+			}
+		}()
+
+		if err := c.ensureTenantDomainRoutingLocked(ctx, tenantName); err != nil {
+			if isConflictError(err) {
+				return &ErrOrganizationConflict{Operation: "routing", Err: err}
+			}
+			return fmt.Errorf("failed to configure organization domain routing: %w", err)
+		}
+		return nil
+	})
 }
 
 // ListIdentityProviders lists all identity providers for a specific organization.
@@ -1075,17 +1282,22 @@ func (c *Client) ListIdentityProviders(ctx context.Context, tenantName string) (
 		slog.String("organization", tenantName),
 	)
 
-	// Get the organization to obtain its ID
 	org, err := c.GetTenant(ctx, tenantName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get organization: %w", err)
+	}
+	return c.listIdentityProvidersForOrganization(ctx, org)
+}
+
+func (c *Client) listIdentityProvidersForOrganization(ctx context.Context, org *Tenant) ([]*IdentityProvider, error) {
+	if org == nil {
+		return nil, fmt.Errorf("organization is required")
 	}
 
 	path := fmt.Sprintf("/admin/realms/%s/organizations/%s/identity-providers",
 		url.PathEscape(c.realmName),
 		url.PathEscape(org.ID),
 	)
-
 	response, err := c.httpClient.DoRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list organization identity providers: %w", err)
@@ -1103,10 +1315,9 @@ func (c *Client) ListIdentityProviders(ctx context.Context, tenantName string) (
 	}
 
 	c.logger.InfoContext(ctx, "Listed organization identity providers",
-		slog.String("organization", tenantName),
+		slog.String("organization", org.Name),
 		slog.Int("count", len(idps)),
 	)
-
 	return idps, nil
 }
 

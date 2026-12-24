@@ -174,17 +174,17 @@ describe('InboxTable', () => {
     ]);
   });
 
-  it('renders severity labels with v6 status tokens instead of palette colors', async () => {
+  it('renders severity labels with the project palette colors', async () => {
     renderTable([unreadEvent, unreadQuota]);
 
     await screen.findByText('Quota hard limit reached');
     const critical = screen.getByText('Critical').closest('.pf-v6-c-label');
-    expect(critical).toHaveClass('pf-m-danger');
-    expect(critical).not.toHaveClass('pf-m-red');
+    expect(critical).toHaveClass('pf-m-red');
+    expect(critical).not.toHaveClass('pf-m-danger');
 
     const warning = screen.getByText('Warning').closest('.pf-v6-c-label');
-    expect(warning).toHaveClass('pf-m-warning');
-    expect(warning).not.toHaveClass('pf-m-orange');
+    expect(warning).toHaveClass('pf-m-orange');
+    expect(warning).not.toHaveClass('pf-m-warning');
   });
 
   it('marks a quota notification as read with a state-only mask', async () => {

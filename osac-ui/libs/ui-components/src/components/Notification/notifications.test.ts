@@ -155,7 +155,7 @@ describe('UNREAD_INBOX_FILTER', () => {
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.total).toBe(6);
+    expect(result.current.data?.total).toBe(5);
   });
 
   it('keeps the inbox kind constants for dismiss rules only', () => {

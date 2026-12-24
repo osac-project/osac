@@ -48,7 +48,7 @@ func recordUpgradeObservations(order *v1alpha1.ClusterOrder,
 			continue
 		}
 		if request := requestsByNodeSet[nodeSet]; request != nil {
-			request.UpgradeObservation = nodePoolUpgradeObservation(pool, specRequests[nodeSet], id)
+			request.UpgradeObservation = nodePoolUpgradeObservation(pool, specRequests[nodeSet], id, request.AppliedRelease.DigestFor(pool))
 		}
 	}
 }
@@ -118,7 +118,7 @@ func historyVersionAtState(desiredVersion, latestVersion string,
 // nodePoolUpgradeObservation classifies only the NodePool stamped for the
 // selected attempt and requested release image.
 func nodePoolUpgradeObservation(pool *hypershiftv1beta1.NodePool,
-	request *v1alpha1.NodeRequest, id string) *v1alpha1.UpgradeObservation {
+	request *v1alpha1.NodeRequest, id, appliedDigest string) *v1alpha1.UpgradeObservation {
 	if id == "" || pool.Annotations[v1alpha1.UpgradeAttemptIDAnnotation] != id {
 		return nil
 	}
@@ -130,7 +130,13 @@ func nodePoolUpgradeObservation(pool *hypershiftv1beta1.NodePool,
 	if updating != nil && updating.Status == corev1.ConditionTrue {
 		observation.State = v1alpha1.UpgradeObservationProgressing
 	}
-	if hypershift.NodePoolReadyAtVersion(pool) {
+	ready := hypershift.NodePoolReadyAtVersion(pool)
+	// In-place upgrades can complete without replacing the bootstrapped Machines.
+	// Preserve readiness feedback when the applied digest is unavailable.
+	if targetDigest := hypershift.ReleaseDigest(request.ReleaseImage); targetDigest != "" && appliedDigest != "" {
+		ready = ready && appliedDigest == targetDigest
+	}
+	if ready {
 		observation.ReadyAtVersion = true
 		observation.State = v1alpha1.UpgradeObservationSucceeded
 	}

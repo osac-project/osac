@@ -637,9 +637,8 @@ spec:
                 format: int32
                 type: integer
               desiredConfigVersion:
-                description: |-
-                  DesiredConfigVersion is a hash of the current spec, used to detect spec changes
-                  that require re-provisioning.
+                description: DesiredConfigVersion identifies the spec and upgrade
+                  attempt for provisioning.
                 type: string
               desiredWorkers:
                 description: |-
@@ -866,6 +865,21 @@ spec:
                     observed replicas (e.g. during node drain). Its version is refreshed from the
                     selected NodePool's nonempty status.version independently of the replica count.
                   properties:
+                    appliedRelease:
+                      description: AppliedRelease identifies the payload observed
+                        for the current NodePool revision.
+                      properties:
+                        digest:
+                          type: string
+                        nodePoolUID:
+                          type: string
+                        resourceVersion:
+                          type: string
+                      required:
+                      - digest
+                      - nodePoolUID
+                      - resourceVersion
+                      type: object
                     bareMetal:
                       description: BareMetalNodeSpec holds configuration specific
                         to bare-metal node requests.

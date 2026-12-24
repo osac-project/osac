@@ -177,11 +177,16 @@ func completedRelease(desired configv1.Release, observedVersion, observedImage s
 		ReleaseDigest(desired.Image) == digest && ReleaseDigest(observedImage) == digest
 }
 
-// NodePoolAtRelease binds a completed NodePool rollout to its current pinned
-// release spec. NodePool status reports the applied version without an image.
-func NodePoolAtRelease(pool *hypershiftv1beta1.NodePool, image, version string) bool {
-	if ReleaseDigest(image) == "" || pool.Generation <= 0 || !pool.DeletionTimestamp.IsZero() ||
-		pool.Spec.Release.Image != image || pool.Status.Version != version || !NodePoolReadyAtVersion(pool) ||
+// NodePoolAtRelease confirms that the current pool is ready and that its
+// observed bootstrap payload matches the pinned target.
+func NodePoolAtRelease(pool *hypershiftv1beta1.NodePool, image, version, appliedDigest string) bool {
+	return appliedDigest != "" && ReleaseDigest(image) == appliedDigest &&
+		pool.Spec.Release.Image == image && pool.Status.Version == version && NodePoolReleaseReady(pool)
+}
+
+// NodePoolReleaseReady checks completion of the pool's version and config rollouts.
+func NodePoolReleaseReady(pool *hypershiftv1beta1.NodePool) bool {
+	if pool.Generation <= 0 || !pool.DeletionTimestamp.IsZero() || !NodePoolReadyAtVersion(pool) ||
 		!currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolValidReleaseImageConditionType, corev1.ConditionTrue) {
 		return false
 	}

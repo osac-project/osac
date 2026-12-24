@@ -802,37 +802,37 @@ func serviceNetworkAPIServerURL(
 	return fmt.Sprintf("https://kube-apiserver.%s.svc:%d", service.Namespace, port), true
 }
 
-func (r *ClusterOrderReconciler) guestClusterClient(
+func (r *ClusterOrderReconciler) guestClusterServiceNetworkClient(
 	ctx context.Context, hc *hypershiftv1beta1.HostedCluster,
-) (kubernetes.Interface, bool, bool, error) {
+) (kubernetes.Interface, error) {
 	if hc == nil || !hostedClusterControlPlaneIsAvailable(hc) {
-		return nil, false, false, nil
+		return nil, nil
 	}
 	secret := &corev1.Secret{}
 	err := r.Get(ctx, client.ObjectKey{Namespace: hypershift.ControlPlaneNamespace(hc), Name: serviceNetworkKubeconfig}, secret)
 	if apierrors.IsNotFound(err) {
-		return nil, false, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, false, fmt.Errorf("get HostedControlPlane service-network kubeconfig: %w", err)
+		return nil, fmt.Errorf("get HostedControlPlane service-network kubeconfig: %w", err)
 	}
 	data := secret.Data["kubeconfig"]
 	if len(data) == 0 {
 		// Treat an unpublished payload like an unpublished Secret. The endpoint
 		// lifecycle keeps its existing poll until the guest API is usable.
-		return nil, false, false, nil
+		return nil, nil
 	}
 	config, err := clientcmd.RESTConfigFromKubeConfig(data)
 	if err != nil {
-		return nil, false, false, fmt.Errorf("parse HostedControlPlane service-network kubeconfig: %w", err)
+		return nil, fmt.Errorf("parse HostedControlPlane service-network kubeconfig: %w", err)
 	}
 	service, err := r.hostedControlPlaneAPIServerService(ctx, hc)
 	if err != nil {
-		return nil, false, false, err
+		return nil, err
 	}
 	apiServerURL, serviceReady := serviceNetworkAPIServerURL(hc, service)
 	if !serviceReady {
-		return nil, false, false, nil
+		return nil, nil
 	}
 	// The in-hub kubeconfig uses the short Service name, which is only
 	// resolvable from the HostedControlPlane namespace. The ClusterOrder
@@ -842,7 +842,17 @@ func (r *ClusterOrderReconciler) guestClusterClient(
 	config.Timeout = guestClusterAPITimeout
 	guestClient, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		return nil, false, false, fmt.Errorf("create guest API client: %w", err)
+		return nil, fmt.Errorf("create guest API client: %w", err)
+	}
+	return guestClient, nil
+}
+
+func (r *ClusterOrderReconciler) guestClusterClient(
+	ctx context.Context, hc *hypershiftv1beta1.HostedCluster,
+) (kubernetes.Interface, bool, bool, error) {
+	guestClient, err := r.guestClusterServiceNetworkClient(ctx, hc)
+	if err != nil || guestClient == nil {
+		return nil, false, false, err
 	}
 	nodes, err := guestClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: 100})
 	if err != nil {

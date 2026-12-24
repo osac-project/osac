@@ -586,7 +586,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(instance1.Status.DesiredConfigVersion).NotTo(Equal(instance2.Status.DesiredConfigVersion))
 		})
 
-		It("should skip dispatch after an annotation-only edit", func() {
+		It("should skip dispatch when only an unrelated annotation changes", func() {
 			instance := &v1alpha1.ClusterOrder{
 				ObjectMeta: metav1.ObjectMeta{
 					Annotations: map[string]string{v1alpha1.UpgradeAttemptIDAnnotation: "cluster-id"},
@@ -604,14 +604,32 @@ var _ = Describe("ClusterOrder Controller", func() {
 			job := &instance.Status.ProvisioningJobs[0]
 			job.ConfigVersion = instance.Status.DesiredConfigVersion
 
-			instance.Annotations[v1alpha1.UpgradeAttemptIDAnnotation] = "annotation-only-id"
+			instance.Annotations["example.test/note"] = "annotation-only-edit"
 			Expect(reconciler.handleDesiredConfigVersion(instance)).To(Succeed())
-			action, latestJob := provisioning.EvaluateAction(&provisioning.State{
-				Jobs:                 &instance.Status.ProvisioningJobs,
-				DesiredConfigVersion: instance.Status.DesiredConfigVersion,
-			}, func() bool { return false })
+			action, latestJob := provisioning.EvaluateAction(reconciler.provisionState(instance), func() bool { return false })
 			Expect(action).To(Equal(provisioning.Skip))
 			Expect(latestJob.JobID).To(Equal("job-1"))
+		})
+
+		It("keeps a successful spec-only configuration when the attempt was already applied", func() {
+			const id = "existing-attempt"
+			instance := &v1alpha1.ClusterOrder{
+				Spec: v1alpha1.ClusterOrderSpec{TemplateID: "template-a"},
+				Status: v1alpha1.ClusterOrderStatus{
+					UpgradeObservation: &v1alpha1.UpgradeObservation{AttemptID: id},
+					ProvisioningJobs: []v1alpha1.JobStatus{{
+						Type: v1alpha1.JobTypeProvision, JobID: "job-1",
+						State: v1alpha1.JobStateSucceeded,
+					}},
+				},
+			}
+			reconciler := &ClusterOrderReconciler{}
+			Expect(reconciler.handleDesiredConfigVersion(instance)).To(Succeed())
+			instance.Status.ProvisioningJobs[0].ConfigVersion = instance.Status.DesiredConfigVersion
+			instance.Annotations = map[string]string{v1alpha1.UpgradeAttemptIDAnnotation: id}
+			Expect(reconciler.handleDesiredConfigVersion(instance)).To(Succeed())
+			action, _ := provisioning.EvaluateAction(reconciler.provisionState(instance), func() bool { return false })
+			Expect(action).To(Equal(provisioning.Skip))
 		})
 
 		It("should produce different hash for different spec", func() {

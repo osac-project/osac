@@ -35,8 +35,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -6535,9 +6537,11 @@ var _ = Describe("Private clusters server", func() {
 					pool.SetLabels(map[string]string{
 						"osac.openshift.io/cluster-order": orderName, "osac.openshift.io/node-set": name,
 					})
+					pool.SetUID(types.UID("pool-" + name))
+					pool.SetResourceVersion("2")
 					return pool
 				}
-				useHub := func(objects ...*unstructured.Unstructured) {
+				useHubWithEvidence := func(changeEvidence func(*osacv1alpha1.NodeRequestStatus), objects ...*unstructured.Unstructured) {
 					GinkgoHelper()
 					hubScheme, err := scheme.NewHub()
 					Expect(err).NotTo(HaveOccurred())
@@ -6549,14 +6553,30 @@ var _ = Describe("Private clusters server", func() {
 					}
 					order.SetClusterReferenceNamespace(namespace)
 					order.SetClusterReferenceHostedClusterName(orderName)
-					builder := fake.NewClientBuilder().WithScheme(hubScheme).WithObjects(order)
+					builder := fake.NewClientBuilder().WithScheme(hubScheme)
 					for _, object := range objects {
 						builder.WithObjects(object)
+						if object.GetKind() == "NodePool" {
+							status := osacv1alpha1.NodeRequestStatus{
+								NodeSet: object.GetLabels()[hypershift.NodeSetLabel],
+								AppliedRelease: &osacv1alpha1.NodePoolReleaseObservation{
+									NodePoolUID: string(object.GetUID()), ResourceVersion: object.GetResourceVersion(),
+									Digest: hypershift.ReleaseDigest(releaseImage),
+								},
+							}
+							if changeEvidence != nil {
+								changeEvidence(&status)
+							}
+							order.Status.NodeRequests = append(order.Status.NodeRequests, status)
+						}
 					}
 					provider := NewMockHubClientProvider(gomock.NewController(GinkgoT()))
 					provider.EXPECT().GetClient(gomock.Any(), "fixture-hub").
-						Return(&HubClientInfo{Client: builder.Build(), Namespace: order.Namespace}, nil).AnyTimes()
+						Return(&HubClientInfo{Client: builder.WithObjects(order).Build(), Namespace: order.Namespace}, nil).AnyTimes()
 					server.clusterUpgradeHubClient = provider.GetClient
+				}
+				useHub := func(objects ...*unstructured.Unstructured) {
+					useHubWithEvidence(nil, objects...)
 				}
 				versionRequest := func(target string, nodeSets map[string]*privatev1.ClusterNodeSet) *privatev1.ClustersUpdateRequest {
 					GinkgoHelper()
@@ -6778,6 +6798,34 @@ var _ = Describe("Private clusters server", func() {
 					Expect(err).NotTo(HaveOccurred())
 					Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
 				})
+
+				DescribeTable("falls through to worker-only admission for unconfirmed worker payloads", func(change func(*osacv1alpha1.NodeRequestStatus)) {
+					useHubWithEvidence(func(status *osacv1alpha1.NodeRequestStatus) {
+						if status.NodeSet == "compute" {
+							change(status)
+						}
+					}, hostedCluster, controlPlane, compute, gpu)
+
+					response, err := requestVersion(targetID, nil)
+
+					Expect(err).NotTo(HaveOccurred())
+					active := response.GetObject().GetStatus().GetActiveUpgradeAttempt()
+					Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+					Expect(active.GetNodeSetsScheduledTime()).NotTo(BeNil())
+				},
+					Entry("same version and requested image with a different applied digest", func(status *osacv1alpha1.NodeRequestStatus) {
+						status.AppliedRelease.Digest = hypershift.ReleaseDigest(newerImage)
+					}),
+					Entry("missing applied payload evidence", func(status *osacv1alpha1.NodeRequestStatus) {
+						status.AppliedRelease = nil
+					}),
+					Entry("applied payload evidence from an earlier pool revision", func(status *osacv1alpha1.NodeRequestStatus) {
+						status.AppliedRelease.ResourceVersion = "1"
+					}),
+					Entry("applied payload evidence from the replaced pool", func(status *osacv1alpha1.NodeRequestStatus) {
+						status.AppliedRelease.NodePoolUID = "previous-pool"
+					}),
+				)
 
 				It("reads the Hub before taking write locks and ignores evidence from a prior cluster revision", func() {
 					useHub(hostedCluster, controlPlane, compute, gpu)

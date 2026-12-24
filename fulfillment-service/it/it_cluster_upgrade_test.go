@@ -656,6 +656,30 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 			poolStatus(pool, semver)
 			pools[name] = pool
 		}
+		publishAppliedReleases := func(computeDigest string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				observed := &osacv1alpha1.ClusterOrder{}
+				g.Expect(kube.Get(ctx, crclient.ObjectKeyFromObject(order), observed)).To(Succeed())
+				observed.Status.NodeRequests = nil
+				for _, name := range []string{"compute", "gpu"} {
+					pool := pools[name]
+					digest := hypershift.ReleaseDigest(payload)
+					if name == "compute" {
+						digest = computeDigest
+					}
+					observed.Status.NodeRequests = append(observed.Status.NodeRequests, osacv1alpha1.NodeRequestStatus{
+						NodeSet: name, NumberOfNodes: 1,
+						BareMetal: &osacv1alpha1.BareMetalNodeSpec{InstanceType: bmitName},
+						AppliedRelease: &osacv1alpha1.NodePoolReleaseObservation{
+							NodePoolUID: string(pool.GetUID()), ResourceVersion: pool.GetResourceVersion(), Digest: digest,
+						},
+					})
+				}
+				g.Expect(kube.Status().Update(ctx, observed)).To(Succeed())
+			}, pollRequestTimeout, 200*time.Millisecond).Should(Succeed())
+		}
+		publishAppliedReleases(hypershift.ReleaseDigest(payload))
 
 		ready := reportUpgradeReadiness(ctx, cluster, privatev1.ClusterState_CLUSTER_STATE_READY, semver)
 		_, err := updateClusterVersion(ctx, clustersClient, cluster, target, false, 0)
@@ -667,11 +691,9 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 		Expect(unchanged.GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
 		Expect(unchanged.GetStatus().GetUpgradeHistory()).To(BeEmpty())
 
-		lagging := pools["compute"]
-		Expect(unstructured.SetNestedField(lagging.Object, "registry.example.test/ocp/release@sha256:"+
-			strings.Repeat("b", 64), "spec", "release", "image")).To(Succeed())
-		Expect(kube.Update(ctx, lagging)).To(Succeed())
-		poolStatus(lagging, defaultVersionSemver)
+		// A digest-only change can leave spec and status.version matching the
+		// target even though HyperShift has kept the previous worker payload.
+		publishAppliedReleases("@sha256:" + strings.Repeat("b", 64))
 
 		_, err = updateClusterVersion(ctx, clustersClient, cluster, target, false, 0)
 		Expect(err).NotTo(HaveOccurred())
@@ -688,9 +710,8 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 			g.Expect(kube.Get(pollCtx, crclient.ObjectKeyFromObject(order), projected)).To(Succeed())
 			g.Expect(projected.Annotations[osacv1alpha1.UpgradeAttemptIDAnnotation]).To(Equal(accepted.GetUpgradeAttemptId()))
 		}, time.Minute, time.Second).Should(Succeed())
-		Expect(unstructured.SetNestedField(lagging.Object, payload, "spec", "release", "image")).To(Succeed())
-		Expect(kube.Update(ctx, lagging)).To(Succeed())
-		poolStatus(lagging, semver)
+		poolStatus(pools["compute"], semver)
+		publishAppliedReleases(hypershift.ReleaseDigest(payload))
 
 		succeeded := privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED
 		applyNodeSetState(cluster, "compute", succeeded, privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)

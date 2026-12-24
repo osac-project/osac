@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -178,6 +179,7 @@ func NewClusterOrderReconciler(
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hypershift.openshift.io,resources=hostedclusters;nodepools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=hypershift.openshift.io,resources=hostedcontrolplanes,verbs=get
+// +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machines,verbs=list
 // +kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=subnets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses,verbs=get;list;watch
@@ -803,7 +805,7 @@ func (r *ClusterOrderReconciler) handleUpdateWithClusterLookup(
 
 	instance.SetStatusCondition(v1alpha1.ConditionNamespaceCreated, metav1.ConditionTrue, "", v1alpha1.ReasonAsExpected)
 
-	// Compute config version from spec
+	// Compute the config version for this provisioning request.
 	if err := r.handleDesiredConfigVersion(instance); err != nil {
 		return ctrl.Result{}, false, err
 	}
@@ -951,6 +953,7 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	r.reconcileUpgradeObservationAccess(ctx, instance, hc, hcp)
 	recordObservedClusterVersions(instance, hc, hcp, nodePools.Items)
+	r.recordAppliedNodePoolReleases(ctx, instance, hc, hcp, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)
 	if usesCaaSEndpointLifecycle {
 		if err := r.reconcileClusterEndpointLifecycle(ctx, instance, hc, autoExternalAccess, fulfillmentDeleting); err != nil {
@@ -1694,9 +1697,11 @@ func (r *ClusterOrderReconciler) reconcileAutomaticExternalIPAttachmentsWithLook
 }
 
 func (r *ClusterOrderReconciler) provisionState(instance *v1alpha1.ClusterOrder) *provisioning.State {
+	_, _, hasAttempt := strings.Cut(instance.Status.DesiredConfigVersion, ":")
 	return &provisioning.State{
 		Jobs:                 &instance.Status.ProvisioningJobs,
 		DesiredConfigVersion: instance.Status.DesiredConfigVersion,
+		RequireConfigVersion: hasAttempt,
 	}
 }
 
@@ -1833,6 +1838,18 @@ func (r *ClusterOrderReconciler) handleDesiredConfigVersion(instance *v1alpha1.C
 	version, err := provisioning.ComputeDesiredConfigVersion(instance.Spec)
 	if err != nil {
 		return err
+	}
+	if attemptID := instance.Annotations[v1alpha1.UpgradeAttemptIDAnnotation]; attemptID != "" {
+		latest := provisioning.FindLatestJobByType(instance.Status.ProvisioningJobs, v1alpha1.JobTypeProvision)
+		observed := instance.Status.UpgradeObservation
+		// An earlier spec-only job already handled this attempt if the
+		// HostedCluster carries its stamp and the successful job matches.
+		observedByLegacyJob := latest != nil && latest.State.IsSuccessful() &&
+			latest.ConfigVersion == version &&
+			observed != nil && observed.AttemptID == attemptID
+		if !observedByLegacyJob {
+			version += ":" + attemptID
+		}
 	}
 	instance.Status.DesiredConfigVersion = version
 	return nil

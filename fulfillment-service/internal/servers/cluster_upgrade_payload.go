@@ -180,10 +180,18 @@ func probeClusterRelease(ctx context.Context, hub *HubClientInfo, cluster *priva
 		clnt.MatchingLabels{hypershift.ClusterOrderNameLabel: order.Name}); err != nil {
 		return observation
 	}
+	appliedReleases := make(map[string]*osacv1alpha1.NodePoolReleaseObservation, len(order.Status.NodeRequests))
+	for _, request := range order.Status.NodeRequests {
+		if _, exists := appliedReleases[request.NodeSet]; exists {
+			appliedReleases[request.NodeSet] = nil
+		} else {
+			appliedReleases[request.NodeSet] = request.AppliedRelease
+		}
+	}
 	for name, pool := range hypershift.NodePoolsByNodeSet(hc, order.Name, pools.Items) {
 		nodeSet := cluster.GetSpec().GetNodeSets()[name]
 		if pool != nil && nodeSet != nil && pool.Status.Replicas == nodeSet.GetSize() &&
-			hypershift.NodePoolAtRelease(pool, image, version) {
+			hypershift.NodePoolAtRelease(pool, image, version, appliedReleases[name].DigestFor(pool)) {
 			observation.nodeSets[name] = true
 		}
 	}

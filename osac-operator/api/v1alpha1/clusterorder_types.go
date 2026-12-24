@@ -177,10 +177,29 @@ type NodeRequestStatus struct {
 	// selected NodePool, independently of an OSAC upgrade attempt.
 	// +kubebuilder:validation:Optional
 	ObservedVersion string `json:"observedVersion,omitempty"`
+	// AppliedRelease identifies the payload observed for the current NodePool revision.
+	// +kubebuilder:validation:Optional
+	AppliedRelease *NodePoolReleaseObservation `json:"appliedRelease,omitempty"`
 	// UpgradeObservation reports this node set's observed version and state in
 	// the current whole-cluster upgrade attempt.
 	// +kubebuilder:validation:Optional
 	UpgradeObservation *UpgradeObservation `json:"upgradeObservation,omitempty"`
+}
+
+// NodePoolReleaseObservation ties the applied payload to one observed NodePool revision.
+type NodePoolReleaseObservation struct {
+	NodePoolUID     string `json:"nodePoolUID"`
+	ResourceVersion string `json:"resourceVersion"`
+	Digest          string `json:"digest"`
+}
+
+// DigestFor returns the applied payload digest for the exact observed object.
+func (o *NodePoolReleaseObservation) DigestFor(pool metav1.Object) string {
+	if o == nil || o.NodePoolUID == "" || o.ResourceVersion == "" ||
+		o.NodePoolUID != string(pool.GetUID()) || o.ResourceVersion != pool.GetResourceVersion() {
+		return ""
+	}
+	return o.Digest
 }
 
 // UpgradeObservation carries one component's observed version and state from
@@ -414,8 +433,7 @@ type ClusterOrderStatus struct {
 	// +kubebuilder:validation:Optional
 	FulfillmentTrustBundleHash string `json:"fulfillmentTrustBundleHash,omitempty"`
 
-	// DesiredConfigVersion is a hash of the current spec, used to detect spec changes
-	// that require re-provisioning.
+	// DesiredConfigVersion identifies the spec and upgrade attempt for provisioning.
 	// +kubebuilder:validation:Optional
 	DesiredConfigVersion string `json:"desiredConfigVersion,omitempty"`
 

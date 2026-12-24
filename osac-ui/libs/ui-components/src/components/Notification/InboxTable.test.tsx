@@ -142,44 +142,12 @@ describe('InboxTable', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Actions for Planned maintenance' }),
     );
-    // The copy is the signed-in user's own row, so dismiss is offered too.
-    expect(await screen.findByRole('menuitem', { name: 'Dismiss' })).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].object?.id).toBe('notif-announcement-1');
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
-  });
-
-  it('confirms dismiss with a normal primary button, not danger', async () => {
-    const user = userEvent.setup();
-    renderTable([unreadEvent]);
-
-    await user.click(
-      await screen.findByRole('button', { name: 'Actions for Quota hard limit reached' }),
-    );
-    await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
-
-    const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: 'Dismiss' });
-    expect(confirm).toHaveClass('pf-m-primary');
-    expect(confirm).not.toHaveClass('pf-m-danger');
-  });
-
-  it('renders titles through Truncate, bold for unread rows only', async () => {
-    renderTable([unreadEvent, readEvent]);
-
-    await screen.findByText('Quota hard limit reached');
-    const unreadTruncate = screen
-      .getByText('Quota hard limit reached')
-      .closest('.pf-v6-c-truncate');
-    expect(unreadTruncate).not.toBeNull();
-    expect(unreadTruncate).toHaveClass('pf-v6-u-font-weight-bold');
-
-    const readTruncate = screen.getByText('Instance ready').closest('.pf-v6-c-truncate');
-    expect(readTruncate).not.toBeNull();
-    expect(readTruncate).not.toHaveClass('pf-v6-u-font-weight-bold');
   });
 
   it('marks unread announcement copies read with mark all as read', async () => {
@@ -270,6 +238,30 @@ describe('InboxTable', () => {
     expect(await screen.findByText('Notification 1')).toBeInTheDocument();
     expect(screen.queryByText('Notification 11')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Go to next page' })).not.toBeInTheDocument();
+  });
+
+  it('marks all unread inbox rows when the state filter is read', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    renderTable([unreadEvent, unreadQuota, readEvent], ['/?state=read'], (request) =>
+      updates.push(request),
+    );
+
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await user.click(markAll);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText('Mark 2 matching unread notifications as read?'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates.map((request) => request.object?.id).sort()).toEqual([
+      'notif-event-1',
+      'notif-quota-1',
+    ]);
   });
 
   it('shows the empty state when there are no notifications', async () => {

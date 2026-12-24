@@ -111,6 +111,12 @@ const InboxTable = () => {
     state: stateFilter,
     search: search || undefined,
   });
+  // Mark-all always targets unread rows, so it must ignore the read/unread
+  // view filter; only severity and search narrow it.
+  const markAllFilter = notificationsListFilter({
+    severity: severityFilter,
+    search: search || undefined,
+  });
   const {
     unreadCount,
     unreadCountLoading,
@@ -121,7 +127,7 @@ const InboxTable = () => {
     open: openMarkAll,
     close: closeMarkAll,
     confirm: markAllAsRead,
-  } = useMarkAllAsRead(filter);
+  } = useMarkAllAsRead(markAllFilter);
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
     order: NEWEST_FIRST_ORDER,

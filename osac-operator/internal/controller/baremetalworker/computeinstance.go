@@ -66,23 +66,27 @@ func (a computeWorkerAdapter) Delete(ctx context.Context, id string) error {
 	return a.fulfillment.DeleteComputeInstance(ctx, id)
 }
 
-// validateComputeWorkerCreate checks the VM type, disk-image reference and
-// discovery Ignition required for a worker Create.
-func validateComputeWorkerCreate(params workerCreateParams) error {
-	kind, _, err := NodeRequestInstance(params.NodeRequest)
+// validateComputeWorkerCreate checks the worker boot inputs and returns the
+// VM instance-type reference resolved on the owning Cluster's node set.
+func validateComputeWorkerCreate(params workerCreateParams) (*privatev1.InstanceTypeReference, error) {
+	kind, instanceType, err := NodeRequestInstance(params.NodeRequest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if kind != v1alpha1.WorkerKindComputeInstance {
-		return fmt.Errorf("node request %q must select a VM instance type", params.NodeRequest.NodeSet)
+		return nil, fmt.Errorf("node request %q must select a VM instance type", params.NodeRequest.NodeSet)
 	}
 	if params.Image.GetId() == "" && params.Image.GetName() == "" {
-		return fmt.Errorf("node request %q requires the ClusterVersion disk image", params.NodeRequest.NodeSet)
+		return nil, fmt.Errorf("node request %q requires the ClusterVersion disk image", params.NodeRequest.NodeSet)
 	}
 	if params.Ignition == "" {
-		return fmt.Errorf("node request %q requires discovery Ignition", params.NodeRequest.NodeSet)
+		return nil, fmt.Errorf("node request %q requires discovery Ignition", params.NodeRequest.NodeSet)
 	}
-	return nil
+	ref := params.Cluster.GetSpec().GetNodeSets()[params.NodeRequest.NodeSet].GetVirtualMachine().GetInstanceType()
+	if ref.GetId() == "" || ref.GetName() != instanceType {
+		return nil, fmt.Errorf("node request %q has no matching resolved VM instance type", params.NodeRequest.NodeSet)
+	}
+	return ref, nil
 }
 
 // buildCreateRequest builds a ComputeInstance request for the VM provisioning
@@ -90,7 +94,8 @@ func validateComputeWorkerCreate(params workerCreateParams) error {
 // the owning Cluster's tenant and project and records the Cluster and node set
 // in status.
 func (a computeWorkerAdapter) buildCreateRequest(params workerCreateParams) (*privatev1.ComputeInstance, error) {
-	if err := validateComputeWorkerCreate(params); err != nil {
+	instanceType, err := validateComputeWorkerCreate(params)
+	if err != nil {
 		return nil, err
 	}
 	co, cluster, nr := params.Order, params.Cluster, params.NodeRequest
@@ -119,9 +124,7 @@ func (a computeWorkerAdapter) buildCreateRequest(params workerCreateParams) (*pr
 		Template: privatev1.ComputeInstanceTemplateReference_builder{
 			Id: "osac.templates.ocp_virt_vm", Tenant: sharedTenant, Shared: true,
 		}.Build(),
-		InstanceType: privatev1.InstanceTypeReference_builder{
-			Name: nr.VirtualMachine.InstanceType, Tenant: sharedTenant,
-		}.Build(),
+		InstanceType:             proto.Clone(instanceType).(*privatev1.InstanceTypeReference),
 		DiskImage:                params.Image,
 		BootDisk:                 bootDisk,
 		UserDataSource:           privatev1.UserDataSource_builder{Inline: &params.Ignition}.Build(),

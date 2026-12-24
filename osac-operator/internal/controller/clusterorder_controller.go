@@ -1021,9 +1021,11 @@ func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 		return
 	}
 
+	provisioningPending := instance.Annotations[osacManagementStateAnnotation] != ManagementStateManual &&
+		!provisioningJobSucceeded(instance)
 	if clusterOrderRequestsWorkers(instance) &&
 		(!workersReady(instance) || !hostedClusterAndNodePoolsAreReady(instance, hostedCluster, nodePools) ||
-			!provisioningJobSucceeded(instance)) {
+			provisioningPending) {
 		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
 		instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
 			humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)

@@ -927,9 +927,9 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		return addressInCIDRs(ip, overlay)
 	})
 	instance.Status.Interfaces = interfaces
-	result := ctrl.Result{}
 	if len(overlay) == 0 && address != "" {
-		result.RequeueAfter = r.StatusPollInterval
+		// The range went away, but the primary NIC still reports its last validated address.
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 	}
 	if address == "" {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
@@ -951,21 +951,20 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		SubnetRef: subnetID,
 		IPAddress: address,
 	}}
-	bound := boundIPv4Address(na)
-	if address != oldAddress && bound != "" && address != bound {
+	if bound := boundIPv4Address(na); address != oldAddress && bound != "" && address != bound {
 		r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, eventReasonIPAddressChanged, eventActionReconcile,
 			"the VM address changed from %s to %s; the network attachment keeps %s", bound, address, bound)
 	}
 	if failed {
-		return result, nil
+		return ctrl.Result{}, nil
 	}
-	if na != nil && meta.IsStatusConditionTrue(na.Status.Conditions, v1alpha1.NetworkConditionReady) && bound == address {
+	if na != nil && meta.IsStatusConditionTrue(na.Status.Conditions, v1alpha1.NetworkConditionReady) {
 		if conditionStatus(instance, v1alpha1.ComputeInstanceConditionNetworkReady) != metav1.ConditionTrue {
 			r.Recorder.Eventf(instance, nil, corev1.EventTypeNormal, eventReasonNetworkAttached, eventActionReconcile,
 				"network attachment ready, IP: %s", address)
 		}
 		r.setNetworkReady(instance, metav1.ConditionTrue, v1alpha1.ComputeInstanceReasonIPDiscovered, "")
-		return result, nil
+		return ctrl.Result{}, nil
 	}
 	message := ""
 	if na != nil {
@@ -975,7 +974,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		message = "waiting for the fabric binding of the VM address"
 	}
 	r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForFabricBinding, message)
-	return result, nil
+	return ctrl.Result{}, nil
 }
 
 // reconcileReadyCondition sets Ready: a ready VM and NetworkReady=True.

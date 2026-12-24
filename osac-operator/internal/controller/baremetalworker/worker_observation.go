@@ -147,7 +147,11 @@ func (r *Reconciler) observeWorkerMACs(ctx context.Context, workers []v1alpha1.W
 		if instances == nil {
 			continue
 		}
-		facts, _ := instances.facts(ctx, w.Instance.ID)
+		facts, err := instances.facts(ctx, w.Instance.ID)
+		if err != nil {
+			ctrllog.FromContext(ctx).Error(err, "observing worker discovery MACs", "worker", w.Name)
+			continue
+		}
 		macs[w.Name] = facts.discoveryMACs
 	}
 	return macs

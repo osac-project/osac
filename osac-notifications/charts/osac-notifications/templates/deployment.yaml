@@ -29,6 +29,9 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+        {{- with .Values.podSecurityContext }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       volumes:
         - name: kafka-secrets
           emptyDir:

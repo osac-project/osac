@@ -161,6 +161,15 @@ bmf:
     metal3:
       enabled: true
 
+# --- Notifications ---
+# Kind assigns no fsGroup (no SCC). The notifications image runs as 65532:65532
+# and mounts its client secret with defaultMode: 0440, so without a matching
+# fsGroup the process cannot read the secret and crash-loops. OpenShift's
+# restricted SCC assigns its own fsGroup, so other overlays leave this unset.
+notifications:
+  podSecurityContext:
+    fsGroup: 65532
+
 # --- Hub Access ---
 hubAccess:
   enabled: true

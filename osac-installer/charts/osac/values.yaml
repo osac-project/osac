@@ -640,6 +640,11 @@ notifications:
     repository: ghcr.io/osac-project/osac-notifications
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
     pullPolicy: Always
+  # Pod security context for the notifications Deployment. The client-secret
+  # volume mounts group-readable (0440) and the image runs as 65532:65532, so
+  # platforms that assign no fsGroup (kind has no SCC) must override this
+  # with fsGroup: 65532; OpenShift's restricted SCC assigns its own.
+  podSecurityContext: {}
   database:
     # The URL is read from this Secret key; the service mounts the client
     # certificate files the URL references from the connection below.

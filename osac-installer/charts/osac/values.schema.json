@@ -2590,6 +2590,10 @@
           },
           "additionalProperties": false
         },
+        "podSecurityContext": {
+          "type": "object",
+          "description": "Pod security context merged into the notifications Deployment's pod-level securityContext; set fsGroup: 65532 on platforms that assign no group (e.g. kind), leave empty on OpenShift where the restricted SCC assigns one"
+        },
         "replicaCount": {
           "type": "integer",
           "description": "Number of service replicas; keep 1, the service is a single Kafka consumer group",

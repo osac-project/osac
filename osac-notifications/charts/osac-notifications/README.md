@@ -23,6 +23,11 @@ See `values.yaml`. The notable groups:
 - `fulfillment.*` — the private API dial address, the Keycloak issuer URL,
   and the credentials Secret used for the `client_credentials` token
   exchange.
+- `podSecurityContext` — merged into the pod-level securityContext. The
+  image runs as `65532:65532` and mounts the client secret group-readable
+  (`defaultMode: 0440`), so platforms that assign no fsGroup (e.g. kind)
+  must set `fsGroup: 65532` or the process cannot read the secret;
+  OpenShift's restricted SCC assigns one, so the default is empty.
 
 ## KafkaUser and ACLs
 

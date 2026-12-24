@@ -290,13 +290,6 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Tenants' })).toBeInTheDocument();
   });
 
-  it('does not render cluster routes for admin — falls through to default', async () => {
-    renderAppShell('/clusters', 'admin');
-
-    expect(screen.queryByRole('heading', { name: /clusters/i })).toBeNull();
-    expect(await screen.findByRole('heading', { name: 'Tenants' })).toBeInTheDocument();
-  });
-
   it('does not render bare metal routes for admin — falls through to default', async () => {
     renderAppShell('/bare-metal', 'admin');
 
@@ -333,6 +326,26 @@ describe('AppShell', () => {
 
     expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeInTheDocument();
   });
+
+  it('offers an inspection-only cluster list to provider admins', async () => {
+    renderAppShell('/clusters');
+
+    expect(await screen.findByRole('heading', { name: 'Clusters', level: 1 })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('checkbox', { name: 'Operator failures only' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Create cluster' })).not.toBeInTheDocument();
+  });
+
+  it.each(['/clusters/create', '/clusters/create/catalog-id'])(
+    'blocks provider access to the order wizard at %s',
+    async (path) => {
+      renderAppShell(path);
+
+      expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Create a cluster' })).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     '/catalog/vms/item-1/launch',

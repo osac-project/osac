@@ -178,6 +178,13 @@ describe('navRowsForRole', () => {
       children: [
         {
           kind: 'link',
+          id: 'clusters',
+          label: 'Clusters',
+          path: '/clusters',
+          service: ServiceTier.CAAS,
+        },
+        {
+          kind: 'link',
           id: 'add-on-operators',
           label: 'Add-on operators',
           path: '/admin/infrastructure/add-on-operators',

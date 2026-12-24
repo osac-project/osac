@@ -15,9 +15,10 @@ import './cluster-details.css';
 
 interface ClusterDetailsSectionsProps {
   cluster: Cluster;
+  readOnly?: boolean;
 }
 
-const ClusterDetailsSections = ({ cluster }: ClusterDetailsSectionsProps) => {
+const ClusterDetailsSections = ({ cluster, readOnly = false }: ClusterDetailsSectionsProps) => {
   const { t } = useTranslation();
 
   return (
@@ -73,11 +74,13 @@ const ClusterDetailsSections = ({ cluster }: ClusterDetailsSectionsProps) => {
         </Stack>
         <Stack hasGutter className="cluster-details__rail pf-v6-u-min-width">
           <StackItem>
-            <ClusterConfigurationCard cluster={cluster} />
+            <ClusterConfigurationCard cluster={cluster} readOnly={readOnly} />
           </StackItem>
-          <StackItem>
-            <ClusterNetworkingSection cluster={cluster} />
-          </StackItem>
+          {!readOnly && (
+            <StackItem>
+              <ClusterNetworkingSection cluster={cluster} />
+            </StackItem>
+          )}
         </Stack>
       </div>
     </PageSection>

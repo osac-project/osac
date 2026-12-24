@@ -18,6 +18,9 @@ import {
   PageSection,
   Stack,
   StackItem,
+  Tab,
+  TabTitleText,
+  Tabs,
 } from '@patternfly/react-core';
 
 import { AddOnOperators as PrivateAddOnOperators } from '@osac/types/private';
@@ -28,6 +31,7 @@ import UnauthorizedErrorState from '@osac/ui-components/components/Resource/Unau
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import AddOnOperatorClusterHealth from './AddOnOperatorClusterHealth';
 import AddOnOperatorPublicationAction from './AddOnOperatorPublicationAction';
 
 const LIST_ROUTE = '/admin/infrastructure/add-on-operators';
@@ -87,73 +91,89 @@ const AddOnOperatorDetailsPage = () => {
             </Stack>
           </PageSection>
           <PageSection hasBodyWrapper={false}>
-            <Card>
-              <CardTitle>{t('Details')}</CardTitle>
-              <CardBody>
-                <Grid hasGutter>
-                  <GridItem md={6}>
-                    <DescriptionList isCompact>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          <Label color={operator.published ? 'green' : undefined}>
-                            {operator.published ? t('Live') : t('Unpublished')}
-                          </Label>
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('Minimum OpenShift version')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          {operator.minOcpVersion || '—'}
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('Maximum OpenShift version')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          {operator.maxOcpVersion || '—'}
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                    </DescriptionList>
-                  </GridItem>
-                  <GridItem md={6}>
-                    <DescriptionList isCompact>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('Dependencies')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          {operator.dependencies.length > 0 ? (
-                            <List>
-                              {operator.dependencies.map((dependency, index) => (
-                                <ListItem key={`${dependency.id}-${index}`}>
-                                  {dependency.name}
-                                </ListItem>
-                              ))}
-                            </List>
-                          ) : (
-                            '—'
-                          )}
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('Exclusions')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          {operator.exclusions.length > 0 ? (
-                            <List>
-                              {operator.exclusions.map((exclusion, index) => (
-                                <ListItem key={`${exclusion.id}-${index}`}>
-                                  {exclusion.name}
-                                </ListItem>
-                              ))}
-                            </List>
-                          ) : (
-                            '—'
-                          )}
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                    </DescriptionList>
-                  </GridItem>
-                </Grid>
-              </CardBody>
-            </Card>
+            <Tabs key={operator.id} defaultActiveKey="details" mountOnEnter unmountOnExit>
+              <Tab eventKey="details" title={<TabTitleText>{t('Details')}</TabTitleText>}>
+                <Card className="pf-v6-u-mt-md">
+                  <CardTitle>{t('Details')}</CardTitle>
+                  <CardBody>
+                    <Grid hasGutter>
+                      <GridItem md={6}>
+                        <DescriptionList isCompact>
+                          <DescriptionListGroup>
+                            <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
+                            <DescriptionListDescription>
+                              <Label color={operator.published ? 'green' : undefined}>
+                                {operator.published ? t('Live') : t('Unpublished')}
+                              </Label>
+                            </DescriptionListDescription>
+                          </DescriptionListGroup>
+                          <DescriptionListGroup>
+                            <DescriptionListTerm>
+                              {t('Minimum OpenShift version')}
+                            </DescriptionListTerm>
+                            <DescriptionListDescription>
+                              {operator.minOcpVersion || '—'}
+                            </DescriptionListDescription>
+                          </DescriptionListGroup>
+                          <DescriptionListGroup>
+                            <DescriptionListTerm>
+                              {t('Maximum OpenShift version')}
+                            </DescriptionListTerm>
+                            <DescriptionListDescription>
+                              {operator.maxOcpVersion || '—'}
+                            </DescriptionListDescription>
+                          </DescriptionListGroup>
+                        </DescriptionList>
+                      </GridItem>
+                      <GridItem md={6}>
+                        <DescriptionList isCompact>
+                          <DescriptionListGroup>
+                            <DescriptionListTerm>{t('Dependencies')}</DescriptionListTerm>
+                            <DescriptionListDescription>
+                              {operator.dependencies.length > 0 ? (
+                                <List>
+                                  {operator.dependencies.map((dependency, index) => (
+                                    <ListItem key={`${dependency.id}-${index}`}>
+                                      {dependency.name}
+                                    </ListItem>
+                                  ))}
+                                </List>
+                              ) : (
+                                '—'
+                              )}
+                            </DescriptionListDescription>
+                          </DescriptionListGroup>
+                          <DescriptionListGroup>
+                            <DescriptionListTerm>{t('Exclusions')}</DescriptionListTerm>
+                            <DescriptionListDescription>
+                              {operator.exclusions.length > 0 ? (
+                                <List>
+                                  {operator.exclusions.map((exclusion, index) => (
+                                    <ListItem key={`${exclusion.id}-${index}`}>
+                                      {exclusion.name}
+                                    </ListItem>
+                                  ))}
+                                </List>
+                              ) : (
+                                '—'
+                              )}
+                            </DescriptionListDescription>
+                          </DescriptionListGroup>
+                        </DescriptionList>
+                      </GridItem>
+                    </Grid>
+                  </CardBody>
+                </Card>
+              </Tab>
+              <Tab
+                eventKey="cluster-health"
+                title={<TabTitleText>{t('Cluster health')}</TabTitleText>}
+              >
+                <div className="pf-v6-u-mt-md">
+                  <AddOnOperatorClusterHealth operator={operator} />
+                </div>
+              </Tab>
+            </Tabs>
           </PageSection>
         </>
       )}

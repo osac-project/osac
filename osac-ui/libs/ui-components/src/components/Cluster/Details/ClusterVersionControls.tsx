@@ -18,6 +18,7 @@ import {
 
 interface ClusterVersionControlsProps {
   cluster: Cluster;
+  readOnly?: boolean;
 }
 
 type UpgradeActionState =
@@ -38,13 +39,14 @@ const countCurrentWorkerNodes = (cluster: Cluster): number => {
   return count;
 };
 
-const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
+const ClusterVersionControls = ({ cluster, readOnly = false }: ClusterVersionControlsProps) => {
   const { t } = useTranslation();
   const reasonId = useId();
   const [openClusterId, setOpenClusterId] = useState<string>();
   const dialogOpen = openClusterId === cluster.id;
   const configuredVersionId = cluster.spec?.version?.id;
   const hideUpgradeControls =
+    readOnly ||
     cluster.status?.state === ClusterState.FAILED ||
     cluster.status?.state === ClusterState.DELETING ||
     cluster.status?.state === ClusterState.DELETE_FAILED;

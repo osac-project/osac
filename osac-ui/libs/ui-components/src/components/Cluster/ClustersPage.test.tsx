@@ -1,19 +1,23 @@
 import { create } from '@bufbuild/protobuf';
-import { type Transport, createRouterTransport } from '@connectrpc/connect';
-import { screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { Code, ConnectError, type Transport, createRouterTransport } from '@connectrpc/connect';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AddOnOperatorInstallState,
   Capabilities,
   type Cluster,
+  ClusterCatalogItemSchema,
   ClusterSchema,
   ClusterVersionSchema,
   ClusterVersionState,
   ClusterVersions,
   Clusters,
+  type ClustersListRequest,
   ProjectSchema,
   ProjectState,
   Projects,
+  SelfSubjectAccessReviews,
 } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
@@ -73,6 +77,9 @@ const createTransport = (
     createRouterTransport((router) => {
       router.service(Capabilities, {
         get: () => ({ enabledServices: [] }),
+      });
+      router.service(SelfSubjectAccessReviews, {
+        create: () => ({ object: { status: { allowed: true } } }),
       });
       router.service(Clusters, {
         list: (req) => {
@@ -307,5 +314,152 @@ describe('ClustersPage', () => {
     expect(screen.getByRole('button', { name: 'Status' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cluster version' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Filter clusters by name' })).toHaveValue('');
+  });
+});
+
+describe('Authorized cluster operator inspection', () => {
+  const failure = create(ClusterSchema, {
+    id: 'last-cluster',
+    metadata: { name: 'last-cluster', tenant: 'tenant-a' },
+    spec: { catalogItem: { id: 'permitted', name: 'GPU catalog' } },
+    status: {
+      addOnOperators: [
+        { name: 'gpu-driver', state: AddOnOperatorInstallState.FAILED },
+        { name: 'node-discovery', state: AddOnOperatorInstallState.INSTALLED },
+      ],
+    },
+  });
+
+  it('pages through server results and filters before paging to find a later failure', async () => {
+    const clusters = [
+      ...Array.from({ length: 10 }, (_, index) => makeCluster(`cluster-${index + 1}`, 'v4.17')),
+      failure,
+    ];
+    const failureFilter = 'this.status.add_on_operators.exists(operator, operator.state == 4)';
+    const list = vi.fn((req: ClustersListRequest) => {
+      const matches = req.filter === failureFilter ? [failure] : clusters;
+      const offset = req.offset ?? 0;
+      const items = matches.slice(offset, offset + (req.limit ?? matches.length));
+      return { items, total: matches.length };
+    });
+    const { user } = renderWithProviders(<ClustersPage readOnly />, {
+      transportOverrides: { onClusterList: list },
+    });
+
+    await screen.findByRole('link', { name: 'cluster-1' });
+    await user.click(screen.getByRole('button', { name: 'List view' }));
+    expect(screen.getByText('11', { selector: 'b' })).toBeInTheDocument();
+    expect(screen.queryByText('gpu-driver')).not.toBeInTheDocument();
+    expect(screen.queryByText('Create cluster')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /next page/i }));
+    expect(await screen.findByText('gpu-driver')).toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 10, offset: 10 }));
+    const failureRow = screen.getByRole('row', { name: /last-cluster/ });
+    expect(within(failureRow).getByText('Failed')).toBeInTheDocument();
+    expect(within(failureRow).getByText('GPU catalog')).toBeInTheDocument();
+    expect(within(failureRow).getByText('tenant-a')).toBeInTheDocument();
+    expect(within(failureRow).queryByText('node-discovery')).not.toBeInTheDocument();
+    expect(within(failureRow).getByRole('link', { name: 'last-cluster' })).toHaveAttribute(
+      'href',
+      '/clusters/last-cluster',
+    );
+    expect(within(failureRow).queryByRole('button')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Operator failures only' }));
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ filter: failureFilter, limit: 10, offset: 0 }),
+      ),
+    );
+    expect(await screen.findByText('gpu-driver')).toBeInTheDocument();
+    expect(screen.getByText('1', { selector: 'b' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Operator failures only' }));
+    expect(await screen.findByRole('link', { name: 'cluster-1' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Card view' }));
+  });
+
+  it('intersects the tenant and all authorized catalog pages in the server query', async () => {
+    const outsideTenant = create(ClusterSchema, {
+      id: 'outside-tenant',
+      metadata: { name: 'outside-tenant', tenant: 'tenant-b' },
+      spec: failure.spec,
+      status: failure.status,
+    });
+    const outsideCatalog = create(ClusterSchema, {
+      id: 'outside-catalog',
+      metadata: { name: 'outside-catalog', tenant: 'tenant-a' },
+      spec: { catalogItem: { id: 'restricted', name: 'Restricted catalog' } },
+      status: failure.status,
+    });
+    const catalog = vi.fn(({ offset }: { offset?: number }) => ({
+      items: [
+        create(ClusterCatalogItemSchema, { id: offset === 1 ? 'permitted' : 'other-permitted' }),
+      ],
+      total: 2,
+      size: 1,
+    }));
+    const list = vi.fn(({ filter }: ClustersListRequest) => {
+      const tenantScoped = filter?.includes('this.metadata.tenant == "tenant-a"');
+      const catalogScoped = filter?.includes(
+        'this.spec.catalog_item.id in ["other-permitted", "permitted"]',
+      );
+      const items = [
+        failure,
+        ...(!tenantScoped ? [outsideTenant] : []),
+        ...(!catalogScoped ? [outsideCatalog] : []),
+      ];
+      return { items, total: items.length };
+    });
+    renderWithProviders(<ClustersPage />, {
+      session: { role: 'tenant-admin', tenantId: 'tenant-a' },
+      transportOverrides: { onClusterList: list, onClusterCatalogItemList: catalog },
+    });
+
+    expect(await screen.findByRole('link', { name: 'last-cluster' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'outside-tenant' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'outside-catalog' })).not.toBeInTheDocument();
+    expect(catalog.mock.calls.map(([request]) => request.offset)).toEqual([0, 1]);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('1', { selector: 'b' })).toBeInTheDocument();
+  });
+
+  it('does not query clusters or catalog items when the server denies List', async () => {
+    const list = vi.fn();
+    const catalog = vi.fn();
+    renderWithProviders(<ClustersPage />, {
+      session: { role: 'tenant-admin' },
+      transportOverrides: {
+        onClusterList: list,
+        onClusterCatalogItemList: catalog,
+        onSelfSubjectAccessReview: () => ({ object: { status: { allowed: false } } }),
+      },
+    });
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it('announces a list error and retries into an empty state', async () => {
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const list = vi.fn(async () => {
+      if (list.mock.calls.length === 1) {
+        await pending;
+        throw new ConnectError('clusters unavailable', Code.Unavailable);
+      }
+      return { items: [], total: 0 };
+    });
+    const { user } = renderWithProviders(<ClustersPage readOnly />, {
+      transportOverrides: { onClusterList: list },
+    });
+    expect(await screen.findByRole('progressbar')).toBeInTheDocument();
+    act(release);
+    expect(await screen.findByRole('alert')).toHaveTextContent('clusters unavailable');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'No clusters found' })).toBeInTheDocument();
   });
 });

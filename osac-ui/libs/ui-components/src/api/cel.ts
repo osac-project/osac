@@ -48,6 +48,8 @@ export interface CelBuilder<T> {
   and: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T> | EmptyCelFilter;
   /** Matches when any predicate matches. Emits `false` when no predicates are supplied. */
   or: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T>;
+  /** Negates a predicate. */
+  not: (filter: CelFilter<T>) => CelFilter<T>;
   /** Parenthesizes an expression to preserve its precedence when composing filters. */
   group: (filter: CelFilter<T> | EmptyCelFilter) => CelFilter<T> | EmptyCelFilter;
 }
@@ -100,6 +102,17 @@ class CelField<Resource, Value> {
   /** Matches when a string field does not start with `value`. Emits `!field.startsWith(value)`. */
   public notStartsWith = (value: Value extends string ? string : never): CelFilter<Resource> =>
     asFilter<Resource>(`!${this.path}.startsWith(${toCelLiteral(value)})`);
+
+  /** Matches a repeated message field when one element satisfies the predicate. */
+  public some = (
+    predicate: (
+      element: CelBuilder<Value extends readonly (infer Item)[] ? Item : never>,
+    ) => CelFilter<Value extends readonly (infer Item)[] ? Item : never> | EmptyCelFilter,
+    variableName: string,
+  ): CelFilter<Resource> =>
+    asFilter<Resource>(
+      `${this.path}.exists(${variableName}, ${predicate(createCelBuilder(variableName)) || 'true'})`,
+    );
 
   /**
    * Matches when at least one element in an array field equals `value`.
@@ -164,10 +177,10 @@ class CelField<Resource, Value> {
  * Constructs CEL list filters from resource field paths. Both the path and the
  * literal type are checked against the TypeScript type generated from protobuf.
  */
-const createCelBuilder = <T>(): CelBuilder<T> => {
+const createCelBuilder = <T>(root = 'this'): CelBuilder<T> => {
   const builder: CelBuilder<T> = {
     field: <Path extends CelFieldPath<T>>(path: Path): CelField<T, CelFieldValue<T, Path>> =>
-      new CelField(`this.${toSnakeCase(path)}`),
+      new CelField(`${root}.${toSnakeCase(path)}`),
     and: (...predicates) => {
       const expressions = resolvePredicates(builder, predicates);
       return asFilter(expressions.join(' && '));
@@ -176,6 +189,7 @@ const createCelBuilder = <T>(): CelBuilder<T> => {
       const expressions = resolvePredicates(builder, predicates);
       return asFilter(expressions.length ? `(${expressions.join(' || ')})` : 'false');
     },
+    not: (filter) => asFilter(`!(${filter})`),
     group: (filter) => (filter === '' ? filter : asFilter(`(${filter})`)),
   };
   return builder;

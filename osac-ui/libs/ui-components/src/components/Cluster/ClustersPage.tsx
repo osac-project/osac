@@ -1,10 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  Checkbox,
   EmptyState,
   EmptyStateBody,
-  Gallery,
-  GalleryItem,
   Stack,
   StackItem,
   ToolbarContent,
@@ -15,9 +14,15 @@ import {
 } from '@patternfly/react-core';
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
-import { type Cluster, type ClusterVersion, ClusterVersions, Clusters } from '@osac/types';
+import {
+  type Cluster,
+  ClusterCatalogItems,
+  type ClusterVersion,
+  ClusterVersions,
+  Clusters,
+} from '@osac/types';
 import { type CelFilter } from '@osac/ui-components/api/cel';
-import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
@@ -26,47 +31,64 @@ import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import QueryErrorState from '@osac/ui-components/components/Resource/QueryErrorState';
+import UnauthorizedErrorState from '@osac/ui-components/components/Resource/UnauthorizedErrorState';
 import {
   SEARCH_PARAM,
   isNonEmptyArrayPageFilterValue,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
-import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import { buildClusterListFilter } from './ListPage/cluster-list-filter';
-import ClusterCard from './ListPage/ClusterCard';
 import { isClusterStatusFilter } from './ListPage/clusterDisplay';
-import { ClustersTable } from './ListPage/ClustersTable';
+import ClusterListResults from './ListPage/ClusterListResults';
 import ClusterStatusFilter from './ListPage/ClusterStatusFilter';
 import ClusterVersionFilter from './ListPage/ClusterVersionFilter';
 
 const STATUS_FILTER_PARAM = 'status';
 const CLUSTER_VERSION_FILTER_PARAM = 'clusterVersion';
 
+const OPERATOR_FAILURES_PARAM = 'operatorFailures';
+
 const CLUSTERS_LIST_VIEW_KEY = 'clusters-list';
 
-export const ClustersPage = () => {
+export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
-  const { projects, setProjects } = useSession();
+  const { projects, setProjects, role, tenantId } = useSession();
+  const {
+    allowed,
+    isLoading: checkingAccess,
+    error: accessError,
+  } = usePermissions(Clusters, 'list');
+  const scopeToCatalog = role === 'tenant-admin';
+  const canInspect = readOnly || scopeToCatalog;
+  const catalog = useListAllResources(ClusterCatalogItems, undefined, {
+    enabled: allowed && scopeToCatalog && Boolean(tenantId),
+  });
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [statusFilters, toggleStatusFilter, clearStatusFilters] = useArrayPageFilter(
     STATUS_FILTER_PARAM,
     isClusterStatusFilter,
   );
 
-  const [viewType] = useViewType(CLUSTERS_LIST_VIEW_KEY);
+  const [operatorFailures, setOperatorFailures] = usePageFilter(OPERATOR_FAILURES_PARAM);
+  const operatorFailuresOnly = canInspect && operatorFailures === 'true';
   const [searchResetKey, setSearchResetKey] = useState(0);
 
   const {
     data: clusterVersionReply,
     error: versionLoadError,
     isLoading: versionsLoading,
-  } = useListAllResources(ClusterVersions, CLUSTER_VERSION_ALL_STATES_LIST_FILTER);
+    refetch: refetchVersions,
+  } = useListAllResources(ClusterVersions, CLUSTER_VERSION_ALL_STATES_LIST_FILTER, {
+    enabled: allowed,
+  });
   const clusterVersions = useMemo(() => clusterVersionReply?.items ?? [], [clusterVersionReply]);
 
   const [versionFilterParams, toggleVersionFilter, clearVersionFilter] = useArrayPageFilter(
@@ -97,20 +119,30 @@ export const ClustersPage = () => {
         search,
         status: statusFilters,
         observedVersions,
+        operatorFailuresOnly,
+        tenant: scopeToCatalog ? tenantId : undefined,
+        catalogItemIds: scopeToCatalog
+          ? (catalog.data?.items ?? []).map(({ id }) => id)
+          : undefined,
       }),
-    [observedVersions, search, statusFilters, projectFilter],
+    [
+      catalog.data,
+      observedVersions,
+      operatorFailuresOnly,
+      projectFilter,
+      scopeToCatalog,
+      search,
+      statusFilters,
+      tenantId,
+    ],
   );
 
-  const {
-    data,
-    isLoading: clustersLoading,
-    isPlaceholderData,
-    error: clusterError,
-  } = useListResource(Clusters, { filter: listFilter });
-
-  const clusters = data?.items ?? [];
-  const pageError = clusterError || (hasVersionFilter ? versionLoadError : undefined);
-  const pageLoading = clustersLoading || isPlaceholderData || (hasVersionFilter && versionsLoading);
+  const pageError =
+    accessError ||
+    (scopeToCatalog ? catalog.error : undefined) ||
+    (hasVersionFilter ? versionLoadError : undefined);
+  const catalogLoading = scopeToCatalog && (catalog.isLoading || catalog.isPlaceholderData);
+  const pageLoading = checkingAccess || catalogLoading || (hasVersionFilter && versionsLoading);
 
   const clusterVersionBySemver = useMemo(() => {
     const versionsBySemver = new Map<string, ClusterVersion>();
@@ -135,9 +167,12 @@ export const ClustersPage = () => {
   );
 
   const isFiltered = Boolean(
-    search.trim() || projects.length || statusFilters?.length || hasVersionFilter,
+    search.trim() ||
+    projects.length ||
+    statusFilters?.length ||
+    hasVersionFilter ||
+    operatorFailuresOnly,
   );
-  const showEmptyState = !pageLoading && !pageError && clusters.length === 0;
 
   const clearAllFilters = () => {
     setProjects([]);
@@ -150,6 +185,7 @@ export const ClustersPage = () => {
           next.delete(PROJECT_FILTER_PARAM);
           next.delete(STATUS_FILTER_PARAM);
           next.delete(CLUSTER_VERSION_FILTER_PARAM);
+          next.delete(OPERATOR_FAILURES_PARAM);
           return next;
         },
         { replace: true },
@@ -163,21 +199,30 @@ export const ClustersPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No clusters match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project, status, cluster version, or search term.')}
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Change or clear your filters to see more clusters.')}</EmptyStateBody>
     </EmptyState>
   );
+
+  if (!checkingAccess && !accessError && (!allowed || (scopeToCatalog && !tenantId))) {
+    return <UnauthorizedErrorState headingLevel="h1" />;
+  }
 
   return (
     <ListPage
       title={t('Clusters')}
-      description={t('OpenShift clusters provisioned for your organization.')}
+      description={
+        readOnly
+          ? t('Inspect add-on operator installation outcomes across clusters.')
+          : t('OpenShift clusters provisioned for your organization.')
+      }
       error={pageError}
       actions={
-        <CreateButton service={Clusters} to="/clusters/create">
-          {t('Create cluster')}
-        </CreateButton>
+        !readOnly &&
+        allowed && (
+          <CreateButton service={Clusters} to="/clusters/create">
+            {t('Create cluster')}
+          </CreateButton>
+        )
       }
     >
       <Stack hasGutter>
@@ -213,6 +258,16 @@ export const ClustersPage = () => {
                   aria-label={t('Filter clusters by name')}
                 />
               </ToolbarFilter>
+              {canInspect && (
+                <ToolbarItem>
+                  <Checkbox
+                    id="cluster-operator-failures"
+                    label={t('Operator failures only')}
+                    isChecked={operatorFailuresOnly}
+                    onChange={(_event, checked) => setOperatorFailures(checked ? 'true' : '')}
+                  />
+                </ToolbarItem>
+              )}
               <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
                   <ViewSwitcher pageKey={CLUSTERS_LIST_VIEW_KEY} />
@@ -222,24 +277,39 @@ export const ClustersPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={pageLoading} error={pageError}>
-            {showEmptyState ? (
-              emptyState
-            ) : viewType === 'cards' ? (
-              <Gallery hasGutter minWidths={{ default: '400px' }} maxWidths={{ default: '400px' }}>
-                {clusters.map((cluster) => (
-                  <GalleryItem key={cluster.id}>
-                    <ClusterCard
-                      cluster={cluster}
-                      clusterVersion={resolveClusterVersion(cluster)}
-                    />
-                  </GalleryItem>
-                ))}
-              </Gallery>
-            ) : (
-              <ClustersTable clusters={clusters} resolveClusterVersion={resolveClusterVersion} />
-            )}
-          </ListPageBody>
+          {pageError ? (
+            <div role="alert">
+              <QueryErrorState
+                error={pageError}
+                title={t('Could not load clusters')}
+                onRetry={
+                  accessError
+                    ? undefined
+                    : () => {
+                        if (catalog.error) {
+                          void catalog.refetch();
+                        }
+                        if (hasVersionFilter && versionLoadError) {
+                          void refetchVersions();
+                        }
+                      }
+                }
+              />
+            </div>
+          ) : catalogLoading || checkingAccess ? (
+            <ListPageBody isLoading />
+          ) : (
+            <ClusterListResults
+              key={listFilter}
+              filter={listFilter}
+              viewKey={CLUSTERS_LIST_VIEW_KEY}
+              resolveClusterVersion={resolveClusterVersion}
+              readOnly={readOnly}
+              showOperatorStatus={canInspect}
+              loading={pageLoading}
+              emptyState={emptyState}
+            />
+          )}
         </StackItem>
       </Stack>
     </ListPage>

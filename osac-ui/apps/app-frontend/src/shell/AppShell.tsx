@@ -338,6 +338,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
+        <Route
+          path="/clusters/*"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <ClusterRoutes />
+              </ServiceRoute>
+            </ShellRoute>
+          }
+        />
         {role !== 'admin' && (
           <>
             <Route
@@ -346,16 +356,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
                 <ShellRoute>
                   <ServiceRoute service={ServiceTier.VMAAS}>
                     <VmRoutes />
-                  </ServiceRoute>
-                </ShellRoute>
-              }
-            />
-            <Route
-              path="/clusters/*"
-              element={
-                <ShellRoute>
-                  <ServiceRoute service={ServiceTier.CAAS}>
-                    <ClusterRoutes />
                   </ServiceRoute>
                 </ShellRoute>
               }

@@ -1,8 +1,48 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { Secrets } from '@osac/types';
+import { Clusters, Secrets } from '@osac/types';
+import type { ClustersListRequest } from '@osac/types';
 
 import { useApiFetch } from '../api-context';
+import { useListResource } from '../use-resource';
+
+export const useClusters = (
+  request: Pick<ClustersListRequest, 'filter' | 'limit' | 'offset'>,
+  enabled: boolean,
+  refetchInterval?: false,
+) =>
+  useListResource(Clusters, request, {
+    enabled,
+    ...(refetchInterval === false ? { refetchInterval } : {}),
+  });
+
+const CLUSTER_PAGE_SIZE = 10;
+
+export const useClusterPage = (filter: string | undefined, enabled: boolean) => {
+  const [page, setPage] = useState(1);
+  const query = useClusters(
+    { filter, limit: CLUSTER_PAGE_SIZE, offset: (page - 1) * CLUSTER_PAGE_SIZE },
+    enabled,
+  );
+  const total = query.data?.total ?? 0;
+  const lastPage = Math.max(1, Math.ceil(total / CLUSTER_PAGE_SIZE));
+  const pageOutOfRange = Boolean(query.data && !query.isPlaceholderData && page > lastPage);
+
+  useEffect(() => {
+    if (pageOutOfRange) {
+      setPage(lastPage);
+    }
+  }, [lastPage, pageOutOfRange]);
+
+  return {
+    ...query,
+    loading: query.isLoading || query.isPlaceholderData || pageOutOfRange,
+    page,
+    perPage: CLUSTER_PAGE_SIZE,
+    setPage,
+    total,
+  };
+};
 
 const triggerDownload = (content: string, filename: string) => {
   const blob = new Blob([content], { type: 'application/octet-stream' });

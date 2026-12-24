@@ -360,6 +360,28 @@ cudn-evpn:
     osac-installer/charts/osac/templates/networking/cudn-evpn-registration.yaml}"
   - '!**/*.md'
 
+# What the VMaaS Netris VAST suite tests in a way no other job does: the VAST provider, the storage dispatch that calls it,
+# the VAST parts of the CSI charts and driver, and the VM storage tests. The other providers' roles are not here (this lab
+# has none of them), nor is the VM code, which the `vmaas` filter covers.
+vast-storage:
+  - "{.github/workflows/e2e-pr-vmaas-netris-vast.yml,\
+    fulfillment-service/internal/controllers/tenant/tenant_storage_onboarding.go,\
+    osac-aap/collections/ansible_collections/osac/service/roles/storage_provider/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/tenant_storage_class/**,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/vast_storage/**,\
+    osac-aap/playbook_osac_*_tenant_cluster_storage.yml,\
+    osac-aap/playbook_osac_*_tenant_storage_backend.yml,\
+    osac-csi-driver/charts/csi-backends/templates/vast-*.yaml,\
+    osac-csi-driver/charts/csi-driver/templates/vast-*.yaml,\
+    osac-csi-driver/pkg/driver/node_vast.go,\
+    osac-operator/internal/controller/storage_*.go,\
+    osac-operator/internal/controller/vast_*.go,\
+    tests/e2e/storage/setup.py,\
+    tests/e2e/storage/test_tenant_storage_lifecycle.py,\
+    tests/e2e/storage/vmaas/**}"
+  - '!**/*.md'
+  - '!**/*_test.go'
+
 # --- E2E full-install gating (used by .github/e2e-policy.yml) ---
 # Which changes need an E2E run. Deliberately NOT named `code`: that key
 # belongs to unit-tests.yml/integration-tests.yml and has different semantics

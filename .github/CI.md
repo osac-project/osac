@@ -106,8 +106,8 @@ routed pool. They send no traffic and skip when the metering echo adapter cannot
 ## VMaaS Netris VAST
 
 The VMaaS Netris VAST suite deploys the VMaaS Netris lab on a larger box (`m5n.metal`) that also runs the lab VAST appliance. It
-runs only `test_vmaas_networking_storage.py`, not the regular VMaaS networking tests: VM disks on the NFS and block tiers, and an NFS mount
-from the guest through its NAT gateway. It is manual-only: start it with `/test vmaas-netris-vast`.
+runs only the storage tests (`tests/e2e/storage/vmaas/`), not the regular VMaaS networking tests: VM disks on the NFS and block tiers,
+and a file that two guests share over NFS through their NAT gateway. It is manual-only: start it with `/test vmaas-netris-vast`.
 
 ## Stretched VMaaS/BMaaS networking
 

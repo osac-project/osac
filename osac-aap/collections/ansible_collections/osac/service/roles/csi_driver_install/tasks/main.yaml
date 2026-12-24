@@ -270,56 +270,6 @@
     - _csi_driver_install_dispatched_servable | length > 0
   no_log: true
 
-# The controller verifies fulfillment and its issuer with the CA bundle, which
-# the chart mounts from the driver namespace as a required volume. trust-manager
-# writes the bundle only into the platform namespaces (the Bundle's
-# namespaceSelector in osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh
-# lists the release, OSAC and Keycloak namespaces), so copy its key across
-# on every dispatch, like the credential Secret above. The bundle is public
-# material, so these tasks need no no_log.
-- name: Read the fulfillment CA bundle ConfigMap
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: ConfigMap
-    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
-    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
-  register: _csi_driver_install_ca_bundle_info
-  when:
-    - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_servable | length > 0
-
-- name: Require the fulfillment CA bundle in the platform namespace
-  ansible.builtin.fail:
-    msg: >-
-      CA ConfigMap {{ csi_driver_install_fulfillment_credentials_namespace }}/{{ csi_driver_install_fulfillment_ca_bundle_config_map }}
-      is missing or has no non-empty key {{ csi_driver_install_fulfillment_ca_bundle_key }}. The hub
-      driver verifies fulfillment with this trust-manager bundle.
-  when:
-    - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_servable | length > 0
-    - >-
-      (_csi_driver_install_ca_bundle_info.resources | default([])) | length == 0
-      or ((_csi_driver_install_ca_bundle_info.resources[0].data | default({}, true))[csi_driver_install_fulfillment_ca_bundle_key]
-          | default('')) | length == 0
-
-- name: Copy the fulfillment CA bundle into the driver namespace
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
-        namespace: "{{ csi_driver_install_namespace }}"
-        labels:
-          app.kubernetes.io/managed-by: osac-aap
-      data: >-
-        {{ {csi_driver_install_fulfillment_ca_bundle_key:
-            _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]} }}
-  when:
-    - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_servable | length > 0
-
 
 # Convergence pre-check (lock-free). Read the currently-deployed csi-driver
 # release and decide whether this dispatch would change anything at all: same
@@ -425,25 +375,22 @@
           {% endif -%}
           {{ _ns.ok | bool }}
 
-# The driver reads the credential Secret file and the CA bundle file once at
-# startup, so a rotated credential or bundle copied onto a converged release
-# would never reach the running controller: the Helm upgrade that would
-# restart the pods is skipped. To close that gap in a retry-safe way, the
-# controller's pod template records what it was last started with: the
-# source Secret's resourceVersion, and a sha256 of the CA bundle content.
-# The bundle is keyed on its content rather than the ConfigMap's
-# resourceVersion because trust-manager can rewrite the ConfigMap without
-# changing the bundle, and identical content must never restart anything.
-# Every converged dispatch compares both records with the sources read above:
-# when either differs — a rotation the running pods never picked up, a failed
-# restart from an earlier dispatch, or missing records after a Helm upgrade
-# replaced the template — one patch updates both annotations, so one rotation
-# is one rollout and the pods re-read both files. Keying on the comparison
-# rather than the copy tasks' changed status makes a failed patch retry
-# cleanly: the next dispatch sees the stale record again and patches once
-# more. When both records match, the pods keep running undisturbed. The
-# annotations are dropped by the next Helm upgrade, which is harmless: an
-# upgrade restarts the pods regardless.
+# The driver reads the credential Secret file once at startup, so a rotated
+# credential copied onto a converged release would never reach the running
+# controller: the Helm upgrade that would restart the pods is skipped. To
+# close that gap in a retry-safe way, the controller's pod template records
+# the identity (the source Secret's resourceVersion) of the credential it
+# was last started with. Every converged dispatch compares that recorded
+# identity with the source Secret read above: when they differ — a rotation
+# the running pods never picked up, a failed restart from an earlier
+# dispatch, or a missing record after a Helm upgrade replaced the template —
+# the comparison still fires, so patching the template annotation rolls the
+# pods and they re-read the credential. Keying on the comparison rather
+# than the copy task's changed status makes a failed patch retry cleanly:
+# the next dispatch sees the stale record again and patches once more. When
+# the record matches, the pods keep running undisturbed. The annotation is
+# dropped by the next Helm upgrade, which is harmless: an upgrade restarts
+# the pods regardless.
 - name: Read the controller Deployment on a converged dispatch
   kubernetes.core.k8s_info:
     api_version: apps/v1
@@ -489,19 +436,7 @@
     - _csi_driver_install_converged | default(false)
     - _csi_driver_install_controller_for_rotation.resources | default([]) | length != 1
 
-# Both records are compared as strings, and the sha256: prefix keeps the
-# digest one: templating can turn an all-digit value into a number, which
-# would never equal the string annotation and restart on every dispatch.
-- name: Restart the controller when its recorded credential or CA bundle lags the source
-  vars:
-    _csi_driver_install_recorded: >-
-      {{ _csi_driver_install_controller_for_rotation.resources[0].spec.template.metadata.annotations
-         | default({}, true) }}
-    _csi_driver_install_credentials_version: >-
-      {{ _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion | string }}
-    _csi_driver_install_ca_bundle_digest: >-
-      sha256:{{ _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]
-                | hash('sha256') }}
+- name: Restart the controller when its recorded credential identity lags the source Secret
   kubernetes.core.k8s:
     state: patched
     definition:
@@ -514,18 +449,17 @@
         template:
           metadata:
             annotations:
-              osac.openshift.io/fulfillment-credentials-version: "{{ _csi_driver_install_credentials_version }}"
-              osac.openshift.io/fulfillment-ca-bundle-digest: "{{ _csi_driver_install_ca_bundle_digest }}"
+              osac.openshift.io/fulfillment-credentials-version: >-
+                {{ _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion }}
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
     - _csi_driver_install_converged | default(false)
     - _csi_driver_install_controller_for_rotation.resources | default([]) | length == 1
     - >-
-      (_csi_driver_install_recorded.get('osac.openshift.io/fulfillment-credentials-version') | default('') | string)
-      != (_csi_driver_install_credentials_version | string)
-      or (_csi_driver_install_recorded.get('osac.openshift.io/fulfillment-ca-bundle-digest') | default(''))
-      != _csi_driver_install_ca_bundle_digest
+      ((_csi_driver_install_controller_for_rotation.resources[0].spec.template.metadata.annotations
+        | default({})).get('osac.openshift.io/fulfillment-credentials-version') | default(''))
+      != _csi_driver_install_fulfillment_secret_info.resources[0].metadata.resourceVersion
 
 # Skipped entirely when zero csi-driver-servable providers are dispatched, and
 # when a dispatch is already fully converged (see the pre-check above). The
@@ -714,8 +648,9 @@
             vendorControllers: "{{ _csi_driver_install_controller_vendor_sockets }}"
             # The hub driver always talks to the real fulfillment service:
             # allowStub false makes the chart reject rendering without it.
-            # The credential Secret and the CA bundle ConfigMap were copied
-            # into the driver namespace above.
+            # Credentials were copied into the driver namespace above; the CA
+            # bundle ConfigMap is trust-manager propagated into every
+            # namespace, including the driver's.
             fulfillment: "{{ _csi_driver_install_expected_fulfillment }}"
           node:
             vendorSockets: "{{ _csi_driver_install_node_vendor_sockets }}"

@@ -1,6 +1,6 @@
 """Billing journeys of the Netris VMaaS suite. `test_vmaas_networking.py` runs them on its own resources.
 
-They send no traffic. Each one needs the metering echo adapter and skips without it (`billing_metering`).
+They send no traffic. Each one needs the metering echo adapter and skips without it (`billing_collector`).
 
 ExternalIP allocation: the allocation meter bills an ExternalIP while it is ALLOCATED and through
 DELETING until it is physically deleted (osac-metering ``0001-meters.yaml``),

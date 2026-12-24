@@ -32,7 +32,7 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
-from tests.e2e.core.metering import MeteringCollector
+from tests.e2e.core.metering import MeteringCollector, metering_collector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
@@ -1070,11 +1070,5 @@ def metering(metering_adapter_url: str, jwt_tenant: str) -> Iterator[MeteringCol
     aggregates every tenant's topics, so only the value catches an
     event published to the wrong tenant.
     """
-    collector = MeteringCollector(base_url=metering_adapter_url)
-    collector.with_tenant(jwt_tenant)
-    collector.start()
-    yield collector
-    try:
-        collector.verify()
-    finally:
-        collector.stop()
+    with metering_collector(metering_adapter_url, jwt_tenant) as collector:
+        yield collector

@@ -491,6 +491,51 @@
           -- installed chart is still: {{ _driver_release_after_bump.status.chart }}
         success_msg: "Chart version bump correctly triggered a real Helm upgrade"
 
+# ── Test 4.1: A changed image override on an otherwise converged release
+# triggers a real upgrade, at the same chart version ──
+- name: "CSI Driver Install - Image override change triggers upgrade"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_tiers:
+      - name: default
+        protocol: nfs
+        provider: vast
+
+  tasks:
+    - name: Read the csi-driver release before the image change
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_image
+
+    - name: Call csi_driver_install role with an image override
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+      vars:
+        csi_driver_install_image:
+          tag: image-override-test
+
+    - name: Read the csi-driver release after the image change
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_image
+
+    - name: Assert the image change was rolled out
+      ansible.builtin.assert:
+        that:
+          - _driver_release_after_image.status.revision | int > _driver_release_before_image.status.revision | int
+          - _driver_release_after_image.status['values'].image.tag == 'image-override-test'
+        fail_msg: >-
+          A changed csi_driver_install_image left the release unchanged:
+          {{ _driver_release_before_image.status.revision }} ->
+          {{ _driver_release_after_image.status.revision }},
+          image {{ _driver_release_after_image.status['values'].image | default({}) }}
+        success_msg: "A changed image override correctly triggered a real Helm upgrade"
+
 # ── Test 4.5: A dispatch mixing the node-local lvms provider with a network
 # vendor adds the "lvms=none" attach no-op route without touching vendor
 # wiring: no csi-backends Service read, no vendor node plugin, no vendors.*

@@ -522,7 +522,8 @@ aap:
       ref: oci://ghcr.io/osac-project/charts/csi-driver
       version: ""
       # Optional image override for the hub VMaaS install (csi_driver_install).
-      # Empty fields keep the chart's own image.
+      # An empty field keeps the image the release already has (the chart's own
+      # on a first install); clearing an override does not restore the chart's.
       image:
         repository: ""
         tag: ""

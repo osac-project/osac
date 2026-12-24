@@ -21,8 +21,11 @@ csi_driver_install_chart_ref: >-
      | default(csi_driver_install_chart_registry ~ '/csi-driver', true) }}
 csi_driver_install_chart_version: "{{ lookup('env', 'OSAC_CSI_DRIVER_CHART_VERSION') }}"
 # Optional csi-driver image override (aap.csiCharts.driver.image), from
-# OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. Empty fields keep the
-# chart's own; E2E uses it to run the image built from the commit under test.
+# OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. Only the fields set
+# are sent; the install reuses the release's values, so an empty field keeps
+# the image the release already has (the chart's own on a first install), and
+# clearing an override does not restore the chart's. E2E uses it to run the
+# image built from the commit under test.
 csi_driver_install_image: >-
   {{ {'repository': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_REPOSITORY'),
       'tag': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_TAG'),

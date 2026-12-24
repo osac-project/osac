@@ -315,7 +315,8 @@
       ansible.builtin.set_fact:
         _csi_driver_install_precheck_status: "{{ _csi_driver_install_precheck_release_info.status | default(none, true) }}"
 
-    # True only when the deployed release is at the pinned chart version, every
+    # True only when the deployed release is at the pinned chart version, carries
+    # every image field csi_driver_install_image sets, every
     # dispatched network vendor is already enabled with the exact controller and
     # node vendorSockets it would be assigned now, a dispatched lvms provider
     # already carries its "none" attach route, and the deployed fulfillment
@@ -355,6 +356,11 @@
           {% if (_controller.get('fulfillment') or {}) != _csi_driver_install_expected_fulfillment -%}
           {% set _ns.ok = false -%}
           {% endif -%}
+          {% for _key, _want in csi_driver_install_image.items() -%}
+          {% if (_values.get('image') or {}).get(_key) != _want -%}
+          {% set _ns.ok = false -%}
+          {% endif -%}
+          {% endfor -%}
           {% if 'lvms' in _csi_driver_install_dispatched_servable and _ctrl.get('lvms') != 'none' -%}
           {% set _ns.ok = false -%}
           {% endif -%}

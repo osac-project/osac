@@ -84,13 +84,6 @@ const getAdminNav = (t: TFunction): NavRow[] => [
     children: [
       {
         kind: 'link',
-        id: 'clusters',
-        label: t('Clusters'),
-        path: '/clusters',
-        service: ServiceTier.CAAS,
-      },
-      {
-        kind: 'link',
         id: 'add-on-operators',
         label: t('Add-on operators'),
         path: '/admin/infrastructure/add-on-operators',

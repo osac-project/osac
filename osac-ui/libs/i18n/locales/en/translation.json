@@ -773,7 +773,6 @@
   "Ingress endpoint": "Ingress endpoint",
   "Ingress rules": "Ingress rules",
   "Inherit": "Inherit",
-  "Inspect add-on operator installation outcomes across clusters.": "Inspect add-on operator installation outcomes across clusters.",
   "Installation failure for {{cluster}}": "Installation failure for {{cluster}}",
   "Installation status counts": "Installation status counts",
   "Installation status counts for {{operator}}": "Installation status counts for {{operator}}",

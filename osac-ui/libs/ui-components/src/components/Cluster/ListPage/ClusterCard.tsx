@@ -14,16 +14,10 @@ import { ClusterStatusLabel } from './ClusterStatusLabel';
 interface ClusterCardProps {
   cluster: Cluster;
   clusterVersion?: ClusterVersion;
-  readOnly?: boolean;
   showOperatorStatus?: boolean;
 }
 
-const ClusterCard = ({
-  cluster,
-  clusterVersion,
-  readOnly = false,
-  showOperatorStatus = false,
-}: ClusterCardProps) => {
+const ClusterCard = ({ cluster, clusterVersion, showOperatorStatus = false }: ClusterCardProps) => {
   const { t } = useTranslation();
 
   const locked = cluster.status?.state === ClusterState.DELETING;
@@ -37,7 +31,7 @@ const ClusterCard = ({
     <InstanceCard
       kind="cluster"
       statusLabel={<ClusterStatusLabel state={cluster.status?.state} />}
-      actionMenu={readOnly || locked ? null : <ClusterActionsMenu cluster={cluster} />}
+      actionMenu={locked ? null : <ClusterActionsMenu cluster={cluster} />}
       title={
         <ResourceNameField
           resource={cluster}
@@ -48,11 +42,6 @@ const ClusterCard = ({
       body={<ClusterResources cluster={cluster} clusterVersion={clusterVersion} />}
       footer={
         <Flex direction={{ default: 'column' }} gap={{ default: 'gapSm' }}>
-          {readOnly && (
-            <FlexItem>
-              {t('Tenant')}: {cluster.metadata?.tenant || '—'}
-            </FlexItem>
-          )}
           {showOperatorStatus && (
             <FlexItem>
               <ClusterOperatorStatusCell cluster={cluster} />
@@ -81,19 +70,17 @@ const ClusterCard = ({
         </Flex>
       }
       actionButton={
-        !readOnly && (
-          <Button
-            variant="primary"
-            isBlock
-            component="a"
-            href={canOpenConsole ? consoleUrl : undefined}
-            target="_blank"
-            rel="noopener noreferrer"
-            isDisabled={!canOpenConsole}
-          >
-            {t('Console')}
-          </Button>
-        )
+        <Button
+          variant="primary"
+          isBlock
+          component="a"
+          href={canOpenConsole ? consoleUrl : undefined}
+          target="_blank"
+          rel="noopener noreferrer"
+          isDisabled={!canOpenConsole}
+        >
+          {t('Console')}
+        </Button>
       }
     />
   );

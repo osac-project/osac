@@ -57,7 +57,7 @@ const OPERATOR_FAILURES_PARAM = 'operatorFailures';
 
 const CLUSTERS_LIST_VIEW_KEY = 'clusters-list';
 
-export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
+export const ClustersPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
   const { projects, setProjects, role, tenantId } = useSession();
@@ -67,7 +67,6 @@ export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
     error: accessError,
   } = usePermissions(Clusters, 'list');
   const scopeToCatalog = role === 'tenant-admin';
-  const canInspect = readOnly || scopeToCatalog;
   const catalog = useListAllResources(ClusterCatalogItems, undefined, {
     enabled: allowed && scopeToCatalog && Boolean(tenantId),
     refetchInterval: 60_000,
@@ -79,7 +78,7 @@ export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
   );
 
   const [operatorFailures, setOperatorFailures] = usePageFilter(OPERATOR_FAILURES_PARAM);
-  const operatorFailuresOnly = canInspect && operatorFailures === 'true';
+  const operatorFailuresOnly = scopeToCatalog && operatorFailures === 'true';
   const [searchResetKey, setSearchResetKey] = useState(0);
 
   const {
@@ -211,14 +210,9 @@ export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
   return (
     <ListPage
       title={t('Clusters')}
-      description={
-        readOnly
-          ? t('Inspect add-on operator installation outcomes across clusters.')
-          : t('OpenShift clusters provisioned for your organization.')
-      }
+      description={t('OpenShift clusters provisioned for your organization.')}
       error={pageError}
       actions={
-        !readOnly &&
         allowed && (
           <CreateButton service={Clusters} to="/clusters/create">
             {t('Create cluster')}
@@ -259,7 +253,7 @@ export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
                   aria-label={t('Filter clusters by name')}
                 />
               </ToolbarFilter>
-              {canInspect && (
+              {scopeToCatalog && (
                 <ToolbarItem>
                   <Checkbox
                     id="cluster-operator-failures"
@@ -305,8 +299,7 @@ export const ClustersPage = ({ readOnly = false }: { readOnly?: boolean }) => {
               filter={listFilter}
               viewKey={CLUSTERS_LIST_VIEW_KEY}
               resolveClusterVersion={resolveClusterVersion}
-              readOnly={readOnly}
-              showOperatorStatus={canInspect}
+              showOperatorStatus={scopeToCatalog}
               loading={pageLoading}
               emptyState={emptyState}
             />

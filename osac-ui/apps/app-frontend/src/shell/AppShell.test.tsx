@@ -327,14 +327,14 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeInTheDocument();
   });
 
-  it('offers an inspection-only cluster list to provider admins', async () => {
+  it('redirects provider admins from the cluster list to add-on operators', async () => {
     renderAppShell('/clusters');
 
-    expect(await screen.findByRole('heading', { name: 'Clusters', level: 1 })).toBeInTheDocument();
     expect(
-      await screen.findByRole('checkbox', { name: 'Operator failures only' }),
+      await screen.findByRole('heading', { name: 'Add-on operators', level: 1 }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Create cluster' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Clusters', level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Clusters' })).not.toBeInTheDocument();
   });
 
   it.each(['/clusters/create', '/clusters/create/catalog-id'])(

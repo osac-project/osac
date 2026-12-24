@@ -11,9 +11,14 @@ import { ResourceDetailHeader } from '../../Resource/ResourceDetailHeader';
 interface ClusterDetailViewProps {
   cluster: Cluster;
   readOnly?: boolean;
+  parent?: { to: string; label: string };
 }
 
-const ClusterDetailsPageContent = ({ cluster, readOnly = false }: ClusterDetailViewProps) => {
+const ClusterDetailsPageContent = ({
+  cluster,
+  readOnly = false,
+  parent,
+}: ClusterDetailViewProps) => {
   const { t } = useTranslation();
 
   return (
@@ -29,7 +34,7 @@ const ClusterDetailsPageContent = ({ cluster, readOnly = false }: ClusterDetailV
             >
               <FlexItem>
                 <ResourceDetailHeader
-                  parents={[{ to: '/clusters', label: t('Clusters') }]}
+                  parents={[parent ?? { to: '/clusters', label: t('Clusters') }]}
                   resourceName={cluster.metadata?.name ?? cluster.id}
                   titlePrefix={<CatalogItemIcon kind="cluster" isActive />}
                 />

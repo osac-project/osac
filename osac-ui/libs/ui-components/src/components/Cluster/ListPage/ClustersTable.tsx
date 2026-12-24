@@ -8,7 +8,6 @@ import { useTranslation } from '../../../hooks/useTranslation';
 
 interface ClustersTableProps {
   clusters: Cluster[];
-  readOnly?: boolean;
   showOperatorStatus?: boolean;
   resolveClusterVersion: (cluster: Cluster) => ClusterVersion | undefined;
 }
@@ -16,7 +15,6 @@ interface ClustersTableProps {
 export const ClustersTable = ({
   clusters,
   resolveClusterVersion,
-  readOnly = false,
   showOperatorStatus = false,
 }: ClustersTableProps) => {
   const { t } = useTranslation();
@@ -26,7 +24,6 @@ export const ClustersTable = ({
       name: t('Name'),
       status: t('Status'),
       project: t('Project'),
-      tenant: t('Tenant'),
       catalog: t('Catalog item'),
       operators: t('Operator failures'),
       configuration: t('Configuration'),
@@ -42,13 +39,12 @@ export const ClustersTable = ({
         <Tr>
           <Th>{columnLabels.name}</Th>
           <Th>{columnLabels.status}</Th>
-          {readOnly && <Th>{columnLabels.tenant}</Th>}
           <Th>{columnLabels.project}</Th>
           {showOperatorStatus && <Th>{columnLabels.catalog}</Th>}
           {showOperatorStatus && <Th>{columnLabels.operators}</Th>}
           <Th>{columnLabels.configuration}</Th>
           <Th>{columnLabels.created}</Th>
-          {!readOnly && <Th aria-label={columnLabels.actions} />}
+          <Th aria-label={columnLabels.actions} />
         </Tr>
       </Thead>
       <Tbody>
@@ -58,7 +54,6 @@ export const ClustersTable = ({
             cluster={cluster}
             clusterVersion={resolveClusterVersion(cluster)}
             columnLabels={columnLabels}
-            readOnly={readOnly}
             showOperatorStatus={showOperatorStatus}
           />
         ))}

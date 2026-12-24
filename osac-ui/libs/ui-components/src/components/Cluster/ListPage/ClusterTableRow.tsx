@@ -14,7 +14,6 @@ export type ClusterTableColumn =
   | 'name'
   | 'status'
   | 'project'
-  | 'tenant'
   | 'catalog'
   | 'operators'
   | 'configuration'
@@ -25,7 +24,6 @@ interface ClusterTableRowProps {
   cluster: Cluster;
   clusterVersion?: ClusterVersion;
   columnLabels: Record<ClusterTableColumn, string>;
-  readOnly?: boolean;
   showOperatorStatus?: boolean;
 }
 
@@ -33,7 +31,6 @@ export const ClusterTableRow = ({
   cluster,
   clusterVersion,
   columnLabels,
-  readOnly = false,
   showOperatorStatus = false,
 }: ClusterTableRowProps) => {
   const { t } = useTranslation();
@@ -54,7 +51,6 @@ export const ClusterTableRow = ({
       <Td dataLabel={columnLabels.status}>
         <ClusterStatusLabel state={cluster.status?.state} />
       </Td>
-      {readOnly && <Td dataLabel={columnLabels.tenant}>{cluster.metadata?.tenant || '—'}</Td>}
       <Td dataLabel={columnLabels.project}>{cluster.metadata?.project || t('Default')}</Td>
       {showOperatorStatus && (
         <Td dataLabel={columnLabels.catalog}>
@@ -70,11 +66,9 @@ export const ClusterTableRow = ({
         <ClusterResources cluster={cluster} clusterVersion={clusterVersion} />
       </Td>
       <Td dataLabel={columnLabels.created}>{formatClusterCreatedAt(cluster.metadata)}</Td>
-      {!readOnly && (
-        <Td dataLabel={columnLabels.actions} isActionCell>
-          {locked ? null : <ClusterActionsMenu cluster={cluster} />}
-        </Td>
-      )}
+      <Td dataLabel={columnLabels.actions} isActionCell>
+        {locked ? null : <ClusterActionsMenu cluster={cluster} />}
+      </Td>
     </Tr>
   );
 };

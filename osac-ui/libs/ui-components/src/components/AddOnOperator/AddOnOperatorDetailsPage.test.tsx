@@ -233,6 +233,10 @@ describe('Add-on operator cluster health', () => {
       await screen.findByRole('heading', { name: 'cluster-11', level: 1 }),
     ).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Add-on operators' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add-on operators' })).toHaveAttribute(
+      'href',
+      '/admin/infrastructure/add-on-operators',
+    );
     expect(screen.getByText(reason)).toBeVisible();
     expect(get).toHaveBeenCalledWith(expect.objectContaining({ id: 'cluster-11' }));
     expect(screen.queryByRole('button', { name: 'Download kubeconfig' })).not.toBeInTheDocument();

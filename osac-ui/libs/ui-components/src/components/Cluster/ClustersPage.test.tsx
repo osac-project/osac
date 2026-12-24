@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type Transport, createRouterTransport } from '@connectrpc/connect';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AddOnOperatorInstallState,
@@ -21,6 +21,7 @@ import {
 } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
+import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
 
 import { ClustersPage } from './ClustersPage';
 import { buildClusterListFilter } from './ListPage/cluster-list-filter';
@@ -318,6 +319,8 @@ describe('ClustersPage', () => {
 });
 
 describe('Authorized cluster operator inspection', () => {
+  afterEach(() => localStorage.removeItem(getViewTypePrefKey('clusters-list')));
+
   const failure = create(ClusterSchema, {
     id: 'last-cluster',
     metadata: { name: 'last-cluster', tenant: 'tenant-a' },
@@ -331,26 +334,36 @@ describe('Authorized cluster operator inspection', () => {
   });
 
   it('pages through server results and filters before paging to find a later failure', async () => {
+    localStorage.setItem(getViewTypePrefKey('clusters-list'), 'list');
     const clusters = [
-      ...Array.from({ length: 10 }, (_, index) => makeCluster(`cluster-${index + 1}`, 'v4.17')),
+      ...Array.from({ length: 10 }, (_, index) => {
+        const id = `cluster-${index + 1}`;
+        return create(ClusterSchema, {
+          id,
+          metadata: { name: id, tenant: 'tenant-a' },
+          spec: { catalogItem: failure.spec?.catalogItem },
+        });
+      }),
       failure,
     ];
-    const failureFilter = 'this.status.add_on_operators.exists(operator, operator.state == 4)';
+    const tenantScope =
+      'this.metadata.tenant == "tenant-a" && this.spec.catalog_item.id in ["permitted"]';
+    const failureFilter = `${tenantScope} && this.status.add_on_operators.exists(operator, operator.state == 4)`;
     const list = vi.fn((req: ClustersListRequest) => {
       const matches = req.filter === failureFilter ? [failure] : clusters;
       const offset = req.offset ?? 0;
       const items = matches.slice(offset, offset + (req.limit ?? matches.length));
       return { items, total: matches.length };
     });
-    const { user } = renderWithProviders(<ClustersPage readOnly />, {
+    const { user } = renderWithProviders(<ClustersPage />, {
+      session: { role: 'tenant-admin', tenantId: 'tenant-a' },
+      apiFixtures: { clusterCatalogItems: [create(ClusterCatalogItemSchema, { id: 'permitted' })] },
       transportOverrides: { onClusterList: list },
     });
 
     await screen.findByRole('link', { name: 'cluster-1' });
-    await user.click(screen.getByRole('button', { name: 'List view' }));
     expect(screen.getByText('11', { selector: 'b' })).toBeInTheDocument();
     expect(screen.queryByText('gpu-driver')).not.toBeInTheDocument();
-    expect(screen.queryByText('Create cluster')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /next page/i }));
     expect(await screen.findByText('gpu-driver')).toBeInTheDocument();
@@ -358,13 +371,11 @@ describe('Authorized cluster operator inspection', () => {
     const failureRow = screen.getByRole('row', { name: /last-cluster/ });
     expect(within(failureRow).getByText('Failed')).toBeInTheDocument();
     expect(within(failureRow).getByText('GPU catalog')).toBeInTheDocument();
-    expect(within(failureRow).getByText('tenant-a')).toBeInTheDocument();
     expect(within(failureRow).queryByText('node-discovery')).not.toBeInTheDocument();
     expect(within(failureRow).getByRole('link', { name: 'last-cluster' })).toHaveAttribute(
       'href',
       '/clusters/last-cluster',
     );
-    expect(within(failureRow).queryByRole('button')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('checkbox', { name: 'Operator failures only' }));
     await waitFor(() =>
@@ -374,10 +385,6 @@ describe('Authorized cluster operator inspection', () => {
     );
     expect(await screen.findByText('gpu-driver')).toBeInTheDocument();
     expect(screen.getByText('1', { selector: 'b' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('checkbox', { name: 'Operator failures only' }));
-    expect(await screen.findByRole('link', { name: 'cluster-1' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Card view' }));
   });
 
   it('intersects the tenant and all authorized catalog pages in the server query', async () => {
@@ -453,7 +460,8 @@ describe('Authorized cluster operator inspection', () => {
       }
       return { items: [], total: 0 };
     });
-    const { user } = renderWithProviders(<ClustersPage readOnly />, {
+    const { user } = renderWithProviders(<ClustersPage />, {
+      session: { role: 'tenant-user' },
       transportOverrides: { onClusterList: list },
     });
     expect(await screen.findByRole('progressbar')).toBeInTheDocument();

@@ -161,9 +161,12 @@ message DiskImageSpec {
 }
 
 // Contains the system-provided status of a DiskImage.
-//
-// Currently empty. Reserved for future use.
-message DiskImageStatus {}
+message DiskImageStatus {
+  // True when a pull secret is stored. Set even when spec.pull_secret is
+  // omitted because the caller cannot discover that Secret. Never carries
+  // the Secret id or name.
+  bool pull_secret_set = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
 
 // Full reference to a DiskImage resource.
 message DiskImageReference {

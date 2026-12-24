@@ -16,10 +16,12 @@
 -- lock when a DiskImage write sets a pull_secret id so concurrent Secret deletes
 -- cannot race past validation.
 
+-- +goose Up
 create index disk_images_pull_secret on disk_images
   ((data->'spec'->'pull_secret'->>'id'))
   where data->'spec'->'pull_secret'->>'id' is not null;
 
+-- +goose StatementBegin
 create or replace function check_secret_ref_exists() returns trigger as $$
 declare
   secret_id text;
@@ -69,6 +71,7 @@ begin
   return new;
 end;
 $$ language plpgsql;
+-- +goose StatementEnd
 
 create trigger check_secret_ref_exists
   before insert or update of data, deletion_timestamp on disk_images
@@ -76,6 +79,7 @@ create trigger check_secret_ref_exists
   when (new.deletion_timestamp = 'epoch')
   execute function check_secret_ref_exists();
 
+-- +goose StatementBegin
 create or replace function check_secret_not_in_use() returns trigger as $$
 begin
   -- Lock the Secret row before dependent lookups so this soft-delete conflicts
@@ -146,3 +150,4 @@ begin
   return new;
 end;
 $$ language plpgsql;
+-- +goose StatementEnd

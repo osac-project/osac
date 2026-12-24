@@ -219,7 +219,11 @@ var _ = Describe("Disk image rendering", func() {
 	)
 
 	DescribeTable("renders pull secret",
-		func(ref *publicv1.SecretReference, wantValue string, omit bool) {
+		func(ref *publicv1.SecretReference, wantValue string, omit bool, pullSecretSet bool) {
+			var status *publicv1.DiskImageStatus
+			if pullSecretSet {
+				status = publicv1.DiskImageStatus_builder{PullSecretSet: true}.Build()
+			}
 			di := publicv1.DiskImage_builder{
 				Id: "with-pull",
 				Metadata: publicv1.Metadata_builder{
@@ -234,6 +238,7 @@ var _ = Describe("Disk image rendering", func() {
 					Lifecycle:  publicv1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
 					PullSecret: ref,
 				}.Build(),
+				Status: status,
 			}.Build()
 
 			output := formatDiskImage(di)
@@ -244,17 +249,18 @@ var _ = Describe("Disk image rendering", func() {
 			Expect(output).To(ContainSubstring("Pull Secret:"))
 			Expect(output).To(ContainSubstring(wantValue))
 		},
-		Entry("absent", nil, "", true),
+		Entry("absent", nil, "", true, false),
+		Entry("set without a visible reference", nil, "set", false, true),
 		Entry("name only", publicv1.SecretReference_builder{Name: "registry-creds"}.Build(),
-			"registry-creds", false),
+			"registry-creds", false, false),
 		Entry("name and project", publicv1.SecretReference_builder{
 			Name: "registry-creds", Project: "creds",
-		}.Build(), "registry-creds (project: creds)", false),
+		}.Build(), "registry-creds (project: creds)", false, false),
 		Entry("shared name", publicv1.SecretReference_builder{
 			Name: "provider-pull", Shared: true,
-		}.Build(), "provider-pull (shared)", false),
+		}.Build(), "provider-pull (shared)", false, false),
 		Entry("id only", publicv1.SecretReference_builder{Id: "sec-123"}.Build(),
-			"sec-123", false),
+			"sec-123", false, false),
 	)
 
 })

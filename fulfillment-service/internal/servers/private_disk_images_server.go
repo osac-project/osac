@@ -363,64 +363,14 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 	}
 	for _, path := range mask.GetPaths() {
 		switch path {
-		case "spec":
-			// Parent "spec" replaces the whole Spec. A redacted Get omits
-			// pull_secret; re-applying that Spec must not wipe a stored
-			// reference the caller did not explicitly clear.
-			preservedPullSecret := base.GetSpec().GetPullSecret()
-			base.SetSpec(proto.Clone(update.GetSpec()).(*privatev1.DiskImageSpec))
-			if update.GetSpec() == nil || update.GetSpec().GetPullSecret() == nil {
-				if preservedPullSecret != nil {
-					if base.GetSpec() == nil {
-						base.SetSpec(&privatev1.DiskImageSpec{})
-					}
-					base.GetSpec().SetPullSecret(
-						proto.Clone(preservedPullSecret).(*privatev1.SecretReference))
-				}
-			}
 		case "metadata.labels":
 			base.GetMetadata().SetLabels(maps.Clone(update.GetMetadata().GetLabels()))
 		case "metadata.annotations":
 			base.GetMetadata().SetAnnotations(maps.Clone(update.GetMetadata().GetAnnotations()))
-		case "spec.lifecycle":
-			base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
-		case "spec.architecture":
-			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
-		case "spec.sha256_digest":
-			if spec := base.GetSpec(); spec != nil {
-				if update.GetSpec().HasSha256Digest() {
-					spec.SetSha256Digest(update.GetSpec().GetSha256Digest())
-				} else {
-					spec.ClearSha256Digest()
-				}
-			}
-		case "spec.uefi_secure_boot_compatible":
-			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
-		case diskImageMinimumBootVolumeSizePath:
-			if update.GetSpec().HasMinimumBootVolumeSizeGib() {
-				base.GetSpec().SetMinimumBootVolumeSizeGib(update.GetSpec().GetMinimumBootVolumeSizeGib())
-			} else if base.GetSpec() != nil {
-				base.GetSpec().ClearMinimumBootVolumeSizeGib()
-			}
-		case "spec.deprecation":
-			base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
-		case "spec.deprecation.deprecation_timestamp":
-			dep := base.GetSpec().GetDeprecation()
-			if dep == nil {
-				dep = &privatev1.DiskImageDeprecation{}
-				base.GetSpec().SetDeprecation(dep)
-			}
-			dep.SetDeprecationTimestamp(update.GetSpec().GetDeprecation().GetDeprecationTimestamp())
-		case "spec.deprecation.obsolescence_timestamp":
-			dep := base.GetSpec().GetDeprecation()
-			if dep == nil {
-				dep = &privatev1.DiskImageDeprecation{}
-				base.GetSpec().SetDeprecation(dep)
-			}
-			dep.SetObsolescenceTimestamp(update.GetSpec().GetDeprecation().GetObsolescenceTimestamp())
-		case "spec.pull_secret":
-			replaceDiskImagePullSecret(base, update.GetSpec().GetPullSecret())
 		default:
+			if applyMaskedDiskImageSpecUpdate(base, update, path) {
+				continue
+			}
 			if strings.HasPrefix(path, "spec.pull_secret.") {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument,
 					"update_mask path %q is not supported; use 'spec.pull_secret'", path)
@@ -428,6 +378,68 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 		}
 	}
 	return nil
+}
+
+// applyMaskedDiskImageSpecUpdate applies update-mask paths owned by DiskImageSpec.
+// It returns true when it recognizes the path.
+func applyMaskedDiskImageSpecUpdate(base, update *privatev1.DiskImage, path string) bool {
+	switch path {
+	case "spec":
+		// Parent "spec" replaces the whole Spec. A redacted Get omits pull_secret;
+		// re-applying that Spec must not wipe a reference the caller did not clear.
+		preservedPullSecret := base.GetSpec().GetPullSecret()
+		base.SetSpec(proto.Clone(update.GetSpec()).(*privatev1.DiskImageSpec))
+		if update.GetSpec() == nil || update.GetSpec().GetPullSecret() == nil {
+			if preservedPullSecret != nil {
+				if base.GetSpec() == nil {
+					base.SetSpec(&privatev1.DiskImageSpec{})
+				}
+				base.GetSpec().SetPullSecret(proto.Clone(preservedPullSecret).(*privatev1.SecretReference))
+			}
+		}
+	case "spec.lifecycle":
+		base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
+	case "spec.architecture":
+		base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
+	case "spec.sha256_digest":
+		if spec := base.GetSpec(); spec != nil {
+			if update.GetSpec().HasSha256Digest() {
+				spec.SetSha256Digest(update.GetSpec().GetSha256Digest())
+			} else {
+				spec.ClearSha256Digest()
+			}
+		}
+	case "spec.uefi_secure_boot_compatible":
+		base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
+	case diskImageMinimumBootVolumeSizePath:
+		if update.GetSpec().HasMinimumBootVolumeSizeGib() {
+			base.GetSpec().SetMinimumBootVolumeSizeGib(update.GetSpec().GetMinimumBootVolumeSizeGib())
+		} else if base.GetSpec() != nil {
+			base.GetSpec().ClearMinimumBootVolumeSizeGib()
+		}
+	case "spec.deprecation":
+		base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
+	case "spec.deprecation.deprecation_timestamp":
+		deprecation := ensureDiskImageDeprecation(base)
+		deprecation.SetDeprecationTimestamp(update.GetSpec().GetDeprecation().GetDeprecationTimestamp())
+	case "spec.deprecation.obsolescence_timestamp":
+		deprecation := ensureDiskImageDeprecation(base)
+		deprecation.SetObsolescenceTimestamp(update.GetSpec().GetDeprecation().GetObsolescenceTimestamp())
+	case "spec.pull_secret":
+		replaceDiskImagePullSecret(base, update.GetSpec().GetPullSecret())
+	default:
+		return false
+	}
+	return true
+}
+
+func ensureDiskImageDeprecation(image *privatev1.DiskImage) *privatev1.DiskImageDeprecation {
+	deprecation := image.GetSpec().GetDeprecation()
+	if deprecation == nil {
+		deprecation = &privatev1.DiskImageDeprecation{}
+		image.GetSpec().SetDeprecation(deprecation)
+	}
+	return deprecation
 }
 
 func replaceDiskImagePullSecret(base *privatev1.DiskImage, ref *privatev1.SecretReference) {

@@ -18,7 +18,6 @@ export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.EVENT,
   NotificationKind.QUOTA,
-  NotificationKind.METER,
   NotificationKind.BILLING,
 ] as const;
 

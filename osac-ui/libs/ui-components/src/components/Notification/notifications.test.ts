@@ -126,9 +126,9 @@ describe('notificationsListFilter', () => {
 });
 
 describe('UNREAD_INBOX_FILTER', () => {
-  it('matches exactly the four inbox kinds and unread state', () => {
+  it('matches exactly the three inbox kinds and unread state', () => {
     expect(UNREAD_INBOX_FILTER).toBe(
-      `this.spec.kind in [${NotificationKind.EVENT}, ${NotificationKind.QUOTA}, ${NotificationKind.METER}, ${NotificationKind.BILLING}] && this.spec.state == ${NotificationState.UNREAD}`,
+      `this.spec.kind in [${NotificationKind.EVENT}, ${NotificationKind.QUOTA}, ${NotificationKind.BILLING}] && this.spec.state == ${NotificationState.UNREAD}`,
     );
   });
 
@@ -137,7 +137,6 @@ describe('UNREAD_INBOX_FILTER', () => {
       notifications: [
         makeNotification('unread-event', NotificationKind.EVENT, NotificationState.UNREAD),
         makeNotification('unread-quota', NotificationKind.QUOTA, NotificationState.UNREAD),
-        makeNotification('unread-meter', NotificationKind.METER, NotificationState.UNREAD),
         makeNotification('unread-billing', NotificationKind.BILLING, NotificationState.UNREAD),
         makeNotification(
           'unread-unspecified',
@@ -158,14 +157,13 @@ describe('UNREAD_INBOX_FILTER', () => {
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.total).toBe(4);
+    expect(result.current.data?.total).toBe(3);
   });
 
   it('covers every inbox kind and excludes announcements', () => {
     expect(INBOX_NOTIFICATION_KINDS).toEqual([
       NotificationKind.EVENT,
       NotificationKind.QUOTA,
-      NotificationKind.METER,
       NotificationKind.BILLING,
     ]);
     expect(INBOX_NOTIFICATION_KINDS).not.toContain(NotificationKind.ANNOUNCEMENT);

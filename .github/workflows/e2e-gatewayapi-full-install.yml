@@ -32,17 +32,6 @@ on:
         required: false
         type: string
         default: ""
-  # 5x/day, offset like the other full installs so the shared cron
-  # scheduler does not queue everyone on the hour. Runs on main: the
-  # driver is explicit, so the chart default does not matter (OSAC-8428).
-  schedule:
-    - cron: "43 2,7,12,17,22 * * *"
-  workflow_dispatch:
-    inputs:
-      test-infra-ref:
-        description: "Branch/ref of osac-test-infra"
-        required: false
-        default: "main"
       pr-number:
         description: The pull request, empty for a merge queue entry
         required: false
@@ -60,14 +49,25 @@ on:
         default: ""
     secrets:
       CI_OBSERVE_OTLP_PASSWORD:
-        description: The central ci-observe OTLP ingest password, used by the live telemetry push when ci-observe is on
+        description: The central ci-observe OTLP ingest password, used for the live telemetry push when ci-observe is on
         required: false
       OSAC_CI_APP_ID:
         description: ID of the OSAC CI GitHub App, used to publish the logs artifact privately
         required: false
       OSAC_CI_APP_PRIVATE_KEY:
-        description: Private key of the OSAC CI GitHub App
+        description: Private key of the OSAC CI GitHub App, used to publish the logs artifact privately
         required: false
+  # 5x/day, offset like the other full installs so the shared cron
+  # scheduler does not queue everyone on the hour. Runs on main: the
+  # driver is explicit, so the chart default does not matter (OSAC-8428).
+  schedule:
+    - cron: "43 2,7,12,17,22 * * *"
+  workflow_dispatch:
+    inputs:
+      test-infra-ref:
+        description: "Branch/ref of osac-test-infra"
+        required: false
+        default: "main"
 
 jobs:
   e2e-gatewayapi:

@@ -1275,7 +1275,12 @@ export const createMockConnectTransport = (
             );
           }
           const existing = notifications[index];
-          if (existing.spec?.kind === NotificationKind.ANNOUNCEMENT) {
+          // The contract: a master announcement rejects updates; a per-user
+          // copy accepts spec.state only (enforced by the path checks below).
+          if (
+            existing.spec?.kind === NotificationKind.ANNOUNCEMENT &&
+            !existing.spec?.recipientId
+          ) {
             throw new ConnectError('announcements do not support update', Code.InvalidArgument);
           }
           if (

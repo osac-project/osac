@@ -27,6 +27,8 @@ interface ResourceWizardShellProps<TValues extends FormikValues, TStepId extends
   startIndex?: number;
   onStepChange: (stepId: TStepId) => void;
   footer: NonNullable<WizardProps['footer']>;
+  /** Keep route exit blocked while the form is submitting, so a slow save cannot be abandoned. */
+  blockWhileSubmitting?: boolean;
   children: ReactNode;
 }
 
@@ -41,6 +43,7 @@ const ResourceWizardShell = <TValues extends FormikValues, TStepId extends strin
   startIndex,
   onStepChange,
   footer,
+  blockWhileSubmitting,
   children,
 }: ResourceWizardShellProps<TValues, TStepId>) => {
   const navigate = useNavigate();
@@ -66,7 +69,7 @@ const ResourceWizardShell = <TValues extends FormikValues, TStepId extends strin
           </Title>
         </PageSection>
         <FieldValidationProvider>
-          <LeaveFormConfirmation />
+          <LeaveFormConfirmation blockWhileSubmitting={blockWhileSubmitting} />
           <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard} aria-label={title}>
             <Wizard
               navAriaLabel={navAriaLabel}

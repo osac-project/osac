@@ -168,6 +168,10 @@ The CaaS and MaaS Kind integration tests run in `CI`; the MaaS suite uses a
 test ManagedCluster API rather than deployed ACM controllers. They are separate
 from full-install `E2E`.
 
+The separate advisory API and CSI workflow checks Buf compatibility against the event's base SHA and runs the CSI Make
+target for matching changes. The scheduled and release unit-test matrices use the existing required Ginkgo suite.
+See the [advisory API and CSI guide](../docs/testing/advisory-api-csi.md).
+
 ## A test suite that repeats on a pull request
 
 A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is

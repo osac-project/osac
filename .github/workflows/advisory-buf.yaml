@@ -1,0 +1,106 @@
+name: Advisory public API and CSI
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    branches: [main, 'release-*']
+  merge_group:
+
+concurrency:
+  group: advisory-api-csi-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read  # Checkout only.
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read  # Checkout and Git path filtering.
+      pull-requests: read  # Path filtering and fast-track PR metadata.
+      checks: read  # Read the fast-track check.
+    outputs:
+      buf: >-
+        ${{ vars.CI_GATING_ENABLED == 'false' || (steps.fast.outputs.fast != 'true' &&
+          (steps.filter.outputs.proto-check == 'true' || steps.filter.outputs.advisory-api-csi == 'true' ||
+          steps.filter.outputs.advisory-buf == 'true')) }}
+      csi: >-
+        ${{ vars.CI_GATING_ENABLED == 'false' || (steps.fast.outputs.fast != 'true' &&
+          (steps.filter.outputs.ci-config == 'true' || steps.filter.outputs.advisory-api-csi == 'true' ||
+          (steps.filter.outputs.code == 'true' && steps.filter.outputs.unit-tests-osac-csi-driver == 'true'))) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        id: filter
+        with:
+          predicate-quantifier: 'every'
+          filters: .github/filters/ci-filters.yml
+      - uses: osac-project/osac-ci/.github/actions/fast-track-check@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+        id: fast
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          repo: ${{ github.repository }}
+          number: ${{ github.event.pull_request.number }}
+          head-ref: ${{ github.event.merge_group.head_ref }}
+
+  buf:
+    name: Public API compatibility
+    needs: plan
+    if: needs.plan.outputs.buf == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Buf
+        uses: bufbuild/buf-action@8c6a16e16f12ba20b6470afa9c2ba9b5ba8c97c3  # v1
+        with:
+          version: '1.50.0'
+          setup_only: true
+      - name: Compare public API to the event base SHA
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash tools/advisory-buf-breaking.sh "${BASE_SHA}"
+      - name: Report an incomplete comparison
+        if: failure()
+        run: |
+          echo '**Advisory Buf comparison: INCOMPLETE** — see failed setup or comparison step.' >> "$GITHUB_STEP_SUMMARY"
+
+  csi:
+    name: CSI make test
+    needs: plan
+    if: needs.plan.outputs.csi == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          working-directory: osac-csi-driver
+      - name: Run and report CSI make test
+        id: csi
+        working-directory: osac-csi-driver
+        run: |
+          started=$SECONDS
+          status=0
+          timeout --kill-after=30s 90m make test || status=$?
+          case "$status" in
+            0) result=CLEAN ;;
+            124|137) result='INCOMPLETE (90-minute deadline)' ;;
+            *) result=FAILURE ;;
+          esac
+          echo "**Advisory CSI make test: $result** ($((SECONDS - started))s)." >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Report incomplete CSI setup
+        if: failure() && steps.csi.outcome == 'skipped'
+        run: |
+          echo '**Advisory CSI make test: INCOMPLETE** — see setup logs.' >> "$GITHUB_STEP_SUMMARY"

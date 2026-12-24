@@ -90,6 +90,18 @@ func (s *PrivateHubsServer) previousHubEndpoint(ctx context.Context, spec *priva
 	return ""
 }
 
+// GetKubeconfig resolves an authorized Hub's credentials for the upgrade
+// observation client, including kubeconfig Secrets stored in Vault.
+func (s *PrivateHubsServer) GetKubeconfig(ctx context.Context, id string) ([]byte, string, error) {
+	response, err := s.Get(ctx, privatev1.HubsGetRequest_builder{Id: id}.Build())
+	if err != nil {
+		return nil, "", err
+	}
+	spec := response.GetObject().GetSpec()
+	kubeconfig, err := s.readHubKubeconfig(ctx, spec)
+	return kubeconfig, spec.GetNamespace(), err
+}
+
 func (s *PrivateHubsServer) readHubKubeconfig(ctx context.Context, spec *privatev1.HubSpec) ([]byte, error) {
 	kubeconfig, err := controllers.ResolveHubKubeconfig(ctx, spec, func(ctx context.Context, id string) (*privatev1.Secret, error) {
 		response, err := s.secretsDao.Get().SetId(id).Do(ctx)

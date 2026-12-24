@@ -15,213 +15,166 @@ package servers
 
 import (
 	"context"
-	"regexp"
 	"time"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
-	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/gvks"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-const (
-	clusterOrderNameLabel = "osac.openshift.io/cluster-order"
-	clusterNodeSetLabel   = "osac.openshift.io/node-set"
-)
+const clusterUpgradeProbeTimeout = 2 * time.Second
 
-// A mutable tag can resolve to a different payload while all version strings
-// and generation checks continue to match.
-var pinnedClusterRelease = regexp.MustCompile(`^[^@]+(@sha256:[0-9a-f]{64})$`)
+// ClusterUpgradeHubClient obtains a read-only client for a release observation.
+type ClusterUpgradeHubClient func(context.Context, string) (*HubClientInfo, error)
 
-// clusterPayloadAtTarget reads the Hub directly because Fulfillment's stored
-// observed versions are display versions and can retain the last known value.
-// An unavailable or ambiguous observation cannot confirm a no-op.
-func (s *PrivateClustersServer) clusterPayloadAtTarget(ctx context.Context, current *privatev1.Cluster,
-	target *privatev1.ClusterVersion, participants []string) (controlPlaneCurrent, allCurrent bool) {
-	image, version := target.GetSpec().GetImage(), target.GetSpec().GetVersion()
-	digest := pinnedClusterRelease.FindStringSubmatch(image)
-	if s.hubClientProvider == nil || current.GetStatus().GetHub() == "" || len(digest) == 0 {
+// NewClusterUpgradeHubClient fixes resource mappings so every Hub request is
+// bound by the probe context. It uses the authorized credentials for each read.
+func NewClusterUpgradeHubClient(scheme *runtime.Scheme, lookup HubLookup) ClusterUpgradeHubClient {
+	hyperGroup := hypershiftv1beta1.SchemeGroupVersion
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{osacv1alpha1.GroupVersion, hyperGroup})
+	mapper.Add(osacv1alpha1.GroupVersion.WithKind("ClusterOrder"), meta.RESTScopeNamespace)
+	for _, kind := range []string{"HostedCluster", "HostedControlPlane", "NodePool"} {
+		mapper.Add(hyperGroup.WithKind(kind), meta.RESTScopeNamespace)
+	}
+	return func(ctx context.Context, id string) (*HubClientInfo, error) {
+		kubeconfig, namespace, err := lookup.GetKubeconfig(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		config, err := controllers.ParseHubRESTConfig(kubeconfig)
+		if err != nil {
+			return nil, err
+		}
+		client, err := clnt.New(config, clnt.Options{Scheme: scheme, Mapper: mapper})
+		if err != nil {
+			return nil, err
+		}
+		return &HubClientInfo{Client: client, Namespace: namespace}, nil
+	}
+}
+
+type clusterUpgradeObservation struct {
+	revision int32
+	hubID    string
+	deadline time.Time
+	nodeSets map[string]bool
+}
+
+// payloadAtTarget applies the live observation only to the row revision it read
+// before locking. Participants come from the completed candidate, once the full
+// update mask has been applied.
+func (o *clusterUpgradeObservation) payloadAtTarget(current *privatev1.Cluster, participants []string) (bool, bool) {
+	if o == nil || current.GetMetadata().GetVersion() != o.revision ||
+		current.GetStatus().GetHub() != o.hubID || !time.Now().Before(o.deadline) {
 		return false, false
 	}
+	for _, name := range participants {
+		if !o.nodeSets[name] {
+			return true, false
+		}
+	}
+	return true, true
+}
 
-	// Resolve credentials inside a savepoint so a failed optional lookup
-	// does not roll back an otherwise admissible upgrade.
+// observeClusterUpgrade reads live release state before taking the tenant and
+// cluster write locks. Unavailable or ambiguous evidence leaves the normal
+// admission and attempt path available.
+func (s *PrivateClustersServer) observeClusterUpgrade(ctx context.Context, request *privatev1.ClustersUpdateRequest,
+	target *privatev1.ClusterVersion) *clusterUpgradeObservation {
+	image := target.GetSpec().GetImage()
+	if s.clusterUpgradeHubClient == nil || hypershift.ReleaseDigest(image) == "" ||
+		!updateIncludesField(request.GetUpdateMask(), "spec.version") {
+		return nil
+	}
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
-		return false, false
+		return nil
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(clusterUpgradeProbeTimeout)
+	var current *privatev1.Cluster
 	var hub *HubClientInfo
-	err = tx.Savepoint(ctx, func(spCtx context.Context) error {
+	// DAO errors in the optional lookup belong to this savepoint. Rollback uses
+	// the outer context so the ordinary update can proceed after a probe timeout.
+	if err := tx.Savepoint(ctx, func(spCtx context.Context) error {
 		probeCtx, cancel := context.WithDeadline(spCtx, deadline)
 		defer cancel()
-		var err error
-		hub, err = s.hubClientProvider.GetClient(probeCtx, current.GetStatus().GetHub())
+		response, err := s.generic.dao.Get().SetId(request.GetObject().GetId()).
+			Do(auth.ContextForMutationTarget(probeCtx))
+		if err != nil {
+			return err
+		}
+		current = response.GetObject()
+		if current.GetStatus().GetHub() == "" || current.GetSpec().GetVersion().GetId() == target.GetId() ||
+			!clusterUpgradeAdmissible(current.GetStatus()) {
+			return nil
+		}
+		hub, err = s.clusterUpgradeHubClient(probeCtx, current.GetStatus().GetHub())
 		return err
-	})
-	if err != nil {
-		return false, false
+	}); err != nil || hub == nil {
+		return nil
 	}
-
-	// The caller holds the cluster row lock. Bound the live hub reads.
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	probeCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	return probeClusterRelease(probeCtx, hub, current, target, deadline)
+}
+
+func probeClusterRelease(ctx context.Context, hub *HubClientInfo, cluster *privatev1.Cluster,
+	target *privatev1.ClusterVersion, deadline time.Time) *clusterUpgradeObservation {
+	if hub.Namespace == "" {
+		return nil
+	}
 	orders := &osacv1alpha1.ClusterOrderList{}
 	if err := hub.Client.List(ctx, orders, clnt.InNamespace(hub.Namespace),
-		clnt.MatchingLabels{labels.ClusterOrderUuid: current.GetId()}); err != nil || len(orders.Items) != 1 {
-		return false, false
+		clnt.MatchingLabels{labels.ClusterOrderUuid: cluster.GetId()}); err != nil || len(orders.Items) != 1 {
+		return nil
 	}
 	order := &orders.Items[0]
 	namespace, name := order.GetClusterReferenceNamespace(), order.GetClusterReferenceHostedClusterName()
 	if namespace == "" || name == "" || !order.DeletionTimestamp.IsZero() {
-		return false, false
+		return nil
 	}
-
-	hostedCluster := &unstructured.Unstructured{}
-	hostedCluster.SetGroupVersionKind(gvks.HostedCluster)
-	if err := hub.Client.Get(ctx, clnt.ObjectKey{Namespace: namespace, Name: name}, hostedCluster); err != nil ||
-		hostedCluster.GetLabels()[clusterOrderNameLabel] != order.Name {
-		return false, false
+	hc := &hypershiftv1beta1.HostedCluster{}
+	if err := hub.Client.Get(ctx, clnt.ObjectKey{Namespace: namespace, Name: name}, hc); err != nil ||
+		hc.Labels[hypershift.ClusterOrderNameLabel] != order.Name {
+		return nil
 	}
-	if !hostedClusterAtTarget(ctx, hub.Client, hostedCluster, image, version, digest[1]) {
-		return false, false
+	image, version := target.GetSpec().GetImage(), target.GetSpec().GetVersion()
+	if hc.Spec.Release.Image != image {
+		return nil
 	}
-	return true, participatingNodePoolsAtTarget(ctx, hub.Client, current, hostedCluster, order.Name,
-		image, version, participants)
-}
-
-func hostedClusterAtTarget(ctx context.Context, client clnt.Reader, hostedCluster *unstructured.Unstructured,
-	image, version, digest string) bool {
-	// Keep the HostedCluster's actual release reference unchanged when the
-	// upgrade only needs to release workers.
-	if nestedReleaseString(hostedCluster.Object, "spec", "release", "image") != image ||
-		!hasCurrentReleaseConditions(hostedCluster, map[string]string{
-			"Available": "True", "Degraded": "False",
-			"ClusterVersionSucceeding": "True", "ClusterVersionProgressing": "False",
-		}) {
-		return false
+	hcp := &hypershiftv1beta1.HostedControlPlane{}
+	if err := hub.Client.Get(ctx, clnt.ObjectKey{Namespace: hypershift.ControlPlaneNamespace(hc), Name: name}, hcp); err != nil ||
+		!hypershift.ControlPlaneAtRelease(hc, hcp, image, version) {
+		return nil
 	}
-	controlPlane := &unstructured.Unstructured{}
-	controlPlane.SetGroupVersionKind(gvks.HostedCluster.GroupVersion().WithKind("HostedControlPlane"))
-	key := clnt.ObjectKey{
-		Namespace: hostedCluster.GetNamespace() + "-" + hostedCluster.GetName(),
-		Name:      hostedCluster.GetName(),
+	observation := &clusterUpgradeObservation{
+		revision: cluster.GetMetadata().GetVersion(),
+		hubID:    cluster.GetStatus().GetHub(),
+		deadline: deadline,
+		nodeSets: make(map[string]bool),
 	}
-	if err := client.Get(ctx, key, controlPlane); err != nil || !controlPlane.GetDeletionTimestamp().IsZero() ||
-		controlPlane.GetGeneration() <= 0 || nestedReleaseString(controlPlane.Object, "spec", "releaseImage") != image {
-		return false
+	pools := &hypershiftv1beta1.NodePoolList{}
+	if err := hub.Client.List(ctx, pools, clnt.InNamespace(namespace),
+		clnt.MatchingLabels{hypershift.ClusterOrderNameLabel: order.Name}); err != nil {
+		return observation
 	}
-	// Guest history tracks the guest ClusterVersion generation. The HostedCluster
-	// conditions above are current for the HostedCluster instead.
-	generation, _, _ := unstructured.NestedInt64(controlPlane.Object, "status", "controlPlaneVersion", "observedGeneration")
-	guestGeneration, _, _ := unstructured.NestedInt64(controlPlane.Object, "status", "versionStatus", "observedGeneration")
-	return generation == controlPlane.GetGeneration() && guestGeneration > 0 &&
-		completedReleaseHistory(controlPlane, "controlPlaneVersion", version, digest) &&
-		completedReleaseHistory(controlPlane, "versionStatus", version, digest)
-}
-
-func completedReleaseHistory(cluster *unstructured.Unstructured, field, version, digest string) bool {
-	history, _, _ := unstructured.NestedSlice(cluster.Object, "status", field, "history")
-	if len(history) == 0 {
-		return false
-	}
-	latest, ok := history[0].(map[string]any)
-	return ok && nestedReleaseString(latest, "state") == "Completed" &&
-		nestedReleaseString(latest, "version") == version &&
-		nestedReleaseString(cluster.Object, "status", field, "desired", "version") == version &&
-		imageHasReleaseDigest(nestedReleaseString(latest, "image"), digest) &&
-		imageHasReleaseDigest(nestedReleaseString(cluster.Object, "status", field, "desired", "image"), digest)
-}
-
-func imageHasReleaseDigest(image, digest string) bool {
-	match := pinnedClusterRelease.FindStringSubmatch(image)
-	return len(match) != 0 && match[1] == digest
-}
-
-func participatingNodePoolsAtTarget(ctx context.Context, client clnt.Reader, current *privatev1.Cluster,
-	hostedCluster *unstructured.Unstructured, orderName, image, version string, participants []string) bool {
-	if len(participants) == 0 {
-		return true
-	}
-	pools := &unstructured.UnstructuredList{}
-	pools.SetGroupVersionKind(gvks.HostedCluster.GroupVersion().WithKind("NodePoolList"))
-	if err := client.List(ctx, pools, clnt.InNamespace(hostedCluster.GetNamespace()),
-		clnt.MatchingLabels{clusterOrderNameLabel: orderName}); err != nil {
-		return false
-	}
-	seen := make(map[string]bool, len(participants))
-	for _, name := range participants {
-		seen[name] = false
-	}
-	matched := 0
-	for i := range pools.Items {
-		pool := &pools.Items[i]
-		name := pool.GetLabels()[clusterNodeSetLabel]
-		duplicate, participating := seen[name]
-		if !participating || nestedReleaseString(pool.Object, "spec", "clusterName") != hostedCluster.GetName() {
-			continue
-		}
-		size, sizeObserved, err := unstructured.NestedInt64(pool.Object, "status", "replicas")
-		if duplicate || err != nil || !sizeObserved || size != int64(current.GetSpec().GetNodeSets()[name].GetSize()) ||
-			!nodePoolAtTarget(pool, image, version) {
-			return false
-		}
-		seen[name] = true
-		matched++
-	}
-	return matched == len(participants)
-}
-
-func nodePoolAtTarget(pool *unstructured.Unstructured, image, version string) bool {
-	// HyperShift reports the applied version rather than an image in NodePool
-	// status. Bind completion to the generation of the pinned release spec.
-	return nestedReleaseString(pool.Object, "spec", "release", "image") == image &&
-		nestedReleaseString(pool.Object, "status", "version") == version &&
-		hasCurrentReleaseConditions(pool, map[string]string{
-			"UpdatingVersion": "False", "UpdatingConfig": "False", "AllMachinesReady": "True",
-			"Ready": "True", "ValidReleaseImage": "True",
-		})
-}
-
-func hasCurrentReleaseConditions(object *unstructured.Unstructured, expected map[string]string) bool {
-	generation := object.GetGeneration()
-	if generation <= 0 || !object.GetDeletionTimestamp().IsZero() {
-		return false
-	}
-	conditions, _, _ := unstructured.NestedSlice(object.Object, "status", "conditions")
-	conditionsByType := make(map[string]map[string]any, len(conditions))
-	for _, value := range conditions {
-		condition, ok := value.(map[string]any)
-		if !ok {
-			return false
-		}
-		kind := nestedReleaseString(condition, "type")
-		if _, duplicate := conditionsByType[kind]; duplicate {
-			return false
-		}
-		conditionsByType[kind] = condition
-	}
-	for kind, status := range expected {
-		condition := conditionsByType[kind]
-		observed, _, _ := unstructured.NestedInt64(condition, "observedGeneration")
-		if observed != generation || nestedReleaseString(condition, "status") != status {
-			return false
-		}
-		// A failed in-place update can also report UpdatingConfig=False.
-		if (kind == "UpdatingConfig" || kind == "UpdatingVersion") &&
-			nestedReleaseString(condition, "reason") != "AsExpected" {
-			return false
+	for name, pool := range hypershift.NodePoolsByNodeSet(hc, order.Name, pools.Items) {
+		nodeSet := cluster.GetSpec().GetNodeSets()[name]
+		if pool != nil && nodeSet != nil && pool.Status.Replicas == nodeSet.GetSize() &&
+			hypershift.NodePoolAtRelease(pool, image, version) {
+			observation.nodeSets[name] = true
 		}
 	}
-	return true
-}
-
-func nestedReleaseString(object map[string]any, fields ...string) string {
-	value, _, _ := unstructured.NestedString(object, fields...)
-	return value
+	return observation
 }

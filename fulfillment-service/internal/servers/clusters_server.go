@@ -30,13 +30,13 @@ import (
 )
 
 type ClustersServerBuilder struct {
-	logger             *slog.Logger
-	attributionLogic   auth.AttributionLogic
-	tenancyLogic       auth.TenancyLogic
-	metricsRegisterer  prometheus.Registerer
-	networkingSettings *NetworkingSettings
-	secretStore        vault.SecretStore
-	hubClientProvider  HubClientProvider
+	logger                  *slog.Logger
+	attributionLogic        auth.AttributionLogic
+	tenancyLogic            auth.TenancyLogic
+	metricsRegisterer       prometheus.Registerer
+	networkingSettings      *NetworkingSettings
+	secretStore             vault.SecretStore
+	clusterUpgradeHubClient ClusterUpgradeHubClient
 }
 
 var _ publicv1.ClustersServer = (*ClustersServer)(nil)
@@ -66,9 +66,9 @@ func (b *ClustersServerBuilder) SetAttributionLogic(value auth.AttributionLogic)
 	return b
 }
 
-// SetHubClientProvider shares the hub reader with the private update path.
-func (b *ClustersServerBuilder) SetHubClientProvider(value HubClientProvider) *ClustersServerBuilder {
-	b.hubClientProvider = value
+// SetClusterUpgradeHubClient shares the hub reader with the private update path.
+func (b *ClustersServerBuilder) SetClusterUpgradeHubClient(value ClusterUpgradeHubClient) *ClustersServerBuilder {
+	b.clusterUpgradeHubClient = value
 	return b
 }
 
@@ -145,7 +145,7 @@ func (b *ClustersServerBuilder) Build() (result *ClustersServer, err error) {
 		SetAddOnOperatorResolverFactory(newPublishedScopedAddOnOperatorResourceResolver).
 		SetFilterDesc(objectDesc).
 		SetSecretStore(b.secretStore).
-		SetHubClientProvider(b.hubClientProvider).
+		SetClusterUpgradeHubClient(b.clusterUpgradeHubClient).
 		Build()
 	if err != nil {
 		return

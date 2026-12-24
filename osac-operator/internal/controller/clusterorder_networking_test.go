@@ -45,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -804,7 +805,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 			},
 		}
 		service := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{Name: "kube-apiserver", Namespace: hostedControlPlaneNamespace(hc)},
+			ObjectMeta: metav1.ObjectMeta{Name: "kube-apiserver", Namespace: hypershift.ControlPlaneNamespace(hc)},
 			Spec: corev1.ServiceSpec{
 				Type:  corev1.ServiceTypeLoadBalancer,
 				Ports: []corev1.ServicePort{{Port: 6443}},
@@ -843,7 +844,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 				ControlPlaneEndpoint: hypershiftv1beta1.APIEndpoint{Port: 6443},
 			},
 		}
-		namespace := hostedControlPlaneNamespace(hc)
+		namespace := hypershift.ControlPlaneNamespace(hc)
 		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
 		apiService := &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{Name: "kube-apiserver", Namespace: namespace},

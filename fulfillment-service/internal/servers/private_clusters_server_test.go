@@ -6556,16 +6556,15 @@ var _ = Describe("Private clusters server", func() {
 					provider := NewMockHubClientProvider(gomock.NewController(GinkgoT()))
 					provider.EXPECT().GetClient(gomock.Any(), "fixture-hub").
 						Return(&HubClientInfo{Client: builder.Build(), Namespace: order.Namespace}, nil).AnyTimes()
-					server.hubClientProvider = provider
+					server.clusterUpgradeHubClient = provider.GetClient
 				}
-				requestVersion := func(target string, nodeSets map[string]*privatev1.ClusterNodeSet) (
-					*privatev1.ClustersUpdateResponse, error) {
+				versionRequest := func(target string, nodeSets map[string]*privatev1.ClusterNodeSet) *privatev1.ClustersUpdateRequest {
 					GinkgoHelper()
 					paths := []string{"spec.version"}
 					if nodeSets != nil {
 						paths = append(paths, "spec.node_sets")
 					}
-					return server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					return privatev1.ClustersUpdateRequest_builder{
 						Object: privatev1.Cluster_builder{
 							Id: cluster.GetId(),
 							Spec: privatev1.ClusterSpec_builder{
@@ -6574,7 +6573,13 @@ var _ = Describe("Private clusters server", func() {
 							}.Build(),
 						}.Build(),
 						UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
-					}.Build())
+					}.Build()
+				}
+
+				requestVersion := func(target string, nodeSets map[string]*privatev1.ClusterNodeSet) (
+					*privatev1.ClustersUpdateResponse, error) {
+					GinkgoHelper()
+					return server.Update(ctx, versionRequest(target, nodeSets))
 				}
 
 				BeforeEach(func() {
@@ -6621,6 +6626,7 @@ var _ = Describe("Private clusters server", func() {
 					controlPlane = resource("HostedControlPlane", namespace+"-"+orderName, orderName,
 						map[string]any{"releaseImage": releaseImage},
 						map[string]any{"controlPlaneVersion": history(), "versionStatus": history()})
+					controlPlane.SetAnnotations(map[string]string{"hypershift.openshift.io/cluster": namespace + "/" + orderName})
 					compute = nodePool("compute", cluster.GetSpec().GetNodeSets()["compute"].GetSize())
 					gpu = nodePool("gpu", cluster.GetSpec().GetNodeSets()["gpu"].GetSize())
 				})
@@ -6751,6 +6757,48 @@ var _ = Describe("Private clusters server", func() {
 					Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
 				})
 
+				It("reads the Hub before taking write locks and ignores evidence from a prior cluster revision", func() {
+					useHub(hostedCluster, controlPlane, compute, gpu)
+					hub := server.clusterUpgradeHubClient
+					Expect(suiteTx.End(ctx)).To(Succeed())
+					suiteTx = nil
+
+					provider := NewMockHubClientProvider(gomock.NewController(GinkgoT()))
+					provider.EXPECT().GetClient(gomock.Any(), "fixture-hub").
+						DoAndReturn(func(probeCtx context.Context, id string) (*HubClientInfo, error) {
+							_, err := database.WithNewTx(probeCtx, func(otherCtx context.Context) (*privatev1.ClustersUpdateResponse, error) {
+								tx, err := database.TxFromContext(otherCtx)
+								Expect(err).NotTo(HaveOccurred())
+								var acquired int
+								Expect(tx.QueryRow(otherCtx, "select 1 from tenants where id = $1 for no key update nowait",
+									testTenant).Scan(&acquired)).To(Succeed())
+								Expect(tx.QueryRow(otherCtx, "select 1 from clusters where id = $1 for update nowait",
+									cluster.GetId()).Scan(&acquired)).To(Succeed())
+								update := privatev1.Cluster_builder{Id: cluster.GetId(), Status: &privatev1.ClusterStatus{}}.Build()
+								update.GetStatus().SetObservedVersion("4.22.1")
+								return server.Update(otherCtx, privatev1.ClustersUpdateRequest_builder{
+									Object:     update,
+									UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.observed_version"}},
+								}.Build())
+							})
+							Expect(err).NotTo(HaveOccurred())
+							return hub(probeCtx, id)
+						})
+					server.clusterUpgradeHubClient = provider.GetClient
+
+					response, err := database.WithNewTx(ctx, func(updateCtx context.Context) (*privatev1.ClustersUpdateResponse, error) {
+						return server.Update(updateCtx, versionRequest(targetID, nil))
+					})
+
+					Expect(err).NotTo(HaveOccurred())
+					updated := response.GetObject()
+					Expect(updated.GetStatus().GetObservedVersion()).To(Equal("4.22.1"))
+					active := updated.GetStatus().GetActiveUpgradeAttempt()
+					Expect(active.GetControlPlane().GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+					Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				})
+
 				It("still persists the normal attempt when the optional hub lookup fails", func() {
 					provider := NewMockHubClientProvider(gomock.NewController(GinkgoT()))
 					provider.EXPECT().GetClient(gomock.Any(), "fixture-hub").
@@ -6761,7 +6809,7 @@ var _ = Describe("Private clusters server", func() {
 							Expect(err).To(HaveOccurred())
 							return nil, err
 						})
-					server.hubClientProvider = provider
+					server.clusterUpgradeHubClient = provider.GetClient
 
 					response, err := requestVersion(targetID, nil)
 

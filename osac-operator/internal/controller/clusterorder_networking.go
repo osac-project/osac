@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -446,7 +447,7 @@ func (r *ClusterOrderReconciler) reconcileClusterGuestIngress(
 
 	configureOutcome, err := r.runClusterEndpointJob(ctx, instance, "configure_guest_ingress", map[string]any{
 		fieldClusterOrder:                clusterEndpointOrderVars(instance),
-		"hosted_control_plane_namespace": hostedControlPlaneNamespace(hc),
+		"hosted_control_plane_namespace": hypershift.ControlPlaneNamespace(hc),
 		fieldHostedControlPlaneAPI:       apiServerURL,
 		"ingress_allocated_address":      allocatedAddress,
 	}, false)
@@ -777,7 +778,7 @@ func (r *ClusterOrderReconciler) hostedControlPlaneAPIServerService(
 	ctx context.Context, hc *hypershiftv1beta1.HostedCluster,
 ) (*corev1.Service, error) {
 	service := &corev1.Service{}
-	err := r.Get(ctx, client.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: "kube-apiserver"}, service)
+	err := r.Get(ctx, client.ObjectKey{Namespace: hypershift.ControlPlaneNamespace(hc), Name: "kube-apiserver"}, service)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -785,10 +786,6 @@ func (r *ClusterOrderReconciler) hostedControlPlaneAPIServerService(
 		return nil, fmt.Errorf("get HostedControlPlane kube-apiserver Service: %w", err)
 	}
 	return service, nil
-}
-
-func hostedControlPlaneNamespace(hc *hypershiftv1beta1.HostedCluster) string {
-	return hc.Namespace + "-" + hc.Name
 }
 
 func serviceNetworkAPIServerURL(
@@ -812,7 +809,7 @@ func (r *ClusterOrderReconciler) guestClusterClient(
 		return nil, false, false, nil
 	}
 	secret := &corev1.Secret{}
-	err := r.Get(ctx, client.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: serviceNetworkKubeconfig}, secret)
+	err := r.Get(ctx, client.ObjectKey{Namespace: hypershift.ControlPlaneNamespace(hc), Name: serviceNetworkKubeconfig}, secret)
 	if apierrors.IsNotFound(err) {
 		return nil, false, false, nil
 	}

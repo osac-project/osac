@@ -1599,14 +1599,14 @@ endif
 endif
 ifneq ($(filter $(SUITE),fulfillment fulfillment-service-only),)
 	$(if $(filter fulfillment-service-only,$(SUITE)),$(call clear-fulfillment-reports,service-only))
-# OSAC and BMF CRDs come from the installed charts. Only HostedCluster is external.
+# OSAC and BMF CRDs come from the installed charts. HyperShift is synthetic.
 # No operator runs in this phase: the specs report networking and tenant status
 # through the private API as the operator's feedback controllers would, so a
 # running operator would race them. The networking-operator phase covers it.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="$(FULFILLMENT_SERVICE_ONLY_VALUES)"
 	kubectl apply --server-side --field-manager=helm --force-conflicts \
-		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
+		-f ../fulfillment-service/it/crds
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" IT_MCP_SCOPE_UPGRADE=true $(GINKGO) run $(FULFILLMENT_SERVICE_ONLY_ARGS)
 endif
 ifneq ($(filter $(SUITE),fulfillment fulfillment-networking),)

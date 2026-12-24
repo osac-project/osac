@@ -167,6 +167,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create hub client provider: %w", err)
 	}
 
+	clusterUpgradeHubClient := servers.NewClusterUpgradeHubClient(deps.HubScheme, privateHubsServer)
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")
@@ -283,7 +285,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetNetworkingSettings(deps.NetworkingSettings).
 			SetSecretStore(deps.SecretStore).
-			SetHubClientProvider(hubClientProvider).
+			SetClusterUpgradeHubClient(clusterUpgradeHubClient).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create clusters server: %w", err)
@@ -298,7 +300,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetNetworkingSettings(deps.NetworkingSettings).
 			SetSecretStore(deps.SecretStore).
-			SetHubClientProvider(hubClientProvider).
+			SetClusterUpgradeHubClient(clusterUpgradeHubClient).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create private clusters server: %w", err)

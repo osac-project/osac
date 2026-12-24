@@ -17,9 +17,8 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
@@ -66,7 +65,7 @@ func controlPlaneUpgradeObservation(order *v1alpha1.ClusterOrder,
 	completedControlPlane := controlPlaneVersionAtState(&hc.Status.ControlPlaneVersion, configv1.CompletedUpdate)
 	completedGuest := versionAtState(hc.Status.Version, configv1.CompletedUpdate)
 	if completedControlPlane != "" && completedControlPlane == completedGuest &&
-		hostedClusterControlPlaneHealthy(hc) {
+		hypershift.HostedClusterControlPlaneHealthy(hc) {
 		observation.State = v1alpha1.UpgradeObservationSucceeded
 		observation.Version = completedControlPlane
 		return observation
@@ -127,83 +126,13 @@ func nodePoolUpgradeObservation(pool *hypershiftv1beta1.NodePool,
 		return nil
 	}
 	observation := &v1alpha1.UpgradeObservation{AttemptID: id, Version: pool.Status.Version}
-	updating := currentNodePoolCondition(pool, hypershiftv1beta1.NodePoolUpdatingVersionConditionType)
+	updating := hypershift.CurrentNodePoolCondition(pool, hypershiftv1beta1.NodePoolUpdatingVersionConditionType)
 	if updating != nil && updating.Status == corev1.ConditionTrue {
 		observation.State = v1alpha1.UpgradeObservationProgressing
 	}
-	if nodePoolReadyAtVersion(pool) {
+	if hypershift.NodePoolReadyAtVersion(pool) {
 		observation.ReadyAtVersion = true
 		observation.State = v1alpha1.UpgradeObservationSucceeded
 	}
 	return observation
-}
-
-// nodePoolReadyAtVersion reports the current completion signals for a
-// NodePool with a nonempty reported version.
-func nodePoolReadyAtVersion(pool *hypershiftv1beta1.NodePool) bool {
-	if pool.Status.Version == "" {
-		return false
-	}
-	return currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolUpdatingVersionConditionType, corev1.ConditionFalse) &&
-		currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, corev1.ConditionTrue) &&
-		currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolReadyConditionType, corev1.ConditionTrue)
-}
-
-// hostedClusterControlPlaneHealthy requires the current HostedCluster health
-// signals shared by upgrade completion and Fulfillment readiness.
-func hostedClusterControlPlaneHealthy(hc *hypershiftv1beta1.HostedCluster) bool {
-	if hc == nil {
-		return false
-	}
-	return currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterAvailable), metav1.ConditionTrue) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterDegraded), metav1.ConditionFalse) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionSucceeding), metav1.ConditionTrue) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionProgressing), metav1.ConditionFalse)
-}
-
-// currentHostedClusterCondition returns a HostedCluster
-// condition observed at the current generation.
-func currentHostedClusterCondition(hc *hypershiftv1beta1.HostedCluster, kind string) *metav1.Condition {
-	condition := apimeta.FindStatusCondition(hc.Status.Conditions, kind)
-	if condition == nil || condition.ObservedGeneration < hc.Generation {
-		return nil
-	}
-	return condition
-}
-
-// currentHostedClusterConditionStatus requires a condition from the current
-// HostedCluster generation with the specified status.
-func currentHostedClusterConditionStatus(hc *hypershiftv1beta1.HostedCluster, kind string,
-	status metav1.ConditionStatus) bool {
-	condition := currentHostedClusterCondition(hc, kind)
-	return condition != nil && condition.Status == status
-}
-
-// currentNodePoolCondition returns a NodePool condition observed
-// at the current generation.
-func currentNodePoolCondition(pool *hypershiftv1beta1.NodePool, kind string) *hypershiftv1beta1.NodePoolCondition {
-	condition := nodePoolCondition(pool, kind)
-	if condition == nil || condition.ObservedGeneration < pool.Generation {
-		return nil
-	}
-	return condition
-}
-
-// currentNodePoolConditionStatus requires a condition from the current
-// NodePool generation with the specified status.
-func currentNodePoolConditionStatus(pool *hypershiftv1beta1.NodePool, kind string,
-	status corev1.ConditionStatus) bool {
-	condition := currentNodePoolCondition(pool, kind)
-	return condition != nil && condition.Status == status
-}
-
-// nodePoolCondition returns the NodePool condition of the requested kind.
-func nodePoolCondition(pool *hypershiftv1beta1.NodePool, kind string) *hypershiftv1beta1.NodePoolCondition {
-	for i := range pool.Status.Conditions {
-		condition := &pool.Status.Conditions[i]
-		if condition.Type == kind {
-			return condition
-		}
-	}
-	return nil
 }

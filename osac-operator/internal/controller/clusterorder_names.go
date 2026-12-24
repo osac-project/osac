@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
@@ -25,8 +26,8 @@ const (
 
 var (
 	agentInstanceTypeLabel            string = "osac.openshift.io/instance_type"
-	agentNodeSetLabel                 string = "osac.openshift.io/node-set"
-	osacClusterOrderNameLabel         string = fmt.Sprintf("%s/cluster-order", osacPrefix)
+	agentNodeSetLabel                 string = hypershift.NodeSetLabel
+	osacClusterOrderNameLabel         string = hypershift.ClusterOrderNameLabel
 	osacClusterOrderIDLabel           string = fmt.Sprintf("%s/clusterorder-uuid", osacPrefix)
 	osacFinalizer                     string = fmt.Sprintf("%s/finalizer", osacPrefix)
 	osacAddOnOperatorFinalizer        string = fmt.Sprintf("%s/addon-operator", osacPrefix)

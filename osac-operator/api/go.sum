@@ -45,6 +45,10 @@ github.com/onsi/ginkgo/v2 v2.33.1 h1:62XfWJbEIjPSCSDYrsCPP/SHcmH7O0M8ne8zfqQ2iz4
 github.com/onsi/ginkgo/v2 v2.33.1/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
 github.com/onsi/gomega v1.44.0 h1:eAiGl3Pw5jz5GQdDff0BcxYpAX1JxW8xD7mFUuwNfZQ=
 github.com/onsi/gomega v1.44.0/go.mod h1:e/C2HwaZ1DhvjzXXuFhcR7hY7Sh9pl7MmoWKEjzwcdA=
+github.com/openshift/api v0.0.0-20261028163820-1f109e9eefc7 h1:hdo1AalEZcD6TG2LTvyeYz1FJngC7ldW6m3Te9WlIvc=
+github.com/openshift/api v0.0.0-20261028163820-1f109e9eefc7/go.mod h1:2oI3aXQFDjjl7l4xA9ZPSkB+l+lyfWLg7P2sWg9yEvM=
+github.com/openshift/hypershift/api v0.0.0-20261103133301-adc46abba51c h1:Y8vwe6LoI/CwUkUaTBx4/2KZx66Nyx8NsO+pXeTW8mM=
+github.com/openshift/hypershift/api v0.0.0-20261103133301-adc46abba51c/go.mod h1:aZcfCGGZtvQEoWXz3LcS0zBBaohz13eQa43W2H5kQwQ=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=

@@ -17,6 +17,7 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	ckv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -45,28 +46,9 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 			statusByNodeSet[status.NodeSet] = status
 		}
 	}
-	selected := make(map[string]string, len(statusByNodeSet))
-	seen := make(map[string]bool, len(statusByNodeSet))
-	ambiguous := make(map[string]bool)
-	for i := range pools {
-		pool := &pools[i]
-		if pool.Namespace != hc.Namespace ||
-			pool.Labels[osacClusterOrderNameLabel] != order.Name || pool.Spec.ClusterName != hc.Name {
-			continue
-		}
-		name, ok := nodePoolNodeSet(pool)
-		if !ok || statusByNodeSet[name] == nil {
-			continue
-		}
-		if seen[name] {
-			ambiguous[name] = true
-		}
-		seen[name] = true
-		selected[name] = pool.Status.Version
-	}
-	for name, version := range selected {
-		if !ambiguous[name] && version != "" {
-			statusByNodeSet[name].ObservedVersion = version
+	for name, pool := range hypershift.NodePoolsByNodeSet(hc, order.Name, pools) {
+		if status := statusByNodeSet[name]; status != nil && pool != nil && pool.Status.Version != "" {
+			status.ObservedVersion = pool.Status.Version
 		}
 	}
 }

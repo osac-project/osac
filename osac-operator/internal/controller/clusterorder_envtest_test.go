@@ -22,6 +22,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,6 +32,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 )
@@ -74,6 +78,49 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 		}, instance)).To(Succeed())
 		return instance
 	}
+
+	It("binds upgrade observation access only for an owned control plane", func() {
+		order := newTestClusterOrder("upgrade-observation-access")
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: "cluster", Namespace: order.Name, Labels: commonLabelsFromOrder(order),
+		}}
+		hcp := &hypershiftv1beta1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+			Name: hc.Name, Namespace: hypershift.ControlPlaneNamespace(hc),
+		}}
+		order.SetClusterReferenceNamespace(hc.Namespace)
+		for _, name := range []string{hc.Namespace, hcp.Namespace} {
+			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, namespace)
+		}
+		Expect(k8sClient.Create(ctx, hc)).To(Succeed())
+		Expect(k8sClient.Create(ctx, hcp)).To(Succeed())
+
+		poolBinding := client.ObjectKey{Namespace: hc.Namespace, Name: "hub-upgrade-node-pools"}
+		controlPlaneBinding := client.ObjectKey{Namespace: hcp.Namespace, Name: "hub-upgrade-control-plane"}
+		reconciler.reconcileUpgradeObservationAccess(ctx, order, hc, hcp)
+		for _, key := range []client.ObjectKey{poolBinding, controlPlaneBinding} {
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &rbacv1.RoleBinding{}))).To(BeTrue())
+		}
+
+		hcp.Annotations = map[string]string{"hypershift.openshift.io/cluster": hc.Namespace + "/" + hc.Name}
+		Expect(k8sClient.Update(ctx, hcp)).To(Succeed())
+		reconciler.reconcileUpgradeObservationAccess(ctx, order, hc, hcp)
+		for key, owner := range map[client.ObjectKey]client.Object{poolBinding: hc, controlPlaneBinding: hcp} {
+			binding := &rbacv1.RoleBinding{}
+			Expect(k8sClient.Get(ctx, key, binding)).To(Succeed())
+			Expect(binding.RoleRef).To(Equal(rbacv1.RoleRef{
+				APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: clusterOrderTestNamespace + "-" + key.Name,
+			}))
+			Expect(binding.Subjects).To(ConsistOf(rbacv1.Subject{
+				Kind: rbacv1.ServiceAccountKind, Name: "hub-access", Namespace: clusterOrderTestNamespace,
+			}))
+			ref := metav1.GetControllerOf(binding)
+			Expect(ref).NotTo(BeNil())
+			Expect(ref.UID).To(Equal(owner.GetUID()))
+			Expect(ref.BlockOwnerDeletion).To(HaveValue(BeFalse()))
+		}
+	})
 
 	Context("typed worker requests", func() {
 		DescribeTable("round-trips worker configuration in spec and status", func(name string, request osacv1alpha1.NodeRequest) {

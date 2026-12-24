@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	ckv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
 	"github.com/osac-project/osac/osac-operator/internal/controller/feedback"
@@ -730,7 +731,7 @@ func fetchHostedControlPlane(ctx context.Context, hubClient clnt.Client,
 		return nil, nil
 	}
 	hcp := &hypershiftv1beta1.HostedControlPlane{}
-	key := clnt.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: hc.Name}
+	key := clnt.ObjectKey{Namespace: hypershift.ControlPlaneNamespace(hc), Name: hc.Name}
 	if err := hubClient.Get(ctx, key, hcp); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
@@ -792,7 +793,7 @@ func syncCurrentClusterReadiness(ctx context.Context, hubClient clnt.Client,
 // HostedControlPlane version baseline for CONTROL_PLANE_AVAILABLE.
 func setControlPlaneAvailable(remote *privatev1.Cluster, hc *hypershiftv1beta1.HostedCluster,
 	hcp *hypershiftv1beta1.HostedControlPlane) {
-	ready := hostedClusterControlPlaneHealthy(hc)
+	ready := hypershift.HostedClusterControlPlaneHealthy(hc)
 	if ready {
 		_, ready = hostedClusterVersionBaseline(hc, hcp)
 	}

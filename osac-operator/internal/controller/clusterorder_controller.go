@@ -47,6 +47,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
@@ -622,7 +623,7 @@ func (r *ClusterOrderReconciler) mapControlPlaneServiceToCluster(
 	}
 	for i := range hostedClusters.Items {
 		hc := &hostedClusters.Items[i]
-		if hostedControlPlaneNamespace(hc) == service.Namespace {
+		if hypershift.ControlPlaneNamespace(hc) == service.Namespace {
 			return r.mapObjectToCluster(ctx, hc)
 		}
 	}
@@ -948,6 +949,7 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	if err != nil {
 		return err
 	}
+	r.reconcileUpgradeObservationAccess(ctx, instance, hc, hcp)
 	recordObservedClusterVersions(instance, hc, hcp, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)
 	if usesCaaSEndpointLifecycle {
@@ -1393,15 +1395,7 @@ func nodePoolInstanceType(nodePool *hypershiftv1beta1.NodePool) (string, bool) {
 }
 
 func nodePoolMatchesRequest(nodePool *hypershiftv1beta1.NodePool, expectedReplicas int) bool {
-	if nodePool == nil || nodePool.Status.Version == "" {
-		return false
-	}
-	return currentNodePoolConditionStatus(nodePool,
-		hypershiftv1beta1.NodePoolUpdatingVersionConditionType, corev1.ConditionFalse) &&
-		currentNodePoolConditionStatus(nodePool,
-			hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, corev1.ConditionTrue) &&
-		currentNodePoolConditionStatus(nodePool,
-			hypershiftv1beta1.NodePoolReadyConditionType, corev1.ConditionTrue) &&
+	return nodePool != nil && hypershift.NodePoolReadyAtVersion(nodePool) &&
 		int(nodePool.Status.Replicas) == expectedReplicas
 }
 

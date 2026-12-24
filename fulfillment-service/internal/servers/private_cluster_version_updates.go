@@ -145,7 +145,7 @@ func setClusterUpgradeAdmissible(status *privatev1.ClusterStatus, currentGate *p
 // completed candidate before it can be persisted.
 func (s *PrivateClustersServer) prepareClusterVersionChange(ctx context.Context,
 	current, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask,
-	resolvedTarget *privatev1.ClusterVersion) error {
+	resolvedTarget *privatev1.ClusterVersion, observation *clusterUpgradeObservation) error {
 	controlPlaneChanged := updateIncludesField(mask, "spec.version") &&
 		current.GetSpec().GetVersion().GetId() != candidate.GetSpec().GetVersion().GetId()
 	explicitVersionSelection := updateMaskIncludesExactPath(mask, "spec.version")
@@ -177,7 +177,7 @@ func (s *PrivateClustersServer) prepareClusterVersionChange(ctx context.Context,
 	}
 
 	participants := participatingClusterNodeSetNames(current, candidate)
-	controlPlaneCurrent, allCurrent := s.clusterPayloadAtTarget(ctx, current, resolvedTarget, participants)
+	controlPlaneCurrent, allCurrent := observation.payloadAtTarget(current, participants)
 	if allCurrent {
 		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"the control plane and all participating node pools are already running the target release %q", targetVersion)

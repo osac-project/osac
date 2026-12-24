@@ -11,6 +11,14 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "charts/osac/files/validate-caas-dns-settings.py"
 SPEC = importlib.util.spec_from_file_location("caas_dns_guard", SCRIPT)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fulfillment_cache(monkeypatch) -> None:
+    """The endpoint resolver caches its result in a module global; clear it
+    so each test probes with its own environment instead of inheriting the
+    outcome of whichever test happened to run first."""
+    monkeypatch.setattr(guard, "_FULFILLMENT_URL", None, raising=False)
 assert SPEC and SPEC.loader
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)

@@ -27,6 +27,7 @@ func limitsCmd() *cobra.Command {
 	}
 	result.AddCommand(limitsListCmd())
 	result.AddCommand(limitsSetCmd())
+	result.AddCommand(limitsClearCmd())
 	return result
 }
 
@@ -39,6 +40,12 @@ To set a limit:
 
 {{ bt 3 }}shell
 {{ binary }} --tenant my-tenant quota limits set --dimension compute.vcpus --value 20
+{{ bt 3 }}
+
+To clear an override:
+
+{{ bt 3 }}shell
+{{ binary }} --tenant my-tenant quota limits clear --dimension compute.vcpus
 {{ bt 3 }}
 
 To list limit overrides for the current tenant or project:

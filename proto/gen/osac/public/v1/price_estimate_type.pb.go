@@ -267,7 +267,7 @@ type PriceEstimateConfiguration_builder struct {
 	// Project where the selected configuration would be provisioned. Empty selects the default project.
 	Project string
 	// Fields of oneof Service:
-	// A selected VMaaS catalog item and its explicit billable values.
+	// A selected VMaaS catalog item and any billable values supplied by the caller.
 	ComputeInstance *ComputeInstancePriceEstimate
 	// A selected CaaS catalog item and its explicit node-set values.
 	Cluster *ClusterPriceEstimate
@@ -309,7 +309,7 @@ type isPriceEstimateConfiguration_Service interface {
 }
 
 type PriceEstimateConfiguration_ComputeInstance struct {
-	// A selected VMaaS catalog item and its explicit billable values.
+	// A selected VMaaS catalog item and any billable values supplied by the caller.
 	ComputeInstance *ComputeInstancePriceEstimate `protobuf:"bytes,2,opt,name=compute_instance,json=computeInstance,proto3,oneof"`
 }
 
@@ -335,7 +335,8 @@ type ComputeInstancePriceEstimate struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Visible VMaaS catalog item used for the estimate.
 	CatalogItem *ComputeInstanceCatalogItemReference `protobuf:"bytes,1,opt,name=catalog_item,json=catalogItem,proto3" json:"catalog_item,omitempty"`
-	// Explicit selected instance type when the catalog policy allows a choice.
+	// Instance type selected by the caller, if allowed by the catalog policy. Omit to use the catalog item's locked
+	// value or default, or the linked template's default when there is no instance type policy.
 	InstanceType *InstanceTypeReference `protobuf:"bytes,2,opt,name=instance_type,json=instanceType,proto3" json:"instance_type,omitempty"`
 	// Additional disks selected for the estimate. Omit to use the catalog item's locked value or default; set `items`
 	// to an empty list to select no additional disks.
@@ -440,7 +441,8 @@ type ComputeInstancePriceEstimate_builder struct {
 
 	// Visible VMaaS catalog item used for the estimate.
 	CatalogItem *ComputeInstanceCatalogItemReference
-	// Explicit selected instance type when the catalog policy allows a choice.
+	// Instance type selected by the caller, if allowed by the catalog policy. Omit to use the catalog item's locked
+	// value or default, or the linked template's default when there is no instance type policy.
 	InstanceType *InstanceTypeReference
 	// Additional disks selected for the estimate. Omit to use the catalog item's locked value or default; set `items`
 	// to an empty list to select no additional disks.

@@ -51,6 +51,8 @@ type PrivatePriceEstimatesServer struct {
 	provider            *billing.Provider
 	tenancyLogic        auth.TenancyLogic
 	computeCatalogItems *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
+	computeTemplates    *dao.GenericDAO[*privatev1.ComputeInstanceTemplate]
+	instanceTypes       *dao.GenericDAO[*privatev1.InstanceType]
 	clusterCatalogItems *dao.GenericDAO[*privatev1.ClusterCatalogItem]
 	attribution         *TenantBillingAttribution
 }
@@ -102,6 +104,16 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 	if err != nil {
 		return nil, err
 	}
+	computeTemplates, err := dao.NewGenericDAO[*privatev1.ComputeInstanceTemplate]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
+	instanceTypes, err := dao.NewGenericDAO[*privatev1.InstanceType]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
 	clusterItems, err := dao.NewGenericDAO[*privatev1.ClusterCatalogItem]().
 		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
 	if err != nil {
@@ -135,6 +147,7 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 	}
 	return &PrivatePriceEstimatesServer{
 		provider: b.provider, tenancyLogic: b.tenancyLogic, computeCatalogItems: computeItems,
+		computeTemplates: computeTemplates, instanceTypes: instanceTypes,
 		clusterCatalogItems: clusterItems, attribution: attribution,
 	}, nil
 }
@@ -341,10 +354,7 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 		return nil, err
 	}
 	fields := item.GetFields()
-	if fields != nil && fields.GetInstanceType() != nil && fields.GetInstanceType().HasEditable() &&
-		selection.GetInstanceType() == nil {
-		return nil, status.Error(codes.InvalidArgument, "compute_instance.instance_type must be explicit")
-	}
+	instanceTypePolicy := fields.GetInstanceType()
 	spec := &privatev1.ComputeInstanceSpec{}
 	if selection.GetInstanceType() != nil {
 		spec.SetInstanceType(proto.Clone(selection.GetInstanceType()).(*privatev1.InstanceTypeReference))
@@ -356,6 +366,21 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 		return nil, status.Error(codes.InvalidArgument, "billable values do not match the catalog item")
 	}
 	instanceType := spec.GetInstanceType()
+	owner := privatev1.Metadata_builder{Tenant: tenantID, Project: project}.Build()
+	if instanceType == nil && instanceTypePolicy == nil {
+		instanceType, err = s.computeInstanceTemplateDefault(ctx, item, owner)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// ID-only references need resolution to obtain the catalog name used by billing. Keep
+	// name-only selections as-is: estimates accept pricing identifiers without launch admission.
+	if instanceType != nil && instanceType.GetName() == "" && instanceType.GetId() != "" {
+		if _, err := resolveAndCanonicalizeReference(ctx, s.instanceTypes, owner, instanceType,
+			"instance type", codes.NotFound); err != nil {
+			return nil, err
+		}
+	}
 	if instanceType == nil || instanceType.GetName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "compute_instance.instance_type must be explicit")
 	}
@@ -377,6 +402,34 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 		}
 	}
 	return components, nil
+}
+
+// computeInstanceTemplateDefault returns the linked Template's instance_type default, scoped to
+// the Catalog Item. It resolves the copied type reference so ID-only defaults have a billing name.
+func (s *PrivatePriceEstimatesServer) computeInstanceTemplateDefault(
+	ctx context.Context, item *privatev1.ComputeInstanceCatalogItem, owner *privatev1.Metadata,
+) (*privatev1.InstanceTypeReference, error) {
+	templateReference := item.GetTemplate()
+	if templateReference == nil || (templateReference.GetId() == "" && templateReference.GetName() == "") {
+		return nil, nil
+	}
+	templateReference = proto.Clone(templateReference).(*privatev1.ComputeInstanceTemplateReference)
+	template, err := resolveAndCanonicalizeReference(ctx, s.computeTemplates, item.GetMetadata(), templateReference,
+		"compute instance template", codes.NotFound)
+	if err != nil {
+		return nil, err
+	}
+	typeDefault := template.GetSpecDefaults().GetInstanceType()
+	if typeDefault == nil {
+		return nil, nil
+	}
+	typeReference := proto.Clone(typeDefault).(*privatev1.InstanceTypeReference)
+	inheritReferenceScope(typeReference, template.GetMetadata())
+	if _, err := resolveAndCanonicalizeReference(ctx, s.instanceTypes, owner, typeReference,
+		"instance type", codes.NotFound); err != nil {
+		return nil, err
+	}
+	return typeReference, nil
 }
 
 // clusterComponents yields a node-count and a worker-type component for each node set, in name order.

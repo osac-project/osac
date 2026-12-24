@@ -226,11 +226,25 @@ class MCPClient:
             self._validate_response(message, request_id)
             return message
         if "text/event-stream" in content_type:
-            received_message = False
-            for line in response.text.splitlines():
-                if not line.startswith("data:"):
+            events: list[str] = []
+            data_lines: list[str] = []
+            for line in response.content.decode("utf-8").splitlines():
+                if line.startswith("data:"):
+                    payload = line.removeprefix("data:")
+                    if payload.startswith(" "):
+                        payload = payload[1:]
+                    data_lines.append(payload)
                     continue
-                payload = line.removeprefix("data:").strip()
+                if line:
+                    continue
+                if data_lines:
+                    events.append("\n".join(data_lines))
+                    data_lines.clear()
+            if data_lines:
+                events.append("\n".join(data_lines))
+
+            received_message = False
+            for payload in events:
                 if not payload:
                     continue
                 message = json.loads(payload)
@@ -247,17 +261,25 @@ class MCPClient:
             raise MCPProtocolError(f"MCP response did not match request {request_id}")
 
 
-def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:
+def get_mcp_token(
+    *, keycloak_url: str, realm: str, username: str, password_provider: Callable[[], str], resource_url: str
+) -> str:
     __tracebackhide__ = True
     try:
         return _get_mcp_token(
-            keycloak_url=keycloak_url, realm=realm, username=username, password=password, resource_url=resource_url
+            keycloak_url=keycloak_url,
+            realm=realm,
+            username=username,
+            password_provider=password_provider,
+            resource_url=resource_url,
         )
     except requests.RequestException:
         raise RuntimeError("Keycloak MCP login request failed") from None
 
 
-def _get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:
+def _get_mcp_token(
+    *, keycloak_url: str, realm: str, username: str, password_provider: Callable[[], str], resource_url: str
+) -> str:
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     callback_url = "http://localhost:8091/callback"
@@ -315,7 +337,7 @@ def _get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: st
             if "password" in fields:
                 if submitted_credentials:
                     raise RuntimeError("Keycloak did not accept the MCP login")
-                data["password"] = password
+                data["password"] = password_provider()
                 submitted_credentials = True
             if "username" not in fields and "password" not in fields:
                 raise RuntimeError("Keycloak did not present an MCP login form")

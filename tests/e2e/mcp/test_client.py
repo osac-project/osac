@@ -12,7 +12,12 @@ from tests.e2e.mcp.client import MCPClient, MCPProtocolError, get_mcp_token
 
 def _response(*, status_code: int, url: str, headers: dict[str, str] | None = None, text: str = "") -> SimpleNamespace:
     return SimpleNamespace(
-        status_code=status_code, url=url, headers=headers or {}, text=text, raise_for_status=lambda: None
+        status_code=status_code,
+        url=url,
+        headers=headers or {},
+        text=text,
+        content=text.encode("utf-8"),
+        raise_for_status=lambda: None,
     )
 
 
@@ -113,7 +118,7 @@ def test_get_mcp_token_allows_same_origin_redirect_and_form(monkeypatch: pytest.
         keycloak_url="https://keycloak.example",
         realm="test",
         username="reader",
-        password="password",
+        password_provider=lambda: "password",
         resource_url="https://mcp.example",
     )
 
@@ -158,7 +163,7 @@ def test_get_mcp_token_handles_split_login_forms_and_verifies_state(monkeypatch:
         keycloak_url="https://keycloak.example",
         realm="test",
         username="reader",
-        password="password",
+        password_provider=lambda: "password",
         resource_url="https://mcp.example",
     )
 
@@ -204,7 +209,7 @@ def test_get_mcp_token_rejects_a_callback_state_mismatch(monkeypatch: pytest.Mon
             keycloak_url="https://keycloak.example",
             realm="test",
             username="reader",
-            password="password",
+            password_provider=lambda: "password",
             resource_url="https://mcp.example",
         )
 
@@ -245,7 +250,7 @@ def test_get_mcp_token_uses_configured_ca_and_does_not_follow_token_redirect(mon
         keycloak_url="https://keycloak.example",
         realm="test",
         username="reader",
-        password="password",
+        password_provider=lambda: "password",
         resource_url="https://mcp.example",
     )
 
@@ -274,7 +279,7 @@ def test_get_mcp_token_rejects_cross_origin_redirect(monkeypatch: pytest.MonkeyP
             keycloak_url="https://keycloak.example",
             realm="test",
             username="reader",
-            password="password",
+            password_provider=lambda: "password",
             resource_url="https://mcp.example",
         )
 
@@ -299,7 +304,7 @@ def test_get_mcp_token_rejects_cross_origin_form(monkeypatch: pytest.MonkeyPatch
             keycloak_url="https://keycloak.example",
             realm="test",
             username="reader",
-            password="password",
+            password_provider=lambda: "password",
             resource_url="https://mcp.example",
         )
 
@@ -326,7 +331,7 @@ def test_get_mcp_token_rejects_backslash_authority_redirect(monkeypatch: pytest.
             keycloak_url="https://keycloak.example",
             realm="test",
             username="reader",
-            password="password",
+            password_provider=lambda: "password",
             resource_url="https://mcp.example",
         )
 
@@ -355,7 +360,7 @@ def test_get_mcp_token_rejects_backslash_authority_form(monkeypatch: pytest.Monk
             keycloak_url="https://keycloak.example",
             realm="test",
             username="reader",
-            password="password",
+            password_provider=lambda: "password",
             resource_url="https://mcp.example",
         )
 
@@ -433,6 +438,44 @@ def test_mcp_client_accepts_empty_sse_priming_events(monkeypatch: pytest.MonkeyP
     assert client._protocol_version == "2025-11-25"
 
 
+def test_mcp_client_accepts_multiline_sse_data_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    session.post.side_effect = [
+        _response(
+            status_code=200,
+            url="https://mcp.example",
+            headers={"Content-Type": "text/event-stream", "Mcp-Session-Id": "session-id"},
+            text=(
+                "event: message\n"
+                'data: {"jsonrpc": "2.0",\n'
+                'data: "id": 1, "result": {"protocolVersion": "2025-11-25"}}\n'
+            ),
+        ),
+        _accepted_response(),
+    ]
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+    client.connect()
+
+    assert client._protocol_version == "2025-11-25"
+
+
+def test_mcp_client_decodes_sse_as_utf_8_without_charset() -> None:
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = "text/event-stream"
+    response._content = (
+        b'data: {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25", "label": "caf\xc3\xa9"}}\n\n'
+    )
+    response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+    message = client._decode_response(response, 1)
+
+    assert message["result"]["label"] == "café"
+
+
 def test_mcp_client_transport_failure_uses_safe_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
     session = Mock()
     session.post.side_effect = requests.ConnectionError("connection to https://internal-mcp.example failed")
@@ -463,7 +506,7 @@ def test_get_mcp_token_transport_failure_hides_details_in_a_long_traceback(monke
                 keycloak_url="https://keycloak.example",
                 realm="test",
                 username="reader",
-                password="password",
+                password_provider=lambda: "password",
                 resource_url="https://mcp.example",
             )
         return call_get_mcp_token(depth - 1)

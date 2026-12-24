@@ -95,16 +95,15 @@ def mcp_catalog_item(grpc: GRPCClient, vm_template: str) -> Iterator[str]:
 
 @pytest.fixture
 def mcp_project(
-    grpc: GRPCClient, private_grpc: GRPCClient, jwt_tenant: str, mcp_reader_credentials: dict[str, str]
+    grpc: GRPCClient, private_grpc: GRPCClient, jwt_tenant: str, request: pytest.FixtureRequest
 ) -> Iterator[dict[str, str]]:
+    reader_credentials = request.getfixturevalue("mcp_reader_credentials")
     project_name = unique_name("mcp-vm-project")
     project_id = grpc.create_project(name=project_name)
     membership_id: str | None = None
     try:
         membership_id = grpc.create_project_membership(
-            name=unique_name("mcp-reader-membership"),
-            user_names=[mcp_reader_credentials["username"]],
-            project=project_name,
+            name=unique_name("mcp-reader-membership"), user_names=[reader_credentials["username"]], project=project_name
         )
         wait_for_project_membership_ready(grpc=private_grpc, membership_id=membership_id)
         yield {"name": project_name, "id": project_id}
@@ -212,24 +211,98 @@ def mcp_networking(
             raise RuntimeError(f"MCP networking cleanup failed: {'; '.join(cleanup_errors)}")
 
 
-def _assign_realm_role(*, keycloak_url: str, admin_token: str, user_id: str, role_name: str) -> None:
-    status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path=f"/roles/{role_name}"
-    )
-    if status != 200:
-        raise RuntimeError(f"Keycloak {role_name} role is unavailable")
-    role = json.loads(body)
-    if not role.get("id"):
-        raise RuntimeError(f"Keycloak {role_name} role has no ID")
-    status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url,
-        admin_token=admin_token,
-        method="POST",
-        path=f"/users/{user_id}/role-mappings/realm",
-        data=[role],
-    )
-    if status not in {201, 204, 409}:
-        raise RuntimeError(f"Failed to assign the Keycloak {role_name} role")
+def _assign_realm_role(*, keycloak_url: str, token_provider: Callable[[], str], user_id: str, role_name: str) -> None:
+    try:
+        admin_token = token_provider()
+        status, body = keycloak_admin_request(
+            keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path=f"/roles/{role_name}"
+        )
+        if status != 200:
+            raise RuntimeError(f"Keycloak {role_name} role is unavailable")
+        role = json.loads(body)
+        if not role.get("id"):
+            raise RuntimeError(f"Keycloak {role_name} role has no ID")
+        status, body = keycloak_admin_request(
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            method="POST",
+            path=f"/users/{user_id}/role-mappings/realm",
+            data=[role],
+        )
+        if status not in {201, 204, 409}:
+            raise RuntimeError(f"Failed to assign the Keycloak {role_name} role")
+    except Exception:
+        raise RuntimeError(f"Keycloak {role_name} role assignment failed") from None
+
+
+def _get_admin_token(*, keycloak_url: str, password_provider: Callable[[], str]) -> str:
+    try:
+        return get_admin_token(keycloak_url=keycloak_url, username="admin", password=password_provider())
+    except Exception:
+        raise RuntimeError("Keycloak admin authentication failed") from None
+
+
+def _wait_for_organization(*, keycloak_url: str, token_provider: Callable[[], str], org_name: str) -> str:
+    try:
+        return wait_for_organization(keycloak_url=keycloak_url, admin_token=token_provider(), org_name=org_name)
+    except Exception:
+        raise RuntimeError("Keycloak organization readiness check failed") from None
+
+
+def _get_user_id(*, keycloak_url: str, token_provider: Callable[[], str], username: str) -> str:
+    try:
+        return get_user_id(keycloak_url=keycloak_url, admin_token=token_provider(), username=username)
+    except Exception:
+        raise RuntimeError("Keycloak user lookup failed") from None
+
+
+def _provision_organization_password_user(
+    *,
+    keycloak_url: str,
+    token_provider: Callable[[], str],
+    org_id: str,
+    org_name: str,
+    username: str,
+    password_provider: Callable[[], str],
+) -> None:
+    try:
+        provision_organization_password_user(
+            keycloak_url=keycloak_url,
+            admin_token=token_provider(),
+            org_id=org_id,
+            org_name=org_name,
+            username=username,
+            password=password_provider(),
+        )
+    except Exception:
+        raise RuntimeError("Keycloak organization user provisioning failed") from None
+
+
+def _ensure_realm_user(*, keycloak_url: str, token_provider: Callable[[], str], username: str, email: str) -> str:
+    try:
+        return ensure_realm_user(
+            keycloak_url=keycloak_url, admin_token=token_provider(), username=username, email=email
+        )
+    except Exception:
+        raise RuntimeError("Keycloak user creation failed") from None
+
+
+def _set_user_password(
+    *, keycloak_url: str, token_provider: Callable[[], str], user_id: str, password_provider: Callable[[], str]
+) -> None:
+    try:
+        set_user_password(
+            keycloak_url=keycloak_url, admin_token=token_provider(), user_id=user_id, password=password_provider()
+        )
+    except Exception:
+        raise RuntimeError("Keycloak user password update failed") from None
+
+
+def _delete_user_by_username(*, keycloak_url: str, token_provider: Callable[[], str], username: str) -> None:
+    try:
+        delete_user_by_username(keycloak_url=keycloak_url, admin_token=token_provider(), username=username)
+    except Exception:
+        raise RuntimeError("Keycloak user deletion failed") from None
 
 
 def _is_not_found(exc: subprocess.CalledProcessError) -> bool:
@@ -248,7 +321,7 @@ def _delete_fulfillment_user(*, private_grpc: GRPCClient, user_id: str) -> None:
 def _cleanup_e2e_user(
     *,
     keycloak_url: str,
-    keycloak_admin_password: str,
+    password_provider: Callable[[], str],
     private_grpc: GRPCClient,
     username: str,
     fulfillment_user_id: str | None,
@@ -257,31 +330,42 @@ def _cleanup_e2e_user(
         if fulfillment_user_id is not None:
             _delete_fulfillment_user(private_grpc=private_grpc, user_id=fulfillment_user_id)
     finally:
-        admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
-        delete_user_by_username(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+        admin_token = _get_admin_token(keycloak_url=keycloak_url, password_provider=password_provider)
+        _delete_user_by_username(keycloak_url=keycloak_url, token_provider=lambda: admin_token, username=username)
 
 
 @pytest.fixture
 def mcp_reader_credentials(
-    keycloak_url: str, keycloak_admin_password: str, jwt_tenant: str, private_grpc: GRPCClient
+    keycloak_url: str, jwt_tenant: str, private_grpc: GRPCClient, request: pytest.FixtureRequest
 ) -> Iterator[dict[str, str]]:
+    keycloak_admin_password = request.getfixturevalue("keycloak_admin_password")
+
+    def admin_password_provider() -> str:
+        return keycloak_admin_password
+
     username = unique_name("mcp-reader")
     password = secrets.token_urlsafe(24)
-    admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
-    organization_id = wait_for_organization(keycloak_url=keycloak_url, admin_token=admin_token, org_name=jwt_tenant)
+    admin_token = _get_admin_token(keycloak_url=keycloak_url, password_provider=admin_password_provider)
+
+    def admin_token_provider() -> str:
+        return admin_token
+
+    organization_id = _wait_for_organization(
+        keycloak_url=keycloak_url, token_provider=admin_token_provider, org_name=jwt_tenant
+    )
     fulfillment_user_id: str | None = None
     try:
-        provision_organization_password_user(
+        _provision_organization_password_user(
             keycloak_url=keycloak_url,
-            admin_token=admin_token,
+            token_provider=admin_token_provider,
             org_id=organization_id,
             org_name=jwt_tenant,
             username=username,
-            password=password,
+            password_provider=lambda: password,
         )
-        user_id = get_user_id(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+        user_id = _get_user_id(keycloak_url=keycloak_url, token_provider=admin_token_provider, username=username)
         _assign_realm_role(
-            keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, role_name="tenant-reader"
+            keycloak_url=keycloak_url, token_provider=admin_token_provider, user_id=user_id, role_name="tenant-reader"
         )
         response = private_grpc.call(
             service=f"{PRIVATE_API}.Users/Create",
@@ -297,7 +381,7 @@ def mcp_reader_credentials(
     finally:
         _cleanup_e2e_user(
             keycloak_url=keycloak_url,
-            keycloak_admin_password=keycloak_admin_password,
+            password_provider=admin_password_provider,
             private_grpc=private_grpc,
             username=username,
             fulfillment_user_id=fulfillment_user_id,
@@ -306,19 +390,39 @@ def mcp_reader_credentials(
 
 @pytest.fixture
 def mcp_cloud_provider_admin_credentials(
-    keycloak_url: str, keycloak_admin_password: str, private_grpc: GRPCClient
+    keycloak_url: str, private_grpc: GRPCClient, request: pytest.FixtureRequest
 ) -> Iterator[dict[str, str]]:
+    keycloak_admin_password = request.getfixturevalue("keycloak_admin_password")
+
+    def admin_password_provider() -> str:
+        return keycloak_admin_password
+
     username = unique_name("mcp-provider-admin")
     password = secrets.token_urlsafe(24)
-    admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
+    admin_token = _get_admin_token(keycloak_url=keycloak_url, password_provider=admin_password_provider)
+
+    def admin_token_provider() -> str:
+        return admin_token
+
     fulfillment_user_id: str | None = None
     try:
-        user_id = ensure_realm_user(
-            keycloak_url=keycloak_url, admin_token=admin_token, username=username, email=f"{username}@osac-e2e.test"
+        user_id = _ensure_realm_user(
+            keycloak_url=keycloak_url,
+            token_provider=admin_token_provider,
+            username=username,
+            email=f"{username}@osac-e2e.test",
         )
-        set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, password=password)
+        _set_user_password(
+            keycloak_url=keycloak_url,
+            token_provider=admin_token_provider,
+            user_id=user_id,
+            password_provider=lambda: password,
+        )
         _assign_realm_role(
-            keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, role_name="cloud-provider-admin"
+            keycloak_url=keycloak_url,
+            token_provider=admin_token_provider,
+            user_id=user_id,
+            role_name="cloud-provider-admin",
         )
         response = private_grpc.call(
             service=f"{PRIVATE_API}.Users/Create",
@@ -329,7 +433,7 @@ def mcp_cloud_provider_admin_credentials(
     finally:
         _cleanup_e2e_user(
             keycloak_url=keycloak_url,
-            keycloak_admin_password=keycloak_admin_password,
+            password_provider=admin_password_provider,
             private_grpc=private_grpc,
             username=username,
             fulfillment_user_id=fulfillment_user_id,
@@ -338,18 +442,19 @@ def mcp_cloud_provider_admin_credentials(
 
 @pytest.fixture
 def mcp_client_factory(
-    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_username: str, jwt_password: str
+    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_username: str, request: pytest.FixtureRequest
 ) -> Callable[..., MCPClient]:
+    jwt_password = request.getfixturevalue("jwt_password")
     resource_url = f"{mcp_url.rstrip('/')}/"
 
-    def factory(username: str = jwt_username, password: str = jwt_password) -> MCPClient:
+    def factory(username: str = jwt_username, password_provider: Callable[[], str] = lambda: jwt_password) -> MCPClient:
         client = MCPClient(
             endpoint=mcp_url,
             token_factory=lambda: get_mcp_token(
                 keycloak_url=keycloak_url,
                 realm=keycloak_realm,
                 username=username,
-                password=password,
+                password_provider=password_provider,
                 resource_url=resource_url,
             ),
         )

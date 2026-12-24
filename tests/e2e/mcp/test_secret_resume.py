@@ -36,15 +36,20 @@ def _browser_command() -> list[str]:
 
 
 def _browser_environment(
-    *, secret_name: str, secret_value: str, username: str, password: str, ui_url: str
+    *,
+    secret_name: str,
+    secret_value_provider: Callable[[], str],
+    username: str,
+    password_provider: Callable[[], str],
+    ui_url: str,
 ) -> dict[str, str]:
     environment = os.environ.copy()
     environment.update(
         {
             "OSAC_SECRET_RESUME_NAME": secret_name,
-            "OSAC_SECRET_RESUME_VALUE": secret_value,
+            "OSAC_SECRET_RESUME_VALUE": secret_value_provider(),
             "OSAC_SECRET_RESUME_USERNAME": username,
-            "OSAC_SECRET_RESUME_PASSWORD": password,
+            "OSAC_SECRET_RESUME_PASSWORD": password_provider(),
             "OSAC_UI_BASE_URL": ui_url,
             "PLAYWRIGHT_NO_COPY_PROMPT": "1",
         }
@@ -53,19 +58,35 @@ def _browser_environment(
 
 
 def _run_browser_secret_wizard(
-    *, secret_name: str, secret_value: str, username: str, password: str, ui_url: str
+    *,
+    secret_name: str,
+    secret_value_provider: Callable[[], str],
+    username: str,
+    password_provider: Callable[[], str],
+    ui_url: str,
 ) -> str:
-    result = subprocess.run(
-        _browser_command(),
-        cwd=_UI_ROOT,
-        env=_browser_environment(
-            secret_name=secret_name, secret_value=secret_value, username=username, password=password, ui_url=ui_url
-        ),
-        text=True,
-        capture_output=True,
-        timeout=_BROWSER_TIMEOUT_SECONDS,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            _browser_command(),
+            cwd=_UI_ROOT,
+            env=_browser_environment(
+                secret_name=secret_name,
+                secret_value_provider=secret_value_provider,
+                username=username,
+                password_provider=password_provider,
+                ui_url=ui_url,
+            ),
+            text=True,
+            capture_output=True,
+            timeout=_BROWSER_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise AssertionError("Browser Secret creation timed out") from None
+    except OSError:
+        raise AssertionError("Browser Secret creation failed to start") from None
+    secret_value = secret_value_provider()
+    password = password_provider()
     output = result.stdout + result.stderr
     if secret_value in output:
         raise AssertionError("Browser output contained the Secret value")
@@ -90,10 +111,13 @@ def _secret_leak_exists(value: object, secret_value: str) -> bool:
     return False
 
 
-def _secret_items(client: MCPClient, secret_name: str, secret_value: str) -> list[dict[str, Any]]:
+def _secret_items(
+    client: MCPClient, secret_name: str, secret_value_provider: Callable[[], str]
+) -> list[dict[str, Any]]:
+    secret_value = secret_value_provider()
     result = client.call_tool_result(
         "list_resources",
-        {"resource_type": "secret_reference", "filter": f'this.name == "{secret_name}"'},
+        {"resource_type": "secret_reference", "filter": f'this.metadata.name == "{secret_name}"'},
         require_structured=True,
     )
     if _secret_leak_exists(result, secret_value):
@@ -144,13 +168,16 @@ def browser_secret(
     mcp_client_factory: Callable[..., MCPClient],
     grpc: GRPCClient,
     jwt_username: str,
-    jwt_password: str,
     namespace: str,
-    cluster_domain: str,
+    request: pytest.FixtureRequest,
 ) -> Iterator[dict[str, str]]:
+    jwt_password = request.getfixturevalue("jwt_password")
     secret_name = unique_name("mcp-secret-resume")
     secret_value = secrets.token_urlsafe(32)
-    ui_url = env("OSAC_UI_BASE_URL", f"https://osac-ui-{namespace}.{cluster_domain}")
+    ui_url = env("OSAC_UI_BASE_URL", "")
+    if not ui_url:
+        cluster_domain = request.getfixturevalue("cluster_domain")
+        ui_url = f"https://osac-ui-{namespace}.{cluster_domain}"
 
     secret_id: str | None = None
     owner = mcp_client_factory()
@@ -158,9 +185,9 @@ def browser_secret(
         try:
             browser_secret_id = _run_browser_secret_wizard(
                 secret_name=secret_name,
-                secret_value=secret_value,
+                secret_value_provider=lambda: secret_value,
                 username=jwt_username,
-                password=jwt_password,
+                password_provider=lambda: jwt_password,
                 ui_url=ui_url,
             )
         except BaseException:
@@ -181,35 +208,65 @@ def browser_secret(
 
 
 def _assert_secret_reference_discovery(
-    secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+    *,
+    secret_name: str,
+    secret_id: str,
+    secret_value_provider: Callable[[], str],
+    owner_tenant: str,
+    mcp_client_factory: Callable[..., MCPClient],
+    jwt_password_provider: Callable[[], str],
 ) -> None:
-    owner = mcp_client_factory()
-    foreign_tenant = mcp_client_factory(username="tenant2_admin", password=jwt_password)
-    try:
-        items = _secret_items(owner, secret["name"], secret["value"])
+    def close_client(client: MCPClient) -> None:
+        with contextlib.suppress(Exception):
+            client.close()
+
+    with contextlib.ExitStack() as stack:
+        owner = mcp_client_factory()
+        stack.callback(close_client, owner)
+        foreign_username = "tenant1_admin" if owner_tenant == "tenant2" else "tenant2_admin"
+        foreign_tenant = mcp_client_factory(username=foreign_username, password_provider=jwt_password_provider)
+        stack.callback(close_client, foreign_tenant)
+        items = _secret_items(owner, secret_name, secret_value_provider)
         assert len(items) == 1
-        assert items[0]["id"] == secret["id"]
+        assert items[0]["id"] == secret_id
         assert set(items[0]) <= {"id", "name", "version", "type"}
 
-        foreign_items = _secret_items(foreign_tenant, secret["name"], secret["value"])
+        foreign_items = _secret_items(foreign_tenant, secret_name, secret_value_provider)
         if foreign_items != []:
             pytest.fail("MCP Secret discovery returned items to a foreign tenant")
-    finally:
-        foreign_tenant.close()
-        owner.close()
 
 
 def test_secret_reference_discovery(
-    api_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+    request: pytest.FixtureRequest, mcp_client_factory: Callable[..., MCPClient]
 ) -> None:
-    _assert_secret_reference_discovery(api_secret, mcp_client_factory, jwt_password)
+    api_secret = request.getfixturevalue("api_secret")
+    jwt_password = request.getfixturevalue("jwt_password")
+    jwt_tenant = request.getfixturevalue("jwt_tenant")
+    _assert_secret_reference_discovery(
+        secret_name=api_secret["name"],
+        secret_id=api_secret["id"],
+        secret_value_provider=lambda: api_secret["value"],
+        owner_tenant=jwt_tenant,
+        mcp_client_factory=mcp_client_factory,
+        jwt_password_provider=lambda: jwt_password,
+    )
 
 
 @pytest.mark.skipif(not _BROWSER_JOURNEY_ENABLED, reason=_BROWSER_JOURNEY_SKIP_REASON)
 def test_secret_wizard_and_reference_discovery(
-    browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+    request: pytest.FixtureRequest, mcp_client_factory: Callable[..., MCPClient]
 ) -> None:
-    _assert_secret_reference_discovery(browser_secret, mcp_client_factory, jwt_password)
+    browser_secret = request.getfixturevalue("browser_secret")
+    jwt_password = request.getfixturevalue("jwt_password")
+    jwt_tenant = request.getfixturevalue("jwt_tenant")
+    _assert_secret_reference_discovery(
+        secret_name=browser_secret["name"],
+        secret_id=browser_secret["id"],
+        secret_value_provider=lambda: browser_secret["value"],
+        owner_tenant=jwt_tenant,
+        mcp_client_factory=mcp_client_factory,
+        jwt_password_provider=lambda: jwt_password,
+    )
 
 
 @pytest.mark.skipif(not _BROWSER_JOURNEY_ENABLED, reason=_BROWSER_JOURNEY_SKIP_REASON)

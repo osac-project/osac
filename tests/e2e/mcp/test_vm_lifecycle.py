@@ -262,7 +262,6 @@ def _matched_compute_instance_and_outcome(
 def test_deployed_vm_lifecycle_and_write_safety(
     request: pytest.FixtureRequest,
     mcp_client_factory: Callable[..., MCPClient],
-    mcp_reader_credentials: dict[str, str],
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     k8s_virt_client: K8sClient,
@@ -274,6 +273,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
     default_storage_tier: str,
     networking_provisioning_enabled: bool,
 ) -> None:
+    reader_credentials = request.getfixturevalue("mcp_reader_credentials")
     admin = mcp_client_factory()
     instance_id: str | None = None
     compute_instance_name: str | None = None
@@ -320,7 +320,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
 
         denied_name = unique_name("mcp-denied-vm")
         reader = mcp_client_factory(
-            username=mcp_reader_credentials["username"], password=mcp_reader_credentials["password"]
+            username=reader_credentials["username"], password_provider=lambda: reader_credentials["password"]
         )
         try:
             denied_vm_id: str | None = None
@@ -336,7 +336,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
                     denied_vm_id = denied_result["id"]
                     denied_vm_cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=denied_vm_id)
                     raise AssertionError("Reader unexpectedly created a compute instance")
-                assert _resource_items(admin, "compute_instance", field="name", value=denied_name) == []
+                assert _resource_items(admin, "compute_instance", field="metadata.name", value=denied_name) == []
             finally:
                 if denied_vm_id is not None:
                     grpc.delete_compute_instance(ci_id=denied_vm_id)
@@ -363,7 +363,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 else:
                     blocked_subnet_id = blocked_result["id"]
                     raise AssertionError("Reader unexpectedly created a subnet")
-                assert _resource_items(admin, "subnet", field="name", value=blocked_subnet_name) == []
+                assert _resource_items(admin, "subnet", field="metadata.name", value=blocked_subnet_name) == []
             finally:
                 if blocked_subnet_id is not None:
                     grpc.delete_subnet(subnet_id=blocked_subnet_id)

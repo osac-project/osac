@@ -42,11 +42,11 @@ def _resource_items(
 ) -> list[dict[str, Any]]:
     if (by_id is None) == (by_name is None):
         raise ValueError("Look up exactly one resource by ID or name")
-    field = "id" if by_id is not None else "name"
+    field = "this.id" if by_id is not None else "this.metadata.name"
     value = by_id if by_id is not None else by_name
     result = client.call_tool(
         "list_resources",
-        {"resource_type": resource_type, "filter": f"this.{field} == {json.dumps(value)}"},
+        {"resource_type": resource_type, "filter": f"{field} == {json.dumps(value)}"},
         require_structured=True,
     )
     return result.get("items", [])
@@ -61,6 +61,12 @@ def _assert_authorization_error(error: MCPToolError) -> None:
 def _assert_not_found_error(error: MCPToolError) -> None:
     assert error.envelope["category"] == "not_found"
     assert error.envelope["grpc_code"] == "NotFound"
+    assert error.envelope["retryable"] is False
+
+
+def _assert_invalid_request_error(error: MCPToolError) -> None:
+    assert error.envelope["category"] == "invalid_request"
+    assert error.envelope["grpc_code"] == "InvalidArgument"
     assert error.envelope["retryable"] is False
 
 
@@ -153,33 +159,34 @@ def _cleanup_administration_test(
 
 
 def test_project_and_catalog_administration_across_roles(
+    request: pytest.FixtureRequest,
     mcp_client_factory: Callable[..., MCPClient],
-    mcp_reader_credentials: dict[str, str],
-    mcp_cloud_provider_admin_credentials: dict[str, str],
-    jwt_password: str,
     jwt_tenant: str,
     grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     vm_template: str,
-    default_networking: dict[str, str],
+    mcp_project: dict[str, str],
+    mcp_networking: dict[str, str],
     default_instance_type: str,
     default_disk_image: str,
     default_storage_tier: str,
 ) -> None:
+    jwt_password = request.getfixturevalue("jwt_password")
+    reader_credentials = request.getfixturevalue("mcp_reader_credentials")
+    provider_credentials = request.getfixturevalue("mcp_cloud_provider_admin_credentials")
     client_cleanup = ExitStack()
     try:
         tenant1_admin = mcp_client_factory()
         client_cleanup.callback(tenant1_admin.close)
-        tenant2_admin = mcp_client_factory(username="tenant2_admin", password=jwt_password)
+        tenant2_admin = mcp_client_factory(username="tenant2_admin", password_provider=lambda: jwt_password)
         client_cleanup.callback(tenant2_admin.close)
         provider_admin = mcp_client_factory(
-            username=mcp_cloud_provider_admin_credentials["username"],
-            password=mcp_cloud_provider_admin_credentials["password"],
+            username=provider_credentials["username"], password_provider=lambda: provider_credentials["password"]
         )
         client_cleanup.callback(provider_admin.close)
         reader = mcp_client_factory(
-            username=mcp_reader_credentials["username"], password=mcp_reader_credentials["password"]
+            username=reader_credentials["username"], password_provider=lambda: reader_credentials["password"]
         )
         client_cleanup.callback(reader.close)
     except BaseException:
@@ -218,7 +225,7 @@ def test_project_and_catalog_administration_across_roles(
                     "template_id": unique_name("missing-template"),
                 },
             )["id"]
-        _assert_not_found_error(missing_template.value)
+        _assert_invalid_request_error(missing_template.value)
 
         project_name = unique_name("mcp-admin-project")
         created_project = tenant1_admin.call_tool(
@@ -411,7 +418,7 @@ def test_project_and_catalog_administration_across_roles(
         provider_private = _private_catalog_item(private_grpc, provider_offering_id)
         assert tenant1_private["metadata"].get("tenant", "") == jwt_tenant
         assert tenant2_private["metadata"].get("tenant", "") == "tenant2"
-        assert provider_private["metadata"].get("tenant", "") == ""
+        assert provider_private["metadata"].get("tenant", "") == "shared"
 
         assert _resource_items(tenant1_admin, "compute_instance_catalog_item", by_id=tenant1_offering_id)
         assert not _resource_items(tenant2_admin, "compute_instance_catalog_item", by_id=tenant1_offering_id)
@@ -425,11 +432,11 @@ def test_project_and_catalog_administration_across_roles(
         disk_image_id = discover_id(tenant1_admin, "disk_image", by_name=default_disk_image)
         instance_type_id = discover_id(tenant1_admin, "instance_type", by_name=default_instance_type)
         storage_tier_id = discover_id(tenant1_admin, "storage_tier", by_name=default_storage_tier)
-        subnet_id = discover_id(tenant1_admin, "subnet", by_id=default_networking["subnet_id"])
-        security_group_id = discover_id(tenant1_admin, "security_group", by_id=default_networking["security_group_id"])
+        subnet_id = discover_id(tenant1_admin, "subnet", by_id=mcp_networking["subnet_id"])
+        security_group_id = discover_id(tenant1_admin, "security_group", by_id=mcp_networking["security_group_id"])
         create_arguments = {
             "catalog_item": tenant1_offering_id,
-            "project_id": project_id,
+            "project_id": mcp_project["id"],
             "disk_image_id": disk_image_id,
             "instance_type_id": instance_type_id,
             "boot_disk": {"size_gib": 20, "storage_tier_id": storage_tier_id},
@@ -458,7 +465,7 @@ def test_project_and_catalog_administration_across_roles(
         public_spec = public_instance["spec"]
         catalog_reference = public_spec.get("catalogItem", public_spec.get("catalog_item", {}))
         assert catalog_reference["id"] == tenant1_offering_id
-        assert public_instance["metadata"]["project"] == project_name
+        assert public_instance["metadata"]["project"] == mcp_project["name"]
 
         compute_instance_name = wait_for_cr(k8s=k8s_hub_client, uuid=compute_instance_id)
         wait_for_provision(k8s=k8s_hub_client, name=compute_instance_name)

@@ -15,11 +15,11 @@ def describe_cleanup_error(exc: BaseException) -> str:
 def discover_id(client: MCPClient, resource_type: str, *, by_id: str | None = None, by_name: str | None = None) -> str:
     if (by_id is None) == (by_name is None):
         raise ValueError("Discover exactly one resource by ID or name")
-    field = "id" if by_id is not None else "name"
+    field = "this.id" if by_id is not None else "this.metadata.name"
     value = by_id if by_id is not None else by_name
     result = client.call_tool(
         "list_resources",
-        {"resource_type": resource_type, "filter": f"this.{field} == {json.dumps(value)}"},
+        {"resource_type": resource_type, "filter": f"{field} == {json.dumps(value)}"},
         require_structured=True,
     )
     items = result.get("items", [])

@@ -245,6 +245,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/osac-ui-typecheck.yaml
 
+  osac-ui-storybook:
+    name: osac-ui Storybook
+    needs: plan
+    if: contains(needs.plan.outputs.changed, '|ui|')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/osac-ui-storybook.yaml
+
   # One job per selected test run, including its repetition and Fulfillment group; BMF is handled below.
   # A suite that is not selected has no job on the pull request.
   tests:
@@ -304,6 +312,7 @@ jobs:
       - osac-ui-generated-types
       - osac-ui-lint
       - osac-ui-typecheck
+      - osac-ui-storybook
       - tests
       - bmf-tests
     runs-on: ubuntu-latest

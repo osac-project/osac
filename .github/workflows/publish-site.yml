@@ -7,6 +7,7 @@ on:
       - ".github/workflows/publish-site.yml"
       - "fulfillment-service/**"
       - "proto/**"
+      - "osac-ui/**"
   workflow_dispatch:
 
 concurrency:
@@ -29,6 +30,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+          package_json_file: osac-ui/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: osac-ui/package.json
+          cache: pnpm
+          cache-dependency-path: osac-ui/pnpm-lock.yaml
+
+      - name: Install UI dependencies
+        working-directory: osac-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Storybook
+        working-directory: osac-ui
+        run: pnpm --filter @osac/ui-components build-storybook
 
       - uses: ./.github/actions/setup-go
         with:
@@ -53,6 +75,7 @@ jobs:
           cp -R fulfillment-service/pages/openapi _site/openapi
           cp fulfillment-service/pages/index.html _site/openapi/index.html
           sed -i 's|openapi/v3/|v3/|g' _site/openapi/index.html
+          cp -R osac-ui/libs/ui-components/storybook-static _site/storybook
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

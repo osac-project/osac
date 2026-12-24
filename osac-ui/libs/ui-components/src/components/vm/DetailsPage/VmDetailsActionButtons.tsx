@@ -11,6 +11,7 @@ import { ComputeInstanceState } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import { getRestartDisabledReason } from '../powerActionMessages';
 import { useVmPowerAction } from '../useVmPowerAction';
 import VmDeleteConfirmModal from '../VmDeleteConfirmModal';
 
@@ -34,9 +35,6 @@ const VmDetailsActionButtons = ({ vm, onOpenConsole }: VmDetailsActionButtonsPro
     state === ComputeInstanceState.FAILED;
   const canOpenConsole = state === ComputeInstanceState.RUNNING;
   const canDelete = state !== ComputeInstanceState.DELETING;
-  const restartDisabledReason = t(
-    'Restart isn’t available while the VM is stopped. Use Start to power it on.',
-  );
 
   const restartButton = (
     <Button
@@ -58,7 +56,7 @@ const VmDetailsActionButtons = ({ vm, onOpenConsole }: VmDetailsActionButtonsPro
   // display-contents wrapper inside a FlexItem so it doesn't collapse the
   // spacing between Stop and Restart.
   const restartAction = canStart ? (
-    <Tooltip content={restartDisabledReason}>{restartButton}</Tooltip>
+    <Tooltip content={getRestartDisabledReason(t)}>{restartButton}</Tooltip>
   ) : (
     restartButton
   );

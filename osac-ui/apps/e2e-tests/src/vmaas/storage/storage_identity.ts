@@ -242,6 +242,46 @@ export class StorageIdentityProvider {
       [201, 204],
     );
 
+    // OSAC's organization mapper requires the /members group for the tenant
+    // organization claim; mirror the fulfillment-service test helper setup.
+    const groupResponse = await this.call('POST', `${organizationPath}/groups`, {
+      name: '/members',
+    });
+    let groupId = '';
+    try {
+      if (groupResponse.status() === 201) {
+        const group = (await groupResponse.json()) as { id?: string };
+        groupId = group.id ?? '';
+      } else {
+        await groupResponse.dispose();
+        const listResponse = await this.call('GET', `${organizationPath}/groups`);
+        try {
+          if (listResponse.status() !== 200) {
+            throw new Error(
+              `Identity-provider group lookup returned HTTP ${listResponse.status()}.`,
+            );
+          }
+          const groups = (await listResponse.json()) as Array<{ id?: string; name?: string }>;
+          groupId = groups.find((g) => g.name === '/members')?.id ?? '';
+        } finally {
+          await listResponse.dispose();
+        }
+      }
+    } catch (groupError) {
+      await groupResponse.dispose().catch(() => undefined);
+      throw groupError;
+    }
+    if (!groupId) {
+      throw new Error(`Could not find /members group in the identity-provider organization.`);
+    }
+    await this.requireStatus(
+      await this.call(
+        'PUT',
+        `${organizationPath}/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(id)}`,
+      ),
+      [201, 204],
+    );
+
     return { username, password };
   }
 

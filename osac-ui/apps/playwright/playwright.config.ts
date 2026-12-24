@@ -105,9 +105,9 @@ process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(
     tmpdir(),
   `osac-storage-${storageRunId}`,
 );
-process.env.OSAC_STORAGE_E2E_CATALOG = `storage-e2e-catalog-${storageRunId}`;
-process.env.OSAC_STORAGE_E2E_DISK_IMAGE = `storage-e2e-image-${storageRunId}`;
-process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE = `storage-e2e-type-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_CATALOG ??= `storage-e2e-catalog-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_DISK_IMAGE ??= `storage-e2e-image-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE ??= `storage-e2e-type-${storageRunId}`;
 
 if (flowMode !== 'delete' && fullFlowProjectRequested && !process.argv.includes('--list')) {
   writeVmaasFullFlowRunState({

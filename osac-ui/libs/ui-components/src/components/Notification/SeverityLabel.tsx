@@ -20,14 +20,14 @@ interface SeverityLabelProps {
   severity?: NotificationSeverity;
 }
 
-/** Icon + status Label severity cell shared by the inbox. */
+/** Icon + Label severity cell shared by the inbox; color follows the raw palette. */
 const SeverityLabel = ({ severity }: SeverityLabelProps) => {
   const { t } = useTranslation();
   const s = severity ?? NotificationSeverity.UNSPECIFIED;
   const SeverityIcon = SEVERITY_ICON[s];
 
   return (
-    <Label status={severityPresentation[s].status} icon={<SeverityIcon aria-hidden />} isCompact>
+    <Label color={severityPresentation[s].color} icon={<SeverityIcon aria-hidden />} isCompact>
       {severityText(s, t)}
     </Label>
   );

@@ -144,7 +144,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                 <DescriptionListGroup>
                   <DescriptionListTerm>{t('Severity')}</DescriptionListTerm>
                   <DescriptionListDescription>
-                    <Label status={presentation.status} isCompact>
+                    <Label color={presentation.color} isCompact>
                       {severityText(severity, t)}
                     </Label>
                   </DescriptionListDescription>

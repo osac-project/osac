@@ -15,7 +15,7 @@ import {
   virtualNetworkFilterForSubnetList,
   virtualNetworkScopeFilter,
 } from './networking';
-import { escapeCelStringLiteral } from '../cel';
+import { escapeCelStringLiteral } from '../../api/cel';
 
 i18n.use(initReactI18next).init({
   initImmediate: false,

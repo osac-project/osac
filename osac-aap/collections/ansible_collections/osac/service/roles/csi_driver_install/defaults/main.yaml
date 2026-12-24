@@ -102,7 +102,10 @@ csi_driver_install_fulfillment_credentials_client_id_key: "client-id"
 csi_driver_install_fulfillment_credentials_client_secret_key: "client-secret"
 
 # TLS: verify fulfillment and its token issuer with the trust-manager
-# ca-bundle ConfigMap, which osac-deps propagates into every namespace.
+# ca-bundle ConfigMap. trust-manager writes it only into the platform
+# namespaces; the role copies this key from the platform namespace
+# (csi_driver_install_fulfillment_credentials_namespace) into the driver
+# namespace under the same name.
 csi_driver_install_fulfillment_ca_bundle_config_map: "ca-bundle"
 csi_driver_install_fulfillment_ca_bundle_key: "bundle.pem"
 

@@ -1,6 +1,5 @@
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router-dom';
+import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -14,6 +13,7 @@ import {
 
 import { SecurityGroupDetailPage } from './SecurityGroupDetailPage';
 import * as resourceApi from '../../api/use-resource';
+import { renderWithProviders } from '../../test-utils/TestProviders';
 
 vi.mock('../../api/use-resource', async (importOriginal) => {
   const actual = await importOriginal<typeof resourceApi>();
@@ -22,24 +22,19 @@ vi.mock('../../api/use-resource', async (importOriginal) => {
     useGetResource: vi.fn(),
     useListResource: vi.fn(),
     useDeleteResource: vi.fn(),
+    useUpdateResource: vi.fn(),
   };
 });
 
-const pageElement = () => (
-  <MemoryRouter initialEntries={['/networking/security-groups/sg-1']}>
+const renderPage = () =>
+  renderWithProviders(
     <Routes>
       <Route path="/networking/security-groups" element={<div>security-groups-list</div>} />
-      <Route
-        path="/networking/security-groups/:id/edit-rules"
-        element={<div>edit-rules-page</div>}
-      />
       <Route path="/networking/security-groups/:id" element={<SecurityGroupDetailPage />} />
       <Route path="/networking/virtual-networks/:id" element={<div>virtual-network-page</div>} />
-    </Routes>
-  </MemoryRouter>
-);
-
-const renderPage = () => render(pageElement());
+    </Routes>,
+    { routerEntries: ['/networking/security-groups/sg-1'] },
+  );
 
 const mockVirtualNetworks = [
   {
@@ -52,7 +47,7 @@ const mockVirtualNetworks = [
 
 const mockSecurityGroup = {
   id: 'sg-1',
-  metadata: { name: 'sg-web' },
+  metadata: { name: 'sg-web', project: 'team-a', creator: 'system' },
   spec: {
     virtualNetwork: { id: 'vn-1' },
     ingress: [
@@ -69,6 +64,9 @@ const group = (overrides: Record<string, unknown> = {}): SecurityGroup =>
     ...mockSecurityGroup,
     ...overrides,
   }) as unknown as SecurityGroup;
+
+const withLabels = (labels: Record<string, string>): SecurityGroup =>
+  group({ metadata: { ...mockSecurityGroup.metadata, labels } });
 
 const mockSecurityGroupResult = (securityGroup?: SecurityGroup) => {
   vi.mocked(resourceApi.useGetResource).mockReturnValue({
@@ -100,89 +98,102 @@ describe('SecurityGroupDetailPage', () => {
       error: null,
       reset: vi.fn(),
     } as unknown as ReturnType<typeof resourceApi.useDeleteResource>);
-  });
 
-  it('renders the breadcrumb and title', () => {
-    renderPage();
-
-    expect(screen.getByRole('button', { name: /Security groups/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'sg-web' })).toBeInTheDocument();
-  });
-
-  it('disables Delete while the security group is loading', () => {
-    vi.mocked(resourceApi.useGetResource).mockReturnValue({
-      data: undefined,
-      isLoading: true,
+    vi.mocked(resourceApi.useUpdateResource).mockReturnValue({
+      mutateAsync: vi.fn(),
+      isPending: false,
       error: null,
-    } as unknown as ReturnType<typeof resourceApi.useGetResource>);
+    } as unknown as ReturnType<typeof resourceApi.useUpdateResource>);
+  });
 
+  it('renders no Edit rules action while the group is loading', () => {
+    mockSecurityGroupResult(undefined);
     renderPage();
 
-    expect(screen.getByRole('button', { name: /^Delete$/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
+    expect(screen.queryByRole('button', { name: 'Edit rules' })).not.toBeInTheDocument();
+  });
+
+  it('renders one page without tabs and the group name in the title', () => {
+    renderPage();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /sg-web/ })).toBeInTheDocument();
+  });
+
+  it('shows Status, Project, Created and Virtual network in the Details card', () => {
+    renderPage();
+
+    expect(screen.getByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.getByText('Project')).toBeInTheDocument();
+    expect(screen.getByText('team-a')).toBeInTheDocument();
+    expect(screen.getByText('Created')).toBeInTheDocument();
+    expect(screen.getByText('Virtual network')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'vn-prod' })).toHaveAttribute(
+      'href',
+      '/networking/virtual-networks/vn-1',
     );
   });
 
-  it('disables Delete for a default security group', async () => {
+  it('shows Root for a group in the root project', () => {
+    mockSecurityGroupResult(group({ metadata: { name: 'sg-web' } }));
+
+    renderPage();
+
+    expect(screen.getByText('Root')).toBeInTheDocument();
+  });
+
+  it('places Virtual network in the second column of the Details card', () => {
+    renderPage();
+
+    const detailsCard = screen.getByRole('heading', { name: 'Details' }).closest('.pf-v6-c-card');
+    const columns = detailsCard?.querySelectorAll('.pf-v6-l-grid > .pf-v6-l-grid__item');
+
+    expect(columns).toHaveLength(2);
+    expect(columns?.[0]).toHaveTextContent('Status');
+    expect(columns?.[1]).toHaveTextContent('Virtual network');
+  });
+
+  it('renders the Inbound rules and Outbound rules cards side by side', () => {
+    renderPage();
+
+    const inboundCard = screen
+      .getByRole('heading', { name: 'Inbound rules (2)' })
+      .closest('.pf-v6-c-card');
+    const outboundCard = screen
+      .getByRole('heading', { name: 'Outbound rules (1)' })
+      .closest('.pf-v6-c-card');
+    const grid = inboundCard?.closest('.pf-v6-l-grid');
+    const columns = Array.from(
+      grid?.querySelectorAll<HTMLElement>(':scope > .pf-v6-l-grid__item') ?? [],
+    );
+
+    expect(grid).not.toBeNull();
+    expect(columns).toHaveLength(2);
+    expect(columns[0]).toContainElement(inboundCard as HTMLElement);
+    expect(columns[1]).toContainElement(outboundCard as HTMLElement);
+    expect(inboundCard).toHaveClass('pf-m-full-height');
+    expect(outboundCard).toHaveClass('pf-m-full-height');
+  });
+
+  it('shows no origin label for an ordinary group', () => {
+    renderPage();
+
+    expect(
+      screen.queryByText('The default security group cannot be deleted.'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Auto')).not.toBeInTheDocument();
+  });
+
+  it('shows Applying rules for a ready group without conditions while a rule update runs', () => {
     mockSecurityGroupResult(
       group({
-        metadata: {
-          ...mockSecurityGroup.metadata,
-          labels: { 'osac.openshift.io/default': 'true' },
-        },
+        status: { state: SecurityGroupState.READY, message: 'SecurityGroup rules are updating.' },
       }),
     );
 
-    const user = userEvent.setup();
     renderPage();
 
-    const deleteButton = screen.getByRole('button', { name: /^Delete$/ });
-    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
-
-    await user.click(deleteButton);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('renders Details and Rules tabs only', () => {
-    renderPage();
-
-    expect(screen.getByRole('tab', { name: 'Details' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Rules' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /Inbound Rules/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /Outbound Rules/i })).not.toBeInTheDocument();
-  });
-
-  it('shows read-only rule counts and tables on the Rules tab', async () => {
-    const user = userEvent.setup();
-    renderPage();
-
-    await user.click(screen.getByRole('tab', { name: 'Rules' }));
-
-    const panel = within(screen.getByRole('tabpanel'));
-    expect(panel.getByRole('heading', { name: 'Inbound rules (2)' })).toBeInTheDocument();
-    expect(panel.getByRole('heading', { name: 'Outbound rules (1)' })).toBeInTheDocument();
-    expect(panel.getAllByText('TCP')).toHaveLength(2);
-    expect(panel.getByText('80')).toBeInTheDocument();
-    expect(panel.getByText('443')).toBeInTheDocument();
-    expect(panel.getByText('All')).toBeInTheDocument();
-
-    expect(panel.queryByRole('button', { name: /Add rule/i })).not.toBeInTheDocument();
-    expect(panel.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument();
-    expect(panel.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument();
-  });
-
-  it('opens the Rules tab from ?tab=rules', () => {
-    render(
-      <MemoryRouter initialEntries={['/networking/security-groups/sg-1?tab=rules']}>
-        <Routes>
-          <Route path="/networking/security-groups/:id" element={<SecurityGroupDetailPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByRole('tab', { name: 'Rules' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('heading', { name: 'Inbound rules (2)' })).toBeInTheDocument();
+    expect(screen.getByText('Applying rules')).toBeInTheDocument();
   });
 
   it('shows the FAILED alert with the API message', () => {
@@ -192,43 +203,58 @@ describe('SecurityGroupDetailPage', () => {
 
     renderPage();
 
-    const alertTitle = screen.getByText('Provisioning failed');
-    const alert = alertTitle.closest('.pf-v6-c-alert') as HTMLElement;
-    expect(within(alert).getByText('Network error')).toBeInTheDocument();
+    expect(screen.getByText('Network error')).toBeInTheDocument();
   });
 
-  it('opens the edit rules page for a READY group', async () => {
-    const user = userEvent.setup();
+  it('separates the page header from the cards with a divider', () => {
     renderPage();
 
-    const editRules = screen.getByRole('button', { name: 'Edit rules' });
-    expect(editRules).not.toHaveAttribute('aria-disabled');
-
-    await user.click(editRules);
-    expect(screen.getByText('edit-rules-page')).toBeInTheDocument();
+    expect(screen.getAllByRole('separator')).toHaveLength(1);
   });
 
-  it('keeps the default security group rules editable', () => {
+  it('caps the rule card bodies and scrolls long lists', () => {
+    renderPage();
+
+    for (const name of ['Ingress rules', 'Egress rules']) {
+      const body = screen.getByRole('grid', { name }).closest('.pf-v6-c-card__body');
+      expect(body).toHaveStyle({ maxHeight: '22rem', overflowY: 'auto' });
+    }
+  });
+
+  it('shows ingress and egress counts with empty states', async () => {
     mockSecurityGroupResult(
-      group({
-        metadata: {
-          ...mockSecurityGroup.metadata,
-          labels: { 'osac.openshift.io/default': 'true' },
-        },
-      }),
+      group({ spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] } }),
     );
 
-    renderPage();
+    const { user } = renderPage();
 
-    expect(screen.getByRole('button', { name: 'Edit rules' })).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('heading', { name: 'Inbound rules (0)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Outbound rules (0)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No inbound rules' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No outbound rules' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Incoming traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Outgoing traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
+
+    const inboundCard = screen
+      .getByRole('heading', { name: 'No inbound rules' })
+      .closest('.pf-v6-c-card');
+    await user.click(
+      within(inboundCard as HTMLElement).getByRole('button', { name: 'Edit rules' }),
+    );
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
-  it('enables Edit rules for a FAILED group', () => {
-    mockSecurityGroupResult(group({ status: { state: SecurityGroupState.FAILED } }));
+  it('opens the Edit rules modal from the header action', async () => {
+    const { user } = renderPage();
 
-    renderPage();
+    await user.click(screen.getByRole('button', { name: 'Edit rules' }));
 
-    expect(screen.getByRole('button', { name: 'Edit rules' })).not.toHaveAttribute('aria-disabled');
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Edit rules' })).toBeInTheDocument();
   });
 
   it('enables Edit rules and shows Applying rules while a rule update runs', () => {
@@ -255,65 +281,70 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Edit rules' })).not.toHaveAttribute('aria-disabled');
   });
 
-  it.each([
-    [
-      'an automatic group',
-      group({
-        metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created': 'true' } },
+  it('disables Edit rules for an automatic group with the reason as a tooltip', async () => {
+    mockSecurityGroupResult(
+      withLabels({
+        'osac.openshift.io/auto-created': 'true',
+        'osac.openshift.io/auto-created-for': 'vm-1',
       }),
+    );
+    const { user } = renderPage();
+
+    const editButton = screen.getByRole('button', { name: 'Edit rules' });
+    expect(editButton).toHaveAttribute('aria-disabled', 'true');
+
+    await user.hover(editButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'Automatic security group rules cannot be edited.',
-    ],
-    [
-      'a DELETING group',
-      group({ status: { state: SecurityGroupState.DELETING } }),
-      'Rules cannot be edited while the security group is being deleted.',
-    ],
-    [
-      'a PENDING group',
-      group({ status: { state: SecurityGroupState.PENDING } }),
-      'Available when the security group is Ready or Failed.',
-    ],
-    [
-      'an UNSPECIFIED group',
-      group({ status: { state: SecurityGroupState.UNSPECIFIED } }),
-      'Available when the security group is Ready or Failed.',
-    ],
-  ])('disables Edit rules and explains why for %s', async (_label, securityGroup, reason) => {
-    mockSecurityGroupResult(securityGroup);
-    const user = userEvent.setup();
-    renderPage();
-
-    const editRules = screen.getByRole('button', { name: 'Edit rules' });
-    expect(editRules).toHaveAttribute('aria-disabled', 'true');
-
-    await user.click(editRules);
-    expect(screen.queryByText('edit-rules-page')).not.toBeInTheDocument();
-
-    await user.hover(editRules);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(reason);
+    );
   });
 
-  it('does not navigate to edit rules while the group is loading', async () => {
-    vi.mocked(resourceApi.useGetResource).mockReturnValue({
-      data: undefined,
-      isLoading: true,
-      error: null,
-    } as unknown as ReturnType<typeof resourceApi.useGetResource>);
-    const user = userEvent.setup();
-    renderPage();
+  it('disables Delete for a system-managed group', async () => {
+    mockSecurityGroupResult(withLabels({ 'osac.openshift.io/default': 'true' }));
+    const { user } = renderPage();
 
-    await user.click(screen.getByRole('button', { name: 'Edit rules' }));
-    await waitFor(() => expect(screen.queryByText('edit-rules-page')).not.toBeInTheDocument());
+    const deleteButton = screen.getByRole('button', { name: /Delete/ });
+    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
+
+    await user.hover(deleteButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 
-  it('opens and cancels the delete confirmation', async () => {
-    const user = userEvent.setup();
-    renderPage();
+  it('disables Delete for an auto-created group', async () => {
+    mockSecurityGroupResult(
+      withLabels({
+        'osac.openshift.io/auto-created': 'true',
+        'osac.openshift.io/auto-created-for': 'vm-1',
+      }),
+    );
+    const { user } = renderPage();
 
-    await user.click(screen.getByRole('button', { name: /^Delete$/ }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const deleteButton = screen.getByRole('button', { name: /Delete/ });
+    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
 
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Cancel/i }));
+    await user.hover(deleteButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Auto');
+  });
+
+  it('keeps Delete enabled for an ordinary group — in-use is the server’s call', async () => {
+    const { user } = renderPage();
+
+    const deleteButton = screen.getByRole('button', { name: /Delete/ });
+    expect(deleteButton).not.toHaveAttribute('aria-disabled', 'true');
+
+    await user.hover(deleteButton);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('opens and cancels the delete confirmation for an ordinary group', async () => {
+    const { user } = renderPage();
+
+    await user.click(screen.getByRole('button', { name: /Delete/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Cancel/i }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

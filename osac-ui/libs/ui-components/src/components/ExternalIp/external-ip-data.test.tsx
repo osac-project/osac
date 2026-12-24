@@ -22,8 +22,8 @@ import {
   poolIdsFilter,
   useExternalIpsData,
 } from './external-ip-data';
+import { ApiProvider } from '../../api/api-context';
 import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
-import { ApiProvider } from '../api-context';
 
 const makePool = (id: string, name: string): ExternalIPPool =>
   create(ExternalIPPoolSchema, {

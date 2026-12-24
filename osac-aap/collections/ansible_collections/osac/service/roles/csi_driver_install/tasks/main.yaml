@@ -270,6 +270,58 @@
     - _csi_driver_install_dispatched_servable | length > 0
   no_log: true
 
+# The controller verifies fulfillment and its issuer with the CA bundle, which
+# the chart mounts from the driver namespace as a required volume. trust-manager
+# writes the bundle only into the platform namespaces (the Bundle's
+# namespaceSelector in osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh
+# lists the release, OSAC and Keycloak namespaces), so copy its key across on
+# every dispatch, like the credential Secret above. The driver reads the
+# bundle once at startup, so a running controller picks up a changed bundle
+# only after a restart. The bundle is public material, so these tasks need
+# no no_log.
+- name: Read the fulfillment CA bundle ConfigMap
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+  register: _csi_driver_install_ca_bundle_info
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+
+- name: Require the fulfillment CA bundle in the platform namespace
+  ansible.builtin.fail:
+    msg: >-
+      CA ConfigMap {{ csi_driver_install_fulfillment_credentials_namespace }}/{{ csi_driver_install_fulfillment_ca_bundle_config_map }}
+      is missing or has no non-empty key {{ csi_driver_install_fulfillment_ca_bundle_key }}. The hub
+      driver verifies fulfillment with this trust-manager bundle.
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - >-
+      (_csi_driver_install_ca_bundle_info.resources | default([])) | length == 0
+      or ((_csi_driver_install_ca_bundle_info.resources[0].data | default({}, true))[csi_driver_install_fulfillment_ca_bundle_key]
+          | default('')) | length == 0
+
+- name: Copy the fulfillment CA bundle into the driver namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+        namespace: "{{ csi_driver_install_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+      data: >-
+        {{ {csi_driver_install_fulfillment_ca_bundle_key:
+            _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]} }}
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+
 
 # Convergence pre-check (lock-free). Read the currently-deployed csi-driver
 # release and decide whether this dispatch would change anything at all: same
@@ -648,9 +700,8 @@
             vendorControllers: "{{ _csi_driver_install_controller_vendor_sockets }}"
             # The hub driver always talks to the real fulfillment service:
             # allowStub false makes the chart reject rendering without it.
-            # Credentials were copied into the driver namespace above; the CA
-            # bundle ConfigMap is trust-manager propagated into every
-            # namespace, including the driver's.
+            # The credential Secret and the CA bundle ConfigMap were copied
+            # into the driver namespace above.
             fulfillment: "{{ _csi_driver_install_expected_fulfillment }}"
           node:
             vendorSockets: "{{ _csi_driver_install_node_vendor_sockets }}"

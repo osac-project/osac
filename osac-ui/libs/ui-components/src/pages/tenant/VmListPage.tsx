@@ -17,7 +17,7 @@ import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-fil
 
 import { ComputeInstance, ComputeInstances, DiskImages, InstanceTypes } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { diskImageListRequestFilter } from '@osac/ui-components/api/v1/disk-image';
+import { diskImageListRequestFilter } from '@osac/ui-components/components/DiskImage/disk-image';
 import DiskImageFilter from '@osac/ui-components/components/DiskImage/DiskImageFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';

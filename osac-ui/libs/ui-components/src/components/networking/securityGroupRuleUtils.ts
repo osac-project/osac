@@ -12,6 +12,7 @@ import {
 } from '@osac/types';
 import { intSchema } from '@osac/ui-components/validation/number';
 
+import { networkingResourceOrigin } from './networking-resource-origin';
 import { buildCidrSchema } from '../../validation/cidr-validation';
 
 export interface RuleFormValues {
@@ -117,10 +118,6 @@ export const buildRulesValidationSchema = (t: TFunction) =>
     egress: Yup.array().of(ruleValidationSchema(t)),
   });
 
-const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean =>
-  securityGroup.metadata?.labels?.['osac.openshift.io/auto-created'] === 'true' ||
-  Boolean(securityGroup.metadata?.name?.startsWith('auto-sg-'));
-
 /**
  * True while a rule update is being applied on a READY group. The Save
  * transaction clears the READY condition and the feedback sync repopulates
@@ -154,7 +151,7 @@ export const securityGroupRulesEditingDisabledReason = (
     return undefined;
   }
 
-  if (isAutomaticSecurityGroup(securityGroup)) {
+  if (networkingResourceOrigin(securityGroup) === 'auto') {
     return t('Automatic security group rules cannot be edited.');
   }
 
@@ -165,6 +162,35 @@ export const securityGroupRulesEditingDisabledReason = (
 
   if (state !== SecurityGroupState.READY && state !== SecurityGroupState.FAILED) {
     return t('Available when the security group is Ready or Failed.');
+  }
+
+  return undefined;
+};
+
+/**
+ * Why Delete is unavailable for this group, or undefined when it is available.
+ * System-managed and auto-created groups are never deletable by a tenant; any
+ * other group keeps a deletable Delete button even when a workload uses it —
+ * the server rejects that delete and the confirm modal shows its message.
+ */
+export const securityGroupDeleteDisabledReason = (
+  securityGroup: SecurityGroup | undefined,
+  t: TFunction,
+): string | undefined => {
+  if (!securityGroup) {
+    return undefined;
+  }
+
+  if (networkingResourceOrigin(securityGroup) === 'default') {
+    return t('The default security group cannot be deleted.');
+  }
+
+  if (networkingResourceOrigin(securityGroup) === 'auto') {
+    return t('Automatic security groups cannot be deleted.');
+  }
+
+  if (securityGroup.status?.state === SecurityGroupState.DELETING) {
+    return t('This security group is being deleted.');
   }
 
   return undefined;

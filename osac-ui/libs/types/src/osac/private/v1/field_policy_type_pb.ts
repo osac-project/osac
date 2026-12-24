@@ -888,7 +888,7 @@ export const EditableBareMetalNetworkAttachmentListSchema: GenMessage<EditableBa
   messageDesc(file_osac_private_v1_field_policy_type, 33);
 
 /**
- * Wraps add-on operator references for use in a field policy.
+ * Wraps a complete list of add-on operator references.
  *
  * @generated from message osac.private.v1.AddOnOperatorReferenceList
  */

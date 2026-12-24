@@ -16,11 +16,8 @@ import { Tenants, type TenantsListResponse, TenantsListResponseSchema } from '@o
 import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
 import { mockQueryResult } from '@osac/ui-components/test-utils/query';
 
+import { DISK_IMAGE_NON_OBSOLETE_FILTER, diskImageListRequestFilter } from './disk-image';
 import DiskImageListPage from './DiskImageListPage';
-import {
-  DISK_IMAGE_NON_OBSOLETE_FILTER,
-  diskImageListRequestFilter,
-} from '../../api/v1/disk-image';
 import { matchesDiskImageLifecycleFilter } from '../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 

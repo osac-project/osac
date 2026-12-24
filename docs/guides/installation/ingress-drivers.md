@@ -243,10 +243,17 @@ make-level gate.
 
 Rolling back a split-mode install with `helm rollback` restores the
 pre-split topology, including the legacy internal Route and the public
-Gateway's internal listeners. The rollback runbook therefore keeps the
-internal hostname unresolvable in public DNS (it resolves only in
-private DNS, at the private endpoint) while the rollback is in flight,
-and re-selects split mode to re-establish the boundary.
+Gateway's internal listeners -- and with them external network
+reachability to the private API: an external client can connect to the
+public address using the internal hostname as SNI, so keeping that
+hostname unresolvable in public DNS does not close the path (for
+example, `curl --resolve` supplies the address without changing the
+SNI). Before rolling back, enforce an external traffic block (firewall
+or load-balancer rule) that rejects the internal SNI at the public
+endpoint, and keep it in place until split mode is restored. Private
+DNS is an additional precaution, never a substitute for that control.
+API authentication alone does not preserve the provider-network
+boundary.
 
 Single-network environments (labs, CI, offline harnesses) may set
 `INTERNAL_SHARED_INGRESS=true` instead, which keeps the pre-OSAC-8612

@@ -554,3 +554,26 @@ tests:
       - notContains:
           path: spec.hostnames
           content: osac-gateway-osac-openshift-default.openshift-ingress.svc
+
+  - it: fails closed when the private Gateway identity matches the public one
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+      service.ingress.gatewayapi.internalGateway.name: osac-gateway-osac
+    templates:
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "ingress.gatewayapi.internalGateway.name must differ from the public Gateway name when both Gateways share a namespace: one Gateway object cannot carry both listener sets"
+
+  - it: allows equal Gateway names when the namespaces differ
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+      service.ingress.gatewayapi.internalGateway.name: osac-gateway-osac
+      service.ingress.gatewayapi.internalGateway.namespace: private-gw-ns
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - hasDocuments:
+          count: 2

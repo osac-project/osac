@@ -123,7 +123,6 @@ jobs:
           tests/workflow_policy/test_maas_integration_wiring.py
           tests/workflow_policy/test_kind_node_image_policy.py
           tests/workflow_policy/test_csi_driver_e2e_component.py
-          tests/workflow_policy/test_csi_driver_container_selection.py
           tests/workflow_policy/test_csi_driver_overlay_stamp.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)

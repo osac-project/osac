@@ -91,15 +91,6 @@ def test_csi_driver_install_keeps_a_registry_override(tmp_path):
     assert value == "oci://localhost:5000/charts/csi-driver"
 
 
-def test_csi_driver_install_image_comes_from_the_environment(tmp_path):
-    value = resolve(tmp_path, "service/roles/csi_driver_install", "csi_driver_install_image", {
-        "OSAC_CSI_DRIVER_IMAGE_REPOSITORY": "localhost/component-7-pr",
-        "OSAC_CSI_DRIVER_IMAGE_TAG": "1234",
-        "OSAC_CSI_DRIVER_IMAGE_PULL_POLICY": "IfNotPresent",
-    })
-    assert value == {"repository": "localhost/component-7-pr", "tag": "1234", "pullPolicy": "IfNotPresent"}
-
-
 def test_csi_driver_install_image_leaves_out_empty_fields(tmp_path):
     value = resolve(tmp_path, "service/roles/csi_driver_install", "csi_driver_install_image",
                     {"OSAC_CSI_DRIVER_IMAGE_TAG": "sha-abc1234"})

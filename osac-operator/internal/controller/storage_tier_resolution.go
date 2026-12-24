@@ -177,6 +177,22 @@ func resolveLabeledStorageClasses(
 // the tier from parameters["osac.tier"] (falling back to parameters["tier"]
 // and the osac.openshift.io/storage-tier label).
 func getCaaSStorageClasses(ctx context.Context, caasClient client.Client, tenantName string) (tierResolutionResult, error) {
+	return getCaaSStorageClassesForTiers(ctx, caasClient, tenantName, nil)
+}
+
+// getCaaSStorageClassesForTiers resolves OSAC-managed StorageClasses on a
+// CaaS guest cluster like getCaaSStorageClasses, restricted to the given
+// tiers: StorageClasses serving other tiers are ignored for both resolution
+// and ambiguity reporting, so a leftover local/lvms class from an earlier
+// install cannot mark the guest ready while provisionable tiers are still
+// missing. A nil tiers slice resolves every discovered tier; an empty
+// (non-nil) slice resolves none.
+func getCaaSStorageClassesForTiers(
+	ctx context.Context,
+	caasClient client.Client,
+	tenantName string,
+	tiers []provisioning.TierDefinition,
+) (tierResolutionResult, error) {
 	scList := &storagev1.StorageClassList{}
 	if err := caasClient.List(ctx, scList); err != nil {
 		return tierResolutionResult{}, err
@@ -190,7 +206,11 @@ func getCaaSStorageClasses(ctx context.Context, caasClient client.Client, tenant
 		}
 	}
 
-	result := resolveTierGroups(ctx, groupCaaSByTier(items), tenantName, "tenant-specific", "tenant", nil)
+	var expectedTiers map[string]struct{}
+	if tiers != nil {
+		expectedTiers = tierNameSet(tiers)
+	}
+	result := resolveTierGroups(ctx, groupCaaSByTier(items), tenantName, "tenant-specific", "tenant", expectedTiers)
 	if len(result.resolved) == 0 && len(result.errorMessages) == 0 {
 		result.errorMessages = append(result.errorMessages,
 			fmt.Sprintf("no OSAC StorageClasses found on CaaS cluster for tenant %q", tenantName))
@@ -200,7 +220,25 @@ func getCaaSStorageClasses(ctx context.Context, caasClient client.Client, tenant
 }
 
 func getTenantStorageClasses(ctx context.Context, targetClient client.Client, tenantName string) (tierResolutionResult, error) {
-	result, err := resolveLabeledStorageClasses(ctx, targetClient, tenantName, "tenant-specific", "tenant", nil)
+	return getTenantStorageClassesForTiers(ctx, targetClient, tenantName, nil)
+}
+
+// getTenantStorageClassesForTiers resolves tenant-labeled StorageClasses like
+// getTenantStorageClasses, restricted to the given tiers: StorageClasses
+// carrying other tier labels are ignored for both resolution and ambiguity
+// reporting. A nil tiers slice resolves every labeled tier; an empty
+// (non-nil) slice resolves none.
+func getTenantStorageClassesForTiers(
+	ctx context.Context,
+	targetClient client.Client,
+	tenantName string,
+	tiers []provisioning.TierDefinition,
+) (tierResolutionResult, error) {
+	var expectedTiers map[string]struct{}
+	if tiers != nil {
+		expectedTiers = tierNameSet(tiers)
+	}
+	result, err := resolveLabeledStorageClasses(ctx, targetClient, tenantName, "tenant-specific", "tenant", expectedTiers)
 	if err != nil {
 		return tierResolutionResult{}, err
 	}

@@ -603,6 +603,7 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	caasResult, caasErr := r.handleCaaSUpdateWithTiers(
 		caasCtx, tenant, caasTiers, osacTiers,
 		vastNFSPreparations.transientlyUnready(),
+		skippedOSACTiers,
 	)
 	if vmaasHandled {
 		return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
@@ -783,9 +784,20 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	caasTiers []provisioning.TierDefinition,
 	allTiers []provisioning.TierDefinition,
 	lookupUnavailable bool,
+	skippedOSACTiers bool,
 ) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
+
+	// Tiers dispatched to CaaS guest clusters exclude providers that must
+	// never run there (lvms): the guest gets no StorageClass or
+	// operator for them, so they are also excluded from the readiness
+	// expectation after provisioning. The vmaas target keeps every tier.
+	// The filters apply to the NFS-preparation-filtered tiers passed in, so
+	// a tier withheld for unready NFS preparation still holds the cluster
+	// instead of being reported as skipped.
+	caasTiers = filterCaasProvisionableTiers(caasTiers)
+	provisionableAllTiers := filterCaasProvisionableTiers(allTiers)
 
 	clusterOrders := &v1alpha1.ClusterOrderList{}
 	if err := r.List(ctx, clusterOrders); err != nil {
@@ -812,6 +824,14 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			}
 			r.upsertTenantClusterStorage(tenant, co.Name, false, reason)
 			retryLookup = retryLookup || lookupUnavailable
+			continue
+		}
+
+		handled, err := r.handleCaaSCatalogState(ctx, tenant, co, allTiers, caasTiers, provisionableAllTiers, skippedOSACTiers)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
+		}
+		if handled {
 			continue
 		}
 
@@ -906,7 +926,29 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			return ctrl.Result{}, fmt.Errorf("build CaaS client for ClusterOrder %s: %w", co.Name, err)
 		}
 
-		scResult, err := getCaaSStorageClasses(ctx, caasClient, tenantName)
+		// Judge and discover by the tiers this job was launched with (the
+		// current list when the job records none), lvms filtered out.
+		launchedTiers := launchedStorageTiers(co.Status.ClusterStorageJobs, caasTiers)
+		eligibleTiers := filterLaunchedCaasTiers(launchedTiers, allTiers)
+
+		// Only classes for CaaS-provisionable tiers count toward readiness:
+		// a leftover local/lvms class from an earlier install must not mark
+		// the cluster ready while the network-attached tiers are still
+		// missing. A job that launched only excluded tiers counts no class,
+		// so the cluster stays not ready; the unrestricted lookup runs only
+		// when the launch carries no tier information at all.
+		var scResult tierResolutionResult
+		switch {
+		case len(eligibleTiers) > 0:
+			scResult, err = getCaaSStorageClassesForTiers(ctx, caasClient, tenantName, eligibleTiers)
+		case len(launchedTiers) > 0:
+			scResult = tierResolutionResult{
+				errorMessages: []string{
+					"the storage job launched only tiers excluded from the CaaS target"},
+			}
+		default:
+			scResult, err = getCaaSStorageClasses(ctx, caasClient, tenantName)
+		}
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("get StorageClasses on CaaS cluster %s: %w", co.Name, err)
 		}
@@ -915,8 +957,8 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)
 		}
 
-		installedTiers := launchedStorageTiers(co.Status.ClusterStorageJobs, caasTiers)
-		r.setCaaSStorageReadinessCondition(tenant, co, installedTiers, skippedTierNames(allTiers, installedTiers), scResult)
+		installedTiers := eligibleTiers
+		r.setCaaSStorageReadinessCondition(tenant, co, installedTiers, skippedTierNames(provisionableAllTiers, installedTiers), scResult)
 
 		if err := persistStorageStatus(); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
@@ -929,6 +971,87 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	return ctrl.Result{}, nil
 }
 
+// holdCaaSClusterWithoutReadyTiers holds a cluster whose catalog holds
+// CaaS-provisionable tiers while none is ready yet (e.g. its VAST NFS
+// preparation is pending) and every ready tier is excluded from the CaaS
+// target (lvms). No job is dispatched with an empty tier list: such a job
+// could not install the withheld tiers, and a succeeded one would lock the
+// cluster at a classless install, because tiers apply only at install. A
+// cluster with a kept job is not held; its job is still polled. The
+// pollVASTNFSPreparations requeue brings the cluster back once the withheld
+// preparation appears. It reports whether the cluster was held.
+func (r *StorageReconciler) holdCaaSClusterWithoutReadyTiers(
+	ctx context.Context,
+	tenant *v1alpha1.Tenant,
+	co *v1alpha1.ClusterOrder,
+	caasTiers, provisionableAllTiers []provisioning.TierDefinition,
+) (bool, error) {
+	if len(caasTiers) != 0 || len(provisionableAllTiers) == 0 ||
+		keepsClusterStorageJob(co.Status.ClusterStorageJobs) {
+		return false, nil
+	}
+	withheld := skippedTierNames(provisionableAllTiers, caasTiers)
+	ctrllog.FromContext(ctx).Info("no CaaS-provisionable tier is ready yet, holding cluster storage provisioning",
+		"clusterOrder", co.Name, "tenant", tenant.GetName(), "withheldTiers", withheld)
+	message := fmt.Sprintf(
+		"Waiting for storage tiers to become ready before provisioning on the guest cluster; not ready: %s",
+		strings.Join(withheld, ", "))
+	if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co),
+		clusterStorageReasonNoReadyTiers, message); err != nil {
+		return false, err
+	}
+	r.upsertTenantClusterStorage(tenant, co.Name, false, clusterStorageReasonNoReadyTiers)
+	return true, nil
+}
+
+// handleCaaSCatalogState handles a cluster whose dispatch list is empty
+// because of the CaaS tier filters, and reports whether it did:
+//   - No catalog tier is provisionable on the guest (e.g. only the local/lvms
+//     tier is registered for VMaaS disk tests): nothing is provisioned, so
+//     the cluster is marked ready (NoProvisionableTiers) instead of
+//     dispatching a job with an empty tier list — such a job could never
+//     turn ClusterStorageReady=True.
+//   - Provisionable tiers exist but none is ready yet (e.g. its VAST NFS
+//     preparation is pending): the cluster is held
+//     (NoReadyProvisionableTiers), so no empty-tier job locks the guest at a
+//     classless install — tiers apply only at install.
+//
+// Tiers merely held back by unready NFS preparation trigger neither while a
+// ready provisionable tier remains. A cluster with a kept job is not held;
+// its job is still polled.
+func (r *StorageReconciler) handleCaaSCatalogState(
+	ctx context.Context,
+	tenant *v1alpha1.Tenant,
+	co *v1alpha1.ClusterOrder,
+	allTiers, caasTiers, provisionableAllTiers []provisioning.TierDefinition,
+	skippedOSACTiers bool,
+) (bool, error) {
+	if len(allTiers) > 0 && len(provisionableAllTiers) == 0 {
+		message := "All OSAC-managed storage tiers are excluded from the CaaS target; nothing to provision on the guest cluster"
+		if skippedOSACTiers {
+			message += "; some storage tiers were skipped during resolution and are not counted"
+		}
+		// The guest re-enters the loop while the condition stays unchanged,
+		// so write only when it changed.
+		if co.SetStatusCondition(
+			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+			metav1.ConditionTrue,
+			message,
+			clusterStorageReasonNoProvisionableTiers) {
+			ctrllog.FromContext(ctx).Info("all OSAC-managed tiers excluded from the CaaS target, nothing to provision",
+				"clusterOrder", co.Name, "tenant", tenant.GetName())
+			if err := r.patchClusterStorageReadyCondition(ctx, client.ObjectKeyFromObject(co),
+				metav1.ConditionTrue, message, clusterStorageReasonNoProvisionableTiers); err != nil {
+				return false, err
+			}
+		}
+		r.updateTenantClusterStorage(tenant, co)
+		return true, nil
+	}
+
+	return r.holdCaaSClusterWithoutReadyTiers(ctx, tenant, co, caasTiers, provisionableAllTiers)
+}
+
 // clusterStorageReasonCSIDriverInstallPending is the ClusterStorageReady
 // reason while the ClusterOrder's CSI install job has not succeeded or failed.
 const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
@@ -938,15 +1061,27 @@ const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
 // job result or StorageClass discovery sets the condition.
 const clusterStorageReasonProvisioning = "ClusterStorageProvisioning"
 
+// clusterStorageReasonNoReadyTiers is the ClusterStorageReady reason while the
+// catalog holds CaaS-provisionable tiers but none is ready yet, so no
+// provisioning job is launched and the cluster waits for them.
+const clusterStorageReasonNoReadyTiers = "NoReadyProvisionableTiers"
+
+// clusterStorageReasonNoProvisionableTiers marks a guest nothing was ever
+// provisioned on, so it re-enters provisioning when a provisionable tier appears.
+const clusterStorageReasonNoProvisionableTiers = "NoProvisionableTiers"
+
 // clearHeldClusterStorageReason replaces a ClusterStorageReady reason set
-// while the order was held for the CSI driver or the VAST NFS preparation, so it
-// no longer reports that once its provisioning runs. Other reasons are left for
-// the storage path to update.
+// while the order was held for the CSI driver, the VAST NFS preparation or
+// tiers that were not ready or provisionable, so it no longer reports that
+// once its provisioning runs. Other reasons are left for the storage path to
+// update.
 func clearHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
 	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 	if cond == nil || (cond.Reason != clusterStorageReasonCSIDriverInstallPending &&
 		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed &&
-		cond.Reason != tenantReasonVASTNFSPreparationNotReady) {
+		cond.Reason != tenantReasonVASTNFSPreparationNotReady &&
+		cond.Reason != clusterStorageReasonNoReadyTiers &&
+		cond.Reason != clusterStorageReasonNoProvisionableTiers) {
 		return
 	}
 	co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
@@ -995,13 +1130,25 @@ func (r *StorageReconciler) clusterStorageHold(
 }
 
 // patchClusterStorageHeld sets ClusterStorageReady=False on the latest
-// ClusterOrder read from the API server. It writes only that condition, so a
-// lagging cached copy cannot overwrite CSIDriverReady, which the
-// CSIInstallReconciler owns. The patch carries the read's resourceVersion, so
-// a CSIDriverReady written after the read causes a conflict and a reread
-// instead of being replaced. It skips the write when nothing changes, and when
-// the ClusterOrder is already gone although the cache still listed it.
+// ClusterOrder read from the API server, via patchClusterStorageReadyCondition.
 func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key client.ObjectKey, reason, message string) error {
+	return r.patchClusterStorageReadyCondition(ctx, key, metav1.ConditionFalse, message, reason)
+}
+
+// patchClusterStorageReadyCondition writes only the ClusterStorageReady
+// condition onto the latest ClusterOrder read from the API server, so a
+// lagging cached copy cannot overwrite conditions other reconcilers own, such
+// as the CSIDriverReady the CSIInstallReconciler writes. The patch carries
+// the read's resourceVersion, so a write landing after the read causes a
+// conflict and a reread instead of being replaced. It skips the write when
+// nothing changes, and when the ClusterOrder is already gone although the
+// cache still listed it.
+func (r *StorageReconciler) patchClusterStorageReadyCondition(
+	ctx context.Context,
+	key client.ObjectKey,
+	conditionStatus metav1.ConditionStatus,
+	message, reason string,
+) error {
 	return client.IgnoreNotFound(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
 		if err := r.APIReader.Get(ctx, key, latest); err != nil {
@@ -1009,7 +1156,7 @@ func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key cli
 		}
 		base := latest.DeepCopy()
 		if !latest.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-			metav1.ConditionFalse, message, reason) {
+			conditionStatus, message, reason) {
 			return nil
 		}
 		return r.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -1018,15 +1165,32 @@ func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key cli
 
 // shouldProcessCaaSStorageCluster reports whether the ClusterOrder's storage
 // still needs work. Tiers apply when a cluster's storage is installed: once
-// ClusterStorageReady is True, later tier or preparation changes of the tenant
-// do not reprocess the cluster, because its class job would not run again.
+// ClusterStorageReady is True with installed storage, later tier or
+// preparation changes of the tenant do not reprocess the cluster, because its
+// class job would not run again. A True condition with reason
+// NoProvisionableTiers is not installed storage — nothing was ever
+// provisioned — so the cluster re-enters provisioning when a provisionable
+// tier appears in the catalog.
 func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string) bool {
 	annotation, exists := co.GetAnnotations()[osacTenantKey]
 	if !exists || annotation != tenantName || co.Status.Phase != v1alpha1.ClusterOrderPhaseReady ||
 		!co.DeletionTimestamp.IsZero() {
 		return false
 	}
-	return !co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+	return !caasStorageReadyTerminal(co)
+}
+
+// caasStorageReadyTerminal reports whether co's ClusterStorageReady condition
+// is True with a reason that ends the cluster's storage lifecycle: a tier
+// install completed, so the one-shot rule applies. A True condition with
+// reason NoProvisionableTiers is not terminal: nothing was provisioned, so
+// the cluster is reprocessed when the catalog gains a provisionable tier.
+func caasStorageReadyTerminal(co *v1alpha1.ClusterOrder) bool {
+	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+	if cond == nil || cond.Status != metav1.ConditionTrue {
+		return false
+	}
+	return cond.Reason != clusterStorageReasonNoProvisionableTiers
 }
 
 func (r *StorageReconciler) ensureCaaSStorageFinalizer(
@@ -1051,7 +1215,7 @@ func (r *StorageReconciler) ensureCaaSStorageFinalizer(
 	latestTenant, hasTenant := latest.GetAnnotations()[osacTenantKey]
 	if latest.UID != co.UID || !hasTenant || latestTenant != tenantName ||
 		latest.Status.Phase != v1alpha1.ClusterOrderPhaseReady || !latest.DeletionTimestamp.IsZero() ||
-		latest.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) {
+		caasStorageReadyTerminal(latest) {
 		// The object changed after it was listed. Let the next reconcile handle
 		// its current owner, lifecycle phase, and storage readiness.
 		return false, nil
@@ -1500,6 +1664,10 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
 
+	// Teardown dispatches the same tier list as provisioning, so tiers
+	// excluded from the CaaS target (lvms) are skipped symmetrically.
+	caasTeardownTiers := filterCaasProvisionableTiers(provisioning.StorageTierDefinitionsFromContext(ctx))
+
 	clusterOrders := &v1alpha1.ClusterOrderList{}
 	if err := r.List(ctx, clusterOrders); err != nil {
 		return ctrl.Result{}, fmt.Errorf("list ClusterOrders for CaaS teardown: %w", err)
@@ -1567,8 +1735,20 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 				"clusterOrder", co.Name, "tenant", tenantName)
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, "BackendConnectionsUnavailable", "Teardown",
 				"Storage backend connections could not be resolved during teardown, skipping deprovisioning job")
+		} else if len(provisioning.StorageTierDefinitionsFromContext(ctx)) > 0 && len(caasTeardownTiers) == 0 {
+			// Every OSAC-managed tier is excluded from the CaaS target, so
+			// nothing was provisioned on this guest. Skip the deprovisioning
+			// job — its playbook requires a non-empty tier list — and fall
+			// through to finalizer removal; the cluster is being torn down.
+			log.Info("all OSAC-managed tiers excluded from the CaaS target, skipping deprovisioning job",
+				"clusterOrder", co.Name, "tenant", tenantName)
+			r.Recorder.Eventf(co, nil, corev1.EventTypeNormal, "NoProvisionableTiers", "Teardown",
+				"All OSAC-managed storage tiers are excluded from the CaaS target, skipping deprovisioning job")
 		} else {
 			provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
+			if len(caasTeardownTiers) > 0 {
+				provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTeardownTiers)
+			}
 
 			var result ctrl.Result
 			var done bool

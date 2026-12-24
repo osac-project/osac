@@ -252,11 +252,13 @@ type filterOracleCase struct {
 // sharing the configured provider between their public/private servers. Both use GenericDAO with public filter
 // descriptors; their targeted filter regressions live in the corresponding billing server suites. Document is
 // also covered by a targeted public-read test below because its public reads are intentionally disabled.
+// AuditRecord uses a dedicated List server and has no private counterpart.
 var resourcesExcludedFromDiscovery = map[string]bool{
 	"User":                    true,
 	"Document":                true,
 	"BillingAccount":          true,
 	"TenantBillingAssignment": true,
+	"AuditRecord":             true,
 }
 
 var _ = Describe("Registered billing scaffolds", func() {
@@ -894,6 +896,9 @@ func newMessage(desc protoreflect.MessageDescriptor) proto.Message {
 
 var _ = Describe("Resource server filter oracle", func() {
 	cases := discoverFilterOracleCases()
+	auditListContext := func() context.Context {
+		return auth.ContextWithSubject(ctx, &auth.Subject{User: "filter-oracle-admin", PlatformScoped: true})
+	}
 	// No silent caps: if discovery ever finds nothing, that's worth knowing about explicitly rather than the
 	// suite quietly passing with zero assertions of the property it exists to check.
 	It("Discovers at least one private-only field to test", func() {
@@ -908,7 +913,11 @@ var _ = Describe("Resource server filter oracle", func() {
 				request.ProtoReflect().Set(testCase.filterField, protoreflect.ValueOfString(filterExpr))
 				response := newMessage(testCase.responseDesc)
 
-				err := conn.Invoke(ctx, testCase.methodPath, request, response)
+				callCtx := ctx
+				if strings.HasPrefix(testCase.methodPath, "/osac.public.v1.AuditRecords/") {
+					callCtx = auditListContext()
+				}
+				err := conn.Invoke(callCtx, testCase.methodPath, request, response)
 				Expect(err).To(HaveOccurred())
 				status, ok := grpcstatus.FromError(err)
 				Expect(ok).To(BeTrue())
@@ -934,7 +943,11 @@ var _ = Describe("Resource server filter oracle", func() {
 				request.ProtoReflect().Set(testCase.filterField, protoreflect.ValueOfString("this.id != this.id"))
 				response := newMessage(testCase.responseDesc)
 
-				err := conn.Invoke(ctx, testCase.methodPath, request, response)
+				callCtx := ctx
+				if strings.HasPrefix(testCase.methodPath, "/osac.public.v1.AuditRecords/") {
+					callCtx = auditListContext()
+				}
+				err := conn.Invoke(callCtx, testCase.methodPath, request, response)
 				Expect(err).ToNot(HaveOccurred())
 			},
 		)

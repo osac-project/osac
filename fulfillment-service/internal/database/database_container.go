@@ -259,6 +259,14 @@ func (c *Container) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to grant audit consumer role to template user: %w", err)
 	}
+	_, err = c.adminConn.Exec(ctx, "create role osac_audit_api_reader nologin")
+	if err != nil {
+		return fmt.Errorf("failed to create audit API reader role: %w", err)
+	}
+	_, err = c.adminConn.Exec(ctx, "grant osac_audit_api_reader to "+containerTemplateUser)
+	if err != nil {
+		return fmt.Errorf("failed to grant audit API reader role to template user: %w", err)
+	}
 
 	// Create the template database with all migrations applied. New instances that don't request a specific
 	// migration version will be cloned from this template instead of running migrations from scratch.

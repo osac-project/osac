@@ -21,7 +21,6 @@ interface AddOnOperatorOptionProps {
   disabledReason?: string;
   version?: string;
   readOnly?: boolean;
-  serverErrorId?: string;
   onChangeVersion?: () => void;
   onToggle: (id: string) => void;
 }
@@ -32,7 +31,6 @@ const AddOnOperatorOption = ({
   disabledReason,
   version,
   readOnly = false,
-  serverErrorId,
   onChangeVersion,
   onToggle,
 }: AddOnOperatorOptionProps) => {
@@ -63,12 +61,10 @@ const AddOnOperatorOption = ({
               label={name}
               isChecked={selected}
               isDisabled={readOnly || Boolean(disabledReason)}
-              isValid={!serverErrorId}
               aria-describedby={
                 [
                   disabledReason || versionWarning ? reasonId : undefined,
                   readOnly && selected ? inclusionId : undefined,
-                  serverErrorId,
                 ]
                   .filter(Boolean)
                   .join(' ') || undefined

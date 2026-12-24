@@ -580,7 +580,7 @@ describe('ClusterCreateWizard', () => {
     expect(onClusterCreate).not.toHaveBeenCalled();
   });
 
-  it('shows an operator field violation beside the retained draft after Create fails', async () => {
+  it('shows an operator server error on Review and retains the selection on Back', async () => {
     const violation = new BinaryWriter()
       .tag(1, WireType.LengthDelimited)
       .string('object.spec.add_on_operators[0]')
@@ -608,10 +608,8 @@ describe('ClusterCreateWizard', () => {
     expect(await screen.findByText('Invalid operator selection')).toBeInTheDocument();
     expect(document.activeElement).toHaveTextContent('Invalid operator selection');
     await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(await screen.findByText('Operator is unavailable')).toBeInTheDocument();
     const alternative = screen.getByRole('checkbox', { name: 'Alternative' });
     expect(alternative).toBeChecked();
-    expect(alternative).toHaveAttribute('aria-invalid', 'true');
-    expect(alternative).toHaveAccessibleDescription(/Operator is unavailable/);
+    expect(screen.queryByText('Operator is unavailable')).not.toBeInTheDocument();
   });
 });

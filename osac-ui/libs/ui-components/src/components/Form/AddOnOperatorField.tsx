@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   Alert,
   Button,
@@ -38,8 +38,6 @@ interface AddOnOperatorFieldProps {
   versionName?: string;
   readOnly?: boolean;
   description?: string;
-  serverError?: string;
-  onSelectionChange?: () => void;
   onChangeVersion?: () => void;
   orderMode?: boolean;
 }
@@ -53,8 +51,6 @@ const AddOnOperatorField = ({
   versionName,
   readOnly = false,
   description,
-  serverError,
-  onSelectionChange,
   onChangeVersion,
   orderMode = false,
 }: AddOnOperatorFieldProps) => {
@@ -62,7 +58,6 @@ const AddOnOperatorField = ({
   const [field, , helpers] = useField<OperatorReferenceValue[]>(name);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const serverErrorId = useId();
   const versionById = useGetResource(
     ClusterVersions,
     { id: versionId ?? '' },
@@ -129,7 +124,6 @@ const AddOnOperatorField = ({
   const toggle = (id: string) => {
     const next = toggleOperatorSelection(operators, selected, id);
     void helpers.setValue(next);
-    onSelectionChange?.();
   };
 
   const removeReference = (reference: OperatorReferenceValue) => {
@@ -138,7 +132,6 @@ const AddOnOperatorField = ({
       return;
     }
     void helpers.setValue(selected.filter((candidate) => candidate !== reference));
-    onSelectionChange?.();
   };
 
   return (
@@ -199,11 +192,6 @@ const AddOnOperatorField = ({
             </LabelGroup>
           ) : null}
         </StackItem>
-        {serverError ? (
-          <StackItem>
-            <Alert id={serverErrorId} variant="danger" isInline title={serverError} />
-          </StackItem>
-        ) : null}
         {!readOnly ? (
           <StackItem>
             {orderMode ? (
@@ -253,7 +241,6 @@ const AddOnOperatorField = ({
                   disabledReasons={{}}
                   version={version}
                   readOnly
-                  serverErrorId={serverError ? serverErrorId : undefined}
                   onChangeVersion={onChangeVersion}
                   onToggle={toggle}
                 />
@@ -273,7 +260,6 @@ const AddOnOperatorField = ({
               selectedIds={selectedIds}
               disabledReasons={disabledReasons}
               version={version}
-              serverErrorId={serverError ? serverErrorId : undefined}
               onChangeVersion={onChangeVersion}
               onToggle={toggle}
             />

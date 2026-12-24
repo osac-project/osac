@@ -8,12 +8,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import type { ClusterWizardValues } from './fields';
 
-interface Props {
-  serverError?: string;
-  onSelectionChange: () => void;
-}
-
-const ClusterAddOnOperatorsStep = ({ serverError, onSelectionChange }: Props) => {
+const ClusterAddOnOperatorsStep = () => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ClusterWizardValues>();
   const { goToStepByIndex, steps } = useWizardContext();
@@ -37,8 +32,6 @@ const ClusterAddOnOperatorsStep = ({ serverError, onSelectionChange }: Props) =>
                     ? t('These operators are locked by the catalog item.')
                     : t('Select the operators to install with this cluster.')
                 }
-                serverError={serverError}
-                onSelectionChange={onSelectionChange}
                 orderMode
                 onChangeVersion={
                   values.spec.versionName.locked

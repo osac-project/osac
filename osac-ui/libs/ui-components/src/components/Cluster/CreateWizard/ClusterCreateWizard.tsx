@@ -17,7 +17,6 @@ import ClusterGeneralStep from './ClusterGeneralStep';
 import { ClusterNetworkingStep } from './ClusterNetworkingStep';
 import { ClusterReviewStep } from './ClusterReviewStep';
 import { type ClusterWizardValues, getInitialFormValues } from './fields';
-import { operatorFieldViolation } from './operatorFieldViolation';
 import { buildClusterCreatePayload } from './payload';
 import { type ClusterWizardStepId, buildClusterStepSchema } from './schemas';
 
@@ -37,7 +36,6 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
     includeCatalogStep ? 'catalog' : 'general',
   );
   const [validationAlert, setValidationAlert] = useState(false);
-  const [operatorError, setOperatorError] = useState<string>();
   const [submissionError, setSubmissionError] = useState<Error>();
   const { reset } = provision;
   const resetSubmitError = useCallback(() => {
@@ -73,7 +71,6 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
         const message = t(
           'This empty operator selection cannot be applied yet. Restore an operator to create this cluster.',
         );
-        setOperatorError(message);
         setSubmissionError(new Error(message));
         return;
       }
@@ -82,8 +79,8 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
         if (created.object?.id) {
           navigate(`/clusters/${created.object.id}`);
         }
-      } catch (error) {
-        setOperatorError(operatorFieldViolation(error));
+      } catch {
+        // Surfaced via provision.error in the Review footer.
       }
     },
     [navigate, provision, selectedCatalogItem, t],
@@ -132,21 +129,13 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
                   <CatalogStep<ClusterCatalogItem, ClusterWizardValues>
                     catalogService={ClusterCatalogItems}
                     getInitialFormValues={getInitialFormValues}
-                    onCatalogItemSelected={(item) => {
-                      setSelectedCatalogItem(item);
-                      setOperatorError(undefined);
-                    }}
+                    onCatalogItemSelected={setSelectedCatalogItem}
                   />
                 )}
                 {step === 'general' && <ClusterGeneralStep />}
                 {step === 'configuration' && <ClusterConfigurationStep />}
                 {step === 'networking' && <ClusterNetworkingStep />}
-                {step === 'addOnOperators' && (
-                  <ClusterAddOnOperatorsStep
-                    serverError={operatorError}
-                    onSelectionChange={() => setOperatorError(undefined)}
-                  />
-                )}
+                {step === 'addOnOperators' && <ClusterAddOnOperatorsStep />}
                 {step === 'review' && <ClusterReviewStep />}
               </WizardStep>
             ))}

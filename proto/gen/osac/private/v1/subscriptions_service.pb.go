@@ -354,7 +354,7 @@ type SubscriptionsGetResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
 	// Same as status.auth_policies, kept for existing clients. When the status
-	// has none yet, it holds the desired managed policy.
+	// has none yet, it holds the access the subscription requests.
 	AuthPolicies []*AuthPolicy `protobuf:"bytes,2,rep,name=auth_policies,json=authPolicies,proto3" json:"auth_policies,omitempty"`
 	// Same as status.model_registrations, kept for existing clients. When the
 	// status has none yet, it holds one entry per referenced model, with no
@@ -438,7 +438,7 @@ type SubscriptionsGetResponse_builder struct {
 
 	Object *Subscription
 	// Same as status.auth_policies, kept for existing clients. When the status
-	// has none yet, it holds the desired managed policy.
+	// has none yet, it holds the access the subscription requests.
 	AuthPolicies []*AuthPolicy
 	// Same as status.model_registrations, kept for existing clients. When the
 	// status has none yet, it holds one entry per referenced model, with no
@@ -529,12 +529,12 @@ func (b0 SubscriptionsCreateRequest_builder) Build() *SubscriptionsCreateRequest
 	return m0
 }
 
-// Response containing the persisted subscription and its managed AuthPolicy.
+// Response containing the persisted subscription and the access it grants.
 type SubscriptionsCreateResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
-	// Access policy managed with the subscription, kept for existing clients.
-	// Once observed, the same policy is in status.auth_policies.
+	// Access the subscription requests, kept for existing clients. Once
+	// observed, the same access grant is in status.auth_policies.
 	AuthPolicy    *AuthPolicy `protobuf:"bytes,2,opt,name=auth_policy,json=authPolicy,proto3" json:"auth_policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -613,8 +613,8 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// Access policy managed with the subscription, kept for existing clients.
-	// Once observed, the same policy is in status.auth_policies.
+	// Access the subscription requests, kept for existing clients. Once
+	// observed, the same access grant is in status.auth_policies.
 	AuthPolicy *AuthPolicy
 }
 

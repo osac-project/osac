@@ -42,7 +42,7 @@ message Subscription {
 
   // Unique identifier, assigned by the system from metadata.name. Clients may
   // omit it on create; when supplied it must match metadata.name. It is at
-  // most 56 characters, so the name of the managed access policy fits.
+  // most 56 characters.
   string id = 1 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE
     string: {
@@ -224,13 +224,15 @@ message SubscriptionStatus {
   repeated SubscriptionCondition conditions = 2;
   // Per referenced model reconciliation status.
   repeated ResourceRefStatus model_ref_statuses = 3;
-  // Status of each rate limit policy generated for the subscription.
+  // Status of each token rate limit applied for the subscription.
   repeated TokenRateLimitStatus token_rate_limit_statuses = 4;
 
-  // Observed managed AuthPolicy details.
+  // Who may use which models through the subscription, as observed on the
+  // platform. Empty until observed.
   repeated AuthPolicy auth_policies = 5;
 
-  // Observed model registration details.
+  // Availability of each model that the subscription references, as observed
+  // on the platform. Empty until observed.
   repeated ModelRegistration model_registrations = 6;
 }
 
@@ -251,7 +253,7 @@ message SubscriptionCondition {
   int64 observed_generation = 6;
 }
 
-// ResourceRefStatus is the state of one referenced or generated object.
+// ResourceRefStatus is the readiness of one object related to a subscription.
 message ResourceRefStatus {
   // Name of the object.
   string name = 1;
@@ -265,33 +267,34 @@ message ResourceRefStatus {
   string message = 5;
 }
 
-// TokenRateLimitStatus reports a generated rate limit policy and its model.
+// TokenRateLimitStatus reports one token rate limit and the model it limits.
 message TokenRateLimitStatus {
-  // State of the rate limit policy.
+  // Readiness of the rate limit.
   ResourceRefStatus ref = 1;
-  // Name of the model the policy limits.
+  // Name of the model the rate limit applies to.
   string model = 2;
 }
 
-// AuthPolicy is the access policy managed with a subscription.
+// AuthPolicy describes the model access that a subscription grants: which
+// users and groups may call which models.
 message AuthPolicy {
-  // Name of the policy.
+  // Name of the access grant.
   string id = 1;
-  // Metadata of the policy.
+  // Metadata of the access grant.
   Metadata metadata = 2;
-  // Groups entitled by this policy.
+  // Groups granted access.
   repeated string subject_groups = 3;
-  // Users entitled by this policy.
+  // Users granted access.
   repeated string subject_users = 4;
-  // Models this policy grants.
+  // Models the users and groups may call.
   repeated AuthPolicyModelRef model_refs = 5;
-  // Controller phase: Pending, Active or Degraded.
+  // Phase of the access grant: Pending, Active or Degraded.
   string phase = 6;
-  // Controller conditions.
+  // Conditions of the access grant.
   repeated SubscriptionCondition conditions = 7;
 }
 
-// AuthPolicyModelRef references a model granted by an AuthPolicy.
+// AuthPolicyModelRef identifies a model that an access grant covers.
 message AuthPolicyModelRef {
   // Name of the model.
   string name = 1;
@@ -299,7 +302,7 @@ message AuthPolicyModelRef {
   string namespace = 2;
 }
 
-// ModelRegistration is the serving status of a referenced model.
+// ModelRegistration reports whether a referenced model can serve requests.
 message ModelRegistration {
   // Name of the model.
   string name = 1;
@@ -309,6 +312,6 @@ message ModelRegistration {
   string phase = 3;
   // Endpoint when Ready; empty otherwise.
   string endpoint = 4;
-  // Conditions of the registration.
+  // Conditions explaining the phase.
   repeated SubscriptionCondition conditions = 5;
 }

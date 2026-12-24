@@ -46,17 +46,17 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Manages model access subscriptions and their managed access policies.
+// Manages subscriptions that grant users and groups access to models.
 type SubscriptionsClient interface {
 	// Lists subscriptions, optionally filtering, ordering, and paging results.
 	List(ctx context.Context, in *SubscriptionsListRequest, opts ...grpc.CallOption) (*SubscriptionsListResponse, error)
-	// Retrieves a subscription, covering auth policies, and model registrations.
+	// Retrieves a subscription with its access grants and model availability.
 	Get(ctx context.Context, in *SubscriptionsGetRequest, opts ...grpc.CallOption) (*SubscriptionsGetResponse, error)
-	// Adds a subscription and its managed access policy.
+	// Adds a subscription.
 	Create(ctx context.Context, in *SubscriptionsCreateRequest, opts ...grpc.CallOption) (*SubscriptionsCreateResponse, error)
-	// Updates the subscription and its managed policy.
+	// Updates a subscription.
 	Update(ctx context.Context, in *SubscriptionsUpdateRequest, opts ...grpc.CallOption) (*SubscriptionsUpdateResponse, error)
-	// Removes the subscription and its managed policy. The change is applied
+	// Removes a subscription. The change is applied
 	// asynchronously; API access granted only by this subscription is revoked
 	// within five minutes.
 	Delete(ctx context.Context, in *SubscriptionsDeleteRequest, opts ...grpc.CallOption) (*SubscriptionsDeleteResponse, error)
@@ -124,17 +124,17 @@ func (c *subscriptionsClient) Delete(ctx context.Context, in *SubscriptionsDelet
 // All implementations must embed UnimplementedSubscriptionsServer
 // for forward compatibility.
 //
-// Manages model access subscriptions and their managed access policies.
+// Manages subscriptions that grant users and groups access to models.
 type SubscriptionsServer interface {
 	// Lists subscriptions, optionally filtering, ordering, and paging results.
 	List(context.Context, *SubscriptionsListRequest) (*SubscriptionsListResponse, error)
-	// Retrieves a subscription, covering auth policies, and model registrations.
+	// Retrieves a subscription with its access grants and model availability.
 	Get(context.Context, *SubscriptionsGetRequest) (*SubscriptionsGetResponse, error)
-	// Adds a subscription and its managed access policy.
+	// Adds a subscription.
 	Create(context.Context, *SubscriptionsCreateRequest) (*SubscriptionsCreateResponse, error)
-	// Updates the subscription and its managed policy.
+	// Updates a subscription.
 	Update(context.Context, *SubscriptionsUpdateRequest) (*SubscriptionsUpdateResponse, error)
-	// Removes the subscription and its managed policy. The change is applied
+	// Removes a subscription. The change is applied
 	// asynchronously; API access granted only by this subscription is revoked
 	// within five minutes.
 	Delete(context.Context, *SubscriptionsDeleteRequest) (*SubscriptionsDeleteResponse, error)

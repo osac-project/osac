@@ -456,7 +456,7 @@ type SubscriptionsGetResponse_builder struct {
 
 	Object *Subscription
 	// Same as status.auth_policies, kept for existing clients. When the status
-	// has none yet, it holds the desired managed policy.
+	// has none yet, it holds the access the subscription requests.
 	AuthPolicies []*AuthPolicy
 	// Same as status.model_registrations, kept for existing clients. When the
 	// status has none yet, it holds one entry per referenced model, with no
@@ -545,7 +545,7 @@ func (b0 SubscriptionsCreateRequest_builder) Build() *SubscriptionsCreateRequest
 	return m0
 }
 
-// Response containing the persisted subscription and its managed AuthPolicy.
+// Response containing the persisted subscription and the access it grants.
 type SubscriptionsCreateResponse struct {
 	state                 protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Object     *Subscription          `protobuf:"bytes,1,opt,name=object,proto3"`
@@ -627,8 +627,8 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// Access policy managed with the subscription, kept for existing clients.
-	// Once observed, the same policy is in status.auth_policies.
+	// Access the subscription requests, kept for existing clients. Once
+	// observed, the same access grant is in status.auth_policies.
 	AuthPolicy *AuthPolicy
 }
 

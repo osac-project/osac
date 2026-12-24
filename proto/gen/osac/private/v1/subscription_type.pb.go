@@ -52,7 +52,7 @@ type Subscription struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Unique identifier, assigned by the system from metadata.name. Clients may
 	// omit it on create; when supplied it must match metadata.name. It is at
-	// most 56 characters, so the name of the managed access policy fits.
+	// most 56 characters.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Name and metadata for this subscription.
 	Metadata *Metadata `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
@@ -171,7 +171,7 @@ type Subscription_builder struct {
 
 	// Unique identifier, assigned by the system from metadata.name. Clients may
 	// omit it on create; when supplied it must match metadata.name. It is at
-	// most 56 characters, so the name of the managed access policy fits.
+	// most 56 characters.
 	Id string
 	// Name and metadata for this subscription.
 	Metadata *Metadata
@@ -1054,11 +1054,13 @@ type SubscriptionStatus struct {
 	Conditions []*SubscriptionCondition `protobuf:"bytes,2,rep,name=conditions,proto3" json:"conditions,omitempty"`
 	// Per referenced model reconciliation status.
 	ModelRefStatuses []*ResourceRefStatus `protobuf:"bytes,3,rep,name=model_ref_statuses,json=modelRefStatuses,proto3" json:"model_ref_statuses,omitempty"`
-	// Status of each rate limit policy generated for the subscription.
+	// Status of each token rate limit applied for the subscription.
 	TokenRateLimitStatuses []*TokenRateLimitStatus `protobuf:"bytes,4,rep,name=token_rate_limit_statuses,json=tokenRateLimitStatuses,proto3" json:"token_rate_limit_statuses,omitempty"`
-	// Observed managed AuthPolicy details.
+	// Who may use which models through the subscription, as observed on the
+	// platform. Empty until observed.
 	AuthPolicies []*AuthPolicy `protobuf:"bytes,5,rep,name=auth_policies,json=authPolicies,proto3" json:"auth_policies,omitempty"`
-	// Observed model registration details.
+	// Availability of each model that the subscription references, as observed
+	// on the platform. Empty until observed.
 	ModelRegistrations []*ModelRegistration `protobuf:"bytes,6,rep,name=model_registrations,json=modelRegistrations,proto3" json:"model_registrations,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -1165,11 +1167,13 @@ type SubscriptionStatus_builder struct {
 	Conditions []*SubscriptionCondition
 	// Per referenced model reconciliation status.
 	ModelRefStatuses []*ResourceRefStatus
-	// Status of each rate limit policy generated for the subscription.
+	// Status of each token rate limit applied for the subscription.
 	TokenRateLimitStatuses []*TokenRateLimitStatus
-	// Observed managed AuthPolicy details.
+	// Who may use which models through the subscription, as observed on the
+	// platform. Empty until observed.
 	AuthPolicies []*AuthPolicy
-	// Observed model registration details.
+	// Availability of each model that the subscription references, as observed
+	// on the platform. Empty until observed.
 	ModelRegistrations []*ModelRegistration
 }
 
@@ -1361,7 +1365,7 @@ func (b0 SubscriptionCondition_builder) Build() *SubscriptionCondition {
 	return m0
 }
 
-// ResourceRefStatus is the state of one referenced or generated object.
+// ResourceRefStatus is the readiness of one object related to a subscription.
 type ResourceRefStatus struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Name of the object.
@@ -1485,12 +1489,12 @@ func (b0 ResourceRefStatus_builder) Build() *ResourceRefStatus {
 	return m0
 }
 
-// TokenRateLimitStatus reports a generated rate limit policy and its model.
+// TokenRateLimitStatus reports one token rate limit and the model it limits.
 type TokenRateLimitStatus struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// State of the rate limit policy.
+	// Readiness of the rate limit.
 	Ref *ResourceRefStatus `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	// Name of the model the policy limits.
+	// Name of the model the rate limit applies to.
 	Model         string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1557,9 +1561,9 @@ func (x *TokenRateLimitStatus) ClearRef() {
 type TokenRateLimitStatus_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// State of the rate limit policy.
+	// Readiness of the rate limit.
 	Ref *ResourceRefStatus
-	// Name of the model the policy limits.
+	// Name of the model the rate limit applies to.
 	Model string
 }
 
@@ -1572,22 +1576,23 @@ func (b0 TokenRateLimitStatus_builder) Build() *TokenRateLimitStatus {
 	return m0
 }
 
-// AuthPolicy is the access policy managed with a subscription.
+// AuthPolicy describes the model access that a subscription grants: which
+// users and groups may call which models.
 type AuthPolicy struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Name of the policy.
+	// Name of the access grant.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Metadata of the policy.
+	// Metadata of the access grant.
 	Metadata *Metadata `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	// Groups entitled by this policy.
+	// Groups granted access.
 	SubjectGroups []string `protobuf:"bytes,3,rep,name=subject_groups,json=subjectGroups,proto3" json:"subject_groups,omitempty"`
-	// Users entitled by this policy.
+	// Users granted access.
 	SubjectUsers []string `protobuf:"bytes,4,rep,name=subject_users,json=subjectUsers,proto3" json:"subject_users,omitempty"`
-	// Models this policy grants.
+	// Models the users and groups may call.
 	ModelRefs []*AuthPolicyModelRef `protobuf:"bytes,5,rep,name=model_refs,json=modelRefs,proto3" json:"model_refs,omitempty"`
-	// Controller phase: Pending, Active or Degraded.
+	// Phase of the access grant: Pending, Active or Degraded.
 	Phase string `protobuf:"bytes,6,opt,name=phase,proto3" json:"phase,omitempty"`
-	// Controller conditions.
+	// Conditions of the access grant.
 	Conditions    []*SubscriptionCondition `protobuf:"bytes,7,rep,name=conditions,proto3" json:"conditions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1709,19 +1714,19 @@ func (x *AuthPolicy) ClearMetadata() {
 type AuthPolicy_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Name of the policy.
+	// Name of the access grant.
 	Id string
-	// Metadata of the policy.
+	// Metadata of the access grant.
 	Metadata *Metadata
-	// Groups entitled by this policy.
+	// Groups granted access.
 	SubjectGroups []string
-	// Users entitled by this policy.
+	// Users granted access.
 	SubjectUsers []string
-	// Models this policy grants.
+	// Models the users and groups may call.
 	ModelRefs []*AuthPolicyModelRef
-	// Controller phase: Pending, Active or Degraded.
+	// Phase of the access grant: Pending, Active or Degraded.
 	Phase string
-	// Controller conditions.
+	// Conditions of the access grant.
 	Conditions []*SubscriptionCondition
 }
 
@@ -1739,7 +1744,7 @@ func (b0 AuthPolicy_builder) Build() *AuthPolicy {
 	return m0
 }
 
-// AuthPolicyModelRef references a model granted by an AuthPolicy.
+// AuthPolicyModelRef identifies a model that an access grant covers.
 type AuthPolicyModelRef struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Name of the model.
@@ -1815,7 +1820,7 @@ func (b0 AuthPolicyModelRef_builder) Build() *AuthPolicyModelRef {
 	return m0
 }
 
-// ModelRegistration is the serving status of a referenced model.
+// ModelRegistration reports whether a referenced model can serve requests.
 type ModelRegistration struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Name of the model.
@@ -1826,7 +1831,7 @@ type ModelRegistration struct {
 	Phase string `protobuf:"bytes,3,opt,name=phase,proto3" json:"phase,omitempty"`
 	// Endpoint when Ready; empty otherwise.
 	Endpoint string `protobuf:"bytes,4,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	// Conditions of the registration.
+	// Conditions explaining the phase.
 	Conditions    []*SubscriptionCondition `protobuf:"bytes,5,rep,name=conditions,proto3" json:"conditions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1923,7 +1928,7 @@ type ModelRegistration_builder struct {
 	Phase string
 	// Endpoint when Ready; empty otherwise.
 	Endpoint string
-	// Conditions of the registration.
+	// Conditions explaining the phase.
 	Conditions []*SubscriptionCondition
 }
 

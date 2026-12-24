@@ -126,23 +126,6 @@ func newTestSubscriptionsGitProjector(writer gitops.Writer) *SubscriptionsGitPro
 	return projector
 }
 
-// expectUnobservedStatus checks that a status reports nothing as observed,
-// only Ready and Mirrored conditions with the given Ready reason.
-func expectUnobservedStatus(value *privatev1.SubscriptionStatus, reason string) {
-	Expect(value.GetPhase()).To(BeEmpty())
-	Expect(value.GetModelRefStatuses()).To(BeEmpty())
-	Expect(value.GetAuthPolicies()).To(BeEmpty())
-	Expect(value.GetModelRegistrations()).To(BeEmpty())
-	Expect(value.GetConditions()).To(HaveLen(2))
-	ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
-	Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
-	Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
-	Expect(ready.GetReason()).To(Equal(reason))
-	Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
-	Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-	Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
-}
-
 var _ = Describe("Subscription status observer builder", func() {
 	It("requires a logger", func() {
 		_, err := NewSubscriptionsStatusObserver().Build()
@@ -157,21 +140,54 @@ var _ = Describe("Subscription status when MaaS Hub status is unavailable", func
 		})
 		value, err := observer.Observe(ctx, "hub-id", testPrivateSubscription())
 		Expect(err).NotTo(HaveOccurred())
-		expectUnobservedStatus(value, SubscriptionReasonSavedToGit)
+		Expect(value.GetPhase()).To(BeEmpty())
+		Expect(value.GetModelRefStatuses()).To(BeEmpty())
+		Expect(value.GetAuthPolicies()).To(BeEmpty())
+		Expect(value.GetModelRegistrations()).To(BeEmpty())
+		Expect(value.GetConditions()).To(HaveLen(2))
+		ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
+		Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
+		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
+		Expect(ready.GetReason()).To(Equal(SubscriptionReasonSavedToGit))
+		Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
+		Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
 	})
 
 	It("reports SavedToGit without readiness when no hub is registered", func(ctx SpecContext) {
 		observer := newTestSubscriptionsStatusObserver(&subscriptionStaticWorkloadClustersLister{})
 		value, err := observer.Observe(ctx, "", testPrivateSubscription())
 		Expect(err).NotTo(HaveOccurred())
-		expectUnobservedStatus(value, SubscriptionReasonSavedToGit)
+		Expect(value.GetPhase()).To(BeEmpty())
+		Expect(value.GetModelRefStatuses()).To(BeEmpty())
+		Expect(value.GetAuthPolicies()).To(BeEmpty())
+		Expect(value.GetModelRegistrations()).To(BeEmpty())
+		Expect(value.GetConditions()).To(HaveLen(2))
+		ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
+		Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
+		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
+		Expect(ready.GetReason()).To(Equal(SubscriptionReasonSavedToGit))
+		Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
+		Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
 	})
 
 	It("reports SavedToGit without readiness when there is no WorkloadClusters client", func(ctx SpecContext) {
 		observer := newTestSubscriptionsStatusObserver(nil)
 		value, err := observer.Observe(ctx, "", testPrivateSubscription())
 		Expect(err).NotTo(HaveOccurred())
-		expectUnobservedStatus(value, SubscriptionReasonSavedToGit)
+		Expect(value.GetPhase()).To(BeEmpty())
+		Expect(value.GetModelRefStatuses()).To(BeEmpty())
+		Expect(value.GetAuthPolicies()).To(BeEmpty())
+		Expect(value.GetModelRegistrations()).To(BeEmpty())
+		Expect(value.GetConditions()).To(HaveLen(2))
+		ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
+		Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
+		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
+		Expect(ready.GetReason()).To(Equal(SubscriptionReasonSavedToGit))
+		Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
+		Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
 	})
 
 	DescribeTable(
@@ -180,7 +196,18 @@ var _ = Describe("Subscription status when MaaS Hub status is unavailable", func
 			observer := newTestSubscriptionsStatusObserver(subscriptionFailingWorkloadClustersLister{err: context.DeadlineExceeded})
 			value, err := observer.Observe(ctx, maasHubID, testPrivateSubscription())
 			Expect(err).To(MatchError(ErrSubscriptionStatusUnavailable))
-			expectUnobservedStatus(value, SubscriptionReasonHubUnavailable)
+			Expect(value.GetPhase()).To(BeEmpty())
+			Expect(value.GetModelRefStatuses()).To(BeEmpty())
+			Expect(value.GetAuthPolicies()).To(BeEmpty())
+			Expect(value.GetModelRegistrations()).To(BeEmpty())
+			Expect(value.GetConditions()).To(HaveLen(2))
+			ready, mirrored := value.GetConditions()[0], value.GetConditions()[1]
+			Expect(ready.GetType()).To(Equal(SubscriptionConditionReady))
+			Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
+			Expect(ready.GetReason()).To(Equal(SubscriptionReasonHubUnavailable))
+			Expect(mirrored.GetType()).To(Equal(SubscriptionConditionMirrored))
+			Expect(mirrored.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+			Expect(mirrored.GetReason()).To(Equal(SubscriptionReasonObservationsUnavailable))
 		},
 		Entry("when the hub is known", "hub-id"),
 		Entry("when the hub cannot be resolved", ""),

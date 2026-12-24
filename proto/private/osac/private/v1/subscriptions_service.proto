@@ -60,7 +60,7 @@ message SubscriptionsGetRequest {
 message SubscriptionsGetResponse {
   Subscription object = 1;
   // Same as status.auth_policies, kept for existing clients. When the status
-  // has none yet, it holds the desired managed policy.
+  // has none yet, it holds the access the subscription requests.
   repeated AuthPolicy auth_policies = 2;
   // Same as status.model_registrations, kept for existing clients. When the
   // status has none yet, it holds one entry per referenced model, with no
@@ -75,11 +75,11 @@ message SubscriptionsCreateRequest {
   Subscription object = 1;
 }
 
-// Response containing the persisted subscription and its managed AuthPolicy.
+// Response containing the persisted subscription and the access it grants.
 message SubscriptionsCreateResponse {
   Subscription object = 1;
-  // Access policy managed with the subscription, kept for existing clients.
-  // Once observed, the same policy is in status.auth_policies.
+  // Access the subscription requests, kept for existing clients. Once
+  // observed, the same access grant is in status.auth_policies.
   AuthPolicy auth_policy = 2;
 }
 
@@ -130,14 +130,14 @@ message SubscriptionsSignalResponse {
   option (cleanapi.message).private = true;
 }
 
-// Manages model access subscriptions and their managed access policies.
+// Manages subscriptions that grant users and groups access to models.
 service Subscriptions {
   // Lists subscriptions, optionally filtering, ordering, and paging results.
   rpc List(SubscriptionsListRequest) returns (SubscriptionsListResponse) {
     option (google.api.http) = {get: "/api/private/v1/subscriptions"};
   }
 
-  // Retrieves a subscription, covering auth policies, and model registrations.
+  // Retrieves a subscription with its access grants and model availability.
   rpc Get(SubscriptionsGetRequest) returns (SubscriptionsGetResponse) {
     option (google.api.http) = {
       get: "/api/private/v1/subscriptions/{id}"
@@ -145,7 +145,7 @@ service Subscriptions {
     };
   }
 
-  // Adds a subscription and its managed access policy.
+  // Adds a subscription.
   rpc Create(SubscriptionsCreateRequest) returns (SubscriptionsCreateResponse) {
     option (google.api.http) = {
       post: "/api/private/v1/subscriptions"
@@ -154,7 +154,7 @@ service Subscriptions {
     };
   }
 
-  // Updates the subscription and its managed policy.
+  // Updates a subscription.
   rpc Update(SubscriptionsUpdateRequest) returns (SubscriptionsUpdateResponse) {
     option (google.api.http) = {
       patch: "/api/private/v1/subscriptions/{object.id}"
@@ -163,7 +163,7 @@ service Subscriptions {
     };
   }
 
-  // Removes the subscription and its managed policy. The change is applied
+  // Removes a subscription. The change is applied
   // asynchronously; API access granted only by this subscription is revoked
   // within five minutes.
   rpc Delete(SubscriptionsDeleteRequest) returns (SubscriptionsDeleteResponse) {
@@ -174,7 +174,7 @@ service Subscriptions {
   }
 
   // Signals the subscription after an asynchronous operation changes its state.
-  // Controllers may include observed catalog status for Fulfillment to persist.
+  // Controllers write observed status through Update.
   rpc Signal(SubscriptionsSignalRequest) returns (SubscriptionsSignalResponse) {
     option (cleanapi.method).private = true;
   }

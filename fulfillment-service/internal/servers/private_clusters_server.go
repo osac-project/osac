@@ -53,6 +53,7 @@ type PrivateClustersServerBuilder struct {
 	addOnOperatorResolverFactory addOnOperatorResolverFactory
 	networkingSettings           *NetworkingSettings
 	secretStore                  vault.SecretStore
+	hubClientProvider            HubClientProvider
 }
 
 var _ privatev1.ClustersServer = (*PrivateClustersServer)(nil)
@@ -77,6 +78,7 @@ type PrivateClustersServer struct {
 	addOnOperators            *addOnOperatorResourceResolver
 	generic                   *GenericServer[*privatev1.Cluster]
 	secretStore               vault.SecretStore
+	hubClientProvider         HubClientProvider
 	lifecycle                 *externalIPLifecycle
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType]
 	instanceTypesDao          *dao.GenericDAO[*privatev1.InstanceType]
@@ -88,6 +90,12 @@ type PrivateClustersServer struct {
 // during reference validation.
 func (b *PrivateClustersServerBuilder) SetSecretStore(value vault.SecretStore) *PrivateClustersServerBuilder {
 	b.secretStore = value
+	return b
+}
+
+// SetHubClientProvider enables live release observations for version updates.
+func (b *PrivateClustersServerBuilder) SetHubClientProvider(value HubClientProvider) *PrivateClustersServerBuilder {
+	b.hubClientProvider = value
 	return b
 }
 
@@ -346,6 +354,7 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 		addOnOperators:            addOnOperators,
 		generic:                   generic,
 		secretStore:               b.secretStore,
+		hubClientProvider:         b.hubClientProvider,
 	}
 	result.lifecycle = newExternalIPLifecycle(
 		externalIPDao,

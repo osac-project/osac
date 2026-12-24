@@ -130,6 +130,43 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	var privateModelsServer *servers.PrivateModelsServer
 	var privatePlacementClustersServer *servers.PrivatePlacementClustersServer
 
+	// Create the private hubs server:
+	deps.Logger.InfoContext(ctx, "Creating private hubs server")
+	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
+	hubsBuilder := servers.NewPrivateHubsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetSecretStore(deps.SecretStore)
+	if deps.Services.CaaS {
+		hubsBuilder.SetClusterOrderHubClientFactory(servers.NewClusterOrderHubClientFactory(deps.HubScheme))
+	}
+	privateHubsServer, err := hubsBuilder.Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create hubs server: %w", err)
+	}
+	privatev1.RegisterHubsServer(registrar, privateHubsServer)
+
+	// Create the shared hub client infrastructure for on-demand retrieval of hub K8s clients:
+	deps.Logger.InfoContext(ctx, "Creating hub client infrastructure")
+	secretsDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
+		SetLogger(deps.Logger).
+		SetTenancyLogic(deps.TenancyLogic).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create secrets DAO for hub lookup: %w", err)
+	}
+
+	hubLookup := servers.NewHubLookupWithDAO(privateHubsServer, secretsDAO)
+	hubClientProvider, err := servers.NewHubClientProvider().
+		SetHubLookup(hubLookup).
+		SetHubClientFactory(hubClientFactory).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create hub client provider: %w", err)
+	}
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")
@@ -246,6 +283,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetNetworkingSettings(deps.NetworkingSettings).
 			SetSecretStore(deps.SecretStore).
+			SetHubClientProvider(hubClientProvider).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create clusters server: %w", err)
@@ -260,6 +298,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetNetworkingSettings(deps.NetworkingSettings).
 			SetSecretStore(deps.SecretStore).
+			SetHubClientProvider(hubClientProvider).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create private clusters server: %w", err)
@@ -428,24 +467,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		privatev1.RegisterBareMetalInstancesServer(registrar, privateBareMetalInstancesServer)
 	}
 
-	// Create the private hubs server:
-	deps.Logger.InfoContext(ctx, "Creating private hubs server")
-	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
-	hubsBuilder := servers.NewPrivateHubsServer().
-		SetLogger(deps.Logger).
-		SetAttributionLogic(deps.PrivateAttributionLogic).
-		SetTenancyLogic(deps.TenancyLogic).
-		SetMetricsRegisterer(deps.MetricsRegisterer).
-		SetSecretStore(deps.SecretStore)
-	if deps.Services.CaaS {
-		hubsBuilder.SetClusterOrderHubClientFactory(servers.NewClusterOrderHubClientFactory(deps.HubScheme))
-	}
-	privateHubsServer, err := hubsBuilder.Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create hubs server: %w", err)
-	}
-	privatev1.RegisterHubsServer(registrar, privateHubsServer)
-
 	// WorkloadClusters are private-cloud registrations in the shared tenant.
 	deps.Logger.InfoContext(ctx, "Creating private WorkloadClusters server")
 	privateWorkloadClustersServer, err := servers.NewPrivateWorkloadClustersServer().
@@ -458,25 +479,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create WorkloadClusters server: %w", err)
 	}
 	privatev1.RegisterWorkloadClustersServer(registrar, privateWorkloadClustersServer)
-
-	// Create the shared hub client infrastructure for on-demand retrieval of hub K8s clients:
-	deps.Logger.InfoContext(ctx, "Creating hub client infrastructure")
-	secretsDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
-		SetLogger(deps.Logger).
-		SetTenancyLogic(deps.TenancyLogic).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create secrets DAO for hub lookup: %w", err)
-	}
-
-	hubLookup := servers.NewHubLookupWithDAO(privateHubsServer, secretsDAO)
-	hubClientProvider, err := servers.NewHubClientProvider().
-		SetHubLookup(hubLookup).
-		SetHubClientFactory(hubClientFactory).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create hub client provider: %w", err)
-	}
 
 	if deps.Services.MaaS {
 		deps.Logger.InfoContext(ctx, "Creating private models server")

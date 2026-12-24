@@ -125,8 +125,15 @@ rules:
       - hypershift.openshift.io
     resources:
       - hostedclusters
+      - hostedcontrolplanes
     verbs:
       - get
+  - apiGroups:
+      - hypershift.openshift.io
+    resources:
+      - nodepools
+    verbs:
+      - list
   - apiGroups:
       - ""
     resources:

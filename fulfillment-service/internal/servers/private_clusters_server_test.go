@@ -17,11 +17,13 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -31,11 +33,18 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
+	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -6477,6 +6486,312 @@ var _ = Describe("Private clusters server", func() {
 				Expect(scheduled.GetStatus().GetObservedVersion()).To(Equal("4.18.0"))
 				Expect(scheduled.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-next"))
 				Expect(scheduled.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
+			})
+
+			Context("OSAC-9490 release payload admission", func() {
+				const (
+					targetVersion = "4.22.0"
+					sourceID      = "cv-rhcos"
+					targetID      = "cv-ga"
+					orderName     = "payload-test"
+					namespace     = "hosted"
+				)
+				releaseImage := "registry.example.test/ocp/release@sha256:" + strings.Repeat("a", 64)
+				newerImage := "registry.example.test/ocp/release@sha256:" + strings.Repeat("b", 64)
+				var hostedCluster, controlPlane, compute, gpu *unstructured.Unstructured
+
+				resource := func(kind, ns, name string, spec, status map[string]any) *unstructured.Unstructured {
+					obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec, "status": status}}
+					obj.SetAPIVersion("hypershift.openshift.io/v1beta1")
+					obj.SetKind(kind)
+					obj.SetNamespace(ns)
+					obj.SetName(name)
+					obj.SetGeneration(2)
+					obj.SetLabels(map[string]string{"osac.openshift.io/cluster-order": orderName})
+					return obj
+				}
+				conditions := func(values map[string]string) []any {
+					result := make([]any, 0, len(values))
+					for kind, value := range values {
+						result = append(result, map[string]any{
+							"type": kind, "status": value, "observedGeneration": int64(2), "reason": "AsExpected",
+						})
+					}
+					return result
+				}
+				releaseSpec := func(image string) map[string]any {
+					return map[string]any{"release": map[string]any{"image": image}}
+				}
+				nodePool := func(name string, replicas int32) *unstructured.Unstructured {
+					spec := releaseSpec(releaseImage)
+					spec["clusterName"] = orderName
+					pool := resource("NodePool", namespace, name, spec, map[string]any{
+						"version": targetVersion, "replicas": int64(replicas),
+						"conditions": conditions(map[string]string{
+							"UpdatingVersion": "False", "UpdatingConfig": "False",
+							"AllMachinesReady": "True", "Ready": "True", "ValidReleaseImage": "True",
+						}),
+					})
+					pool.SetLabels(map[string]string{
+						"osac.openshift.io/cluster-order": orderName, "osac.openshift.io/node-set": name,
+					})
+					return pool
+				}
+				useHub := func(objects ...*unstructured.Unstructured) {
+					GinkgoHelper()
+					hubScheme, err := scheme.NewHub()
+					Expect(err).NotTo(HaveOccurred())
+					order := &osacv1alpha1.ClusterOrder{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: orderName, Namespace: "hub",
+							Labels: map[string]string{labels.ClusterOrderUuid: cluster.GetId()},
+						},
+					}
+					order.SetClusterReferenceNamespace(namespace)
+					order.SetClusterReferenceHostedClusterName(orderName)
+					builder := fake.NewClientBuilder().WithScheme(hubScheme).WithObjects(order)
+					for _, object := range objects {
+						builder.WithObjects(object)
+					}
+					provider := NewMockHubClientProvider(gomock.NewController(GinkgoT()))
+					provider.EXPECT().GetClient(gomock.Any(), "fixture-hub").
+						Return(&HubClientInfo{Client: builder.Build(), Namespace: order.Namespace}, nil).AnyTimes()
+					server.hubClientProvider = provider
+				}
+				requestVersion := func(target string, nodeSets map[string]*privatev1.ClusterNodeSet) (
+					*privatev1.ClustersUpdateResponse, error) {
+					GinkgoHelper()
+					paths := []string{"spec.version"}
+					if nodeSets != nil {
+						paths = append(paths, "spec.node_sets")
+					}
+					return server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object: privatev1.Cluster_builder{
+							Id: cluster.GetId(),
+							Spec: privatev1.ClusterSpec_builder{
+								Version:  privatev1.ClusterVersionReference_builder{Id: target}.Build(),
+								NodeSets: nodeSets,
+							}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+					}.Build())
+				}
+
+				BeforeEach(func() {
+					for _, version := range []struct{ id, name, version, image string }{
+						{sourceID, "4-22-0-rhcos", "4.22.0-rhcos", releaseImage},
+						{targetID, "4-22-0", targetVersion, releaseImage},
+						{"cv-new-payload", "4-22-1", "4.22.1", newerImage},
+					} {
+						seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+							Id:       version.id,
+							Metadata: privatev1.Metadata_builder{Name: version.name, Tenant: testTenant}.Build(),
+							Spec: privatev1.ClusterVersionSpec_builder{
+								Version: version.version, Image: version.image, Enabled: proto.Bool(true),
+							}.Build(),
+						}.Build())
+					}
+					cluster = seedCluster(func(stored *privatev1.Cluster) {
+						reference := privatev1.ClusterVersionReference_builder{Id: sourceID, Name: "4-22-0-rhcos"}.Build()
+						stored.GetSpec().SetVersion(reference)
+						stored.GetStatus().SetHub("fixture-hub")
+						stored.GetStatus().SetVersionTransitionTime(timestamppb.Now())
+						stored.GetStatus().SetObservedVersion(targetVersion)
+						for _, status := range stored.GetStatus().GetNodeSets() {
+							status.SetVersion(reference)
+							status.SetObservedVersion(targetVersion)
+						}
+					})
+					cluster = openUpgradeAdmissibility()
+					history := func() map[string]any {
+						return map[string]any{
+							"observedGeneration": int64(2),
+							"desired":            map[string]any{"image": releaseImage, "version": targetVersion},
+							"history": []any{map[string]any{
+								"image": releaseImage, "version": targetVersion, "state": "Completed",
+							}},
+						}
+					}
+					hostedCluster = resource("HostedCluster", namespace, orderName, releaseSpec(releaseImage), map[string]any{
+						"conditions": conditions(map[string]string{
+							"Available": "True", "Degraded": "False",
+							"ClusterVersionSucceeding": "True", "ClusterVersionProgressing": "False",
+						}),
+					})
+					controlPlane = resource("HostedControlPlane", namespace+"-"+orderName, orderName,
+						map[string]any{"releaseImage": releaseImage},
+						map[string]any{"controlPlaneVersion": history(), "versionStatus": history()})
+					compute = nodePool("compute", cluster.GetSpec().GetNodeSets()["compute"].GetSize())
+					gpu = nodePool("gpu", cluster.GetSpec().GetNodeSets()["gpu"].GetSize())
+				})
+
+				It("rejects a confirmed no-op without persisting or scheduling anything", func() {
+					useHub(hostedCluster, controlPlane, compute, gpu)
+					before, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+
+					response, err := requestVersion(targetID, nil)
+
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("already running the target release"))
+					Expect(response).To(BeNil())
+					after, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(proto.Equal(after.GetObject(), before.GetObject())).To(BeTrue())
+				})
+
+				It("uses only retained node sets to decide if there is work to do", func() {
+					Expect(unstructured.SetNestedField(gpu.Object, "4.21.0", "status", "version")).To(Succeed())
+					useHub(hostedCluster, controlPlane, compute, gpu)
+					nodeSets := map[string]*privatev1.ClusterNodeSet{"compute": cluster.GetSpec().GetNodeSets()["compute"]}
+
+					_, err := requestVersion(targetID, nodeSets)
+
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("already running the target release"))
+				})
+
+				It("schedules a node-pool-only attempt and uses correlated worker feedback to finish it", func() {
+					Expect(unstructured.SetNestedField(compute.Object, "4.21.0", "status", "version")).To(Succeed())
+					Expect(unstructured.SetNestedField(compute.Object, "registry.example.test/ocp/release@sha256:"+strings.Repeat("c", 64), "spec", "release", "image")).To(Succeed())
+					cluster = sendReadinessFeedback(privatev1.ClusterState_CLUSTER_STATE_READY,
+						privatev1.ConditionStatus_CONDITION_STATUS_TRUE, privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						targetVersion, map[string]string{"compute": "4.21.0", "gpu": targetVersion})
+					useHub(hostedCluster, controlPlane, compute, gpu)
+
+					response, err := requestVersion(targetID, nil)
+					Expect(err).NotTo(HaveOccurred())
+					accepted := response.GetObject()
+					status := accepted.GetStatus()
+					attemptID := status.GetUpgradeAttemptId()
+					active := status.GetActiveUpgradeAttempt()
+					succeeded := privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED
+					pending := privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING
+					progressing := privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING
+					Expect(attemptID).NotTo(BeEmpty())
+					Expect(active.GetControlPlane().GetState()).To(Equal(succeeded))
+					Expect(active.GetNodeSetsScheduledTime()).NotTo(BeNil())
+					Expect(active.GetNodeSets()).To(HaveLen(2))
+					Expect(status.GetUpgradeHistory()).To(HaveLen(1))
+					Expect(status.GetUpgradeHistory()[0].GetAttemptId()).To(Equal(attemptID))
+					Expect(status.GetUpgradeHistory()[0].GetState()).To(Equal(progressing))
+					Expect(status.GetNodeSets()["compute"].GetVersion().GetId()).To(Equal(targetID))
+
+					finishPool := func(id string, poolIndex int) *privatev1.Cluster {
+						GinkgoHelper()
+						feedback := proto.Clone(active).(*privatev1.ClusterUpgradeAttemptState)
+						// Worker completion does not include any new control-plane feedback.
+						feedback.ClearControlPlane()
+						pool := feedback.GetNodeSets()[poolIndex]
+						pool.SetState(succeeded)
+						pool.SetStateTransitionTime(timestamppb.New(pool.GetStateTransitionTime().AsTime().Add(time.Second)))
+						result, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+							Object: privatev1.Cluster_builder{
+								Id: cluster.GetId(),
+								Status: privatev1.ClusterStatus_builder{
+									UpgradeAttemptId: id, ActiveUpgradeAttempt: feedback,
+								}.Build(),
+							}.Build(),
+							UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+								"status.upgrade_attempt_id", "status.active_upgrade_attempt",
+							}},
+						}.Build())
+						Expect(err).NotTo(HaveOccurred())
+						return result.GetObject()
+					}
+					mismatched := finishPool("previous-attempt", 0).GetStatus()
+					Expect(mismatched.GetActiveUpgradeAttempt().GetNodeSets()[0].GetState()).To(Equal(pending))
+					Expect(mismatched.GetNodeSets()["compute"].GetObservedVersion()).To(Equal("4.21.0"))
+
+					partial := finishPool(attemptID, 0).GetStatus()
+					Expect(partial.GetActiveUpgradeAttempt().GetNodeSets()[0].GetState()).To(Equal(succeeded))
+					Expect(partial.GetNodeSets()["compute"].GetObservedVersion()).To(Equal(targetVersion))
+					Expect(partial.GetUpgradeHistory()[0].GetState()).To(Equal(progressing))
+
+					complete := finishPool(attemptID, 1).GetStatus()
+					Expect(complete.GetActiveUpgradeAttempt()).To(BeNil())
+					Expect(complete.GetUpgradeHistory()).To(HaveLen(1))
+					Expect(complete.GetUpgradeHistory()[0].GetAttemptId()).To(Equal(attemptID))
+					Expect(complete.GetUpgradeHistory()[0].GetState()).To(Equal(succeeded))
+					Expect(clusterUpgradeAdmissible(complete)).To(BeTrue())
+				})
+
+				It("uses the normal control-plane-first path for a genuinely newer release", func() {
+					useHub(hostedCluster, controlPlane, compute, gpu)
+
+					response, err := requestVersion("cv-new-payload", nil)
+
+					Expect(err).NotTo(HaveOccurred())
+					active := response.GetObject().GetStatus().GetActiveUpgradeAttempt()
+					Expect(active.GetControlPlane().GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+					Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				})
+
+				It("keeps the control plane pending if completed history reports a different payload with the same version", func() {
+					guest, _, err := unstructured.NestedSlice(controlPlane.Object, "status", "versionStatus", "history")
+					Expect(err).NotTo(HaveOccurred())
+					guest[0].(map[string]any)["image"] = newerImage
+					Expect(unstructured.SetNestedSlice(controlPlane.Object, guest, "status", "versionStatus", "history")).To(Succeed())
+					useHub(hostedCluster, controlPlane, compute, gpu)
+
+					response, err := requestVersion(targetID, nil)
+
+					Expect(err).NotTo(HaveOccurred())
+					active := response.GetObject().GetStatus().GetActiveUpgradeAttempt()
+					Expect(active.GetControlPlane().GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+					Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				})
+
+				It("does not infer a no-op from display versions and matching catalog images alone", func() {
+					useHub(hostedCluster, controlPlane, compute)
+					response, err := requestVersion(targetID, nil)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+				})
+
+				It("still persists the normal attempt when the optional hub lookup fails", func() {
+					provider := NewMockHubClientProvider(gomock.NewController(GinkgoT()))
+					provider.EXPECT().GetClient(gomock.Any(), "fixture-hub").
+						DoAndReturn(func(probeCtx context.Context, _ string) (*HubClientInfo, error) {
+							tx, err := database.TxFromContext(probeCtx)
+							Expect(err).NotTo(HaveOccurred())
+							_, err = tx.Exec(probeCtx, "select 1/0")
+							Expect(err).To(HaveOccurred())
+							return nil, err
+						})
+					server.hubClientProvider = provider
+
+					response, err := requestVersion(targetID, nil)
+
+					Expect(err).NotTo(HaveOccurred())
+					stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+					Expect(proto.Equal(stored.GetObject(), response.GetObject())).To(BeTrue())
+				})
+
+				It("does not release workers early based on a stale control-plane history", func() {
+					controlPlane.SetGeneration(3)
+					useHub(hostedCluster, controlPlane, compute, gpu)
+
+					response, err := requestVersion(targetID, nil)
+
+					Expect(err).NotTo(HaveOccurred())
+					active := response.GetObject().GetStatus().GetActiveUpgradeAttempt()
+					Expect(active.GetControlPlane().GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+					Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				})
+
+				It("does not infer a no-op from stale worker readiness", func() {
+					compute.SetGeneration(3)
+					useHub(hostedCluster, controlPlane, compute, gpu)
+					response, err := requestVersion(targetID, nil)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+				})
 			})
 
 			It("rejects a changed target while the gate is closed", func() {

@@ -315,6 +315,17 @@ endif
 ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
 endif
+# Whole-object assignments evade the literal-key check above: --set-json
+# 'service.ingress.gatewayapi={"internalSharedIngress":true}' (or either
+# parent key) applies AFTER INGRESS_DRIVER_HELM_ARGS and silently enables
+# shared mode, bypassing the fail-closed private-class gate. Reject any
+# flag whose key IS service, service.ingress or service.ingress.gatewayapi
+# in any --set form; sub-keys like service.enabled stay allowed, and the
+# global.ingressDriver overrides the test phases rely on are untouched.
+EXTRA_GATEWAYAPI_OBJECT_ASSIGN := $(shell printf '%s\n' $(EXTRA_HELM_ARGS_PLAIN) | grep -E '^(service|service\.ingress|service\.ingress\.gatewayapi)=' || true)
+ifneq (,$(EXTRA_GATEWAYAPI_OBJECT_ASSIGN))
+$(error EXTRA_HELM_ARGS cannot assign service, service.ingress or service.ingress.gatewayapi as a whole (including --set-json): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables)
+endif
 endif
 
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)

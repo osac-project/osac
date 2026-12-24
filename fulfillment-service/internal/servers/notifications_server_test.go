@@ -644,6 +644,42 @@ var _ = Describe("Notifications server", func() {
 				}.Build())
 				Expect(status.Code(err)).To(Equal(codes.NotFound))
 			})
+
+			It("Keeps another user's copy hidden from Delete", func() {
+				insertUser("del-user-a", "alice", testTenant)
+				insertUser("del-user-b", "bob", testTenant)
+				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "del-announcement")
+				aliceCopy := copyIDFor(master.GetId(), "alice")
+
+				_, err := server.Delete(userContext("bob"), publicv1.NotificationsDeleteRequest_builder{
+					Id: aliceCopy,
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+				// The owner keeps their row:
+				_, err = server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
+					Id: aliceCopy,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("Lets a recipient dismiss their own platform-scope copy", func() {
+				insertUser("platform-del-user", "alice", testTenant)
+				master := announcement(
+					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "platform-del-announcement")
+				aliceCopy := copyIDFor(master.GetId(), "alice")
+
+				_, err := server.Delete(userContext("alice"), publicv1.NotificationsDeleteRequest_builder{
+					Id: aliceCopy,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				// The master survives its copy's dismissal and stays admin-gated:
+				_, err = server.Delete(userContext("alice"), publicv1.NotificationsDeleteRequest_builder{
+					Id: master.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			})
 		})
 	})
 })

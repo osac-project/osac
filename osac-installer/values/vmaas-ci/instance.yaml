@@ -186,6 +186,18 @@ aap:
     eeImage: "ghcr.io/osac-project/osac-aap:latest"
     projectGitUri: "https://github.com/osac-project/osac"
     projectGitBranch: "main"
+  # The hub csi-driver install (vmaasCsiDriverInstall) uses the chart in AAP's
+  # own project checkout, which E2E pins to the commit under test, so no
+  # published chart is needed. 0.0.0 is that source chart's version. The image
+  # is the one built from the same commit: the e2e components list overrides
+  # it for PR and merge-queue runs, and the nightly stamps the tag.
+  csiCharts:
+    driver:
+      ref: "/runner/project/osac-csi-driver/charts/csi-driver"
+      version: "0.0.0"
+      image:
+        repository: ghcr.io/osac-project/osac-csi-driver
+        tag: main
   instanceGroups:
     storageFulfillment:
       enabled: true

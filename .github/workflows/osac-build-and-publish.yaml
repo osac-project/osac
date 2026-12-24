@@ -585,6 +585,7 @@ jobs:
         BMF_VER=$(jq -r '.["bare-metal-fulfillment-operator"] // empty' <<<"${COMPONENT_VERSIONS}")
         METERING_VER=$(jq -r '.["osac-metering"] // empty' <<<"${COMPONENT_VERSIONS}")
         UI_VER=$(jq -r '.["osac-ui"] // empty' <<<"${COMPONENT_VERSIONS}")
+        CSI_DRIVER_VER=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
 
         for overlay in "${NIGHTLY_CI_OVERLAY_VALUES[@]}"; do
           [[ -f "${overlay}" ]] || continue
@@ -629,6 +630,14 @@ jobs:
           if [[ -n "${UI_VER}" ]]; then
             NB=$(needs_build_for osac-ui)
             stamp_ci_overlay_if_present "${overlay}" '.ui.images.ui' "$(ref_for ghcr.io/osac-project/osac-ui osac-ui "${NB}" "${UI_VER}")"
+          fi
+          # The hub csi-driver install in E2E takes its chart from AAP's
+          # project checkout (aap.csiCharts.driver.ref in the overlay), which
+          # is not yet published; only its image needs this run's tag.
+          if [[ -n "${CSI_DRIVER_VER}" ]]; then
+            NB=$(needs_build_for osac-csi-driver)
+            [[ "${NB}" == "true" ]] && CSI_DRIVER_TAG="${PROVISIONAL_TAG}" || CSI_DRIVER_TAG="${CSI_DRIVER_VER}"
+            stamp_ci_overlay_if_present "${overlay}" '.aap.csiCharts.driver.image.tag' "${CSI_DRIVER_TAG}"
           fi
           echo "Stamped ${overlay} (fields present in that file only)"
         done

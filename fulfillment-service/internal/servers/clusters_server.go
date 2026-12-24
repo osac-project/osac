@@ -362,8 +362,7 @@ func (s *ClustersServer) Update(ctx context.Context,
 			"Failed to map private cluster to public",
 			slog.Any("error", err),
 		)
-		err = grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster")
-		return
+		return nil, failWithRollback(ctx, grpcstatus.Error(grpccodes.Internal, "failed to process cluster"))
 	}
 
 	// Create the public response:
@@ -393,7 +392,7 @@ func (s *ClustersServer) Delete(ctx context.Context,
 			"Failed to map private cluster to public",
 			slog.Any("error", err),
 		)
-		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster")
+		return nil, failWithRollback(ctx, grpcstatus.Error(grpccodes.Internal, "failed to process cluster"))
 	}
 
 	// Create the public response:

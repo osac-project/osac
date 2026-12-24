@@ -2090,7 +2090,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(findDimension(defaultProject, "network.external_ips")).To(BeNil())
 		})
 
-		It("keeps automatic ExternalIPs while an attachment finalizer holds public deletion", func() {
+		It("blocks public deletion for manual attachments and retains automatic ExternalIPs during cleanup", func() {
 			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 				SetLogger(logger).
 				SetTenancyLogic(tenancy).
@@ -2114,7 +2114,14 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			}.Build()}.Build())
 			Expect(err).NotTo(HaveOccurred())
-			clusterID := created.GetObject().GetId()
+			cluster := created.GetObject()
+			clusterID := cluster.GetId()
+			cluster.GetMetadata().SetFinalizers([]string{finalizers.Controller})
+			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				Object:     cluster,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
 			eipFilter := fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, clusterID)
 			eips, err := server.externalIPDao.List().SetFilter(eipFilter).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
@@ -2126,6 +2133,32 @@ var _ = Describe("Private clusters server", func() {
 				}
 			}
 			Expect(apiEIP).NotTo(BeNil())
+
+			publicServer := &ClustersServer{private: server, logger: logger, outMapper: publicClustersOutMapper()}
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-eip-cleanup-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			deleteRequest := publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build()
+			getRequest := publicv1.ClustersGetRequest_builder{Id: clusterID}.Build()
+			attachmentSpec := privatev1.ExternalIPAttachmentSpec_builder{
+				ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: apiEIP.GetId()}.Build(),
+				Cluster:        privatev1.ClusterLocalReference_builder{Id: clusterID}.Build(),
+				TargetEndpoint: privatev1.ExternalIPAttachmentEndpoint_EXTERNAL_IP_ATTACHMENT_ENDPOINT_API,
+			}.Build()
+			manual, err := server.externalIPAttachmentDao.Create().SetObject(privatev1.ExternalIPAttachment_builder{
+				Metadata: privatev1.Metadata_builder{Name: "manual-attachment", Tenant: testTenant}.Build(),
+				Spec:     attachmentSpec,
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = publicServer.Delete(actorContext, deleteRequest)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			unchanged, err := publicServer.Get(actorContext, getRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(unchanged.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+			Expect(unchanged.GetObject().GetStatus().GetState()).NotTo(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
+			_, err = server.externalIPAttachmentDao.Delete().SetId(manual.GetObject().GetId()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
 
 			attachment, err := server.externalIPAttachmentDao.Create().SetObject(privatev1.ExternalIPAttachment_builder{
 				Metadata: privatev1.Metadata_builder{
@@ -2139,23 +2172,14 @@ var _ = Describe("Private clusters server", func() {
 					},
 					Finalizers: []string{finalizers.Controller},
 				}.Build(),
-				Spec: privatev1.ExternalIPAttachmentSpec_builder{
-					ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: apiEIP.GetId()}.Build(),
-					Cluster:        privatev1.ClusterLocalReference_builder{Id: clusterID}.Build(),
-					TargetEndpoint: privatev1.ExternalIPAttachmentEndpoint_EXTERNAL_IP_ATTACHMENT_ENDPOINT_API,
-				}.Build(),
+				Spec: attachmentSpec,
 				Status: privatev1.ExternalIPAttachmentStatus_builder{
 					State: privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_PENDING,
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			publicServer := &ClustersServer{private: server, logger: logger, outMapper: publicClustersOutMapper()}
-			actorContext := auth.ContextWithAuthenticationMethod(
-				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-eip-cleanup-actor", Tenant: testTenant}),
-				"serviceaccount",
-			)
-			_, err = publicServer.Delete(actorContext, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
+			_, err = publicServer.Delete(actorContext, deleteRequest)
 			Expect(err).NotTo(HaveOccurred())
 			attachmentActors := queryChangeActors(ctx, "external_ip_attachments", "UPDATE", attachment.GetObject().GetId())
 			Expect(attachmentActors).ToNot(BeEmpty())
@@ -2175,6 +2199,9 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(storedIP.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse(),
 				"the attached IP remains allocated while its attachment finalizer is present")
+			pending, err := publicServer.Get(actorContext, getRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pending.GetObject().GetStatus().GetState()).To(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
 		})
 
 		It("leaves the CI template automatic-access setting unchanged", func() {
@@ -3667,8 +3694,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(getResponse.GetObject().GetStatus().GetHub()).To(Equal("your_hub"))
 		})
 
-		It("Delete object", func() {
-			// Create the object:
+		It("repairs a legacy Cluster delete on retry", func() {
 			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -3683,26 +3709,24 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 				}.Build(),
 			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			object := createResponse.GetObject()
+			Expect(err).NotTo(HaveOccurred())
+			id := createResponse.GetObject().GetId()
 
-			// Delete the object:
-			deleteResponse, err := server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{
-				Id: object.GetId(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			deleted := deleteResponse.GetObject()
-			Expect(deleted).ToNot(BeNil())
-			Expect(deleted.GetId()).To(Equal(object.GetId()))
-			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			// Older servers set only the deletion timestamp. Reproduce that stored state.
+			legacy, err := server.generic.dao.Delete().SetId(id).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			legacyTimestamp := legacy.GetObject().GetMetadata().GetDeletionTimestamp()
+			Expect(legacyTimestamp).NotTo(BeNil())
 
-			// Get and verify:
-			getResponse, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
-				Id: object.GetId(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			object = getResponse.GetObject()
-			Expect(object.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			deleted, err := server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(deleted.GetObject().GetId()).To(Equal(id))
+			Expect(proto.Equal(deleted.GetObject().GetMetadata().GetDeletionTimestamp(), legacyTimestamp)).To(BeTrue())
+			Expect(deleted.GetObject().GetStatus().GetState()).To(Equal(privatev1.ClusterState_CLUSTER_STATE_DELETING))
+
+			stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(stored.GetObject(), deleted.GetObject())).To(BeTrue())
 		})
 
 		It("Rejects creation with duplicate condition", func() {

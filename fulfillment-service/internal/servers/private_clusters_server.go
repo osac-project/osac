@@ -663,6 +663,16 @@ func (s *PrivateClustersServer) prepareUpdatedCluster(ctx context.Context, curre
 	if current.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'metadata.tenant' is immutable")
 	}
+	if deleteAlreadyAccepted(current.GetMetadata()) {
+		// Feedback can still describe a running ClusterOrder while external access is cleaned up.
+		// Keep the deletion state and transition time while merging the other fields.
+		if !candidate.HasStatus() {
+			candidate.SetStatus(&privatev1.ClusterStatus{})
+		}
+		candidate.GetStatus().SetState(current.GetStatus().GetState())
+		candidate.GetStatus().SetStateTransitionTime(current.GetStatus().GetStateTransitionTime())
+		repairClusterDeletingStatus(candidate)
+	}
 	// An unmasked metadata-only request omits spec. Keep the stored spec so its
 	// version and node sets are not interpreted as a metering-relevant change.
 	if request.GetUpdateMask() == nil && request.GetObject().GetSpec() == nil && current.GetSpec() != nil {
@@ -905,9 +915,21 @@ func (s *PrivateClustersServer) Delete(ctx context.Context,
 	// Cluster updates lock the Cluster before validating and locking the
 	// NetworkAttachment Subnet. Delete follows the same order so a concurrent
 	// security-group update cannot deadlock while it waits for the Cluster row.
-	cluster, err := lockLifecycleResource(ctx, s.generic.dao, id, "Cluster")
+	cluster, err := lockLifecycleResource(auth.ContextForMutationTarget(ctx), s.generic.dao, id, "Cluster")
 	if err != nil {
 		return
+	}
+	if deleteAlreadyAccepted(cluster.GetMetadata()) {
+		// Repair records accepted before Delete persisted the state, without restarting cleanup.
+		if cluster.GetStatus().GetState() != privatev1.ClusterState_CLUSTER_STATE_DELETING {
+			repairClusterDeletingStatus(cluster)
+			updated, err := s.generic.dao.Update().SetObject(cluster).Do(ctx)
+			if err != nil {
+				return nil, failWithRollback(ctx, translateLifecycleError(err))
+			}
+			cluster = updated.GetObject()
+		}
+		return privatev1.ClustersDeleteResponse_builder{Object: cluster}.Build(), nil
 	}
 	subnetRef := cluster.GetSpec().GetNetworkAttachment().GetSubnet()
 	if subnetID := subnetRef.GetId(); subnetID != "" {
@@ -921,14 +943,26 @@ func (s *PrivateClustersServer) Delete(ctx context.Context,
 	if cluster.GetSpec().GetAutoExternalIpAttachment() {
 		err = s.autoCleanupExternalIP(ctx, id)
 		if err != nil {
-			return
+			return nil, failWithRollback(ctx, err)
 		}
+	}
+	if err = markDeleting(ctx, s.generic.dao, cluster); err != nil {
+		return nil, failWithRollback(ctx, err)
 	}
 	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
-		return
+		return nil, failWithRollback(ctx, err)
 	}
 	return
+}
+
+func repairClusterDeletingStatus(cluster *privatev1.Cluster) {
+	if cluster.GetStatus().GetState() == privatev1.ClusterState_CLUSTER_STATE_DELETING {
+		return
+	}
+	setDeletingStatus(cluster)
+	// Match the storage trigger's precision so the repair response agrees with a fresh read.
+	cluster.GetStatus().GetStateTransitionTime().Nanos = 0
 }
 
 func (s *PrivateClustersServer) autoCleanupExternalIP(ctx context.Context, clusterID string) error {

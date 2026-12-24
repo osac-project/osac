@@ -36,3 +36,30 @@ func (c Config) validate() error {
 
 	return nil
 }
+
+// releaseVersions builds synthetic registry metadata for release and architecture tags.
+func releaseVersions() map[string]string {
+	images := make(map[string]string)
+	architectures := []string{"multi", "x86_64", "aarch64", "ppc64le", "s390x"}
+
+	for series, maxPatch := range map[string]int{
+		"4.17": 62,
+		"4.18": 64,
+		"4.19": 61,
+		"4.20": 52,
+		"4.21": 48,
+		"4.22": 28,
+		"5.0":  7,
+	} {
+		for patch := range maxPatch + 1 {
+			version := fmt.Sprintf("%s.%d", series, patch)
+
+			for _, arch := range architectures {
+				image := fmt.Sprintf("quay.io/openshift-release-dev/ocp-release:%s-%s", version, arch)
+				images[image] = version
+			}
+		}
+	}
+
+	return images
+}

@@ -179,9 +179,12 @@ var _ = Describe("MachineSet workers", func() {
 								"native.example/input": "yes", capiv1.TemplateClonedFromNameAnnotation: "stale",
 							},
 						},
-						Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
-							APIVersion: agentv1.GroupVersion.String(), Kind: "AgentMachineTemplate", Namespace: namespace, Name: "template",
-						}},
+						Spec: capiv1.MachineSpec{
+							Version: new("4.17.1"),
+							InfrastructureRef: corev1.ObjectReference{
+								APIVersion: agentv1.GroupVersion.String(), Kind: "AgentMachineTemplate", Namespace: namespace, Name: "template",
+							},
+						},
 					},
 				},
 			}
@@ -221,6 +224,7 @@ var _ = Describe("MachineSet workers", func() {
 			Expect(c.Get(ctx, client.ObjectKeyFromObject(clone), machine)).To(Succeed())
 			Expect(machine.Labels).To(Equal(clone.Labels))
 			Expect(machine.Annotations).To(Equal(set.Spec.Template.Annotations))
+			Expect(machine.Spec.Version).To(HaveValue(Equal("4.17.1")))
 			Expect(machine.Finalizers).To(ContainElement(capiv1.MachineFinalizer))
 			Expect(set.Spec.Template.Labels[capiv1.MachineSetNameLabel]).To(Equal("stale"))
 		},

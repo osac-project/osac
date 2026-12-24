@@ -24,7 +24,7 @@ const (
 	clusterTemplateID  = "osac.templates.ocp_ci_small"
 	clusterVersionName = "caas-it-4-17-1"
 	ReleaseImage       = "quay.io/openshift-release-dev/ocp-release:4.17.1-multi"
-	releaseVersion     = "4.17.1"
+	ReleaseVersion     = "4.17.1"
 )
 
 // EnsureClusterCatalog creates the reusable catalog entries, pull secret and
@@ -143,7 +143,7 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 			privatev1.ClusterVersionsCreateRequest_builder{Object: privatev1.ClusterVersion_builder{
 				Metadata: catalogMetadata(clusterVersionName, "shared"),
 				Spec: privatev1.ClusterVersionSpec_builder{
-					Version:   releaseVersion,
+					Version:   ReleaseVersion,
 					Image:     ReleaseImage,
 					DiskImage: privatev1.DiskImageReference_builder{Name: imageName, Tenant: "shared"}.Build(),
 				}.Build(),
@@ -157,7 +157,7 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 	}
 
 	if version.GetMetadata().GetTenant() != "shared" ||
-		version.GetSpec().GetVersion() != releaseVersion ||
+		version.GetSpec().GetVersion() != ReleaseVersion ||
 		version.GetSpec().GetImage() != ReleaseImage ||
 		version.GetSpec().GetDiskImage().GetName() != imageName ||
 		version.GetSpec().GetDiskImage().GetTenant() != "shared" {

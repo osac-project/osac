@@ -148,6 +148,33 @@ def _cli(cli: OsacCLI, *args: str) -> subprocess.CompletedProcess[str]:
         raise CommandTimedOut(args, exc.timeout, exc.stdout, exc.stderr) from None
 
 
+def _parse_get_payload(output: str) -> dict[str, Any]:
+    """Parse the CLI get output as one JSON object; parse errors never echo
+    the captured output.
+
+    The hidden frame also hides the ``json.loads`` frame below it, whose
+    argument is the whole captured response, and ``from None`` drops the
+    chained parse error for the same reason.
+    """
+    __tracebackhide__ = True
+    try:
+        payload: Any = json.loads(output)
+    except ValueError:
+        raise AssertionError("Secret get output was not valid JSON; output withheld") from None
+    is_object = isinstance(payload, dict)
+    assert is_object, "get by name must print a lone JSON object, not a list"
+    return payload
+
+
+def _decode_userdata(value: str) -> bytes:
+    """Decode base64 userdata; decode errors never echo the captured value."""
+    __tracebackhide__ = True
+    try:
+        return base64.b64decode(value, validate=True)
+    except ValueError:
+        raise AssertionError("Secret userdata was not valid base64; output withheld") from None
+
+
 def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path: Path) -> None:
     """Create, read back and delete a Windows user-data Secret through the CLI (TC-FR1-03)."""
     cli = jwt_cli_user
@@ -182,16 +209,14 @@ def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path
         fetched = _cli(cli, "get", "secrets", name, "-o", "json")
         get_ok = fetched.returncode == 0
         assert get_ok, "Secret get failed; output withheld"
-        payload = json.loads(fetched.stdout)
-        is_object = isinstance(payload, dict)
-        assert is_object, "get by name must print a lone JSON object, not a list"
+        payload = _parse_get_payload(fetched.stdout)
         proto_type = payload.get("@type")
         proto_type_ok = proto_type == "type.googleapis.com/osac.public.v1.Secret"
         assert proto_type_ok, "unexpected @type in the get payload"
         secret_type = payload.get("type")
         secret_type_ok = secret_type == WINDOWS_USER_DATA_TYPE
         assert secret_type_ok, "unexpected Secret type in the get payload"
-        decoded = base64.b64decode((payload.get("data") or {}).get(USER_DATA_KEY, ""))
+        decoded = _decode_userdata((payload.get("data") or {}).get(USER_DATA_KEY, ""))
         byte_identical = decoded == userdata
         assert byte_identical, "read-back userdata is not byte-identical to the fixture"
 

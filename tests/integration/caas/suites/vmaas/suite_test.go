@@ -12,7 +12,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
-	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
@@ -23,7 +22,7 @@ var (
 	environment    *harness.Environment
 	tenantID       string
 	executions     *awx.Installation
-	networkClass   *osacv1.NetworkClass
+	managers       fixtures.NetworkManagers
 	tool           *fulfillmentit.Tool
 	catalog        fixtures.StandaloneComputeCatalog
 	vmaasSupported bool
@@ -47,13 +46,13 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	networkClass = fixtures.ExpectNetworkClassReady(ctx, environment)
-	fixtures.ExpectSupportedConsumerProfile(networkClass, environment)
+	managers = fixtures.ExpectNetworkManagers(ctx, environment)
+	fixtures.ExpectSupportedConsumerProfile(managers, environment)
 
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
-	vmaasSupported = fixtures.SupportsVMaaSNetworkProfile(networkClass, environment)
+	vmaasSupported = fixtures.SupportsVMaaSNetworkProfile(managers, environment)
 	if vmaasSupported {
 		By("preparing reusable ComputeInstance catalog entries")
 
@@ -63,7 +62,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 			tool.ExternalView().UserConn(),
 			tenantID,
 		)
-		_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, networkClass)
+		_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, managers)
 		Expect(supportErr).NotTo(HaveOccurred())
 	}
 
@@ -83,12 +82,12 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
-		networkClass = fixtures.ExpectNetworkClassReady(ctx, environment)
-		fixtures.ExpectSupportedConsumerProfile(networkClass, environment)
+		managers = fixtures.ExpectNetworkManagers(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(managers, environment)
 
 		tool = fixtures.OpenFulfillment(ctx, environment)
 
-		profileSupported := fixtures.SupportsVMaaSNetworkProfile(networkClass, environment)
+		profileSupported := fixtures.SupportsVMaaSNetworkProfile(managers, environment)
 		Expect(profileSupported).To(Equal(vmaasSupported),
 			"all suite processes must select the same VMaaS profile")
 
@@ -99,7 +98,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 				tool.ExternalView().UserConn(),
 				tenantID,
 			)
-			_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, networkClass)
+			_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, managers)
 			Expect(supportErr).NotTo(HaveOccurred())
 		}
 	}

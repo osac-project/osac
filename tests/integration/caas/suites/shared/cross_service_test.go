@@ -27,10 +27,10 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment)
-		fixtures.ExpectSupportedConsumerProfile(class, environment)
+		managers := fixtures.ExpectNetworkManagers(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(managers, environment)
 
-		if !fixtures.SupportsVMaaSNetworkProfile(class, environment) {
+		if !fixtures.SupportsVMaaSNetworkProfile(managers, environment) {
 			Skip("cross-service isolation requires the Netris cudn_evpn VMaaS profile")
 		}
 
@@ -42,7 +42,7 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 			tool.ExternalView().UserConn(),
 			tenantID,
 		)
-		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class)
+		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, managers)
 		Expect(supportErr).NotTo(HaveOccurred())
 		Expect(supported).To(BeTrue(), "the compute catalog must expose the tier's StorageClass before workload creation")
 
@@ -126,7 +126,7 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 
 		var cleanupNetrisFixtures func(SpecContext)
 
-		if class.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
 			cleanupNetrisFixtures = fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, owned)
 		}
@@ -200,7 +200,7 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 		Expect(computeAddress).NotTo(BeEmpty())
 
 		bmiHostName := fixtures.WaitBareMetalInstanceHostName(ctx, environment, owned, string(bmiHub.GetUID()))
-		if class.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			fixtures.ExpectNetrisAttachmentPortAttached(ctx, environment, hubSubnet, bmiHostName)
 		}
 
@@ -272,7 +272,7 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(class, environment),
+			"profile":     fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id": "cross-service-isolation",
 			"entrypoints": []string{
 				"apply_network_attachment", "delete_network_attachment",

@@ -97,9 +97,16 @@ case "$*" in
     ;;
   # The scrape-CA copy reads the platform service-CA bundle. STUB_CA_BUNDLE
   # holds the bundle the stub serves; empty means the bundle is absent and
-  # the hook logs a notice without failing.
+  # the hook logs a notice without failing. STUB_CA_SOURCE=forbidden makes
+  # the read itself fail the way an RBAC-denied read does.
   "get configmap serving-certs-ca-bundle -n openshift-monitoring -o jsonpath="*)
-    [ -n "${STUB_CA_BUNDLE:-}" ] && printf '%s' "${STUB_CA_BUNDLE}"
+    if [ "${STUB_CA_SOURCE:-readable}" = "forbidden" ]; then
+      echo 'Error from server (Forbidden): configmaps "serving-certs-ca-bundle" is forbidden' >&2
+      exit 1
+    fi
+    if [ -n "${STUB_CA_BUNDLE:-}" ]; then
+      printf '%s' "${STUB_CA_BUNDLE}"
+    fi
     ;;
   # The scrape-CA target lookup and update in the release namespace.
   "get configmap osac-observability-uwm-ca -n osac -o jsonpath="*)
@@ -629,5 +636,27 @@ env STUB_CM_CONFIG="${shared}" STUB_PATCHED_BODY="${TMP_DIR}/scrape-ca.body" STU
   }
 grep -Fq 'NOTICE' "${TMP_DIR}/scrape-ca-absent.log" ||
   fail "an absent service-CA bundle must log a notice"
+
+# A forbidden source read (an RBAC gap like the wrong-namespace grant) is a
+# hard failure, not the absent-bundle notice: the TLS ServiceMonitors that
+# consume the ConfigMap render on this cluster, so a silently-missing CA
+# breaks their scrapes.
+echo "checking uwm-scrape-ca-forbidden-source" >&2
+if env STUB_CM_CONFIG="${shared}" \
+     STUB_PATCHED_BODY="${TMP_DIR}/scrape-ca.body" \
+     STUB_CA_SOURCE=forbidden \
+     bash "${ENABLE_UWM}" >"${TMP_DIR}/scrape-ca-forbidden.log" 2>&1; then
+  fail "a forbidden service-CA read must fail the hook"
+fi
+grep -Fq 'could not read openshift-monitoring/serving-certs-ca-bundle' \
+  "${TMP_DIR}/scrape-ca-forbidden.log" ||
+  {
+    echo "ERROR: forbidden-source failure did not name the read" >&2
+    cat "${TMP_DIR}/scrape-ca-forbidden.log" >&2
+    exit 1
+  }
+if grep -Fq 'NOTICE' "${TMP_DIR}/scrape-ca-forbidden.log"; then
+  fail "a forbidden read must not be reported as an absent bundle"
+fi
 
 echo 'Observability hook checks passed.'

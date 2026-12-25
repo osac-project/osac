@@ -64,6 +64,13 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["cluster-monitoring-config"]
     verbs: ["get", "patch"]
+  # The scrape-CA source bundle lives in this namespace, so its get grant
+  # belongs here: a Role cannot scope resourceNames across namespaces, and a
+  # grant in the release namespace never authorizes this read.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["serving-certs-ca-bundle"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -97,10 +104,6 @@ metadata:
     "helm.sh/hook-weight": "20"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
 rules:
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["serving-certs-ca-bundle"]
-    verbs: ["get"]
   # The target ConfigMap is created when absent, and create cannot be
   # restricted by resourceNames, so the configmaps grant here names only the
   # target for get/patch and lets create stand alone.

@@ -462,9 +462,13 @@ enable_uwm_role="${TMP_DIR}/enable-uwm-role.yaml"
 extract_kind_name "${enabled}" Role osac-observability-enable-uwm >"${enable_uwm_role}"
 require "${enable_uwm_role}" 'resourceNames: ["cluster-monitoring-config"]'
 require "${enable_uwm_role}" 'verbs: ["get", "patch"]'
-# The grant is namespaced to openshift-monitoring and limited to the one
-# ConfigMap: no cluster-wide rights, no secrets, no other namespace.
+# The grant is namespaced to openshift-monitoring and limited to the two
+# ConfigMaps the hook reads or patches there: the shared UWM config and the
+# scrape-CA source bundle, which lives in this namespace — a grant in the
+# release namespace could never authorize that read.
 require "${enable_uwm_role}" 'namespace: openshift-monitoring'
+require "${enable_uwm_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
+require "${enable_uwm_role}" 'verbs: ["get"]'
 reject "${enable_uwm_role}" 'verbs: ["create"]'
 # Helm must not own the RBAC after the run: the delete policy removes it with
 # the hook whether it succeeded or failed.
@@ -476,10 +480,12 @@ require "${enable_uwm_role}" 'before-hook-creation,hook-succeeded,hook-failed'
 scrape_ca_role="${TMP_DIR}/enable-uwm-scrape-ca-role.yaml"
 extract_kind_name "${enabled}" Role osac-observability-enable-uwm-scrape-ca >"${scrape_ca_role}"
 require "${scrape_ca_role}" 'namespace: osac'
-require "${scrape_ca_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
-require "${scrape_ca_role}" 'verbs: ["get"]'
+# Only the release-namespace actions live here: the target ConfigMap and the
+# unrestricted-by-name create. The source bundle is read in
+# openshift-monitoring, so its get must not appear in this Role.
 require "${scrape_ca_role}" 'resourceNames: ["osac-observability-uwm-ca"]'
 require "${scrape_ca_role}" 'verbs: ["get", "patch"]'
+reject "${scrape_ca_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
 require "${enable_uwm_jobs}" 'name: OBS_CA_CONFIGMAP_NAME'
 require "${enable_uwm_jobs}" 'value: serving-certs-ca-bundle'
 require "${enable_uwm_jobs}" 'name: OBS_SM_CA_NAMESPACE'

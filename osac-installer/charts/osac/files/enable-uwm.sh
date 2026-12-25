@@ -173,9 +173,17 @@ copy_service_ca_bundle() {
   escaped_source_key=$(escape_jsonpath_key "${ca_source_key}")
   escaped_target_key=$(escape_jsonpath_key "${ca_target_key}")
 
+  # A forbidden or otherwise failed read is a hard failure, not an absent
+  # bundle: the TLS ServiceMonitors that consume the target ConfigMap render
+  # on this cluster, so a silently-missing CA breaks their scrapes. Only a
+  # successful read with no bundle key (a platform without the service CA)
+  # takes the NOTICE path.
   if ! ca_bundle=$(oc get configmap "${ca_source_name}" -n "${ca_source_namespace}" \
-      -o "jsonpath={.data.${escaped_source_key}}" 2>/dev/null) ||
-    [ -z "${ca_bundle}" ]; then
+      -o "jsonpath={.data.${escaped_source_key}}" 2>&1); then
+    printf '%s\n' "${ca_bundle}" >&2
+    fail "could not read ${ca_source_namespace}/${ca_source_name}; refusing to publish an unverified scrape-CA ConfigMap"
+  fi
+  if [ -z "${ca_bundle}" ]; then
     echo "NOTICE: no ${ca_source_key} in ${ca_source_namespace}/${ca_source_name}; leaving ${ca_target_namespace}/${ca_target_name} untouched" >&2
     return 0
   fi

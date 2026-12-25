@@ -14,6 +14,11 @@ Fabric inputs run through the generic playbook against the in-memory Netris
 double; Kubernetes inputs run through the cudn_evpn planner (the Kubernetes
 objects themselves are covered by the cudn_evpn Kind target); the NATGateway
 dependency snapshot is validated by the agentless_net state module.
+
+The primary, secondary and static variants carry the launch key vm_services
+(contract section 4.5), which the operator does not send yet (OSAC-8999), so
+only this file reads them. Until then the goldens without it stay the
+operator's launches, and both forms must work.
 """
 
 from __future__ import annotations
@@ -96,8 +101,13 @@ def test_every_golden_is_used_by_a_test() -> None:
         "create_nat_gateway.fabric.json",
         "create_subnet.fabric.json",
         "create_subnet.kubernetes.json",
+        "create_subnet.primary.fabric.json",
+        "create_subnet.primary.kubernetes.json",
+        "create_subnet.secondary.fabric.json",
+        "create_subnet.static.fabric.json",
         "create_virtual_network.fabric.json",
         "create_virtual_network.kubernetes.json",
+        "create_virtual_network.secondary.fabric.json",
         "delete_network_attachment.physical.fabric.json",
         "query_dhcp_lease.physical.fabric.json",
     ]
@@ -121,6 +131,45 @@ def test_fabric_goldens_produce_the_result_goldens(tmp_path, netris) -> None:
     assert fabric(tmp_path, netris, "apply_network_attachment") == {}
     assert fabric(tmp_path, netris, "attach_external_ip") == {}
     assert fabric(tmp_path, netris, "create_nat_gateway") == {}
+
+
+def test_vm_services_of_the_primary_role_change_nothing_on_the_fabric(tmp_path, netris) -> None:
+    fabric(tmp_path, netris, "create_virtual_network")
+    expected = golden_result("create_subnet", "fabric")
+    same(fabric(tmp_path, netris, "create_subnet"), expected)
+    netris.calls.clear()
+    same(fabric(tmp_path, netris, "create_subnet", "primary"), expected)
+    assert netris.writes() == []
+
+
+def test_vm_services_of_the_secondary_role_leave_the_fabric_without_dhcp(tmp_path, netris) -> None:
+    assert fabric(tmp_path, netris, "create_virtual_network", "secondary")["l3_vni"] == 10001
+    for variant in ("secondary", "static"):
+        assert fabric(tmp_path, netris, "create_subnet", variant)["network_segment"]["type"] == "evpn"
+    gateways = {vnet["name"]: vnet["gateways"] for vnet in netris.state["vnets"]}
+    assert gateways == {
+        f"osac-sn-{golden_input('create_subnet', 'fabric', variant)['resource']['id']}": [{"prefix": prefix}]
+        for variant, prefix in (("secondary", "10.200.1.1/24"), ("static", "10.200.5.1/24"))
+    }
+
+
+def test_vm_services_change_nothing_for_cudn_evpn() -> None:
+    primary = ce.cudn_evpn_plan(golden_input("create_subnet", "kubernetes", "primary"))
+    assert primary["error"] is None
+    same(primary, ce.cudn_evpn_plan(golden_input("create_subnet", "kubernetes")))
+
+
+def test_the_vm_services_variants_are_the_contract_values() -> None:
+    roles = {
+        "primary": {"dhcp": "kubernetes", "default_route": True},
+        "secondary": {"dhcp": "kubernetes", "default_route": False},
+        "static": {"dhcp": "none", "default_route": False},
+    }
+    for variant, services in roles.items():
+        paths = list((GOLDEN / "inputs").glob(f"*.{variant}.*.json"))
+        assert paths
+        for path in paths:
+            same(json.loads(path.read_text())["vm_services"], services)
 
 
 def test_physical_network_attachment_goldens_produce_the_dhcp_lease_result(tmp_path, netris) -> None:

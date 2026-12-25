@@ -44,18 +44,17 @@
                 deleted; OSAC retries the task.
               retryable: true
 
-        - name: Restore the namespace annotations
-          vars:
-            _live: "{{ _ns.metadata.annotations | default({}) }}"
-          when: (_live | combine(cudn_evpn.namespace_manifest.metadata.annotations)) != _live
+        # The secondary-role manager labels this namespace too: patch only our
+        # own keys, never the whole label set.
+        - name: Restore the namespace labels and annotations
+          when: (_ns | osac.templates.cudn_evpn_metadata_patch(cudn_evpn.namespace_manifest)) is not none
           kubernetes.core.k8s:
             state: patched
-            definition:
-              apiVersion: v1
-              kind: Namespace
-              metadata:
-                name: "{{ cudn_evpn.namespace }}"
-                annotations: "{{ cudn_evpn.namespace_manifest.metadata.annotations }}"
+            merge_type: [merge]
+            api_version: v1
+            kind: Namespace
+            name: "{{ cudn_evpn.namespace }}"
+            definition: "{{ _ns | osac.templates.cudn_evpn_metadata_patch(cudn_evpn.namespace_manifest) }}"
 
     # Server-side apply without force under this VirtualNetwork's field manager,
     # so a namespace that appeared since the read conflicts instead of being merged.
@@ -68,6 +67,27 @@
           field_manager: "cudn-evpn-{{ cudn_evpn.vn_id }}"
           force_conflicts: false
         definition: "{{ cudn_evpn.namespace_manifest }}"
+
+    - name: Read the baseline deny policy
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: NetworkPolicy
+        namespace: "{{ cudn_evpn.namespace }}"
+        name: "{{ cudn_evpn.baseline_name }}"
+      register: _cudn_evpn_baseline
+
+    - name: Stop when the baseline deny policy belongs to something else
+      when:
+        - _cudn_evpn_baseline.resources | length > 0
+        - not (_cudn_evpn_baseline.resources[0] | osac.templates.cudn_evpn_owned('virtualnetwork', cudn_evpn.vn_id, cudn_evpn.tenant))
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        cudn_evpn_stop:
+          message: >-
+            cudn_evpn create_virtual_network: NetworkPolicy {{ cudn_evpn.baseline_name }} in
+            {{ cudn_evpn.namespace }} exists without this VirtualNetwork's owner labels. A cluster
+            administrator must remove it.
+          retryable: false
 
     - name: Create or restore the baseline deny policy
       kubernetes.core.k8s:

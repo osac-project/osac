@@ -284,6 +284,10 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
     the default), none, or physical_first (first address of the first
     ipam.physical_ipv4_cidrs block). Without a network type, the gateway is
     ipam.gateway_ipv4/prefix.
+
+    vm_services.default_route false (contract section 4.8) plans no DHCP:
+    Netris range DHCP always offers the V-Net gateway as the router. Without
+    vm_services, or with default_route true, DHCP is planned as above.
     """
     job = job if isinstance(job, dict) else {}
     spec = (job.get("resource") or {}).get("spec") or {}
@@ -292,6 +296,12 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
     if not _ipv4_network_ok(cidr):
         return _plan("Subnet spec.ipv4Cidr must be a canonical IPv4 CIDR")
     net = ipaddress.ip_network(cidr)
+    default_route = True
+    if "vm_services" in job:
+        services = job["vm_services"]
+        default_route = services.get("default_route") if isinstance(services, dict) else None
+        if not isinstance(default_route, bool):
+            return _plan("vm_services.default_route must be true or false")
     evpn = job.get("network_type") == "evpn"
     if evpn and mode not in GATEWAY_MODES:
         return _plan(f"netris_evpn_vnet_gateway_mode must be one of {', '.join(GATEWAY_MODES)}, not {str(mode)[:30]!r}")
@@ -320,7 +330,7 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
         if gateway in (net.network_address, net.broadcast_address):
             return _plan("ipam.gateway_ipv4 must not be the Subnet network or broadcast address")
     gateway_cidr = f"{gateway}/{net.prefixlen}"
-    if not physical:
+    if not physical or not default_route:
         return _plan(gateway=gateway_cidr)
     rng = _dhcp_range(net, gateway, physical)
     if rng is None:

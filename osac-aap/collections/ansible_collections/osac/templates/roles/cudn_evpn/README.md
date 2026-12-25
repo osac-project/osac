@@ -50,6 +50,12 @@ Every object is named from an API ID and carries
 - **Namespace.** Created with `k8s.ovn.org/primary-user-defined-network: ""`
   (OVN-Kubernetes needs it at creation). `apply_network_attachment` returns
   it as `vm_attachment.namespace`.
+  The secondary-role manager (`openperouter_evpn`) labels the same namespace
+  (`subnet.osac.openshift.io/<Subnet ID>`) and puts its MultiNetworkPolicies
+  in it. A rerun of `create_virtual_network` therefore restores only this
+  role's own labels and annotations, with a merge patch, and every task
+  changes and deletes only objects with this role's owner labels. Deleting the
+  namespace deletes everything in it; OSAC does that after the last VM is gone.
 - **Baseline deny.** Selects every pod with `policyTypes: [Ingress, Egress]`
   and allows only the DHCP exchange (egress UDP 67, ingress UDP 68).
   OVN-Kubernetes always allows ARP/ND past NetworkPolicy, but not DHCP.
@@ -99,7 +105,7 @@ Every object is named from an API ID and carries
 
 | Task | Does | Result |
 |---|---|---|
-| `create_virtual_network` | Create or verify the namespace; create or restore the baseline deny. | none |
+| `create_virtual_network` | Create the namespace, or verify it and restore its own labels and annotations; create or restore the baseline deny. | none |
 | `delete_virtual_network` | Delete the namespace if it has this VirtualNetwork's owner labels; wait until gone. | none |
 | `create_subnet` | No CUDN: check the VTEP, claim it, wait until ready. Owned by this Subnet: check it matches, restore metadata and selector, wait until ready. Owned by another Subnet: no change. Being deleted: retry. | `compute_instance_supported`, `compute_instance_unsupported_reason` |
 | `delete_subnet` | Owner: delete the CUDN, wait until gone. Otherwise nothing. Never deletes the namespace. | none |
@@ -112,6 +118,9 @@ Every create is idempotent and makes the hub match its input; every delete
 finds objects by API ID, removes only what carries its owner labels, uses a
 `uid` precondition, waits until the object is gone, and succeeds when it is
 already absent.
+
+Every task accepts the contract's `vm_services` (always `{dhcp: kubernetes,
+default_route: true}` for this manager) and ignores it.
 
 ## Errors
 

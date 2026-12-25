@@ -3,6 +3,9 @@ kind: Pod
 metadata:
   labels:
     ansible_job: ''
+{% if aap_job_credential | default('') %}
+  namespace: {{ current_namespace }}
+{% endif %}
 spec:
   serviceAccountName: {{ osac_sa_name }}
   affinity:

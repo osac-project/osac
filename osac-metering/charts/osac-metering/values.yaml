@@ -38,14 +38,17 @@ resources:
     memory: 512Mi
 
 # Kafka connection. Override brokers to point at a different Kafka cluster.
-# Event topics are <global.eventTopicPrefix><tenant>, default osac.events.
-# The umbrella chart sets that prefix once for fulfillment, metering, and the
-# event-topic ACLs. TLS trust uses certs.caBundle (the shared OSAC CA), not
-# the Strimzi cluster CA.
+# Event topics are <global.eventTopicPrefix><tenant>; an empty prefix
+# defaults to <global.instanceId>.events. for runs sharing one Kafka and to
+# osac.events. otherwise. The umbrella chart sets the prefix once for
+# fulfillment, metering, and the event-topic ACLs. TLS trust uses
+# certs.caBundle (the shared OSAC CA), not the Strimzi cluster CA.
 kafka:
   brokers: ""          # default: osac-kafka-kafka-bootstrap.osac-kafka.svc.cluster.local:9093
   clusterName: ""      # default: osac-kafka
   clusterNamespace: "" # default: osac-kafka
+  # false: an external Kafka (no Strimzi here); its users and topics are made outside this chart.
+  strimziResources: true
 
 # The per-tenant heartbeat and dead-letter topics. Metering creates them when
 # it first serves a tenant, on the broker's default replication factor; this

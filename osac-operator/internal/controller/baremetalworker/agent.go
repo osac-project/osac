@@ -67,9 +67,9 @@ var agentGVK = schema.GroupVersionKind{
 }
 
 // reconcileObservedAgents performs Agent actions against the invocation snapshot:
-// it matches and binds unbound Agents, then enforces the registration timeout.
+// it matches and prepares unbound Agents, then enforces the registration timeout.
 // Phase projection already happened once in observeExistingWorkers; this stage
-// never re-derives phases from the Agent list, and after a bind or delete it
+// never re-derives phases from the Agent list, and after a patch or delete it
 // leaves further observation to the next explicit invocation. Status persistence
 // remains in the caller.
 func (r *Reconciler) reconcileObservedAgents(
@@ -212,11 +212,11 @@ func (r *Reconciler) observeAgentReadiness(
 	}
 }
 
-// matchAndBindAgents correlates unbound Agents to BMIs by MAC and performs late binding.
+// matchAndBindAgents correlates unbound Agents to BMIs by MAC and prepares them for CAP-Agent.
 // It requires a unique unbound compatible candidate in both directions before patching: an
 // Agent matching several workers and several Agents matching one worker are both ambiguous and
-// bind nothing. Incompatible candidates are returned as an error so the blocker is observable.
-// Returns the number of newly bound workers.
+// are left untouched. Incompatible candidates return an error so the blocker is observable.
+// Returns the number of workers moved to Binding.
 func (r *Reconciler) matchAndBindAgents(
 	ctx context.Context, co *v1alpha1.ClusterOrder,
 	agents *unstructured.UnstructuredList, workers []v1alpha1.WorkerStatus, macs map[string][]string,
@@ -346,9 +346,9 @@ func (r *Reconciler) bindAgent(
 	agent *unstructured.Unstructured, worker *v1alpha1.WorkerStatus,
 	observations ...*workerObservation,
 ) error {
-	reader := r.apiReader
-	if reader == nil {
-		reader = r.Client
+	reader, err := r.infrastructureReader(ctx)
+	if err != nil {
+		return err
 	}
 	latest := &unstructured.Unstructured{}
 	latest.SetGroupVersionKind(agentGVK)
@@ -418,7 +418,11 @@ func (r *Reconciler) bindAgent(
 	labels[clusterOrderLabel] = co.Name
 	latest.SetLabels(labels)
 
-	return r.Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	infrastructureClient, err := r.infrastructureClient(ctx)
+	if err != nil {
+		return err
+	}
+	return infrastructureClient.Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
 // verifyAgentBinding prevents reassigning an Agent, including when its binding

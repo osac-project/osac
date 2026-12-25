@@ -117,8 +117,14 @@ func (b *ClientBuilder) Build() (*idp.Client, error) {
 	}
 
 	b.logger.Info("Creating Keycloak IDP client")
-	client, err := idp.NewClient().SetLogger(b.logger).SetBaseURL(b.baseURL).
-		SetTokenSource(source).SetCaPool(b.caPool).Build()
+	builder := idp.NewClient().SetLogger(b.logger).SetBaseURL(b.baseURL).
+		SetTokenSource(source).SetCaPool(b.caPool)
+	// The admin client must target the realm that issues its tokens; an issuer
+	// without a realm segment keeps the client's default realm.
+	if _, realm, found := strings.Cut(b.issuerURL, "/realms/"); found && strings.Trim(realm, "/") != "" {
+		builder = builder.SetRealmName(strings.Trim(realm, "/"))
+	}
+	client, err := builder.Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Keycloak client: %w", err)
 	}

@@ -1,0 +1,27 @@
+---
+# One endpoint-lifecycle call into the generation-guarded RFC 2136 driver
+# (dns.rfc2136.dns), shared by caas_dns_publish.yaml and caas_dns_delete.yaml
+# so the driver's calling convention lives in exactly one place.
+#
+# The driver rejects the record-oriented create and delete entries by design
+# (OSAC-8244): an endpoint (api or ingress) moves through initialize, then
+# publish, and is removed by revoke_and_remove, which keeps a revoked marker
+# so delayed jobs cannot recreate the records (OSAC-8245). Revoking a
+# never-initialized endpoint records the revoked first generation and
+# removes nothing else.
+#
+# Callers pass rfc2136_tasks_from (the driver entrypoint: initialize, publish
+# or revoke_and_remove) and rfc2136_endpoint_kind (api or ingress). The
+# publish entrypoint additionally reads dns_address and dns_ttl from the
+# calling task's vars.
+- name: "Drive the RFC 2136 {{ rfc2136_endpoint_kind }} endpoint lifecycle ({{ rfc2136_tasks_from }})"
+  ansible.builtin.include_role:
+    name: dns.rfc2136.dns
+    tasks_from: "{{ rfc2136_tasks_from }}"
+  vars:
+    dns_cluster_name: "{{ external_access_name }}"
+    dns_base_domain: "{{ external_access_base_domain }}"
+    dns_endpoint_kind: "{{ rfc2136_endpoint_kind }}"
+    dns_zone: "{{ lookup('env', 'DNS_ZONE') | default(external_access_base_domain, true) }}"
+    dns_generation: "{{ external_access_dns_generation }}"
+  no_log: true

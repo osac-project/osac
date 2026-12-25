@@ -24,6 +24,21 @@ argument_specs:
       external_access_dns_ttl:
         type: int
         required: false
+      external_access_dns_endpoint_kind:
+        description: >
+          Endpoint kind published or revoked through the generation-guarded
+          RFC 2136 driver. Required by caas_dns_publish.yaml when dns_class
+          selects dns.rfc2136.dns.
+        type: str
+        choices: [api, ingress]
+        required: false
+      external_access_dns_generation:
+        description: >
+          Endpoint publication generation for the RFC 2136 driver. Defaults
+          to the first publication; retries are idempotent at the same
+          generation.
+        type: int
+        required: false
       external_access_supported_base_domains:
         type: list
         elements: str

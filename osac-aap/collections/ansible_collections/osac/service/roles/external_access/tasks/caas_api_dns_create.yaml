@@ -8,6 +8,7 @@
 # before worker readiness, using the caller's reserved address.
 - name: Get kube-apiserver service
   kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     api_version: v1
     kind: Service
     namespace: "{{ external_access_namespace }}-{{ external_access_name }}"
@@ -30,6 +31,7 @@
 - name: Publish API bootstrap DNS records
   ansible.builtin.include_tasks: caas_dns_publish.yaml
   vars:
+    external_access_dns_endpoint_kind: api
     external_access_dns_records:
       - name: "{{ external_access_api_domain }}"
         addr: "{{ external_access_api_ip }}"

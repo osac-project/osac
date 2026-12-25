@@ -1,4 +1,10 @@
-{{- if .Values.aap.instanceGroups.publishTemplates.enabled }}
+{{- /* Stays with the in-vcluster install: the hook launches the AAP's
+     publish-templates job against the fulfillment API, which only answers
+     after install-osac. The per-run AAP release (<run>-aap) that renders
+     the subchart's publish-templates instance group must NOT render this
+     hook (aapRelease.enabled), or its post-install wait on the
+     fulfillment API would block the bootstrap it exists to overlap. */}}
+{{- if and .Values.aap.instanceGroups.publishTemplates.enabled (not .Values.aapRelease.enabled) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -34,13 +40,98 @@ spec:
           - pipefail
           - -c
           - |
-            AAP_TOKEN=$(kubectl get secret osac-aap-api-token -n {{ .Release.Namespace }} \
-              -o jsonpath='{.data.token}' | base64 -d)
+            # aap.aap.instance.enabled=false: an external AAP, reached through
+            # the gateway route (aap.gatewayUrl, falling back to controllerUrl).
+            # AAP 2.6's gateway proxies the controller API and translates the
+            # gateway-issued token; the controller route rejects it (401).
+            AAP_URL="{{ if .Values.aap.aap.instance.enabled }}http://{{ .Values.aap.aap.instance.name }}{{ else }}{{ coalesce .Values.aap.gatewayUrl .Values.aap.controllerUrl }}{{ end }}"
+
+            TEMPLATE_NAME="{{ .Values.operator.aap.templatePrefix | default .Values.global.instanceId | default "osac" }}-publish-templates"
+            {{- /* The container groups' job credential. The explicit value
+                 wins; otherwise a run sharing one AAP derives
+                 <instanceId>-vcluster (config-as-code creates it from
+                 aap.configAsCode.vclusterCredential). */}}
+            {{- $jobCredential := .Values.aap.configAsCode.jobCredential }}
+            {{- if not $jobCredential }}
+              {{- with (.Values.global | default dict).instanceId }}
+              {{- $jobCredential = printf "%s-vcluster" . }}
+            JOB_CREDENTIAL="{{ $jobCredential }}"
+              {{- end }}
+            {{- else }}
+            JOB_CREDENTIAL="{{ $jobCredential }}"
+            {{- end }}
+            {{- if $jobCredential }}
+            # Bounded poll for this hook's AAP inputs: the API token Secret
+            # and the job credential. A vcluster run installs its AAP
+            # machinery as the backgrounded <run>-aap release during
+            # vcluster-up, so this post-install hook can start while that
+            # release's bootstrap Job (which config-as-code creates
+            # ${JOB_CREDENTIAL} from) and its create-token hook (which
+            # writes the token Secret) are still running. Installs whose
+            # bootstrap ran in the same release pass on the first attempt.
+            # The poll matters: container groups reference the credential,
+            # and a missing one means every AAP job pod lands
+            # credential-less on the AAP's own cluster and hangs pending
+            # (the live-verified stale-bootstrap-image failure: the image
+            # silently ignores the env vars that make config-as-code create
+            # the credential). Expected-missing errors are quieted inside
+            # the poll on purpose; the exhausted budget below is the loud
+            # failure -- fail here, bounded and early, instead of timing
+            # out an hour later on pending jobs.
+            POLL_ATTEMPTS=60
+            POLL_INTERVAL=10
+            AAP_INPUTS_READY=false
+            for attempt in $(seq 1 "${POLL_ATTEMPTS}"); do
+              AAP_TOKEN_RAW=$(kubectl get secret osac-aap-api-token -n {{ .Release.Namespace }} \
+                -o jsonpath='{.data.token}' 2>/dev/null) || AAP_TOKEN_RAW=""
+              if [[ -z "${AAP_TOKEN_RAW}" ]]; then
+                echo "Attempt ${attempt}/${POLL_ATTEMPTS}: the osac-aap-api-token Secret is not in namespace {{ .Release.Namespace }} yet; the <run>-aap release's create-token hook may still be running."
+              else
+                AAP_TOKEN=$(printf '%s' "${AAP_TOKEN_RAW}" | base64 -d)
+                if [[ -z "${AAP_TOKEN}" ]]; then
+                  echo "ERROR: osac-aap-api-token secret is empty"
+                  exit 1
+                fi
+                CRED_RESPONSE=$(curl -sf --connect-timeout 5 --max-time 15 \
+                  -H "Authorization: Bearer ${AAP_TOKEN}" \
+                  "${AAP_URL}/api/controller/v2/credentials/?name=${JOB_CREDENTIAL}") || CRED_RESPONSE=""
+                # origin-cli ships neither python3 nor jq; the credential
+                # exists when the response carries a nonzero count.
+                CRED_COUNT=$(printf '%s' "${CRED_RESPONSE}" | grep -oE '"count":[0-9]+' | grep -oE '[0-9]+')
+                if [[ -z "${CRED_COUNT}" ]]; then
+                  echo "Attempt ${attempt}/${POLL_ATTEMPTS}: the AAP API did not answer the ${JOB_CREDENTIAL} credential lookup; retrying."
+                elif [[ "${CRED_COUNT}" -eq 0 ]]; then
+                  echo "Attempt ${attempt}/${POLL_ATTEMPTS}: job credential ${JOB_CREDENTIAL} not found in AAP yet; the <run>-aap release's bootstrap Job may still be running."
+                else
+                  echo "Job credential ${JOB_CREDENTIAL} present (${CRED_COUNT}, attempt ${attempt})."
+                  AAP_INPUTS_READY=true
+                fi
+              fi
+              if [[ "${AAP_INPUTS_READY}" == true ]]; then
+                break
+              fi
+              if [[ "${attempt}" -lt "${POLL_ATTEMPTS}" ]]; then
+                sleep "${POLL_INTERVAL}"
+              fi
+            done
+            if [[ "${AAP_INPUTS_READY}" != true ]]; then
+              echo "ERROR: the AAP job credential ${JOB_CREDENTIAL} (or the token Secret behind its lookup) did not become available within $((POLL_ATTEMPTS * POLL_INTERVAL))s: config-as-code did not create it (the bootstrap image may predate the vcluster credential mechanism, or the bootstrap job failed -- check the <run>-aap release's bootstrap Job logs)"
+              exit 1
+            fi
+            {{- else }}
+            # No derived job credential (a standalone install with its own
+            # AAP): only the token Secret is needed, and the create-token
+            # hook of this same release wrote it before this hook's weight
+            # (15 < 20) -- fail loudly if that invariant breaks.
+            AAP_TOKEN_RAW=$(kubectl get secret osac-aap-api-token -n {{ .Release.Namespace }} \
+              -o jsonpath='{.data.token}' 2>/dev/null) || AAP_TOKEN_RAW=""
+            if [[ -z "${AAP_TOKEN_RAW}" ]]; then
+              echo "ERROR: osac-aap-api-token secret is missing from namespace {{ .Release.Namespace }}"
+              exit 1
+            fi
+            AAP_TOKEN=$(printf '%s' "${AAP_TOKEN_RAW}" | base64 -d)
             [[ -n "${AAP_TOKEN}" ]] || { echo "ERROR: osac-aap-api-token secret is empty"; exit 1; }
-
-            AAP_URL="http://{{ .Values.aap.aap.instance.name }}"
-
-            TEMPLATE_NAME="{{ .Values.operator.aap.templatePrefix | default "osac" }}-publish-templates"
+            {{- end }}
             echo "Looking up ${TEMPLATE_NAME} job template..."
             JT_RESPONSE=$(curl -sf -H "Authorization: Bearer ${AAP_TOKEN}" \
               "${AAP_URL}/api/controller/v2/job_templates/?name=${TEMPLATE_NAME}")
@@ -98,10 +189,15 @@ spec:
         - name: HOME
           value: /tmp
         - name: OSAC_AAP_TEMPLATE_PREFIX
-          value: {{ .Values.operator.aap.templatePrefix | default "osac" | quote }}
+          value: {{ .Values.operator.aap.templatePrefix | default .Values.global.instanceId | default "osac" | quote }}
+        - name: CURL_CA_BUNDLE
+          value: /etc/ca-bundle/bundle.pem
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: ca-bundle
+          mountPath: /etc/ca-bundle
+          readOnly: true
         resources:
           requests:
             cpu: 50m
@@ -117,7 +213,7 @@ spec:
       volumes:
       - name: tmp
         emptyDir: {}
-      # The wait-for-fulfillment init container uses this bundle to verify the API.
+      # Verifies the fulfillment API (init container) and an external AAP.
       - name: ca-bundle
         configMap:
           name: {{ .Values.service.certs.caBundle.configMap | required "service.certs.caBundle.configMap is required" }}

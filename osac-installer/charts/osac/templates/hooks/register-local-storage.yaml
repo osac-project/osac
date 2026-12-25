@@ -20,8 +20,17 @@ spec:
     metadata:
       labels:
         {{- include "osac.labels" . | nindent 8 }}
+      {{- /* Pin the SCC only where the API server we render against is the
+           OpenShift one admitting the pod. A vcluster run renders against
+           plain Kubernetes (the annotation's UID-range enforcement then
+           rejects the pinned 1000/1000 below when the syncer lands the pod
+           on the OpenShift host) -- live-verified: the hook pod stays
+           Pending with SyncError; without the annotation the host admits
+           it through nonroot-v2. */}}
+      {{- if .Capabilities.APIVersions.Has "security.openshift.io/v1" }}
       annotations:
         openshift.io/required-scc: restricted-v2
+      {{- end }}
     spec:
       securityContext:
         runAsNonRoot: true

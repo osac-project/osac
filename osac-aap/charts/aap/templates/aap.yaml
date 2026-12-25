@@ -10,6 +10,24 @@ metadata:
 spec:
   controller:
     disabled: {{ .Values.aap.instance.controller.disabled }}
+    {{- with .Values.aap.instance.controller.task_replicas }}
+    task_replicas: {{ . }}
+    {{- end }}
+    {{- with .Values.aap.instance.controller.task_resource_requirements }}
+    task_resource_requirements:
+{{ toYaml . | indent 6 }}
+    {{- end }}
+    {{- with .Values.aap.instance.controller.web_replicas }}
+    web_replicas: {{ . }}
+    {{- end }}
+    {{- with .Values.aap.instance.controller.web_resource_requirements }}
+    web_resource_requirements:
+{{ toYaml . | indent 6 }}
+    {{- end }}
+    {{- with .Values.aap.instance.controller.postgres_resource_requirements }}
+    postgres_resource_requirements:
+{{ toYaml . | indent 6 }}
+    {{- end }}
   eda:
     disabled: {{ .Values.aap.instance.eda.disabled }}
   hub:

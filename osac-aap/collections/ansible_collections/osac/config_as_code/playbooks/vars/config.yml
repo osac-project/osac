@@ -5,7 +5,9 @@ aap_hostname: "{{ lookup('env', 'AAP_HOSTNAME', default='http://' + aap_instance
 aap_username: "{{ lookup('env', 'AAP_USERNAME', default='admin') }}"
 aap_password: "{{ lookup('env', 'AAP_PASSWORD', default=Undefined) }}"
 aap_validate_certs: "{{ lookup('env', 'AAP_VALIDATE_CERTS', default='true') | bool }}"
-aap_organization_name: "{{ lookup('env', 'AAP_ORGANIZATION_NAME', default='osac') }}"
+# Runs sharing one AAP get an organization (and object prefix) named after the run.
+osac_instance_id: "{{ lookup('env', 'OSAC_INSTANCE_ID', default='') }}"
+aap_organization_name: "{{ lookup('env', 'AAP_ORGANIZATION_NAME', default=osac_instance_id or 'osac') }}"
 aap_project_name: "{{ lookup('env', 'AAP_PROJECT_NAME', default=current_namespace) }}"
 aap_prefix: "{{ lookup('env', 'AAP_PREFIX', default=aap_organization_name) }}"
 aap_project_git_uri: "{{ lookup('env', 'AAP_PROJECT_GIT_URI', default='https://github.com/osac-project/osac.git') }}"
@@ -32,6 +34,17 @@ license_manifest_path: "{{ lookup('env', 'LICENSE_MANIFEST_PATH', default='/var/
 remote_cluster_kubeconfig_secret_name: "{{ lookup('env', 'REMOTE_CLUSTER_KUBECONFIG_SECRET_NAME', default='') }}"
 remote_cluster_kubeconfig_secret_key: "{{ lookup('env', 'REMOTE_CLUSTER_KUBECONFIG_SECRET_KEY', default='kubeconfig') }}"
 osac_publish_templates_enabled: "{{ lookup('env', 'OSAC_PUBLISH_TEMPLATES_ENABLED', default='true') | bool }}"
+osac_aap_schedules_enabled: "{{ lookup('env', 'OSAC_AAP_SCHEDULES_ENABLED', default='true') | bool }}"
+# Pre-created credential the container groups launch job pods with (empty: AAP's own cluster).
+aap_job_credential: "{{ lookup('env', 'AAP_JOB_CREDENTIAL', default='') }}"
+# Secret in the release namespace (key: token) holding the vcluster API bearer
+# token config-as-code registers as the <prefix>-vcluster job credential.
+# Empty: config-as-code does not manage that credential.
+aap_vcluster_credential_secret_name: "{{ lookup('env', 'AAP_VCLUSTER_CREDENTIAL_SECRET', default='') }}"
+# Secret holding the controller's Keycloak client credentials, in the
+# namespace the job pods launch in. A run names it after its run id; the
+# shared install keeps the unprefixed name.
+aap_controller_credentials_secret_name: "{{ osac_instance_id ~ '-fulfillment-controller-credentials' if osac_instance_id else 'fulfillment-controller-credentials' }}"
 osac_import_agents_enabled: "{{ lookup('env', 'OSAC_IMPORT_AGENTS_ENABLED', default='false') | bool }}"
 osac_import_bcm_agents_enabled: "{{ lookup('env', 'OSAC_IMPORT_BCM_AGENTS_ENABLED', default='false') | bool }}"
 addon_operator_max_concurrent_jobs: "{{ lookup('env', 'AAP_ADDON_OPERATOR_MAX_CONCURRENT_JOBS', default='50') | int }}"

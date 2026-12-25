@@ -1,0 +1,139 @@
+{{- if .Values.kafka.remoteUsers.enabled }}
+{{- $instanceId := required "kafka.remoteUsers.enabled=true requires global.instanceId" .Values.global.instanceId }}
+{{- $user := printf "%s-osac-metering" $instanceId }}
+{{- $echoUser := printf "%s-osac-metering-echo-adapter" $instanceId }}
+{{/*
+Strimzi KafkaUsers for the metering service and its echo adapter, rendered for
+the Kafka cluster outside the one OSAC runs in (a vcluster run on a shared
+outer cluster). These mirror the in-cluster users the osac-metering chart
+creates with kafka.strimziResources=true (osac-metering/charts/osac-metering/
+templates/kafka-user.yaml and echo-adapter-kafka-user.yaml) and the names its
+Deployments read secrets under (osac-metering.kafkaSaslUsername):
+<instanceId>-osac-metering and <instanceId>-osac-metering-echo-adapter. The
+metering subchart cannot see kafka.remoteUsers (an umbrella-level value), so
+the users render here; the ACL shapes are the run-prefixed forms the metering
+Deployment's METERING_*_TOPIC_PREFIX environment expects.
+The names are load-bearing: the run's share release (<run>-share) renders
+exactly these KafkaUsers for the outer cluster, and the run's secret
+mirroring reads them by these names.
+*/}}
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ $user }}
+  namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- /* The run-identity label scopes the run's teardown, like the
+         KafkaTopics' label; $instanceId is required above. */}}
+    osac.openshift.io/instance: {{ $instanceId | quote }}
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      # Every tenant's event topics: metering reads what the publisher writes.
+      - resource:
+          type: topic
+          name: {{ include "osac.eventTopicPrefix" . | quote }}
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      # The run's heartbeat topics: metering creates and verifies them.
+      - resource:
+          type: topic
+          name: {{ printf "%s.metering.heartbeat." $instanceId | quote }}
+          patternType: prefix
+        operations:
+          - Create
+          - Read
+          - Write
+          - Describe
+          - DescribeConfigs
+        host: "*"
+      # The run's dead-letter topics: created alongside the heartbeats.
+      - resource:
+          type: topic
+          name: {{ printf "%s.metering.dlq." $instanceId | quote }}
+          patternType: prefix
+        operations:
+          - Create
+          - Describe
+          - DescribeConfigs
+        host: "*"
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ $echoUser }}
+  namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    osac.openshift.io/instance: {{ $instanceId | quote }}
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      # The run's heartbeat topics and inference topics: the echo adapter
+      # consumes them for the E2E assertions.
+      - resource:
+          type: topic
+          name: {{ printf "%s.metering.heartbeat." $instanceId | quote }}
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      - resource:
+          type: topic
+          name: {{ printf "%s.metering.inference" $instanceId | quote }}
+          patternType: literal
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      # The adapters consume the literal shared inference topics (the Go
+      # constant topic, not configurable): grant them alongside the
+      # run-prefixed one so the consumer group is not blocked on the shared
+      # topic while heartbeats flow.
+      - resource:
+          type: topic
+          name: osac.metering.inference
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      # The run's dead-letter topics and its inference dead-letter topic.
+      - resource:
+          type: topic
+          name: {{ printf "%s.metering.dlq." $instanceId | quote }}
+          patternType: prefix
+        operations:
+          - Write
+          - Describe
+        host: "*"
+      - resource:
+          type: topic
+          name: {{ printf "%s.metering.inference.dlq" $instanceId | quote }}
+          patternType: literal
+        operations:
+          - Write
+          - Describe
+        host: "*"
+      # The adapter's consumer group, named after the user.
+      - resource:
+          type: group
+          name: {{ $echoUser | quote }}
+          patternType: literal
+        operations:
+          - Read
+        host: "*"
+{{- end }}

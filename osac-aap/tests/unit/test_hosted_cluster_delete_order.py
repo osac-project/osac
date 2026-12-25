@@ -75,6 +75,7 @@ def test_machine_selection_is_scoped_and_validated(phase: str) -> None:
     tasks = deletion_tasks_by_name()
     list_index, listing = tasks[f"List cluster Machines {phase} NodePool deletion"]
     assert listing["kubernetes.core.k8s_info"] == {
+        "kubeconfig": "{{ remote_cluster_kubeconfig | default(omit) }}",
         "api_version": "cluster.x-k8s.io/v1beta1",
         "kind": "Machine",
         "namespace": "{{ hosted_control_plane_namespace }}",

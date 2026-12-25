@@ -75,6 +75,27 @@ def managed_process(
                 stream.close()
 
 
+@contextmanager
+def managed_process(
+    *args: str, stdout: int | IO[str] | None = None, stderr: int | IO[str] | None = None, terminate_timeout: float = 10
+) -> Iterator[subprocess.Popen[str]]:
+    """Run a subprocess and always terminate it before leaving the context."""
+    process = subprocess.Popen(args, stdout=stdout, stderr=stderr, text=True)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=terminate_timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=terminate_timeout)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
 _OUTPUT_TAIL = 2000
 _SCALAR_SUMMARY_LIMIT = 120
 _API_PROGRAMS = frozenset({"grpcurl", "osac"})

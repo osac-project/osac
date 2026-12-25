@@ -7,6 +7,11 @@
     cluster_order: "{{ osac_job_vars.resource }}"
 
   pre_tasks:
+    - name: Include get remote cluster kubeconfig
+      ansible.builtin.include_role:
+        name: osac.service.common
+        tasks_from: get_remote_cluster_kubeconfig
+
     - name: Apply default settings
       ansible.builtin.include_role:
         name: osac.service.cluster_settings
@@ -38,6 +43,7 @@
           kind: "{{ item.kind }}"
           namespace: "{{ item.namespace | default(omit) }}"
           name: "{{ item.name }}"
+        finalizer_kubeconfig: "{{ item.kubeconfig | default(omit) }}"
       loop:
         - api_version: osac.openshift.io/v1alpha1
           kind: ClusterOrder
@@ -46,3 +52,5 @@
         - api_version: v1
           kind: Namespace
           name: "{{ cluster_working_namespace }}"
+          # The working namespace lives on the remote cluster.
+          kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"

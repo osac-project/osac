@@ -12,6 +12,82 @@
 {{- fail "for CaaS, aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set; a mismatched pair breaks HostedCluster certificates and endpoint DNS" -}}
 {{- end -}}
 {{- end -}}
+{{- if and .Values.kafka.remoteUsers.enabled .Values.kafka.enabled -}}
+{{- fail "kafka.remoteUsers.enabled=true targets the outer cluster's Kafka and requires kafka.enabled=false (the in-cluster copy-secret Job and topic/user creation do not apply)" -}}
+{{- end -}}
+{{- if and .Values.kafka.remoteUsers.enabled (not .Values.global.instanceId) -}}
+{{- fail "kafka.remoteUsers.enabled=true requires global.instanceId (the run id that prefixes the KafkaUser names and their ACLs)" -}}
+{{- end -}}
+{{- if .Values.shareRelease.enabled -}}
+{{- /* The share release renders only the run's remote share. Every component
+       must be off: a component left on would deploy into the outer
+       osac-kafka namespace, and the service subchart would additionally
+       render the fulfillment Routes a second time (helm refuses the
+       duplicate). */ -}}
+{{- $on := list -}}
+{{- if .Values.service.enabled }}{{ $on = append $on "service.enabled" }}{{ end -}}
+{{- if .Values.operator.enabled }}{{ $on = append $on "operator.enabled" }}{{ end -}}
+{{- if .Values.ui.enabled }}{{ $on = append $on "ui.enabled" }}{{ end -}}
+{{- if .Values.aap.enabled }}{{ $on = append $on "aap.enabled" }}{{ end -}}
+{{- if .Values.metering.enabled }}{{ $on = append $on "metering.enabled" }}{{ end -}}
+{{- if .Values.global.services.bmaas.enabled }}{{ $on = append $on "global.services.bmaas.enabled" }}{{ end -}}
+{{- if .Values.kafka.enabled }}{{ $on = append $on "kafka.enabled" }}{{ end -}}
+{{- if $on -}}
+{{- fail (printf "shareRelease.enabled=true renders only the run's remote share and requires these to be false: %s" (join ", " $on)) -}}
+{{- end -}}
+{{- if not .Values.global.instanceId -}}
+{{- fail "shareRelease.enabled=true requires global.instanceId (the run id behind every user name, topic name, label and route backend)" -}}
+{{- end -}}
+{{- if not .Values.kafka.remoteUsers.enabled -}}
+{{- fail "shareRelease.enabled=true requires kafka.remoteUsers.enabled=true (the share release exists to deliver the run's KafkaUsers)" -}}
+{{- end -}}
+{{- if not .Values.kafka.remoteTopics.enabled -}}
+{{- fail "shareRelease.enabled=true requires kafka.remoteTopics.enabled=true (the share release pre-creates the run's event topics)" -}}
+{{- end -}}
+{{- if not .Values.service.remoteRoutes.enabled -}}
+{{- fail "shareRelease.enabled=true requires service.remoteRoutes.enabled=true (the share release publishes the run's Routes before install-osac)" -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.aapRelease.enabled -}}
+{{- /* The per-run AAP release (<run>-aap) renders only the run's AAP
+       machinery, into the run's vcluster and the same namespace the
+       in-vcluster install uses. Every other component must be off: a
+       component left on would deploy alongside install-osac's copy and
+       helm would refuse the duplicate ("rendered manifests contain a
+       resource that already exists"), and the umbrella's install-time
+       hooks would run against an install that does not exist yet. */ -}}
+{{- $on := list -}}
+{{- if .Values.service.enabled }}{{ $on = append $on "service.enabled" }}{{ end -}}
+{{- if .Values.operator.enabled }}{{ $on = append $on "operator.enabled" }}{{ end -}}
+{{- if .Values.ui.enabled }}{{ $on = append $on "ui.enabled" }}{{ end -}}
+{{- if not .Values.aap.enabled }}{{ $on = append $on "aap.enabled=false" }}{{ end -}}
+{{- if .Values.metering.enabled }}{{ $on = append $on "metering.enabled" }}{{ end -}}
+{{- if .Values.global.services.bmaas.enabled }}{{ $on = append $on "global.services.bmaas.enabled" }}{{ end -}}
+{{- if .Values.kafka.enabled }}{{ $on = append $on "kafka.enabled" }}{{ end -}}
+{{- if .Values.operatorCrds.install }}{{ $on = append $on "operatorCrds.install" }}{{ end -}}
+{{- if .Values.bmfCrds.install }}{{ $on = append $on "bmfCrds.install" }}{{ end -}}
+{{- if .Values.hubAccess.enabled }}{{ $on = append $on "hubAccess.enabled" }}{{ end -}}
+{{- if .Values.lvms.enabled }}{{ $on = append $on "lvms.enabled" }}{{ end -}}
+{{- if .Values.clusterVersions.enabled }}{{ $on = append $on "clusterVersions.enabled" }}{{ end -}}
+{{- if .Values.kafka.remoteUsers.enabled }}{{ $on = append $on "kafka.remoteUsers.enabled" }}{{ end -}}
+{{- if .Values.kafka.remoteTopics.enabled }}{{ $on = append $on "kafka.remoteTopics.enabled" }}{{ end -}}
+{{- if .Values.service.remoteRoutes.enabled }}{{ $on = append $on "service.remoteRoutes.enabled" }}{{ end -}}
+{{- if $on -}}
+{{- fail (printf "aapRelease.enabled=true renders only the run's AAP machinery and requires these to be off: %s" (join ", " $on)) -}}
+{{- end -}}
+{{- if not .Values.global.instanceId -}}
+{{- fail "aapRelease.enabled=true requires global.instanceId (the run id behind the AAP organization, the job credential and the template prefix)" -}}
+{{- end -}}
+{{- if .Values.shareRelease.enabled -}}
+{{- fail "aapRelease.enabled=true cannot combine with shareRelease.enabled=true (the share and AAP releases are separate <run>-share and <run>-aap installs)" -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.service.remoteRoutes.enabled (ne .Values.service.variant "vcluster") -}}
+{{- fail "service.remoteRoutes.enabled=true requires service.variant=vcluster (the other variants render their own ingress)" -}}
+{{- end -}}
+{{- if and .Values.service.remoteRoutes.enabled (not .Values.global.instanceId) -}}
+{{- fail "service.remoteRoutes.enabled=true requires global.instanceId (the run id behind the syncer-suffixed service names and the instance label)" -}}
+{{- end -}}
 {{- include "osac.validateValues" . -}}
 {{- if .Values.bmf.netbox.enabled }}
 {{- $serviceIssuer := tpl (required "service.auth.issuerUrl is required when bmf.netbox.enabled is true" .Values.service.auth.issuerUrl) . }}

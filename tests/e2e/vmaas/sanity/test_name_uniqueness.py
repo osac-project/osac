@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import uuid
 
@@ -9,6 +10,53 @@ from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message
 
 pytestmark = pytest.mark.sanity
+
+# A finalizer the tests own, like the ComputeInstances deletion test's hold. The
+# database keeps a deleted record (and with it the project-scoped name) until
+# its finalizers are gone, so this pins the record in DELETING on demand.
+DELETION_TEST_FINALIZER = "osac-e2e-deletion-hold"
+
+
+def _set_deletion_test_finalizer(private_grpc: GRPCClient, vn_id: str, *, present: bool) -> None:
+    """Hold or release the virtual network, rereading after concurrent controller updates."""
+
+    def update_finalizers() -> bool:
+        object_ = private_grpc.call(service=f"{PRIVATE_API}.VirtualNetworks/Get", data={"id": vn_id})["object"]
+        metadata = object_["metadata"]
+        finalizers = metadata.get("finalizers", [])
+        if (DELETION_TEST_FINALIZER in finalizers) == present:
+            return True
+        if present:
+            finalizers = [*finalizers, DELETION_TEST_FINALIZER]
+        else:
+            finalizers = [value for value in finalizers if value != DELETION_TEST_FINALIZER]
+        try:
+            private_grpc.call(
+                service=f"{PRIVATE_API}.VirtualNetworks/Update",
+                data={
+                    "object": {
+                        "id": vn_id,
+                        "metadata": {"finalizers": finalizers, "version": metadata.get("version", 0)},
+                    },
+                    "updateMask": {"paths": ["metadata.finalizers"]},
+                    "lock": True,
+                },
+            )
+        except subprocess.CalledProcessError as exc:
+            if re.search(r"(?m)^\s*Code:\s*Aborted\s*$", (exc.stderr or "") + "\n" + (exc.stdout or "")):
+                return False
+            raise
+        return True
+
+    poll_until(
+        fn=update_finalizers,
+        until=bool,
+        retries=10,
+        delay=1,
+        description=f"VirtualNetwork {vn_id} deletion-test finalizer {'present' if present else 'absent'}",
+        resource_kind=WaitResourceKind.VIRTUAL_NETWORK,
+        resource_id=vn_id,
+    )
 
 
 class TestVirtualNetworkProjectScopedUniqueness:

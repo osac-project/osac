@@ -17,7 +17,7 @@ specific language governing permissions and limitations under the License.
 {{- $idpUrl := tpl (required "idp.url is required" .Values.idp.url) . }}
 {{- $idpCredentials := required "idp.credentials is required" .Values.idp.credentials }}
 {{- $vaultEndpoint := tpl (required "vault.endpoint is required" .Values.vault.endpoint) . }}
-{{- $vaultNamespace := required "vault.namespace is required" .Values.vault.namespace }}
+{{- $vaultNamespace := tpl (required "vault.namespace is required" .Values.vault.namespace) . }}
 {{- $vaultKVMountPath := required "vault.kvMountPath is required" .Values.vault.kvMountPath }}
 {{- $vaultTransitMountPath := required "vault.transitMountPath is required" .Values.vault.transitMountPath }}
 {{- if eq $vaultTransitMountPath $vaultKVMountPath }}
@@ -67,7 +67,7 @@ spec:
           {{ range $authControllerCredentials }}
           {{ if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{ range .configMap.items }}
               - key: {{ .key }}
@@ -76,7 +76,7 @@ spec:
           {{ end }}
           {{ if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{ range .secret.items }}
               - key: {{ .key }}
@@ -90,7 +90,7 @@ spec:
           {{- range $idpCredentials }}
           {{- if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{- range .configMap.items }}
               - key: {{ .key }}
@@ -99,7 +99,7 @@ spec:
           {{- end }}
           {{- if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{- range .secret.items }}
               - key: {{ .key }}
@@ -113,7 +113,7 @@ spec:
           {{- range $vaultCredentials }}
           {{- if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{- range .configMap.items }}
               - key: {{ .key }}
@@ -122,7 +122,7 @@ spec:
           {{- end }}
           {{- if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{- range .secret.items }}
               - key: {{ .key }}

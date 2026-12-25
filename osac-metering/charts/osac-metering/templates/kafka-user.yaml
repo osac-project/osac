@@ -4,6 +4,10 @@
      reads and writes every tenant's heartbeat topic, and creates the
      heartbeat and dead-letter topics of the tenants it serves, verifying
      the retention of the topics it finds. */}}
+{{- if .Values.kafka.strimziResources }}
+{{- if .Values.global.instanceId }}
+{{- fail "global.instanceId shares an external Kafka: set kafka.strimziResources=false" }}
+{{- end }}
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -19,7 +23,7 @@ spec:
     acls:
       - resource:
           type: topic
-          name: {{ .Values.global.eventTopicPrefix | default "osac.events." | quote }}
+          name: {{ .Values.global.eventTopicPrefix | default (printf "%s.events." (.Values.global.instanceId | default "osac")) | quote }}
           patternType: prefix
         operations:
           - Read
@@ -45,3 +49,4 @@ spec:
           - Describe
           - DescribeConfigs
         host: "*"
+{{- end }}

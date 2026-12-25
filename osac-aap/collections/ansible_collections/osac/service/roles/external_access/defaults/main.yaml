@@ -1,3 +1,8 @@
 external_access_resource_wait_retries: 360
 external_access_resource_wait_delay: 5
 external_access_dns_ttl: 1800
+# Endpoint publication generation for the RFC 2136 driver. The first
+# publication is generation 1; retries of the same job are idempotent at
+# that generation. OSAC-8246 will thread the persisted ClusterOrder
+# generation through the AAP jobs instead of this deployment default.
+external_access_dns_generation: 1

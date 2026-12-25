@@ -11,11 +11,16 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -167,4 +172,43 @@ var _ = It("avoids another Agent List for teardown during stable convergence", f
 	_, err := r.reconcileWorkerTeardown(context.Background(), co)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(c.agentLists).To(BeZero(), "unnecessary teardown Agent lists=%d", c.agentLists)
+})
+
+var _ = Describe("remote infrastructure teardown", func() {
+	var (
+		ctx      context.Context
+		provider client.Client
+		co       *v1alpha1.ClusterOrder
+	)
+	BeforeEach(func() {
+		ctx = context.Background()
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		scheme.AddKnownTypeWithName(assistedservice.InfraEnvGroupVersionKind(), &unstructured.Unstructured{})
+		provider = clientfake.NewClientBuilder().WithScheme(scheme).Build()
+		co = &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "ns", UID: "order-uid"}}
+	})
+
+	It("deletes this order's InfraEnv, then confirms it is gone", func() {
+		infraEnv := remoteInfraEnv(co, "order-uid")
+		infraEnv.SetUID("infraenv-uid")
+		Expect(provider.Create(ctx, infraEnv)).To(Succeed())
+
+		gone, err := deleteInfraEnvObjects(ctx, provider, provider, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeFalse())
+		gone, err = deleteInfraEnvObjects(ctx, provider, provider, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeTrue())
+	})
+
+	It("never deletes a same-name object an earlier incarnation left", func() {
+		earlier := remoteInfraEnv(co, "earlier-uid")
+		earlier.SetUID("infraenv-uid")
+		Expect(provider.Create(ctx, earlier)).To(Succeed())
+
+		_, err := deleteInfraEnvObjects(ctx, provider, provider, co)
+		Expect(err).To(MatchError(ContainSubstring("not owned by ClusterOrder")))
+		Expect(provider.Get(ctx, client.ObjectKeyFromObject(earlier), assistedservice.NewInfraEnvObject())).To(Succeed())
+	})
 })

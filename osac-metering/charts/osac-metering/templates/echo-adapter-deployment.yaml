@@ -36,7 +36,7 @@ spec:
           emptyDir:
             sizeLimit: 10Mi
       initContainers:
-        {{- include "osac-metering.kafkaSecretsInitContainer" (list . "osac-metering-echo-adapter") | nindent 8 }}
+        {{- include "osac-metering.kafkaSecretsInitContainer" (list . (printf "%s-echo-adapter" (include "osac-metering.kafkaSaslUsername" .))) | nindent 8 }}
       containers:
         - name: echo-adapter
           image: "{{ .Values.echoAdapter.image.repository }}:{{ .Values.echoAdapter.image.tag }}"
@@ -47,13 +47,14 @@ spec:
             - name: KAFKA_TLS_CA_CERT
               value: /etc/ca-bundle/bundle.pem
             - name: KAFKA_SASL_USERNAME
-              value: osac-metering-echo-adapter
+              value: {{ include "osac-metering.kafkaSaslUsername" . }}-echo-adapter
             - name: KAFKA_CONSUMER_GROUP
-              value: osac-metering-echo-adapter
+              value: {{ include "osac-metering.kafkaSaslUsername" . }}-echo-adapter
             - name: KAFKA_SASL_PASSWORD_FILE
               value: /etc/kafka-secrets/password
             - name: METRICS_ADDR
               value: ":8080"
+            {{- include "osac-metering.topicPrefixEnv" . | nindent 12 }}
             {{- with .Values.echoAdapter.maxEvents }}
             # The ring buffer keeps the most recent heartbeats for the E2E
             # assertions; a long parallel session evicts old events, so size it

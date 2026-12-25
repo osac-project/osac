@@ -17,12 +17,31 @@ package osac.public.v1;
 
 import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
+<<<<<<<< HEAD:proto/public/osac/public/v1/self_subject_rules_review_service.proto
 import "osac/public/v1/self_subject_rules_review_type.proto";
+|||||||| 3f076cadb:proto/public/osac/public/v1/billing_provider_statuses_service.proto
+import "osac/public/v1/billing_provider_status_type.proto";
+========
+import "osac/public/v1/quota_usage_type.proto";
+>>>>>>>> vcluster-e2e-2566:proto/public/osac/public/v1/quota_usage_service.proto
 
+<<<<<<<< HEAD:proto/public/osac/public/v1/self_subject_rules_review_service.proto
 message SelfSubjectRulesReviewsCreateRequest {
   SelfSubjectRulesReview object = 1 [(buf.validate.field).required = true];
+|||||||| 3f076cadb:proto/public/osac/public/v1/billing_provider_statuses_service.proto
+message BillingProviderStatusesGetRequest {}
+
+message BillingProviderStatusesGetResponse {
+  BillingProviderStatus object = 1;
+========
+message QuotaUsageGetRequest {
+  // The tenant whose usage the report covers. The caller must be able to see the tenant. The
+  // built-in `shared` and `system` tenants hold no quota state and have no report.
+  string tenant = 1;
+>>>>>>>> vcluster-e2e-2566:proto/public/osac/public/v1/quota_usage_service.proto
 }
 
+<<<<<<<< HEAD:proto/public/osac/public/v1/self_subject_rules_review_service.proto
 message SelfSubjectRulesReviewsCreateResponse {
   SelfSubjectRulesReview object = 1;
 }
@@ -31,10 +50,34 @@ message SelfSubjectRulesReviewsCreateResponse {
 service SelfSubjectRulesReviews {
   // Create evaluates a rules review without persisting it.
   rpc Create(SelfSubjectRulesReviewsCreateRequest) returns (SelfSubjectRulesReviewsCreateResponse) {
+|||||||| 3f076cadb:proto/public/osac/public/v1/billing_provider_statuses_service.proto
+service BillingProviderStatuses {
+  // Reports whether billing is configured and whether the provider account API is reachable. It succeeds with
+  // `NOT_CONFIGURED`, without calling the provider, when billing is off.
+  rpc Get(BillingProviderStatusesGetRequest) returns (BillingProviderStatusesGetResponse) {
+========
+message QuotaUsageGetResponse {
+  QuotaUsageReport report = 1;
+}
+
+// Serves the quota usage of tenants. Read-only.
+service QuotaUsage {
+  // Retrieves the usage report of one tenant: each limit and the usage counted against it, for
+  // the tenant and each of its projects.
+  rpc Get(QuotaUsageGetRequest) returns (QuotaUsageGetResponse) {
+>>>>>>>> vcluster-e2e-2566:proto/public/osac/public/v1/quota_usage_service.proto
     option (google.api.http) = {
+<<<<<<<< HEAD:proto/public/osac/public/v1/self_subject_rules_review_service.proto
       post: "/api/fulfillment/v1/self_subject_rules_reviews"
       body: "object"
       response_body: "object"
+|||||||| 3f076cadb:proto/public/osac/public/v1/billing_provider_statuses_service.proto
+      get: "/api/fulfillment/v1/billing/provider_status"
+      response_body: "object"
+========
+      get: "/api/fulfillment/v1/quota_usage/{tenant}"
+      response_body: "report"
+>>>>>>>> vcluster-e2e-2566:proto/public/osac/public/v1/quota_usage_service.proto
     };
   }
 }

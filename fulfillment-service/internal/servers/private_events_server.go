@@ -44,6 +44,7 @@ type PrivateEventsServerBuilder struct {
 	kafkaConfig      *sarama.Config
 	kafkaBrokers     []string
 	kafkaTopicPrefix string
+	kafkaGroupPrefix string
 }
 
 var _ privatev1.EventsServer = (*PrivateEventsServer)(nil)
@@ -58,6 +59,7 @@ type PrivateEventsServer struct {
 	kafkaConfig             *sarama.Config
 	kafkaBrokers            []string
 	kafkaTopicPrefix        string
+	kafkaGroupPrefix        string
 	celEnv                  *cel.Env
 	kafkaSubscriptionsMutex sync.Mutex
 	kafkaSubscriptions      map[*privateEventsServerSubscription]struct{}
@@ -84,6 +86,7 @@ type privateEventsServerSubscription struct {
 func NewPrivateEventsServer() *PrivateEventsServerBuilder {
 	return &PrivateEventsServerBuilder{
 		kafkaTopicPrefix: DefaultEventTopicPrefix,
+		kafkaGroupPrefix: DefaultGroupPrefix,
 	}
 }
 
@@ -112,6 +115,13 @@ func (b *PrivateEventsServerBuilder) SetKafkaTopicPrefix(value string) *PrivateE
 	return b
 }
 
+// SetKafkaGroupPrefix sets the prefix prepended to the group name of a grouped events watch to form the Kafka consumer
+// group it joins. This is optional and defaults to DefaultGroupPrefix.
+func (b *PrivateEventsServerBuilder) SetKafkaGroupPrefix(value string) *PrivateEventsServerBuilder {
+	b.kafkaGroupPrefix = value
+	return b
+}
+
 func (b *PrivateEventsServerBuilder) Build() (result *PrivateEventsServer, err error) {
 	// Check parameters:
 	if b.logger == nil {
@@ -128,6 +138,10 @@ func (b *PrivateEventsServerBuilder) Build() (result *PrivateEventsServer, err e
 	}
 	if b.kafkaTopicPrefix == "" {
 		err = errors.New("kafka topic prefix is mandatory")
+		return
+	}
+	if b.kafkaGroupPrefix == "" {
+		err = errors.New("kafka group prefix is mandatory")
 		return
 	}
 
@@ -153,6 +167,7 @@ func (b *PrivateEventsServerBuilder) Build() (result *PrivateEventsServer, err e
 		kafkaConfig:        b.kafkaConfig,
 		kafkaBrokers:       slices.Clone(b.kafkaBrokers),
 		kafkaTopicPrefix:   b.kafkaTopicPrefix,
+		kafkaGroupPrefix:   b.kafkaGroupPrefix,
 		celEnv:             celEnv,
 		kafkaSubscriptions: map[*privateEventsServerSubscription]struct{}{},
 	}
@@ -583,7 +598,7 @@ func (s *PrivateEventsServer) newConsumerGroup(name string) (sarama.ConsumerGrou
 	config.Consumer.Group.Rebalance.GroupStrategies = []sarama.BalanceStrategy{sarama.NewBalanceStrategyRoundRobin()}
 	config.Consumer.Offsets.Initial = sarama.OffsetOldest
 	config.Consumer.Return.Errors = true
-	return sarama.NewConsumerGroup(s.kafkaBrokers, "osac.system."+name, &config)
+	return sarama.NewConsumerGroup(s.kafkaBrokers, s.kafkaGroupPrefix+name, &config)
 }
 
 // privateEventsServerGroupHandler forwards claims to the subscription's single stream writer. Waiting for the result

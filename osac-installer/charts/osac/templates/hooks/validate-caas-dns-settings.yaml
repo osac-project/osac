@@ -1,9 +1,11 @@
 {{- /*
 Helm runs rollback hooks from the target revision. A rollback to a revision
 that predates this hook is not guarded; delete every Cluster before such a
-rollback.
+rollback. The per-run AAP release (<run>-aap) renders the cluster-fulfillment
+instance group but never upgrades against a live fulfillment API (it installs
+once, during vcluster-up), so the guard stays with the in-vcluster install.
 */ -}}
-{{- if .Values.aap.instanceGroups.clusterFulfillment.enabled }}
+{{- if and .Values.aap.instanceGroups.clusterFulfillment.enabled (not .Values.aapRelease.enabled) }}
 {{- $name := printf "%s-caas-dns-guard" (include "osac.fullname" . | trunc 48 | trimSuffix "-") -}}
 {{- $values := fromYaml (toYaml .Values) -}}
 {{- $settings := dig "aap" "instanceGroups" "clusterFulfillment" "config" dict $values -}}

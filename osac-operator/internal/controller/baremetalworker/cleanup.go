@@ -133,7 +133,11 @@ func (r *Reconciler) recoverCleanupInstance(ctx context.Context, instanceClient 
 func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, instance workerInstance) (*unstructured.Unstructured, bool, error) {
 	agents := &unstructured.UnstructuredList{}
 	agents.SetGroupVersionKind(agentGVK.GroupVersion().WithKind("AgentList"))
-	if err := r.apiReader.List(ctx, agents, client.InNamespace(co.Namespace)); err != nil {
+	reader, err := r.infrastructureReader(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := reader.List(ctx, agents, client.InNamespace(co.Namespace)); err != nil {
 		return nil, false, fmt.Errorf("observing cleanup Agents: %w", err)
 	}
 	var macs []string
@@ -257,6 +261,9 @@ func validateCleanupInventory(agent *unstructured.Unstructured) error {
 	if !found || len(interfaces) == 0 {
 		return fmt.Errorf("%w: cleanup Agent %s has no inventory interfaces", errWorkerRecoveryPending, agent.GetName())
 	}
+	if !found || len(interfaces) == 0 {
+		return fmt.Errorf("%w: cleanup Agent %s has no inventory interfaces", errWorkerRecoveryPending, agent.GetName())
+	}
 	// Require a MAC on every reported interface before excluding this Agent.
 	for _, raw := range interfaces {
 		iface, ok := raw.(map[string]any)
@@ -301,5 +308,9 @@ func (r *Reconciler) requestCleanupAgent(ctx context.Context, co *v1alpha1.Clust
 	// Require the observed resource version as well as the UID so deletion
 	// uses the same detach and binding state that cleanup checked.
 	rv := agent.GetResourceVersion()
-	return r.Delete(ctx, agent, client.Preconditions{UID: &uid, ResourceVersion: &rv})
+	infrastructureClient, err := r.infrastructureClient(ctx)
+	if err != nil {
+		return err
+	}
+	return infrastructureClient.Delete(ctx, agent, client.Preconditions{UID: &uid, ResourceVersion: &rv})
 }

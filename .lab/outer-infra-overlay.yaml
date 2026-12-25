@@ -1,0 +1,8 @@
+# Lab overlay for the vcluster-lab outer cluster (rdu-infra-edge-07 clone).
+# cluster-tool clones attach the flavor's data disk as the guest's SECOND
+# SATA disk (/dev/sdb), not /dev/vdb: the full-ci default deviceSelector
+# assumes the netris stretched-VM layout. Point LVMS at the real device.
+lvms:
+  deviceSelector:
+    optionalPaths:
+      - /dev/sdb

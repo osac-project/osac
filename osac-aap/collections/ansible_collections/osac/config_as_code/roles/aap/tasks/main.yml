@@ -27,6 +27,23 @@
           AAP bootstrap requires the dedicated Fulfillment reader credential, an HTTPS issuer URL,
           and an HTTPS private API listener root with no credentials, query, or fragment.
 
+- name: Validate the vcluster job credential configuration
+  when: aap_vcluster_credential_enabled | bool
+  block:
+    - name: Check that the vcluster bearer token is configured
+      ansible.builtin.set_fact:
+        aap_vcluster_token_configured: "{{ lookup('env', 'AAP_VCLUSTER_BEARER_TOKEN') | length > 0 }}"
+      no_log: true
+
+    - name: Require the vcluster bearer token
+      ansible.builtin.assert:
+        that:
+          - aap_vcluster_token_configured
+        fail_msg: >-
+          AAP_VCLUSTER_CREDENTIAL_SECRET names Secret {{ aap_vcluster_credential_secret_name }},
+          but the AAP_VCLUSTER_BEARER_TOKEN environment variable is empty: create that Secret
+          with a non-empty token key in the namespace the config-as-code job pods launch in.
+
 - name: Validate FlashBlade admin credential configuration
   when: aap_flashblade_admin_enabled | bool
   block:
@@ -43,48 +60,37 @@
 - name: OSAC AAP
   ansible.builtin.include_role:
     name: infra.aap_configuration.dispatch
-
-# The dispatcher's job-template role converts an empty `credentials` list to
-# `omit`, so clearing the key in controller.yml cannot detach an association
-# created while the flag was enabled. Keep the opt-out explicit here, but only
-# after confirming the template exists: ansible.controller.job_template with
-# state=present creates a missing template, and an AAP create needs a project
-# this opt-out does not supply.
-#
-# Query through the collection's own lookup instead of a hand-built URL. It
-# resolves the controller route exactly as the detach module below does, so the
-# probe and the action can never disagree. A hand-built URL did disagree:
-# CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX is a base path that the collection
-# appends the API version to, so the AWX-compatible "/api/" the CaaS CI sets
-# means "/api/v2/". Treating it as a finished prefix produced
-# "/api/job_templates/" and a 404.
-- name: Look up the FlashBlade realm job template when the flag is disabled
-  when: not (aap_flashblade_admin_enabled | bool)
-  ansible.builtin.set_fact:
-    _aap_flashblade_template_count: >-
-      {{ query('ansible.controller.controller_api', 'job_templates',
-               query_params={'name': aap_prefix ~ '-provision-pure-realms',
-                             'organization__name': aap_organization_name},
-               host=(aap_hostname | default(None, true)),
-               username=(aap_username | default(None, true)),
-               password=(aap_password | default(None, true)),
-               aap_token=(aap_token | default(None, true)),
-               verify_ssl=(aap_validate_certs
-                           if aap_validate_certs is defined else None))
-         | length }}
-  no_log: true
-
-- name: Detach the FlashBlade admin credential when the template is disabled
-  when:
-    - not (aap_flashblade_admin_enabled | bool)
-    - (_aap_flashblade_template_count | default(0) | int) > 0
-  ansible.controller.job_template:
-    name: "{{ aap_prefix }}-provision-pure-realms"
-    organization: "{{ aap_organization_name }}"
-    credentials: []
-    state: present
-    controller_host: "{{ aap_hostname | default(omit, true) }}"
-    controller_username: "{{ aap_username | default(omit, true) }}"
-    controller_password: "{{ aap_password | default(omit, true) }}"
-    controller_oauthtoken: "{{ aap_token | default(omit, true) }}"
-    validate_certs: "{{ aap_validate_certs | default(omit) }}"
+  vars:
+    # The dispatcher's order is create-oriented: providers before
+    # consumers. That is exactly backwards for platform_state: absent --
+    # every consumer role would fail looking up a provider an earlier
+    # role already deleted (inventories before the inventory-source
+    # update, job templates before the workflows referencing them, the
+    # organization before everything -- live-verified). Deleting the
+    # organization alone is no alternative: AAP SET-NULLs the
+    # organization on job templates, projects, workflows and instance
+    # groups instead of removing them, leaving same-named orphans that
+    # break every later run sharing the prefix (live-verified: the next
+    # bootstrap failed on 'returned 2 items, expected 1' against a
+    # leftover from a previous run's organization delete). Deprovision
+    # therefore runs the same composed list in reverse: consumers
+    # first, the organization last. The composition and the exclude
+    # filter mirror the dispatch role's own default and must stay in
+    # sync with it; the sub-lists resolve lazily inside the dispatch
+    # role, where they are defined.
+    aap_configuration_dispatcher_roles: >-
+      {{ ((gateway_configuration_dispatcher_roles
+           + hub_configuration_dispatcher_roles
+           + (hub_configuration_dispatcher_roles_publish
+              if hub_configuration_dispatcher_roles_include_publish else [])
+           + controller_configuration_dispatcher_roles
+           + eda_configuration_dispatcher_roles)
+         if (platform_state | default('present') != 'absent') else
+         ((gateway_configuration_dispatcher_roles
+           + hub_configuration_dispatcher_roles
+           + (hub_configuration_dispatcher_roles_publish
+              if hub_configuration_dispatcher_roles_include_publish else [])
+           + controller_configuration_dispatcher_roles
+           + eda_configuration_dispatcher_roles)
+          | reverse))
+         | rejectattr('role', 'in', aap_configuration_dispatcher_exclude_roles) }}

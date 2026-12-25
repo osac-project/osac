@@ -17,10 +17,15 @@ import (
 func (r *ClusterOrderReconciler) newNamespace(ctx context.Context, instance *v1alpha1.ClusterOrder) (*appResource, error) {
 	log := ctrllog.FromContext(ctx)
 
+	infrastructureClient, err := r.infrastructureClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	var namespaceList corev1.NamespaceList
 	var namespaceName string
 
-	if err := r.List(ctx, &namespaceList, labelSelectorFromInstance(instance)); err != nil {
+	if err := infrastructureClient.List(ctx, &namespaceList, labelSelectorFromInstance(instance)); err != nil {
 		log.Error(err, "failed to list namespaces")
 		return nil, err
 	}
@@ -180,8 +185,17 @@ func ensureCommonLabels(instance *v1alpha1.ClusterOrder, obj client.Object) {
 
 func commonLabelsFromOrder(instance *v1alpha1.ClusterOrder) map[string]string {
 	key := client.ObjectKeyFromObject(instance)
-	return map[string]string{
+	labels := map[string]string{
 		"app.kubernetes.io/name":  osacAppName,
 		osacClusterOrderNameLabel: key.Name,
 	}
+	// The instance label scopes remote-mode objects to their run: a run
+	// shares the outer cluster with other runs, and the e2e sweeper and
+	// the run teardown delete exactly these objects, so nothing a run
+	// created on the outer cluster outlives it. Empty (single-cluster
+	// install) leaves the labels unchanged.
+	if storageInstanceID != "" {
+		labels[osacInstanceIDLabel] = storageInstanceID
+	}
+	return labels
 }

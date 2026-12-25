@@ -15,7 +15,11 @@
         "ingressDriver": {
           "type": "string",
           "description": "Ingress driver for the deployment (envoy or gatewayapi), shared with subcharts that cannot see service.ingress.driver. The Makefile sets this alongside service.ingress.driver; a direct helm install must set both.",
-          "enum": ["", "envoy", "gatewayapi"],
+          "enum": [
+            "",
+            "envoy",
+            "gatewayapi"
+          ],
           "default": ""
         },
         "gatewayapi": {
@@ -53,13 +57,18 @@
           "description": "Optional billing provider connection shared with the fulfillment service and metering. Omit provider to run with billing disabled. The chart carries no service, dimension, unit, currency, or account-status mapping.",
           "properties": {
             "provider": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "The single billing provider endpoint. Null disables billing and renders no provider Secret mount.",
               "properties": {
                 "key": {
                   "type": "string",
                   "description": "Provider adapter key",
-                  "enum": ["m360"]
+                  "enum": [
+                    "m360"
+                  ]
                 },
                 "baseUrl": {
                   "type": "string",
@@ -89,7 +98,10 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["name", "key"],
+                  "required": [
+                    "name",
+                    "key"
+                  ],
                   "additionalProperties": false
                 },
                 "caSecret": {
@@ -105,11 +117,18 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["name", "key"],
+                  "required": [
+                    "name",
+                    "key"
+                  ],
                   "additionalProperties": false
                 }
               },
-              "required": ["key", "baseUrl", "credentialSecret"],
+              "required": [
+                "key",
+                "baseUrl",
+                "credentialSecret"
+              ],
               "additionalProperties": false
             },
             "tuning": {
@@ -249,7 +268,9 @@
           "default": "osac.events.",
           "anyOf": [
             {
-              "enum": [""]
+              "enum": [
+                ""
+              ]
             },
             {
               "allOf": [
@@ -261,7 +282,9 @@
                 },
                 {
                   "not": {
-                    "enum": ["osac."]
+                    "enum": [
+                      "osac."
+                    ]
                   }
                 },
                 {
@@ -277,10 +300,19 @@
           "type": "string",
           "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
           "default": "osac.notifications.",
-          "enum": ["", "osac.notifications."]
+          "enum": [
+            "",
+            "osac.notifications."
+          ]
         },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "Run id for deployments that share one outer cluster: it keeps their databases, Kafka consumer groups, metering users and topics, AAP organization and tenant StorageClasses apart",
+          "default": "",
+          "pattern": "^[a-z0-9]{0,12}$"
         }
       },
       "additionalProperties": false
@@ -325,6 +357,44 @@
           "description": "Kafka broker replica count (drives topic replication factor)",
           "default": 3,
           "minimum": 1
+        },
+        "remoteUsers": {
+          "type": "object",
+          "description": "Render this instance's Strimzi KafkaUsers for a Kafka outside the cluster OSAC runs in (vcluster runs on a shared outer cluster)",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render the KafkaUsers with global.instanceId-prefixed names and ACLs for application on the outer cluster; requires kafka.enabled=false and global.instanceId",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "remoteTopics": {
+          "type": "object",
+          "description": "Pre-create this instance's event topics as Strimzi KafkaTopics on the outer Kafka (vcluster runs): the publisher's auto-creation never runs and the teardown deletes the CRs by the run label",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render one KafkaTopic per listed tenant, mirroring the publisher's auto-creation contract; requires global.instanceId",
+              "default": false
+            },
+            "tenants": {
+              "type": "array",
+              "description": "The tenants whose event topics are pre-created; tenants beyond this list fall back to the publisher's auto-creation",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "osac",
+                "shared",
+                "system",
+                "tenant1",
+                "tenant2"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -523,8 +593,7 @@
             },
             "organization": {
               "type": "string",
-              "minLength": 1,
-              "description": "AAP organization the operator's job labels are created in (default osac)."
+              "description": "AAP organization the operator's job labels are created in (empty keeps osac, or global.instanceId when set)."
             }
           },
           "additionalProperties": false
@@ -727,27 +796,30 @@
               "type": "string",
               "description": "Maximum duration allowed for the PreparingInfrastructure stage before the operator marks the cluster as stalled",
               "default": "15m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
             },
             "controlPlaneStartingThreshold": {
               "type": "string",
               "description": "Maximum duration allowed for the ControlPlaneStarting stage before the operator marks the cluster as stalled",
               "default": "30m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
             },
             "workersJoiningThreshold": {
               "type": "string",
               "description": "Maximum duration allowed for the WorkersJoining stage before the operator marks the cluster as stalled",
               "default": "20m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
             },
             "workersJoiningByInstanceType": {
               "type": "object",
               "description": "Per-BareMetalInstanceType overrides for the WorkersJoining stall threshold. Keys are exact instance type names, values are Go duration strings.",
-              "propertyNames": {"minLength": 1, "maxLength": 253},
+              "propertyNames": {
+                "minLength": 1,
+                "maxLength": 253
+              },
               "additionalProperties": {
                 "type": "string",
-                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
               }
             }
           },
@@ -813,7 +885,10 @@
           "description": "Map provider or provider/protocol routes to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS, and null to turn off the vast/nfs default that csiInstall.enabled adds.",
           "default": {},
           "additionalProperties": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 1
           }
         },
@@ -881,14 +956,23 @@
           "default": [],
           "items": {
             "type": "object",
-            "required": ["ip", "hostnames"],
+            "required": [
+              "ip",
+              "hostnames"
+            ],
             "additionalProperties": false,
             "properties": {
-              "ip": {"type": "string", "description": "IP address for the host alias"},
+              "ip": {
+                "type": "string",
+                "description": "IP address for the host alias"
+              },
               "hostnames": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": "string", "minLength": 1}
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             }
           }
@@ -941,7 +1025,10 @@
             "driver": {
               "type": "string",
               "description": "envoy deploys the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift CIO-managed Gateway API",
-              "enum": ["envoy", "gatewayapi"],
+              "enum": [
+                "envoy",
+                "gatewayapi"
+              ],
               "default": "envoy"
             },
             "gatewayapi": {
@@ -1024,23 +1111,48 @@
             "resources": {
               "type": "object",
               "description": "CPU and memory resources for the MCP server container",
-              "required": ["requests", "limits"],
+              "required": [
+                "requests",
+                "limits"
+              ],
               "properties": {
                 "requests": {
                   "type": "object",
-                  "required": ["cpu", "memory"],
+                  "required": [
+                    "cpu",
+                    "memory"
+                  ],
                   "properties": {
-                    "cpu": {"type": "string", "minLength": 1, "default": "50m"},
-                    "memory": {"type": "string", "minLength": 1, "default": "128Mi"}
+                    "cpu": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "50m"
+                    },
+                    "memory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "128Mi"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "limits": {
                   "type": "object",
-                  "required": ["cpu", "memory"],
+                  "required": [
+                    "cpu",
+                    "memory"
+                  ],
                   "properties": {
-                    "cpu": {"type": "string", "minLength": 1, "default": "500m"},
-                    "memory": {"type": "string", "minLength": 1, "default": "512Mi"}
+                    "cpu": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "500m"
+                    },
+                    "memory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "512Mi"
+                    }
                   },
                   "additionalProperties": false
                 }
@@ -1048,25 +1160,44 @@
               "additionalProperties": false
             }
           },
-          "allOf": [{
-            "if": {"properties": {"enabled": {"const": true}}},
-            "then": {
-              "required": ["externalHostname", "exchangeClientId", "exchangeCredentialsSecret"],
-              "properties": {
-                "externalHostname": {"minLength": 1},
-                "exchangeClientId": {"minLength": 1},
-                "exchangeCredentialsSecret": {"minLength": 1}
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "externalHostname",
+                  "exchangeClientId",
+                  "exchangeCredentialsSecret"
+                ],
+                "properties": {
+                  "externalHostname": {
+                    "minLength": 1
+                  },
+                  "exchangeClientId": {
+                    "minLength": 1
+                  },
+                  "exchangeCredentialsSecret": {
+                    "minLength": 1
+                  }
+                }
               }
             }
-          }],
+          ],
           "additionalProperties": false
         },
         "variant": {
           "type": "string",
-          "description": "Deployment variant",
+          "description": "Deployment variant: openshift renders Routes, kind TLSRoutes, vcluster neither in-cluster (remoteRoutes renders them for the outer cluster instead)",
           "enum": [
             "openshift",
-            "kind"
+            "kind",
+            "vcluster"
           ],
           "default": "openshift"
         },
@@ -1091,7 +1222,7 @@
                 },
                 "readMaxAge": {
                   "type": "string",
-                  "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)))+$",
+                  "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h)))+$",
                   "default": "10s",
                   "description": "Maximum age of the last Git fetch before a read fetches again"
                 },
@@ -1114,22 +1245,35 @@
                   "additionalProperties": false
                 }
               },
-              "allOf": [{
-                "if": {
-                  "properties": {
-                    "token": {
-                      "properties": {"secretName": {"minLength": 1}},
-                      "required": ["secretName"]
-                    }
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "token": {
+                        "properties": {
+                          "secretName": {
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "secretName"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "token"
+                    ]
                   },
-                  "required": ["token"]
-                },
-                "then": {
-                  "properties": {
-                    "url": {"minLength": 1, "pattern": "^https://"}
+                  "then": {
+                    "properties": {
+                      "url": {
+                        "minLength": 1,
+                        "pattern": "^https://"
+                      }
+                    }
                   }
                 }
-              }],
+              ],
               "additionalProperties": false
             }
           },
@@ -1153,7 +1297,11 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": ["Always", "IfNotPresent", "Never"]
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -1173,7 +1321,11 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": ["Always", "IfNotPresent", "Never"]
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -1193,7 +1345,7 @@
             "topicRetention": {
               "type": "string",
               "description": "How long a tenant's event topic keeps records: a negative duration like '-1s' keeps them indefinitely, or a positive one like '168h'. Only applies to topics the publisher creates",
-              "pattern": "^-?(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)))+$",
+              "pattern": "^-?(0|([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h)))+$",
               "default": "-1s"
             }
           }
@@ -1213,7 +1365,9 @@
                 },
                 "kafka": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
                     "connection": {
                       "type": "array",
@@ -1223,49 +1377,84 @@
                   "additionalProperties": false
                 }
               },
-              "required": ["enabled", "kafka"],
+              "required": [
+                "enabled",
+                "kafka"
+              ],
               "additionalProperties": false
             },
             "consumer": {
               "type": "object",
               "properties": {
-                "enabled": {"type": "boolean", "default": true},
+                "enabled": {
+                  "type": "boolean",
+                  "default": true
+                },
                 "database": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
-                    "connection": {"type": "array"}
+                    "connection": {
+                      "type": "array"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "kafka": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
-                    "connection": {"type": "array"}
+                    "connection": {
+                      "type": "array"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "resources": {
                   "type": "object",
                   "description": "CPU and memory requests and limits for the audit consumer",
-                  "required": ["requests", "limits"],
+                  "required": [
+                    "requests",
+                    "limits"
+                  ],
                   "properties": {
                     "requests": {
                       "type": "object",
-                      "required": ["cpu", "memory"],
+                      "required": [
+                        "cpu",
+                        "memory"
+                      ],
                       "properties": {
-                        "cpu": {"type": "string", "minLength": 1},
-                        "memory": {"type": "string", "minLength": 1}
+                        "cpu": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "memory": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "additionalProperties": false
                     },
                     "limits": {
                       "type": "object",
-                      "required": ["cpu", "memory"],
+                      "required": [
+                        "cpu",
+                        "memory"
+                      ],
                       "properties": {
-                        "cpu": {"type": "string", "minLength": 1},
-                        "memory": {"type": "string", "minLength": 1}
+                        "cpu": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "memory": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "additionalProperties": false
                     }
@@ -1273,11 +1462,17 @@
                   "additionalProperties": false
                 }
               },
-              "required": ["enabled", "database", "kafka"],
+              "required": [
+                "enabled",
+                "database",
+                "kafka"
+              ],
               "additionalProperties": false
             }
           },
-          "required": ["consumer"],
+          "required": [
+            "consumer"
+          ],
           "additionalProperties": false
         },
         "certs": {
@@ -1505,24 +1700,80 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "remoteRoutes": {
+          "type": "object",
+          "description": "vcluster runs: render the component Routes for application on the outer cluster (variant vcluster)",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render the Routes into remoteRoutes.namespace, pointing at the vcluster syncer's service names; requires service.variant=vcluster and global.instanceId",
+              "default": false
+            },
+            "namespace": {
+              "type": "string",
+              "description": "Outer-cluster namespace the rendered Routes land in (the run's vcluster host namespace, vc-<instanceId>)",
+              "default": ""
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              },
+              "then": {
+                "required": [
+                  "namespace"
+                ],
+                "properties": {
+                  "namespace": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ],
+          "additionalProperties": false
         }
       },
       "allOf": [
         {
           "if": {
             "properties": {
-              "variant": {"const": "openshift"},
+              "variant": {
+                "const": "openshift"
+              },
               "mcp": {
-                "properties": {"enabled": {"const": true}},
-                "required": ["enabled"]
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
               }
             },
-            "required": ["variant", "mcp"]
+            "required": [
+              "variant",
+              "mcp"
+            ]
           },
           "then": {
             "properties": {
               "mcp": {
-                "properties": {"externalPort": {"const": 443}}
+                "properties": {
+                  "externalPort": {
+                    "const": 443
+                  }
+                }
               }
             }
           }
@@ -1557,9 +1808,29 @@
                       "type": "boolean",
                       "description": "Disable the AAP automation controller",
                       "default": false
+                    },
+                    "task_replicas": {
+                      "type": "integer",
+                      "description": "Number of hybrid task replicas (dispatch, event processing, project syncs)",
+                      "minimum": 1
+                    },
+                    "task_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
+                    },
+                    "web_replicas": {
+                      "type": "integer",
+                      "description": "Number of API web replicas",
+                      "minimum": 1
+                    },
+                    "web_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
+                    },
+                    "postgres_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
                     }
                   },
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "description": "AAP automation controller configuration. The sizing fields pass through the AnsibleAutomationPlatform CR to the AutomationController CR: the task pods dispatch every job, process job events and run project git syncs, so scale them with the number of concurrent runs sharing the AAP."
                 },
                 "hub": {
                   "type": "object",
@@ -1648,6 +1919,18 @@
                     "Never"
                   ],
                   "default": "IfNotPresent"
+                },
+                "routeCiCert": {
+                  "type": "object",
+                  "description": "Re-terminate the operator's controller Route with a default-ca certificate so CI CA bundle clients can verify it",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Issue the Route certificate from the default-ca ClusterIssuer and patch the Route (enable on the shared outer install)",
+                      "default": false
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "allOf": [
@@ -1869,6 +2152,28 @@
                 }
               },
               "additionalProperties": false
+            },
+            "schedulesEnabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "Create the recurring AAP schedules; short-lived CI runs set false"
+            },
+            "jobCredential": {
+              "type": "string",
+              "default": "",
+              "description": "Pre-created AAP credential the container groups launch job pods with, in the release namespace. Empty defaults to <global.instanceId>-vcluster for runs that set an instance id."
+            },
+            "vclusterCredential": {
+              "type": "object",
+              "description": "vcluster API bearer-token credential config-as-code registers as the <prefix>-vcluster job credential",
+              "properties": {
+                "secretName": {
+                  "type": "string",
+                  "default": "",
+                  "description": "Secret in the release namespace holding the vcluster API bearer token (key: token). Empty: config-as-code does not manage the vcluster job credential."
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -1946,11 +2251,21 @@
                     },
                     "DNS_RFC2136_SERVER": {
                       "type": "string",
-                      "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)"
+                      "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)",
+                      "anyOf": [
+                        {
+                          "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$"
+                        },
+                        {
+                          "pattern": "^[0-9A-Fa-f:.]{2,45}$"
+                        }
+                      ]
                     },
                     "DNS_RFC2136_PORT": {
                       "type": "string",
-                      "description": "RFC 2136 DNS server port (default 53)"
+                      "description": "RFC 2136 DNS server port (default 53)",
+                      "default": "53",
+                      "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
                     },
                     "DNS_RFC2136_PROTOCOL": {
                       "type": "string",
@@ -1958,15 +2273,25 @@
                       "enum": [
                         "tcp",
                         "udp"
-                      ]
+                      ],
+                      "default": "tcp"
                     },
                     "DNS_RFC2136_KEY_NAME": {
                       "type": "string",
-                      "description": "TSIG key name for RFC 2136 updates"
+                      "description": "TSIG key name for RFC 2136 updates",
+                      "maxLength": 253,
+                      "pattern": "^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\\.?$"
                     },
                     "DNS_RFC2136_KEY_ALGORITHM": {
                       "type": "string",
-                      "description": "TSIG key algorithm (for example hmac-sha256)"
+                      "description": "TSIG key algorithm (for example hmac-sha256)",
+                      "default": "hmac-sha256",
+                      "enum": [
+                        "hmac-sha224",
+                        "hmac-sha256",
+                        "hmac-sha384",
+                        "hmac-sha512"
+                      ]
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -2030,6 +2355,22 @@
                     "PARKING_VNET_NAME": {
                       "type": "string",
                       "description": "Name of the parking V-Net where idle CaaS agents sit before cluster assignment (effective default: idle-agents-network)"
+                    },
+                    "DNS_SERVER": {
+                      "type": "string",
+                      "maxLength": 253,
+                      "description": "IPv4 address, IPv6 address or host name of the DNS server that the readiness wait queries with an unsigned dig after records are created. When omitted, the wait uses the execution environment's resolver, or the zone's authoritative nameserver when EXTERNAL_ACCESS_DNS_WAIT_USE_AUTHORITATIVE is true.",
+                      "anyOf": [
+                        {
+                          "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$"
+                        },
+                        {
+                          "pattern": "^[0-9A-Fa-f:.]{2,45}$"
+                        },
+                        {
+                          "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.?$"
+                        }
+                      ]
                     }
                   },
                   "additionalProperties": false
@@ -2048,7 +2389,8 @@
                     },
                     "DNS_RFC2136_KEY_SECRET": {
                       "type": "string",
-                      "description": "Base64 TSIG secret for RFC 2136 dynamic updates"
+                      "description": "Base64 TSIG secret for RFC 2136 dynamic updates",
+                      "minLength": 1
                     },
                     "SERVER_SSH_KEY": {
                       "type": "string",
@@ -2062,7 +2404,46 @@
                   "additionalProperties": false
                 }
               },
-              "additionalProperties": false
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "config": {
+                        "properties": {
+                          "DNS_CLASS": {
+                            "const": "dns.rfc2136.dns"
+                          }
+                        },
+                        "required": [
+                          "DNS_CLASS"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "config"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "config": {
+                        "required": [
+                          "DNS_RFC2136_SERVER",
+                          "DNS_RFC2136_KEY_NAME"
+                        ]
+                      },
+                      "secret": {
+                        "required": [
+                          "DNS_RFC2136_KEY_SECRET"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "secret"
+                    ]
+                  }
+                }
+              ]
             },
             "networkFulfillment": {
               "type": "object",
@@ -2199,6 +2580,21 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Render the aap subchart (false only for the vcluster share release)",
+          "default": true
+        },
+        "controllerUrl": {
+          "type": "string",
+          "description": "Base URL of an external AAP, used when aap.aap.instance.enabled is false",
+          "default": ""
+        },
+        "gatewayUrl": {
+          "type": "string",
+          "description": "Base URL of the external AAP's platform gateway (AAP 2.6 splits it from the controller API). Empty: the controller host serves both.",
+          "default": ""
         }
       },
       "additionalProperties": false
@@ -2254,11 +2650,16 @@
                     "description": "Plugin backend upstream URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
                   }
                 },
-                "required": ["url"],
+                "required": [
+                  "url"
+                ],
                 "additionalProperties": false
               }
             },
-            "required": ["id", "url"],
+            "required": [
+              "id",
+              "url"
+            ],
             "additionalProperties": false
           }
         },
@@ -2561,7 +2962,9 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select monitors by label",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -2578,17 +2981,31 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select rules by label",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Render the metering subchart (false only for the vcluster share release; metering is not optional for an OSAC install)",
+          "default": true
         }
       },
       "additionalProperties": false
     },
     "bmfCrds": {
       "type": "object",
-      "description": "Bare Metal Fulfillment Operator CRDs configuration"
+      "description": "Bare Metal Fulfillment Operator CRDs configuration",
+      "properties": {
+        "install": {
+          "type": "boolean",
+          "description": "Install the BareMetalInstance CRD",
+          "default": true
+        }
+      }
     },
     "bmf": {
       "type": "object",
@@ -2769,6 +3186,11 @@
             "aapTokenSecretKey": {
               "type": "string",
               "description": "Key within the AAP token Secret"
+            },
+            "aapTemplatePrefix": {
+              "type": "string",
+              "description": "Prefix of the AAP job templates the BMF operator launches (default osac)",
+              "default": ""
             }
           },
           "additionalProperties": false
@@ -2819,24 +3241,49 @@
           "type": "object",
           "description": "NICo Machine inventory for BMaaS.",
           "properties": {
-            "enabled": { "type": "boolean", "default": false },
-            "url": { "type": "string", "description": "NICo REST API base URL." },
-            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
-            "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
-            "hostClass": { "type": "string", "default": "nico" },
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "url": {
+              "type": "string",
+              "description": "NICo REST API base URL."
+            },
+            "org": {
+              "type": "string",
+              "description": "NICo organization for the inventory identity."
+            },
+            "siteId": {
+              "type": "string",
+              "description": "Optional site UUID restricting the installation pool."
+            },
+            "hostClass": {
+              "type": "string",
+              "default": "nico"
+            },
             "credentials": {
               "type": "object",
               "properties": {
-                "tokenUrl": { "type": "string", "description": "OAuth client credentials token endpoint." },
-                "clientId": { "type": "string" },
-                "clientSecret": { "type": "string", "writeOnly": true }
+                "tokenUrl": {
+                  "type": "string",
+                  "description": "OAuth client credentials token endpoint."
+                },
+                "clientId": {
+                  "type": "string"
+                },
+                "clientSecret": {
+                  "type": "string",
+                  "writeOnly": true
+                }
               },
               "additionalProperties": false
             },
             "machinePoolSelector": {
               "type": "object",
               "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -2872,6 +3319,11 @@
                 }
               },
               "additionalProperties": false
+            },
+            "credentialsSecret": {
+              "type": "string",
+              "description": "Secret with the client-id and client-secret the BMF operator authenticates with. Supports Helm tpl; the chart default resolves to <global.instanceId>-fulfillment-controller-credentials for runs that set an instance id.",
+              "default": "fulfillment-controller-credentials"
             }
           },
           "additionalProperties": false
@@ -2915,6 +3367,11 @@
               "type": "boolean",
               "description": "Verify BMC TLS certificates on the BareMetalHosts the NetBox inventory backend creates. The NetBox device custom field osac_bmc_certificate_verification overrides it per device.",
               "default": true
+            },
+            "clientAllowInsecureHTTP": {
+              "type": "boolean",
+              "description": "Allow NetBox endpoint URLs using HTTP.",
+              "default": false
             }
           },
           "additionalProperties": false
@@ -2947,6 +3404,31 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "remoteClusterKubeconfig": {
+          "type": "string",
+          "description": "Path of the mounted remote-cluster kubeconfig the BMF operator manages BareMetalHosts with"
+        },
+        "remoteClusterKubeconfigSecretName": {
+          "type": "string",
+          "description": "Secret holding the remote-cluster kubeconfig"
+        },
+        "remoteClusterKubeconfigSecretKey": {
+          "type": "string",
+          "description": "Key of the kubeconfig in that Secret",
+          "default": "kubeconfig"
+        },
+        "configMaps": {
+          "type": "object",
+          "description": "Names of ConfigMaps mounted into the operator pod",
+          "properties": {
+            "profiles": {
+              "type": "string",
+              "description": "ConfigMap name for OSAC profiles",
+              "default": "osac-profiles"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -2969,7 +3451,11 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["enforce", "report", "strict"],
+          "enum": [
+            "enforce",
+            "report",
+            "strict"
+          ],
           "description": "enforce: blocking findings stop the install before anything is created. report: findings are recorded in the report but never stop the install (use with helm --dry-run=server). strict: warnings stop the install too.",
           "default": "enforce"
         },
@@ -3186,6 +3672,30 @@
         }
       },
       "additionalProperties": false
+    },
+    "shareRelease": {
+      "type": "object",
+      "description": "vcluster share release mode: render only the run's remote KafkaUsers, KafkaTopics and Routes",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render only the run's remote share as a <run>-share release on the outer cluster (values/vcluster-ci/share.yaml); every component and install-time template is switched off",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "aapRelease": {
+      "type": "object",
+      "description": "vcluster per-run AAP release mode: render only the osac-aap subchart",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render only the run's AAP machinery as a <run>-aap release inside the vcluster (values/vcluster-ci/aap.yaml), installed during vcluster-up so the bootstrap overlaps install-osac; the umbrella's publish-templates hook and every install-time template are switched off",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "$defs": {
@@ -3194,7 +3704,7 @@
       "description": "Positive Go time.Duration (e.g. 500ms, 15m, 1h30m). Zero and negative timeouts are invalid.",
       "minLength": 2,
       "maxLength": 64,
-      "pattern": "^[1-9][0-9]*(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h)(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))*$"
+      "pattern": "^[1-9][0-9]*(?:\\.[0-9]+)?(?:ns|us|\u00b5s|ms|s|m|h)(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|\u00b5s|ms|s|m|h))*$"
     },
     "globalNetworking": {
       "type": "object",
@@ -3284,7 +3794,9 @@
               "default": "",
               "anyOf": [
                 {
-                  "enum": [""]
+                  "enum": [
+                    ""
+                  ]
                 },
                 {
                   "$ref": "#/$defs/ipv4Cidr"
@@ -3482,6 +3994,29 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "resourceRequirements": {
+      "type": "object",
+      "description": "Kubernetes resource requirements: requests and limits map resource names (cpu, memory) to quantities (e.g. 500m, 2Gi).",
+      "properties": {
+        "requests": {
+          "type": "object",
+          "description": "Resource requests",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "limits": {
+          "type": "object",
+          "description": "Resource limits",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [],
@@ -3563,16 +4098,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["caas"]
+                  "required": [
+                    "caas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3586,16 +4129,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["vmaas"]
+                  "required": [
+                    "vmaas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3609,16 +4160,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["bmaas"]
+                  "required": [
+                    "bmaas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3632,16 +4191,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["maas"]
+                  "required": [
+                    "maas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         }
       ]
     }

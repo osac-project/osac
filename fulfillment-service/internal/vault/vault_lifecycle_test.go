@@ -459,12 +459,33 @@ var _ = Describe("VaultLifecycleClient", func() {
 					w.Write([]byte(`{"errors":["path already exists at jwt/"]}`))
 					return
 				}
+				if r.URL.Path == "/v1/sys/auth" {
+					w.Write([]byte(`{"data":{"jwt/":{"type":"jwt"}}}`))
+					return
+				}
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(`{}`))
 			})
 
 			err := client.EnsureTenantNamespace(ctx, "tenant-a")
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("rejects an auth path occupied by another method after a conflict", func() {
+			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/sys/auth/jwt":
+					w.WriteHeader(http.StatusConflict)
+					w.Write([]byte(`{"errors":["path is already in use at jwt/"]}`))
+				case "/v1/sys/auth":
+					w.Write([]byte(`{"data":{"jwt/":{"type":"userpass"}}}`))
+				default:
+					w.Write([]byte(`{}`))
+				}
+			})
+
+			err := client.EnsureTenantNamespace(ctx, "tenant-a")
+			Expect(err).To(MatchError(ContainSubstring("does not hold the jwt method")))
 		})
 
 		It("returns error when namespace creation fails with non-exists error", func() {
@@ -814,6 +835,11 @@ var _ = Describe("VaultLifecycleClient", func() {
 
 		It("returns true for 'path is already in use' in error body", func() {
 			err := generateResponseError(http.StatusBadRequest, "path is already in use at secret/")
+			Expect(isAlreadyExistsError(err)).To(BeTrue())
+		})
+
+		It("returns true for an OpenBao conflict", func() {
+			err := generateResponseError(http.StatusConflict, "path is already in use at secret/")
 			Expect(isAlreadyExistsError(err)).To(BeTrue())
 		})
 

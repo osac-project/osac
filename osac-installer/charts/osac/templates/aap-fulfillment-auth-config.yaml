@@ -1,4 +1,8 @@
-{{- if .Values.aap.instanceGroups.publishTemplates.enabled }}
+{{- /* Stays with the in-vcluster install, like the publish-templates hook it
+     feeds: the AAP job pod reads it only after install-osac's fulfillment
+     API answers. The per-run AAP release (<run>-aap) renders the subchart's
+     machinery, not the umbrella's hook-side objects. */}}
+{{- if and .Values.aap.instanceGroups.publishTemplates.enabled (not .Values.aapRelease.enabled) }}
 {{- $issuer := tpl (required "service.auth.issuerUrl is required when AAP template publishing is enabled" .Values.service.auth.issuerUrl) . }}
 apiVersion: v1
 kind: ConfigMap

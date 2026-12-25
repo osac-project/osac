@@ -33,7 +33,6 @@ type computeInstanceFixtureClients struct {
 	subnets                  privatev1.SubnetsClient
 	securityGroups           privatev1.SecurityGroupsClient
 	virtualNetworks          privatev1.VirtualNetworksClient
-	networkClasses           privatev1.NetworkClassesClient
 	computeInstances         publicv1.ComputeInstancesClient
 	computeInstanceTemplates privatev1.ComputeInstanceTemplatesClient
 	instanceTypes            privatev1.InstanceTypesClient
@@ -49,7 +48,6 @@ func newComputeInstanceFixtureClients() computeInstanceFixtureClients {
 		subnets:                  privatev1.NewSubnetsClient(tool.InternalView().AdminConn()),
 		securityGroups:           privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn()),
 		virtualNetworks:          privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn()),
-		networkClasses:           privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn()),
 		computeInstances:         publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn()),
 		computeInstanceTemplates: privatev1.NewComputeInstanceTemplatesClient(tool.InternalView().AdminConn()),
 		instanceTypes:            privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn()),
@@ -207,7 +205,7 @@ func cleanupComputeInstanceFixture(
 	ctx context.Context,
 	clients computeInstanceFixtureClients,
 	computeInstanceID, resizeInstanceTypeID, instanceTypeID, securityGroupID, subnetID, virtualNetworkID,
-	networkClassID, computeInstanceTemplateID, diskImageID, storageTierID, storageBackendID string,
+	computeInstanceTemplateID, diskImageID, storageTierID, storageBackendID string,
 ) {
 	if computeInstanceID != "" {
 		deleteAndWaitForComputeInstanceFixtureResource(ctx,
@@ -259,8 +257,6 @@ func cleanupComputeInstanceFixture(
 			return err
 		})
 	}
-	// networkClassID is the installer's deployment singleton NetworkClass, which the fixtures never delete.
-	_ = networkClassID
 	if computeInstanceTemplateID != "" {
 		deleteAndWaitForComputeInstanceFixtureResource(ctx,
 			func(deleteCtx context.Context) error {

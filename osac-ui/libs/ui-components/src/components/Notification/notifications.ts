@@ -2,10 +2,12 @@ import {
   type Notification,
   NotificationKind,
   type NotificationObjectReference,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   type NotificationSubscriptionDelivery,
 } from '@osac/types';
+import type { UserRole } from '@osac/ui-components/shellTypes';
 
 import { type CelFilter, celRequired } from '../../api/cel';
 
@@ -14,12 +16,41 @@ export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broad
 /** Newest-first ordering supported by the notifications List RPC. */
 export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 
-/** Kinds that appear in a user's inbox. Announcements are banners, not inbox rows. */
+/**
+ * Event-driven notification kinds. The inbox query no longer restricts kinds
+ * (announcement copies arrive as normal rows); these gate dismiss rules only.
+ */
 export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.EVENT,
   NotificationKind.QUOTA,
   NotificationKind.BILLING,
 ] as const;
+
+/** True for the event-driven kinds that appear in a user's inbox. */
+export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
+  kind !== undefined && (INBOX_NOTIFICATION_KINDS as readonly NotificationKind[]).includes(kind);
+
+/** Which role may dismiss an announcement of the given scope. */
+export const canDismissAnnouncement = (
+  role: UserRole | undefined,
+  scope: NotificationScope | undefined,
+): boolean => {
+  if (scope === NotificationScope.PLATFORM) {
+    return role === 'admin';
+  }
+  if (scope === NotificationScope.TENANT) {
+    return role === 'tenant-admin';
+  }
+  return false;
+};
+
+/** Inbox items may be dismissed by their reader; announcements follow the scope role rules. */
+export const canDismiss = (notification: Notification, role: UserRole): boolean => {
+  if (isInboxKind(notification.spec?.kind)) {
+    return true;
+  }
+  return canDismissAnnouncement(role, notification.spec?.scope);
+};
 
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
@@ -34,7 +65,7 @@ type NotificationsListFilterCriteria = {
  */
 export const notificationsListFilter = (
   criteria: NotificationsListFilterCriteria,
-): string | undefined => {
+): CelFilter<Notification> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
     criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,
@@ -64,11 +95,9 @@ export const notificationsListFilter = (
   });
 };
 
+/** Every unread row for the signed-in user, announcement copies included. */
 export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
-  filter.and(
-    filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
-    filter.field('spec.state').equals(NotificationState.UNREAD),
-  ),
+  filter.field('spec.state').equals(NotificationState.UNREAD),
 );
 
 export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>(

@@ -731,8 +731,9 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	return true, nil
 }
 
-// PendingPowerAnnotation records an outstanding Machine power request so the
-// release flow (OSAC-8778) can wait until the provider can no longer apply it.
+// PendingPowerAnnotation records a Machine power request whose outcome the
+// controller has not observed, so operators can see that a timed-out write
+// may still be applied by the provider.
 const PendingPowerAnnotation = shared.OsacPrefix + "/pending-power"
 
 // updateMetadataPreservingStatus updates the BMI and restores the in-memory

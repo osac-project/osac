@@ -2410,6 +2410,34 @@ var _ = Describe("BareMetalInstance Controller", func() {
 					Expect(bareMetalInstance.Status.ProvisioningJobs).To(HaveLen(1), "deletion must retain the create job ID so a later reconcile can clean it up")
 				})
 
+				It("completes release without any power action when networking is not provisioned", func() {
+					bareMetalInstance.Spec.TemplateID = shared.OsacNoopTemplate
+					mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+						return &management.PowerStatus{State: management.PowerOn}, nil
+					}
+					setPowerCalls := 0
+					mockMgmtClient.setPowerStateFunc = func(context.Context, string, management.PowerState) error {
+						setPowerCalls++
+						return nil
+					}
+					mockK8sClient.updateFunc = func(context.Context, client.Object, ...client.UpdateOption) error {
+						return nil
+					}
+					unassignCalled := false
+					mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+						unassignCalled = true
+						return nil
+					}
+
+					result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+					Expect(err).NotTo(HaveOccurred())
+					Expect(result).To(Equal(ctrl.Result{}))
+					Expect(setPowerCalls).To(BeZero(), "release must skip the offboard power-off when networking is not provisioned")
+					Expect(unassignCalled).To(BeTrue())
+					Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeFalse())
+				})
+
 				Context("when ProvisioningProvider is nil for a non-noop template", func() {
 					BeforeEach(func() {
 						reconciler.ProvisioningProvider = nil

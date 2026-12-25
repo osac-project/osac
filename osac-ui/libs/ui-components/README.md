@@ -20,3 +20,16 @@ This package is for shared, reusable UI building blocks used across multiple app
 - App-local candidates: route-level page composition, feature wizards, flow-specific drawer/content logic.
 
 When an app-local component becomes reused across multiple domains, promote it into this package as a PascalCase file under `src/` (e.g. `VmStatusLabel.tsx` + `VmStatusLabel.css`). Import via the wildcard export: `@osac/ui-components/VmStatusLabel`.
+
+## golden-patterns Storybook
+
+The Storybook is named **golden-patterns**. Component stories live next to
+their components as `*.stories.tsx` under
+`src/`, with configuration in `.storybook/`. From `osac-ui/`:
+
+```bash
+pnpm --filter @osac/ui-components run storybook
+```
+
+The preview provides i18n (English), a router context and PatternFly CSS, so
+stories of components using `useTranslation` or `Link` need no extra setup.

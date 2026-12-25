@@ -1,0 +1,38 @@
+name: Storybook
+
+# Builds the osac-ui Storybook. It is a reusable check called by ci.yml when
+# osac-ui changes; it holds no path logic of its own.
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Storybook
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+          package_json_file: osac-ui/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: osac-ui/package.json
+          cache: pnpm
+          cache-dependency-path: osac-ui/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: osac-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Storybook
+        working-directory: osac-ui
+        run: pnpm --filter @osac/ui-components build-storybook

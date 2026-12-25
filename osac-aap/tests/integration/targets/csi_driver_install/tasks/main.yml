@@ -10,7 +10,9 @@
 # dispatch's validation failure does not disturb an already-installed, shared
 # release from an earlier dispatch. The fulfillment wiring (endpoint, issuer,
 # shared credential Secret copy, CA bundle) is exercised throughout with
-# fixtures, and asserted on the release values in Test 1.
+# fixtures, and asserted on the release values in Test 1. Test 4.10 runs a
+# converged dispatch through an explicit kubeconfig pointing at the same kind
+# cluster, proving the kubeconfig threading and the CA-bundle copy.
 #
 # Requires: kind cluster (provided by setup_test_env.sh) and the local TLS OCI registry
 # setup_test_env.sh stands up under STORAGE_TESTS_ENABLED. The registry packages the
@@ -684,9 +686,10 @@
 # ── Test 4.7: A dispatch without complete fulfillment configuration must
 # fail at the role's fail-fast guard, before any cluster mutation: no
 # Service reads, no lock, no Helm call. Proven by the release revision
-# staying unchanged and the failing task being the guard itself. Play vars
-# override the Setup play's persistent facts (play vars outrank host facts),
-# so this dispatch sees an empty endpoint and issuer. ──
+# staying unchanged and the failing task being the guard itself. The
+# explicit set_fact below replaces the Setup play's fulfillment facts
+# with empty strings, so this dispatch sees an empty endpoint and
+# issuer. ──
 - name: "CSI Driver Install - Missing fulfillment configuration fails before any cluster mutation"
   hosts: localhost
   gather_facts: false
@@ -700,10 +703,11 @@
         backend_id: "lvms-backend-1"
 
   tasks:
-    # Setup play's set_fact values outrank play vars (set_facts sit above
-    # play vars in the variable-precedence list), so empty play vars would
-    # NOT hide them. Clearing them with a later set_fact does: it replaces
-    # the fact, and the role's guard sees an empty endpoint and issuer.
+    # Play vars outrank host facts, but this play's vars section defines no
+    # fulfillment values, so nothing shadows the Setup play's facts. The
+    # set_fact below replaces them with empty strings — a later fact
+    # assignment on the same host overwrites the earlier one — and the
+    # role's guard sees an empty endpoint and issuer.
     - name: Clear the Setup play's fulfillment facts
       ansible.builtin.set_fact:
         csi_driver_install_fulfillment_endpoint: ""
@@ -869,6 +873,155 @@
           vendors={{ _csi_driver_install_dispatched_vendors | default('undefined') }})
         success_msg: "Zero-servable dispatch correctly skipped the install block"
 
+
+# ── Test 4.10: An explicit kubeconfig dispatch targets the referenced
+# cluster: every module call accepts the kubeconfig, the converged
+# re-dispatch skips the Helm upgrade (revision unchanged), and the CA-bundle
+# copy carries the trust bundle from the platform namespace into the driver
+# namespace through the kubeconfig (proven by deleting the bundle from
+# osac-csi first and asserting the dispatch recreates it). The test
+# kubeconfig points at the same kind cluster — the AAP job's default
+# context — so this proves the kubeconfig threading mechanism without a
+# second cluster; the hub-vs-target context split is covered by the
+# credential/CA reads staying on the default context. The platform source
+# carries the fixture's valid certificate and the scenario waits for the
+# controller rollout: the dispatch also runs the credential-rotation check
+# (Test 4.6's restore left the recorded version behind), so it rolls the
+# pods onto the carried bundle, and a body the driver cannot parse would
+# crash-loop them (see driver_ns_fixture.yml). ──
+- name: "CSI Driver Install - Explicit kubeconfig dispatch carries the CA bundle and converges"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+
+  tasks:
+    - name: Require the test kubeconfig environment
+      ansible.builtin.fail:
+        msg: "KUBECONFIG must point at the kind cluster (set by run_tests.sh / setup_test_env.sh)"
+      when: lookup('env', 'KUBECONFIG') | default('') | length == 0
+
+    - name: Read the csi-driver release revision before the kubeconfig dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_kubeconfig
+
+    # The copy source must carry the fixture's real self-signed certificate,
+    # not a placeholder body: this scenario's dispatch also runs the
+    # credential-rotation check (Test 4.6's restore left the controller's
+    # recorded version behind), so it patches the pod template and rolls the
+    # controller onto whatever bundle this ConfigMap provides. A placeholder
+    # PEM makes the driver exit at startup (see driver_ns_fixture.yml), and
+    # the rollout wait below would then fail the scenario.
+    - name: Read the fixture CA bundle the running controller mounts
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _valid_ca_bundle
+
+    - name: Require the fixture CA bundle before carrying it to the platform namespace
+      ansible.builtin.assert:
+        that:
+          - _valid_ca_bundle.resources | length == 1
+          - "'bundle.pem' in (_valid_ca_bundle.resources[0].data | default({}))"
+        fail_msg: >-
+          The driver namespace must carry the fixture CA bundle before this scenario;
+          driver_ns_fixture.yml creates it during setup
+
+    - name: Ensure the platform CA bundle carries the valid fixture certificate
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: "{{ _valid_ca_bundle.resources[0].data['bundle.pem'] }}"
+
+    - name: Delete the CA bundle from the driver namespace (so the copy must recreate it)
+      kubernetes.core.k8s:
+        state: absent
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac-csi
+
+    - name: Call csi_driver_install role with the explicit kubeconfig
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+
+    - name: Read the csi-driver release revision after the kubeconfig dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_kubeconfig
+
+    - name: Read the CA bundle the dispatch carried into the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _ca_bundle_carried
+
+    # The dispatch's rotation patch rolls the controller onto the carried
+    # bundle. Waiting for the rollout (not just the ConfigMap) is the point:
+    # a bundle the driver cannot parse would crash-loop the new pods, and
+    # this wait — not the revision check — is what catches it.
+    - name: Wait for the controller rollout onto the carried CA bundle
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: csi-driver-controller
+        namespace: osac-csi
+      register: _controller_after_kubeconfig
+      until:
+        - >-
+          _controller_after_kubeconfig.resources[0].status.observedGeneration | default(0)
+          == _controller_after_kubeconfig.resources[0].metadata.generation | default(-1)
+        - _controller_after_kubeconfig.resources[0].status.updatedReplicas | default(0) >= 1
+        - _controller_after_kubeconfig.resources[0].status.availableReplicas | default(0) >= 1
+        - _controller_after_kubeconfig.resources[0].status.unavailableReplicas | default(0) == 0
+      retries: 30
+      delay: 5
+
+    - name: Assert the kubeconfig dispatch converged and carried the CA bundle
+      ansible.builtin.assert:
+        that:
+          - _driver_release_before_kubeconfig.status.revision == _driver_release_after_kubeconfig.status.revision
+          - "'0.1.1' in _driver_release_after_kubeconfig.status.chart"
+          - _ca_bundle_carried.resources | length == 1
+          - "'bundle.pem' in (_ca_bundle_carried.resources[0].data | default({}))"
+          - >-
+            (_ca_bundle_carried.resources[0].data['bundle.pem'] | default(''))
+            == _valid_ca_bundle.resources[0].data['bundle.pem']
+        fail_msg: >-
+          An explicit-kubeconfig dispatch must converge (revision unchanged) and carry the CA
+          bundle from the platform namespace into the driver namespace
+          (before={{ _driver_release_before_kubeconfig.status.revision | default('none') }},
+          after={{ _driver_release_after_kubeconfig.status.revision | default('none') }},
+          ca_bundle_found={{ _ca_bundle_carried.resources | default([]) | length }}).
+        success_msg: "Kubeconfig dispatch converged and carried the CA bundle"
+
+    - name: Reset the kubeconfig fact for subsequent scenarios
+      ansible.builtin.set_fact:
+        csi_driver_install_kubeconfig: ""
+
+
 # ── Test 4.11: A converged dispatch against a release whose controller
 # Deployment was manually deleted must treat the release as not converged
 # and force the Helm upgrade to recreate it. Without the force flag, Helm
@@ -943,6 +1096,7 @@
           after={{ _driver_release_after_recovery.status.revision | default('none') }},
           deployments={{ _deployment_after_recovery.resources | default([]) | length }}).
         success_msg: "Missing controller Deployment was recreated by the forced upgrade"
+
 
 # ── Test 5: A dispatched, chart-supported vendor with no live controller
 # Service on the hub -- fail-fast before the block (before any lock/Helm

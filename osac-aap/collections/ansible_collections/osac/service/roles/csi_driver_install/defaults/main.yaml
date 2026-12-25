@@ -94,9 +94,34 @@ csi_driver_install_fulfillment_credentials_client_secret_key: "client-secret"
 # ca-bundle ConfigMap. trust-manager writes it only into the platform
 # namespaces; the role copies this key from the platform namespace
 # (csi_driver_install_fulfillment_credentials_namespace) into the driver
-# namespace under the same name.
+# namespace under the same name — on the hub (main's OSAC-9391 fix) and on
+# the remote target (this PR's kubeconfig threading).
 csi_driver_install_fulfillment_ca_bundle_config_map: "ca-bundle"
 csi_driver_install_fulfillment_ca_bundle_key: "bundle.pem"
+
+# Path to a kubeconfig file for the cluster the driver installs on — the
+# install target. Empty (the default) uses the AAP execution environment's
+# default context, the hub, so on an SNO the driver lands where the
+# DataVolumes are. The Stage 2 Tenant call site passes the workload-cluster
+# kubeconfig resolved from OSAC_REMOTE_CLUSTER_KUBECONFIG, so on a
+# multicluster deployment the driver lands on the remote workload cluster
+# where the DataVolumes are created. The credential and CA-bundle reads
+# always use the hub context: their sources (the platform namespace secret
+# and the trust-manager bundle) only exist there.
+#
+# Nothing verifies that OSAC_REMOTE_CLUSTER_KUBECONFIG names a non-hub
+# cluster: a kubeconfig pointing back at the hub silently installs the
+# driver there through an unnecessary kubeconfig path. Real cluster-identity
+# enforcement belongs in the operator (it knows the hub's own identity) and
+# is deferred to OSAC-9317. Until then, the deployment configuration is
+# trusted to name the workload cluster.
+csi_driver_install_kubeconfig: ""
+
+# Skip TLS verification of the target cluster's API server when its serving
+# certificate is not signed for the kubeconfig's address (the ClusterOrder
+# HostedControlPlane pattern). The Tenant remote-cluster kubeconfig normally
+# carries a matching CA, so the default false validates normally.
+csi_driver_install_kubeconfig_insecure: false
 
 # Local-tier StorageClass creation is independent of Helm installation and
 # network-vendor enablement: LVMS has no vendor controller Service.

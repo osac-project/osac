@@ -225,8 +225,8 @@ spec:
             - name: OPENSHIFT_GROUP
               value: {{ $openshiftGroup | quote }}
             # The infrastructure admin sees the platform visibility class only.
-            # Every series carries the label, stamped by the remote-write job,
-            # and the gate injects the matcher into every selector so a crafted
+            # Every series carries the label, stamped at UWM scrape time, and
+            # the gate injects the matcher into every selector so a crafted
             # query cannot reach the provider class.
             - name: SCOPE_LABEL
               value: visibility

@@ -231,7 +231,7 @@ echo "checking the visibility stamp on every OSAC ServiceMonitor"
 # provider-class families (global.observability.collection.providerOnlyMetrics,
 # osac_metering_.*) are overridden to provider. A monitor missing the stamp would
 # leak provider series to the infrastructure admin, so require both relabelings
-# on every one of the nine scrape endpoints (the interval count above).
+# on every one of the ten scrape endpoints (the interval count above).
 require "${enabled_sms}" 'targetLabel: visibility'
 require "${enabled_sms}" 'replacement: platform'
 require "${enabled_sms}" 'replacement: provider'
@@ -266,6 +266,18 @@ extract_kind_name "${enabled}" ConfigMap observability-metrics-custom-allowlist 
 require "${allowlist_cm}" 'name: observability-metrics-custom-allowlist'
 require "${allowlist_cm}" 'namespace: open-cluster-management-observability'
 require "${allowlist_cm}" 'uwl_metrics_list.yaml: |'
+# The data key is a value (mcoa.allowlistKey), not a template literal: a
+# sandbox-time shape fix changes values only.
+allowlist_key_override="${TMP_DIR}/mcoa-allowlist-key.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" \
+  --set global.observability.mcoa.allowlistKey=metrics_list.yaml \
+  >"${allowlist_key_override}"
+allowlist_key_cm="${TMP_DIR}/mcoa-allowlist-key-only.yaml"
+extract_kind_name "${allowlist_key_override}" ConfigMap observability-metrics-custom-allowlist >"${allowlist_key_cm}"
+require "${allowlist_key_cm}" 'metrics_list.yaml: |'
+if grep -Fq 'uwl_metrics_list.yaml' "${allowlist_key_cm}"; then
+  fail "mcoa.allowlistKey must control the allowlist data key"
+fi
 require "${allowlist_cm}" 'names:'
 # Every family the OSAC ServiceMonitors expose must be forwarded or the MCO
 # side never sees it: the providers' own osac_ families...
@@ -782,9 +794,9 @@ spoke="${TMP_DIR}/spoke.yaml"
 # No profile is bound by default, so the baseline render keeps the fleet
 # collection untouched: no ScrapeConfig, no Placement.
 reject "${enabled}" 'kind: ScrapeConfig'
-reject "${enabled}" '^kind: Placement'
+reject "${enabled}" 'kind: Placement'
 reject "${disabled}" 'kind: ScrapeConfig'
-reject "${disabled}" '^kind: Placement'
+reject "${disabled}" 'kind: Placement'
 reject "${spoke}" 'name: osac-bmaas'
 python3 - "${spoke}" <<'PY'
 import re

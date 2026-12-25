@@ -5,7 +5,8 @@
 # custom ConfigMap over its built-in default list, so the families OSAC adds
 # extend the forward set without dropping ACM's existing matches). The exact
 # live ConfigMap name, namespace and key are deferred to sandbox verification,
-# so all three and the family list come from global.observability.mcoa.
+# so all three and the family list come from global.observability.mcoa; a
+# mismatch found at sandbox time is fixed in values, not in this template.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -14,7 +15,7 @@ metadata:
   labels:
     {{- include "osac.labels" . | nindent 4 }}
 data:
-  uwl_metrics_list.yaml: |
+  {{ $mcoa.allowlistKey }}: |
     names:
     {{- range $mcoa.forwardFamilies }}
     - {{ . | quote }}

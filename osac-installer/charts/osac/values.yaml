@@ -126,6 +126,11 @@ global:
         # Regexes joined with | into the federate match[]. An absent or empty
         # role collects nothing; the POC selection below is explicit and does
         # not imply that an empty list expands ACM's default collection.
+        # Hosted-control-plane families (hostedcluster_*,
+        # hosted_control_plane_*) are deliberately absent: hosted clusters
+        # have no verified label join, so the attribution recording rules
+        # cannot key them; they join this list only after a verified join
+        # source exists.
         platformProfiles:
           virt:
             - kubevirt_vmi_.*
@@ -133,7 +138,6 @@ global:
             - kube_persistentvolumeclaim_.*
           caas:
             - hypershift_.*
-            - xnu_.*
           bmaas:
             - metal3_.*
             - baremetalhost_.*
@@ -159,9 +163,10 @@ global:
       # the custom allowlist ConfigMap it reads. ACM merges the custom ConfigMap
       # over its built-in defaults, so the entries below extend the forward set
       # without dropping ACM's existing matches. The exact live ConfigMap name
-      # and key are deferred to sandbox verification; both are overridable.
+      # and key are deferred to sandbox verification; all three are overridable.
       allowlistConfigMap: observability-metrics-custom-allowlist
       allowlistNamespace: open-cluster-management-observability
+      allowlistKey: uwl_metrics_list.yaml
       # OSAC families to forward to MCO: the components' own osac_ series, the
       # event publisher's, the gRPC inbound_* interceptors, the console
       # WebSocket and quota enforcement series, the generic DAO duration, the

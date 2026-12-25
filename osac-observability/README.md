@@ -72,9 +72,10 @@ in prior sandbox findings.
   module: `kubevirt_vmi_*` (VM series keyed by the `name` label),
   `container_*` (launcher pod, keyed by the `pod` label), per-PVC series
   carrying `persistentvolumeclaim`, hosted-control-plane series by namespace,
-  and OSAC's own `osac_metering_*` provider families. The planned
-  `osac_*_owner_info` attribution/exporter series does not yet exist in this
-  repo; its name and allowlist entry are **DEFERRED (live)**.
+  and OSAC's own `osac_metering_*` provider families. The
+  `osac_{vm,volume,hosted_cluster}_owner_info` attribution series are exported
+  by the inventory exporter (Task 3) and forwarded with this allowlist entry;
+  live confirmation of the forwarded shape is **DEFERRED (live)**.
 
 ### 2. mTLS query contract for the admin gate
 

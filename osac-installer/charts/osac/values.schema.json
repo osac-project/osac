@@ -398,8 +398,7 @@
                           "kube_persistentvolumeclaim_.*"
                         ],
                         "caas": [
-                          "hypershift_.*",
-                          "xnu_.*"
+                          "hypershift_.*"
                         ],
                         "bmaas": [
                           "metal3_.*",
@@ -486,6 +485,11 @@
                   "type": "string",
                   "description": "Namespace holding the custom allowlist ConfigMap",
                   "default": "open-cluster-management-observability"
+                },
+                "allowlistKey": {
+                  "type": "string",
+                  "description": "Data key of the custom allowlist ConfigMap holding the forwarded-family list",
+                  "default": "uwl_metrics_list.yaml"
                 },
                 "forwardFamilies": {
                   "type": "array",

@@ -7,9 +7,9 @@
 
 // Package queryscope restricts a Prometheus query API request to allowed metric
 // visibility classes. It is the enforcement half of the provider/platform split:
-// the management cluster stamps a `visibility` label on every series at ingest,
-// and this package makes the label unavoidable for the persona that must not
-// see the other class.
+// the management cluster stamps a `visibility` label on every series at UWM
+// scrape time, and this package makes the label unavoidable for the persona that
+// must not see the other class.
 //
 // Every supported endpoint is rewritten, not just queries: /series, /labels and
 // /label/<name>/values leak metric and label names without a selector, so they

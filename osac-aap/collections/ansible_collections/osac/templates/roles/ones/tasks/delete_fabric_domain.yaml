@@ -1,0 +1,4 @@
+---
+# Not supported by the ONES fabric manager; see _unsupported.yaml.
+- name: Refuse delete_fabric_domain on ONES
+  ansible.builtin.include_tasks: _unsupported.yaml

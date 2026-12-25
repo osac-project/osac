@@ -1,0 +1,9 @@
+---
+# The only place that shapes osac_result.
+# Input: ones_result with any of backend_id, dhcp_lease {ip_address, mac_address}.
+- name: Return the result to OSAC
+  ansible.builtin.set_stats:
+    aggregate: false
+    per_host: false
+    data:
+      osac_result: "{{ ones_result | osac.templates.ones_contract_result }}"

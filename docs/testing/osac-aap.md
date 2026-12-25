@@ -119,6 +119,15 @@ in `osac-aap/Makefile`.
 - Netris transport unit tests: real HTTP transport and module subprocesses
   against a synthetic loopback provider; no live Netris login, so cookie
   refresh and live-provider compatibility remain unverified.
+- ONES Fabric Manager unit tests (`tests/unit/test_ones_contract.py`,
+  `tests/unit/test_ones_playbook.py`): the `osac.templates.ones` role and the
+  `aviz.ones` modules run through `playbook_osac_network_task.yml` in child
+  Ansible processes against the stateful in-process ONES double
+  `tests/unit/ones_fake.py`. They cover VirtualNetwork as an ONES tenant
+  (hashed name, owner marker, async create), Subnet, physical
+  NetworkAttachment, `query_dhcp_lease`, ExternalIPPool, ExternalIP,
+  ExternalIP attachment and NATGateway, with retryable and final errors. No
+  AAP, Kubernetes, switches or live ONES run.
 - Wire-contract unit tests: shared operator/AAP goldens against doubles and
   the CUDN planner; no deployed AAP, Kubernetes objects or provider execution.
 
@@ -192,6 +201,12 @@ only. Run the applicable integration tests separately for workflow behavior.
   end-to-end test verifies that AAP delivers the retryable `osac_error` to the
   operator and that the operator retries after the namespace becomes available.
   Follow-up: [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850).
+- ONES Fabric Manager: no live ONES, switch or Aviz Gateway runs in CI, and
+  the `ones` role is not in the network role coverage gate. The ONES FM
+  routes for capabilities O7–O9 (tenant on the gateway from creation, address
+  pools, per-address elastic IPs) are modelled by the double only until a
+  released ONES has them. Design and test plan:
+  [OSAC-8117](https://redhat.atlassian.net/browse/OSAC-8117).
 - Template publishing OAuth has unit and local mock-server coverage only; no
   deployed test proves AAP worker secret delivery or connectivity across
   Keycloak, AAP and Fulfillment. Track under

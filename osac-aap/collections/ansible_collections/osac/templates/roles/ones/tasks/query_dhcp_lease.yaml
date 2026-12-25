@@ -1,0 +1,79 @@
+---
+# The DHCP lease of a physical NetworkAttachment: the address ONES IPAM gave
+# the host in the tenant of the VirtualNetwork. Read-only. No address yet is
+# retryable. When ONES reports a MAC with the address it must be the interface
+# MAC (else retryable: the lease may still be for another NIC). The result's
+# mac_address is the input MAC.
+- name: Query the DHCP lease on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the interface of the attachment
+      ansible.builtin.set_fact:
+        _ones_att: "{{ osac_job_vars | osac.templates.ones_attachment_plan }}"
+
+    - name: Stop on an invalid attachment input
+      vars:
+        ones_fail:
+          message: "{{ _ones_att.error if _ones_att.error | length > 0 else 'ONES invalid task input: query_dhcp_lease needs a physical interface' }}"
+          retryable: false
+      when: _ones_att.kind != 'physical'
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+      vars:
+        ones_require_parents: [virtual_network, subnet]
+
+    - name: Build the object names
+      ansible.builtin.include_tasks: _names.yaml
+
+    - name: Read the address of the host in the tenant
+      aviz.ones.ones_tenant_info:
+        name: "{{ ones_names.tenant }}"
+        server: "{{ _ones_att.host_name }}"
+      register: _ones_ip
+
+    - name: Wait for the tenant
+      vars:
+        ones_fail:
+          message: "ONES tenant {{ ones_names.tenant }} does not exist yet. OSAC retries the task."
+          retryable: true
+      when: _ones_ip.tenant is none
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Stop when the tenant is not ours
+      vars:
+        ones_fail:
+          message: "ONES tenant {{ ones_names.tenant }} does not belong to this VirtualNetwork. OSAC does not retry."
+          retryable: false
+      when: ones_names.owner_marker not in (_ones_ip.tenant.description | default(''))
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Wait for the lease
+      vars:
+        ones_fail:
+          message: >-
+            ONES has no address for host {{ _ones_att.host_name }} in tenant {{ ones_names.tenant }} yet.
+            OSAC retries the task.
+          retryable: true
+      when: >-
+        _ones_ip.ip_address | length == 0
+        or (_ones_ip.mac_address | length > 0 and _ones_ip.mac_address != _ones_att.mac)
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Return the lease to OSAC
+      ansible.builtin.include_tasks: _publish.yaml
+      vars:
+        ones_result:
+          dhcp_lease:
+            ip_address: "{{ _ones_ip.ip_address }}"
+            mac_address: "{{ _ones_att.mac }}"
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

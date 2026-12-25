@@ -1,0 +1,59 @@
+---
+# Remove a NetworkAttachment from ONES. An overlay interface is a no-op. For a
+# physical interface the host leaves the tenant of the VirtualNetwork and, with
+# ONES_BM_PROVISIONING_TENANT set, joins that tenant again. A tenant or host
+# that is already gone is a success. Nothing is published.
+- name: Delete the NetworkAttachment from ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the interface of the attachment
+      ansible.builtin.set_fact:
+        _ones_att: "{{ osac_job_vars | osac.templates.ones_attachment_plan }}"
+
+    - name: Stop on an invalid attachment input
+      vars:
+        ones_fail:
+          message: "{{ _ones_att.error }}"
+          retryable: false
+      when: _ones_att.error | length > 0
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Skip an overlay interface
+      when: _ones_att.kind == 'overlay'
+      ansible.builtin.include_tasks: _noop.yaml
+      vars:
+        ones_noop: the Kubernetes manager unbinds an overlay attachment
+
+    - name: Take the host of a physical interface out of the tenant
+      when: _ones_att.kind == 'physical'
+      block:
+        - name: Check the settings
+          ansible.builtin.include_tasks: _settings.yaml
+          vars:
+            ones_require: [connection, fabric, bm_provisioning_tenant]
+
+        - name: Check the task input
+          ansible.builtin.include_tasks: _input.yaml
+          vars:
+            ones_require_parents: [virtual_network, subnet]
+
+        - name: Build the object names
+          ansible.builtin.include_tasks: _names.yaml
+
+        - name: Remove the host from the tenant
+          aviz.ones.ones_tenant_server:
+            tenant: "{{ ones_names.tenant }}"
+            server: "{{ _ones_att.host_name }}"
+            state: absent
+            owner_marker: "{{ ones_names.owner_marker }}"
+
+        - name: Put the host back on the provisioning tenant
+          when: ones_bm_provisioning_tenant | length > 0
+          aviz.ones.ones_tenant_server:
+            tenant: "{{ ones_bm_provisioning_tenant }}"
+            server: "{{ _ones_att.host_name }}"
+            state: present
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

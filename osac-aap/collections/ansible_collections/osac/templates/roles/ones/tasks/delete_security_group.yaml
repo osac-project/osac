@@ -1,0 +1,7 @@
+---
+# A SecurityGroup needs nothing from the ONES fabric: tenant isolation is the
+# VRF of the tenant. The Kubernetes manager enforces SecurityGroups for VMs.
+- name: Skip the SecurityGroup on ONES
+  ansible.builtin.include_tasks: _noop.yaml
+  vars:
+    ones_noop: ONES isolates tenants by VRF and has no per-port ACL API

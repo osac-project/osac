@@ -25,7 +25,7 @@ CREATED=true
 export ANSIBLE_INVENTORY_UNPARSED_WARNING=False ANSIBLE_LOCALHOST_WARNING=False
 INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"
 
-for target in network_task_playbook cudn_evpn netris_fabric; do
+for target in network_task_playbook cudn_evpn openperouter_evpn netris_fabric; do
   echo "=== ${target} ==="
   uv run ansible-playbook -e "ansible_python_interpreter=${INTERPRETER}" \
     "targets/${target}/tasks/baseline.yml" -e "@common_vars.yml"

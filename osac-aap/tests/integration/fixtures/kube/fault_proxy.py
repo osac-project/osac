@@ -3,7 +3,8 @@
 
 A real API server cannot be told to answer one request with a 503, a 409 or a
 dropped connection. This proxy forwards every request unchanged to the API
-server of a kubeconfig, with that kubeconfig's credentials, except the requests
+server of a kubeconfig, with that kubeconfig's credentials (a client certificate
+or a token), except the requests
 a test named in a fault. It holds no objects and never changes a forwarded
 request or response, so everything else stays the real API server.
 
@@ -51,20 +52,22 @@ import yaml
 HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "te", "upgrade", "proxy-connection", "host", "content-length"}
 
 
-def upstream_context(kubeconfig: dict, workdir: Path) -> tuple[str, int, ssl.SSLContext]:
-    """Host, port and TLS context of the current context of a kubeconfig."""
+def upstream_context(kubeconfig: dict, workdir: Path) -> tuple[str, int, ssl.SSLContext, dict]:
+    """Host, port, TLS context and credential headers of the current context of a kubeconfig."""
     current = next(c["context"] for c in kubeconfig["contexts"] if c["name"] == kubeconfig["current-context"])
     cluster = next(c["cluster"] for c in kubeconfig["clusters"] if c["name"] == current["cluster"])
     user = next(u["user"] for u in kubeconfig["users"] if u["name"] == current["user"])
     context = ssl.create_default_context(cadata=base64.b64decode(cluster["certificate-authority-data"]).decode())
     context.check_hostname = False
+    server = urlsplit(cluster["server"])
+    if "token" in user:
+        return server.hostname, server.port or 443, context, {"Authorization": f"Bearer {user['token']}"}
     cert, key = workdir / "client.crt", workdir / "client.key"
     cert.write_bytes(base64.b64decode(user["client-certificate-data"]))
     key.touch(mode=0o600)
     key.write_bytes(base64.b64decode(user["client-key-data"]))
     context.load_cert_chain(cert, key)
-    server = urlsplit(cluster["server"])
-    return server.hostname, server.port or 443, context
+    return server.hostname, server.port or 443, context, {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -137,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         srv = self.server
         connection = http.client.HTTPSConnection(srv.upstream_host, srv.upstream_port, context=srv.upstream_tls, timeout=60)
         try:
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS}
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS} | srv.upstream_headers
             connection.request(self.command, self.path, body=body or None, headers=headers)
             response = connection.getresponse()
             payload = response.read()
@@ -157,9 +160,9 @@ class Handler(BaseHTTPRequestHandler):
 class Proxy(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, host: str, port: int, context: ssl.SSLContext) -> None:
+    def __init__(self, host: str, port: int, context: ssl.SSLContext, headers: dict) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
-        self.upstream_host, self.upstream_port, self.upstream_tls = host, port, context
+        self.upstream_host, self.upstream_port, self.upstream_tls, self.upstream_headers = host, port, context, headers
         self.lock = threading.Lock()
         self.calls: list[list[str]] = []
         self.faults: list[dict] = []

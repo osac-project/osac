@@ -1,0 +1,8 @@
+---
+# Fixed by the openperouter_evpn manager design. The generic playbook accepts no
+# extra vars, so nothing here can be overridden at launch.
+
+# One kubeconfig file per VM-hosting cluster, named after the cluster.
+openperouter_evpn_clusters_dir: /var/run/secrets/osac/clusters
+
+openperouter_evpn_router_namespace: openperouter-system

@@ -1,0 +1,105 @@
+---
+# Inputs OSAC never sends fail as final before the cluster is contacted; a
+# cluster whose credential is missing or wrong, or whose API fails, is retried.
+- name: Run the tasks that never reach the cluster
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _route: openperouter_evpn serves secondary interfaces without a default route
+    _bad_route: {vm_services: {dhcp: kubernetes, default_route: true}}
+    ope_batch:
+      - {label: subnet-default-route, expect: final, search: "{{ _route }}", job: "{{ ope_jobs.create_subnet | combine(_bad_route) }}"}
+      - {label: attach-default-route, expect: final, search: "{{ _route }}", job: "{{ ope_jobs.apply_network_attachment | combine(_bad_route) }}"}
+      - label: subnet-fabric-dhcp
+        expect: final
+        search: "{{ _route }}"
+        job: "{{ ope_jobs.create_subnet | combine({'vm_services': {'dhcp': 'fabric', 'default_route': false}}) }}"
+      - label: subnet-vlan-segment
+        expect: final
+        search: network_segment.type must be evpn
+        job: "{{ ope_jobs.create_subnet | combine({'network_segment': {'type': 'vlan', 'vlan_id': 5}}) }}"
+
+- name: Check they never reached it
+  ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
+
+- name: Run the tasks for a wrong attachment segment or no cluster
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: attach-vlan-segment
+        expect: final
+        search: network_segment.type must be evpn
+        job: "{{ ope_jobs.apply_network_attachment | combine({'network_segment': {'type': 'vlan', 'vlan_id': 5}}) }}"
+      - label: vn-without-cluster
+        expect: final
+        search: cluster.id must be a
+        job: "{{ ope_jobs.create_virtual_network | dict2items | rejectattr('key', 'equalto', 'cluster') | items2dict }}"
+      - label: sg-cluster-outside-directory
+        expect: final
+        search: cluster.id must be a cluster name
+        job: "{{ ope_jobs.create_security_group | combine({'cluster': {'id': '../remote-access'}}) }}"
+
+- name: Check these never reached the cluster
+  ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
+
+- name: Run the tasks without an L3 VNI or a kubeconfig
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _no_vni: "{{ ope_vn | combine({'status': {}}) }}"
+    ope_batch:
+      - label: vn-without-l3vni
+        expect: final
+        search: "VirtualNetwork {{ ope_id.vn }} has no valid status.l3Vni"
+        job: "{{ ope_jobs.create_virtual_network | combine({'resource': _no_vni}) }}"
+      - label: subnet-without-l3vni
+        expect: final
+        search: "VirtualNetwork {{ ope_id.vn }} has no valid status.l3Vni"
+        job: "{{ ope_jobs.create_subnet | combine({'virtual_network': _no_vni}) }}"
+      - label: vn-without-kubeconfig
+        expect: retryable
+        error: No kubeconfig is available for cluster vm-cluster-2
+        job: "{{ ope_jobs.create_virtual_network | combine({'cluster': {'id': 'vm-cluster-2'}}) }}"
+      - label: vn-wrong-identity
+        expect: retryable
+        error: The kubeconfig of cluster wrong-identity does not authenticate as the service account osac-remote-access
+        job: "{{ ope_jobs.create_virtual_network | combine({'cluster': {'id': 'wrong-identity'}}) }}"
+
+- name: Check they never reached another cluster
+  ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
+
+- name: Run every delete task without a kubeconfig
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _missing: {expect: retryable, error: No kubeconfig is available for cluster vm-cluster-2}
+    _elsewhere: {cluster: {id: vm-cluster-2}}
+    ope_batch:
+      - "{{ _missing | combine({'label': 'vn-delete-no-kubeconfig', 'job': ope_jobs.delete_virtual_network | combine(_elsewhere)}) }}"
+      - "{{ _missing | combine({'label': 'subnet-delete-no-kubeconfig', 'job': ope_jobs.delete_subnet | combine(_elsewhere)}) }}"
+      - "{{ _missing | combine({'label': 'sg-delete-no-kubeconfig', 'job': ope_jobs.delete_security_group | combine(_elsewhere)}) }}"
+      - "{{ _missing | combine({'label': 'detach-no-kubeconfig', 'job': ope_jobs.delete_network_attachment | combine(_elsewhere)}) }}"
+
+- name: Check they never reached another cluster either
+  ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
+
+- name: Fail a request of the prerequisite checks
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - path: faults
+        body: {key: "GET /api/v1/nodes", status: 503, reason: ServiceUnavailable, message: LEAKED-BODY, sticky: true}
+
+- name: Run a task while the API fails
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: vn-api-failure
+        expect: retryable
+        search: '^openperouter_evpn create_virtual_network: step "Read the VM-capable nodes" failed.*; OSAC retries the task'
+        job: "{{ ope_jobs.create_virtual_network }}"
+
+- name: Check the message does not repeat the API's answer
+  ansible.builtin.assert: {that: "'LEAKED-BODY' not in sft_last.error.message", quiet: true}
+
+- name: Let the API work again
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: faults/clear}]

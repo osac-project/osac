@@ -1,0 +1,87 @@
+---
+# Run manager tasks at the same time, each through playbook_osac_network_task.yml
+# in a child ansible-playbook process, as AAP runs a networking job (-e @extravars).
+# Only the generic playbook's read of the resource on the hub is simulated.
+# Input: ope_batch, a list of
+#   {label, job, expect: success|final|retryable, error, search, playbook, env}
+#   job       osac_job_vars
+#   error     the exact osac_error message; search: a pattern it must match
+#   env       optional environment, over the default of the target
+#   playbook  optional, instead of files/run_task.yml
+# Output: ope_calls, the requests that reached the API server through the proxy;
+#         ope_outputs, the output of each job.
+- name: Clear the API audit
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: calls/clear}]
+
+- name: Give each job its launch extra vars
+  ansible.builtin.copy:
+    dest: "{{ sft.root }}/{{ item.label }}.json"
+    mode: "0600"
+    content: "{{ {'osac_job_vars': item.job} | to_json }}"
+  loop: "{{ ope_batch }}"
+  loop_control: {label: "{{ item.label }}"}
+
+# kubernetes.core caches API discovery in TMPDIR. A job pod starts without a
+# cache, so each job here gets a directory of its own.
+- name: Give each job an empty temporary directory
+  ansible.builtin.file:
+    path: "{{ sft.root }}/{{ item.label }}.tmp"
+    state: directory
+    mode: "0700"
+  loop: "{{ ope_batch }}"
+  loop_control: {label: "{{ item.label }}"}
+
+- name: Start the jobs
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../../common/run_network_provider_fixture.py"
+      - -i
+      - inventory/localhost.yml
+      - "{{ item.playbook | default('tests/integration/targets/openperouter_evpn/files/run_task.yml') }}"
+      - -e
+      - "@{{ sft.root }}/{{ item.label }}.json"
+    chdir: "{{ sft.repo }}"
+  environment: "{{ sft_child_env | combine({'TMPDIR': sft.root ~ '/' ~ item.label ~ '.tmp'}) | combine(item.env | default({})) }}"
+  async: 600
+  poll: 0
+  register: _ope_started
+  changed_when: false
+  loop: "{{ ope_batch }}"
+  loop_control: {label: "{{ item.label }}"}
+
+- name: Wait for the jobs
+  ansible.builtin.async_status:
+    jid: "{{ item.ansible_job_id }}"
+  register: _ope_done
+  until: (_ope_done.finished | default(0)) == 1
+  retries: 600
+  delay: 1
+  failed_when: false
+  loop: "{{ _ope_started.results }}"
+  loop_control: {label: "{{ item.item.label }}"}
+
+- name: Read the API audit
+  ansible.builtin.uri:
+    url: "{{ ce_proxy.url }}/__admin/calls"
+    use_proxy: false
+  register: _ope_audit
+
+- name: Keep the API audit
+  ansible.builtin.set_fact:
+    ope_calls: "{{ _ope_audit.json }}"
+    ope_outputs: "{{ _ope_done.results | map(attribute='stdout') }}"
+
+- name: Check each outcome
+  ansible.builtin.include_tasks: ../../network_task_playbook/tasks/parse_job.yaml
+  vars:
+    sft_label: "{{ _ope_job.0.label }}"
+    sft_raw: "{{ _ope_job.1 }}"
+    sft_expect: "{{ _ope_job.0.expect }}"
+    sft_message_search: "{{ ('^' ~ (_ope_job.0.error | regex_escape) ~ '$') if _ope_job.0.error is defined else _ope_job.0.search | default('.') }}"
+  loop: "{{ ope_batch | zip(_ope_done.results) | list }}"
+  loop_control:
+    loop_var: _ope_job
+    label: "{{ _ope_job.0.label }}"

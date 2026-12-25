@@ -1,0 +1,34 @@
+# Everything an administrator, OpenPERouter and KubeVirt put on a prepared
+# cluster. The webhooks have no rules, so the API server never calls them.
+{% for name, webhook, selector in [
+     ('ope-ipam-extensions', 'ipam-claims.k8s.cni.cncf.io', {}),
+     ('ope-kubemacpool', 'mutatevirtualmachines.kubemacpool.io', ope_mac_selector)] %}
+- apiVersion: admissionregistration.k8s.io/v1
+  kind: MutatingWebhookConfiguration
+  metadata: {name: {{ name }}}
+  webhooks:
+    - name: {{ webhook }}
+      admissionReviewVersions: [v1]
+      sideEffects: None
+      failurePolicy: Ignore
+      clientConfig: {url: "https://127.0.0.1:1/"}
+      namespaceSelector: {{ selector | to_json }}
+{% endfor %}
+{% for node in ope_nodes %}
+- apiVersion: network.openperouter.io/v1alpha1
+  kind: Underlay
+  metadata: {name: osac-secondary-{{ node }}, namespace: openperouter-system}
+  spec: {asn: 64512, nodeSelector: {matchLabels: {kubernetes.io/hostname: {{ node }}}}}
+- apiVersion: network.openperouter.io/v1alpha1
+  kind: RouterNodeConfigurationStatus
+  metadata: {name: {{ node }}, namespace: openperouter-system}
+  status:
+    conditions:
+      - {type: Ready, status: "True", reason: ConfigurationSuccessful}
+      - {type: Degraded, status: "False", reason: ConfigurationSuccessful}
+    failedResources: []
+{% endfor %}
+- apiVersion: operator.openshift.io/v1
+  kind: Network
+  metadata: {name: cluster}
+  spec: {useMultiNetworkPolicy: true}

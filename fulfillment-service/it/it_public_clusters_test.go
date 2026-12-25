@@ -37,7 +37,6 @@ var _ = Describe("Public clusters", Label("area:caas"), func() {
 		privateClustersClient privatev1.ClustersClient
 		instanceTypesClient   privatev1.BareMetalInstanceTypesClient
 		templatesClient       privatev1.ClusterTemplatesClient
-		networkClassID        string
 		bmitName              string
 		templateId            string
 		network               resourceNetworkFixture
@@ -46,16 +45,13 @@ var _ = Describe("Public clusters", Label("area:caas"), func() {
 	BeforeEach(func() {
 		// Create a context:
 		ctx = context.Background()
-		// Public cluster requests validate the canonical networking Hub even when
-		// the request does not specify a subnet or SecurityGroup.
-		networkClassID = createNetworkClassFixture(ctx)
 
 		// Create the clients:
 		clustersClient = publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		privateClustersClient = privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		network = createNetworkInClassFixture(ctx, usersGroup, "", networkClassID)
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		// Create a bare metal instance type for testing:
 		bmitName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])
@@ -481,7 +477,7 @@ var _ = Describe("Public clusters", Label("area:caas"), func() {
 	It("Can create a cluster with explicit version", func() {
 		// Bare-metal workers require the selected version to have a DiskImage.
 		image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
-		network := createNetworkInClassFixture(ctx, usersGroup, "", networkClassID)
+		network := createNetworkFixture(ctx, usersGroup, "")
 		cvClient := privatev1.NewClusterVersionsClient(tool.InternalView().AdminConn())
 		version := nextCVVersion()
 		cvResponse, err := cvClient.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{

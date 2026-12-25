@@ -77,7 +77,6 @@ type FunctionBuilder struct {
 type function struct {
 	logger                *slog.Logger
 	hubCache              controllers.HubCache
-	networkingHubReader   controllers.NetworkingHubReader
 	networkingCleanup     controllers.ClusterNetworkingCleanup
 	clustersClient        privatev1.ClustersClient
 	recordOrderActivity   func(context.Context, string, string) error
@@ -167,13 +166,6 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 			return reply.GetComplete(), err
 		},
 	}
-	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
-	}
 	result = object.run
 	return
 }
@@ -190,17 +182,12 @@ func (r *function) run(ctx context.Context, cluster *privatev1.Cluster) error {
 	} else {
 		err = t.update(ctx)
 	}
-	var hubResolutionRetryErr error
+	var reconcileRetryErr error
 	if err != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
-		if !handled {
-			if !controllers.IsRequeueable(err) {
-				return err
-			}
-			hubResolutionRetryErr = err
-		} else if retry {
-			hubResolutionRetryErr = err
+		if !controllers.IsRequeueable(err) {
+			return err
 		}
+		reconcileRetryErr = err
 		err = nil
 	}
 	// Calculate which fields the reconciler actually modified and use a field mask
@@ -220,7 +207,7 @@ func (r *function) run(ctx context.Context, cluster *privatev1.Cluster) error {
 	if err != nil {
 		return err
 	}
-	return hubResolutionRetryErr
+	return reconcileRetryErr
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -895,20 +882,6 @@ func observedClusterOrderName(order *osacv1alpha1.ClusterOrder) string {
 
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.cluster.GetStatus().GetHub()
-	if t.hasNetworkAttachments() {
-		if t.r.networkingHubReader == nil {
-			return controllers.ErrCanonicalHubUnavailable
-		}
-		resolution, err := controllers.ResolveResourceNetworkingHub(ctx, t.r.networkingHubReader, t.hubId)
-		if err != nil {
-			return err
-		}
-		t.hubId = resolution.HubID
-		t.hubNamespace = resolution.Namespace
-		t.hubClient = resolution.Client
-		t.r.logger.DebugContext(ctx, "Selected canonical networking hub", slog.String("id", t.hubId))
-		return nil
-	}
 	if t.hubId == "" {
 		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
 		if err != nil {
@@ -988,18 +961,6 @@ func (t *task) setFailed(err error) {
 		privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING,
 		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		"ValidationFailed",
-		err.Error(),
-	)
-}
-
-func (t *task) setPending(err error) {
-	if !t.cluster.HasStatus() {
-		t.cluster.SetStatus(&privatev1.ClusterStatus{})
-	}
-	t.updateCondition(
-		privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-		"ResourcesUnavailable",
 		err.Error(),
 	)
 }

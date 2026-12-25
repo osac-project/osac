@@ -28,13 +28,13 @@ in a mode-`0600` Helm values file under `.tmp/`. It is reused on reruns and
 `destroy` removes it with the fixture workspace.
 
 Use a fresh Kind cluster when changing the networking configuration because the
-installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
+operator refuses other network managers while networking resources exist. `prepare` deploys the provider fixtures
 as part of the environment; `run` exercises the selected configuration through
 the networking Ginkgo suite. The default run also checks that disabled
 provisioning creates tenant defaults without AWX manager jobs. The standard
 runner accepts `cluster`, `networking`, `shared`, `bmaas`, and `vmaas`;
 `make run` passes the Ginkgo label filter to every selected package. Consumer
-cases use the installed NetworkClass to skip profiles they do not support.
+cases use the configured network managers to skip profiles they do not support.
 
 Pull-request CI invokes the existing `it-caas` workflow with Docker for the
 default regression and for each networking override. The two enabled runs

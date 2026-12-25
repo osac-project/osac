@@ -3,4 +3,7 @@ name: osac-metering
 description: OSAC Metering Service — collects metered events from OSAC tenant resource usage
 type: application
 version: 0.0.0
+annotations:
+  maintainer: "Red Hat cloud extensions (OSAC) Team <ecoeng-sovereign-cloud@redhat.com>"
+  summary: "Red Hat cloud extensions Metering Chart"
 appVersion: "0.0.0"

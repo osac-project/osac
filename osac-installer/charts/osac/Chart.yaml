@@ -3,6 +3,9 @@ name: osac
 description: Open Sovereign AI Cloud
 type: application
 version: 0.0.1
+annotations:
+  maintainer: "Red Hat cloud extensions (OSAC) Team <ecoeng-sovereign-cloud@redhat.com>"
+  summary: "Red Hat cloud extensions - Tech Preview"
 
 dependencies:
   - name: osac-operator-crds

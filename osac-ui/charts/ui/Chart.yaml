@@ -3,4 +3,7 @@ name: osac-ui
 description: OSAC UI
 type: application
 version: 0.0.0
+annotations:
+  maintainer: "Red Hat cloud extensions (OSAC) Team <ecoeng-sovereign-cloud@redhat.com>"
+  summary: "Red Hat cloud extensions UI Chart"
 appVersion: 0.0.0

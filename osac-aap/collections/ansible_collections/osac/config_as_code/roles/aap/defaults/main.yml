@@ -4,3 +4,6 @@
 # everywhere else, even if PUREFB_API/PUREFB_URL happen to be present in the
 # config-as-code environment.
 aap_flashblade_admin_enabled: false
+
+aap_nico_enabled: false
+aap_nico_credentials_secret_name: "{{ lookup('ansible.builtin.env', 'AAP_NICO_CREDENTIALS_SECRET', default='aap-nico-credentials') }}"

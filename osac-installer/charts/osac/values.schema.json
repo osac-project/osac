@@ -1844,6 +1844,11 @@
               "description": "Secret key containing the remote cluster kubeconfig.",
               "default": "kubeconfig"
             },
+            "nicoCredentialsSecretName": {
+              "type": "string",
+              "description": "Secret name that carries the bmf.nico OAuth configuration to AAP config-as-code.",
+              "default": "aap-nico-credentials"
+            },
             "eeImagePull": {
               "type": "string",
               "description": "Execution environment image pull specification for config-as-code"
@@ -2817,11 +2822,11 @@
         },
         "nico": {
           "type": "object",
-          "description": "NICo Machine inventory for BMaaS.",
+          "description": "NICo Machine inventory and shared OAuth identity for bare-metal provisioning.",
           "properties": {
             "enabled": { "type": "boolean", "default": false },
             "url": { "type": "string", "description": "NICo REST API base URL." },
-            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
+            "org": { "type": "string", "description": "NICo organization for BMF inventory and AAP provisioning." },
             "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
             "hostClass": { "type": "string", "default": "nico" },
             "credentials": {

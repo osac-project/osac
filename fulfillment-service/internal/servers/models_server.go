@@ -159,6 +159,7 @@ func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListReq
 		if err := s.outMapper.Copy(ctx, item, items[i]); err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 		}
+		setPublicModelPlacementLabelSelector(items[i])
 		if !statusFresh {
 			markModelCatalogStatusUnavailable(items[i])
 		}
@@ -166,6 +167,28 @@ func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListReq
 	return publicv1.ModelsListResponse_builder{
 		Size: privateResponse.GetSize(), Total: privateResponse.GetTotal(), Items: items,
 	}.Build(), nil
+}
+
+// ListPlacementClusters returns the names of the eligible placement clusters. PlacementClusters.List returns the same
+// clusters as full objects.
+func (s *ModelsServer) ListPlacementClusters(ctx context.Context,
+	_ *publicv1.ModelsListPlacementClustersRequest) (*publicv1.ModelsListPlacementClustersResponse, error) {
+	response, err := s.delegate.ListPlacementClusters(withPublicAPIView(ctx), &privatev1.ModelsListPlacementClustersRequest{})
+	if err != nil {
+		return nil, err
+	}
+	return publicv1.ModelsListPlacementClustersResponse_builder{Clusters: response.GetClusters()}.Build(), nil
+}
+
+// ListLocations preserves the deprecated Models RPC for clients that still use its older response field.
+func (s *ModelsServer) ListLocations(ctx context.Context,
+	_ *publicv1.ModelsListLocationsRequest) (*publicv1.ModelsListLocationsResponse, error) {
+	//nolint:staticcheck // The public deprecated RPC delegates to its private counterpart.
+	response, err := s.delegate.ListLocations(withPublicAPIView(ctx), &privatev1.ModelsListLocationsRequest{})
+	if err != nil {
+		return nil, err
+	}
+	return publicv1.ModelsListLocationsResponse_builder{Locations: response.GetLocations()}.Build(), nil
 }
 
 func parseModelListOrder(order string) (descending bool, err error) {
@@ -202,6 +225,7 @@ func (s *ModelsServer) Get(ctx context.Context, request *publicv1.ModelsGetReque
 	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), object); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
+	setPublicModelPlacementLabelSelector(object)
 	if !s.catalogStatusIsFresh(ctx) {
 		markModelCatalogStatusUnavailable(object)
 	}
@@ -258,6 +282,7 @@ func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreat
 	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), publicObject); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
+	setPublicModelPlacementLabelSelector(publicObject)
 	return publicv1.ModelsCreateResponse_builder{Object: publicObject}.Build(), nil
 }
 
@@ -302,11 +327,14 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), publicObject); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
+	setPublicModelPlacementLabelSelector(publicObject)
 	return publicv1.ModelsUpdateResponse_builder{Object: publicObject}.Build(), nil
 }
 
 func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDeleteRequest) (*publicv1.ModelsDeleteResponse, error) {
-	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), privatev1.ModelsDeleteRequest_builder{Id: request.GetId()}.Build())
+	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), privatev1.ModelsDeleteRequest_builder{
+		Id: request.GetId(), ResourceVersion: request.GetResourceVersion(),
+	}.Build())
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +342,7 @@ func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDelet
 	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), publicObject); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
+	setPublicModelPlacementLabelSelector(publicObject)
 	return publicv1.ModelsDeleteResponse_builder{Object: publicObject}.Build(), nil
 }
 
@@ -350,7 +379,7 @@ func validateOSACModel(model *publicv1.Model) error {
 			return status.Error(codes.InvalidArgument, "spec.main.image must not contain whitespace")
 		}
 	}
-	if err := validateModelPlacement(spec); err != nil {
+	if err := normalizeAndValidateModelPlacement(spec); err != nil {
 		return err
 	}
 	if !defaultOSACModelRollout(spec.GetRollout()) {
@@ -359,10 +388,30 @@ func validateOSACModel(model *publicv1.Model) error {
 	return nil
 }
 
-// validateModelPlacement checks that the placement names at least one cluster, and that every reference has an id
-// or a name.
-func validateModelPlacement(spec *publicv1.ModelSpec) error {
-	references := spec.GetPlacement().GetClusters()
+// normalizeAndValidateModelPlacement converts the supported selector into cluster references and checks that every
+// reference has an id or a name.
+func normalizeAndValidateModelPlacement(spec *publicv1.ModelSpec) error {
+	placement := spec.GetPlacement()
+	if placement == nil {
+		return status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
+	}
+	if selector := placement.GetLabelSelector(); selector != nil {
+		names, err := publicModelPlacementNames(selector)
+		if err != nil {
+			return err
+		}
+		references := placement.GetClusters()
+		if len(references) == 0 {
+			for _, name := range names {
+				references = append(references, publicv1.PlacementClusterReference_builder{Name: name}.Build())
+			}
+			placement.SetClusters(references)
+		} else if !placementReferencesMatchNames(references, names) {
+			return status.Error(codes.InvalidArgument, "spec.placement clusters and label_selector must identify the same clusters")
+		}
+		placement.SetLabelSelector(nil)
+	}
+	references := placement.GetClusters()
 	if len(references) == 0 {
 		return status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
 	}
@@ -372,6 +421,97 @@ func validateModelPlacement(spec *publicv1.ModelSpec) error {
 		}
 	}
 	return nil
+}
+
+func publicModelPlacementNames(selector *publicv1.ModelLabelSelector) ([]string, error) {
+	expressions := make([]modelPlacementSelectorRequirement, 0, len(selector.GetMatchExpressions()))
+	for _, expression := range selector.GetMatchExpressions() {
+		expressions = append(expressions, modelPlacementSelectorRequirement{
+			key: expression.GetKey(), operator: expression.GetOperator(), values: expression.GetValues(),
+		})
+	}
+	return modelPlacementSelectorNames(selector.GetMatchLabels(), expressions)
+}
+
+type modelPlacementSelectorRequirement struct {
+	key      string
+	operator string
+	values   []string
+}
+
+func modelPlacementSelectorNames(matchLabels map[string]string, expressions []modelPlacementSelectorRequirement) ([]string, error) {
+	var names []string
+	switch {
+	case len(matchLabels) == 1 && matchLabels["name"] != "" && len(expressions) == 0:
+		names = []string{matchLabels["name"]}
+	case len(matchLabels) == 0 && len(expressions) == 1 && expressions[0].key == "name" &&
+		expressions[0].operator == "In" && len(expressions[0].values) > 0:
+		names = slices.Clone(expressions[0].values)
+	default:
+		return nil, status.Error(codes.InvalidArgument,
+			"spec.placement.label_selector must contain one name match label or one name In requirement")
+	}
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if name == "" {
+			return nil, status.Error(codes.InvalidArgument, "spec.placement.label_selector cluster names must not be empty")
+		}
+		if _, ok := seen[name]; ok {
+			return nil, status.Errorf(codes.InvalidArgument, "spec.placement cluster %q appears more than once", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return names, nil
+}
+
+func placementReferencesMatchNames(references []*publicv1.PlacementClusterReference, names []string) bool {
+	if len(references) != len(names) {
+		return false
+	}
+	referenceNames := make([]string, 0, len(references))
+	for _, reference := range references {
+		if reference.GetName() == "" {
+			return false
+		}
+		referenceNames = append(referenceNames, reference.GetName())
+	}
+	return placementNamesMatch(referenceNames, names)
+}
+
+func placementNamesMatch(referenceNames, names []string) bool {
+	if len(referenceNames) != len(names) {
+		return false
+	}
+	nameSet := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		nameSet[name] = struct{}{}
+	}
+	for _, name := range referenceNames {
+		if _, ok := nameSet[name]; !ok {
+			return false
+		}
+		delete(nameSet, name)
+	}
+	return len(nameSet) == 0
+}
+
+func setPublicModelPlacementLabelSelector(model *publicv1.Model) {
+	placement := model.GetSpec().GetPlacement()
+	if placement == nil || len(placement.GetClusters()) == 0 {
+		return
+	}
+	names := make([]string, 0, len(placement.GetClusters()))
+	for _, cluster := range placement.GetClusters() {
+		if cluster.GetName() == "" {
+			return
+		}
+		names = append(names, cluster.GetName())
+	}
+	placement.SetLabelSelector(publicv1.ModelLabelSelector_builder{
+		MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{
+			publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: "In", Values: names}.Build(),
+		},
+	}.Build())
 }
 
 // validateModelReplicaStrategy checks that exactly one of fixed replicas and

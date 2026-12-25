@@ -112,10 +112,35 @@ message ModelsUpdateResponse {
 
 message ModelsDeleteRequest {
   string id = 1;
+  // Expected version: when nonzero, delete fails with Aborted unless it
+  // matches the current metadata.version. Zero skips the check.
+  int32 resource_version = 2;
 }
 
 message ModelsDeleteResponse {
   Model object = 1;
+}
+
+// Request of ListLocations (P7). Empty. ListLocations is deprecated: use
+// ListPlacementClusters.
+message ModelsListLocationsRequest {}
+
+// Response of ListLocations (P7). ListLocations is deprecated: use
+// ListPlacementClusters.
+message ModelsListLocationsResponse {
+  // Despite the name, cluster names, not `location` labels: the same list as
+  // ModelsListPlacementClustersResponse.clusters.
+  repeated string locations = 1;
+}
+
+// Request of ListPlacementClusters. Empty.
+message ModelsListPlacementClustersRequest {}
+
+// Response of ListPlacementClusters.
+message ModelsListPlacementClustersResponse {
+  // Sorted names of eligible placement clusters, which are the values a
+  // model's `name In [...]` placement selector takes.
+  repeated string clusters = 1;
 }
 
 message ModelsSignalRequest {
@@ -164,6 +189,20 @@ service Models {
       delete: "/api/private/v1/models/{id}"
       response_body: "object"
     };
+  }
+
+  // Lists the names of the eligible placement clusters, the values a model's
+  // `name In [...]` placement selector takes. PlacementClusters.List returns
+  // the same clusters as full objects.
+  rpc ListPlacementClusters(ModelsListPlacementClustersRequest) returns (ModelsListPlacementClustersResponse) {
+    option (google.api.http) = {get: "/api/private/v1/models:listPlacementClusters"};
+  }
+
+  // Deprecated: use ListPlacementClusters. Despite its name, this returns
+  // cluster names, not values of the `location` label.
+  rpc ListLocations(ModelsListLocationsRequest) returns (ModelsListLocationsResponse) {
+    option deprecated = true;
+    option (google.api.http) = {get: "/api/private/v1/models:listLocations"};
   }
 
   // Signals the model after an asynchronous operation changes its state.

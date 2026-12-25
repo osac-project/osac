@@ -19,6 +19,10 @@ FROM quay.io/openshift/origin-cli:4.20.0@sha256:a983a2865a8c82fad779eb362f45e31d
 # The shipped E2E fixtures create resources through the osac CLI.
 # Build it from the same source tree so the image and the checked-out tests
 # agree on the client behavior.
+#
+# The Go builder follows the upstream tag so Red Hat toolchain updates are
+# picked up automatically; only the runtime bases below are digest-pinned.
+# When the runtime base changes, regenerate tests/conformance/rpms.lock.yaml.
 FROM registry.access.redhat.com/ubi9/go-toolset:1.27 AS osac
 
 # Create the output directory as root, then build as the image's non-root
@@ -37,7 +41,7 @@ RUN GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/osac ./c
 
 # The builder carries the compilers needed to build source distributions on
 # architectures without a manylinux wheel.
-FROM registry.access.redhat.com/ubi9/python-312:latest AS builder
+FROM registry.access.redhat.com/ubi9/python-312:latest@sha256:8af138138d662b4a48329dcc7ea681390d0dad4b8b4e91beddcf89d089b552d8 AS builder
 
 # The base image runs as UID 1001, which cannot write the work directory that
 # the build creates as root. Build as root here only; the runtime stage drops
@@ -47,20 +51,43 @@ USER 0
 WORKDIR /opt/osac
 
 COPY pyproject.toml ./
+COPY tests/conformance/requirements.txt ./requirements.txt
+COPY tests/conformance/requirements-build.txt ./requirements-build.txt
 COPY tests ./tests
-RUN python3 -m pip install --no-cache-dir --no-compile --prefix=/runtime .
+
+# The build backend is installed in the builder's system environment so the
+# project can be installed without build isolation fetching unpinned packages.
+RUN python3 -m pip install --no-cache-dir --require-hashes \
+    -r requirements-build.txt
+
+# Runtime dependencies and the project itself are installed from locked,
+# hash-verified requirements; pip never resolves a floating dependency here.
+RUN python3 -m pip install --no-cache-dir --no-compile --require-hashes --no-deps \
+    --prefix=/runtime -r requirements.txt
+
+RUN python3 -m pip install --no-cache-dir --no-compile --no-deps --no-build-isolation \
+    --prefix=/runtime .
 
 # The runtime is the minimal UBI 9 Python base, not a builder image.
-FROM registry.access.redhat.com/ubi9/python-312-minimal:latest
+FROM registry.access.redhat.com/ubi9/python-312-minimal:latest@sha256:3b1420c115a2f9030683f9faf34c360b40ff17222690a0d764c9de4f71064be3 \
+    AS runtime
 
 # The release the image tests. ``osac-conformance run`` refuses an image whose
 # label or tag disagrees with ``osacRelease`` and the installed release.
 ARG OSAC_RELEASE=""
 LABEL org.osac.conformance.release="${OSAC_RELEASE}"
 
-# The Netris VMaaS preflight inspects the runner's route table.
+# Copy the locked Python runtime before the OS package transaction. The
+# installer uses PyYAML from this environment to parse the checksum-verified
+# RPM lockfile and installs the exact closure without repository resolution.
+COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/
+COPY tests/conformance/rpms.lock.yaml /tmp/rpms.lock.yaml
+COPY tests/conformance/install-rpms.py /tmp/install-rpms.py
 USER 0
-RUN microdnf install -y iproute && microdnf clean all
+RUN PYTHONPATH=/opt/app-root/lib/python3.12/site-packages \
+    /opt/app-root/bin/python /tmp/install-rpms.py /tmp/rpms.lock.yaml \
+    && rm -f /tmp/rpms.lock.yaml /tmp/install-rpms.py \
+    && mkdir -p /results && chown 1001:0 /results
 USER 1001
 
 # The suite reads its own image digest from the container runtime socket. Any
@@ -79,13 +106,6 @@ USER 1001
 # Set OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST and
 # OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE to skip the socket lookups entirely. An
 # explicit release that disagrees with the image label or tag is refused.
-# Run as root only to install; the entrypoint runs as UID 1001.
-USER 0
-
-# The shipped E2E suites use ssh and ssh-keygen on the runner.
-RUN microdnf install -y openssh-clients && microdnf clean all
-
-COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=grpcurl /bin/grpcurl /usr/local/bin/grpcurl
 COPY --from=oc /usr/bin/oc /usr/local/bin/oc
@@ -115,7 +135,7 @@ COPY --chown=1001:0 tests/e2e /tests/e2e
 # The conformance test tree must import from /tests/conformance/tests, not as
 # ``tests.*``: removing its root __init__.py leaves the installed tests
 # package untouched for the E2E helpers.
-RUN rm -f /tests/conformance/tests/__init__.py && mkdir -p /results && chown 1001:0 /results
+RUN rm -f /tests/conformance/tests/__init__.py
 
 WORKDIR /
 

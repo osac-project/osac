@@ -1,0 +1,25 @@
+# Input for konflux-ci/rpm-lockfile-prototype. Regenerate
+# tests/conformance/rpms.lock.yaml whenever this file, tests/conformance/ubi.repo,
+# or the runtime stage's base image changes:
+#
+# From tests/conformance:
+#   podman run --rm -v "${PWD}:/work:Z" \
+#     localhost/rpm-lockfile-prototype:latest \
+#     --outfile=rpms.lock.yaml rpms.in.yaml
+#
+# Build localhost/rpm-lockfile-prototype from
+# https://github.com/konflux-ci/rpm-lockfile-prototype first.
+contentOrigin:
+  repofiles:
+    - ubi.repo
+packages:
+  - iproute
+  - openssh-clients
+arches:
+  - x86_64
+installWeakDeps: false
+noSources: true
+context:
+  containerfile:
+    file: Containerfile
+    stageName: runtime

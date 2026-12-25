@@ -10,6 +10,7 @@ interface NetworkFieldsProps {
   externalIpAttachmentName: string;
   isDisabled?: boolean;
   autoExternalIpHelperText?: string;
+  autoSelectSingleSecurityGroup?: boolean;
 }
 
 const NetworkFields = ({
@@ -17,6 +18,7 @@ const NetworkFields = ({
   externalIpAttachmentName,
   isDisabled = false,
   autoExternalIpHelperText,
+  autoSelectSingleSecurityGroup = false,
 }: NetworkFieldsProps) => {
   const { t } = useTranslation();
 
@@ -27,7 +29,11 @@ const NetworkFields = ({
       </Content>
       <ProvisioningField name={networkAttachmentName}>
         {({ valueName, isDisabled: fieldIsDisabled }) => (
-          <NetworkAttachmentFields name={valueName} isDisabled={isDisabled || fieldIsDisabled} />
+          <NetworkAttachmentFields
+            name={valueName}
+            isDisabled={isDisabled || fieldIsDisabled}
+            autoSelectSingleSecurityGroup={autoSelectSingleSecurityGroup}
+          />
         )}
       </ProvisioningField>
       <Divider />

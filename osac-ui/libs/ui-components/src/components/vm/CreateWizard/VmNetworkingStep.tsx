@@ -14,6 +14,7 @@ export const VmNetworkingStep = () => {
           <NetworkFields
             networkAttachmentName="spec.networking.networkAttachment"
             externalIpAttachmentName="spec.networking.autoExternalIpAttachment"
+            autoSelectSingleSecurityGroup
             autoExternalIpHelperText={t(
               'Automatically provision an external IP for this virtual machine.',
             )}

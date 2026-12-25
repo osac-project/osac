@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Alert, Button, FormGroup } from '@patternfly/react-core';
 import { MultiTypeaheadSelect, type MultiTypeaheadSelectOption } from '@patternfly/react-templates';
 import { useField } from 'formik';
@@ -13,11 +13,13 @@ import { securityGroupFilterForVirtualNetworkList } from '../../networking/netwo
 
 interface SecurityGroupsMultiSelectFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;
+  autoSelectSingleOption?: boolean;
 }
 
 const SecurityGroupsMultiSelectField = ({
   name,
   virtualNetworkName,
+  autoSelectSingleOption = false,
   isDisabled = false,
 }: SecurityGroupsMultiSelectFieldProps) => {
   const { t } = useTranslation();
@@ -31,6 +33,7 @@ const SecurityGroupsMultiSelectField = ({
   const {
     data: securityGroupsData,
     isLoading: securityGroupsLoading,
+    isFetching: securityGroupsFetching,
     error: securityGroupsError,
     refetch: refetchSecurityGroups,
   } = useListResource(SecurityGroups, securityGroupFilter ? { filter: securityGroupFilter } : {}, {
@@ -38,6 +41,67 @@ const SecurityGroupsMultiSelectField = ({
   });
 
   const securityGroups = useMemo(() => securityGroupsData?.items ?? [], [securityGroupsData]);
+  const autoSelectionAttempt = useRef({ virtualNetworkId: '', attempted: false });
+
+  useEffect(() => {
+    if (!autoSelectSingleOption) {
+      return;
+    }
+
+    if (!virtualNetworkId) {
+      autoSelectionAttempt.current = { virtualNetworkId: '', attempted: false };
+      return;
+    }
+
+    if (autoSelectionAttempt.current.virtualNetworkId !== virtualNetworkId) {
+      autoSelectionAttempt.current = { virtualNetworkId, attempted: false };
+    }
+
+    if (
+      autoSelectionAttempt.current.attempted ||
+      securityGroupsLoading ||
+      securityGroupsFetching ||
+      securityGroupsError ||
+      !securityGroupsData
+    ) {
+      return;
+    }
+
+    const selectedGroups = sgField.value ?? [];
+    if (selectedGroups.length > 0) {
+      // A selection from the current list is an intentional existing value. If
+      // it is stale after a network change, wait for the network field to clear
+      // it before deciding whether this network has a sole selectable group.
+      const selectionMatchesCurrentNetwork = selectedGroups.every((selected) =>
+        securityGroups.some((group) => group.id === selected.id),
+      );
+      if (selectionMatchesCurrentNetwork) {
+        autoSelectionAttempt.current.attempted = true;
+      }
+      return;
+    }
+
+    autoSelectionAttempt.current.attempted = true;
+    if (securityGroupsData.total !== 1 || securityGroups.length !== 1) {
+      return;
+    }
+
+    const [soleGroup] = securityGroups;
+    void sgHelpers.setValue(
+      [{ id: soleGroup.id, name: soleGroup.metadata?.name ?? soleGroup.id }],
+      false,
+    );
+  }, [
+    autoSelectSingleOption,
+    securityGroups,
+    securityGroupsData,
+    securityGroupsError,
+    securityGroupsFetching,
+    securityGroupsLoading,
+    sgField.value,
+    sgHelpers,
+    virtualNetworkId,
+  ]);
 
   const securityGroupOptions = useMemo(
     () =>

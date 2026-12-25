@@ -30,6 +30,11 @@ fail() {
   echo "ERROR: $*" >&2
   exit 1
 }
+# jsonpath splits field names on '.', so a data key's dot must be escaped or
+# the read looks up nested fields and returns nothing.
+escape_jsonpath_key() {
+  printf '%s' "${1//./\\.}"
+}
 
 if [ "${enabled}" != "true" ]; then
   echo "observability is disabled; skipping prerequisites"
@@ -86,7 +91,7 @@ if ! oc get configmap "${ca_configmap}" -n "${namespace}" >/dev/null 2>&1; then
   fail "observability MCO CA ConfigMap \"${ca_configmap}\" was not found in namespace \"${namespace}\""
 fi
 if ! key_output=$(oc get configmap "${ca_configmap}" -n "${namespace}" \
-    -o "jsonpath={.data.${ca_key}}" 2>&1); then
+    -o "jsonpath={.data.$(escape_jsonpath_key "${ca_key}")}" 2>&1); then
   printf '%s\n' "${key_output}" >&2
   fail "could not read key ${ca_key} from observability MCO CA ConfigMap \"${ca_configmap}\" in namespace \"${namespace}\""
 fi
@@ -102,7 +107,7 @@ if ! oc get secret "${cert_secret}" -n "${namespace}" >/dev/null 2>&1; then
 fi
 for key in "${cert_key}" "${key_key}"; do
   if ! key_output=$(oc get secret "${cert_secret}" -n "${namespace}" \
-      -o "jsonpath={.data.${key}}" 2>&1); then
+      -o "jsonpath={.data.$(escape_jsonpath_key "${key}")}" 2>&1); then
     printf '%s\n' "${key_output}" >&2
     fail "could not read key ${key} from observability MCO client-certificate Secret \"${cert_secret}\" in namespace \"${namespace}\""
   fi

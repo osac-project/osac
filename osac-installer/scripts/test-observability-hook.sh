@@ -137,13 +137,25 @@ case "$*" in
     ;;
   # The gate reads the configured CA key the way it reads the Secret keys: a
   # missing ConfigMap fails before this case, an omitted key prints nothing.
+  # jsonpath splits field names on '.', so the invocation must escape the
+  # data key's dot (the sed captures the escaped form and the expansion below
+  # unescapes it); an unescaped dotted read is rejected the way the
+  # config.yaml case is, because a real oc returns nothing for it and the
+  # gate would fail an install whose keys exist.
   "get configmap "*" -n osac-observability -o jsonpath="*)
     if [ "${STUB_CA:-present}" != "present" ]; then
       name=$(printf '%s' "$*" | cut -d' ' -f3)
       echo "Error from server (NotFound): configmaps \"${name}\" not found" >&2
       exit 1
     fi
-    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9._]*\)}.*/\1/p')
+    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9._\\-]*\)}.*/\1/p')
+    case "${key}" in
+      *\\*) key=${key//\\./.} ;;
+      *.*)
+        echo 'unescaped data key in jsonpath' >&2
+        exit 2
+        ;;
+    esac
     case ",${STUB_CA_KEYS:-ca.crt}," in
       *",${key},"*) echo "Y2VydA==" ;;
     esac
@@ -155,8 +167,16 @@ case "$*" in
       exit 1
     fi
     # STUB_SECRET_KEYS lists the keys the Secret carries. An omitted key makes
-    # jsonpath print nothing, like a real Secret without that key.
-    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9._]*\)}.*/\1/p')
+    # jsonpath print nothing, like a real Secret without that key. The dot
+    # escaping is enforced exactly as for the CA ConfigMap read above.
+    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9._\\-]*\)}.*/\1/p')
+    case "${key}" in
+      *\\*) key=${key//\\./.} ;;
+      *.*)
+        echo 'unescaped data key in jsonpath' >&2
+        exit 2
+        ;;
+    esac
     case ",${STUB_SECRET_KEYS:-tls.crt,tls.key}," in
       *",${key},"*) echo "c2VjcmV0" ;;
     esac
@@ -336,6 +356,21 @@ expect_exit missing-monitoring-api 1 \
 expect_exit validated 0 'observability prerequisites validated' \
   STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present \
   STUB_SECRET_KEYS=tls.crt,tls.key STUB_UWM=enabled STUB_MONITORING_API=served
+
+# A correctly-keyed ConfigMap and Secret pass only because the gate escapes
+# the dotted keys in its jsonpath reads. The stub rejects the unescaped form
+# the way a real oc answers it with nothing (exit 0, empty output — the bug
+# this suite must never permit again), so a regression that drops the
+# escaping fails these checks instead of passing vacuously.
+for unescaped in \
+  'get configmap mco-query-ca -n osac-observability -o jsonpath={.data.ca.crt}' \
+  'get secret mco-client-cert -n osac-observability -o jsonpath={.data.tls.key}'; do
+  if out=$("${STUB_DIR}/oc" ${unescaped} 2>&1); then
+    fail "the stub must reject an unescaped dotted jsonpath key: ${unescaped}"
+  fi
+  printf '%s\n' "${out}" | grep -Fq 'unescaped data key in jsonpath' ||
+    fail "the unescaped jsonpath rejection must name the problem: ${out}"
+done
 
 expect_exit disabled 0 'observability is disabled; skipping prerequisites' \
   OBSERVABILITY_ENABLED=false

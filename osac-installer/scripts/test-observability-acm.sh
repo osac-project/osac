@@ -109,7 +109,8 @@ query platform-scope "${PLATFORM_URL}" "${PLATFORM_AUTH}" "${DERIVED_QUERY}" |
 query provider-scope "${PROVIDER_URL}" "${PROVIDER_AUTH}" "${DERIVED_QUERY}" |
   jq -e --argjson owners "${EXPECTED_OWNERS}" \
     'select(($owners | length) > 0 and
-            ((map(.metric) | sort) == ($owners | sort)))' >/dev/null
+            ((map(.metric | {osac_tenant, osac_project}) | sort)
+              == ($owners | sort)))' >/dev/null
 
 echo 'Automated read-only checks passed.'
 echo 'Manual steps remain: Perses per-persona dashboards, label/metadata'

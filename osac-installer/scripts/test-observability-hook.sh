@@ -60,9 +60,15 @@ case "$*" in
     # config down to the single key. STUB_CM_CONFIG, when set, holds the
     # config.yaml the stub serves; without it the legacy STUB_UWM answer keeps
     # the gate cases readable. STUB_CM_READ_ERROR makes the read itself fail,
-    # the way a transient API error does.
+    # the way a transient API error does. The hook's read also requests the
+    # resourceVersion and joins it to the data with __OSAC_RV_SEP__, so the
+    # stub answers that shape with STUB_CM_RESOURCE_VERSION prepended.
     case "$*" in
-      *"jsonpath={.data.config\.yaml}"*) ;;
+      *__OSAC_RV_SEP__*) hook_read=yes ;;
+      *) hook_read=no ;;
+    esac
+    case "$*" in
+      *'{.data.config\.yaml}'*) ;;
       *"jsonpath="*)
         echo 'unescaped data key in jsonpath' >&2
         exit 2
@@ -71,6 +77,9 @@ case "$*" in
     if [ "${STUB_CM_READ_ERROR:-}" = "yes" ]; then
       echo 'Error from server (Timeout): request timed out' >&2
       exit 1
+    fi
+    if [ "${hook_read}" = "yes" ]; then
+      printf '%s__OSAC_RV_SEP__' "${STUB_CM_RESOURCE_VERSION:-42}"
     fi
     if [ -n "${STUB_CM_CONFIG:-}" ]; then
       cat "${STUB_CM_CONFIG}"
@@ -85,6 +94,32 @@ case "$*" in
     printf '%s\n' "$*" >>"${STUB_PATCH_CALLS:-/dev/null}"
     printf '%s\n' "${@: -1}" >"${STUB_PATCHED_BODY:?STUB_PATCHED_BODY not set}"
     echo 'configmap/cluster-monitoring-config patched'
+    ;;
+  # The scrape-CA copy reads the platform service-CA bundle. STUB_CA_BUNDLE
+  # holds the bundle the stub serves; empty means the bundle is absent and
+  # the hook logs a notice without failing.
+  "get configmap serving-certs-ca-bundle -n openshift-monitoring -o jsonpath="*)
+    [ -n "${STUB_CA_BUNDLE:-}" ] && printf '%s' "${STUB_CA_BUNDLE}"
+    ;;
+  # The scrape-CA target lookup and update in the release namespace.
+  "get configmap osac-observability-uwm-ca -n osac -o jsonpath="*)
+    [ -n "${STUB_TARGET_CA_BUNDLE:-}" ] && printf '%s' "${STUB_TARGET_CA_BUNDLE}"
+    ;;
+  "get configmap osac-observability-uwm-ca -n osac")
+    if [ "${STUB_TARGET_CA_EXISTS:-absent}" != "present" ]; then
+      echo 'Error from server (NotFound): configmaps "osac-observability-uwm-ca" not found' >&2
+      exit 1
+    fi
+    ;;
+  "patch configmap osac-observability-uwm-ca -n osac "*)
+    printf '%s\n' "$*" >>"${STUB_TARGET_PATCH_CALLS:-/dev/null}"
+    printf '%s\n' "${@: -1}" >"${STUB_TARGET_PATCHED_BODY:?STUB_TARGET_PATCHED_BODY not set}"
+    echo 'configmap/osac-observability-uwm-ca patched'
+    ;;
+  "create -f -" | "create -f "*)
+    printf '%s\n' "$*" >>"${STUB_CREATE_CALLS:-/dev/null}"
+    cat >"${STUB_CREATED_MANIFEST:?STUB_CREATED_MANIFEST not set}"
+    echo 'configmap/osac-observability-uwm-ca created'
     ;;
   "get configmap "*" -n osac-observability")
     if [ "${STUB_CA:-present}" != "present" ]; then
@@ -157,6 +192,8 @@ export OBS_ACM_CERT_SECRET=mco-client-cert
 export OBS_ACM_CERT_KEY=tls.crt
 export OBS_ACM_KEY_KEY=tls.key
 export OBSERVABILITY_ENABLED=true
+# The scrape-CA copy targets the release namespace the hook Job receives.
+export OBS_SM_CA_NAMESPACE=osac
 
 # expect_exit <name> <expected-status> <expected-message> <env assignments...>
 expect_exit() {
@@ -399,6 +436,11 @@ reject_merged "${merged}" 'thanos-receive'
 if [ "$(grep -c -- 'patch configmap' "${shared_calls}")" != "1" ]; then
   fail "expected exactly one patch of cluster-monitoring-config"
 fi
+# The patch is preconditioned on the resourceVersion the read observed, so a
+# concurrent edit is rejected with a conflict instead of silently overwritten.
+if ! grep -Fq '"resourceVersion"' "${TMP_DIR}/uwm-merge-preserves-keys.body"; then
+  fail "the merge patch must carry the observed resourceVersion"
+fi
 
 # Re-run idempotency: running the hook on its own output patches nothing. The
 # input is the hook's own output from the previous case.
@@ -434,23 +476,158 @@ if grep -Fq -- 'patch configmap' "${read_error_calls}"; then
   fail "a failed read must never be patched"
 fi
 
-# A malformed config fails closed instead of being blindly rewritten.
-malformed="${TMP_DIR}/malformed.yaml"
-printf 'prometheusK8s: [oops\n' >"${malformed}"
-malformed_calls="${TMP_DIR}/malformed.calls"
-: >"${malformed_calls}"
-echo "checking uwm-malformed-config"
-if env STUB_CM_CONFIG="${malformed}" STUB_PATCH_CALLS="${malformed_calls}" \
-     bash "${ENABLE_UWM}" >"${TMP_DIR}/malformed.log" 2>&1; then
-  fail "a malformed cluster-monitoring-config must fail the hook"
-fi
-grep -Fq 'could not parse' "${TMP_DIR}/malformed.log" || {
-  echo "ERROR: malformed-config failure did not name the parse error" >&2
-  cat "${TMP_DIR}/malformed.log" >&2
-  exit 1
+# refuser <name> <expected-message> (config on stdin): asserts the hook exits
+# 1 with the named refusal and patches nothing.
+refuser() {
+  local name=$1 expected=$2
+  local config="${TMP_DIR}/${name}.config.yaml"
+  local calls="${TMP_DIR}/${name}.calls"
+  cat >"${config}"
+  : >"${calls}"
+  echo "checking ${name}" >&2
+  if env STUB_CM_CONFIG="${config}" STUB_PATCH_CALLS="${calls}" \
+       STUB_PATCHED_BODY="${TMP_DIR}/${name}.body" \
+       bash "${ENABLE_UWM}" >"${TMP_DIR}/${name}.log" 2>&1; then
+    fail "${name} must fail the hook"
+  fi
+  grep -Fq -- "${expected}" "${TMP_DIR}/${name}.log" || {
+    echo "ERROR: ${name} did not report '${expected}'" >&2
+    cat "${TMP_DIR}/${name}.log" >&2
+    exit 1
+  }
+  if grep -Fq -- 'patch configmap' "${calls}"; then
+    fail "${name} must never patch the shared ConfigMap"
+  fi
 }
-if grep -Fq -- 'patch configmap' "${malformed_calls}"; then
-  fail "a malformed config must never be patched"
+
+# The image has no YAML parser, so the hook certifies the document with
+# shell-level checks and fails loudly — naming the construct — on anything it
+# cannot certify. Each case proves no patch is issued: the shared CMO-owned
+# ConfigMap never receives a document the hook could not verify.
+
+# Flow-style mappings: splicing a key above a flow mapping yields unparseable
+# YAML; refuse instead.
+refuser uwm-flow-style 'a YAML flow indicator' <<'EOF'
+{prometheusK8s: {retention: 24h}}
+EOF
+
+# Document markers: prepending a key above --- turns one document into two.
+refuser uwm-document-marker 'a YAML document marker' <<'EOF'
+---
+prometheusK8s:
+  retention: 24h
+EOF
+
+# Anchors and aliases: dropping an anchored key line while preserving the
+# alias elsewhere leaves an undefined alias; the task constraints call this
+# case out explicitly.
+refuser uwm-anchor-alias 'a YAML anchor or alias' <<'EOF'
+retention: &uwm 24h
+other: *uwm
+EOF
+
+# A top-level sequence item is not a mapping: refuse rather than splice.
+refuser uwm-top-level-sequence 'not a block-style key' <<'EOF'
+prometheusK8s:
+  retention: 24h
+extra:
+- a
+- b
+EOF
+
+# A block-valued or duplicate enableUserWorkload key cannot be read as a
+# scalar inline; refuse rather than guess.
+refuser uwm-block-valued-key 'a block or empty enableUserWorkload value' <<'EOF'
+enableUserWorkload:
+  deep: true
+EOF
+
+refuser uwm-duplicate-key 'duplicate enableUserWorkload keys' <<'EOF'
+enableUserWorkload: true
+enableUserWorkload: true
+EOF
+
+# The hook also owns the scrape-CA ConfigMap both operator ServiceMonitors
+# reference: it copies the platform service-CA bundle into
+# osac-observability-uwm-ca in the release namespace, creating the ConfigMap
+# when absent and patching only the one key when present.
+echo "checking uwm-scrape-ca-creates" >&2
+create_calls="${TMP_DIR}/create.calls"
+: >"${create_calls}"
+rm -f "${TMP_DIR}/created.json"
+env STUB_CM_CONFIG="${shared}" STUB_PATCHED_BODY="${TMP_DIR}/scrape-ca.body" STUB_CA_BUNDLE="BUNDLE-ONE" \
+  STUB_TARGET_CA_EXISTS=absent \
+  STUB_CREATE_CALLS="${create_calls}" \
+  STUB_CREATED_MANIFEST="${TMP_DIR}/created.json" \
+  bash "${ENABLE_UWM}" >"${TMP_DIR}/scrape-ca-create.log" 2>&1 ||
+  {
+    cat "${TMP_DIR}/scrape-ca-create.log" >&2
+    fail "the scrape-CA create path failed"
+  }
+python3 - "${TMP_DIR}/created.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    manifest = json.load(handle)
+metadata = manifest["metadata"]
+if metadata["name"] != "osac-observability-uwm-ca":
+    raise SystemExit("created manifest has the wrong name")
+if metadata["annotations"].get("service.beta.openshift.io/inject-cabundle") != "true":
+    raise SystemExit("the created ConfigMap must request service-ca injection")
+if manifest["data"].get("service-ca.crt") != "BUNDLE-ONE":
+    raise SystemExit("the created ConfigMap lost the bundle")
+PY
+
+echo "checking uwm-scrape-ca-patches" >&2
+target_patch_calls="${TMP_DIR}/target-patch.calls"
+: >"${target_patch_calls}"
+env STUB_CM_CONFIG="${shared}" STUB_PATCHED_BODY="${TMP_DIR}/scrape-ca.body" STUB_CA_BUNDLE="BUNDLE-TWO" \
+  STUB_TARGET_CA_EXISTS=present STUB_TARGET_CA_BUNDLE="BUNDLE-ONE" \
+  STUB_TARGET_PATCH_CALLS="${target_patch_calls}" \
+  STUB_TARGET_PATCHED_BODY="${TMP_DIR}/target-patched.json" \
+  bash "${ENABLE_UWM}" >"${TMP_DIR}/scrape-ca-patch.log" 2>&1 ||
+  {
+    cat "${TMP_DIR}/scrape-ca-patch.log" >&2
+    fail "the scrape-CA patch path failed"
+  }
+if [ "$(grep -c -- 'patch configmap osac-observability-uwm-ca' "${target_patch_calls}")" != "1" ]; then
+  fail "a changed bundle must be patched exactly once"
 fi
+
+echo "checking uwm-scrape-ca-skips-unchanged" >&2
+skip_calls="${TMP_DIR}/skip.calls"
+: >"${skip_calls}"
+env STUB_CM_CONFIG="${shared}" STUB_PATCHED_BODY="${TMP_DIR}/scrape-ca.body" STUB_CA_BUNDLE="BUNDLE-ONE" \
+  STUB_TARGET_CA_EXISTS=present STUB_TARGET_CA_BUNDLE="BUNDLE-ONE" \
+  STUB_TARGET_PATCH_CALLS="${skip_calls}" \
+  STUB_TARGET_PATCHED_BODY="${TMP_DIR}/skip-patched.json" \
+  bash "${ENABLE_UWM}" >"${TMP_DIR}/scrape-ca-skip.log" 2>&1 ||
+  {
+    cat "${TMP_DIR}/scrape-ca-skip.log" >&2
+    fail "the scrape-CA up-to-date path failed"
+  }
+if grep -Fq -- 'patch configmap osac-observability-uwm-ca' "${skip_calls}"; then
+  fail "an unchanged bundle must not be patched"
+fi
+if grep -Fq -- 'NOTICE' "${TMP_DIR}/scrape-ca-skip.log"; then
+  fail "an existing bundle must not log an absence notice"
+fi
+
+# Where the platform serves no service-CA bundle the hook logs a notice and
+# succeeds: the TLS ServiceMonitors referencing the ConfigMap do not render
+# there, and a missing bundle must not fail every non-OpenShift install.
+echo "checking uwm-scrape-ca-absent-source" >&2
+absent_calls="${TMP_DIR}/absent.calls"
+: >"${absent_calls}"
+env STUB_CM_CONFIG="${shared}" STUB_PATCHED_BODY="${TMP_DIR}/scrape-ca.body" STUB_CA_BUNDLE="" \
+  STUB_CREATE_CALLS="${absent_calls}" \
+  bash "${ENABLE_UWM}" >"${TMP_DIR}/scrape-ca-absent.log" 2>&1 ||
+  {
+    cat "${TMP_DIR}/scrape-ca-absent.log" >&2
+    fail "an absent service-CA bundle must not fail the hook"
+  }
+grep -Fq 'NOTICE' "${TMP_DIR}/scrape-ca-absent.log" ||
+  fail "an absent service-CA bundle must log a notice"
 
 echo 'Observability hook checks passed.'

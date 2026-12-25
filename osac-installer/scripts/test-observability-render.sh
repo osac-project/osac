@@ -469,6 +469,25 @@ reject "${enable_uwm_role}" 'verbs: ["create"]'
 # Helm must not own the RBAC after the run: the delete policy removes it with
 # the hook whether it succeeded or failed.
 require "${enable_uwm_role}" 'before-hook-creation,hook-succeeded,hook-failed'
+# The hook also owns the scrape-CA ConfigMap both operator ServiceMonitors
+# reference: a second Role in the release namespace reads the platform
+# service-CA bundle and creates/patches the target, and the Job carries the
+# source and target names.
+scrape_ca_role="${TMP_DIR}/enable-uwm-scrape-ca-role.yaml"
+extract_kind_name "${enabled}" Role osac-observability-enable-uwm-scrape-ca >"${scrape_ca_role}"
+require "${scrape_ca_role}" 'namespace: osac'
+require "${scrape_ca_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
+require "${scrape_ca_role}" 'verbs: ["get"]'
+require "${scrape_ca_role}" 'resourceNames: ["osac-observability-uwm-ca"]'
+require "${scrape_ca_role}" 'verbs: ["get", "patch"]'
+require "${enable_uwm_jobs}" 'name: OBS_CA_CONFIGMAP_NAME'
+require "${enable_uwm_jobs}" 'value: serving-certs-ca-bundle'
+require "${enable_uwm_jobs}" 'name: OBS_SM_CA_NAMESPACE'
+require "${enable_uwm_jobs}" 'value: osac'
+require "${enable_uwm_jobs}" 'value: osac-observability-uwm-ca'
+# The hook certifies the document without a YAML parser: the script must not
+# import one, or the Job fails on the cli image.
+reject "${enable_uwm_jobs}" 'import yaml'
 
 echo "checking the observability gate renders before install"
 require "${enabled}" 'name: osac-observability-preflight'

@@ -11,13 +11,31 @@
        the key patches nothing. The pre-install gate deliberately does not
        check UWM: requiring it before this hook can run would deadlock every
        fresh install.
+       The merge certifies the current document with shell-level checks (the
+       cli image has no YAML parser) and refuses to splice anything that is
+       not a clean block-style mapping — flow indicators, document markers,
+       anchors or aliases fail the Job with the construct named, so the shared
+       ConfigMap never receives an unverified document. The patch carries the
+       resourceVersion the read observed, so a concurrent edit is rejected
+       with a conflict instead of silently overwritten.
        The RBAC is one Role in openshift-monitoring limited to that single
        ConfigMap with get and patch only. create cannot be restricted by
        resourceNames, so a missing ConfigMap is not created here: CMO owns it
        and a cluster without it is a platform prerequisite failure, not
-       something an OSAC hook should invent. The delete policy removes the Role
-       and its binding with the hook whether it succeeded or failed, so the
-       grant exists only while the hook runs. */ -}}
+       something an OSAC hook should invent.
+       The hook also owns the osac-observability-uwm-ca ConfigMap in the
+       release namespace that both operator ServiceMonitors name in
+       tlsConfig.ca: it copies the platform service-CA bundle
+       (serving-certs-ca-bundle/service-ca.crt) there and annotates it for
+       service-ca injection, so the UWM Prometheus Operator can mount the
+       bundle the operators' TLS scrapes verify. Where the source bundle is
+       absent the hook logs a notice and continues: the TLS ServiceMonitors
+       referencing the ConfigMap do not render on such a cluster. That grant
+       is a Role in the release namespace: get on the source bundle, and
+       get/create/patch on the target; Helm deletes both Roles with the hook.
+       The delete policy removes the Roles and their bindings with the hook
+       whether it succeeded or failed, so every grant exists only while the
+       hook runs. */ -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -62,6 +80,53 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-scrape-ca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["serving-certs-ca-bundle"]
+    verbs: ["get"]
+  # The target ConfigMap is created when absent, and create cannot be
+  # restricted by resourceNames, so the configmaps grant here names only the
+  # target for get/patch and lets create stand alone.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["osac-observability-uwm-ca"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-scrape-ca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-scrape-ca
 subjects:
   - kind: ServiceAccount
     name: {{ $name }}
@@ -125,6 +190,18 @@ spec:
               value: config.yaml
             - name: OBS_UWM_KEY
               value: enableUserWorkload
+            - name: OBS_CA_CONFIGMAP_NAMESPACE
+              value: openshift-monitoring
+            - name: OBS_CA_CONFIGMAP_NAME
+              value: serving-certs-ca-bundle
+            - name: OBS_CA_CONFIGMAP_KEY
+              value: service-ca.crt
+            - name: OBS_SM_CA_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: OBS_SM_CA_CONFIGMAP
+              value: osac-observability-uwm-ca
+            - name: OBS_SM_CA_KEY
+              value: service-ca.crt
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

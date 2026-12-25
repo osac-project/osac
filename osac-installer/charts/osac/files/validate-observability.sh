@@ -112,8 +112,8 @@ for key in "${cert_key}" "${key_key}"; do
 done
 
 # The UWM scrape path needs the Prometheus Operator API that serves
-# ServiceMonitor. The pre-install RBAC still reads cluster-monitoring-config,
-# so the check happens after the gate's other reads and never blocks on it.
+# ServiceMonitor. This is the last platform prerequisite the gate checks: the
+# enableUserWorkload key itself belongs to the post-install enable-uwm hook.
 if ! oc get --raw /apis/monitoring.coreos.com/v1 >/dev/null 2>&1; then
   fail "the monitoring.coreos.com/v1 API is not served; enable the OpenShift monitoring stack before enabling observability"
 fi

@@ -52,10 +52,15 @@ in prior sandbox findings.
   (`osac-installer/charts/osac/templates/hooks/observability-enable-uwm.yaml`,
   script `osac-installer/charts/osac/files/enable-uwm.sh`) merges exactly one
   key, `enableUserWorkload: true`, into `cluster-monitoring-config`
-  (`openshift-monitoring`): a YAML-aware, idempotent, fail-closed merge that
-  preserves every other key, adds no remote-write entry, and never disables
-  UWM. The pre-install gate deliberately does not check UWM — it runs before
-  the hook could satisfy the check, so requiring it would deadlock a fresh
+  (`openshift-monitoring`): an idempotent, fail-closed merge that preserves
+  every other key, adds no remote-write entry, and never disables UWM. The
+  hook's cli image ships no YAML parser, so it certifies the document with
+  shell-level checks and refuses anything that is not a plain block-style
+  mapping, naming the offending construct; the patch is preconditioned on the
+  `resourceVersion` it read. The hook also publishes the
+  `osac-observability-uwm-ca` ConfigMap (below). The pre-install gate
+  deliberately does not check UWM — it runs before the hook could satisfy the
+  check, so requiring it would deadlock a fresh
   install; the gate still verifies the Prometheus Operator API is served.
 - Which UWM families are forwarded is controlled by the MCOA user-workload
   metrics allowlist: a custom allowlist ConfigMap in namespace
@@ -244,14 +249,23 @@ inventory-outage behavior — is **DEFERRED (live)**.
 
 ## Lifecycle and rollback runbook
 
-The install lifecycle owns exactly two things outside the release namespace:
-the `osac-observability` namespace (created by the pre-install gate so Helm
-never deletes it or the admin's mTLS Secret on the upgrade that sets
-`enabled: false`) and the single `enableUserWorkload: true` key in
-`cluster-monitoring-config`. Disabling observability removes the scrapes, the
-gates and the ServiceMonitors through Helm, but **never disables UWM** and
-never touches any other key of the shared ConfigMap: UWM is a cluster-wide
-feature other workloads may rely on, and the hook has no disable path.
+The install lifecycle leaves exactly two pieces of state outside the release
+namespace's release-owned objects: the `osac-observability` namespace (created
+by the pre-install gate so Helm never deletes it or the admin's mTLS Secret on
+the upgrade that sets `enabled: false`) and the single `enableUserWorkload:
+true` key in `cluster-monitoring-config`. Inside the release namespace the
+enable-uwm hook also owns the `osac-observability-uwm-ca` ConfigMap (the
+service-CA bundle both operator ServiceMonitors verify TLS with), created from
+the platform's `serving-certs-ca-bundle` and annotated for service-ca
+injection. Disabling observability removes the scrapes, the gates and the
+ServiceMonitors through Helm, but **never disables UWM** and never touches any
+other key of the shared ConfigMap: UWM is a cluster-wide feature other
+workloads may rely on, and the hook has no disable path. The merge itself is
+preconditioned on the `resourceVersion` it read and refuses — failing the Job
+with the offending construct named — any document that is not a plain
+block-style mapping (flow indicators, document markers, anchors or aliases),
+so a concurrent edit or an unusual config never corrupts the shared ConfigMap;
+the operator merges the key manually in that case.
 
 Rollback of the UWM key, when an operator decides it, is a manual,
 non-destructive step. Record the pre-change state first:

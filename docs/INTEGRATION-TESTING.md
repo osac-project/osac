@@ -153,6 +153,31 @@ Do not claim mocks, lint or collection prove a real deployed boundary. Link an
 existing follow-up for a relevant gap when useful, but do not create artifacts
 or exhaustive per-boundary reports for routine changes.
 
+### Reuse existing tests
+
+Before adding a test or an independently executed parameter row in Unit,
+Envtest, Component integration, Contract, or E2E, inspect the closest existing
+case's assertions and setup. Check which CI job or profile selects the case and
+whether it exercises the required boundary. Mark anything you cannot confirm as
+unverified.
+
+- **Reuse** the existing case when it already covers the behavior at the
+  required boundary.
+- **Extend** it when the same setup and execution path can cover the gap while
+  preserving the original regression signal.
+- **Add** a separate case when the gap requires one, such as when the behavior
+  needs a different boundary or setup, or when sharing a scenario would hide a
+  failure or compromise isolation. Preserve required higher-tier coverage.
+
+Link to the relevant test plan decision from the PR when it exists. Otherwise,
+add a short PR note naming the behavior, the closest case or where you looked,
+the decision and why, and the CI job or profile where applicable. Follow the
+existing [planning guidance](#planning-evidence) for formal test plans.
+
+Review new coverage in the PR diff, including cases and assertions added to
+existing test files. Apply this guidance with or without a `testplan.md` through
+the existing PR review process.
+
 ## Component suite guides
 
 The sections below retain the entry points used by component instructions and

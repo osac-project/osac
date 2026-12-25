@@ -493,6 +493,10 @@ _LIB_OPEN_SCHEMA_MAPS=(
     aap.instanceGroups.networkFulfillment.config
     aap.instanceGroups.networkFulfillment.secret
     bmf.nico.machinePoolSelector
+    # Spoke platform collection maps: the entry keys are administrator-set
+    # role names and trusted cluster UUIDs, which reach the failure path.
+    global.observability.acm.collection.clusterIDs
+    global.observability.acm.collection.platformProfiles
     metering.prometheusRule.labels
     metering.serviceMonitor.labels
     operator.fabricDomainInventory

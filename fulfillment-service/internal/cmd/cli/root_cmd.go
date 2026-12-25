@@ -36,6 +36,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/logout"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/model"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/project"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/quota"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/regenerate"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/scale"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/tenant"
@@ -137,6 +138,7 @@ func Root() (result *cobra.Command, err error) {
 	result.AddCommand(scale.Cmd())
 	result.AddCommand(upgrade.Cmd())
 	result.AddCommand(project.Cmd())
+	result.AddCommand(quota.Cmd())
 	result.AddCommand(tenant.Cmd())
 	result.AddCommand(version.Cmd())
 	result.AddCommand(volumes.Cmd())

@@ -63,7 +63,7 @@ def default_storage_block_tier() -> str:
 def _requires_serial_xdist(args: list[str]) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
-    CaaS, BMaaS regression/full, and enablement suites require ``-n 0``.
+    CaaS, BMaaS regression/full, enablement and VM storage suites require ``-n 0``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
@@ -81,6 +81,7 @@ def _requires_serial_xdist(args: list[str]) -> bool:
         or "/e2e/networking/" in (a + "/")
         or a.endswith("e2e/enablement")
         or "/e2e/enablement/" in (a + "/")
+        or "/e2e/storage/vmaas/" in (a + "/")
         for a in normalized
     )
 

@@ -810,6 +810,226 @@
           - _setup_col_secret.resources[0].data.tenant_manager_username | b64decode == 'other-tenant-user'
         fail_msg: "Another tenant's Secret was replaced or deleted (setup error: '{{ _setup_col_error }}')"
 
+# ── Test: upgrade from a version that kept the backend Secret under the old name ──
+# Before the per-backend Secret got its own prefix it was `vast-tenant-config-<tenant>-<backend>`.
+- name: "Storage Provider Setup - Upgrade from the old Secret name, then teardown"
+  hosts: localhost
+  gather_facts: false
+
+  environment:
+    VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
+    OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
+
+  vars:
+    vast_storage_config_namespace: osac-system
+    vast_storage_validate_certs: false
+    tenant_name: "test-setup-upg"
+    tenant_namespace: "osac-system"
+    tenant_uid: "test-uid-setup-upg"
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: vast
+        backend_id: be
+    storage_provider_backend_connections:
+      be:
+        endpoint: "127.0.0.1:18443"
+        username: "admin"
+        password: "mock-admin-password"
+    _upg_new_name: "vast-tenant-backend-config-test-setup-upg-be"
+    _upg_old_name: "vast-tenant-config-test-setup-upg-be"
+    _upg_alias_name: "vast-tenant-config-test-setup-upg"
+    _upg_names: ["{{ _upg_new_name }}", "{{ _upg_alias_name }}", "{{ _upg_old_name }}"]
+
+  tasks:
+    - name: Set the tenant up
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+
+    - name: Read the backend Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ _upg_new_name }}"
+        namespace: "osac-system"
+      register: _upg_before
+      no_log: true
+
+    - name: Store it under the old name, as the earlier version did
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ _upg_old_name }}"
+            namespace: "osac-system"
+            labels: "{{ _upg_before.resources[0].metadata.labels }}"
+          type: Opaque
+          data: "{{ _upg_before.resources[0].data }}"
+      no_log: true
+
+    - name: Remove the Secrets the earlier version did not have
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ item }}"
+        namespace: "osac-system"
+      loop:
+        - "{{ _upg_new_name }}"
+        - "{{ _upg_alias_name }}"
+
+    - name: Run setup again after the upgrade
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+
+    - name: Read the tenant's Secrets after the upgrade
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ item }}"
+        namespace: "osac-system"
+      loop: "{{ _upg_names }}"
+      register: _upg_after
+      no_log: true
+
+    # The alias carries no tenant label, so the Secrets are read by name.
+    - name: Assert the Secret moved to its new name and kept the tenant's credentials
+      ansible.builtin.assert:
+        that:
+          - _upg_after.results | map(attribute='resources') | map('length') | list == [1, 1, 0]
+          - _upg_moved.vast_tenant_id == _upg_before.resources[0].data.vast_tenant_id
+          - _upg_moved.tenant_manager_password == _upg_before.resources[0].data.tenant_manager_password
+        fail_msg: "Expected the backend Secret and the alias under their new names, and no Secret under the old one"
+      vars:
+        _upg_moved: "{{ _upg_after.results[0].resources[0].data }}"
+      no_log: true
+
+    - name: Remove the tenant's storage
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+
+    - name: Read the tenant's Secrets after teardown
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ item }}"
+        namespace: "osac-system"
+      loop: "{{ _upg_names }}"
+      register: _upg_gone
+      no_log: true
+
+    - name: Assert nothing was left behind
+      ansible.builtin.assert:
+        that:
+          - _upg_gone.results | map(attribute='resources') | map('length') | list == [0, 0, 0]
+        fail_msg: "Secrets of the removed tenant were left behind"
+      no_log: true
+
+# ── Test: certificate verification on (the default) ──
+- name: "Storage Provider Setup - VMS certificate verification"
+  hosts: localhost
+  gather_facts: false
+
+  environment:
+    VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
+    OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
+
+  vars:
+    vast_storage_config_namespace: osac-system
+    vast_storage_validate_certs: true
+    tenant_name: "test-setup-tls"
+    tenant_namespace: "osac-system"
+    tenant_uid: "test-uid-setup-tls"
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: vast
+        backend_id: be
+    storage_provider_backend_connections:
+      be:
+        endpoint: "127.0.0.1:18443"
+        username: "admin"
+        password: "mock-admin-password"
+    _tls_secret:
+      api_version: v1
+      kind: Secret
+      name: "vast-tenant-backend-config-test-setup-tls-be"
+      namespace: "osac-system"
+
+  tasks:
+    - name: Run setup against a certificate nothing trusts
+      block:
+        - name: Call storage_provider role with setup action
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+          vars:
+            storage_provider_action: setup
+        - name: Record that setup accepted the certificate
+          ansible.builtin.set_fact:
+            _tls_refused: false
+      rescue:
+        - name: Record that setup failed
+          ansible.builtin.set_fact:
+            _tls_refused: true
+
+    - name: Read the backend Secret after the refused run
+      kubernetes.core.k8s_info: "{{ _tls_secret }}"
+      register: _tls_untrusted
+
+    - name: Assert setup refused the certificate and stored nothing
+      ansible.builtin.assert:
+        that:
+          - _tls_refused | bool
+          - _tls_untrusted.resources | length == 0
+        fail_msg: "Setup accepted an untrusted VMS certificate"
+
+    - name: Run setup and teardown with the certificate trusted
+      environment:
+        SSL_CERT_FILE: "{{ _tls_ca }}"
+        REQUESTS_CA_BUNDLE: "{{ _tls_ca }}"
+      vars:
+        _tls_ca: "{{ playbook_dir }}/../../../certs/mock.pem"
+      block:
+        - name: Call storage_provider role with setup action and a trusted certificate
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+          vars:
+            storage_provider_action: setup
+
+        - name: Read the backend Secret after the trusted run
+          kubernetes.core.k8s_info: "{{ _tls_secret }}"
+          register: _tls_trusted
+
+        - name: Assert setup worked with verification on
+          ansible.builtin.assert:
+            that:
+              - _tls_trusted.resources | length == 1
+
+        - name: Remove the tenant's storage with verification on
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+          vars:
+            storage_provider_action: teardown_backend
+
+        - name: Read the backend Secret after teardown
+          kubernetes.core.k8s_info: "{{ _tls_secret }}"
+          register: _tls_removed
+
+        - name: Assert teardown worked with verification on
+          ansible.builtin.assert:
+            that:
+              - _tls_removed.resources | length == 0
+
 # ── Cleanup ──
 - name: "Storage Provider Setup - Cleanup"
   hosts: localhost
@@ -832,4 +1052,9 @@
         - "vast-tenant-backend-config-test-setup-mixed-be-mixed-tco"
         - "vast-tenant-config-test-setup-col-be"
         - "vast-tenant-backend-config-test-setup-col-be-be"
+        - "vast-tenant-backend-config-test-setup-upg-be"
+        - "vast-tenant-config-test-setup-upg-be"
+        - "vast-tenant-config-test-setup-upg"
+        - "vast-tenant-backend-config-test-setup-tls-be"
+        - "vast-tenant-config-test-setup-tls"
       failed_when: false

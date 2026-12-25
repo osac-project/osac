@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,10 +28,16 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -154,7 +161,8 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 
 	})
 
-	createCluster := func(nodeSets map[string]*publicv1.ClusterNodeSet) *publicv1.Cluster {
+	createClusterAtVersion := func(nodeSets map[string]*publicv1.ClusterNodeSet,
+		version *publicv1.ClusterVersionReference) *publicv1.Cluster {
 		created, err := clustersClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{
@@ -164,6 +172,7 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets:          nodeSets,
+					Version:           version,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -172,6 +181,10 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 		Expect(cluster.GetSpec().GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 		deferClusterDeletion(cluster.GetId(), tool.ExternalView().UserConn())
 		return cluster
+	}
+
+	createCluster := func(nodeSets map[string]*publicv1.ClusterNodeSet) *publicv1.Cluster {
+		return createClusterAtVersion(nodeSets, nil)
 	}
 
 	twoNodeSets := func() map[string]*publicv1.ClusterNodeSet {
@@ -222,13 +235,14 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 		return object
 	}
 
-	openUpgradeAdmissibility := func(ctx context.Context, cluster *publicv1.Cluster) *privatev1.Cluster {
+	reportUpgradeReadiness := func(ctx context.Context, cluster *publicv1.Cluster,
+		state privatev1.ClusterState, version string) *privatev1.Cluster {
 		current := mustGetPrivateCluster(ctx, cluster)
 		if current.GetStatus().GetStateTransitionTime() == nil ||
-			current.GetStatus().GetState() != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING {
+			current.GetStatus().GetState() != state {
 			current.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
 		}
-		current.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_PROGRESSING)
+		current.GetStatus().SetState(state)
 		conditions := make([]*privatev1.ClusterCondition, 0, len(current.GetStatus().GetConditions())+2)
 		for _, condition := range current.GetStatus().GetConditions() {
 			if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
@@ -246,9 +260,9 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 				Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 			}.Build())
 		current.GetStatus().SetConditions(conditions)
-		current.GetStatus().SetObservedVersion(defaultVersionSemver)
+		current.GetStatus().SetObservedVersion(version)
 		for name, status := range current.GetStatus().GetNodeSets() {
-			status.SetObservedVersion(defaultVersionSemver)
+			status.SetObservedVersion(version)
 			if nodeSet := current.GetSpec().GetNodeSets()[name]; nodeSet != nil {
 				status.SetSize(nodeSet.GetSize())
 			}
@@ -264,6 +278,10 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		return response.GetObject()
+	}
+
+	openUpgradeAdmissibility := func(ctx context.Context, cluster *publicv1.Cluster) *privatev1.Cluster {
+		return reportUpgradeReadiness(ctx, cluster, privatev1.ClusterState_CLUSTER_STATE_PROGRESSING, defaultVersionSemver)
 	}
 
 	getPublicCluster := func(ctx context.Context, cluster *publicv1.Cluster) (*publicv1.Cluster, error) {
@@ -500,6 +518,207 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 		for _, name := range []string{"compute", "gpu"} {
 			Expect(stored.GetStatus().GetNodeSets()[name].GetVersion().GetName()).To(Equal(defaultVersionName), name)
 		}
+	})
+
+	It("uses current Hub payload evidence to reject an alias or release lagging workers", func() {
+		payload := "registry.example.test/ocp/release@sha256:" + strings.Repeat("a", 64)
+		semver := nextCVVersion()
+		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+		addVersion := func(version string) string {
+			GinkgoHelper()
+			name := resourceFixtureName()
+			reply, err := clusterVersions.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
+				Object: privatev1.ClusterVersion_builder{
+					Metadata: privatev1.Metadata_builder{Name: name, Tenant: "shared"}.Build(),
+					Spec: privatev1.ClusterVersionSpec_builder{
+						Version: version, Image: payload,
+						DiskImage: privatev1.DiskImageReference_builder{Id: diskImage.GetId(), Tenant: "shared"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			deferResourceFixtureDeletion(func(ctx context.Context) error {
+				_, err := clusterVersions.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
+					Id: reply.GetObject().GetId(),
+				}.Build())
+				return err
+			}, nil)
+			return name
+		}
+		source, target := addVersion(semver+"-rhcos"), addVersion(semver)
+		cluster := createClusterAtVersion(twoNodeSets(),
+			publicv1.ClusterVersionReference_builder{Name: source, Shared: true}.Build())
+		order := waitForClusterOrder(cluster)
+		kube := tool.KubeClient()
+		workerNamespace := resourceFixtureName()
+		controlPlaneName := "cluster"
+		controlPlaneNamespace := workerNamespace + "-" + controlPlaneName
+		for _, namespace := range []string{workerNamespace, controlPlaneNamespace} {
+			object := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+			Expect(kube.Create(ctx, object)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) { Expect(kube.Delete(ctx, object)).To(Succeed()) })
+		}
+		order.SetClusterReferenceNamespace(workerNamespace)
+		order.SetClusterReferenceHostedClusterName(controlPlaneName)
+		Expect(kube.Status().Update(ctx, order)).To(Succeed())
+
+		// The service-only phase omits the operator. Install the same namespaced
+		// bindings it would create using the roles that the Hub chart installed.
+		bind := func(namespace, role, resource, verb string) {
+			GinkgoHelper()
+			binding := &rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "hub-upgrade-" + role},
+				Subjects: []rbacv1.Subject{{
+					Kind: "ServiceAccount", Name: "hub-access", Namespace: order.Namespace,
+				}},
+				RoleRef: rbacv1.RoleRef{
+					APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: order.Namespace + "-hub-upgrade-" + role,
+				},
+			}
+			Expect(kube.Create(ctx, binding)).To(Succeed())
+			for _, scope := range []string{namespace, order.Namespace, ""} {
+				review := &authorizationv1.SubjectAccessReview{
+					Spec: authorizationv1.SubjectAccessReviewSpec{
+						User: "system:serviceaccount:" + order.Namespace + ":hub-access",
+						ResourceAttributes: &authorizationv1.ResourceAttributes{
+							Namespace: scope, Group: "hypershift.openshift.io", Resource: resource, Verb: verb,
+						},
+					},
+				}
+				Eventually(func(g Gomega) {
+					copy := review.DeepCopy()
+					g.Expect(kube.Create(ctx, copy)).To(Succeed())
+					g.Expect(copy.Status.Allowed).To(Equal(scope == namespace))
+				}, pollRequestTimeout, 200*time.Millisecond).Should(Succeed())
+			}
+		}
+		bind(workerNamespace, "node-pools", "nodepools", "list")
+		bind(controlPlaneNamespace, "control-plane", "hostedcontrolplanes", "get")
+
+		newResource := func(kind, namespace, name string, spec map[string]any) *unstructured.Unstructured {
+			object := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
+			object.SetAPIVersion("hypershift.openshift.io/v1beta1")
+			object.SetKind(kind)
+			object.SetNamespace(namespace)
+			object.SetName(name)
+			object.SetLabels(map[string]string{hypershift.ClusterOrderNameLabel: order.Name})
+			return object
+		}
+		conditions := func(object *unstructured.Unstructured, statuses map[string]string) []any {
+			result := make([]any, 0, len(statuses))
+			for kind, status := range statuses {
+				result = append(result, map[string]any{
+					"type": kind, "status": status, "observedGeneration": object.GetGeneration(), "reason": "AsExpected",
+				})
+			}
+			return result
+		}
+		setStatus := func(resource *unstructured.Unstructured, status map[string]any) {
+			GinkgoHelper()
+			Expect(unstructured.SetNestedMap(resource.Object, status, "status")).To(Succeed())
+			Expect(kube.Status().Update(ctx, resource)).To(Succeed())
+		}
+		hosted := newResource("HostedCluster", workerNamespace, controlPlaneName,
+			map[string]any{"release": map[string]any{"image": payload}})
+		Expect(kube.Create(ctx, hosted)).To(Succeed())
+		setStatus(hosted, map[string]any{"conditions": conditions(hosted, map[string]string{
+			"Available": "True", "Degraded": "False", "ClusterVersionSucceeding": "True", "ClusterVersionProgressing": "False",
+		})})
+
+		control := newResource("HostedControlPlane", controlPlaneNamespace, controlPlaneName,
+			map[string]any{"releaseImage": payload})
+		control.SetAnnotations(map[string]string{"hypershift.openshift.io/cluster": workerNamespace + "/" + controlPlaneName})
+		Expect(kube.Create(ctx, control)).To(Succeed())
+		history := map[string]any{
+			"observedGeneration": control.GetGeneration(),
+			"desired":            map[string]any{"version": semver, "image": payload},
+			"history":            []any{map[string]any{"version": semver, "image": payload, "state": "Completed"}},
+		}
+		setStatus(control, map[string]any{"controlPlaneVersion": history, "versionStatus": history})
+
+		poolStatus := func(pool *unstructured.Unstructured, version string) {
+			GinkgoHelper()
+			setStatus(pool, map[string]any{
+				"version": version, "replicas": int64(1),
+				"conditions": conditions(pool, map[string]string{
+					"UpdatingVersion": "False", "UpdatingConfig": "False",
+					"ValidReleaseImage": "True", "AllMachinesReady": "True", "Ready": "True",
+				}),
+			})
+		}
+		pools := make(map[string]*unstructured.Unstructured)
+		for _, name := range []string{"compute", "gpu"} {
+			pool := newResource("NodePool", workerNamespace, name, map[string]any{
+				"clusterName": controlPlaneName, "release": map[string]any{"image": payload},
+			})
+			pool.SetLabels(map[string]string{hypershift.ClusterOrderNameLabel: order.Name, hypershift.NodeSetLabel: name})
+			Expect(kube.Create(ctx, pool)).To(Succeed())
+			poolStatus(pool, semver)
+			pools[name] = pool
+		}
+		publishAppliedReleases := func(computeDigest string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				observed := &osacv1alpha1.ClusterOrder{}
+				g.Expect(kube.Get(ctx, crclient.ObjectKeyFromObject(order), observed)).To(Succeed())
+				observed.Status.NodeRequests = nil
+				for _, name := range []string{"compute", "gpu"} {
+					pool := pools[name]
+					digest := hypershift.ReleaseDigest(payload)
+					if name == "compute" {
+						digest = computeDigest
+					}
+					observed.Status.NodeRequests = append(observed.Status.NodeRequests, osacv1alpha1.NodeRequestStatus{
+						NodeSet: name, NumberOfNodes: 1,
+						BareMetal: &osacv1alpha1.BareMetalNodeSpec{InstanceType: bmitName},
+						AppliedRelease: &osacv1alpha1.NodePoolReleaseObservation{
+							NodePoolUID: string(pool.GetUID()), ResourceVersion: pool.GetResourceVersion(), Digest: digest,
+						},
+					})
+				}
+				g.Expect(kube.Status().Update(ctx, observed)).To(Succeed())
+			}, pollRequestTimeout, 200*time.Millisecond).Should(Succeed())
+		}
+		publishAppliedReleases(hypershift.ReleaseDigest(payload))
+
+		ready := reportUpgradeReadiness(ctx, cluster, privatev1.ClusterState_CLUSTER_STATE_READY, semver)
+		_, err := updateClusterVersion(ctx, clustersClient, cluster, target, false, 0)
+		Expect(grpcstatus.Code(err)).To(Equal(codes.FailedPrecondition), err)
+		Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("already running the target release"))
+		unchanged := mustGetPrivateCluster(ctx, cluster)
+		Expect(unchanged.GetSpec().GetVersion().GetId()).To(Equal(ready.GetSpec().GetVersion().GetId()))
+		Expect(unchanged.GetStatus().GetVersionTransitionTime()).To(BeNil())
+		Expect(unchanged.GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+		Expect(unchanged.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+
+		// A digest-only change can leave spec and status.version matching the
+		// target even though HyperShift has kept the previous worker payload.
+		publishAppliedReleases("@sha256:" + strings.Repeat("b", 64))
+
+		_, err = updateClusterVersion(ctx, clustersClient, cluster, target, false, 0)
+		Expect(err).NotTo(HaveOccurred())
+		accepted := mustGetPrivateCluster(ctx, cluster).GetStatus()
+		Expect(accepted.GetUpgradeAttemptId()).NotTo(BeEmpty())
+		Expect(accepted.GetActiveUpgradeAttempt().GetControlPlane().GetState()).
+			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+		Expect(accepted.GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
+		waitForNodeSetImages(order, payload, "compute", "gpu")
+		Eventually(func(g Gomega) {
+			projected := &osacv1alpha1.ClusterOrder{}
+			pollCtx, cancel := context.WithTimeout(ctx, pollRequestTimeout)
+			defer cancel()
+			g.Expect(kube.Get(pollCtx, crclient.ObjectKeyFromObject(order), projected)).To(Succeed())
+			g.Expect(projected.Annotations[osacv1alpha1.UpgradeAttemptIDAnnotation]).To(Equal(accepted.GetUpgradeAttemptId()))
+		}, time.Minute, time.Second).Should(Succeed())
+		poolStatus(pools["compute"], semver)
+		publishAppliedReleases(hypershift.ReleaseDigest(payload))
+
+		succeeded := privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED
+		applyNodeSetState(cluster, "compute", succeeded, privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+		applyNodeSetState(cluster, "gpu", succeeded, succeeded)
+		finished := mustGetPrivateCluster(ctx, cluster).GetStatus()
+		Expect(finished.GetActiveUpgradeAttempt()).To(BeNil())
+		Expect(finished.GetUpgradeHistory()[0].GetAttemptId()).To(Equal(accepted.GetUpgradeAttemptId()))
 	})
 
 	It("observes a NodeSet removal before reopening the gate during an active upgrade", func() {

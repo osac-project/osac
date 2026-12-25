@@ -5,14 +5,19 @@ import (
 	"fmt"
 	"maps"
 
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
+
+const clusterRoleKind = "ClusterRole"
 
 func (r *ClusterOrderReconciler) newNamespace(ctx context.Context, instance *v1alpha1.ClusterOrder) (*appResource, error) {
 	log := ctrllog.FromContext(ctx)
@@ -105,7 +110,7 @@ func (r *ClusterOrderReconciler) newAdminRoleBinding(ctx context.Context, instan
 
 	roleref := rbacv1.RoleRef{
 		APIGroup: rbacv1.GroupName,
-		Kind:     "ClusterRole",
+		Kind:     clusterRoleKind,
 		Name:     "admin",
 	}
 
@@ -156,7 +161,7 @@ func (r *ClusterOrderReconciler) newHubAccessRoleBinding(ctx context.Context, in
 		}
 		roleBinding.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
-			Kind:     "ClusterRole",
+			Kind:     clusterRoleKind,
 			Name:     r.hubAccessClusterRoleName(),
 		}
 		return nil
@@ -166,6 +171,54 @@ func (r *ClusterOrderReconciler) newHubAccessRoleBinding(ctx context.Context, in
 		roleBinding,
 		mutateFn,
 	}, nil
+}
+
+// reconcileUpgradeObservationAccess grants the Hub account read access only in
+// the namespaces of this managed HostedCluster and HostedControlPlane.
+func (r *ClusterOrderReconciler) reconcileUpgradeObservationAccess(ctx context.Context, order *v1alpha1.ClusterOrder,
+	hc *hypershiftv1beta1.HostedCluster, hcp *hypershiftv1beta1.HostedControlPlane) {
+	if hc.Namespace != order.GetClusterReferenceNamespace() || hc.Labels[hypershift.ClusterOrderNameLabel] != order.Name ||
+		!hypershift.OwnsControlPlane(hc, hcp) || !hcp.DeletionTimestamp.IsZero() || !hc.DeletionTimestamp.IsZero() {
+		return
+	}
+	for _, binding := range []struct {
+		owner client.Object
+		role  string
+	}{
+		{hc, "node-pools"},
+		{hcp, "control-plane"},
+	} {
+		if err := r.bindUpgradeObservationRole(ctx, order, binding.owner, binding.role); err != nil {
+			// Older charts and externally managed Hub credentials can omit
+			// these optional roles without blocking cluster reconciliation.
+			ctrllog.FromContext(ctx).V(1).Info("Upgrade observation access unavailable",
+				"namespace", binding.owner.GetNamespace(), "role", binding.role, "error", err)
+		}
+	}
+}
+
+func (r *ClusterOrderReconciler) bindUpgradeObservationRole(ctx context.Context, order *v1alpha1.ClusterOrder,
+	owner client.Object, role string) error {
+	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
+		Name: "hub-upgrade-" + role, Namespace: owner.GetNamespace(),
+	}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, binding, func() error {
+		if binding.ResourceVersion != "" && !metav1.IsControlledBy(binding, owner) {
+			return fmt.Errorf("RoleBinding %s is not managed by %s", binding.Name, owner.GetName())
+		}
+		if err := controllerutil.SetControllerReference(owner, binding, r.Scheme, controllerutil.WithBlockOwnerDeletion(false)); err != nil {
+			return err
+		}
+		ensureCommonLabels(order, binding)
+		binding.Subjects = []rbacv1.Subject{{
+			Kind: subjectKindServiceAccount, Name: hubAccessServiceAccountName, Namespace: r.ClusterOrderNamespace,
+		}}
+		binding.RoleRef = rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName, Kind: clusterRoleKind, Name: r.ClusterOrderNamespace + "-hub-upgrade-" + role,
+		}
+		return nil
+	})
+	return err
 }
 
 func ensureCommonLabels(instance *v1alpha1.ClusterOrder, obj client.Object) {

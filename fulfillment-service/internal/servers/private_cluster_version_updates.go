@@ -145,7 +145,7 @@ func setClusterUpgradeAdmissible(status *privatev1.ClusterStatus, currentGate *p
 // completed candidate before it can be persisted.
 func (s *PrivateClustersServer) prepareClusterVersionChange(ctx context.Context,
 	current, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask,
-	resolvedTarget *privatev1.ClusterVersion) error {
+	resolvedTarget *privatev1.ClusterVersion, observation *clusterUpgradeObservation) error {
 	controlPlaneChanged := updateIncludesField(mask, "spec.version") &&
 		current.GetSpec().GetVersion().GetId() != candidate.GetSpec().GetVersion().GetId()
 	explicitVersionSelection := updateMaskIncludesExactPath(mask, "spec.version")
@@ -176,11 +176,20 @@ func (s *PrivateClustersServer) prepareClusterVersionChange(ctx context.Context,
 		return clusterUpgradeNotAdmissible(current.GetStatus())
 	}
 
-	attemptID := uuid.New()
+	if observation != nil && observation.busy {
+		return grpcstatus.Error(grpccodes.Unavailable, "live release observation is busy; retry the cluster upgrade")
+	}
+	participants := participatingClusterNodeSetNames(current, candidate)
+	controlPlaneCurrent, allCurrent := observation.payloadAtTarget(current, participants)
+	if allCurrent {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"the control plane and all participating node pools are already running the target release %q", targetVersion)
+	}
+
 	now := controllers.NowTruncated()
 	candidate.GetStatus().SetVersionTransitionTime(now)
-	createClusterUpgradeAttempt(current, candidate,
-		current.GetStatus().GetObservedVersion(), targetVersion, attemptID, now)
+	createClusterUpgradeAttempt(candidate, participants, controlPlaneCurrent,
+		current.GetStatus().GetObservedVersion(), targetVersion, uuid.New(), now)
 	return nil
 }
 
@@ -267,17 +276,19 @@ func participatingClusterNodeSetNames(current, candidate *privatev1.Cluster) []s
 
 // createClusterUpgradeAttempt records one aggregate history entry and the
 // detailed state needed to finish the current attempt.
-func createClusterUpgradeAttempt(current, candidate *privatev1.Cluster,
+func createClusterUpgradeAttempt(candidate *privatev1.Cluster, participants []string, controlPlaneCurrent bool,
 	sourceVersion, targetVersion, attemptID string, now *timestamppb.Timestamp) {
-	names := participatingClusterNodeSetNames(current, candidate)
-	controlPlaneState := privatev1.ClusterUpgradeControlPlaneState_builder{
+	controlPlane := privatev1.ClusterUpgradeControlPlaneState_builder{
 		AcceptedTime:        now,
 		StateTransitionTime: now,
 		State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
 	}.Build()
+	if controlPlaneCurrent {
+		controlPlane.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+	}
 
-	nodeSets := make([]*privatev1.ClusterUpgradeNodeSetState, 0, len(names))
-	for _, name := range names {
+	nodeSets := make([]*privatev1.ClusterUpgradeNodeSetState, 0, len(participants))
+	for _, name := range participants {
 		// The candidate size only estimates the warning deadline. It is never
 		// recalculated when this NodePool scales during the attempt.
 		nodeSets = append(nodeSets, privatev1.ClusterUpgradeNodeSetState_builder{
@@ -289,17 +300,18 @@ func createClusterUpgradeAttempt(current, candidate *privatev1.Cluster,
 	}
 
 	active := privatev1.ClusterUpgradeAttemptState_builder{
-		ControlPlane: controlPlaneState,
+		ControlPlane: controlPlane,
 		NodeSets:     nodeSets,
 	}.Build()
+	state, message := clusterUpgradeOutcome(active)
 	entry := privatev1.ClusterUpgradeHistoryEntry_builder{
 		AttemptId:           attemptID,
 		SourceVersion:       sourceVersion,
 		TargetVersion:       targetVersion,
 		AcceptedTime:        now,
 		StateTransitionTime: now,
-		State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
-		Message:             clusterUpgradeMessageWaitingForControlPlane,
+		State:               state,
+		Message:             message,
 	}.Build()
 
 	appendClusterUpgradeHistory(candidate, []*privatev1.ClusterUpgradeHistoryEntry{entry})

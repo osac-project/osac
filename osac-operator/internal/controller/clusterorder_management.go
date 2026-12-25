@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
 )
@@ -163,7 +164,7 @@ func (r *ClusterOrderReconciler) checkManagementPublication(
 			hc.Status.ControlPlaneEndpoint.Host, apiHostname)), nil
 	}
 
-	hcpNamespace := hostedControlPlaneNamespace(hc)
+	hcpNamespace := hypershift.ControlPlaneNamespace(hc)
 	hcp := &hypershiftv1beta1.HostedControlPlane{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: hcpNamespace, Name: hc.Name}, hcp); err != nil {
 		if errors.IsNotFound(err) {
@@ -458,7 +459,7 @@ func (r *ClusterOrderReconciler) managementRouteEndpoints(
 
 	routes := &unstructured.UnstructuredList{}
 	routes.SetGroupVersionKind(schema.GroupVersionKind{Group: routeGroup, Version: routeVersion, Kind: routeListKind})
-	if err := r.List(ctx, routes, client.InNamespace(hostedControlPlaneNamespace(hc))); err != nil {
+	if err := r.List(ctx, routes, client.InNamespace(hypershift.ControlPlaneNamespace(hc))); err != nil {
 		return nil, managementPublicationCheck{}, fmt.Errorf("list HostedControlPlane Routes: %w", err)
 	}
 	routesByName := make(map[string]*unstructured.Unstructured, len(routes.Items))
@@ -544,7 +545,7 @@ func (r *ClusterOrderReconciler) managementRouteRootCAs(
 		}
 		missing := make([]string, 0, len(candidates))
 		for i, candidate := range candidates {
-			key := client.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: candidate.secretName}
+			key := client.ObjectKey{Namespace: hypershift.ControlPlaneNamespace(hc), Name: candidate.secretName}
 			secret := &corev1.Secret{}
 			if err := r.Get(ctx, key, secret); err != nil {
 				if errors.IsNotFound(err) {

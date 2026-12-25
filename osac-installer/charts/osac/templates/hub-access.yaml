@@ -169,4 +169,21 @@ subjects:
   - kind: ServiceAccount
     name: hub-access
     namespace: {{ .Release.Namespace }}
+{{- range $permission := list (dict "role" "node-pools" "resource" "nodepools" "verb" "list") (dict "role" "control-plane" "resource" "hostedcontrolplanes" "verb" "get") }}
+---
+# The ClusterOrder controller binds this role in the managed namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $.Release.Namespace }}-hub-upgrade-{{ $permission.role }}
+  labels:
+    {{- include "osac.labels" $ | nindent 4 }}
+rules:
+  - apiGroups:
+      - hypershift.openshift.io
+    resources:
+      - {{ $permission.resource }}
+    verbs:
+      - {{ $permission.verb }}
+{{- end }}
 {{- end }}

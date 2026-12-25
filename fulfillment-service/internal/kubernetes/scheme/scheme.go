@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package scheme
 
 import (
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -29,6 +30,9 @@ func NewHub() (*runtime.Scheme, error) {
 		return nil, err
 	}
 	if err := bmfov1alpha1.AddToScheme(s); err != nil {
+		return nil, err
+	}
+	if err := hypershiftv1beta1.AddToScheme(s); err != nil {
 		return nil, err
 	}
 	if err := corev1.AddToScheme(s); err != nil {

@@ -53,6 +53,7 @@ type PrivateClustersServerBuilder struct {
 	addOnOperatorResolverFactory addOnOperatorResolverFactory
 	networkingSettings           *NetworkingSettings
 	secretStore                  vault.SecretStore
+	clusterUpgradeHubClient      ClusterUpgradeHubClient
 }
 
 var _ privatev1.ClustersServer = (*PrivateClustersServer)(nil)
@@ -77,6 +78,7 @@ type PrivateClustersServer struct {
 	addOnOperators            *addOnOperatorResourceResolver
 	generic                   *GenericServer[*privatev1.Cluster]
 	secretStore               vault.SecretStore
+	clusterUpgradeHubClient   ClusterUpgradeHubClient
 	lifecycle                 *externalIPLifecycle
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType]
 	instanceTypesDao          *dao.GenericDAO[*privatev1.InstanceType]
@@ -88,6 +90,12 @@ type PrivateClustersServer struct {
 // during reference validation.
 func (b *PrivateClustersServerBuilder) SetSecretStore(value vault.SecretStore) *PrivateClustersServerBuilder {
 	b.secretStore = value
+	return b
+}
+
+// SetClusterUpgradeHubClient enables live release observations for version updates.
+func (b *PrivateClustersServerBuilder) SetClusterUpgradeHubClient(value ClusterUpgradeHubClient) *PrivateClustersServerBuilder {
+	b.clusterUpgradeHubClient = value
 	return b
 }
 
@@ -346,6 +354,7 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 		addOnOperators:            addOnOperators,
 		generic:                   generic,
 		secretStore:               b.secretStore,
+		clusterUpgradeHubClient:   b.clusterUpgradeHubClient,
 	}
 	result.lifecycle = newExternalIPLifecycle(
 		externalIPDao,
@@ -620,6 +629,7 @@ func (s *PrivateClustersServer) Update(ctx context.Context,
 	if err != nil {
 		return
 	}
+	upgradeObservation := s.observeClusterUpgrade(ctx, request, resolvedTarget)
 	// Upgrade-history updates identify the attempt and component, then supply its
 	// changed state and transition time.
 	// Merge the stored audit fields before validating the completed candidate.
@@ -630,7 +640,7 @@ func (s *PrivateClustersServer) Update(ctx context.Context,
 		if err := validateClusterStateForSpecUpdate(request.GetUpdateMask(), current); err != nil {
 			return err
 		}
-		if err := s.prepareUpdatedCluster(ctx, current, candidate, request, resolvedTarget); err != nil {
+		if err := s.prepareUpdatedCluster(ctx, current, candidate, request, resolvedTarget, upgradeObservation); err != nil {
 			return err
 		}
 		return warnOrRollback(ctx, s.logger,
@@ -666,7 +676,8 @@ func (s *PrivateClustersServer) validateClusterUpdateRequest(ctx context.Context
 // prepareUpdatedCluster applies server-owned defaults and validation to the
 // completed update candidate before it is persisted.
 func (s *PrivateClustersServer) prepareUpdatedCluster(ctx context.Context, current, candidate *privatev1.Cluster,
-	request *privatev1.ClustersUpdateRequest, resolvedTarget *privatev1.ClusterVersion) error {
+	request *privatev1.ClustersUpdateRequest, resolvedTarget *privatev1.ClusterVersion,
+	upgradeObservation *clusterUpgradeObservation) error {
 	if current.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'metadata.tenant' is immutable")
 	}
@@ -702,7 +713,7 @@ func (s *PrivateClustersServer) prepareUpdatedCluster(ctx context.Context, curre
 		request.GetObject().GetStatus().GetActiveUpgradeAttempt())
 	preserveNodeSetVersions(current, candidate)
 	s.initializeAddedNodeSetVersions(current, candidate)
-	if err := s.prepareClusterVersionChange(ctx, current, candidate, mask, resolvedTarget); err != nil {
+	if err := s.prepareClusterVersionChange(ctx, current, candidate, mask, resolvedTarget, upgradeObservation); err != nil {
 		return err
 	}
 	advanceClusterUpgradeAfterControlPlaneSuccess(candidate)

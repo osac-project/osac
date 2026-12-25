@@ -39,6 +39,9 @@ import (
 type State struct {
 	Jobs                 *[]v1alpha1.JobStatus
 	DesiredConfigVersion string
+	// RequireConfigVersion prevents an unversioned legacy job from
+	// satisfying a new, explicitly identified provisioning request.
+	RequireConfigVersion bool
 }
 
 // JobsExtractor extracts a jobs array from a resource. Used by CheckAPIServerForNonTerminalProvisionJob
@@ -69,7 +72,7 @@ func evaluateActionForTarget(provState *State, target string, checkAPIServer fun
 			return Skip, latestJob
 		}
 		return Backoff, latestJob
-	} else if latestJob.ConfigVersion == "" && latestJob.State == v1alpha1.JobStateSucceeded {
+	} else if !provState.RequireConfigVersion && latestJob.ConfigVersion == "" && latestJob.State == v1alpha1.JobStateSucceeded {
 		// Legacy job without ConfigVersion that succeeded — skip
 		return Skip, latestJob
 	}

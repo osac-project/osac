@@ -22,13 +22,19 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 )
@@ -74,6 +80,191 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 		}, instance)).To(Succeed())
 		return instance
 	}
+
+	It("binds upgrade observation access only for an owned control plane", func() {
+		order := newTestClusterOrder("upgrade-observation-access")
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: "cluster", Namespace: order.Name, Labels: commonLabelsFromOrder(order),
+		}}
+		hcp := &hypershiftv1beta1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+			Name: hc.Name, Namespace: hypershift.ControlPlaneNamespace(hc),
+		}}
+		order.SetClusterReferenceNamespace(hc.Namespace)
+		for _, name := range []string{hc.Namespace, hcp.Namespace} {
+			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, namespace)
+		}
+		Expect(k8sClient.Create(ctx, hc)).To(Succeed())
+		Expect(k8sClient.Create(ctx, hcp)).To(Succeed())
+
+		poolBinding := client.ObjectKey{Namespace: hc.Namespace, Name: "hub-upgrade-node-pools"}
+		controlPlaneBinding := client.ObjectKey{Namespace: hcp.Namespace, Name: "hub-upgrade-control-plane"}
+		reconciler.reconcileUpgradeObservationAccess(ctx, order, hc, hcp)
+		for _, key := range []client.ObjectKey{poolBinding, controlPlaneBinding} {
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &rbacv1.RoleBinding{}))).To(BeTrue())
+		}
+
+		hcp.Annotations = map[string]string{"hypershift.openshift.io/cluster": hc.Namespace + "/" + hc.Name}
+		Expect(k8sClient.Update(ctx, hcp)).To(Succeed())
+		reconciler.reconcileUpgradeObservationAccess(ctx, order, hc, hcp)
+		for key, owner := range map[client.ObjectKey]client.Object{poolBinding: hc, controlPlaneBinding: hcp} {
+			binding := &rbacv1.RoleBinding{}
+			Expect(k8sClient.Get(ctx, key, binding)).To(Succeed())
+			Expect(binding.RoleRef).To(Equal(rbacv1.RoleRef{
+				APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: clusterOrderTestNamespace + "-" + key.Name,
+			}))
+			Expect(binding.Subjects).To(ConsistOf(rbacv1.Subject{
+				Kind: rbacv1.ServiceAccountKind, Name: "hub-access", Namespace: clusterOrderTestNamespace,
+			}))
+			ref := metav1.GetControllerOf(binding)
+			Expect(ref).NotTo(BeNil())
+			Expect(ref.UID).To(Equal(owner.GetUID()))
+			Expect(ref.BlockOwnerDeletion).To(HaveValue(BeFalse()))
+		}
+	})
+
+	It("checks the completed bootstrap payload before reporting an applied worker release", func() {
+		const (
+			version = "4.22.0"
+			digestA = "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			digestB = "@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		)
+		releaseA := "quay.io/ocp/release" + digestA
+		releaseB := "quay.io/ocp/release" + digestB
+		order := newTestClusterOrder("applied-worker-release")
+		order.Annotations = map[string]string{osacv1alpha1.UpgradeAttemptIDAnnotation: "worker-attempt"}
+		order.Spec.NodeRequests = []osacv1alpha1.NodeRequest{{NodeSet: "compute", ReleaseImage: releaseB}}
+		order.Status.NodeRequests = []osacv1alpha1.NodeRequestStatus{{NodeSet: "compute"}}
+		hc := &hypershiftv1beta1.HostedCluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: order.Name, Namespace: clusterOrderTestNamespace, Labels: commonLabelsFromOrder(order),
+			},
+			Spec: hypershiftv1beta1.HostedClusterSpec{InfraID: "test-infra"},
+		}
+		hcp := &hypershiftv1beta1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+			Name: hc.Name, Namespace: hypershift.ControlPlaneNamespace(hc),
+			Annotations: map[string]string{"hypershift.openshift.io/cluster": client.ObjectKeyFromObject(hc).String()},
+		}}
+		created := time.Now().Truncate(time.Second).Add(-time.Hour)
+		pool := hypershiftv1beta1.NodePool{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "compute", Namespace: hc.Namespace, UID: "compute-uid", ResourceVersion: "2", Generation: 2,
+				CreationTimestamp: metav1.NewTime(created),
+				Labels:            map[string]string{hypershift.ClusterOrderNameLabel: order.Name, hypershift.NodeSetLabel: "compute"},
+				Annotations: map[string]string{
+					completedNodePoolConfigAnnotation:       "ready-config",
+					osacv1alpha1.UpgradeAttemptIDAnnotation: "worker-attempt",
+				},
+			},
+			Spec: hypershiftv1beta1.NodePoolSpec{
+				ClusterName: hc.Name, Release: hypershiftv1beta1.Release{Image: releaseB},
+				Platform:   hypershiftv1beta1.NodePoolPlatform{Type: hypershiftv1beta1.AgentPlatform},
+				Management: hypershiftv1beta1.NodePoolManagement{UpgradeType: hypershiftv1beta1.UpgradeTypeInPlace},
+			},
+			Status: hypershiftv1beta1.NodePoolStatus{Version: version, Replicas: 2},
+		}
+		token := func(image string, timestamp time.Time) *corev1.Secret {
+			return &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "token-compute-ready-config", Namespace: hcp.Namespace,
+					CreationTimestamp: metav1.NewTime(timestamp),
+					Annotations: map[string]string{
+						ignitionConfigAnnotation:   "true",
+						ignitionNodePoolAnnotation: client.ObjectKeyFromObject(&pool).String(),
+					},
+				},
+				Data: map[string][]byte{"release": []byte(image), "release-version": []byte(version)},
+			}
+		}
+		machine := func(name, config string, timestamp time.Time) *unstructured.Unstructured {
+			value := &unstructured.Unstructured{Object: map[string]any{
+				"spec": map[string]any{
+					"bootstrap":  map[string]any{"dataSecretName": "user-data-compute-" + config},
+					"providerID": "agent://" + name,
+				},
+				"status": map[string]any{"nodeRef": map[string]any{"name": name}},
+			}}
+			value.SetAPIVersion("cluster.x-k8s.io/v1beta2")
+			value.SetKind("Machine")
+			value.SetNamespace(hcp.Namespace)
+			value.SetName(name)
+			value.SetCreationTimestamp(metav1.NewTime(timestamp))
+			value.SetLabels(map[string]string{capiClusterNameLabel: hc.Spec.InfraID})
+			value.SetAnnotations(map[string]string{ignitionNodePoolAnnotation: client.ObjectKeyFromObject(&pool).String()})
+			return value
+		}
+		guestNodes := make(map[string]*corev1.Node)
+		for _, name := range []string{"first", "second"} {
+			guestNodes[name] = &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: name, CreationTimestamp: metav1.NewTime(created.Add(5 * time.Minute)),
+					Annotations: map[string]string{
+						machineConfigCurrent: "ready-config", machineConfigDesired: "ready-config", machineConfigState: "Done",
+					},
+				},
+				Spec: corev1.NodeSpec{ProviderID: "agent://" + name},
+				Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{
+					Type: corev1.NodeReady, Status: corev1.ConditionTrue,
+				}}},
+			}
+		}
+		for kind, status := range map[string]corev1.ConditionStatus{
+			hypershiftv1beta1.NodePoolUpdatingVersionConditionType:   corev1.ConditionFalse,
+			hypershiftv1beta1.NodePoolUpdatingConfigConditionType:    corev1.ConditionFalse,
+			hypershiftv1beta1.NodePoolAllMachinesReadyConditionType:  corev1.ConditionTrue,
+			hypershiftv1beta1.NodePoolReadyConditionType:             corev1.ConditionTrue,
+			hypershiftv1beta1.NodePoolValidReleaseImageConditionType: corev1.ConditionTrue,
+		} {
+			pool.Status.Conditions = append(pool.Status.Conditions, hypershiftv1beta1.NodePoolCondition{
+				Type: kind, Status: status, Reason: hypershiftv1beta1.AsExpectedReason,
+				ObservedGeneration: pool.Generation, LastTransitionTime: metav1.NewTime(created.Add(5 * time.Minute)),
+			})
+		}
+		record := func(objects ...client.Object) *osacv1alpha1.NodeRequestStatus {
+			reconciler.apiReader = fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(objects...).Build()
+			machines := reconciler.listNodePoolMachines(ctx, hcp.Namespace, hc.Spec.InfraID)[client.ObjectKeyFromObject(&pool).String()]
+			Expect(machines).To(HaveLen(2))
+			order.Status.NodeRequests[0].AppliedRelease = reconciler.observeAppliedNodePoolRelease(ctx, hcp.Namespace, &pool, machines, guestNodes)
+			pools := []hypershiftv1beta1.NodePool{pool}
+			recordUpgradeObservations(order, hc, pools)
+			return &order.Status.NodeRequests[0]
+		}
+		first := machine("first", "ready-config", created.Add(2*time.Minute))
+		second := machine("second", "ready-config", created.Add(4*time.Minute))
+		status := record(token(releaseA, created.Add(time.Minute)), first, second)
+		Expect(status.AppliedRelease.DigestFor(&pool)).To(Equal(digestA))
+		Expect(status.UpgradeObservation.ReadyAtVersion).To(BeFalse())
+
+		// Fresh pool conditions and a token at the completed hash can still
+		// describe a payload that the first Machine never bootstrapped with.
+		pool.ResourceVersion = "3"
+		newToken := token(releaseB, created.Add(3*time.Minute))
+		status = record(newToken, first, second)
+		Expect(status.AppliedRelease).To(BeNil())
+
+		first = machine("first", "old-config", created.Add(4*time.Minute))
+		status = record(newToken, first, second)
+		Expect(status.AppliedRelease).To(BeNil())
+
+		pool.ResourceVersion = "4"
+		first = machine("first", "ready-config", created.Add(4*time.Minute))
+		status = record(newToken, first, second)
+		Expect(status.AppliedRelease.DigestFor(&pool)).To(Equal(digestB))
+		Expect(status.UpgradeObservation.State).To(Equal(osacv1alpha1.UpgradeObservationSucceeded))
+
+		// An interrupted in-place rollout can leave a guest on a different
+		// config even when the NodePool returns to its completed bootstrap hash.
+		guestNodes["first"].Annotations = map[string]string{
+			machineConfigCurrent: "partial-rollout", machineConfigDesired: "ready-config", machineConfigState: "Done",
+		}
+		status = record(newToken, first, second)
+		Expect(status.AppliedRelease).To(BeNil())
+
+		guestNodes["first"].Annotations = nil
+		status = record(newToken, first, second)
+		Expect(status.AppliedRelease).To(BeNil(), "an in-place node without MCD annotations has no current config evidence")
+	})
 
 	Context("typed worker requests", func() {
 		DescribeTable("round-trips worker configuration in spec and status", func(name string, request osacv1alpha1.NodeRequest) {
@@ -453,6 +644,54 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 			instance = getClusterOrder(name)
 			Expect(countProvisionJobs(instance)).To(Equal(2))
 		})
+
+		DescribeTable("dispatches one worker job for an annotation-only upgrade attempt",
+			func(legacyJob bool) {
+				instance := newTestClusterOrder("cluster-order-attempt-dispatch")
+				instance.Spec.ReleaseImage = "quay.io/ocp/release:4.22.0"
+				instance.Spec.NodeRequests = []osacv1alpha1.NodeRequest{{
+					NodeSet: "compute", NumberOfNodes: 1,
+					BareMetal:    &osacv1alpha1.BareMetalNodeSpec{InstanceType: "worker"},
+					ReleaseImage: instance.Spec.ReleaseImage,
+				}}
+				Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+				DeferCleanup(k8sClient.Delete, ctx, instance)
+
+				Expect(reconciler.handleDesiredConfigVersion(instance)).To(Succeed())
+				priorVersion := instance.Status.DesiredConfigVersion
+				if legacyJob {
+					priorVersion = ""
+				}
+				instance.Status.ProvisioningJobs = []osacv1alpha1.JobStatus{{
+					Type: osacv1alpha1.JobTypeProvision, JobID: "prior-provision",
+					State: osacv1alpha1.JobStateSucceeded, ConfigVersion: priorVersion,
+					Timestamp: metav1.NewTime(time.Now().Add(-time.Minute)),
+				}}
+				Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+
+				generation := instance.Generation
+				instance.Annotations = map[string]string{osacv1alpha1.UpgradeAttemptIDAnnotation: "worker-attempt"}
+				Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+				Expect(instance.Generation).To(Equal(generation))
+				Expect(reconciler.handleDesiredConfigVersion(instance)).To(Succeed())
+				_, err := reconciler.handleProvisioning(ctx, instance)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(countProvisionJobs(getClusterOrder(instance.Name))).To(Equal(2))
+
+				provider.setProvisionJobState(osacv1alpha1.JobStateSucceeded, "Completed")
+				instance = getClusterOrder(instance.Name)
+				_, err = reconciler.handleProvisioning(ctx, instance)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+
+				Expect(reconciler.handleDesiredConfigVersion(instance)).To(Succeed())
+				_, err = reconciler.handleProvisioning(ctx, instance)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(countProvisionJobs(getClusterOrder(instance.Name))).To(Equal(2))
+			},
+			Entry("after a successful job with a spec-only version", false),
+			Entry("after a successful legacy job without a config version", true),
+		)
 
 		It("should provision through the full lifecycle: trigger, running, succeeded", func() {
 			const name = "cluster-order-provision-success"

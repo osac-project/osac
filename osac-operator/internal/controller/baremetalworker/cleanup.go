@@ -284,7 +284,8 @@ func (r *Reconciler) requestCleanupAgent(ctx context.Context, co *v1alpha1.Clust
 	if err != nil {
 		return fmt.Errorf("reading Agent %s detach state: %w", agent.GetName(), err)
 	}
-	if (state != agentUnbindingState && state != agentStateKnownUnbound) || !isDetachedKnownUnbound(agent, agentStateKnownUnbound) {
+	if (state != agentUnbindingState && state != agentStateKnownUnbound && state != agentStateReclaiming) ||
+		!isDetachedAgent(agent) {
 		if w.Phase != workerPhaseFailed {
 			r.checkUnbindingTimeout(co, w, agent, time.Now())
 		}

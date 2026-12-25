@@ -52,6 +52,10 @@ bmaas-clear:
   - '{bare-metal-fulfillment-operator/**,proto/**/*baremetal_instance*,tests/e2e/bmaas/**,tests/e2e/references/test_cluster_baremetal_references.py}'
   - '!tests/e2e/networking/**'
 
+# The manual CaaS Netris suite and its workflow wiring.
+caas-netris:
+  - '{.github/workflows/e2e-caas-netris-full-install.yml,.github/workflows/e2e-caas-netris-full-install-caller.yml,.github/workflows/e2e-pr-caas-netris.yml,tests/e2e/networking/caas/**}'
+
 # osac-operator (all CRD controllers) and fulfillment-service (the gRPC/REST
 # API) each back BOTH VMaaS and CaaS -- a change under either that ISN'T
 # clearly computeinstance/cluster-named (per the *-clear filters above)

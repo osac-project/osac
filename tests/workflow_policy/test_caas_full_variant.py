@@ -219,6 +219,26 @@ def test_netris_suite_path_selection(files: tuple[str, ...], expected: set[str])
     assert NETRIS_SUITES.intersection(e2e_start.suites_for_files(policy, files)) == expected
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        ("tests/e2e/networking/caas/test_caas_netris_networking.py",),
+        (".github/workflows/e2e-caas-netris-full-install.yml",),
+        (".github/workflows/e2e-pr-caas-netris.yml",),
+    ],
+)
+def test_the_manual_caas_netris_suite_is_offered_for_its_own_changes(files: tuple[str, ...]) -> None:
+    """Offer the opt-in CaaS Netris suite only for its test and workflow files."""
+    osac_ci = pytest.importorskip("osac_ci.policy")
+    e2e_start = pytest.importorskip("osac_ci.e2e_start")
+    paths = pytest.importorskip("osac_ci.paths")
+    policy = osac_ci.load_policy(ROOT / ".github/e2e-policy.yml")
+    suite = next(suite for suite in e2e_start.suites_of(policy) if suite.name == "caas-netris")
+    assert suite.manual_only is True
+    assert paths.filters_hold(files, policy.path_filters.filters, suite.filters, suite.filters_any)
+    assert "caas-netris" not in e2e_start.suites_for_files(policy, files)
+
+
 @pytest.mark.parametrize("service", SERVICES)
 def test_each_service_passes_the_tier_the_decision_gives(service: str) -> None:
     """Forward the optional tier through each service PR wrapper."""

@@ -28,6 +28,16 @@ the decision runs it through `workflows/e2e-pr-bmaas-netris.yml`, which calls `w
 ("E2E BMaaS Netris Full Install", Run workflow, with the pull request's number, repository, branch and commit). A label no longer
 starts it. A new commit does not cancel a run that is already going.
 
+## CaaS Netris
+
+The CaaS Netris suite provisions a BMaaS-backed CaaS cluster on an explicit tenant VirtualNetwork, Subnet and
+SecurityGroup, then verifies that each worker receives its primary address in that tenant subnet. It is `manual_only`
+until it has stable lab runs: start it with `/test caas-netris` or its checkbox in the E2E comment. The suite has its own
+line, `E2E / CaaS Netris Full Install`; the decision runs it through `workflows/e2e-pr-caas-netris.yml`, which calls
+`workflows/e2e-caas-netris-full-install.yml`. It can also be started from the Actions page ("E2E CaaS Netris Full
+Install", Run workflow, with the pull request's number, repository, branch and commit). It does not run in the merge
+queue while it is manual-only.
+
 ## BMaaS AgentlessNet
 
 The BMaaS AgentlessNet suite deploys the SNO management cluster, OSAC with the BMaaS profile, and the containerlab fabric.
@@ -325,7 +335,8 @@ comes within about a quarter of an hour). Anything else gets a person.
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
   `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
-  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-vmaas-netris-vast.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-caas-netris.yml`,
+  `e2e-pr-vmaas-netris-vast.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
@@ -338,7 +349,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the ten suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the eleven suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -348,13 +359,14 @@ comes within about a quarter of an hour). Anything else gets a person.
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
   `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite;
-  `/test vmaas-netris-vast` starts that suite with the lab VAST appliance.
+  `/test vmaas-netris-vast` starts that suite with the lab VAST appliance;
+  `/test caas-netris` starts the manual CaaS Netris suite.
   Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the ten `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the same ten); renaming any of them needs both lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eleven `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same eleven); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.

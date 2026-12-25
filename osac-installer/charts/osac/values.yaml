@@ -133,10 +133,12 @@ global:
       allowlistConfigMap: observability-metrics-custom-allowlist
       allowlistNamespace: open-cluster-management-observability
       # OSAC families to forward to MCO: the components' own osac_ series, the
-      # event publisher's, the gRPC inbound_* interceptors, the controller
-      # runtime and client go_* series, and the owner-info attribution series
-      # the inventory exporter (Task 3) publishes. Regexes are matched against
-      # the metric name by the MCOA collector.
+      # event publisher's, the gRPC inbound_* interceptors, the console
+      # WebSocket and quota enforcement series, the generic DAO duration, the
+      # client_golang process_ series every /metrics endpoint serves, the
+      # controller runtime and client go_* series, and the owner-info
+      # attribution series the inventory exporter (Task 3) publishes. Regexes
+      # are matched against the metric name by the MCOA collector.
       forwardFamilies:
         - osac_bcm_.*
         - osac_caas_.*
@@ -145,9 +147,13 @@ global:
         - osac_metering_.*
         - osac_reference_.*
         - osac_(vm|volume|hosted_cluster)_owner_info
+        - console_websocket_.*
+        - db_operation_duration_seconds.*
         - event_.*
         - inbound_.*
         - go_.*
+        - process_.*
+        - quota_.*
         - rest_client_.*
         - controller_runtime_.*
         - workqueue_.*

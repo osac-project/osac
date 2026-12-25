@@ -185,6 +185,12 @@ echo "checking acm render"
 enabled_sms="${TMP_DIR}/enabled-servicemonitors.yaml"
 extract_kind "${enabled}" ServiceMonitor >"${enabled_sms}"
 expect_count "${enabled_sms}" '^kind: ServiceMonitor' 8
+# UWM is the only collector: every ServiceMonitor must stay on the coreos
+# API group, never the rhobs one a COO MonitoringStack would need; the count
+# mirrors the kind count so one converted monitor fails the check.
+expect_count "${enabled_sms}" 'apiVersion: monitoring.coreos.com/v1' \
+  "$(grep -c '^kind: ServiceMonitor' "${enabled_sms}")"
+reject "${enabled_sms}" 'monitoring.rhobs'
 for job in \
   fulfillment-grpc-server \
   fulfillment-rest-gateway \
@@ -260,12 +266,18 @@ for entry in \
   'osac_reference_.*'; do
   require "${allowlist_cm}" "- \"${entry}\""
 done
-# ...the event publisher's and gRPC interceptor families, the controller
-# runtime go_* series, and the owner-info attribution series Task 3 exports.
+# ...the event publisher's and gRPC interceptor families, the console
+# WebSocket and quota enforcement series, the generic DAO duration, the
+# process_ series every /metrics endpoint serves, the controller runtime
+# go_* series, and the owner-info attribution series Task 3 exports.
 for entry in \
   'event_.*' \
   'inbound_.*' \
   'go_.*' \
+  'process_.*' \
+  'quota_.*' \
+  'console_websocket_.*' \
+  'db_operation_duration_seconds.*' \
   'rest_client_.*' \
   'controller_runtime_.*' \
   'workqueue_.*' \

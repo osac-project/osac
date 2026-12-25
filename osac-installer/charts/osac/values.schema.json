@@ -446,9 +446,13 @@
                     "osac_metering_.*",
                     "osac_reference_.*",
                     "osac_(vm|volume|hosted_cluster)_owner_info",
+                    "console_websocket_.*",
+                    "db_operation_duration_seconds.*",
                     "event_.*",
                     "inbound_.*",
                     "go_.*",
+                    "process_.*",
+                    "quota_.*",
                     "rest_client_.*",
                     "controller_runtime_.*",
                     "workqueue_.*"

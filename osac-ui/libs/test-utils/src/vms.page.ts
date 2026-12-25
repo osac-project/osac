@@ -3,6 +3,7 @@ import { type Locator, type Page, errors, expect } from '@playwright/test';
 import { confirmDetailDeletion, getTableRowByCellText } from './general/row_assertions';
 import { openMainPageOption } from './main.page';
 import { VmDetailsActionButtons, VmDetailsPage, VmsMainPage } from '../../locators/vms';
+import type { CreatedVm } from '../../osac-cli/src/compute_instance';
 
 /** Escape a value before placing it in an exact-match regular expression. */
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -127,10 +128,24 @@ export const expectVmToBeRunning = async (
   page: Page,
   name: string,
   timeout = 15_000,
-): Promise<void> => {
+): Promise<Locator> => {
   await selectVmListView(page);
   const row = await expectVmToExist(page, name, timeout);
   await expect(row.locator(...VmsMainPage.vmStatusCell)).toHaveText('Running', { timeout });
+  return row;
+};
+
+export const expectCreatedVmInList = async (
+  page: Page,
+  vm: CreatedVm,
+  timeout = 60_000,
+): Promise<void> => {
+  const row = await expectVmToBeRunning(page, vm.name, timeout);
+  await expect(row.locator(...VmsMainPage.instanceTypeCell)).toHaveText(vm.instanceType, {
+    timeout,
+  });
+  await expect(row.locator(...VmsMainPage.diskImageCell)).toHaveText(vm.diskImage, { timeout });
+  await expect(row.locator(...VmsMainPage.externalIpCell)).toHaveText(vm.externalIp, { timeout });
 };
 
 /** Verify the VM details route and title. */
@@ -231,6 +246,21 @@ const detailValue = (page: Page, label: string): Locator =>
     .filter({ hasText: exactText(label) })
     .locator('..')
     .locator('dd');
+
+/** Compare the VM configuration and both addresses with the CLI response. */
+export const expectCreatedVmDetails = async (
+  page: Page,
+  { instanceType, diskImage, internalIp, externalIp }: CreatedVm,
+  timeout = 15_000,
+): Promise<void> => {
+  await expect(detailValue(page, 'Instance type')).toHaveText(instanceType, { timeout });
+  await expect(detailValue(page, 'Disk image')).toHaveText(diskImage, { timeout });
+  const internal = page.locator(...VmDetailsPage.internalIpCell);
+  const external = detailValue(page, 'External IP').getByText(externalIp, { exact: true });
+  await expect(internal).toBeVisible({ timeout });
+  await expect(internal).toHaveText(internalIp, { timeout });
+  await expect(external).toBeVisible({ timeout });
+};
 
 /** Verify the instance type and the sizing values shown on the VM details page. */
 export const getVmConfiguration = async (page: Page): Promise<VmResizeTarget> => ({

@@ -16,6 +16,7 @@ import {
   readTenantCredentials,
   tenantCredentialsFilePath,
   tenantReplacementPassword,
+  tenantSshKeyFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import { readTenantRunState, writeTenantRunState } from '../shared/run_state';
 import {
@@ -163,9 +164,16 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
     },
   );
 
+  const keepKey =
+    test.info().project.name === 'vmaas-full-flow-pre-resource-base' &&
+    process.env.OSAC_VM_FLOW_KEEP_SSH_KEY === '1';
   await testStep(
     'tenant-create',
     `Create SSH public-key Secret for tenant "${configuredTenantName}"`,
-    () => createTenantSshKey(configuredTenantName),
+    () =>
+      createTenantSshKey(
+        configuredTenantName,
+        keepKey ? tenantSshKeyFilePath(configuredTenantName) : undefined,
+      ),
   );
 });

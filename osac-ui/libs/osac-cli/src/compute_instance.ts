@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { isIPv4 } from 'node:net';
 
 import { expectOsacCommandSucceeded, runOsacCommand } from './cli';
 
@@ -36,12 +37,18 @@ interface InstanceTypeReference {
 
 interface ComputeInstance {
   id?: string;
+  metadata?: { name?: string };
   spec?: {
     catalog_item?: { id?: string };
     instance_type?: InstanceTypeReference;
+    disk_image?: { name?: string };
+    network_attachments?: { subnet?: { id?: string } }[];
   };
   status?: {
     state?: string;
+    external_ip_address?: string;
+    compute_network_attachment_statuses?: { subnet_ref?: string; ip_address?: string }[];
+    interfaces?: { name?: string; ip_address?: string }[];
     last_restarted_at?: string;
     instance_type?: InstanceTypeReference;
   };
@@ -110,6 +117,81 @@ const getComputeInstance = async (tenantName: string, name: string): Promise<Com
   const result = await readComputeInstance(tenantName, name);
   expectOsacCommandSucceeded(result, `Get compute instance '${name}'`);
   return parseResource<ComputeInstance>(result.stdout, `compute instance '${name}'`);
+};
+
+const internalIpAddress = ({ spec, status }: ComputeInstance): string => {
+  const subnetId = spec?.network_attachments?.[0]?.subnet?.id;
+  const attachment = status?.compute_network_attachment_statuses?.find(
+    (entry) => subnetId && entry.subnet_ref === subnetId,
+  );
+  // Some providers report the primary address only on the default interface (OSAC-8719).
+  return (
+    attachment?.ip_address ||
+    status?.interfaces?.find((iface) => iface.name === 'default')?.ip_address ||
+    ''
+  );
+};
+
+export interface CreatedVm {
+  name: string;
+  instanceType: string;
+  diskImage: string;
+  internalIp: string;
+  externalIp: string;
+}
+
+/** Check the submitted configuration and wait for both addresses requested by the wizard. */
+export const expectComputeInstanceCreation = async (
+  tenantName: string,
+  name: string,
+  expected: { id: string; instanceType: string; diskImage: string },
+  timeout = 60_000,
+): Promise<CreatedVm> => {
+  let vm: CreatedVm | undefined;
+  await expect
+    .poll(
+      async () => {
+        const instance = await getComputeInstance(tenantName, name);
+        vm = {
+          name: instance.metadata?.name ?? '',
+          instanceType: instance.spec?.instance_type?.name ?? '',
+          diskImage: instance.spec?.disk_image?.name ?? '',
+          internalIp: internalIpAddress(instance),
+          externalIp: instance.status?.external_ip_address ?? '',
+        };
+        expect({ id: instance.id, ...vm }).toMatchObject({ name, ...expected });
+        return {
+          state: instance.status?.state,
+          hasInternalIPv4: isIPv4(vm.internalIp),
+          hasExternalIPv4: isIPv4(vm.externalIp),
+        };
+      },
+      {
+        message: `Wait for CLI to report '${name}' running with internal and external IPv4 addresses`,
+        timeout,
+        intervals: [1_000, 2_000, 5_000],
+      },
+    )
+    .toEqual({
+      state: 'COMPUTE_INSTANCE_STATE_RUNNING',
+      hasInternalIPv4: true,
+      hasExternalIPv4: true,
+    });
+  if (!vm) {
+    throw new Error('The CLI did not return a VM.');
+  }
+  // describe currently omits the configuration and IPs checked above (OSAC-8723).
+  const result = await runOsacCommand([
+    '--tenant',
+    tenantName,
+    'describe',
+    'computeinstance',
+    name,
+  ]);
+  expectOsacCommandSucceeded(result, `Describe compute instance '${name}'`);
+  expect(result.stdout.match(/^ID:\s+(\S+)/m)?.[1]).toBe(expected.id);
+  expect(result.stdout.match(/^State:\s+(\S+)/m)?.[1]).toBe('RUNNING');
+  return vm;
 };
 
 /** Verify the VM references the catalog item from which it was launched. */

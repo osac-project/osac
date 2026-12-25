@@ -466,3 +466,13 @@ The full flow verifies that the default tenants are `Synced`, then creates a
 tenant and reads its break-glass credentials from the tenant details page.
 Teardown uses the recorded tenant identity to clean up a tenant created by this
 run if credential setup fails.
+
+Tenant setup requires `ssh-keygen`. Run `vm-flow` with its dependencies so
+setup keeps the private key beside the tenant credentials for the creation
+test. The test removes it after success or failure; tenant cleanup is a fallback.
+Standalone tenant, resize and delete-during-provisioning runs discard the key.
+The VM creation flow requires `ssh`, a route to the external IP and a default
+tenant security group permitting TCP port 22 from the runner. It checks `whoami`
+using only the registered key. Set `OSAC_VM_SSH_USER` for images whose default
+user differs from `fedora`. The test trusts the first host key for the new VM
+and checks it on subsequent attempts.

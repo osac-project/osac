@@ -1,8 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { access } from 'node:fs/promises';
+import { access, rm } from 'node:fs/promises';
 
+import { expectVmSshLogin } from './vm_ssh';
 import { VmCreatePage } from '../../../../libs/locators/vms';
-import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
+import {
+  expectComputeInstanceCatalogItem,
+  expectComputeInstanceCreation,
+} from '../../../../libs/osac-cli/src/compute_instance';
+import { tenantSshKeyName } from '../../../../libs/osac-cli/src/secret';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -14,11 +19,14 @@ import { openCatalogPage } from '../../../../libs/test-utils/src/main.page';
 import {
   readTenantCredentials,
   tenantCredentialsFilePath,
+  tenantSshKeyFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
+  expectCreatedVmDetails,
+  expectCreatedVmInList,
   expectVmDetailsPage,
   expectVmDetailsToBeRunning,
-  expectVmToBeRunning,
+  getVmDetailsId,
   openVmDetailsPage,
   openVmsPage,
   waitForVmToBeRunning,
@@ -34,8 +42,22 @@ import {
 const vmName = vmTestName;
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
 
+let sshKeyFile: string | undefined;
+
+test.afterEach(async () => {
+  const { status, retry, project } = test.info();
+  // Playwright retries this test without rerunning tenant setup.
+  if ((status === 'failed' || status === 'timedOut') && retry < project.retries) {
+    return;
+  }
+  if (sshKeyFile) {
+    await rm(sshKeyFile, { force: true });
+    sshKeyFile = undefined;
+  }
+});
+
 test('tenant creates a VM from the published catalog item', async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(420_000);
   const tenantName = tenantNameOrSkip();
   if (!tenantName) {
     logProgress('catalog-launch', 'Skipped: tenant_name is not configured.');
@@ -52,6 +74,12 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     );
     return;
   }
+
+  const key = tenantSshKeyFilePath(tenantName);
+  await access(key).catch(() => {
+    throw new Error('VM SSH key unavailable. Run vm-flow with its tenant setup dependency.');
+  });
+  sshKeyFile = key;
 
   logProgress('catalog-launch', `Starting flow for "${catalogTestData.name}".`);
   const tenantCredentials = await testStep(
@@ -120,7 +148,9 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
       const selectedSshKey = await selectOption(
         page,
         VmCreatePage.sshPublicKey,
-        /^(?!No secret available$).+/,
+        tenantSshKeyName(tenantName),
+        0,
+        true,
       );
       await page.locator(...VmCreatePage.cloudInit).fill(cloudInit);
       await page.getByRole(...VmCreatePage.next).click();
@@ -166,14 +196,31 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     waitForVmToBeRunning(page, vmName),
   );
 
-  await testStep('catalog-launch', `Verify the VM "${vmName}" appears in the VM list`, async () => {
+  const vmId = getVmDetailsId(page);
+  const vm = await testStep(
+    'catalog-launch',
+    'Verify VM configuration, status and IPs through the CLI',
+    () =>
+      expectComputeInstanceCreation(tenantName, vmName, {
+        id: vmId,
+        instanceType: instanceTypeTestData.name,
+        diskImage: catalogTestData.fields.diskImage.name,
+      }),
+  );
+
+  await testStep('catalog-launch', 'Compare the VM list row with the CLI', async () => {
     await openVmsPage(page);
-    await expectVmToBeRunning(page, vmName, 60_000);
+    await expectCreatedVmInList(page, vm);
   });
 
-  await testStep('catalog-launch', `Verify the VM "${vmName}" details page`, async () => {
-    await openVmDetailsPage(page, vmName);
-    await expectVmDetailsPage(page, vmName);
+  await testStep('catalog-launch', 'Compare the VM details with the CLI', async () => {
+    await openVmDetailsPage(page, vm.name);
+    expect(getVmDetailsId(page)).toBe(vmId);
     await expectVmDetailsToBeRunning(page);
+    await expectCreatedVmDetails(page, vm);
   });
+
+  await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
+    expectVmSshLogin(vm.externalIp, key),
+  );
 });

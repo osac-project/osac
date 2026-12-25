@@ -53,6 +53,16 @@ const fullFlowProjectRequested = process.argv.some(
 );
 const fullFlowDeletionRequested = flowMode === 'delete' && fullFlowProjectRequested;
 
+// Tenant setup runs in a dependency worker. Only keep its private key for
+// projects that actually run create.vm.spec.ts.
+if (
+  flowMode !== 'delete' &&
+  ((flowMode === 'full' && fullHappyFlowProjectRequested) ||
+    process.argv.some((arg) => /^(?:--project=)?vm-flow(?:-power-actions)?$/.test(arg)))
+) {
+  process.env.OSAC_VM_FLOW_KEEP_SSH_KEY = '1';
+}
+
 const hasExplicitRunState =
   Boolean(process.env.OSAC_CATALOG_TEST_RUN_ID) &&
   Boolean(process.env.OSAC_DISK_IMAGE_TEST_RUN_ID) &&

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Verify the OSAC-managed LVMCluster uses only its optional worker allowlist."""
+"""Verify the OSAC-managed LVMCluster deviceSelector rendering.
+
+Profiles that still select by drive letter must keep optionalPaths only.
+BMaaS CI must render a required paths entry with the stable by-id disk and
+must not keep a drive-letter fallback (OSAC-8349).
+"""
 
 from __future__ import annotations
 
@@ -15,13 +20,11 @@ INSTALLER = pathlib.Path(__file__).resolve().parents[1]
 INFRA_CHART = INSTALLER / "charts/osac-infra"
 LVMS_CONFIG = ("ConfigMap", "osac-infra-lvms-config")
 DEFAULT_DEVICE_PATH = "/dev/sample-osac-disk"
-PROFILE_VALUES = {
+BMAAS_LVMS_BY_ID = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_osac-lvms-data"
+# Profiles that still use optionalPaths (drive-letter allowlists).
+OPTIONAL_PATH_PROFILES = {
     "vmaas-ci": (
         INSTALLER / "values/vmaas-ci/infra.yaml",
-        ["/dev/sdb", "/dev/vdb"],
-    ),
-    "bmaas-ci": (
-        INSTALLER / "values/bmaas-ci/infra.yaml",
         ["/dev/sdb", "/dev/vdb"],
     ),
     "caas-ci": (INSTALLER / "values/caas-ci/infra.yaml", ["/dev/sdb"]),
@@ -48,6 +51,20 @@ def find_resource(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str,
     return matches[0]
 
 
+def device_class_from_docs(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    config_map = find_resource(docs, *LVMS_CONFIG)
+    lvm_cluster = yaml.safe_load(config_map["data"]["config.yaml"])
+    device_classes = lvm_cluster["spec"]["storage"]["deviceClasses"]
+    assert len(device_classes) == 1 and device_classes[0]["name"] == "vg1"
+    device_class = device_classes[0]
+    assert device_class["nodeSelector"] == {
+        "nodeSelectorTerms": [
+            {"matchExpressions": [{"key": WORKER_LABEL, "operator": "Exists"}]}
+        ]
+    }
+    return device_class
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="lvms-optional-path-chart-") as temp_dir:
         chart = pathlib.Path(temp_dir) / "osac-infra"
@@ -68,34 +85,46 @@ def main() -> None:
             for doc in disabled
         ), "LVMS configuration must remain disabled by default"
 
-        render_cases = [
-            ("chart default", ("--set", "lvms.enabled=true"), [DEFAULT_DEVICE_PATH])
-        ]
-        render_cases.extend(
-            (
-                profile,
-                ("--values", str(values_file)),
-                expected_path,
-            )
-            for profile, (values_file, expected_path) in PROFILE_VALUES.items()
-        )
-        for profile, values_args, expected_paths in render_cases:
-            enabled = render(chart, *values_args)
-            config_map = find_resource(enabled, *LVMS_CONFIG)
-            lvm_cluster = yaml.safe_load(config_map["data"]["config.yaml"])
-            device_classes = lvm_cluster["spec"]["storage"]["deviceClasses"]
-            assert len(device_classes) == 1 and device_classes[0]["name"] == "vg1"
+        default_enabled = render(chart, "--set", "lvms.enabled=true")
+        assert device_class_from_docs(default_enabled)["deviceSelector"] == {
+            "optionalPaths": [DEFAULT_DEVICE_PATH]
+        }, "chart default must keep the sample optional path"
 
-            device_class = device_classes[0]
-            assert device_class["nodeSelector"] == {
-                "nodeSelectorTerms": [
-                    {"matchExpressions": [{"key": WORKER_LABEL, "operator": "Exists"}]}
-                ]
-            }
-            assert device_class["deviceSelector"] == {
+        for profile, (values_file, expected_paths) in OPTIONAL_PATH_PROFILES.items():
+            enabled = render(chart, "--values", str(values_file))
+            assert device_class_from_docs(enabled)["deviceSelector"] == {
                 "optionalPaths": expected_paths
             }, f"{profile} must use only its explicit optional paths {expected_paths}"
-    print("LVMS optional-path render checks passed.")
+
+        bmaas = render(chart, "--values", str(INSTALLER / "values/bmaas-ci/infra.yaml"))
+        bmaas_selector = device_class_from_docs(bmaas)["deviceSelector"]
+        assert bmaas_selector == {
+            "paths": [BMAAS_LVMS_BY_ID]
+        }, (
+            "bmaas-ci must require the stable by-id path only "
+            f"(got {bmaas_selector})"
+        )
+        assert "optionalPaths" not in bmaas_selector, (
+            "bmaas-ci must not keep a drive-letter optionalPaths fallback"
+        )
+
+        # paths-only override must render without optionalPaths.
+        paths_values = pathlib.Path(temp_dir) / "paths-only.yaml"
+        paths_values.write_text(
+            "lvms:\n"
+            "  enabled: true\n"
+            "  deviceSelector:\n"
+            "    paths:\n"
+            "      - /dev/disk/by-id/example\n"
+            "    optionalPaths: []\n",
+            encoding="utf-8",
+        )
+        paths_only = render(chart, "--values", str(paths_values))
+        assert device_class_from_docs(paths_only)["deviceSelector"] == {
+            "paths": ["/dev/disk/by-id/example"]
+        }, "explicit paths must render when optionalPaths is empty"
+
+    print("LVMS deviceSelector render checks passed.")
 
 
 if __name__ == "__main__":

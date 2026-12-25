@@ -95,12 +95,14 @@ func (e *SecretResolutionError) Unwrap() error {
 
 // FunctionBuilder contains the data and logic needed to build a function that reconciles compute instances.
 type FunctionBuilder struct {
-	logger     *slog.Logger
-	connection *grpc.ClientConn
-	hubCache   controllers.HubCache
+	logger           *slog.Logger
+	connection       *grpc.ClientConn
+	hubCache         controllers.HubCache
+	registrationHold RegistrationHold
 }
 
 type function struct {
+	registrationHold            RegistrationHold
 	logger                      *slog.Logger
 	hubCache                    controllers.HubCache
 	networkingHubReader         controllers.NetworkingHubReader
@@ -153,6 +155,12 @@ func (b *FunctionBuilder) SetHubCache(value controllers.HubCache) *FunctionBuild
 	return b
 }
 
+// SetRegistrationHold enables an optional initial-registration test gate.
+func (b *FunctionBuilder) SetRegistrationHold(value RegistrationHold) *FunctionBuilder {
+	b.registrationHold = value
+	return b
+}
+
 // Build uses the information stored in the builder to create a new compute instance reconciler.
 func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privatev1.ComputeInstance], err error) {
 	// Check parameters:
@@ -171,6 +179,7 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 
 	// Create and populate the object:
 	object := &function{
+		registrationHold:            b.registrationHold,
 		logger:                      b.logger,
 		networkingCleanup:           controllers.NewWorkloadNetworkingCleanup(b.connection),
 		computeInstancesClient:      privatev1.NewComputeInstancesClient(b.connection),
@@ -537,6 +546,21 @@ func (t *task) persistUserDataSecretFailure(ctx context.Context) (*privatev1.Com
 }
 
 func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloadAbsent bool) (bool, error) {
+	if t.r.registrationHold != nil && workloadAbsent && initialDiskRegistration(t.computeInstance) {
+		// Invalid disk inputs retain the normal registration error path.
+		_, reason, message, validationErr := diskRegistrationProgress(t.computeInstance)
+		if validationErr == nil {
+			held, err := t.r.registrationHold.Held(ctx, t.computeInstance)
+			if err != nil {
+				return false, controllers.RequeueAtInterval(err, time.Second)
+			}
+			if held {
+				t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE, reason, message)
+				return false, controllers.RequeueAtInterval(errors.New("initial disk registration is held for testing"), time.Second)
+			}
+		}
+	}
 	reconcileRegistration := workloadAbsent && t.computeInstance.GetSpec().GetBootDisk() != nil
 	if !reconcileRegistration && len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
 		prepared, err := prepareDiskRegistrations(t.computeInstance)
@@ -586,6 +610,19 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	}
 	t.registeredVolumes = latest.GetStatus().GetVolumes()
 	return true, nil
+}
+
+func initialDiskRegistration(instance *privatev1.ComputeInstance) bool {
+	if instance.GetSpec().GetBootDisk() == nil || instance.GetMetadata().HasDeletionTimestamp() ||
+		!hasDiskRegistrationFinalizer(instance) || len(instance.GetStatus().GetVolumes()) != 0 {
+		return false
+	}
+	for _, registration := range instance.GetStatus().GetVolumeRegistration() {
+		if registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *task) setDefaults() {

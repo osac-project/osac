@@ -171,7 +171,7 @@ def _decode_userdata(value: str) -> bytes:
     __tracebackhide__ = True
     try:
         return base64.b64decode(value, validate=True)
-    except ValueError:
+    except (TypeError, ValueError):
         raise AssertionError("Secret userdata was not valid base64; output withheld") from None
 
 
@@ -192,6 +192,9 @@ def _require_secret_absent(cli: OsacCLI, name: str) -> None:
 
 def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path: Path) -> None:
     """Create, read back and delete a Windows user-data Secret through the CLI (TC-FR1-03)."""
+    # The frame holds the payload fixture and the captured responses; hiding
+    # it keeps --showlocals from printing them.
+    __tracebackhide__ = True
     cli = jwt_cli_user
     # The fixture the plan requires: a UTF-8 BOM, then minimal well-formed XML.
     # The sentinel is unique per run so the leak assertions can name this payload.
@@ -216,9 +219,10 @@ def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path
         create_leaked = sentinel in create_output or encoded_userdata in create_output
         assert not create_leaked, "userdata content, plain or base64, leaked into create output"
         created_line = created.stdout.strip()
-        secret_id = _created_secret_id(created_line)
-        create_line_ok = created_line == f"Created secret '{name}' (ID: {secret_id})."
+        candidate_id = _created_secret_id(created_line)
+        create_line_ok = created_line == f"Created secret '{name}' (ID: {candidate_id})."
         assert create_line_ok, "create output did not match the fixed created-secret line"
+        secret_id = candidate_id
 
         # Step 2: read back as one JSON object, not an array.
         fetched = _cli(cli, "get", "secrets", name, "-o", "json")

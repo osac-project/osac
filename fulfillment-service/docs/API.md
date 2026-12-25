@@ -281,6 +281,11 @@ with the same name within the same tenant and project, but two objects of the sa
 A name remains reserved while the object exists, including while deletion is pending (between
 `deletion_timestamp` being set and archival completing).
 
+Tenant names are a permanent exception: after a tenant is deleted and finalization completes,
+its name remains reserved on the hub. Tenant billing history also reserves a name, even when
+the deletion marker has been removed. Create the replacement tenant with a name that has never
+been used on that hub.
+
 #### Immutability
 
 Once an object is created, its `metadata.name` cannot be changed. For services that expose `Update`,

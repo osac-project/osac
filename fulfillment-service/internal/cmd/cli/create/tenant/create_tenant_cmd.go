@@ -135,6 +135,8 @@ const shortHelp = `Create a tenant`
 const longHelp = `
 Create a tenant without preparing a manifest.
 
+Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub.
+
 To create a tenant with one e-mail domain:
 
 {{ bt 3 }}shell

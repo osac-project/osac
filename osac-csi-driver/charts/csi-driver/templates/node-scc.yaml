@@ -12,6 +12,8 @@ allowHostNetwork: false
 allowHostPorts: false
 allowHostPID: false
 allowHostIPC: false
+allowedCapabilities:
+  - CHOWN
 runAsUser:
   type: RunAsAny
 seLinuxContext:

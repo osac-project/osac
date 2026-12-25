@@ -78,6 +78,8 @@ type clusterFixture struct {
 	managedIngressAttachment     *osacv1.ExternalIPAttachment
 	managedIngressFabricManager  string
 	managedEndpointFabricManager string
+	managedEndpointDNSClass      string
+	managedWorkerAttachments     map[string]*osacv1.NetworkAttachment
 	beforeRegisterHosts          func(context.Context)
 	cleanupFinished              bool
 }
@@ -99,17 +101,25 @@ func newClusterFixture(
 		requestedWorkers: workers,
 		clusters:         publicv1.NewClustersClient(connection),
 		group:            group,
-		ignition:         &harness.Ignition{Kube: environment.Kube, Namespace: environment.Namespace, Group: group.Name},
-		runID:            "caas-" + hex.EncodeToString(bytes),
-		workers:          map[string]*clusterWorker{},
-		instances:        map[types.UID]*bmfv1.BareMetalInstance{},
-		agents:           map[types.UID]*assistedv1.Agent{},
-		namespaces:       map[string]types.UID{},
-		userDataSecrets:  map[types.NamespacedName]struct{}{},
+		ignition: &harness.Ignition{
+			Kube:      environment.Kube,
+			Namespace: environment.Namespace,
+			Group:     group.Name,
+		},
+		runID:                    "caas-" + hex.EncodeToString(bytes),
+		workers:                  map[string]*clusterWorker{},
+		instances:                map[types.UID]*bmfv1.BareMetalInstance{},
+		agents:                   map[types.UID]*assistedv1.Agent{},
+		namespaces:               map[string]types.UID{},
+		userDataSecrets:          map[types.NamespacedName]struct{}{},
+		managedWorkerAttachments: map[string]*osacv1.NetworkAttachment{},
 	}
 
 	By("configuring provider responses for this cluster request")
-	s.settings = &scenario.Scenario{Client: environment.Client, Namespace: environment.Namespace, Name: s.runID}
+	s.settings = &scenario.Scenario{
+		Client: environment.Client, Namespace: environment.Namespace, Name: s.runID,
+		DNSWrites: fixtures.RFC2136DNSWriteFault{Namespace: environment.Namespace},
+	}
 	Expect(s.settings.Create(ctx, profile, s.ignition.DiscoveryURL())).To(Succeed())
 	AddReportEntry("Provider profile", profile)
 	AddReportEntry("Inventory group", group.Name)

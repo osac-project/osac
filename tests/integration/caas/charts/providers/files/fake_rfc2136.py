@@ -10,6 +10,8 @@ import signal
 import socketserver
 import struct
 import threading
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 import dns.exception
 import dns.flags
@@ -21,6 +23,39 @@ import dns.rdataclass
 import dns.rdatatype
 import dns.rrset
 import dns.tsig
+
+ROUTE53_NAMESPACE = "https://route53.amazonaws.com/doc/2013-04-01/"
+ROUTE53_ZONE_ID = "ZCAASITFIXTURE"
+ET.register_namespace("", ROUTE53_NAMESPACE)
+
+
+def route53_element(parent: ET.Element, name: str, value: object | None = None) -> ET.Element:
+    """Build one namespaced Route 53 response element."""
+    element = ET.SubElement(parent, f"{{{ROUTE53_NAMESPACE}}}{name}")
+    if value is not None:
+        element.text = str(value)
+    return element
+
+
+def route53_child(parent: ET.Element, name: str) -> ET.Element | None:
+    """Find one direct Route 53 request element regardless of its prefix."""
+    return next((child for child in parent if child.tag.rsplit("}", 1)[-1] == name), None)
+
+
+def route53_text(parent: ET.Element, *names: str) -> str:
+    """Read a required nested Route 53 request value."""
+    current = parent
+    for name in names:
+        child = route53_child(current, name)
+        if child is None:
+            raise ValueError(f"missing Route 53 {name}")
+        current = child
+    return current.text or ""
+
+
+def route53_xml(root: ET.Element) -> bytes:
+    """Serialize an AWS Query XML response."""
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 class State:
@@ -35,6 +70,7 @@ class State:
             os.environ.get("DNS_RFC2136_KEY_ALGORITHM", "hmac-sha256"),
         )
         self.records: dict[tuple[dns.name.Name, int], tuple[int, set[str]]] = {}
+        self.failed_writes: set[dns.name.Name] = set()
         self.updates = 0
         self.lock = threading.Lock()
 
@@ -105,6 +141,8 @@ class State:
         for rrset in (*request.prerequisite, *request.update):
             if not rrset.name.is_subdomain(self.zone):
                 return dns.rcode.NOTZONE
+        if any(rrset.name in self.failed_writes for rrset in request.update):
+            return dns.rcode.SERVFAIL
 
         for rrset in request.prerequisite:
             record = self.records.get((rrset.name, rrset.rdtype))
@@ -139,17 +177,66 @@ class State:
         return dns.rcode.NOERROR
 
     def snapshot(self) -> dict[str, object]:
-        records = []
-        for (owner, record_type), (ttl, values) in sorted(
-            self.records.items(), key=lambda item: (item[0][0].to_text(), item[0][1])
-        ):
-            records.append({
-                "name": owner.to_text(),
-                "type": dns.rdatatype.to_text(record_type),
-                "ttl": ttl,
-                "values": sorted(values),
-            })
-        return {"zone": self.zone.to_text(), "updates": self.updates, "records": records}
+        with self.lock:
+            records = []
+            for (owner, record_type), (ttl, values) in sorted(
+                self.records.items(), key=lambda item: (item[0][0].to_text(), item[0][1])
+            ):
+                records.append({
+                    "name": owner.to_text(),
+                    "type": dns.rdatatype.to_text(record_type),
+                    "ttl": ttl,
+                    "values": sorted(values),
+                })
+            return {
+                "zone": self.zone.to_text(),
+                "updates": self.updates,
+                "records": records,
+                "failedWrites": sorted(name.to_text() for name in self.failed_writes),
+            }
+
+    def set_write_failure(self, name: str, enabled: bool) -> None:
+        """Fail writes for one DNS owner while preserving all other records."""
+        owner = dns.name.from_text(name)
+        if not owner.is_subdomain(self.zone) or owner == self.zone:
+            raise ValueError("invalid DNS write-failure owner")
+        with self.lock:
+            if enabled:
+                self.failed_writes.add(owner)
+            else:
+                self.failed_writes.discard(owner)
+
+    def route53_record_sets(self) -> list[tuple[str, str, int, list[str]]]:
+        """Return a stable Route 53 view of the authoritative A records."""
+        with self.lock:
+            return [
+                (owner.to_text(), dns.rdatatype.to_text(record_type), ttl, sorted(values))
+                for (owner, record_type), (ttl, values) in sorted(
+                    self.records.items(), key=lambda item: (item[0][0].to_text(), item[0][1])
+                )
+                if record_type == dns.rdatatype.A
+            ]
+
+    def route53_change(self, action: str, name: str, record_type: str, ttl: int, values: set[str]) -> int:
+        """Apply a Route 53 change to the same records served by DNS queries."""
+        owner = dns.name.from_text(name)
+        if not owner.is_subdomain(self.zone) or record_type != "A" or not values or ttl < 1:
+            raise ValueError("invalid Route 53 record set")
+        key = (owner, dns.rdatatype.A)
+        with self.lock:
+            if owner in self.failed_writes:
+                raise TemporaryDNSFailure("DNS writes are temporarily unavailable")
+            current = self.records.get(key)
+            if action == "CREATE" and current is None:
+                self.records[key] = (ttl, values)
+            elif action == "UPSERT":
+                self.records[key] = (ttl, values)
+            elif action == "DELETE" and current == (ttl, values):
+                del self.records[key]
+            else:
+                raise ValueError("Route 53 deletion does not match the stored record set")
+            self.updates += 1
+            return self.updates
 
 
 class TCPHandler(socketserver.StreamRequestHandler):
@@ -187,8 +274,131 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_PUT(self) -> None:
+        """Toggle one record owner's temporary write failure for a test case."""
+        if self.path != "/__admin/write-failure":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 1 or length > 512:
+                raise ValueError("invalid DNS fault request length")
+            request = json.loads(self.rfile.read(length))
+            if (
+                not isinstance(request, dict)
+                or not isinstance(request.get("name"), str)
+                or type(request.get("enabled")) is not bool
+            ):
+                raise ValueError("invalid DNS fault request")
+            self.server.state.set_write_failure(request["name"], request["enabled"])
+        except (ValueError, TypeError, KeyError):
+            self.send_error(400, "invalid DNS fault request")
+            return
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, *_: object) -> None:
         return
+
+
+class Route53Handler(http.server.BaseHTTPRequestHandler):
+    """Serve the Route 53 operations used by the production Ansible DNS role."""
+
+    def do_GET(self) -> None:
+        """List the fixture zone and records or report a completed change."""
+        path = urllib.parse.urlsplit(self.path).path.rstrip("/")
+        if path == "/2013-04-01/hostedzone":
+            root = ET.Element(f"{{{ROUTE53_NAMESPACE}}}ListHostedZonesResponse")
+            zones = route53_element(root, "HostedZones")
+            zone = route53_element(zones, "HostedZone")
+            route53_element(zone, "Id", f"/hostedzone/{ROUTE53_ZONE_ID}")
+            route53_element(zone, "Name", self.server.state.zone.to_text())
+            route53_element(zone, "CallerReference", "caas-it")
+            config = route53_element(zone, "Config")
+            route53_element(config, "PrivateZone", "false")
+            route53_element(root, "IsTruncated", "false")
+            route53_element(root, "MaxItems", "100")
+            self.send_xml(200, root)
+            return
+        if path == f"/2013-04-01/hostedzone/{ROUTE53_ZONE_ID}/rrset":
+            root = ET.Element(f"{{{ROUTE53_NAMESPACE}}}ListResourceRecordSetsResponse")
+            sets = route53_element(root, "ResourceRecordSets")
+            for name, record_type, ttl, values in self.server.state.route53_record_sets():
+                record_set = route53_element(sets, "ResourceRecordSet")
+                route53_element(record_set, "Name", name)
+                route53_element(record_set, "Type", record_type)
+                route53_element(record_set, "TTL", ttl)
+                records = route53_element(record_set, "ResourceRecords")
+                for value in values:
+                    route53_element(route53_element(records, "ResourceRecord"), "Value", value)
+            route53_element(root, "IsTruncated", "false")
+            route53_element(root, "MaxItems", "300")
+            self.send_xml(200, root)
+            return
+        if path.startswith("/2013-04-01/change/"):
+            root = ET.Element(f"{{{ROUTE53_NAMESPACE}}}GetChangeResponse")
+            info = route53_element(root, "ChangeInfo")
+            route53_element(info, "Id", path.removeprefix("/2013-04-01"))
+            route53_element(info, "Status", "INSYNC")
+            route53_element(info, "SubmittedAt", "2026-01-01T00:00:00Z")
+            self.send_xml(200, root)
+            return
+        self.send_error(404)
+
+    def do_POST(self) -> None:
+        """Apply one Route 53 record change to the authoritative DNS state."""
+        if urllib.parse.urlsplit(self.path).path.rstrip("/") != f"/2013-04-01/hostedzone/{ROUTE53_ZONE_ID}/rrset":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 1 or length > 1 << 20:
+                raise ValueError("invalid Route 53 request length")
+            request = ET.fromstring(self.rfile.read(length))
+            changes = route53_child(route53_child(request, "ChangeBatch"), "Changes")
+            change = route53_child(changes, "Change")
+            record_set = route53_child(change, "ResourceRecordSet")
+            records = route53_child(record_set, "ResourceRecords")
+            if None in (changes, change, record_set, records):
+                raise ValueError("incomplete Route 53 change")
+            values = {route53_text(record, "Value") for record in records}
+            change_id = self.server.state.route53_change(
+                route53_text(change, "Action"),
+                route53_text(record_set, "Name"),
+                route53_text(record_set, "Type"),
+                int(route53_text(record_set, "TTL")),
+                values,
+            )
+        except TemporaryDNSFailure:
+            self.send_error(503, "DNS writes are temporarily unavailable")
+            return
+        except (ET.ParseError, ValueError, TypeError, AttributeError):
+            self.send_error(400, "invalid Route 53 change")
+            return
+        root = ET.Element(f"{{{ROUTE53_NAMESPACE}}}ChangeResourceRecordSetsResponse")
+        info = route53_element(root, "ChangeInfo")
+        route53_element(info, "Id", f"/change/{change_id}")
+        route53_element(info, "Status", "INSYNC")
+        route53_element(info, "SubmittedAt", "2026-01-01T00:00:00Z")
+        self.send_xml(200, root)
+
+    def send_xml(self, status: int, root: ET.Element) -> None:
+        """Send one AWS Query XML response with an explicit length."""
+        body = route53_xml(root)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        """Avoid request logs that could include DNS names from other cases."""
+        return
+
+
+class TemporaryDNSFailure(Exception):
+    """One selected owner cannot be written until the fixture fault is lifted."""
 
 
 def serve() -> None:
@@ -196,13 +406,14 @@ def serve() -> None:
     dns_tcp = socketserver.ThreadingTCPServer(("0.0.0.0", 1053), TCPHandler)
     dns_udp = socketserver.ThreadingUDPServer(("0.0.0.0", 1053), UDPHandler)
     admin = http.server.ThreadingHTTPServer(("0.0.0.0", 8080), AdminHandler)
-    for server in (dns_tcp, dns_udp, admin):
+    route53 = http.server.ThreadingHTTPServer(("0.0.0.0", 8081), Route53Handler)
+    for server in (dns_tcp, dns_udp, admin, route53):
         server.daemon_threads = True
         server.allow_reuse_address = True
         server.state = state
     threads = [
         threading.Thread(target=server.serve_forever, daemon=True)
-        for server in (dns_tcp, dns_udp, admin)
+        for server in (dns_tcp, dns_udp, admin, route53)
     ]
     for thread in threads:
         thread.start()
@@ -210,7 +421,7 @@ def serve() -> None:
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
     stopped.wait()
-    for server in (dns_tcp, dns_udp, admin):
+    for server in (dns_tcp, dns_udp, admin, route53):
         server.shutdown()
         server.server_close()
 

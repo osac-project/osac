@@ -16,6 +16,11 @@ import (
 	. "github.com/onsi/gomega"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,17 +33,20 @@ import (
 )
 
 const (
-	managedEndpointScenarioID = "managed-caas-managed-endpoint-successful-lifecycle"
-	managedEndpointPlaybook   = "osac-aap/playbook_osac_cluster_endpoints.yml"
-	guestIngressTask          = "configure_guest_ingress"
-	apiDNSTask                = "publish_public_dns_api"
-	ingressDNSTask            = "publish_public_dns_ingress"
-	managedEndpointBaseDomain = "caas-it.test"
-	autoCreatedLabel          = "osac.openshift.io/auto-created"
-	autoCreatedForLabel       = "osac.openshift.io/auto-created-for"
-	autoCreatedKindLabel      = "osac.openshift.io/auto-created-kind"
-	autoCreatedEndpoint       = "osac.openshift.io/auto-created-endpoint"
-	externalIPIDLabel         = "osac.openshift.io/externalip-uuid"
+	managedEndpointSuccessID      = "managed-caas-endpoint-lifecycle"
+	managedEndpointRetryID        = "managed-caas-ingress-dns-retry"
+	managedEndpointCancellationID = "managed-caas-partial-publication-cancel"
+	managedEndpointRejectionID    = "managed-caas-policy-rejection"
+	managedEndpointPlaybook       = "osac-aap/playbook_osac_cluster_endpoints.yml"
+	guestIngressTask              = "configure_guest_ingress"
+	apiDNSTask                    = "publish_public_dns_api"
+	ingressDNSTask                = "publish_public_dns_ingress"
+	managedEndpointBaseDomain     = "caas-it.test"
+	autoCreatedLabel              = "osac.openshift.io/auto-created"
+	autoCreatedForLabel           = "osac.openshift.io/auto-created-for"
+	autoCreatedKindLabel          = "osac.openshift.io/auto-created-kind"
+	autoCreatedEndpoint           = "osac.openshift.io/auto-created-endpoint"
+	externalIPIDLabel             = "osac.openshift.io/externalip-uuid"
 )
 
 type managedEndpointExecutions struct {
@@ -59,55 +67,322 @@ type managedEndpointReadiness struct {
 	resources  managedEndpointResources
 }
 
+// Each case uses its own scenario settings and DNS record owner.
 var _ = Describe("managed CaaS endpoints", Label("caas-it", "managed-endpoint"), func() {
 	var s *clusterFixture
 
 	BeforeEach(func(ctx SpecContext) {
 		class := fixtures.ExpectNetworkClassReady(ctx, environment)
-		if !environment.NetworkingEnabled {
-			Skip("managed endpoint scenarios require a networking-enabled profile")
-		}
+		Expect(environment.NetworkingEnabled).To(BeTrue(),
+			"managed endpoint scenarios require a networking-enabled profile")
 
 		kubernetesManager := class.Spec.K8sManager
 		if kubernetesManager == "" {
 			kubernetesManager = "none"
 		}
 
-		AddReportEntry("Scenario ID", managedEndpointScenarioID)
 		AddReportEntry("Managed endpoint profile row", map[string]string{
 			"fabric":     class.Spec.FabricManager,
 			"kubernetes": kubernetesManager,
 		})
+		config, err := environment.Kube.CoreV1().ConfigMaps(environment.Namespace).Get(ctx,
+			"cluster-fulfillment-ig", metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config.Data["DNS_CLASS"]).To(BeElementOf("dns.rfc2136.dns", "dns.route53.dns"))
 
-		s = newClusterFixture(ctx, scenario.Normal, defaultGroup, 1)
+		s = newClusterFixture(ctx, scenario.ControlPlaneStalled, defaultGroup, 1)
 		s.managedEndpointFabricManager = class.Spec.FabricManager
+		s.managedEndpointDNSClass = config.Data["DNS_CLASS"]
+		AddReportEntry("Managed endpoint DNS class", s.managedEndpointDNSClass)
 	}, NodeTimeout(5*time.Minute))
 
 	It("publishes and naturally cleans up managed endpoints", func(ctx SpecContext) {
+		AddReportEntry("Scenario ID", managedEndpointSuccessID)
+
 		By("creating a standard managed CaaS cluster through Fulfillment")
 		spec, err := fixtures.ClusterSpecWithTemplate(s.group, s.requestedWorkers, fixtures.ManagedClusterTemplateID)
 		Expect(err).NotTo(HaveOccurred())
 		spec.SetAutoExternalIpAttachment(true)
 		Expect(s.createClusterWithSpec(ctx, spec)).To(Succeed())
+		readyObserver, err := observeManagedEndpointReady(ctx, environment, s.clusterID)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(readyObserver.Close)
+
 		s.awaitProvisioningJob(ctx)
 		s.awaitWorkerInputs(ctx)
+		s.awaitProvisioningSuccess(ctx)
+
+		By("holding control-plane availability before endpoint publication")
+		Consistently(func(g Gomega) {
+			s.expectManagedEndpointPublicationBlocked(ctx, g, readyObserver)
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(stateHoldDuration).Should(Succeed())
+
+		By("restoring the guest control plane and completing worker handoff")
+		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
 		s.beforeRegisterHosts = s.seedManagedWorkerLeases
 		s.awaitWorkerHandoff(ctx)
-		s.awaitProvisioningSuccess(ctx)
 		s.awaitInstalledWorkers(ctx)
+		s.expectManagedWorkerNetworking(ctx)
 
 		By("waiting for guest ingress and API and ingress DNS to become ready")
-		s.awaitManagedEndpointReadiness(ctx)
+		s.awaitManagedEndpointReadiness(ctx, readyObserver)
 		publishedDNS := expectPublishedDNSRecords(ctx, s)
-		AddReportEntry("Published RFC 2136 DNS state", publishedDNS)
+		AddReportEntry("Published authoritative DNS state", publishedDNS)
 
-		By("deleting naturally through Fulfillment and waiting for DNS and endpoint resources to disappear")
-		s.deleteClusterAndVerify(ctx)
+		By("holding worker detach while Fulfillment removes public endpoints")
+		Expect(s.settings.SetProfile(ctx, scenario.DetachStalled)).To(Succeed())
+		s.requestDelete(ctx)
 		s.awaitAutomaticAPIEndpointResourcesGone(ctx)
 		cleanupDNS := expectRemovedDNSRecords(ctx, s, publishedDNS)
-		AddReportEntry("Cleaned RFC 2136 DNS state", cleanupDNS)
+		AddReportEntry("Cleaned authoritative DNS state", cleanupDNS)
+		s.awaitConsumerDeletion(ctx)
+
+		By("requiring the original ingress claim to remain until worker cleanup completes")
+		Consistently(func(g Gomega) {
+			s.expectManagedEndpointTeardownHeld(ctx, g)
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(stateHoldDuration).Should(Succeed())
+
+		By("allowing worker detach and repeated deletion to finish")
+		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
+		s.deleteClusterAndVerify(ctx)
+		s.expectManagedWorkerNetworkingCleanup(ctx)
+		s.expectManagedEndpointJob(ctx, "remove_public_dns_api")
+		s.expectManagedEndpointJob(ctx, "remove_public_dns_ingress")
+	}, SpecTimeout(35*time.Minute))
+
+	It("rejects disabling automatic access for a managed endpoint template", func(ctx SpecContext) {
+		AddReportEntry("Scenario ID", managedEndpointRejectionID)
+
+		By("submitting an incompatible endpoint policy through the public Cluster API")
+		spec, err := fixtures.ClusterSpecWithTemplate(s.group, s.requestedWorkers, fixtures.ManagedClusterTemplateID)
+		Expect(err).NotTo(HaveOccurred())
+		spec.SetAutoExternalIpAttachment(false)
+
+		created, err := s.clusters.Create(ctx, publicv1.ClustersCreateRequest_builder{Object: publicv1.Cluster_builder{
+			Metadata: publicv1.Metadata_builder{Name: s.runID, Tenant: tenantID}.Build(),
+			Spec:     spec,
+		}.Build()}.Build())
+		Expect(created).To(BeNil())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err).To(MatchError(ContainSubstring("auto_external_ip_attachment must be omitted or true")))
+
+		listed, err := s.clusters.List(ctx, publicv1.ClustersListRequest_builder{
+			Filter: new(fmt.Sprintf(`this.metadata.tenant == %q && this.metadata.name == %q`, tenantID, s.runID)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetItems()).To(BeEmpty(), "a rejected policy must not persist a Cluster")
+	}, SpecTimeout(2*time.Minute))
+
+	It("retries ingress DNS failure before publishing endpoints", func(ctx SpecContext) {
+		AddReportEntry("Scenario ID", managedEndpointRetryID)
+
+		By("creating a managed cluster while the guest control plane is held")
+		spec, err := fixtures.ClusterSpecWithTemplate(s.group, s.requestedWorkers, fixtures.ManagedClusterTemplateID)
+		Expect(err).NotTo(HaveOccurred())
+		spec.SetAutoExternalIpAttachment(true)
+		Expect(s.createClusterWithSpec(ctx, spec)).To(Succeed())
+		readyObserver, err := observeManagedEndpointReady(ctx, environment, s.clusterID)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(readyObserver.Close)
+		s.awaitProvisioningJob(ctx)
+		s.awaitWorkerInputs(ctx)
+		s.awaitProvisioningSuccess(ctx)
+
+		By("making only this cluster's ingress DNS writes fail")
+		ingressOwner := "*.apps." + s.order.Name + "." + managedEndpointBaseDomain + "."
+		Expect(s.settings.SetDNSWriteFailure(ctx, ingressOwner, true)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) {
+			Expect(s.settings.SetDNSWriteFailure(ctx, ingressOwner, false)).To(Succeed())
+		})
+
+		By("allowing workers and guest ingress to proceed into the DNS fault")
+		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
+		s.beforeRegisterHosts = s.seedManagedWorkerLeases
+		s.awaitWorkerHandoff(ctx)
+		s.awaitInstalledWorkers(ctx)
+		s.expectManagedWorkerNetworking(ctx)
+
+		Eventually(func(g Gomega) {
+			order, err := getClusterOrder(ctx, environment, s.order.Name)
+			g.Expect(err).NotTo(HaveOccurred())
+			job := findEndpointJob(order.Status.Jobs, ingressDNSTask)
+			g.Expect(job).NotTo(BeNil())
+
+			if job != nil {
+				g.Expect(job.Attempt).To(BeNumerically(">=", 2),
+					"the DNS fault must cause a production job retry")
+			}
+
+			firstReady, watchErr := readyObserver.snapshot()
+			g.Expect(watchErr).NotTo(HaveOccurred())
+			g.Expect(firstReady).To(BeNil(), "a failed DNS job must not publish EndpointsReady")
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(6 * time.Minute).Should(Succeed())
+
+		Consistently(func(g Gomega) {
+			firstReady, watchErr := readyObserver.snapshot()
+			g.Expect(watchErr).NotTo(HaveOccurred())
+			g.Expect(firstReady).To(BeNil(), "EndpointsReady must remain false while ingress DNS fails")
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(stateHoldDuration).Should(Succeed())
+
+		state, err := fixtures.ReadRFC2136FixtureState(ctx, environment)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.FailedWrites).To(ContainElement(ingressOwner))
+		expectARecordAbsent(state, ingressOwner)
+		failedExecution := expectFailedIngressDNSExecution(ctx, s)
+		AddReportEntry("Failed ingress DNS playbook execution", failedExecution)
+
+		By("restoring the DNS provider and requiring a real AWX retry")
+		Expect(s.settings.SetDNSWriteFailure(ctx, ingressOwner, false)).To(Succeed())
+		state, err = fixtures.ReadRFC2136FixtureState(ctx, environment)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.FailedWrites).NotTo(ContainElement(ingressOwner))
+		s.awaitManagedEndpointReadiness(ctx, readyObserver)
+		current, err := getClusterOrder(ctx, environment, s.order.Name)
+		Expect(err).NotTo(HaveOccurred())
+		job := findEndpointJob(current.Status.Jobs, ingressDNSTask)
+		Expect(job).NotTo(BeNil())
+		Expect(job.Attempt).To(BeNumerically(">=", 2))
+		publishedDNS := expectPublishedDNSRecords(ctx, s)
+
+		By("deleting the recovered cluster and all endpoint resources")
+		s.requestDelete(ctx)
+		s.awaitAutomaticAPIEndpointResourcesGone(ctx)
+		expectRemovedDNSRecords(ctx, s, publishedDNS)
+		s.deleteClusterAndVerify(ctx)
+		s.expectManagedWorkerNetworkingCleanup(ctx)
+		s.expectManagedEndpointJob(ctx, "remove_public_dns_api")
+		s.expectManagedEndpointJob(ctx, "remove_public_dns_ingress")
+	}, SpecTimeout(35*time.Minute))
+
+	It("cancels while ingress DNS publication is retrying", func(ctx SpecContext) {
+		AddReportEntry("Scenario ID", managedEndpointCancellationID)
+
+		By("creating a managed cluster while the guest control plane is held")
+		spec, err := fixtures.ClusterSpecWithTemplate(s.group, s.requestedWorkers, fixtures.ManagedClusterTemplateID)
+		Expect(err).NotTo(HaveOccurred())
+		spec.SetAutoExternalIpAttachment(true)
+		Expect(s.createClusterWithSpec(ctx, spec)).To(Succeed())
+		readyObserver, err := observeManagedEndpointReady(ctx, environment, s.clusterID)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(readyObserver.Close)
+		s.awaitProvisioningJob(ctx)
+		s.awaitWorkerInputs(ctx)
+		s.awaitProvisioningSuccess(ctx)
+
+		By("failing only this cluster's ingress DNS writes")
+		ingressOwner := "*.apps." + s.order.Name + "." + managedEndpointBaseDomain + "."
+		Expect(s.settings.SetDNSWriteFailure(ctx, ingressOwner, true)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) {
+			Expect(s.settings.SetDNSWriteFailure(ctx, ingressOwner, false)).To(Succeed())
+		})
+
+		By("allowing workers and guest ingress to proceed into the DNS retry")
+		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
+		s.beforeRegisterHosts = s.seedManagedWorkerLeases
+		s.awaitWorkerHandoff(ctx)
+		s.awaitInstalledWorkers(ctx)
+		s.expectManagedWorkerNetworking(ctx)
+
+		By("requiring attached endpoints while ingress DNS remains incomplete")
+
+		var (
+			apiIP             *osacv1.ExternalIP
+			apiAttachment     *osacv1.ExternalIPAttachment
+			ingressIP         *osacv1.ExternalIP
+			ingressAttachment *osacv1.ExternalIPAttachment
+		)
+
+		Eventually(func(g Gomega) {
+			apiIP, apiAttachment = s.readyAutomaticAPIEndpoint(ctx, g)
+			g.Expect(apiIP).NotTo(BeNil())
+			g.Expect(apiAttachment).NotTo(BeNil())
+			ingressIP, ingressAttachment = s.readyAutomaticEndpoint(ctx, g, "ingress")
+			g.Expect(ingressIP).NotTo(BeNil())
+			g.Expect(ingressAttachment).NotTo(BeNil())
+
+			order, err := getClusterOrder(ctx, environment, s.order.Name)
+			g.Expect(err).NotTo(HaveOccurred())
+			apiJob := findEndpointJob(order.Status.Jobs, apiDNSTask)
+			ingressJob := findEndpointJob(order.Status.Jobs, ingressDNSTask)
+
+			g.Expect(apiJob).NotTo(BeNil())
+			g.Expect(ingressJob).NotTo(BeNil())
+
+			if apiJob != nil {
+				g.Expect(apiJob.State).To(Equal(osacv1.NetworkJobStateSucceeded))
+			}
+
+			if ingressJob != nil {
+				g.Expect(ingressJob.Attempt).To(BeNumerically(">=", 2))
+			}
+
+			g.Expect(meta.IsStatusConditionTrue(order.Status.Conditions,
+				string(osacv1.ClusterOrderConditionEndpointsReady))).To(BeFalse())
+			firstReady, watchErr := readyObserver.snapshot()
+			g.Expect(watchErr).NotTo(HaveOccurred())
+			g.Expect(firstReady).To(BeNil(), "the failed DNS job must not publish EndpointsReady")
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(6 * time.Minute).Should(Succeed())
+		s.recordManagedEndpointProviderEvidence(ctx, apiIP, apiAttachment)
+		s.recordManagedIngressProviderEvidence(ctx, ingressIP, ingressAttachment)
+		s.expectManagedEndpointJob(ctx, apiDNSTask)
+		failedExecution := expectFailedIngressDNSExecution(ctx, s)
+		AddReportEntry("Failed ingress DNS playbook execution before cancellation", failedExecution)
+		publishedDNS, err := fixtures.ReadRFC2136FixtureState(ctx, environment)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(publishedDNS.FailedWrites).To(ContainElement(ingressOwner))
+		cluster := s.order.Name + "." + managedEndpointBaseDomain + "."
+		expectRFC2136Record(publishedDNS, "api."+cluster, "A", apiIP.Status.Address)
+		expectRFC2136Record(publishedDNS, "api-int."+cluster, "A", apiIP.Status.Address)
+		expectARecordAbsent(publishedDNS, ingressOwner)
+		AddReportEntry("Partially published authoritative DNS state", publishedDNS)
+
+		Consistently(func(g Gomega) {
+			firstReady, watchErr := readyObserver.snapshot()
+			g.Expect(watchErr).NotTo(HaveOccurred())
+			g.Expect(firstReady).To(BeNil(), "EndpointsReady must remain false while ingress DNS fails")
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(stateHoldDuration).Should(Succeed())
+
+		By("deleting the cluster before the failed DNS publication can recover")
+		s.requestDelete(ctx)
+		Eventually(func(g Gomega) {
+			stored, err := privatev1.NewClustersClient(tool.InternalView().AdminConn()).Get(ctx,
+				privatev1.ClustersGetRequest_builder{Id: s.clusterID}.Build())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(time.Minute).Should(Succeed())
+		Expect(s.settings.SetDNSWriteFailure(ctx, ingressOwner, false)).To(Succeed())
+		s.awaitAutomaticAPIEndpointResourcesGone(ctx)
+		expectRemovedDNSRecords(ctx, s, publishedDNS)
+		s.deleteClusterAndVerify(ctx)
+		s.expectManagedWorkerNetworkingCleanup(ctx)
+		s.expectManagedEndpointJob(ctx, "remove_public_dns_api")
+		s.expectManagedEndpointJob(ctx, "remove_public_dns_ingress")
 	}, SpecTimeout(35*time.Minute))
 })
+
+// expectManagedEndpointTeardownHeld checks the claim and workers after endpoint cleanup.
+func (s *clusterFixture) expectManagedEndpointTeardownHeld(ctx context.Context, g Gomega) {
+	GinkgoHelper()
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
+	defer cancel()
+
+	s.checkDetachStalled(ctx, g)
+	order, err := getClusterOrder(ctx, environment, s.order.Name)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(meta.IsStatusConditionTrue(order.Status.Conditions,
+		string(osacv1.ClusterOrderConditionClusterTeardownReady))).To(BeTrue(),
+		"worker deletion must wait for endpoint cleanup to finish")
+
+	stored, err := privatev1.NewClustersClient(tool.InternalView().AdminConn()).Get(ctx,
+		privatev1.ClustersGetRequest_builder{Id: s.clusterID}.Build())
+	g.Expect(err).NotTo(HaveOccurred())
+
+	if err == nil {
+		g.Expect(stored.GetObject().GetSpec().GetIngressAllocatedAddress()).
+			To(Equal(s.order.Spec.IngressAllocatedAddress),
+				"Fulfillment must retain the ingress allocation while workers remain")
+	}
+}
 
 // seedManagedWorkerLeases models DHCP leases for this scenario's fake Netris inventory.
 func (s *clusterFixture) seedManagedWorkerLeases(ctx context.Context) {
@@ -182,6 +457,165 @@ func (s *clusterFixture) seedManagedWorkerLeases(ctx context.Context) {
 	}
 }
 
+// expectManagedWorkerNetworking checks the physical attachment and DHCP job
+// that the real BMF handoff needs before a worker becomes usable.
+func (s *clusterFixture) expectManagedWorkerNetworking(ctx context.Context) {
+	GinkgoHelper()
+
+	for workerName, worker := range s.workers {
+		targetID := worker.instance.Labels["osac.openshift.io/baremetalinstance-uuid"]
+		Expect(targetID).NotTo(BeEmpty())
+
+		var attachment *osacv1.NetworkAttachment
+
+		Eventually(func(g Gomega) {
+			attachment = findManagedWorkerAttachment(ctx, g, workerName, targetID)
+			if attachment != nil {
+				expectPhysicalWorkerAttachmentReady(g, attachment)
+			}
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(4 * time.Minute).Should(Succeed())
+
+		s.managedWorkerAttachments[workerName] = attachment
+		fixtures.ExpectSuccessfulJobs(ctx, executions, attachment,
+			"osac-aap/playbook_osac_network_task.yml", s.jobPods)
+	}
+}
+
+// findManagedWorkerAttachment selects the one native physical attachment for a worker.
+func findManagedWorkerAttachment(
+	ctx context.Context, g Gomega, workerName, targetID string,
+) *osacv1.NetworkAttachment {
+	GinkgoHelper()
+
+	var attachments osacv1.NetworkAttachmentList
+
+	g.Expect(environment.Client.List(ctx, &attachments,
+		client.InNamespace(environment.Namespace))).To(Succeed())
+
+	matching := make([]*osacv1.NetworkAttachment, 0, 1)
+
+	for i := range attachments.Items {
+		candidate := &attachments.Items[i]
+		if candidate.Spec.Target.ID == targetID && candidate.Spec.Interface.Type == osacv1.NetworkInterfacePhysical {
+			matching = append(matching, candidate)
+		}
+	}
+
+	g.Expect(matching).To(HaveLen(1), "worker %s must have one physical attachment", workerName)
+
+	if len(matching) != 1 {
+		return nil
+	}
+
+	return matching[0].DeepCopy()
+}
+
+// expectPhysicalWorkerAttachmentReady checks Fabric apply, DHCP lookup and
+// the lease accepted by the production NetworkAttachment controller.
+func expectPhysicalWorkerAttachmentReady(g Gomega, attachment *osacv1.NetworkAttachment) {
+	GinkgoHelper()
+	g.Expect(meta.IsStatusConditionTrue(attachment.Status.Conditions, "Ready")).To(BeTrue())
+	g.Expect(attachment.Status.DHCPLease).NotTo(BeNil())
+
+	if attachment.Status.DHCPLease != nil {
+		g.Expect(attachment.Status.DHCPLease.MACAddress).To(Equal(attachment.Spec.Interface.MACAddress))
+		address, err := netip.ParseAddr(attachment.Status.DHCPLease.IPAddress)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(address.Is4()).To(BeTrue())
+	}
+
+	for _, task := range []string{"apply_network_attachment", "query_dhcp_lease"} {
+		job := findEndpointJob(attachment.Status.Jobs, task)
+		g.Expect(job).NotTo(BeNil(), "%s must have a real network job", task)
+
+		if job != nil {
+			g.Expect(job.State).To(Equal(osacv1.NetworkJobStateSucceeded))
+			g.Expect(job.Manager).To(Equal(osacv1.NetworkJobManagerFabric))
+		}
+	}
+}
+
+// expectManagedWorkerNetworkingCleanup requires a production Fabric detach job
+// and removal of every physical attachment observed before cluster deletion.
+func (s *clusterFixture) expectManagedWorkerNetworkingCleanup(ctx context.Context) {
+	GinkgoHelper()
+	Expect(s.managedWorkerAttachments).To(HaveLen(int(s.requestedWorkers)))
+
+	for workerName, attachment := range s.managedWorkerAttachments {
+		Eventually(func(g Gomega) {
+			current := &osacv1.NetworkAttachment{}
+			err := environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), current)
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "worker %s attachment must be removed", workerName)
+
+			jobs, err := executions.JobsForResource(ctx, attachment,
+				"osac-aap/playbook_osac_network_task.yml")
+			g.Expect(err).NotTo(HaveOccurred())
+
+			deleted := false
+
+			for _, job := range jobs {
+				var input struct {
+					Vars struct {
+						Task string `json:"task"`
+					} `json:"osac_job_vars"`
+				}
+
+				g.Expect(json.Unmarshal([]byte(job.ExtraVars), &input)).To(Succeed())
+
+				if input.Vars.Task == "delete_network_attachment" && job.Status == "successful" {
+					deleted = true
+				}
+			}
+
+			g.Expect(deleted).To(BeTrue(), "worker %s must have a successful Fabric detach job", workerName)
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
+
+		fixtures.ExpectSuccessfulJobs(ctx, executions, attachment,
+			"osac-aap/playbook_osac_network_task.yml", s.jobPods)
+	}
+}
+
+// expectManagedEndpointPublicationBlocked checks endpoint status while control-plane availability is held.
+func (s *clusterFixture) expectManagedEndpointPublicationBlocked(
+	ctx context.Context, g Gomega, readyObserver *managedEndpointReadyObserver,
+) {
+	GinkgoHelper()
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
+	defer cancel()
+
+	order, err := getClusterOrder(ctx, environment, s.order.Name)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(order.UID).To(Equal(s.order.UID))
+	g.Expect(meta.IsStatusConditionTrue(order.Status.Conditions,
+		string(osacv1.ClusterOrderConditionEndpointsReady))).To(BeFalse())
+	g.Expect(order.Status.Phase).NotTo(Equal(osacv1.ClusterOrderPhaseReady))
+	g.Expect(order.Status.IngressEndpoint).To(BeEmpty())
+	firstReady, watchErr := readyObserver.snapshot()
+	g.Expect(watchErr).NotTo(HaveOccurred())
+	g.Expect(firstReady).To(BeNil(), "EndpointsReady must never become true during the control-plane hold")
+
+	var attachments osacv1.ExternalIPAttachmentList
+
+	g.Expect(environment.Client.List(ctx, &attachments, client.InNamespace(environment.Namespace),
+		client.MatchingLabels{
+			autoCreatedForLabel: s.clusterID, autoCreatedEndpoint: "ingress",
+		})).To(Succeed())
+	g.Expect(attachments.Items).To(BeEmpty(), "ingress attachment must wait for endpoint publication")
+
+	state, err := fixtures.ReadRFC2136FixtureState(ctx, environment)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	if err != nil {
+		return
+	}
+
+	cluster := order.Name + "." + managedEndpointBaseDomain + "."
+	for _, record := range state.Records {
+		g.Expect(record.Name).NotTo(Equal("*.apps."+cluster),
+			"ingress bootstrap DNS must wait for management publication")
+	}
+}
+
 // fixtureLeaseAddress selects a deterministic usable address from a physical CIDR.
 func fixtureLeaseAddress(cidr string, offset int) (netip.Prefix, error) {
 	prefix, err := netip.ParsePrefix(cidr)
@@ -206,20 +640,28 @@ func fixtureLeaseAddress(cidr string, offset int) (netip.Prefix, error) {
 }
 
 // awaitManagedEndpointReadiness correlates ready endpoints with real AWX execution and resources.
-func (s *clusterFixture) awaitManagedEndpointReadiness(ctx context.Context) {
+func (s *clusterFixture) awaitManagedEndpointReadiness(
+	ctx context.Context, readyObserver *managedEndpointReadyObserver,
+) {
 	GinkgoHelper()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 
-	var readiness *managedEndpointReadiness
+	var firstReady *osacv1.ClusterOrder
 
 	Eventually(func(g Gomega) {
-		readiness = s.observeManagedEndpointReadiness(ctx, g)
-		g.Expect(readiness).NotTo(BeNil())
+		order, err := readyObserver.snapshot()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(order).NotTo(BeNil())
+		firstReady = order
 	}).WithContext(ctx).WithPolling(time.Second).Should(Succeed(),
-		"endpoints must be ready only after real ingress automation, attachments, and DNS tasks succeed")
+		"managed endpoints must become ready")
 
-	Expect(readiness).NotTo(BeNil())
+	// The first Ready event is checked once. A later reconcile cannot repair an
+	// early publication and make this case pass.
+	readiness := s.observeManagedEndpointReadiness(ctx, Default, firstReady)
+	Expect(readiness).NotTo(BeNil(),
+		"endpoints became ready before ingress automation, attachments, and DNS tasks succeeded")
 
 	if readiness == nil {
 		return
@@ -228,21 +670,37 @@ func (s *clusterFixture) awaitManagedEndpointReadiness(ctx context.Context) {
 	AddReportEntry("Guest ingress playbook execution", readiness.executions.guestIngress)
 	AddReportEntry("Managed API DNS playbook execution", readiness.executions.apiDNS)
 	AddReportEntry("Managed ingress DNS playbook execution", readiness.executions.ingressDNS)
+
+	if s.managedEndpointDNSClass == "dns.rfc2136.dns" {
+		s.expectManagedEndpointJob(ctx, "initialize_public_dns_api")
+		s.expectManagedEndpointJob(ctx, "initialize_public_dns_ingress")
+	}
+
 	s.recordManagedEndpointProviderEvidence(ctx, readiness.resources.apiIP, readiness.resources.apiAttachment)
 	s.recordManagedIngressProviderEvidence(ctx, readiness.resources.ingressIP, readiness.resources.ingressAttachment)
+
+	// EndpointsReady is published before the overall phase is reconciled. Check
+	// the phase and worker count after validating the first endpoint transition.
+	Eventually(func(g Gomega) {
+		current, err := getClusterOrder(ctx, environment, s.order.Name)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(current.Status.Phase).To(Equal(osacv1.ClusterOrderPhaseReady))
+		g.Expect(meta.IsStatusConditionTrue(current.Status.Conditions,
+			string(osacv1.ClusterOrderConditionEndpointsReady))).To(BeTrue())
+		g.Expect(current.Status.ReadyWorkers).NotTo(BeNil())
+
+		if current.Status.ReadyWorkers != nil {
+			g.Expect(*current.Status.ReadyWorkers).To(Equal(s.requestedWorkers))
+		}
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
 }
 
 func (s *clusterFixture) observeManagedEndpointReadiness(
 	ctx context.Context,
 	g Gomega,
+	order *osacv1.ClusterOrder,
 ) *managedEndpointReadiness {
-	order, err := getClusterOrder(ctx, environment, s.order.Name)
-	g.Expect(err).NotTo(HaveOccurred())
-
-	if err != nil {
-		return nil
-	}
-
+	g.Expect(order.UID).To(Equal(s.order.UID))
 	s.order = order
 
 	condition := meta.FindStatusCondition(order.Status.Conditions,
@@ -251,14 +709,16 @@ func (s *clusterFixture) observeManagedEndpointReadiness(
 		return nil
 	}
 
-	expectManagedEndpointsReady(g, order, s.requestedWorkers)
+	expectManagedEndpointsReady(g, order)
 
-	executions := s.observeManagedEndpointExecutions(ctx, g, order)
+	readyAt := condition.LastTransitionTime.Time
+
+	executions := s.observeManagedEndpointExecutions(ctx, g, order, readyAt)
 	if executions == nil {
 		return nil
 	}
 
-	resources := s.observeManagedEndpointResources(ctx, g, order)
+	resources := s.observeManagedEndpointResources(ctx, g, order, readyAt)
 	if resources == nil {
 		return nil
 	}
@@ -270,6 +730,7 @@ func (s *clusterFixture) observeManagedEndpointExecutions(
 	ctx context.Context,
 	g Gomega,
 	order *osacv1.ClusterOrder,
+	readyAt time.Time,
 ) *managedEndpointExecutions {
 	ingressJob := findEndpointJob(order.Status.Jobs, guestIngressTask)
 	if ingressJob == nil || ingressJob.State != osacv1.NetworkJobStateSucceeded {
@@ -278,7 +739,7 @@ func (s *clusterFixture) observeManagedEndpointExecutions(
 
 	g.Expect(ingressJob.Manager).To(Equal(osacv1.NetworkJobManagerNone))
 
-	guestIngress := observeSuccessfulEndpointExecution(ctx, g, order, ingressJob, s.jobPods, guestIngressTask)
+	guestIngress := observeSuccessfulEndpointExecution(ctx, g, order, ingressJob, s.jobPods, guestIngressTask, readyAt)
 	if guestIngress == nil {
 		return nil
 	}
@@ -293,8 +754,8 @@ func (s *clusterFixture) observeManagedEndpointExecutions(
 	g.Expect(apiDNSJob.Manager).To(Equal(osacv1.NetworkJobManagerNone))
 	g.Expect(ingressDNSJob.Manager).To(Equal(osacv1.NetworkJobManagerNone))
 
-	apiDNS := observeSuccessfulEndpointExecution(ctx, g, order, apiDNSJob, s.jobPods, apiDNSTask)
-	ingressDNS := observeSuccessfulEndpointExecution(ctx, g, order, ingressDNSJob, s.jobPods, ingressDNSTask)
+	apiDNS := observeSuccessfulEndpointExecution(ctx, g, order, apiDNSJob, s.jobPods, apiDNSTask, readyAt)
+	ingressDNS := observeSuccessfulEndpointExecution(ctx, g, order, ingressDNSJob, s.jobPods, ingressDNSTask, readyAt)
 	if apiDNS == nil || ingressDNS == nil {
 		return nil
 	}
@@ -306,6 +767,7 @@ func (s *clusterFixture) observeManagedEndpointResources(
 	ctx context.Context,
 	g Gomega,
 	order *osacv1.ClusterOrder,
+	readyAt time.Time,
 ) *managedEndpointResources {
 	apiIP, apiAttachment := s.readyAutomaticAPIEndpoint(ctx, g)
 	if apiIP == nil || apiAttachment == nil {
@@ -315,6 +777,19 @@ func (s *clusterFixture) observeManagedEndpointResources(
 	ingressIP, ingressAttachment := s.readyAutomaticEndpoint(ctx, g, "ingress")
 	if ingressIP == nil || ingressAttachment == nil {
 		return nil
+	}
+
+	for _, conditions := range [][]metav1.Condition{
+		apiIP.Status.Conditions, apiAttachment.Status.Conditions,
+		ingressIP.Status.Conditions, ingressAttachment.Status.Conditions,
+	} {
+		condition := meta.FindStatusCondition(conditions, "Ready")
+		g.Expect(condition).NotTo(BeNil())
+
+		if condition != nil {
+			g.Expect(condition.LastTransitionTime.Time.After(readyAt)).To(BeFalse(),
+				"endpoint resources must be ready before EndpointsReady")
+		}
 	}
 
 	// IngressEndpoint is the guest MetalLB VIP; public ingress DNS uses the
@@ -342,7 +817,7 @@ func (s *clusterFixture) observeManagedEndpointResources(
 }
 
 // expectManagedEndpointsReady verifies endpoint feedback, DNS publication, and worker readiness.
-func expectManagedEndpointsReady(g Gomega, order *osacv1.ClusterOrder, requestedWorkers int32) {
+func expectManagedEndpointsReady(g Gomega, order *osacv1.ClusterOrder) {
 	GinkgoHelper()
 	condition := meta.FindStatusCondition(order.Status.Conditions,
 		string(osacv1.ClusterOrderConditionEndpointsReady))
@@ -354,7 +829,6 @@ func expectManagedEndpointsReady(g Gomega, order *osacv1.ClusterOrder, requested
 
 	g.Expect(condition.Status).To(Equal(metav1.ConditionTrue))
 	g.Expect(condition.Message).To(ContainSubstring("API and ingress endpoints are attached and published"))
-	g.Expect(order.Status.Phase).To(Equal(osacv1.ClusterOrderPhaseReady))
 	g.Expect(order.Status.ApiEndpoint).NotTo(BeEmpty())
 	g.Expect(order.Status.IngressEndpoint).NotTo(BeEmpty())
 	g.Expect(order.Spec.IngressAllocatedAddress).NotTo(BeEmpty())
@@ -371,6 +845,11 @@ func expectManagedEndpointsReady(g Gomega, order *osacv1.ClusterOrder, requested
 	g.Expect(order.Status.ConsoleURL).To(ContainSubstring(managedEndpointBaseDomain))
 	g.Expect(order.Status.APIDNSRecordsPublishedTime).NotTo(BeNil())
 
+	if order.Status.APIDNSRecordsPublishedTime != nil {
+		g.Expect(order.Status.APIDNSRecordsPublishedTime.Time.After(condition.LastTransitionTime.Time)).To(BeFalse(),
+			"API DNS must be published before EndpointsReady")
+	}
+
 	management := meta.FindStatusCondition(order.Status.Conditions,
 		string(osacv1.ClusterOrderConditionManagementPublicationReady))
 	g.Expect(management).NotTo(BeNil())
@@ -380,11 +859,6 @@ func expectManagedEndpointsReady(g Gomega, order *osacv1.ClusterOrder, requested
 	}
 
 	g.Expect(management.Status).To(Equal(metav1.ConditionTrue))
-	g.Expect(order.Status.ReadyWorkers).NotTo(BeNil())
-
-	if order.Status.ReadyWorkers != nil {
-		g.Expect(*order.Status.ReadyWorkers).To(Equal(requestedWorkers))
-	}
 }
 
 // expectAutomaticEndpointDNSInput checks that the DNS task used its matching ready attachment.
@@ -425,6 +899,7 @@ func observeSuccessfulEndpointExecution(
 	status *osacv1.NetworkJobStatus,
 	jobPods *awx.JobPodObserver,
 	task string,
+	readyAt time.Time,
 ) *awx.AWXExecutionEvidence {
 	GinkgoHelper()
 	jobs, err := executions.JobsForResource(ctx, order, managedEndpointPlaybook)
@@ -464,10 +939,86 @@ func observeSuccessfulEndpointExecution(
 	}
 
 	g.Expect(matching.Status).To(Equal("successful"))
+	g.Expect(matching.Finished.IsZero()).To(BeFalse())
+	g.Expect(matching.Finished.After(readyAt)).To(BeFalse(),
+		"%s must finish before EndpointsReady", task)
 	evidence, err := executions.CheckExecution(*matching, order, managedEndpointPlaybook, jobPods)
 	g.Expect(err).NotTo(HaveOccurred(), "successful %s execution must retain production AWX evidence", task)
 
 	return evidence
+}
+
+// expectManagedEndpointJob requires a selected endpoint task to have run in a
+// real AWX worker at the installation's checked-out project revision.
+func (s *clusterFixture) expectManagedEndpointJob(
+	ctx context.Context, task string,
+) {
+	GinkgoHelper()
+
+	var evidence *awx.AWXExecutionEvidence
+
+	Eventually(func(g Gomega) {
+		jobs, err := executions.JobsForResource(ctx, s.order, managedEndpointPlaybook)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		for _, job := range jobs {
+			var input struct {
+				Vars struct {
+					Task string `json:"task"`
+				} `json:"osac_job_vars"`
+			}
+
+			g.Expect(json.Unmarshal([]byte(job.ExtraVars), &input)).To(Succeed())
+
+			if input.Vars.Task != task || job.Status != "successful" {
+				continue
+			}
+
+			evidence, err = executions.CheckExecution(job, s.order, managedEndpointPlaybook, s.jobPods)
+			g.Expect(err).NotTo(HaveOccurred())
+
+			break
+		}
+
+		g.Expect(evidence).NotTo(BeNil(), "%s must run successfully in AWX", task)
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
+	AddReportEntry(task+" playbook execution", evidence)
+}
+
+// expectFailedIngressDNSExecution ties the injected DNS fault to an actual
+// failed AWX worker rather than only a ClusterOrder retry marker.
+func expectFailedIngressDNSExecution(ctx context.Context, s *clusterFixture) *awx.AWXExecutionEvidence {
+	GinkgoHelper()
+
+	var failed *awx.AWXExecutionEvidence
+
+	Eventually(func(g Gomega) {
+		jobs, err := executions.JobsForResource(ctx, s.order, managedEndpointPlaybook)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		for _, job := range jobs {
+			var input struct {
+				Vars struct {
+					Task string `json:"task"`
+				} `json:"osac_job_vars"`
+			}
+
+			g.Expect(json.Unmarshal([]byte(job.ExtraVars), &input)).To(Succeed())
+
+			if input.Vars.Task != ingressDNSTask || job.Status != "failed" {
+				continue
+			}
+
+			failed, err = executions.CheckExecution(job, s.order, managedEndpointPlaybook, s.jobPods)
+			g.Expect(err).NotTo(HaveOccurred())
+
+			break
+		}
+
+		g.Expect(failed).NotTo(BeNil(), "the ingress DNS fault must fail a production AWX worker")
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
+
+	return failed
 }
 
 // recordManagedEndpointProviderEvidence checks the selected manager, jobs, backend state, and cleanup identities.
@@ -653,10 +1204,14 @@ func expectPublishedDNSRecords(
 	cluster := s.order.Name + "." + managedEndpointBaseDomain + "."
 	Expect(state.Zone).To(Equal(managedEndpointBaseDomain + "."))
 	Expect(state.Updates).To(BeNumerically(">", 0))
-	expectRFC2136Record(state, "_osac-publish-api."+cluster, "TXT", "\"active:1\"")
+
+	if s.managedEndpointDNSClass == "dns.rfc2136.dns" {
+		expectRFC2136Record(state, "_osac-publish-api."+cluster, "TXT", "\"active:1\"")
+		expectRFC2136Record(state, "_osac-publish-ingress."+cluster, "TXT", "\"active:1\"")
+	}
+
 	expectRFC2136Record(state, "api."+cluster, "A", s.managedAPIExternalIP.Status.Address)
 	expectRFC2136Record(state, "api-int."+cluster, "A", s.managedAPIExternalIP.Status.Address)
-	expectRFC2136Record(state, "_osac-publish-ingress."+cluster, "TXT", "\"active:1\"")
 	expectRFC2136Record(state, "*.apps."+cluster, "A", s.managedIngressExternalIP.Status.Address)
 
 	return state
@@ -682,11 +1237,14 @@ func expectRemovedDNSRecords(
 	}
 
 	cluster := s.order.Name + "." + managedEndpointBaseDomain + "."
-	expectRFC2136RecordAbsent(state, "api."+cluster, "A")
-	expectRFC2136RecordAbsent(state, "api-int."+cluster, "A")
-	expectRFC2136RecordAbsent(state, "*.apps."+cluster, "A")
-	expectRFC2136Record(state, "_osac-publish-api."+cluster, "TXT", "\"revoked:1\"")
-	expectRFC2136Record(state, "_osac-publish-ingress."+cluster, "TXT", "\"revoked:1\"")
+	expectARecordAbsent(state, "api."+cluster)
+	expectARecordAbsent(state, "api-int."+cluster)
+	expectARecordAbsent(state, "*.apps."+cluster)
+
+	if s.managedEndpointDNSClass == "dns.rfc2136.dns" {
+		expectRFC2136Record(state, "_osac-publish-api."+cluster, "TXT", "\"revoked:1\"")
+		expectRFC2136Record(state, "_osac-publish-ingress."+cluster, "TXT", "\"revoked:1\"")
+	}
 
 	return state
 }
@@ -710,13 +1268,13 @@ func expectRFC2136Record(
 	Fail(fmt.Sprintf("expected %s %s record %q", recordType, name, value))
 }
 
-// expectRFC2136RecordAbsent verifies an owner has no record of the requested type.
-func expectRFC2136RecordAbsent(state *fixtures.RFC2136FixtureState, name, recordType string) {
+// expectARecordAbsent verifies an owner has no authoritative A record.
+func expectARecordAbsent(state *fixtures.RFC2136FixtureState, name string) {
 	GinkgoHelper()
 
 	for _, record := range state.Records {
-		Expect(record.Name == name && record.Type == recordType).To(BeFalse(),
-			"unexpected %s %s record with values %v", recordType, name, record.Values)
+		Expect(record.Name == name && record.Type == "A").To(BeFalse(),
+			"unexpected A %s record with values %v", name, record.Values)
 	}
 }
 

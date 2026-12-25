@@ -58,9 +58,10 @@ type cudnStatusResource struct {
 
 // RFC2136FixtureState exposes observed DNS records and signed update count from the local primary.
 type RFC2136FixtureState struct {
-	Zone    string             `json:"zone"`
-	Updates int                `json:"updates"`
-	Records []RFC2136DNSRecord `json:"records"`
+	Zone         string             `json:"zone"`
+	Updates      int                `json:"updates"`
+	Records      []RFC2136DNSRecord `json:"records"`
+	FailedWrites []string           `json:"failedWrites"`
 }
 
 // RFC2136DNSRecord is one authoritative record set held by the CaaS DNS fixture.
@@ -2236,6 +2237,55 @@ func ReadRFC2136FixtureState(
 	}
 
 	return state, nil
+}
+
+// RFC2136DNSWriteFault applies one record-scoped write fault through a local
+// port-forward to the DNS fixture's administration port.
+type RFC2136DNSWriteFault struct {
+	Namespace string
+}
+
+// SetWriteFailure fails or restores writes for one authoritative record owner.
+func (fault RFC2136DNSWriteFault) SetWriteFailure(ctx context.Context, name string, enabled bool) error {
+	port, stop, err := startRFC2136AdminPortForward(ctx, fault.Namespace)
+	if err != nil {
+		return err
+	}
+	defer stop()
+
+	body, err := json.Marshal(map[string]any{"name": name, "enabled": enabled})
+	if err != nil {
+		return fmt.Errorf("encode DNS write-failure request: %w", err)
+	}
+
+	endpoint := (&url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Path:   "/__admin/write-failure",
+	}).String()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+
+	// #nosec G704 -- endpoint is reconstructed as a loopback-only port-forward URL.
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("DNS write-failure request returned HTTP %d", response.StatusCode)
+	}
+
+	return nil
 }
 
 // localNetrisAdminURL accepts only loopback port-forward URLs and fixed admin paths.

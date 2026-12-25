@@ -28,7 +28,9 @@ override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
 LOG_LEVEL ?= info
 PROCS ?= 4
 CRD_ESTABLISHED_TIMEOUT ?= 60
-GINKGO_LABEL_FILTER ?= caas-it
+IT_AWX_PORT ?= 8080
+GINKGO_TIMEOUT ?= 45m
+GINKGO_LABEL_FILTER ?= caas-it && !managed-endpoint
 TEST_SUITES ?= cluster networking shared bmaas
 export GINKGO_LABEL_FILTER TEST_SUITES
 # Optional JUnit output: one file per Ginkgo suite. CI passes the directory
@@ -118,6 +120,7 @@ help:
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
 	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
+	  '  IT_AWX_PORT=<port> Select this Kind cluster's loopback AWX port' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \
@@ -164,7 +167,7 @@ fixtures: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/prepare.xml)"
 endif
-	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 IT_AWX_PORT=$(IT_AWX_PORT) \
 	  ginkgo run --procs=1 --fail-on-empty --timeout=25m -v $(call junit-report,prepare) ./suites/prepare -- --log-level=$(LOG_LEVEL)
 
 run: _namespace-check _kubeconfig-check
@@ -186,8 +189,8 @@ endif
 	  if [[ -n "$(JUNIT_REPORT_DIR)" ]]; then report_args+=(--junit-report="$(abspath $(JUNIT_REPORT_DIR))/$$suite.xml"); fi; \
 	    label_args=(); \
 	    if [[ -n "$$GINKGO_LABEL_FILTER" ]]; then label_args+=(--label-filter="$$GINKGO_LABEL_FILTER"); fi; \
-	    NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	      $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" "$${label_args[@]}" \
+	    NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 IT_AWX_PORT=$(IT_AWX_PORT) \
+	      $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=$(GINKGO_TIMEOUT) -v "$${report_args[@]}" "$${label_args[@]}" \
 	        ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
 	done
 
@@ -411,7 +414,7 @@ _netris-secret-values:
 	  fi; \
 	  chmod 0600 "$(NETRIS_SECRET_VALUES_FILE)"
 
-# Keep the RFC 2136 test TSIG key private and stable across local reruns.
+# Keep DNS fixture credentials private and stable across local reruns.
 _dns-secret-values:
 	@set -euo pipefail; \
 	  umask 077; \
@@ -420,7 +423,7 @@ _dns-secret-values:
 	  if [[ ! -f "$(DNS_SECRET_VALUES_FILE)" ]]; then \
 	    secret_file=$$(mktemp "$(AGENTLESS_FIXTURE_ROOT)/.dns-secret-values.XXXXXX"); \
 	    trap 'rm -f -- "$$secret_file"' EXIT; \
-	    python3 -c 'import base64,json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"clusterFulfillment":{"secret":{"DNS_RFC2136_KEY_SECRET":base64.b64encode(secrets.token_bytes(32)).decode()}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8")' \
+	    python3 -c 'import base64,json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"clusterFulfillment":{"secret":{"DNS_RFC2136_KEY_SECRET":base64.b64encode(secrets.token_bytes(32)).decode(),"AWS_ACCESS_KEY_ID":secrets.token_urlsafe(20),"AWS_SECRET_ACCESS_KEY":secrets.token_urlsafe(40)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8")' \
 	      "$$secret_file"; \
 	    chmod 0600 "$$secret_file"; \
 	    mv -n "$$secret_file" "$(DNS_SECRET_VALUES_FILE)"; \

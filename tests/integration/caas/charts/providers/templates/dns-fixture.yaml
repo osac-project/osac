@@ -28,6 +28,10 @@ spec:
       port: 8080
       targetPort: admin
       protocol: TCP
+    - name: route53
+      port: 8081
+      targetPort: route53
+      protocol: TCP
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -80,6 +84,9 @@ spec:
               protocol: UDP
             - name: admin
               containerPort: 8080
+              protocol: TCP
+            - name: route53
+              containerPort: 8081
               protocol: TCP
           readinessProbe:
             httpGet:
@@ -136,3 +143,5 @@ spec:
           port: 1053
         - protocol: TCP
           port: 8080
+        - protocol: TCP
+          port: 8081

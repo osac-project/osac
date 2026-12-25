@@ -119,6 +119,7 @@ jobs:
         run: >-
           uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0
           tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+          tests/workflow_policy/test_caas_managed_endpoint_selection.py
           tests/workflow_policy/test_quarantine.py
           tests/workflow_policy/test_maas_integration_wiring.py
           tests/workflow_policy/test_kind_node_image_policy.py
@@ -303,6 +304,7 @@ jobs:
           EXTRA_VALUES: ${{ inputs.extra_values }}
           TEST_SUITES: ${{ inputs.test_suites }}
           GINKGO_LABEL_FILTER: ${{ inputs.ginkgo_label_filter }}
+          GINKGO_TIMEOUT: 150m
           GINKGO: ${{ format('{0} --suite it-caas -- ginkgo', env.QUARANTINE_GATE) }}
         run: |
           make -C tests/integration/caas run \

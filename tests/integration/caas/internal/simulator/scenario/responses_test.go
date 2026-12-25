@@ -27,6 +27,21 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 )
 
+// recordingDNSWrites retains case-controlled writes without a DNS server.
+type recordingDNSWrites struct {
+	name    string
+	enabled bool
+	calls   int
+}
+
+// SetWriteFailure records one scoped fault request.
+func (writes *recordingDNSWrites) SetWriteFailure(_ context.Context, name string, enabled bool) error {
+	writes.name, writes.enabled = name, enabled
+	writes.calls++
+
+	return nil
+}
+
 var _ = Describe("Native component response inputs", func() {
 	Context("with two independently configured cases", func() {
 		var (
@@ -362,6 +377,22 @@ var _ = Describe("Native component response inputs", func() {
 
 			Expect(first.Create(ctx, Normal, "http://ignition/p1")).To(Succeed())
 			Expect(second.Create(ctx, Normal, "http://ignition/p2")).To(Succeed())
+		})
+
+		It("limits DNS fault controls to a live case's settings", func(ctx SpecContext) {
+			writes := &recordingDNSWrites{}
+			first.DNSWrites = writes
+			name := "*.apps.case-a.caas-it.test."
+
+			Expect(first.SetDNSWriteFailure(ctx, name, true)).To(Succeed())
+			Expect(writes.name).To(Equal(name))
+			Expect(writes.enabled).To(BeTrue())
+			Expect(writes.calls).To(Equal(1))
+			Expect(second.SetDNSWriteFailure(ctx, name, true)).To(MatchError("DNS write-failure controller is unavailable"))
+
+			Expect(first.Delete(ctx)).To(Succeed())
+			Expect(first.SetDNSWriteFailure(ctx, name, false)).To(MatchError("case settings were replaced"))
+			Expect(writes.calls).To(Equal(1))
 		})
 
 		DescribeTable("keeps bindings exclusive and preserves rejected cases", func(ctx SpecContext, kind string) {

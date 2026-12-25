@@ -12,6 +12,21 @@ from tests.e2e.core.helpers import registered_ssh_key_secret
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, run_unchecked
 
+# The CSP tier lifecycle test boots a ComputeInstance, so it needs the VMaaS
+# VM fixtures (template, default networking, instance type, disk image). They
+# are owned by the VMaaS conftest; importing the full dependency closure
+# registers them for this suite without duplicating their setup and teardown.
+from tests.e2e.vmaas.conftest import (  # noqa: F401  (pytest fixture registration)
+    default_disk_image,
+    default_instance_type,
+    default_network_attachment,
+    default_networking,
+    default_security_group,
+    default_subnet,
+    test_run_id,
+    vm_template,
+)
+
 # ---------------------------------------------------------------------------
 # Shared K8s manifest templates used across storage test files.
 # ---------------------------------------------------------------------------

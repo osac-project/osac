@@ -1,21 +1,27 @@
-"""Windows user-data Secret input, isolation and immutability regressions.
+"""Windows user-data Secret E2E regressions.
 
 Deployed [QE] cases from testplan OSAC-6781: invalid Secret creates through
 the public API leave no persisted Secret and return the fixed, content-free
-validation messages (an empty value, the 64 KiB boundary, non-UTF-8 bytes
-and a file-entity directive); a VM create rejects a Windows user-data Secret
-reference from another project, the shared tenant or another tenant with the
-same status code and no foreign content as an unknown Secret ID; and the
-dedicated type's data and type stay immutable through the public API while
-a metadata update and deletion keep working.
+validation messages (TC-FR2-05/06/07, TC-NFR1-03 — an empty value, the 64
+KiB boundary, non-UTF-8 bytes and a file-entity directive); a VM create
+rejects a Windows user-data Secret reference from another project, the
+shared tenant or another tenant with the same status code and no foreign
+content as an unknown Secret ID; the dedicated type's data and type stay
+immutable through the public API while a metadata update and deletion keep
+working; and the installed-CLI round trip (TC-FR1-03) — a Keycloak tenant
+user creates, reads back byte-exact and deletes a Windows user-data Secret
+through the `osac` CLI, whose mutating output stays on the fixed
+created/deleted lines.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import logging
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -25,19 +31,22 @@ from tests.e2e.core.conformance import grpc_status
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message, unique_name
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import CommandTimedOut, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.conftest import DEFAULT_DISK_IMAGE_SOURCE_REF
 from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _assert_tenant_user,
     _create_owned_secret,
+    _created_secret_id,
     _OwnedProjectLifecycle,
     _project_ids_named,
     _project_secrets,
     _refreshed_tenant1_client,
     _require_tenant1_fixture_profile,
     _rpc_status,
+    _secrets,
     _shared_secrets,
+    _wait_for_secret_absent,
 )
 
 pytestmark = [pytest.mark.regression]
@@ -46,6 +55,8 @@ WINDOWS_USER_DATA_TYPE = "SECRET_TYPE_WINDOWS_USER_DATA"
 USER_DATA_KEY = "userdata"
 SIZE_LIMIT_BYTES = 64 * 1024
 WINDOWS_CLI_TYPE = "windows-user-data"
+
+logger = logging.getLogger(__name__)
 
 
 def _encode_userdata(value: bytes) -> str:
@@ -122,6 +133,144 @@ _XML_AT_LIMIT = _padded_xml(b"<unattend><!--", b"--></unattend>", SIZE_LIMIT_BYT
 _XML_OVER_LIMIT = _padded_xml(b"<unattend>", b"", SIZE_LIMIT_BYTES + 1)
 _UTF16_DOCUMENT = b"\xff\xfe" + '<?xml version="1.0" encoding="UTF-16"?><unattend/>'.encode("utf-16-le")
 _RAW_INVALID_UTF8 = b"\xff\x80<root/>"
+
+
+def _cli(cli: OsacCLI, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the installed CLI once, capturing stdout and stderr separately."""
+    __tracebackhide__ = True
+    try:
+        return subprocess.run(
+            (cli.binary, "--config", cli.config_dir, *args), capture_output=True, text=True, timeout=300, check=False
+        )
+    except subprocess.TimeoutExpired as exc:
+        # The raw exception carries the unsanitized command line, so it is
+        # never chained.
+        raise CommandTimedOut(args, exc.timeout, exc.stdout, exc.stderr) from None
+
+
+def _parse_get_payload(output: str) -> dict[str, Any]:
+    """Parse the CLI get output as one JSON object; parse errors never echo
+    the captured output.
+
+    The hidden frame also hides the ``json.loads`` frame below it, whose
+    argument is the whole captured response, and ``from None`` drops the
+    chained parse error for the same reason.
+    """
+    __tracebackhide__ = True
+    try:
+        payload: Any = json.loads(output)
+    except ValueError:
+        raise AssertionError("Secret get output was not valid JSON; output withheld") from None
+    is_object = isinstance(payload, dict)
+    assert is_object, "get by name must print a lone JSON object, not a list"
+    return payload
+
+
+def _decode_userdata(value: str) -> bytes:
+    """Decode base64 userdata; decode errors never echo the captured value."""
+    __tracebackhide__ = True
+    try:
+        return base64.b64decode(value, validate=True)
+    except (TypeError, ValueError):
+        raise AssertionError("Secret userdata was not valid base64; output withheld") from None
+
+
+def _require_secret_absent(cli: OsacCLI, name: str) -> None:
+    """Prove the Secret is gone by name; failures never echo the get output.
+
+    The shared absence poll goes through ``_secrets``, whose command and JSON
+    parse failures carry the captured output in the exception, so this boundary
+    re-raises a fixed, content-free error. Successful absence detection and the
+    cleanup listing are unchanged.
+    """
+    __tracebackhide__ = True
+    try:
+        _wait_for_secret_absent(cli, name)
+    except Exception:
+        raise AssertionError("Secret did not disappear after delete; output withheld") from None
+
+
+def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path: Path) -> None:
+    """Create, read back and delete a Windows user-data Secret through the CLI (TC-FR1-03)."""
+    # The frame holds the payload fixture and the captured responses; hiding
+    # it keeps --showlocals from printing them.
+    __tracebackhide__ = True
+    cli = jwt_cli_user
+    # The fixture the plan requires: a UTF-8 BOM, then minimal well-formed XML.
+    # The sentinel is unique per run so the leak assertions can name this payload.
+    sentinel = unique_name("e2e-win-ud-sentinel")
+    userdata = (
+        b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>'
+        b'<unattend><settings pass="specialize"/><!--' + sentinel.encode() + b"--></unattend>"
+    )
+    encoded_userdata = _encode_userdata(userdata)
+    userdata_path = tmp_path / "Unattend.xml"
+    userdata_path.write_bytes(userdata)
+    name = unique_name("e2e-win-user-data")
+    secret_id: str | None = None
+    try:
+        # Step 1: create through the CLI.
+        created = _cli(
+            cli, "create", "secret", "--name", name, "--type=windows-user-data", f"--from-file=userdata={userdata_path}"
+        )
+        create_ok = created.returncode == 0
+        assert create_ok, "Windows user-data Secret create failed; output withheld"
+        create_output = created.stdout + created.stderr
+        create_leaked = sentinel in create_output or encoded_userdata in create_output
+        assert not create_leaked, "userdata content, plain or base64, leaked into create output"
+        created_line = created.stdout.strip()
+        candidate_id = _created_secret_id(created_line)
+        create_line_ok = created_line == f"Created secret '{name}' (ID: {candidate_id})."
+        assert create_line_ok, "create output did not match the fixed created-secret line"
+        secret_id = candidate_id
+
+        # Step 2: read back as one JSON object, not an array.
+        fetched = _cli(cli, "get", "secrets", name, "-o", "json")
+        get_ok = fetched.returncode == 0
+        assert get_ok, "Secret get failed; output withheld"
+        payload = _parse_get_payload(fetched.stdout)
+        proto_type = payload.get("@type")
+        proto_type_ok = proto_type == "type.googleapis.com/osac.public.v1.Secret"
+        assert proto_type_ok, "unexpected @type in the get payload"
+        secret_type = payload.get("type")
+        secret_type_ok = secret_type == WINDOWS_USER_DATA_TYPE
+        assert secret_type_ok, "unexpected Secret type in the get payload"
+        decoded = _decode_userdata((payload.get("data") or {}).get(USER_DATA_KEY, ""))
+        byte_identical = decoded == userdata
+        assert byte_identical, "read-back userdata is not byte-identical to the fixture"
+
+        # Step 3: delete, then prove the name is gone.
+        deleted = _cli(cli, "delete", "secret", name)
+        delete_ok = deleted.returncode == 0
+        assert delete_ok, "Secret delete failed; output withheld"
+        delete_output = deleted.stdout + deleted.stderr
+        delete_clean = sentinel not in delete_output and encoded_userdata not in delete_output
+        assert delete_clean, "userdata content, plain or base64, leaked into delete output"
+        deleted_line = deleted.stdout.strip()
+        delete_line_ok = deleted_line == f"Deleted secret '{secret_id}'."
+        assert delete_line_ok, "delete output did not match the fixed deleted-secret line"
+        secret_id = None
+        _require_secret_absent(cli, name)
+    finally:
+        # Best-effort cleanup. A create that never confirmed its ID may still
+        # have persisted, so resolve leftovers by name; a confirmed ID is
+        # deleted directly. Failures surface as a sanitized warning (name and
+        # exception type only): the test's own failure stays primary and the
+        # CLI output stays withheld.
+        try:
+            if secret_id is not None:
+                targets = [secret_id]
+            else:
+                targets = [str(item.get("id") or name) for item in _secrets(cli, name)]
+            for target in targets:
+                try:
+                    cli._run("delete", "secret", target)
+                except Exception as exc:
+                    logger.warning(
+                        "Windows user-data Secret %s cleanup failed (%s); it may remain", name, type(exc).__name__
+                    )
+        except Exception:
+            logger.warning("Windows user-data Secret %s cleanup could not list leftovers", name)
 
 
 def test_empty_userdata_value_is_rejected(jwt_grpc_tenant1: GRPCClient) -> None:

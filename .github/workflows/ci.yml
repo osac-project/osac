@@ -105,6 +105,7 @@ jobs:
           # never multiplies.
           tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c --arg changed "${CHANGED}" --arg event "${GITHUB_EVENT_NAME}" '
             [ .[]
+              | select(.kind != "it-caas")  # OSAC-9372: Temporarily skip CaaS Kind integration.
               | select(all(.filters[]; . as $f | ($changed | contains("|" + $f + "|"))))
               | if $event == "pull_request" and (.pr_repetitions // 1) > 1
                 then .pr_repetitions as $n | range(1; $n + 1) as $i

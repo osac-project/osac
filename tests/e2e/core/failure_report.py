@@ -32,7 +32,11 @@ P = ParamSpec("P")
 PLUGIN_NAME = "e2e-failure-report"
 OUTPUT_DIR_ENV = "OSAC_E2E_OUTPUT_DIR"
 DEFAULT_OUTPUT_DIR = "/tmp/test-output"
+STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
+# Set by the CI job when the snapshot artifact has a link; the summary then names it.
+ARTIFACT_URL_ENV = "OSAC_E2E_ARTIFACT_URL"
 _LOG_SUMMARY_LIMIT = 300
+_CELL_LIMIT = 200
 
 
 def output_dir(config: pytest.Config) -> Path:
@@ -72,6 +76,13 @@ def _module_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0]
 
 
+def _cell(text: object) -> str:
+    """One sanitized, bounded Markdown table cell."""
+    flat = sanitize_text(str(text)).strip().splitlines()
+    first = flat[0] if flat else ""
+    return first[:_CELL_LIMIT].replace("|", "\\|") or "-"
+
+
 class FailureReporter:
     def __init__(self, config: pytest.Config, *, sources: SnapshotSources = SOURCES) -> None:
         self.worker: str = os.environ.get("PYTEST_XDIST_WORKER") or "main"
@@ -87,6 +98,7 @@ class FailureReporter:
         self._module_started: dict[str, float] = {}
         self._exceptions: dict[int, tuple[BaseException, str]] = {}
         self._counts: dict[str, int] = {}
+        self._failures: list[dict[str, Any]] = []
 
     # Output
 
@@ -99,6 +111,8 @@ class FailureReporter:
             os.fsync(fd)
         finally:
             os.close(fd)
+        if entry.get("outcome") == "failed" and entry.get("kind") and entry.get("repeat_of") is None:
+            self._failures.append(entry)
 
     # Session
 
@@ -126,6 +140,29 @@ class FailureReporter:
                     "counts": dict(self._counts),
                 }
             )
+            self._write_step_summary()
+
+    def _write_step_summary(self) -> None:
+        """List this worker's failures, with their kind and snapshot, on the CI job summary page. Does nothing
+        outside CI or without a failure."""
+        path = os.environ.get(STEP_SUMMARY_ENV)
+        if not path or not self._failures:
+            return
+        lines = [
+            f"### E2E failures on worker {_cell(self.worker)}",
+            "",
+            "| Test | Kind | Summary | Snapshot |",
+            "|---|---|---|---|",
+        ]
+        for entry in self._failures:
+            lines.append(
+                f"| {_cell(entry['nodeid'])} | `{_cell(entry['kind'])}` | {_cell(entry['summary'])} "
+                f"| {_cell(entry['snapshot'])} |"
+            )
+        if link := os.environ.get(ARTIFACT_URL_ENV):
+            lines.extend(["", f"Snapshot artifact: {_cell(link)}"])
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(sanitize_text("\n".join(lines) + "\n"))
 
     @_guarded
     def pytest_runtest_logstart(self, nodeid: str, location: tuple[str, int | None, str]) -> None:
@@ -256,7 +293,9 @@ class FailureReporter:
         try:
             module_started = self._module_started.get(_module_of(str(entry.get("nodeid", ""))))
             logs_since = datetime.fromtimestamp(module_started, UTC) if module_started is not None else None
-            return self.snapshotter.take(test, kind, datetime.fromtimestamp(started, UTC), entry, logs_since=logs_since)
+            return self.snapshotter.take(
+                test, kind, datetime.fromtimestamp(started, UTC), entry, logs_since=logs_since, ids=entry.get("ids")
+            )
         except Exception:
             _log_internal_error("E2E failure snapshot hit an internal error")
             return None

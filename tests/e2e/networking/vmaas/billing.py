@@ -130,7 +130,9 @@ def external_ip_bills_allocation_through_deletion(
     # topic, so the final partial piece can land several round intervals after
     # the deletion. Allocation bills through DELETING until the address is
     # released, which can follow the CR deletion request.
-    billing_end = metering.wait_for_billing_end(eip_id, deletion=deletion_recorded, late_meters={"allocation"})
+    billing_end = metering.wait_for_billing_end(
+        eip_id, deletion=deletion_recorded, late_meters={"allocation"}, resource_kind=WaitResourceKind.EXTERNAL_IP
+    )
     assert release_observed is not None
     assert billing_end <= release_observed + RELEASE_STAMP_TOLERANCE, (
         f"ExternalIP allocation billed until {billing_end.isoformat()}, more than "
@@ -428,7 +430,9 @@ def nat_gateway_bills_allocation(
         # intervals after the deletion, and reading the end before the piece
         # lands anchors on an intermediate round, making the piece read as
         # billing past the anchor.
-        billing_end = metering.wait_for_billing_end(nat_id, deletion=deletion_recorded, late_meters={"allocation"})
+        billing_end = metering.wait_for_billing_end(
+            nat_id, deletion=deletion_recorded, late_meters={"allocation"}, resource_kind=WaitResourceKind.NAT_GATEWAY
+        )
         assert release_observed is not None
         assert billing_end <= release_observed + RELEASE_STAMP_TOLERANCE, (
             f"NATGateway allocation billed until {billing_end.isoformat()}, more than "

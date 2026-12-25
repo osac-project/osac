@@ -20,8 +20,8 @@ import shlex
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -69,6 +69,21 @@ _LOG_DEPLOYMENTS = (
     "osac-operator",
     "bmf-operator-controller-manager",
 )
+# The installer's Helm release name (osac-installer/Makefile, `helm upgrade --install osac`). The metering chart
+# names its objects with its own fullname helper: <release>-osac-metering unless the release name already holds it.
+HELM_RELEASE = "osac"
+METERING_CHART_NAME = "osac-metering"
+METERING_DEPLOYMENT_SUFFIXES = ("", "-echo-adapter")
+
+
+def metering_fullname(release: str = HELM_RELEASE) -> str:
+    """The metering chart's fullname for a release, mirroring its `osac-metering.fullname` helper."""
+    return release if METERING_CHART_NAME in release else f"{release}-{METERING_CHART_NAME}"
+
+
+def metering_deployments(release: str = HELM_RELEASE) -> tuple[str, ...]:
+    """The metering deployments: the metering service and the echo adapter the test suites read through."""
+    return tuple(f"{metering_fullname(release)}{suffix}" for suffix in METERING_DEPLOYMENT_SUFFIXES)
 
 
 @dataclass(frozen=True)
@@ -77,12 +92,14 @@ class Window:
 
     `started_at` is the start of the failed test. `logs_since` is where the logs begin: the start of the failed
     test's module, because ordered suites build the failing resources in earlier tests, and logs from the failed
-    test alone (often under a second) miss how they were built.
+    test alone (often under a second) miss how they were built. `ids` are the failure's object IDs by kind, so a
+    source can focus on the resources involved.
     """
 
     started_at: datetime
     logs_since: datetime | None = None
     deadline: float | None = None
+    ids: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def log_start(self) -> datetime:
@@ -170,6 +187,7 @@ class Snapshotter:
         logs_since: datetime | None = None,
         *,
         checkpoint: bool = False,
+        ids: Mapping[str, str] | None = None,
     ) -> str:
         """Capture a failure or a pre-delete checkpoint; return its path relative to the output."""
         count = self._checkpoints if checkpoint else self._taken
@@ -195,7 +213,7 @@ class Snapshotter:
             },
         )
         budget = min(self.budget_s, CHECKPOINT_BUDGET_S) if checkpoint else self.budget_s
-        window = Window(started_at, logs_since=logs_since, deadline=time.monotonic() + budget)
+        window = Window(started_at, logs_since=logs_since, deadline=time.monotonic() + budget, ids=dict(ids or {}))
         self._run_sources(directory, window, self.sources.for_kind(kind))
         self._scrub(directory)
         return relative
@@ -275,7 +293,7 @@ def logs_source(k8s: K8sClient, namespace: str) -> SourceFn:
 
     def source(directory: Path, window: Window) -> None:
         since = window.log_start.isoformat().replace("+00:00", "Z")
-        for deployment in _LOG_DEPLOYMENTS:
+        for deployment in (*_LOG_DEPLOYMENTS, *metering_deployments()):
             try:
                 output = run(
                     *k8s.base_args(),

@@ -251,7 +251,7 @@ _go-images:
 	$(MAKE) _simulator-image-load
 
 _ee-image-build:
-	$(call kind-container-build,-t $(EE_IMAGE) -f $(ROOT_DIR)/osac-aap/Containerfile $(ROOT_DIR))
+	bash scripts/build-ee-image.sh "$(EE_IMAGE)" "$(ROOT_DIR)"
 
 _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))

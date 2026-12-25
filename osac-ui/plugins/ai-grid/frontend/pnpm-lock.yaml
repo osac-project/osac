@@ -103,8 +103,8 @@ importers:
         specifier: 0.3.0
         version: 0.3.0
       '@perses-dev/stat-chart-plugin':
-        specifier: 0.16.0-beta.1
-        version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        specifier: 0.16.0-beta.5
+        version: 0.16.0-beta.5(4b1f66c029f5111523eae07439b6856a)
       '@perses-dev/static-list-variable-plugin':
         specifier: 0.11.0-beta.1
         version: 0.11.0-beta.1(8f9b02864a5e7a10ac6957a43a27fc3a)
@@ -1350,15 +1350,15 @@ packages:
   '@perses-dev/spec@0.3.0':
     resolution: {integrity: sha512-MxLqAioEQZ+0GQmc8rJMDVVw4buTlYwhnyYPz+9g+7e5gLZ8ve8lfxUJQlz4iHY62JmFfbqEX0iSRUEQI4Iyng==}
 
-  '@perses-dev/stat-chart-plugin@0.16.0-beta.1':
-    resolution: {integrity: sha512-bLxhND1X8ORj/IdJ8vzN92JhHDhtPHpixdAnAciYgqPJYqa4uLNBzwOYzYI1ns41pr45t6Ihk9sq8cBRHBuJag==}
+  '@perses-dev/stat-chart-plugin@0.16.0-beta.5':
+    resolution: {integrity: sha512-MqhaD4iokMCOW5wqTXt15wAH4MV9tSfzsdeDBjPByBSuGVy9GVd3D6X2JngozosWsISX5YRQXx+Q6JTkgNa2ng==}
     peerDependencies:
       '@emotion/react': ^11.7.1
       '@emotion/styled': ^11.6.0
       '@hookform/resolvers': ^5.9.1
-      '@perses-dev/components': ^0.56.0-beta.1
-      '@perses-dev/plugin-system': ^0.56.0-beta.1
-      '@perses-dev/spec': ^0.3.0
+      '@perses-dev/components': ^0.56.0-beta.6
+      '@perses-dev/plugin-system': ^0.56.0-beta.6
+      '@perses-dev/spec': ^0.4.0-beta.2
       date-fns: ^4.1.0
       date-fns-tz: ^3.2.0
       echarts: 6.1.0
@@ -4613,7 +4613,7 @@ snapshots:
       mathjs: 15.2.0
       zod: 4.6.7
 
-  '@perses-dev/stat-chart-plugin@0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/stat-chart-plugin@0.16.0-beta.5(4b1f66c029f5111523eae07439b6856a)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)

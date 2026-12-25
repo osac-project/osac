@@ -79,7 +79,7 @@ require() {
   fi
 }
 
-reject() {
+refuse() {
   local file=$1
   local pattern=$2
   if grep -Fq -- "${pattern}" "${file}"; then
@@ -191,7 +191,7 @@ expect_count "${enabled_sms}" '^kind: ServiceMonitor' 9
 # mirrors the kind count so one converted monitor fails the check.
 expect_count "${enabled_sms}" 'apiVersion: monitoring.coreos.com/v1' \
   "$(grep -c '^kind: ServiceMonitor' "${enabled_sms}")"
-reject "${enabled_sms}" 'monitoring.rhobs'
+refuse "${enabled_sms}" 'monitoring.rhobs'
 for job in \
   fulfillment-grpc-server \
   fulfillment-rest-gateway \
@@ -222,7 +222,7 @@ require "${enabled_sms}" 'app.kubernetes.io/name: metering'
 expect_count "${enabled_sms}" 'interval: "30s"' 10
 expect_count "${enabled_sms}" '^    - osac$' 8
 for forbidden in insecureSkipVerify bearerTokenSecret basicAuth oauth2; do
-  reject "${enabled_sms}" "${forbidden}"
+  refuse "${enabled_sms}" "${forbidden}"
 done
 
 echo "checking the visibility stamp on every OSAC ServiceMonitor"
@@ -310,7 +310,7 @@ for entry in \
 done
 # Additive: OSAC must never render ACM's built-in default allowlist name, which
 # would replace ACM's existing matches instead of extending them.
-reject "${enabled}" 'name: observability-metrics-allowlist'
+refuse "${enabled}" 'name: observability-metrics-allowlist'
 
 echo "checking user workload monitoring discovery"
 require "${enabled}" 'name: osac-prometheus-scrape'
@@ -345,7 +345,7 @@ extract_kind "${default_render}" ServiceMonitor >"${default_sms}"
 expect_count "${default_sms}" '^kind: ServiceMonitor' 9
 require "${default_sms}" 'replacement: osac-metering'
 require "${default_sms}" 'replacement: inventory-exporter'
-reject "${default_sms}" '__meta_kubernetes_service_label_app_kubernetes_io_component'
+refuse "${default_sms}" '__meta_kubernetes_service_label_app_kubernetes_io_component'
 # The visibility stamp is present on every monitor regardless of the adapters.
 require "${default_sms}" 'targetLabel: visibility'
 expect_count "${default_sms}" 'replacement: platform' 9
@@ -382,12 +382,12 @@ obs_services="${TMP_DIR}/obs-services.yaml"
 extract_kind_ns "${enabled}" Service osac-observability >"${obs_services}"
 for name in thanos-receive thanos-receive-headless thanos-store-headless \
   thanos-compactor-headless; do
-  reject "${obs_services}" "name: ${name}"
+  refuse "${obs_services}" "name: ${name}"
 done
 # The standalone Receive Service (remote write on 19291) is gone; the gate
 # Services stay.
-reject "${obs_services}" 'port: 19291'
-reject "${obs_services}" 'name: remote-write'
+refuse "${obs_services}" 'port: 19291'
+refuse "${obs_services}" 'name: remote-write'
 svc_query="${TMP_DIR}/absent-service-thanos-query.yaml"
 extract_kind_name "${enabled}" Service thanos-query >"${svc_query}"
 if [ -s "${svc_query}" ]; then
@@ -406,9 +406,9 @@ extract_kind_ns "${enabled}" Secret osac-observability >"${obs_secrets}"
 if [ -s "${obs_secrets}" ]; then
   fail "the observability render must not create a Secret"
 fi
-reject "${enabled}" 'name: osac-observability-remote-write'
-reject "${enabled}" 'name: metrics-stamper'
-reject "${enabled}" 'bucket: "thanos"'
+refuse "${enabled}" 'name: osac-observability-remote-write'
+refuse "${enabled}" 'name: metrics-stamper'
+refuse "${enabled}" 'bucket: "thanos"'
 
 echo "checking the gate and exporter network policies"
 obs_policies="${TMP_DIR}/obs-networkpolicies.yaml"
@@ -424,10 +424,10 @@ require "${obs_policies}" 'kubernetes.io/metadata.name: openshift-user-workload-
 expect_count "${obs_policies}" 'port: 8080' 1
 # The allowlist (9091) must not be admitted from anywhere else, or a pod can
 # skip the gate by connecting to the pod IP.
-reject "${obs_policies}" 'port: 9091'
+refuse "${obs_policies}" 'port: 9091'
 for policy in thanos-authorizer thanos-store thanos-receive \
   thanos-compactor metrics-stamper; do
-  reject "${obs_policies}" "name: ${policy}"
+  refuse "${obs_policies}" "name: ${policy}"
 done
 
 echo "checking the inventory exporter"
@@ -467,9 +467,9 @@ require "${enable_uwm_jobs}" 'enableUserWorkload'
 # The shared ConfigMap is patched with a merge patch naming only config.yaml;
 # no standalone remote-write entry or object-storage key may be written: the
 # hook script carries no remoteWrite, no OSAC writer name and no bucket.
-reject "${enable_uwm_jobs}" 'remoteWrite'
-reject "${enable_uwm_jobs}" 'thanos'
-reject "${enable_uwm_jobs}" 'objectStorage'
+refuse "${enable_uwm_jobs}" 'remoteWrite'
+refuse "${enable_uwm_jobs}" 'thanos'
+refuse "${enable_uwm_jobs}" 'objectStorage'
 enable_uwm_role="${TMP_DIR}/enable-uwm-role.yaml"
 extract_kind_name "${enabled}" Role osac-observability-enable-uwm >"${enable_uwm_role}"
 require "${enable_uwm_role}" 'resourceNames: ["cluster-monitoring-config"]'
@@ -481,7 +481,7 @@ require "${enable_uwm_role}" 'verbs: ["get", "patch"]'
 require "${enable_uwm_role}" 'namespace: openshift-monitoring'
 require "${enable_uwm_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
 require "${enable_uwm_role}" 'verbs: ["get"]'
-reject "${enable_uwm_role}" 'verbs: ["create"]'
+refuse "${enable_uwm_role}" 'verbs: ["create"]'
 # Helm must not own the RBAC after the run: the delete policy removes it with
 # the hook whether it succeeded or failed.
 require "${enable_uwm_role}" 'before-hook-creation,hook-succeeded,hook-failed'
@@ -497,7 +497,7 @@ require "${scrape_ca_role}" 'namespace: osac'
 # openshift-monitoring, so its get must not appear in this Role.
 require "${scrape_ca_role}" 'resourceNames: ["osac-observability-uwm-ca"]'
 require "${scrape_ca_role}" 'verbs: ["get", "patch"]'
-reject "${scrape_ca_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
+refuse "${scrape_ca_role}" 'resourceNames: ["serving-certs-ca-bundle"]'
 require "${enable_uwm_jobs}" 'name: OBS_CA_CONFIGMAP_NAME'
 require "${enable_uwm_jobs}" 'value: serving-certs-ca-bundle'
 require "${enable_uwm_jobs}" 'name: OBS_SM_CA_NAMESPACE'
@@ -505,7 +505,7 @@ require "${enable_uwm_jobs}" 'value: osac'
 require "${enable_uwm_jobs}" 'value: osac-observability-uwm-ca'
 # The hook certifies the document without a YAML parser: the script must not
 # import one, or the Job fails on the cli image.
-reject "${enable_uwm_jobs}" 'import yaml'
+refuse "${enable_uwm_jobs}" 'import yaml'
 
 echo "checking the observability gate renders before install"
 require "${enabled}" 'name: osac-observability-preflight'
@@ -527,7 +527,7 @@ require "${enabled_jobs}" 'value: "mco-client-cert"'
 # every install, including the first one.
 enabled_namespaces="${TMP_DIR}/enabled-namespaces.yaml"
 extract_kind "${enabled}" Namespace >"${enabled_namespaces}"
-reject "${enabled_namespaces}" 'name: osac-observability'
+refuse "${enabled_namespaces}" 'name: osac-observability'
 require "${enabled_jobs}" 'oc create namespace "${namespace}"'
 require "${enabled_jobs}" 'oc get configmap "${ca_configmap}"'
 require "${enabled_jobs}" 'oc get secret "${cert_secret}"'
@@ -538,7 +538,7 @@ require "${preflight_role}" 'verbs: ["get"]'
 require "${preflight_role}" 'resourceNames: ["mco-query-ca"]'
 # The gate no longer reads cluster-monitoring-config (the enable-uwm hook owns
 # that ConfigMap), so the preflight grant must not carry it.
-reject "${preflight_role}" 'cluster-monitoring-config'
+refuse "${preflight_role}" 'cluster-monitoring-config'
 require "${preflight_role}" 'resourceNames: ["mco-client-cert"]'
 # create cannot be restricted by resourceNames, so the grant is a hook-only
 # ClusterRole that Helm deletes whether the gate succeeds or fails.
@@ -606,10 +606,10 @@ for proxy in thanos-query-admin thanos-query-admin-openshift; do
   require "${proxy_doc}" 'path: ca.crt'
   require "${proxy_doc}" 'key: "tls.crt"'
   require "${proxy_doc}" 'key: "tls.key"'
-  reject "${proxy_doc}" 'serviceAccountToken'
-  reject "${proxy_doc}" 'thanos-query.osac-observability.svc.cluster.local'
-  reject "${proxy_doc}" 'oauth2-proxy'
-  reject "${proxy_doc}" 'ose-oauth-proxy'
+  refuse "${proxy_doc}" 'serviceAccountToken'
+  refuse "${proxy_doc}" 'thanos-query.osac-observability.svc.cluster.local'
+  refuse "${proxy_doc}" 'oauth2-proxy'
+  refuse "${proxy_doc}" 'ose-oauth-proxy'
 done
 require "${TMP_DIR}/deployment-thanos-query-admin.yaml" 'value: "cloud-provider-admin"'
 require "${TMP_DIR}/deployment-thanos-query-admin-openshift.yaml" \
@@ -645,7 +645,7 @@ done
 # must be exactly the name ALLOWLIST_FILE reads. A rename on either side would
 # leave the sidecar reading a missing file, which is now a startup error.
 require "${allowlist}" '  endpoints.txt: |'
-reject "${allowlist}" '  endpoints: |'
+refuse "${allowlist}" '  endpoints: |'
 for proxy in thanos-query-admin thanos-query-admin-openshift; do
   require "${TMP_DIR}/deployment-${proxy}.yaml" \
     'value: /etc/query-allowlist/endpoints.txt'
@@ -663,8 +663,8 @@ expect_count "${disabled_sms}" '^kind: ServiceMonitor' 0
 # components' resources may carry the same string.
 disabled_ns="${TMP_DIR}/disabled-namespace.yaml"
 extract_kind "${disabled}" Namespace >"${disabled_ns}"
-reject "${disabled_ns}" 'name: osac-observability'
-reject "${disabled}" 'name: osac-prometheus-scrape'
+refuse "${disabled_ns}" 'name: osac-observability'
+refuse "${disabled}" 'name: osac-prometheus-scrape'
 # Disabling observability removes the scrapes and their Prometheus RBAC, but the
 # operators keep serving HTTPS metrics on 8443 whenever the platform provides
 # the service-ca Secret. That flag is independent of the observability switch,
@@ -679,10 +679,10 @@ require "${disabled_tls}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
 # Without it the operators start over plain HTTP rather than waiting forever
 # for a Secret a cluster without the service-ca controller never creates.
 require "${disabled}" '--metrics-bind-address=:8080'
-reject "${disabled}" 'serving-cert-secret-name: osac-operator-metrics-tls'
-reject "${disabled}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
-reject "${disabled}" 'name: osac-operator-metrics-scraper'
-reject "${disabled}" 'name: bmf-operator-metrics-scraper'
+refuse "${disabled}" 'serving-cert-secret-name: osac-operator-metrics-tls'
+refuse "${disabled}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
+refuse "${disabled}" 'name: osac-operator-metrics-scraper'
+refuse "${disabled}" 'name: bmf-operator-metrics-scraper'
 
 echo "checking the disabled render keeps no observability resource"
 for name in thanos-receive thanos-store thanos-compactor \
@@ -690,14 +690,14 @@ for name in thanos-receive thanos-store thanos-compactor \
   thanos-query-admin thanos-query-admin-openshift \
   osac-observability-query-allowlist osac-observability-admin-credentials \
   inventory-exporter; do
-  reject "${disabled}" "name: ${name}"
+  refuse "${disabled}" "name: ${name}"
 done
-reject "${disabled}" 'namespace: osac-observability'
+refuse "${disabled}" 'namespace: osac-observability'
 # A fresh disabled install must not touch openshift-monitoring.
-reject "${disabled}" 'name: osac-observability-remote-write'
-reject "${disabled}" 'namespace: openshift-monitoring'
+refuse "${disabled}" 'name: osac-observability-remote-write'
+refuse "${disabled}" 'namespace: openshift-monitoring'
 # No forward allowlist when the feature is off.
-reject "${disabled}" 'name: observability-metrics-custom-allowlist'
+refuse "${disabled}" 'name: observability-metrics-custom-allowlist'
 
 echo "checking monitoring CRD guard"
 no_crd="${TMP_DIR}/no-crd.yaml"
@@ -793,11 +793,11 @@ spoke="${TMP_DIR}/spoke.yaml"
   >"${spoke}"
 # No profile is bound by default, so the baseline render keeps the fleet
 # collection untouched: no ScrapeConfig, no Placement.
-reject "${enabled}" 'kind: ScrapeConfig'
-reject "${enabled}" 'kind: Placement'
-reject "${disabled}" 'kind: ScrapeConfig'
-reject "${disabled}" 'kind: Placement'
-reject "${spoke}" 'name: osac-bmaas'
+refuse "${enabled}" 'kind: ScrapeConfig'
+refuse "${enabled}" 'kind: Placement'
+refuse "${disabled}" 'kind: ScrapeConfig'
+refuse "${disabled}" 'kind: Placement'
+refuse "${spoke}" 'name: osac-bmaas'
 python3 - "${spoke}" <<'PY'
 import re
 import sys
@@ -948,10 +948,10 @@ fi
 if grep -q 'kind: Placement' "${spoke_empty}"; then
   fail "an empty platformProfiles role must render no Placement"
 fi
-reject "${spoke_unbound}" 'name: osac-virt'
-reject "${spoke_unbound}" 'name: osac-caas'
+refuse "${spoke_unbound}" 'name: osac-virt'
+refuse "${spoke_unbound}" 'name: osac-caas'
 # The disabled render keeps no spoke collection resource.
-reject "${disabled}" 'kind: ScrapeConfig'
+refuse "${disabled}" 'kind: ScrapeConfig'
 
 # ACM is the only backend, so the admin gates have no upstream without the MCO
 # query URL, no trust without its CA, and no identity without the client cert.

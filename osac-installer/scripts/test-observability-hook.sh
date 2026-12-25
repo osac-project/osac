@@ -547,11 +547,26 @@ refuser() {
 # cannot certify. Each case proves no patch is issued: the shared CMO-owned
 # ConfigMap never receives a document the hook could not verify.
 
-# Flow-style mappings: splicing a key above a flow mapping yields unparseable
-# YAML; refuse instead.
+# Top-level flow-style mappings change the document shape the splice assumes;
+# refuse instead. Indented flow indicators (`key: {}` inside a nested value)
+# are preserved verbatim by the splice and are certified as safe.
 refuser uwm-flow-style 'a YAML flow indicator' <<'EOF'
 {prometheusK8s: {retention: 24h}}
 EOF
+
+# Indented empty flow maps (cluster-monitoring-operator's default collector
+# entries on SNO) are inert under the splice and must not block the merge:
+# the hook must patch, and the merged document must keep every input line
+# verbatim with enableUserWorkload spliced to true.
+cat >"${TMP_DIR}/uwm-indented-flow-map.config.yaml" <<'EOF'
+prometheusK8s:
+nodeExporter:
+  collectors:
+    buddyinfo: {}
+EOF
+merged_file=$(run_merge uwm-indented-flow-map "${TMP_DIR}/uwm-indented-flow-map.config.yaml")
+require_merged "${merged_file}" 'enableUserWorkload: true'
+require_merged "${merged_file}" 'buddyinfo: {}'
 
 # Document markers: prepending a key above --- turns one document into two.
 refuser uwm-document-marker 'a YAML document marker' <<'EOF'

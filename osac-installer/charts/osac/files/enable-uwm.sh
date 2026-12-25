@@ -87,7 +87,11 @@ if [ -n "${current}" ]; then
   if offender=$(printf '%s\n' "${current}" | grep -nE -- '^---|^\.\.\.'); then
     refuse_uncertified "a YAML document marker" "line ${offender%%:*}"
   fi
-  if offender=$(printf '%s\n' "${current}" | grep -nE -- '[][{}]'); then
+  # Flow indicators on indented lines belong to values the splice preserves
+  # verbatim (empty collections like `key: {}` are inert); only a flow
+  # indicator on a top-level line can change the document shape, because
+  # the splice edits top-level lines only.
+  if offender=$(printf '%s\n' "${current}" | grep -nE -- '^[^[:space:]#-].*[][{}]'); then
     refuse_uncertified "a YAML flow indicator" "line ${offender%%:*}"
   fi
   if offender=$(printf '%s\n' "${current}" | grep -nE -- '[&*][A-Za-z0-9_-]'); then

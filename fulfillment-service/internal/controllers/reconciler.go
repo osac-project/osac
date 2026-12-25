@@ -41,6 +41,21 @@ import (
 // ReconcilerFunction is a function that receives the current state of an object and reconciles it.
 type ReconcilerFunction[O dao.Object] func(ctx context.Context, object O) error
 
+type fallbackSnapshotContextKey struct{}
+
+// ContextWithFallbackSnapshot marks a context as reconciling the event payload
+// because the fresh object read failed.
+func ContextWithFallbackSnapshot(parent context.Context) context.Context {
+	return context.WithValue(parent, fallbackSnapshotContextKey{}, true)
+}
+
+// UsingFallbackSnapshot reports whether the context is marked as a fallback
+// snapshot reconcile.
+func UsingFallbackSnapshot(ctx context.Context) bool {
+	value, ok := ctx.Value(fallbackSnapshotContextKey{}).(bool)
+	return ok && value
+}
+
 // RequeueAfter marks an error as retryable and asks the reconciler to retry the
 // object after delay. The delay doubles after each failed retry, up to one
 // minute. The original error remains available through errors.Is and errors.As.
@@ -546,6 +561,7 @@ func (c *Reconciler[O]) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return context.Canceled
 		case object := <-c.objectChannel:
+			functionCtx := ctx
 			fresh, err := c.getObject(ctx, object.GetId())
 			if grpcstatus.Code(err) == grpccodes.NotFound {
 				c.cancelRetry(object.GetId())
@@ -560,12 +576,13 @@ func (c *Reconciler[O]) Start(ctx context.Context) error {
 					slog.Any("error", err),
 				)
 				fresh = object
+				functionCtx = ContextWithFallbackSnapshot(ctx)
 			}
 			c.logger.DebugContext(ctx, "Reconciling object",
 				slog.String("id", fresh.GetId()),
 			)
 			snapshot := proto.Clone(fresh).(O)
-			err = c.function(ctx, fresh)
+			err = c.function(functionCtx, fresh)
 			if err != nil {
 				conflict := !IsRequeueable(err) && IsConflict(err)
 				if conflict && isOnlyConflict(err) {

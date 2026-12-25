@@ -63,6 +63,7 @@ type FunctionBuilder struct {
 	vaultLifecycle       vault.LifecycleClient
 	defaultNetwork       defaultnetworking.Manager
 	systemProjectCreator privatev1.ProjectsClient
+	onboardingProjector  *TenantOnboardingStatusProjector
 }
 
 // NewFunction creates a builder that can be used to configure and create reconciler functions.
@@ -122,6 +123,13 @@ func (b *FunctionBuilder) SetDefaultNetworking(value defaultnetworking.Manager) 
 	return b
 }
 
+// SetOnboardingStatusProjector sets the calculator used to derive
+// status.onboarded during normal reconciliation.
+func (b *FunctionBuilder) SetOnboardingStatusProjector(value *TenantOnboardingStatusProjector) *FunctionBuilder {
+	b.onboardingProjector = value
+	return b
+}
+
 // Build uses the data stored in the builder to create and configure a new reconciler function.
 func (b *FunctionBuilder) Build() (result *function, err error) {
 	if b.logger == nil {
@@ -150,6 +158,10 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 	if b.provisioningEnabled != nil {
 		provisioningEnabled = *b.provisioningEnabled
 	}
+	onboardingProjector := b.onboardingProjector
+	if onboardingProjector == nil {
+		onboardingProjector = NewTenantOnboardingStatusProjector()
+	}
 	result = &function{
 		provisioningEnabled:      provisioningEnabled,
 		hubCache:                 b.hubCache,
@@ -173,6 +185,7 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		idpManager:               b.idpManager,
 		vaultLifecycle:           b.vaultLifecycle,
 		defaultNetwork:           b.defaultNetwork,
+		onboardingProjector:      onboardingProjector,
 		maskCalculator:           masks.NewCalculator().Build(),
 	}
 	return
@@ -200,6 +213,7 @@ type function struct {
 	quotaLimitRequestsClient privatev1.QuotaLimitRequestsClient
 	secretsClient            privatev1.SecretsClient
 	defaultNetwork           defaultnetworking.Manager
+	onboardingProjector      *TenantOnboardingStatusProjector
 	idpManager               *idp.TenantManager
 	vaultLifecycle           vault.LifecycleClient
 	maskCalculator           *masks.Calculator
@@ -215,6 +229,7 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 	}
 
 	var reconcileErr error
+	projectedOnboardingStatus := false
 	if task.addFinalizer() {
 		// Persist both barriers before doing any external work.
 	} else if tenant.HasMetadata() && tenant.GetMetadata().HasDeletionTimestamp() {
@@ -228,9 +243,15 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 	} else {
 		reconcileErr = task.update(ctx)
 		tenant = task.tenant
+		task.applyOnboardingStatus(time.Now())
+		projectedOnboardingStatus = true
 	}
 
 	updateMask := r.maskCalculator.Calculate(oldTenant, tenant)
+	if projectedOnboardingStatus && controllers.UsingFallbackSnapshot(ctx) &&
+		!slices.Contains(updateMask.GetPaths(), "status.onboarded") {
+		updateMask.Paths = append(updateMask.GetPaths(), "status.onboarded")
+	}
 	if len(updateMask.GetPaths()) == 0 {
 		return reconcileErr
 	}
@@ -254,6 +275,21 @@ const (
 	defaultRetryTimeout                = 60 * time.Second
 	vaultNamespaceCleanupRetryInterval = 5 * time.Second
 )
+
+func (t *task) applyOnboardingStatus(now time.Time) {
+	if t == nil || t.tenant == nil {
+		return
+	}
+	if !t.tenant.HasStatus() {
+		t.tenant.SetStatus(&privatev1.TenantStatus{})
+	}
+	projector := t.r.onboardingProjector
+	if projector == nil {
+		projector = NewTenantOnboardingStatusProjector()
+	}
+	status := projector.Project(t.tenant, nil, now)
+	t.tenant.GetStatus().SetOnboarded(status.Onboarded)
+}
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.

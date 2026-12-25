@@ -393,4 +393,25 @@ var _ = Describe("Tenant compute infrastructure readiness", func() {
 		_, err = builder.SetHubCache(cache).Build()
 		Expect(err).NotTo(HaveOccurred())
 	})
+
+	It("stores the supplied onboarding projector", func() {
+		conn, err := grpc.NewClient("passthrough:///unused", grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+		manager, err := idp.NewTenantManager().SetLogger(logger).SetClient(idp.NewMockClientInterface(ctrl)).Build()
+		Expect(err).NotTo(HaveOccurred())
+		projector := NewTenantOnboardingStatusProjector()
+
+		result, err := NewFunction().
+			SetLogger(logger).
+			SetConnection(conn).
+			SetIdpManager(manager).
+			SetVaultLifecycle(vault.NewMockLifecycleClient(ctrl)).
+			SetHubCache(cache).
+			SetOnboardingStatusProjector(projector).
+			Build()
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.onboardingProjector).To(BeIdenticalTo(projector))
+	})
 })

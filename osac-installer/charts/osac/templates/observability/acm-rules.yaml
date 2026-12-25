@@ -1,0 +1,74 @@
+{{- if .Values.global.observability.enabled }}
+{{- $obs := .Values.global.observability }}
+# OSAC attribution recording rules for the MCO Thanos Ruler. Rendered as a
+# ConfigMap artifact only: an operator must merge the osac-attribution group
+# into thanos-ruler-custom-rules (the custom_rules.yaml key MCO's ruler
+# actually reads), preserving every other team's group; without that merge the
+# rules never load. The join fails closed: a workload is attributed only when
+# one distinct owner has been confirmed in each of the last ten evaluations,
+# the newest raw sample is older than the newest confirmed claim, and both
+# sides are fresh within the staleness bound below. Anything ambiguous yields
+# no attributed sample rather than a wrong-owner one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-attribution-rules
+  namespace: open-cluster-management-observability
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ruler-rules-artifact
+data:
+  custom_rules.yaml: |
+    groups:
+      - name: osac-attribution
+        interval: 1m
+        rules:
+        {{- range $kind, $name := dict "vm" "name" "volume" "persistentvolumeclaim" }}
+        {{- $key := printf "workload_cluster_id, namespace, %s" $name }}
+        {{- $owner := printf "osac:%s_owner:unique" $kind }}
+        {{- /* Instant selectors respect stale markers; exporter freshness
+               already bounds the served set. Retain the latest actual claim
+               timestamp and require exactly one distinct owner per key. */}}
+        {{- $claims := printf `max by (%s, resource_uid, osac_tenant, osac_project, osac_has_project) (timestamp(osac_%s_owner_info{visibility="provider",workload_cluster_id!="",namespace!="",%s!="",osac_tenant!=""}) > time() - 60)` $key $kind $name }}
+          - record: {{ $owner }}
+            labels: {visibility: provider}
+            expr: |
+              {{ $claims }}
+              and on ({{ $key }})
+              (count by ({{ $key }}) ({{ $claims }}) == 1)
+        {{- /* Warm-up: eleven consecutive owner observations — the ten-minute
+               rate window plus one guard tick — before any raw sample is
+               attributed, and reject raw samples newer than the latest
+               confirmed owner, even before staleness. */}}
+        {{- $join := printf `* on (%[1]s) group_left(osac_tenant, osac_project, osac_has_project)
+              ((count_over_time(%[2]s[11m]) == bool 11 == 1)
+                and (%[2]s >= on (%[1]s) group_left max by (%[1]s) (timestamp(%%s) > time() - 360)))` $key $owner }}
+        {{- if eq $kind "vm" }}
+          - record: osac:vm_memory_resident_bytes
+            labels: {visibility: provider}
+            expr: |
+              max by ({{ $key }}) (
+                kubevirt_vmi_memory_resident_bytes
+                and (timestamp(kubevirt_vmi_memory_resident_bytes) > time() - 360)
+              )
+              {{ printf $join "kubevirt_vmi_memory_resident_bytes" }}
+          - record: osac:vm_cpu_usage_cores:rate5m
+            labels: {visibility: provider}
+            expr: |
+              sum by ({{ $key }}) (
+                rate(kubevirt_vmi_cpu_usage_seconds_total[10m])
+                and (timestamp(kubevirt_vmi_cpu_usage_seconds_total) > time() - 360)
+              )
+              {{ printf $join "kubevirt_vmi_cpu_usage_seconds_total" }}
+        {{- else }}
+          - record: osac:volume_used_bytes
+            labels: {visibility: provider}
+            expr: |
+              max by ({{ $key }}) (
+                kubelet_volume_stats_used_bytes
+                and (timestamp(kubelet_volume_stats_used_bytes) > time() - 360)
+              )
+              {{ printf $join "kubelet_volume_stats_used_bytes" }}
+        {{- end }}
+        {{- end }}
+{{- end }}

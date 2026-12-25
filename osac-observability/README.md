@@ -145,3 +145,91 @@ in prior sandbox findings.
   replica labels MCO Thanos collapses on (e.g. dropping a `prometheus_replica`
   / `replica` label, as the UWM relabeling already does for
   `prometheus_replica`) are **DEFERRED (live)**.
+
+## Hub attribution recording rules
+
+The `osac-attribution` rule group lives in the umbrella chart
+(`osac-installer/charts/osac/templates/observability/acm-rules.yaml`) and is
+rendered into the `osac-attribution-rules` ConfigMap in
+`open-cluster-management-observability` as a `custom_rules.yaml` artifact. The
+MCO Thanos Ruler does **not** read that ConfigMap directly: an operator must
+merge the `osac-attribution` group into `thanos-ruler-custom-rules` (the
+ConfigMap MCO's ruler reads, key `custom_rules.yaml`), preserving every other
+team's group and replacing only the OSAC group on updates. Without that merge
+the rules never load. Verify via the ruler's rules API (`/api/v1/rules`) that
+the group appears with all five rules healthy and advancing evaluation
+timestamps; live loading is **DEFERRED (live)**.
+
+### Raw → derived catalog
+
+| Raw input | Derived recording | Unit |
+| --- | --- | --- |
+| `kubevirt_vmi_memory_resident_bytes` | `osac:vm_memory_resident_bytes` | bytes |
+| `kubevirt_vmi_cpu_usage_seconds_total` | `osac:vm_cpu_usage_cores:rate5m` | cores |
+| `kubelet_volume_stats_used_bytes` | `osac:volume_used_bytes` | bytes |
+
+`osac:vm_cpu_usage_cores:rate5m` is the OSAC-8004-planned family name; its
+window is ten minutes (`rate(...[10m])`), widened from five so a 300s spoke
+cadence keeps at least two counter samples in the window. The `:rate5m`
+suffix is retained for plan compatibility; the ten-minute window is the
+operative semantics.
+
+Intermediate `osac:{vm,volume}_owner:unique` series carry the latest fresh
+claim timestamp per `(workload_cluster_id, namespace, name|persistentvolumeclaim)`
+plus `resource_uid`, `osac_tenant`, `osac_project` and `osac_has_project`.
+The three derived families above are stamped `visibility: provider` by the
+rule labels: ownership-bearing output stays provider-only.
+
+### Fail-closed join semantics
+
+The group evaluates every minute and joins raw workload samples to
+`osac:*_owner_info` on `(workload_cluster_id, namespace, name)` with
+`group_left(osac_tenant, osac_project, osac_has_project)`. A workload is
+attributed only when every gate passes; otherwise it produces **no** sample
+(never a wrong-owner one):
+
+- **Fresh owner claim.** The owner-info sample must be no older than 60s at
+  evaluation time (the exporter already stops serving claims whose target
+  observation is older than 60s, and instant selectors respect Prometheus
+  stale markers, so a disappeared exporter series drops out at its next
+  expected tick).
+- **Unique owner.** Exactly one distinct owner identity — including
+  `resource_uid` when present — per key; two conflicting owners suppress the
+  key entirely, and identical duplicate exporter replicas collapse to one.
+- **Stable ownership warm-up.** The unique-owner recording must exist in each
+  of the last eleven evaluations (`count_over_time(...[11m]) == 11`): the
+  ten-minute rate window plus one guard tick, so every raw sample inside the
+  window was taken while the recorded owner held the key. Gaps, conflicts and
+  owner changes restart warm-up, so no raw sample inside or overlapping an
+  owner transition is attributed.
+- **Raw sample covered by a claim.** The newest raw sample must not be newer
+  than the latest confirmed claim: `osac:*_owner:unique >= max(timestamp(raw))`
+  within the freshness bound, so a workload that exists but was never claimed
+  (or whose claim lags behind its samples) yields nothing.
+- **Fresh raw sample.** Gauges and the rate input filter individual series by
+  `timestamp(...) > time() - 360`, which tolerates the 300s ACM
+  `ScrapeConfig` default scrape interval (Task 4's spoke profiles set no
+  `scrapeInterval`) plus forwarding lag, while still dropping dead scraper
+  replicas. The stale higher `instance` sample cannot win `max`.
+- **Per-series rates.** `rate(kubevirt_vmi_cpu_usage_seconds_total[10m])` is
+  computed per series before `sum by` aggregation, so counter resets are
+  handled by `rate` and dead replica series drop out through staleness rather
+  than adding to the tenant total.
+
+**Never attributed:** a shared node's memory (or any host-level family) is
+never distributed across its VMs; no hosted-control-plane family is included
+because no verified join exists (Task 0 found no authoritative label mapping);
+bare-metal host families lack a trustworthy allocation history. Node and host
+families stay raw and unattributed.
+
+The warm-up means attributed series appear no sooner than eleven minutes after
+a workload's owner first becomes unique, and disappear at the first evaluation
+whose gates fail. Disappearing inventory stops new attributed records without
+interrupting raw ingestion.
+
+Offline checks: `bash osac-installer/scripts/test-observability-rules.sh`
+(renders the group, `promtool check rules` + `promtool test rules` against
+`osac-installer/scripts/testdata/observability/ownership.test.yaml`); needs
+helm, yq v4 and promtool. Sandbox acceptance — `sum by (osac_tenant,
+osac_project)(osac:vm_memory_resident_bytes)` matching known VM totals, and
+inventory-outage behavior — is **DEFERRED (live)**.

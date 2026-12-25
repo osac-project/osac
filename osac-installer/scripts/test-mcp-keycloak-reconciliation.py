@@ -721,6 +721,8 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             str(INSTALLER / "charts/osac-infra"),
             "--values",
             str(INSTALLER / "values/dev/kind-infra.yaml"),
+            "--values",
+            str(INSTALLER / "values/dev/mcp.yaml"),
         ]
 
         def render_documents(extra_args: list[str] | None = None) -> list[dict[str, Any]]:
@@ -786,13 +788,6 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             any(
                 doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
                 for doc in no_fixture_documents
-            )
-        )
-        fixture_only_documents = render_documents(["--set", "keycloak.mcpResourceURL="])
-        self.assertTrue(
-            any(
-                doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
-                for doc in fixture_only_documents
             )
         )
         no_fixture_jobs = {
@@ -874,7 +869,16 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         mcp_resource_url = scope_environment["MCP_RESOURCE_URL"]["value"]
         self.assertEqual(mcp_resource_url, "https://mcp.osac.localhost:8443/")
         unconfigured_documents = render_documents(
-            ["--set", "keycloak.devFixtures.enabled=false", "--set", "keycloak.mcpResourceURL="]
+            [
+                "--set",
+                "keycloak.devFixtures.enabled=false",
+                "--set",
+                "global.mcp.enabled=false",
+                "--set-string",
+                "global.mcp.publicURL=",
+                "--set-string",
+                "global.mcp.exchangeClientID=",
+            ]
         )
         unconfigured_job = next(
             doc
@@ -903,7 +907,7 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         unconfigured_credential_environment = {
             item["name"]: item["value"] for item in unconfigured_credential_container["env"]
         }
-        self.assertEqual(unconfigured_credential_environment["MCP_RESOURCE_URL"], "")
+        self.assertNotIn("MCP_RESOURCE_URL", unconfigured_credential_environment)
         self.assertIn("keycloak-ca", {item["name"] for item in scope_container["volumeMounts"]})
         self.assertIn("keycloak-ca", {item["name"] for item in scope_pod["volumes"]})
         self.assertFalse(

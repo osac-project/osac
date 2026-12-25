@@ -66,7 +66,6 @@ caIssuer:
 keycloak:
   enabled: true
   hostname: "https://keycloak.keycloak.svc.cluster.local:8443"
-  mcpResourceURL: "https://mcp.osac.localhost:8443/"
   extraPort: 8443
   # Kind/IT only: disable back-channel TLS verification so KC's OIDC broker
   # can reach a second KC realm via the cluster-internal self-signed cert.
@@ -78,7 +77,6 @@ keycloak:
   # Kind/IT only: seed known passwords for the realm's built-in test users.
   devFixtures:
     enabled: true
-    mcpResourceURL: "https://mcp.osac.localhost:8443/"
 
 # --- Kind-only fake CRDs (HyperShift and networking API stubs) ---
 fakeCrds:

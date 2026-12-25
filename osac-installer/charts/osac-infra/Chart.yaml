@@ -4,12 +4,15 @@ description: OSAC shared infrastructure - CA chain, Keycloak, Gateway, trust-man
 type: application
 version: 0.0.1
 
+# Both charts come from our mirror of the upstream charts (.github/helm-mirror.yaml), not from
+# GitHub release assets, whose download fails intermittently. To bump one, update that file,
+# run the mirror workflow, then change the version here.
 dependencies:
   - name: topolvm
     version: "17.2.0"
-    repository: https://topolvm.github.io/topolvm
+    repository: oci://quay.io/osac-project/charts
     condition: topolvm.enabled
   - name: netbox
     version: "8.3.91"
-    repository: https://netbox-community.github.io/netbox-chart/
+    repository: oci://quay.io/osac-project/charts
     condition: netbox.enabled

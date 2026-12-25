@@ -16,10 +16,15 @@ package servers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strconv"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
+
+const quotaWarningTypeName = "quota_warning"
 
 // quotaWarning is the payload of one outbox row.
 type quotaWarning struct {
@@ -29,9 +34,8 @@ type quotaWarning struct {
 	Limit     int64  `json:"limit"`
 }
 
-// writeQuotaWarning writes one warning to the outbox, in the request's transaction. The
-// notifications API (OSAC-75) does not exist yet, so warnings accumulate in the outbox by
-// design; its publisher will drain the table.
+// writeQuotaWarning writes one warning to the outbox in the request's
+// transaction, then enqueues in the notification outbox.
 func (e *quotaEnforcer) writeQuotaWarning(
 	ctx context.Context, tenant, project, dimension string, percent int32, usage, limit int64,
 ) error {
@@ -55,6 +59,44 @@ func (e *quotaEnforcer) writeQuotaWarning(
 		return err
 	}
 	e.metrics.recordOutboxInsert()
+	recipient := ""
+	if subject, ok := auth.SubjectFromContextOK(ctx); ok {
+		recipient = subject.User
+	}
+	// Notification ingest requires at least one USER recipient; skip when none.
+	if recipient == "" {
+		e.logger.ErrorContext(ctx, "Skipping quota warning notification: no recipient in request subject",
+			slog.String("tenant", tenant),
+			slog.String("dimension", dimension),
+			slog.String("project", project),
+		)
+		return nil
+	}
+	if err = tx.Savepoint(ctx, func(spCtx context.Context) error {
+		return enqueueNotificationOutbox(spCtx, tenant, notificationOutboxPayload{
+			TypeName: quotaWarningTypeName,
+			Severity: notificationSeverityWarning,
+			Title:    fmt.Sprintf("Quota warning: %s at %d%%", dimension, percent),
+			Description: fmt.Sprintf(
+				"usage is %d of limit %d (%d%% threshold).", usage, limit, percent,
+			),
+			Recipient:          recipient,
+			MatchSubscriptions: true,
+			Details: map[string]string{
+				"dimension": dimension,
+				"percent":   strconv.FormatInt(int64(percent), 10),
+				"usage":     strconv.FormatInt(usage, 10),
+				"limit":     strconv.FormatInt(limit, 10),
+				"project":   project,
+			},
+		})
+	}); err != nil {
+		e.logger.ErrorContext(ctx, "Failed to enqueue quota warning notification",
+			slog.String("tenant", tenant),
+			slog.String("dimension", dimension),
+			slog.Any("error", err),
+		)
+	}
 	return nil
 }
 

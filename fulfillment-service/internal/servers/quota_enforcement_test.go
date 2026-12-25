@@ -15,6 +15,7 @@ package servers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -1890,8 +1891,8 @@ var _ = Describe("Quota enforcement", func() {
 			enforcer, err := newQuotaEnforcer(logger, nil)
 			Expect(err).ToNot(HaveOccurred())
 			manual := newQuotaDefaultLimitScanner(logger, tm)
-			manual.schedule(enforcer, "storage.slow.gib", 20)
-			manual.schedule(enforcer, "storage.slow.gib", 10)
+			manual.schedule(enforcer, "storage.slow.gib", 20, "cpa-admin")
+			manual.schedule(enforcer, "storage.slow.gib", 10, "cpa-admin")
 			manual.drain()
 
 			rows := outboxRows()
@@ -1899,6 +1900,15 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows[0]["tenant"]).To(Equal("acme"))
 			Expect(rows[0]["data"]).To(MatchJSON(
 				`{"dimension":"storage.slow.gib","percent":20,"usage":3,"limit":1}`))
+
+			var data []byte
+			Expect(testPool.QueryRow(context.Background(), `
+				select data from notification_outbox where tenant = 'acme'
+			`).Scan(&data)).To(Succeed())
+			var payload notificationOutboxPayload
+			Expect(json.Unmarshal(data, &payload)).To(Succeed())
+			Expect(payload.Recipient).To(Equal("cpa-admin"))
+			Expect(payload.TypeName).To(Equal(quotaWarningTypeName))
 		})
 
 		It("keeps walking when a tenant is deleted mid-scan", func() {
@@ -1941,7 +1951,7 @@ var _ = Describe("Quota enforcement", func() {
 
 			manual := newQuotaDefaultLimitScanner(logger, tm)
 			manual.scanTenants([]string{"gone", "acme"}, "storage.slow.gib",
-				pendingDefaultScan{enforcer: enforcer, oldDefault: 20})
+				pendingDefaultScan{enforcer: enforcer, oldDefault: 20, recipient: "cpa-admin"})
 
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))
@@ -1970,7 +1980,7 @@ var _ = Describe("Quota enforcement", func() {
 
 			manual := newQuotaDefaultLimitScanner(logger, tm)
 			manual.scanTenants([]string{"bad", "acme"}, "storage.slow.gib",
-				pendingDefaultScan{enforcer: enforcer, oldDefault: 20})
+				pendingDefaultScan{enforcer: enforcer, oldDefault: 20, recipient: "cpa-admin"})
 
 			rows := outboxRows()
 			Expect(rows).To(HaveLen(1))

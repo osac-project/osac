@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -47,10 +48,13 @@ type QuotaDefaultLimitScanner struct {
 }
 
 // pendingDefaultScan is one queued change: the enforcer that knows the tenant's state and the
-// default the change replaces.
+// default the change replaces. Recipient is the actor who changed the default (usually the
+// CPA); each affected-tenant warning uses it as the inbox recipient. Tenant admins are
+// reached via subscription matching fo v1.
 type pendingDefaultScan struct {
 	enforcer   *quotaEnforcer
 	oldDefault int64
+	recipient  string
 }
 
 // QuotaDefaultLimitScannerBuilder configures a scanner.
@@ -125,15 +129,18 @@ func (s *QuotaDefaultLimitScanner) Close() error {
 }
 
 // schedule queues one change. A newer change of the same dimension replaces the pending one, so
-// a burst of changes scans each dimension once.
+// a burst of changes scans each dimension once. Recipient is the scheduling actor; it is
+// injected when writing each affected tenant's warning.
 func (s *QuotaDefaultLimitScanner) schedule(
-	enforcer *quotaEnforcer, dimension string, oldDefault int64,
+	enforcer *quotaEnforcer, dimension string, oldDefault int64, recipient string,
 ) {
 	if s == nil {
 		return
 	}
 	s.mutex.Lock()
-	s.pending[dimension] = pendingDefaultScan{enforcer: enforcer, oldDefault: oldDefault}
+	s.pending[dimension] = pendingDefaultScan{
+		enforcer: enforcer, oldDefault: oldDefault, recipient: recipient,
+	}
 	s.mutex.Unlock()
 	select {
 	case s.wake <- struct{}{}:
@@ -212,6 +219,9 @@ func (s *QuotaDefaultLimitScanner) scanTenant(
 		return err
 	}
 	tenantCtx := database.TxIntoContext(s.ctx, tx)
+	if scan.recipient != "" {
+		tenantCtx = auth.ContextWithSubject(tenantCtx, &auth.Subject{User: scan.recipient})
+	}
 	// The tenant's row locks before the warning counts its usage, so a warning the scan
 	// writes is measured against a state no admission can move while the scan runs. A
 	// tenant being deleted refuses the lock; the walk logs it and continues.

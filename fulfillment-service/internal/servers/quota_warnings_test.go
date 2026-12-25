@@ -15,6 +15,7 @@ License.
 package servers
 
 import (
+	"encoding/json"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -91,6 +92,27 @@ var _ = Describe("Quota warnings", func() {
 		Expect(rows[0]["project"]).To(Equal("team"))
 		Expect(rows[0]["data"]).To(MatchJSON(
 			`{"dimension":"` + dimension + `","percent":80,"usage":16,"limit":10}`))
+
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		var data []byte
+		Expect(tx.QueryRow(ctx, `
+			select data from notification_outbox where tenant = $1
+		`, testTenant).Scan(&data)).To(Succeed())
+		var payload notificationOutboxPayload
+		Expect(json.Unmarshal(data, &payload)).To(Succeed())
+		Expect(payload.TypeName).To(Equal(quotaWarningTypeName))
+		Expect(payload.Severity).To(Equal(notificationSeverityWarning))
+		Expect(payload.MatchSubscriptions).To(BeTrue())
+		Expect(payload.Recipient).To(Equal("test-user"))
+		Expect(payload.Title).To(Equal("Quota warning: " + dimension + " at 80%"))
+		Expect(payload.Details).To(Equal(map[string]string{
+			"dimension": dimension,
+			"percent":   "80",
+			"usage":     "16",
+			"limit":     "10",
+			"project":   "team",
+		}))
 	})
 
 	It("writes no warning when the new default is looser than the project's own limit", func() {

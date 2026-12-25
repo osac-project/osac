@@ -1,12 +1,16 @@
 ---
-- name: Require an explicit release image for every requested NodeSet
+- name: Validate the worker specification and release image for every requested NodeSet
   no_log: true
   ansible.builtin.assert:
     that:
+      - (item.bareMetal is defined and item.bareMetal is not none) != (item.virtualMachine is defined and item.virtualMachine is not none)
+      - worker_spec.instanceType | default('', true) | length > 0
       - item.releaseImage | default('', true) | length > 0
     fail_msg: >-
-      Node set {{ item.nodeSet }} requires an explicit releaseImage;
-      the control-plane image is not a node-set fallback.
+      Node set {{ item.nodeSet }} requires exactly one worker specification
+      with an instanceType and an explicit releaseImage.
+  vars:
+    worker_spec: "{{ item.bareMetal if item.bareMetal is defined and item.bareMetal is not none else item.virtualMachine | default({}, true) }}"
   loop: "{{ hosted_cluster_node_requests }}"
   loop_control:
     label: "{{ item.nodeSet }}"
@@ -21,7 +25,7 @@
         'metadata': ({
           'name': nodepool_prefix + '-' + item.nodeSet,
           'namespace': hosted_cluster_namespace,
-          'labels': {agent_instance_type_label: item.bareMetal.instanceType, agent_node_set_label: item.nodeSet}
+          'labels': {agent_instance_type_label: worker_spec.instanceType, agent_node_set_label: item.nodeSet}
             | combine(hosted_cluster_default_cluster_order_label)
         } | combine({'annotations': {'osac.openshift.io/upgrade-attempt-id': hosted_cluster_upgrade_attempt_id}}
           if hosted_cluster_upgrade_attempt_id | length > 0 else {})),
@@ -45,6 +49,8 @@
           }
         }
       }] }}
+  vars:
+    worker_spec: "{{ item.bareMetal if item.bareMetal is defined and item.bareMetal is not none else item.virtualMachine }}"
   loop: "{{ hosted_cluster_node_requests }}"
   loop_control:
     label: "{{ item.nodeSet }}"

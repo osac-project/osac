@@ -120,4 +120,4 @@
         - name: Verify the missing release image was rejected
           ansible.builtin.assert:
             that:
-              - ansible_failed_task.name == 'Require an explicit release image for every requested NodeSet'
+              - ansible_failed_task.name == 'Validate the worker specification and release image for every requested NodeSet'

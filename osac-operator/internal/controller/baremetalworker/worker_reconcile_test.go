@@ -280,7 +280,7 @@ var _ = Describe("Early Agent observation rejects concurrent worker state change
 			labels[clusterOrderLabel] = co.Name
 			agentFixture.SetLabels(labels)
 			agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agentFixture}}
-			observed := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "id")})
+			observed := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "id")})
 			observed.agents = agents
 			workers, err := r.observeExistingWorkers(context.Background(), co, "tenant", observed)
 			Expect(err).NotTo(HaveOccurred())
@@ -378,11 +378,12 @@ var _ = It("projects worker phases once per invocation", func() {
 var _ = It("isolates invocation-local MAC observations", func() {
 	ctx := context.Background()
 	r := &Reconciler{}
+	co := &v1alpha1.ClusterOrder{}
 	bmi := func(mac string) *privatev1.BareMetalInstance {
 		return privatev1.BareMetalInstance_builder{Id: "same-id", Status: privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()}}.Build()}.Build()}.Build()
 	}
-	first := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi("first")})
-	second := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi("second")})
+	first := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{bmi("first")})
+	second := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{bmi("second")})
 	var wg sync.WaitGroup
 	for _, tt := range []struct {
 		o    *workerObservation
@@ -406,7 +407,7 @@ var _ = It("isolates invocation-local MAC observations", func() {
 var _ = It("caches unknown evidence from the fallback BMI Get", func() {
 	r, fc, co := bmiStageHarness(workerPhaseWaitingForAgent, "missing")
 	fc.getErr = status.Error(codes.Internal, "unknown ownership")
-	o := indexWorkerBMIs(r, nil)
+	o := indexWorkerBMIs(r, co, nil)
 	o.agents = &unstructured.UnstructuredList{}
 	if _, err := r.observeExistingWorkers(context.Background(), co, "tenant", o); err == nil {
 		Fail("unknown ownership permitted convergence")

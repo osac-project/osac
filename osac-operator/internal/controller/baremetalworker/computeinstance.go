@@ -20,46 +20,38 @@ func (c computeInstance) IsDeleting() bool {
 	return c.GetMetadata().GetDeletionTimestamp() != nil || c.GetStatus().GetState() == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING
 }
 
-// MACAddresses returns the nonempty MAC addresses in ComputeInstance.status.interfaces.
-func (c computeInstance) MACAddresses() []string {
-	var macs []string
-	for _, iface := range c.GetStatus().GetInterfaces() {
-		if mac := iface.GetMacAddress(); mac != "" {
-			macs = append(macs, mac)
-		}
-	}
-	return macs
-}
-
-// computeWorkerClient adapts the private Fulfillment ComputeInstance API to
-// workerInstanceClient.
-type computeWorkerClient struct {
+// computeWorkerAdapter implements workerInstanceAdapter for ComputeInstances.
+type computeWorkerAdapter struct {
 	fulfillment       FulfillmentClient
 	networkingEnabled bool
 }
 
-func (c computeWorkerClient) Create(ctx context.Context, params workerCreateParams) (workerInstance, error) {
-	req, err := c.buildCreateRequest(params)
+func (a computeWorkerAdapter) NewObserver(context.Context, *v1alpha1.ClusterOrder) (workerInstanceObserver, error) {
+	return &computeWorkerObserver{networkingEnabled: a.networkingEnabled}, nil
+}
+
+func (a computeWorkerAdapter) Create(ctx context.Context, params workerCreateParams) (workerInstance, error) {
+	req, err := a.buildCreateRequest(params)
 	if err != nil {
 		return nil, err
 	}
-	instance, err := c.fulfillment.CreateComputeInstance(ctx, req)
+	instance, err := a.fulfillment.CreateComputeInstance(ctx, req)
 	if err != nil || instance == nil {
 		return nil, err
 	}
 	return computeInstance{instance}, nil
 }
 
-func (c computeWorkerClient) Get(ctx context.Context, id string) (workerInstance, error) {
-	instance, err := c.fulfillment.GetComputeInstance(ctx, id)
+func (a computeWorkerAdapter) Get(ctx context.Context, id string) (workerInstance, error) {
+	instance, err := a.fulfillment.GetComputeInstance(ctx, id)
 	if err != nil || instance == nil {
 		return nil, err
 	}
 	return computeInstance{instance}, nil
 }
 
-func (c computeWorkerClient) List(ctx context.Context, filter string) ([]workerInstance, error) {
-	instances, err := c.fulfillment.ListComputeInstances(ctx, filter)
+func (a computeWorkerAdapter) List(ctx context.Context, filter string) ([]workerInstance, error) {
+	instances, err := a.fulfillment.ListComputeInstances(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -70,40 +62,45 @@ func (c computeWorkerClient) List(ctx context.Context, filter string) ([]workerI
 	return result, nil
 }
 
-func (c computeWorkerClient) Delete(ctx context.Context, id string) error {
-	return c.fulfillment.DeleteComputeInstance(ctx, id)
+func (a computeWorkerAdapter) Delete(ctx context.Context, id string) error {
+	return a.fulfillment.DeleteComputeInstance(ctx, id)
 }
 
-// validateComputeWorkerCreate checks the VM type, disk-image reference and
-// discovery Ignition required for a worker Create.
-func validateComputeWorkerCreate(params workerCreateParams) error {
-	kind, _, err := nodeRequestInstance(params.NodeRequest)
+// validateComputeWorkerCreate checks the worker boot inputs and returns the
+// VM instance-type reference resolved on the owning Cluster's node set.
+func validateComputeWorkerCreate(params workerCreateParams) (*privatev1.InstanceTypeReference, error) {
+	kind, instanceType, err := NodeRequestInstance(params.NodeRequest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if kind != v1alpha1.WorkerKindComputeInstance {
-		return fmt.Errorf("node request %q must select a VM instance type", params.NodeRequest.NodeSet)
+		return nil, fmt.Errorf("node request %q must select a VM instance type", params.NodeRequest.NodeSet)
 	}
 	if params.Image.GetId() == "" && params.Image.GetName() == "" {
-		return fmt.Errorf("node request %q requires the ClusterVersion disk image", params.NodeRequest.NodeSet)
+		return nil, fmt.Errorf("node request %q requires the ClusterVersion disk image", params.NodeRequest.NodeSet)
 	}
 	if params.Ignition == "" {
-		return fmt.Errorf("node request %q requires discovery Ignition", params.NodeRequest.NodeSet)
+		return nil, fmt.Errorf("node request %q requires discovery Ignition", params.NodeRequest.NodeSet)
 	}
-	return nil
+	ref := params.Cluster.GetSpec().GetNodeSets()[params.NodeRequest.NodeSet].GetVirtualMachine().GetInstanceType()
+	if ref.GetId() == "" || ref.GetName() != instanceType {
+		return nil, fmt.Errorf("node request %q has no matching resolved VM instance type", params.NodeRequest.NodeSet)
+	}
+	return ref, nil
 }
 
 // buildCreateRequest builds a ComputeInstance request for the VM provisioning
 // template with the ClusterVersion disk image and discovery Ignition. It uses
 // the owning Cluster's tenant and project and records the Cluster and node set
 // in status.
-func (c computeWorkerClient) buildCreateRequest(params workerCreateParams) (*privatev1.ComputeInstance, error) {
-	if err := validateComputeWorkerCreate(params); err != nil {
+func (a computeWorkerAdapter) buildCreateRequest(params workerCreateParams) (*privatev1.ComputeInstance, error) {
+	instanceType, err := validateComputeWorkerCreate(params)
+	if err != nil {
 		return nil, err
 	}
 	co, cluster, nr := params.Order, params.Cluster, params.NodeRequest
 	var attachments []*privatev1.ComputeNetworkAttachment
-	if na := co.Spec.NetworkAttachment; c.networkingEnabled && na != nil && na.SubnetRef != "" {
+	if na := co.Spec.NetworkAttachment; a.networkingEnabled && na != nil && na.SubnetRef != "" {
 		groups := make([]*privatev1.SecurityGroupLocalReference, 0, len(na.SecurityGroupRefs))
 		// Use the IDs resolved on the owning Cluster when a request contains names.
 		for _, group := range na.SecurityGroupRefs {
@@ -127,9 +124,7 @@ func (c computeWorkerClient) buildCreateRequest(params workerCreateParams) (*pri
 		Template: privatev1.ComputeInstanceTemplateReference_builder{
 			Id: "osac.templates.ocp_virt_vm", Tenant: sharedTenant, Shared: true,
 		}.Build(),
-		InstanceType: privatev1.InstanceTypeReference_builder{
-			Name: nr.VirtualMachine.InstanceType, Tenant: sharedTenant,
-		}.Build(),
+		InstanceType:             proto.Clone(instanceType).(*privatev1.InstanceTypeReference),
 		DiskImage:                params.Image,
 		BootDisk:                 bootDisk,
 		UserDataSource:           privatev1.UserDataSource_builder{Inline: &params.Ignition}.Build(),

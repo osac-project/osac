@@ -21,12 +21,10 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/go-logr/logr"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -34,7 +32,6 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -49,6 +46,7 @@ import (
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	operatorSSHKey "github.com/osac-project/osac/osac-operator/internal/sshkey"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
@@ -211,10 +209,8 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
-		for i, request := range instance.Spec.NodeRequests {
-			if request.BareMetal == nil || request.BareMetal.InstanceType == "" {
-				return ctrl.Result{}, fmt.Errorf("spec.nodeRequests[%d].bareMetal.instanceType is required", i)
-			}
+		if err := baremetalworker.ValidateNodeSets(instance); err != nil {
+			return ctrl.Result{}, err
 		}
 	}
 
@@ -407,10 +403,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		deleting := !latest.DeletionTimestamp.IsZero()
 		terminalPhase := latest.Status.Phase == v1alpha1.ClusterOrderPhaseFailed ||
 			latest.Status.Phase == v1alpha1.ClusterOrderPhaseDeleting || deleting
-		workerUnavailable := apimeta.IsStatusConditionTrue(latest.Status.Conditions,
-			v1alpha1.ConditionFulfillmentServiceUnavailable)
-		workerPending := !terminalPhase && computed.Phase == v1alpha1.ClusterOrderPhaseReady &&
-			latest.HasBareMetalNodeSet() && (workerUnavailable || !bareMetalWorkersReady(latest))
+		workerPending := !terminalPhase && computed.Phase == v1alpha1.ClusterOrderPhaseReady && !workersReady(latest)
 		switch {
 		case deleting:
 			latest.Status.Phase = v1alpha1.ClusterOrderPhaseDeleting
@@ -963,17 +956,19 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	// Endpoint jobs persist ClusterOrder status as they run. Do not compute
 	// Ready until those writes are done and the final readiness gate can run.
-	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
-	r.reconcileClusterOrderReadiness(instance, hc, usesCaaSEndpointLifecycle, priorPhase)
+	r.reconcileClusterOrderReadiness(instance, hc, nodePools.Items, usesCaaSEndpointLifecycle, priorPhase)
 	return nil
 }
 
-func bareMetalWorkersReady(instance *v1alpha1.ClusterOrder) bool {
+func workersReady(instance *v1alpha1.ClusterOrder) bool {
 	if instance == nil {
 		return false
 	}
-	if !instance.HasBareMetalNodeSet() {
+	if !clusterOrderRequestsWorkers(instance) {
 		return true
+	}
+	if err := baremetalworker.ValidateNodeSets(instance); err != nil {
+		return false
 	}
 	if instance.Status.DesiredWorkers == nil ||
 		instance.Status.CurrentWorkers == nil ||
@@ -991,18 +986,9 @@ func bareMetalWorkersReady(instance *v1alpha1.ClusterOrder) bool {
 	}
 	requestedWorkers := int32(0)
 	for _, nodeRequest := range instance.Spec.NodeRequests {
-		if !nodeRequest.IsBareMetal() {
-			continue
-		}
-		if nodeRequest.NumberOfNodes <= 0 {
-			return false
-		}
-		if int(requestedWorkers) > math.MaxInt32-nodeRequest.NumberOfNodes {
-			return false
-		}
 		requestedWorkers += int32(nodeRequest.NumberOfNodes)
 	}
-	if requestedWorkers <= 0 || *instance.Status.DesiredWorkers != requestedWorkers {
+	if *instance.Status.DesiredWorkers != requestedWorkers {
 		return false
 	}
 	return *instance.Status.ReadyWorkers >= *instance.Status.DesiredWorkers &&
@@ -1012,6 +998,7 @@ func bareMetalWorkersReady(instance *v1alpha1.ClusterOrder) bool {
 func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 	instance *v1alpha1.ClusterOrder,
 	hostedCluster *hypershiftv1beta1.HostedCluster,
+	nodePools []hypershiftv1beta1.NodePool,
 	requiresEndpointLifecycle bool,
 	priorPhase v1alpha1.ClusterOrderPhaseType,
 ) {
@@ -1038,7 +1025,11 @@ func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 		return
 	}
 
-	if instance.HasBareMetalNodeSet() && !bareMetalWorkersReady(instance) {
+	provisioningPending := instance.Annotations[osacManagementStateAnnotation] != ManagementStateManual &&
+		!provisioningJobSucceeded(instance)
+	if clusterOrderRequestsWorkers(instance) &&
+		(!workersReady(instance) || !hostedClusterAndNodePoolsAreReady(instance, hostedCluster, nodePools) ||
+			provisioningPending) {
 		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
 		instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
 			humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
@@ -1171,10 +1162,11 @@ func (thresholds ClusterOrderStallThresholds) workersJoiningThreshold(nodeReques
 	threshold := time.Duration(0)
 	for _, nodeRequest := range nodeRequests {
 		effectiveThreshold := baseThreshold
-		if nodeRequest.BareMetal == nil {
+		_, instanceType, err := baremetalworker.NodeRequestInstance(nodeRequest)
+		if err != nil {
 			continue
 		}
-		if override, found := thresholds.WorkersJoiningByInstanceType[nodeRequest.BareMetal.InstanceType]; found && override > 0 {
+		if override, found := thresholds.WorkersJoiningByInstanceType[instanceType]; found && override > 0 {
 			effectiveThreshold = override
 		}
 		if effectiveThreshold > threshold {
@@ -1235,14 +1227,8 @@ func (r *ClusterOrderReconciler) handleNodePool(ctx context.Context, instance *v
 	}
 	request := &instance.Spec.NodeRequests[index]
 
-	var requestedInstanceType string
-	switch {
-	case request.IsBareMetal():
-		requestedInstanceType = request.BareMetal.InstanceType
-	case request.IsVirtualMachine():
-		requestedInstanceType = request.VirtualMachine.InstanceType
-	}
-	if requestedInstanceType != instanceType {
+	_, requestedInstanceType, err := baremetalworker.NodeRequestInstance(*request)
+	if err != nil || requestedInstanceType != instanceType {
 		log.Info("node pool instance type does not match the request", "node_pool", nodePool.Name)
 		return nil
 	}
@@ -1339,51 +1325,31 @@ func nodePoolsMatchRequests(requests []v1alpha1.NodeRequest, nodePools []hypersh
 	if len(requests) == 0 || len(nodePools) == 0 {
 		return false
 	}
-	if nodeRequestsContainDuplicateNodeSets(requests) {
-		return false
+	expectedReplicas := make(map[string]int, len(requests))
+	for _, request := range requests {
+		_, duplicate := expectedReplicas[request.NodeSet]
+		_, _, err := baremetalworker.NodeRequestInstance(request)
+		if request.NodeSet == "" || err != nil || request.NumberOfNodes <= 0 || duplicate {
+			return false
+		}
+		expectedReplicas[request.NodeSet] = request.NumberOfNodes
 	}
-	expectedReplicas := expectedNodePoolReplicas(requests)
 	if len(expectedReplicas) != len(nodePools) {
 		return false
 	}
 
-	seen := sets.New[string]()
 	for i := range nodePools {
 		nodeSet, ok := nodePoolNodeSet(&nodePools[i])
 		if !ok {
 			return false
 		}
 		expected, ok := expectedReplicas[nodeSet]
-		if !ok {
+		if !ok || !nodePoolMatchesRequest(&nodePools[i], expected) {
 			return false
 		}
-		if seen.Has(nodeSet) || !nodePoolMatchesRequest(&nodePools[i], expected) {
-			return false
-		}
-		seen.Insert(nodeSet)
+		delete(expectedReplicas, nodeSet)
 	}
-	return len(seen) == len(expectedReplicas)
-}
-
-func nodeRequestsContainDuplicateNodeSets(requests []v1alpha1.NodeRequest) bool {
-	seen := sets.New[string]()
-	for _, request := range requests {
-		if request.NodeSet == "" || request.BareMetal == nil || request.BareMetal.InstanceType == "" || seen.Has(request.NodeSet) {
-			return true
-		}
-		seen.Insert(request.NodeSet)
-	}
-	return false
-}
-
-func expectedNodePoolReplicas(requests []v1alpha1.NodeRequest) map[string]int {
-	expected := make(map[string]int, len(requests))
-	for _, request := range requests {
-		if request.BareMetal != nil && request.BareMetal.InstanceType != "" {
-			expected[request.NodeSet] = request.NumberOfNodes
-		}
-	}
-	return expected
+	return len(expectedReplicas) == 0
 }
 
 func nodePoolNodeSet(nodePool *hypershiftv1beta1.NodePool) (string, bool) {
@@ -1412,23 +1378,6 @@ func nodePoolMatchesRequest(nodePool *hypershiftv1beta1.NodePool, expectedReplic
 func provisioningJobSucceeded(instance *v1alpha1.ClusterOrder) bool {
 	job := provisioning.FindLatestJobByType(instance.Status.ProvisioningJobs, v1alpha1.JobTypeProvision)
 	return job != nil && job.State == v1alpha1.JobStateSucceeded
-}
-
-func finalizeReadyIfProvisioned(log logr.Logger, instance *v1alpha1.ClusterOrder, hc *hypershiftv1beta1.HostedCluster,
-	nodePools []hypershiftv1beta1.NodePool) bool {
-	if !provisioningJobSucceeded(instance) {
-		return false
-	}
-	if nodeRequestsContainDuplicateNodeSets(instance.Spec.NodeRequests) {
-		log.Info("node pool readiness blocked by missing or duplicate NodeSet keys in node requests")
-		return false
-	}
-	if !hostedClusterAndNodePoolsAreReady(instance, hc, nodePools) {
-		return false
-	}
-	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseReady)
-	instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
-	return true
 }
 
 // deriveProvisioningSubStage returns a live sub-stage reason reflecting the current HC condition
@@ -1726,7 +1675,7 @@ func (r *ClusterOrderReconciler) provisioningCallbacks(instance *v1alpha1.Cluste
 			if instance.Status.Phase != v1alpha1.ClusterOrderPhaseProgressing {
 				return
 			}
-			if instance.HasBareMetalNodeSet() && !bareMetalWorkersReady(instance) {
+			if !workersReady(instance) {
 				instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
 					humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
 				return

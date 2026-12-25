@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -18,13 +20,11 @@ import (
 
 const sharedTenant = "shared"
 
-// workerInstance exposes the Fulfillment identity, interface MACs and deletion
-// state used by the shared bare-metal and VM worker lifecycle.
+// workerInstance exposes a private Fulfillment instance's identity and deletion state.
 type workerInstance interface {
 	GetId() string
 	GetMetadata() *privatev1.Metadata
 	IsDeleting() bool
-	MACAddresses() []string
 }
 
 // workerCreateParams contains the ownership and provisioning inputs for a
@@ -38,31 +38,64 @@ type workerCreateParams struct {
 	Ignition    string
 }
 
-// workerInstanceClient adapts the typed private Fulfillment APIs to the shared
-// worker lifecycle. Each implementation operates on one instance kind.
-type workerInstanceClient interface {
+// workerInstanceAdapter provides private API operations and observations for
+// one worker instance kind.
+type workerInstanceAdapter interface {
 	Create(context.Context, workerCreateParams) (workerInstance, error)
 	Get(context.Context, string) (workerInstance, error)
 	List(context.Context, string) ([]workerInstance, error)
 	Delete(context.Context, string) error
+	NewObserver(context.Context, *v1alpha1.ClusterOrder) (workerInstanceObserver, error)
 }
 
-// instanceClientFor returns the private Fulfillment client for the supplied
-// instance kind.
-func (r *Reconciler) instanceClientFor(kind v1alpha1.WorkerKind) (workerInstanceClient, error) {
+// workerFacts contains an instance's discovery and provisioning state.
+type workerFacts struct {
+	discoveryMACs []string
+	// registrationReadyAt is the instance readiness time for Agent registration.
+	// Zero means the timestamp is unavailable.
+	registrationReadyAt time.Time
+	failure             *workerProvisioningFailure
+}
+
+// workerInstanceObserver reports discovery, provisioning and binding readiness
+// for one instance kind. Instances must be non-nil and of that kind.
+type workerInstanceObserver interface {
+	// Facts reports instance state without API reads or mutations.
+	Facts(workerInstance) workerFacts
+	// CheckBinding checks prerequisites for approving the supplied Agent.
+	// It may read Agent-specific Kubernetes resources.
+	CheckBinding(context.Context, workerInstance, *unstructured.Unstructured) (workerBindingStatus, error)
+}
+
+// workerProvisioningFailure is a confirmed provisioning or network failure.
+type workerProvisioningFailure struct {
+	reason  string
+	message string
+}
+
+// instanceAdapterFor selects the worker adapter for an instance kind.
+func (r *Reconciler) instanceAdapterFor(kind v1alpha1.WorkerKind) (workerInstanceAdapter, error) {
 	switch kind {
 	case v1alpha1.WorkerKindBareMetalInstance:
-		return bareMetalWorkerClient{fulfillment: r.fulfillment, networkingEnabled: r.NetworkingProvisioningEnabled}, nil
+		reader := r.apiReader
+		if reader == nil {
+			reader = r.Client
+		}
+		return bareMetalWorkerAdapter{
+			fulfillment: r.fulfillment, networkingEnabled: r.NetworkingProvisioningEnabled,
+			reader: reader, networkingNamespace: r.networkingNamespace,
+			workerNetworkConfigGate: r.WorkerNetworkConfigGate,
+		}, nil
 	case v1alpha1.WorkerKindComputeInstance:
-		return computeWorkerClient{fulfillment: r.fulfillment, networkingEnabled: r.NetworkingProvisioningEnabled}, nil
+		return computeWorkerAdapter{fulfillment: r.fulfillment, networkingEnabled: r.NetworkingProvisioningEnabled}, nil
 	default:
 		return nil, fmt.Errorf("unsupported worker kind %q", kind)
 	}
 }
 
-// nodeRequestInstance requires exactly one typed worker specification and
+// NodeRequestInstance requires exactly one typed worker specification and
 // returns its Fulfillment kind and selected instance-type name.
-func nodeRequestInstance(nr v1alpha1.NodeRequest) (v1alpha1.WorkerKind, string, error) {
+func NodeRequestInstance(nr v1alpha1.NodeRequest) (v1alpha1.WorkerKind, string, error) {
 	switch {
 	case nr.BareMetal != nil && nr.VirtualMachine == nil && nr.BareMetal.InstanceType != "":
 		return v1alpha1.WorkerKindBareMetalInstance, nr.BareMetal.InstanceType, nil
@@ -105,13 +138,13 @@ func isDefinitiveCreateRejection(err error) bool {
 // CreateState=Attempted before calling, then save the returned instance ID and
 // return so the next reconciliation observes the instance.
 func (r *Reconciler) ensureInstance(
-	ctx context.Context, instanceClient workerInstanceClient, params workerCreateParams, filter string,
+	ctx context.Context, adapter workerInstanceAdapter, params workerCreateParams, filter string,
 ) (workerInstance, error) {
-	created, err := instanceClient.Create(ctx, params)
+	created, err := adapter.Create(ctx, params)
 	if err != nil {
 		rpcStatus, ok := status.FromError(err)
 		if ok && rpcStatus.Code() == codes.AlreadyExists {
-			return r.findInstanceByName(ctx, instanceClient, params.Order, params.Cluster.GetMetadata().GetTenant(), filter, params.Name)
+			return r.findInstanceByName(ctx, adapter, params.Order, params.Cluster.GetMetadata().GetTenant(), filter, params.Name)
 		}
 		if ok && isDefinitiveCreateRejection(err) {
 			return nil, fmt.Errorf("%w: creating instance %s: %w", errInstanceCreateRejected, params.Name, err)
@@ -126,14 +159,14 @@ func (r *Reconciler) ensureInstance(
 
 // findInstanceByName re-lists instances and returns the one matching the given name.
 func (r *Reconciler) findInstanceByName(
-	ctx context.Context, instanceClient workerInstanceClient, co *v1alpha1.ClusterOrder, tenant, filter, name string,
+	ctx context.Context, adapter workerInstanceAdapter, co *v1alpha1.ClusterOrder, tenant, filter, name string,
 ) (workerInstance, error) {
 	ctrllog.FromContext(ctx).Info("worker Create returned AlreadyExists, re-listing", jsonNameField, name)
-	refreshed, err := instanceClient.List(ctx, filter)
+	refreshed, err := adapter.List(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("re-listing instances after AlreadyExists: %w", err)
 	}
-	instance, err := indexWorkerInstances(instanceClient, refreshed).exactOwnedName(co, tenant, name)
+	instance, err := indexWorkerInstances(adapter, refreshed).exactOwnedName(co, tenant, name)
 	if err != nil {
 		return nil, r.rejectWorkerIdentity(co, err.Error())
 	}
@@ -142,7 +175,7 @@ func (r *Reconciler) findInstanceByName(
 	}
 	// Read the listed instance again to check its current ownership and deletion state.
 	id := instance.GetId()
-	instance, err = instanceClient.Get(ctx, id)
+	instance, err = adapter.Get(ctx, id)
 	if status.Code(err) == codes.NotFound {
 		return nil, fmt.Errorf("%w: instance %s vanished during verification", errWorkerRecoveryPending, name)
 	}
@@ -224,8 +257,8 @@ func eligibleForInstanceAbsence(w v1alpha1.WorkerStatus) bool {
 
 // Only a fresh Get NotFound proves recorded-incarnation absence. List omission,
 // deleting state, Delete success and lookup failures never release the identity.
-func (r *Reconciler) readCleanupInstance(ctx context.Context, instanceClient workerInstanceClient, co *v1alpha1.ClusterOrder, tenant string, ref v1alpha1.WorkerInstanceReference) (instanceState, error) {
-	instance, err := instanceClient.Get(ctx, ref.ID)
+func (r *Reconciler) readCleanupInstance(ctx context.Context, adapter workerInstanceAdapter, co *v1alpha1.ClusterOrder, tenant string, ref v1alpha1.WorkerInstanceReference) (instanceState, error) {
+	instance, err := adapter.Get(ctx, ref.ID)
 	if status.Code(err) == codes.NotFound {
 		return instanceState{absent: true}, nil
 	}

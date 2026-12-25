@@ -25,7 +25,7 @@ var errConflictingAgentPending = errors.New("conflicting Agent association pendi
 // or after both resources are confirmed absent. The caller saves changes to w
 // in ClusterOrder.status.workers before the next cleanup call.
 func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrder, w *v1alpha1.WorkerStatus) (bool, error) {
-	instanceClient, err := r.instanceClientFor(w.Kind)
+	adapter, err := r.instanceAdapterFor(w.Kind)
 	if err != nil {
 		return false, err
 	}
@@ -48,9 +48,9 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 		return false, err
 	}
 	if w.Instance.ID == "" {
-		return false, r.recoverCleanupInstance(ctx, instanceClient, co, tenant, w)
+		return false, r.recoverCleanupInstance(ctx, adapter, co, tenant, w)
 	}
-	state, err := r.readCleanupInstance(ctx, instanceClient, co, tenant, w.Instance)
+	state, err := r.readCleanupInstance(ctx, adapter, co, tenant, w.Instance)
 	if err != nil {
 		return false, err
 	}
@@ -91,22 +91,22 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if state.instance.IsDeleting() {
 		return false, nil
 	}
-	return false, instanceClient.Delete(ctx, w.Instance.ID)
+	return false, adapter.Delete(ctx, w.Instance.ID)
 }
 
 // ID-less reservations may hide an accepted Create with a lost response. Even
 // empty List is not proof of absence. Recover the exact owned name and persist
 // its ID at a separate boundary before making any external mutation.
-func (r *Reconciler) recoverCleanupInstance(ctx context.Context, instanceClient workerInstanceClient, co *v1alpha1.ClusterOrder, tenant string, w *v1alpha1.WorkerStatus) error {
+func (r *Reconciler) recoverCleanupInstance(ctx context.Context, adapter workerInstanceAdapter, co *v1alpha1.ClusterOrder, tenant string, w *v1alpha1.WorkerStatus) error {
 	if w.Instance.Name == "" {
 		return fmt.Errorf("worker %s has no recorded instance name", w.Name)
 	}
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
-	instances, err := instanceClient.List(ctx, filter)
+	instances, err := adapter.List(ctx, filter)
 	if err != nil {
 		return err
 	}
-	instance, err := indexWorkerInstances(instanceClient, instances).exactOwnedName(co, tenant, w.Instance.Name)
+	instance, err := indexWorkerInstances(adapter, instances).exactOwnedName(co, tenant, w.Instance.Name)
 	if err != nil {
 		return r.rejectWorkerIdentity(co, err.Error())
 	}
@@ -115,7 +115,7 @@ func (r *Reconciler) recoverCleanupInstance(ctx context.Context, instanceClient 
 	}
 	candidate := w.Instance
 	candidate.ID = instance.GetId()
-	state, err := r.readCleanupInstance(ctx, instanceClient, co, tenant, candidate)
+	state, err := r.readCleanupInstance(ctx, adapter, co, tenant, candidate)
 	if err != nil {
 		return err
 	}
@@ -137,8 +137,13 @@ func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder
 		return nil, false, fmt.Errorf("observing cleanup Agents: %w", err)
 	}
 	var macs []string
-	if instance != nil {
-		macs = instance.MACAddresses()
+	switch instance := instance.(type) {
+	case computeInstance:
+		if mac := computeWorkerInterface(instance.ComputeInstance, r.NetworkingProvisioningEnabled).GetMacAddress(); mac != "" {
+			macs = []string{mac}
+		}
+	case bareMetalInstance:
+		macs = nicMACs(instance.BareMetalInstance)
 	}
 	var matched *unstructured.Unstructured
 	var matchErr error

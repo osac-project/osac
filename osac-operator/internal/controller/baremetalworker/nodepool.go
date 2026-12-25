@@ -16,7 +16,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
-// reconcileNodePoolReplicas preserves the requested bare-metal capacity while Agents are
+// reconcileNodePoolReplicas preserves the requested worker capacity while Agents are
 // still provisioning. NodePools are discovered by the same label selector the ClusterOrder
 // controller uses.
 func (r *Reconciler) reconcileNodePoolReplicas(
@@ -36,18 +36,15 @@ func (r *Reconciler) reconcileNodePoolReplicas(
 		return ctrl.Result{RequeueAfter: agentRequeueInterval}, nil
 	}
 
-	replicas := requestedBareMetalWorkersByNodeSet(co)
+	replicas := requestedWorkersByNodeSet(co)
 	return ctrl.Result{}, r.patchNodePoolReplicas(ctx, nodePools, replicas)
 }
 
-// requestedBareMetalWorkersByNodeSet preserves each requested NodePool capacity while
-// BMaaS workers are still provisioning and their Agents have not registered yet.
-func requestedBareMetalWorkersByNodeSet(co *v1alpha1.ClusterOrder) map[string]int64 {
+// requestedWorkersByNodeSet returns the desired replicas for each NodePool.
+func requestedWorkersByNodeSet(co *v1alpha1.ClusterOrder) map[string]int64 {
 	replicas := make(map[string]int64)
 	for _, request := range co.Spec.NodeRequests {
-		if request.IsBareMetal() {
-			replicas[request.NodeSet] = int64(request.NumberOfNodes)
-		}
+		replicas[request.NodeSet] = int64(request.NumberOfNodes)
 	}
 	return replicas
 }

@@ -5,6 +5,7 @@ package hypershift
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,6 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
@@ -74,7 +76,10 @@ var _ = Describe("NodePool inputs and observations", func() {
 			set := &capiv1.MachineSet{
 				Namespace: cluster.Namespace, Name: pool.Name, UID: "original-set",
 				Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers", "retained": "yes"},
-				Spec:        capiv1.MachineSetSpec{Replicas: new(replicas)},
+				Spec: capiv1.MachineSetSpec{
+					Replicas: new(replicas),
+					Template: capiv1.MachineTemplateSpec{Spec: capiv1.MachineSpec{Version: new("4.17.1")}},
+				},
 			}
 			builder := fake.NewClientBuilder().WithScheme(hypershiftScheme())
 			if existing {
@@ -83,7 +88,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 
 			c := builder.Build()
 			r := &NodePoolReconciler{Client: c, APIReader: c}
-			current, err := r.ensureWorkers(ctx, pool, cluster)
+			current, _, err := r.ensureWorkers(ctx, pool, cluster, "4.17.1")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(current.Spec.Replicas).To(HaveValue(Equal(want)))
 			Expect(current.Spec.Template.Annotations).To(HaveKeyWithValue(kube.NodePoolAnnotation, "hub/workers"))
@@ -98,12 +103,12 @@ var _ = Describe("NodePool inputs and observations", func() {
 			}
 
 			before := current.DeepCopy()
-			current, err = r.ensureWorkers(ctx, pool, cluster)
+			current, _, err = r.ensureWorkers(ctx, pool, cluster, "4.17.1")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(current).To(Equal(before))
 
 			pool.Spec.AutoScaling, pool.Spec.Replicas = nil, new(int32(1))
-			current, err = r.ensureWorkers(ctx, pool, cluster)
+			current, _, err = r.ensureWorkers(ctx, pool, cluster, "4.17.1")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(current.Spec.Replicas).To(HaveValue(Equal(int32(1))))
 			Expect(current.Annotations).To(HaveKeyWithValue(
@@ -113,7 +118,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 
 			pool.Spec.Replicas = nil
 			pool.Spec.AutoScaling = &hypershiftv1.NodePoolAutoScaling{Min: 2, Max: 4}
-			current, err = r.ensureWorkers(ctx, pool, cluster)
+			current, _, err = r.ensureWorkers(ctx, pool, cluster, "4.17.1")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(current.Spec.Replicas).To(HaveValue(Equal(int32(2))))
 			Expect(current.Annotations).To(HaveKeyWithValue(
@@ -132,7 +137,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 		}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).Build()
 		r := &NodePoolReconciler{Client: c, APIReader: c}
-		_, err := r.inputs(ctx, pool, &capiv1.Cluster{})
+		_, _, err := r.inputs(ctx, pool, &capiv1.Cluster{}, "4.17.1")
 		Expect(err).To(MatchError(`unsupported NodePool upgrade type "Replace"`))
 
 		var (
@@ -257,6 +262,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 			Spec: hypershiftv1.NodePoolSpec{
 				ClusterName: hc.Name,
 				Replicas:    new(int32(2)),
+				Release:     hypershiftv1.Release{Image: "quay.io/openshift-release-dev/ocp-release:4.17.1-multi"},
 				Platform:    hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
 				Management:  hypershiftv1.NodePoolManagement{UpgradeType: hypershiftv1.UpgradeTypeInPlace},
 			},
@@ -274,6 +280,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
 			Spec: capiv1.MachineSetSpec{
 				Replicas: new(int32(2)),
+				Template: capiv1.MachineTemplateSpec{Spec: capiv1.MachineSpec{Version: new("4.17.1")}},
 				Selector: metav1.LabelSelector{MatchLabels: map[string]string{kube.ClusterLabel: cluster.Name}},
 			},
 			Status: capiv1.MachineSetStatus{AvailableReplicas: 2},
@@ -297,9 +304,14 @@ var _ = Describe("NodePool inputs and observations", func() {
 			WithObjects(objects...).
 			WithStatusSubresource(pool, set).
 			Build()
-		r := &NodePoolReconciler{Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}}}
+		r := &NodePoolReconciler{
+			Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}},
+			ReleaseVersions: map[string]string{pool.Spec.Release.Image: "4.17.1"},
+		}
 		request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pool)}
 		_, err := r.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = r.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
 		Expect(pool.Status.Replicas).To(Equal(int32(2)))
@@ -343,6 +355,9 @@ var _ = Describe("NodePool inputs and observations", func() {
 			Expect(secret.Data).To(Equal(data))
 		}
 
+		set.Status.AvailableReplicas = 1
+		Expect(c.Status().Update(ctx, set)).To(Succeed())
+
 		pool.Spec.PausedUntil = nil
 		Expect(c.Update(ctx, pool)).To(Succeed())
 		_, err = r.Reconcile(ctx, request)
@@ -351,6 +366,216 @@ var _ = Describe("NodePool inputs and observations", func() {
 		Expect(set.Annotations).NotTo(HaveKey(capiv1.PausedAnnotation))
 		Expect(*set.Spec.Replicas).To(Equal(int32(3)))
 		Expect(set.UID).To(BeEquivalentTo("original-set"))
+		Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+		Expect(pool.Status.Replicas).To(Equal(int32(1)))
+	})
+	Describe("release version feedback", func() {
+		var (
+			c       client.WithWatch
+			r       *NodePoolReconciler
+			pool    *hypershiftv1.NodePool
+			cluster *capiv1.Cluster
+			request ctrl.Request
+		)
+
+		BeforeEach(func() {
+			pool = &hypershiftv1.NodePool{
+				Namespace: "hub", Name: "workers", UID: "pool", Generation: 1,
+				Spec: hypershiftv1.NodePoolSpec{
+					Replicas:   new(int32(2)),
+					Release:    hypershiftv1.Release{Image: "registry.example/release:opaque"},
+					Platform:   hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
+					Management: hypershiftv1.NodePoolManagement{UpgradeType: hypershiftv1.UpgradeTypeInPlace},
+				},
+			}
+			cluster = &capiv1.Cluster{Namespace: "hub-cluster", Name: "cluster", UID: "cluster"}
+			objects := append(ignitionInputs(pool, cluster), pool, cluster)
+			c = fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(objects...).
+				WithStatusSubresource(pool, &capiv1.MachineSet{}).WithGlobalResourceVersionCounter().Build()
+			r = &NodePoolReconciler{
+				Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}},
+				ReleaseVersions: map[string]string{pool.Spec.Release.Image: "4.17.1"},
+			}
+			request = ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pool)}
+		})
+
+		It("observes persisted version convergence before workers are ready", func(ctx SpecContext) {
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Version).To(BeEmpty())
+
+			set := &capiv1.MachineSet{}
+			Expect(c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: pool.Name}, set)).To(Succeed())
+			Expect(set.Spec.Template.Spec.Version).To(HaveValue(Equal("4.17.1")))
+			Expect(set.Annotations[currentConfigVersion]).NotTo(BeEmpty())
+			Expect(set.Annotations[targetConfigVersion]).To(Equal(set.Annotations[currentConfigVersion]))
+			conditions.MarkFalse(set, capiv1.ReadyCondition, "Installing", capiv1.ConditionSeverityInfo, "Installing workers")
+			Expect(c.Status().Update(ctx, set)).To(Succeed())
+
+			By("resuming with a fresh controller from the persisted inputs")
+
+			r = &NodePoolReconciler{Client: c, APIReader: c, Scope: r.Scope, ReleaseVersions: r.ReleaseVersions}
+			_, err = r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Version).To(Equal("4.17.1"))
+			Expect(pool.Status.Conditions).To(ContainElement(And(
+				HaveField("Type", "UpdatingVersion"), HaveField("Status", corev1.ConditionTrue),
+			)))
+
+			_, err = r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Replicas).To(BeZero())
+			Expect(pool.Status.Conditions).To(ContainElement(And(
+				HaveField("Type", "UpdatingVersion"), HaveField("Status", corev1.ConditionFalse),
+				HaveField("ObservedGeneration", pool.Generation),
+			)))
+			Expect(pool.Status.Conditions).To(ContainElement(And(
+				HaveField("Type", "Ready"), HaveField("Status", corev1.ConditionFalse),
+			)))
+		})
+
+		It("refreshes bootstrap credentials without triggering a rollout", func(ctx SpecContext) {
+			for range 3 {
+				_, err := r.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			set := &capiv1.MachineSet{}
+			Expect(c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: pool.Name}, set)).To(Succeed())
+
+			bootstrap := &corev1.Secret{}
+			Expect(
+				c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: "workers-bootstrap"}, bootstrap),
+			).To(Succeed())
+			before := sha256.Sum256(bootstrap.Data["value"])
+			token := &corev1.Secret{}
+			Expect(c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: "workers-token"}, token)).To(Succeed())
+			token.Data["token"] = []byte("refreshed-fixture-token")
+			Expect(c.Update(ctx, token)).To(Succeed())
+
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			current := &capiv1.MachineSet{}
+			Expect(c.Get(ctx, client.ObjectKeyFromObject(set), current)).To(Succeed())
+			Expect(current).To(Equal(set))
+			Expect(c.Get(ctx, client.ObjectKeyFromObject(bootstrap), bootstrap)).To(Succeed())
+			Expect(sha256.Sum256(bootstrap.Data["value"])).NotTo(Equal(before))
+		})
+
+		It("reports release lookup failure without changing other native observations", func(ctx SpecContext) {
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			pool.Status.Version, pool.Status.Replicas = "4.17.1", 2
+			setPoolCondition(pool, "Ready", corev1.ConditionTrue, hypershiftv1.AsExpectedReason, "")
+			setPoolCondition(pool, "AllMachinesReady", corev1.ConditionTrue, hypershiftv1.AsExpectedReason, "")
+			setPoolCondition(pool, "UpdatingVersion", corev1.ConditionFalse, hypershiftv1.AsExpectedReason, "")
+			Expect(c.Status().Update(ctx, pool)).To(Succeed())
+			before := pool.DeepCopy()
+			pool.Spec.Release.Image = "registry.example/release:4.99.0"
+			pool.Generation++
+			Expect(c.Update(ctx, pool)).To(Succeed())
+
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).To(MatchError(ContainSubstring("release metadata unavailable")))
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Version).To(Equal(before.Status.Version))
+			Expect(pool.Status.Replicas).To(Equal(before.Status.Replicas))
+			Expect(pool.Status.Conditions).To(HaveLen(len(before.Status.Conditions) + 1))
+
+			for _, condition := range before.Status.Conditions {
+				Expect(pool.Status.Conditions).To(ContainElement(condition))
+			}
+
+			Expect(pool.Status.Conditions).To(ContainElement(And(
+				HaveField("Type", "ValidReleaseImage"), HaveField("Status", corev1.ConditionFalse),
+				HaveField("ObservedGeneration", pool.Generation),
+			)))
+		})
+
+		It("retains the last version when Machine observation fails", func(ctx SpecContext) {
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			failure := errors.New("Machine observation failed")
+			r.APIReader = interceptor.NewClient(c, interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+					return failure
+				},
+			})
+			_, err = r.Reconcile(ctx, request)
+			Expect(errors.Is(err, failure)).To(BeTrue())
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Version).To(BeEmpty())
+		})
+
+		It("detects a concurrent update before publishing the converged version", func(ctx SpecContext) {
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			r.Client = interceptor.NewClient(c, interceptor.Funcs{
+				SubResourcePatch: func(ctx context.Context, c client.Client, subresource string,
+					object client.Object, patch client.Patch, opts ...client.SubResourcePatchOption,
+				) error {
+					current := &hypershiftv1.NodePool{}
+					Expect(c.Get(ctx, client.ObjectKeyFromObject(object), current)).To(Succeed())
+					metav1.SetMetaDataAnnotation(&current.ObjectMeta, "concurrent", "retained")
+					Expect(c.Update(ctx, current)).To(Succeed())
+
+					return c.SubResource(subresource).Patch(ctx, object, patch, opts...)
+				},
+			})
+			_, err = r.Reconcile(ctx, request)
+			Expect(apierrors.IsConflict(err)).To(BeTrue())
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Annotations).To(HaveKeyWithValue("concurrent", "retained"))
+			Expect(pool.Status.Version).To(BeEmpty())
+		})
+
+		It("keeps missing configuration feedback pending across repeated observations", func(ctx SpecContext) {
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			set := &capiv1.MachineSet{}
+			Expect(c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: pool.Name}, set)).To(Succeed())
+			delete(set.Annotations, currentConfigVersion)
+			Expect(c.Update(ctx, set)).To(Succeed())
+
+			for range 2 {
+				_, err = r.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Version).To(BeEmpty())
+			Expect(c.Get(ctx, client.ObjectKeyFromObject(set), set)).To(Succeed())
+			Expect(set.Annotations).NotTo(HaveKey(currentConfigVersion))
+		})
+
+		It("rejects release changes without acknowledging or replacing worker inputs", func(ctx SpecContext) {
+			for range 3 {
+				_, err := r.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			set := &capiv1.MachineSet{}
+			Expect(c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: pool.Name}, set)).To(Succeed())
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			pool.Spec.Release.Image = "registry.example/release:next"
+			r.ReleaseVersions[pool.Spec.Release.Image] = "4.18.0"
+			Expect(c.Update(ctx, pool)).To(Succeed())
+
+			_, err := r.Reconcile(ctx, request)
+			Expect(err).To(MatchError(ContainSubstring("release upgrades are outside")))
+			Expect(c.Get(ctx, request.NamespacedName, pool)).To(Succeed())
+			Expect(pool.Status.Version).To(Equal("4.17.1"))
+
+			current := &capiv1.MachineSet{}
+			Expect(c.Get(ctx, client.ObjectKeyFromObject(set), current)).To(Succeed())
+			Expect(current).To(Equal(set))
+		})
 	})
 })
 

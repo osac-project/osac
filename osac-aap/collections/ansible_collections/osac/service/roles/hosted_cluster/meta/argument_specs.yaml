@@ -41,7 +41,12 @@ argument_specs:
             required: true
           bareMetal:
             type: dict
-            required: true
+            options:
+              instanceType:
+                type: str
+                required: true
+          virtualMachine:
+            type: dict
             options:
               instanceType:
                 type: str

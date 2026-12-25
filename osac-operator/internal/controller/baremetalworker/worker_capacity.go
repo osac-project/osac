@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"time"
 
@@ -43,6 +44,9 @@ func (r *Reconciler) reconcileWorkerLifecycle(
 	}
 	if !sameCapacityPlan(expected, co) {
 		return ctrl.Result{}, errWorkerObservationChanged
+	}
+	if err := ValidateNodeSets(co); err != nil {
+		return ctrl.Result{}, err
 	}
 	// Persist retirement before retry cleanup, so failed excess slots cannot
 	// schedule replacements and every destructive action has durable intent.
@@ -209,16 +213,13 @@ func (r *Reconciler) reconcileIdleWorkerCapacity(ctx context.Context, co *v1alph
 	return nil
 }
 
-// selectDueSlot returns the first slot that may create or retry a BMI in
+// selectDueSlot returns the first slot that may create or retry an instance in
 // spec/retention order. Slots waiting for retry and slots that already hold an
 // identity are not due. It returns a nil worker when no create is due.
 func selectDueSlot(co *v1alpha1.ClusterOrder, now time.Time) (*v1alpha1.NodeRequest, *v1alpha1.WorkerStatus) {
 	plan := planWorkerSlots(co)
 	for i := range co.Spec.NodeRequests {
 		nr := &co.Spec.NodeRequests[i]
-		if !nr.IsBareMetal() {
-			continue
-		}
 		for _, prev := range plan.selected {
 			if prev.NodeSet != nr.NodeSet || prev.Instance.ID != "" ||
 				(prev.Phase == workerPhaseFailed &&
@@ -239,7 +240,7 @@ func (r *Reconciler) createSelectedWorker(
 	nr *v1alpha1.NodeRequest, prev *v1alpha1.WorkerStatus,
 	inputs workerCreationInputs, observed *workerObservation,
 ) (bool, ctrl.Result, error) {
-	kind, instanceType, err := nodeRequestInstance(*nr)
+	kind, instanceType, err := NodeRequestInstance(*nr)
 	if err != nil {
 		return true, ctrl.Result{}, err
 	}
@@ -277,7 +278,7 @@ func (r *Reconciler) createSelectedWorker(
 			return false, ctrl.Result{}, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nr.NodeSet)
 		}
 	case v1alpha1.WorkerKindComputeInstance:
-		if err := validateComputeWorkerCreate(workerCreateParams{NodeRequest: *nr, Image: inputs.image, Ignition: ignitionRaw}); err != nil {
+		if _, err := validateComputeWorkerCreate(workerCreateParams{Cluster: cluster, NodeRequest: *nr, Image: inputs.image, Ignition: ignitionRaw}); err != nil {
 			return false, ctrl.Result{}, err
 		}
 	}
@@ -312,10 +313,10 @@ func (r *Reconciler) createSelectedWorker(
 		Order: co, Cluster: cluster, NodeRequest: *nr, Name: prev.Instance.Name, Image: inputs.image, Ignition: ignitionRaw,
 	}
 	if prev.Phase == workerPhaseFailed {
-		err = r.retryFailedWorker(ctx, instances.client, params, prev, filter)
+		err = r.retryFailedWorker(ctx, instances.adapter, params, prev, filter)
 	} else {
 		var instance workerInstance
-		instance, err = r.ensureInstance(ctx, instances.client, params, filter)
+		instance, err = r.ensureInstance(ctx, instances.adapter, params, filter)
 		if err == nil {
 			workerCreated(prev, prev.Instance.Name, instance.GetId())
 			r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerCreated, "CreateWorker",
@@ -455,9 +456,7 @@ func (r *Reconciler) recordInstanceCreateRejection(
 	}
 	*co = *latest
 	*worker = *persisted
-	if persisted.Kind == v1alpha1.WorkerKindBareMetalInstance {
-		observeProvisioningFailure(tenantOf(co), *persisted)
-	}
+	observeProvisioningFailure(tenantOf(co), *persisted)
 	r.recorder.Eventf(co, nil, corev1.EventTypeWarning, instanceCreateRejectionReason(worker.Kind), "CreateWorker",
 		"worker %s: %s create rejected: %s", worker.Name, worker.Kind, createErr)
 	return nil
@@ -527,9 +526,6 @@ func (r *Reconciler) reserveWorkerSlots(ctx context.Context, co *v1alpha1.Cluste
 	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
 		return false, err
 	}
-	if err := validateBareMetalNodeSets(co); err != nil {
-		return false, err
-	}
 	next := co.DeepCopy()
 	before := len(next.Status.Workers)
 	if err := allocateMissingWorkerSlots(next); err != nil {
@@ -547,39 +543,67 @@ func (r *Reconciler) reserveWorkerSlots(ctx context.Context, co *v1alpha1.Cluste
 // allocateMissingWorkerSlots fills gaps in each NodeSet's desired capacity in status.
 // The caller must persist these reservations before creating any external resources.
 func allocateMissingWorkerSlots(co *v1alpha1.ClusterOrder) error {
+	if err := ValidateNodeSets(co); err != nil {
+		return err
+	}
 	if err := validateWorkerInstanceReferences(co); err != nil {
 		return err
 	}
 	plan := planWorkerSlots(co)
 	for _, nr := range co.Spec.NodeRequests {
-		if !nr.IsBareMetal() {
-			continue
+		kind, instanceType, err := NodeRequestInstance(nr)
+		if err != nil {
+			return err
 		}
 		for range plan.missingByNodeSet[nr.NodeSet] {
 			name := uuid.NewString()
-			// newWorkerStatus seeds the attempt origin, so the reservation write
-			// records the registration clock before any external Create.
-			worker := newWorkerStatus(nr.NodeSet, nr.BareMetal.InstanceType, name, "", workerPhaseProvisioning)
-			worker.CreateState = v1alpha1.WorkerCreateStateReserved
-			co.Status.Workers = append(co.Status.Workers, worker)
+			now := metav1.Now()
+			co.Status.Workers = append(co.Status.Workers, v1alpha1.WorkerStatus{
+				NodeSet:           nr.NodeSet,
+				InstanceType:      instanceType,
+				Name:              name,
+				Kind:              kind,
+				Instance:          v1alpha1.WorkerInstanceReference{Name: name},
+				Phase:             workerPhaseProvisioning,
+				CreateState:       v1alpha1.WorkerCreateStateReserved,
+				CreationTimestamp: now,
+				AttemptStartedAt:  &now,
+			})
 		}
 	}
 	return nil
 }
 
-func validateBareMetalNodeSets(co *v1alpha1.ClusterOrder) error {
-	seen := make(map[string]bool)
+// ValidateNodeSets validates typed node requests and their saved worker kinds.
+func ValidateNodeSets(co *v1alpha1.ClusterOrder) error {
+	kinds := make(map[string]v1alpha1.WorkerKind)
+	var orderKind v1alpha1.WorkerKind
+	total := 0
 	for i, request := range co.Spec.NodeRequests {
-		if !request.IsBareMetal() {
-			continue
+		kind, _, err := NodeRequestInstance(request)
+		if err != nil {
+			return fmt.Errorf("spec.nodeRequests[%d]: %w", i, err)
 		}
-		if request.BareMetal.InstanceType == "" {
-			return fmt.Errorf("spec.nodeRequests[%d].bareMetal.instanceType is required", i)
+		if orderKind != "" && orderKind != kind {
+			return fmt.Errorf("spec.nodeRequests must use one worker kind")
 		}
-		if request.NodeSet == "" || seen[request.NodeSet] {
+		orderKind = kind
+		if request.NodeSet == "" || kinds[request.NodeSet] != "" {
 			return fmt.Errorf("spec.nodeRequests[%d].nodeSet must be nonempty and unique", i)
 		}
-		seen[request.NodeSet] = true
+		if request.NumberOfNodes <= 0 {
+			return fmt.Errorf("spec.nodeRequests[%d].numberOfNodes must be positive", i)
+		}
+		if total > math.MaxInt32-request.NumberOfNodes {
+			return errWorkerCountOverflow
+		}
+		total += request.NumberOfNodes
+		kinds[request.NodeSet] = kind
+	}
+	for _, worker := range co.Status.Workers {
+		if kind := kinds[worker.NodeSet]; kind != "" && worker.Kind != kind {
+			return fmt.Errorf("worker %q kind %q differs from node set %q kind %q", worker.Name, worker.Kind, worker.NodeSet, kind)
+		}
 	}
 	return nil
 }

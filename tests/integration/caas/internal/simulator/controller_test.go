@@ -81,6 +81,14 @@ var _ = Describe("Simulator startup configuration", func() {
 	)
 })
 
+var _ = It("builds synthetic release metadata with inclusive patch bounds", func() {
+	images := releaseVersions()
+	Expect(images).To(HaveLen(1645))
+	Expect(images).To(HaveKeyWithValue("quay.io/openshift-release-dev/ocp-release:4.17.0-multi", "4.17.0"))
+	Expect(images).To(HaveKeyWithValue("quay.io/openshift-release-dev/ocp-release:5.0.7-s390x", "5.0.7"))
+	Expect(images).NotTo(HaveKey("quay.io/openshift-release-dev/ocp-release:5.0.8-s390x"))
+})
+
 var _ = DescribeTable("prepares watched kinds before startup", func(ctx SpecContext, fail bool) {
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{

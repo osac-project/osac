@@ -19,9 +19,9 @@ package controller
 import (
 	"context"
 	stderrors "errors"
+	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	configv1 "github.com/openshift/api/config/v1"
@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -40,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"github.com/osac-project/osac/proto/secretreference"
@@ -65,6 +67,50 @@ func readyClusterOrderNodePool(instanceType string, replicas int32) hypershiftv1
 				{Type: hypershiftv1beta1.NodePoolUpdatingVersionConditionType, Status: corev1.ConditionFalse, ObservedGeneration: 1},
 			},
 		},
+	}
+}
+
+func TestClusterOrderPendingReadinessKeepsTransitionTime(t *testing.T) {
+	ctx := t.Context()
+	started := metav1.NewTime(time.Now().Add(-time.Hour))
+	order := &v1alpha1.ClusterOrder{
+		ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "tenant"},
+		Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true, NodeRequests: []v1alpha1.NodeRequest{{
+			NodeSet: "workers", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "workers"},
+		}}},
+		Status: v1alpha1.ClusterOrderStatus{
+			Phase: v1alpha1.ClusterOrderPhaseProgressing, PhaseTransitionTime: &started,
+			DesiredWorkers: p32(1), CurrentWorkers: p32(1), ReadyWorkers: p32(1),
+			ProvisioningJobs: []v1alpha1.JobStatus{{Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateSucceeded}},
+		},
+	}
+	hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "tenant"},
+		Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+			{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
+			{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+			{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+			{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+		}}}
+	pool := readyClusterOrderNodePool("workers", 1)
+	pool.Name, pool.Namespace = "workers", hc.Namespace
+	pool.Labels[osacClusterOrderNameLabel] = order.Name
+	scheme := runtime.NewScheme()
+	if err := hypershiftv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&pool).Build()
+	r := &ClusterOrderReconciler{Client: kube,
+		Engine: networktask.New(kube, kube, nil, networktask.Config{ProvisioningEnabled: true})}
+	for range 2 {
+		if err := r.handleHostedCluster(ctx, order, hc); err != nil {
+			t.Fatal(err)
+		}
+		if !apimeta.IsStatusConditionFalse(order.Status.Conditions, string(v1alpha1.ClusterOrderConditionEndpointsReady)) {
+			t.Fatal("missing management publication must leave endpoints pending")
+		}
+		if order.Status.Phase != v1alpha1.ClusterOrderPhaseProgressing || !order.Status.PhaseTransitionTime.Equal(&started) {
+			t.Fatalf("pending order changed its phase or transition time: phase=%s time=%v", order.Status.Phase, order.Status.PhaseTransitionTime)
+		}
 	}
 }
 
@@ -820,42 +866,88 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Entry("incomplete capacity", "not-ready", int32(0), false),
 		)
 
-		It("should finalize Ready after provisioning and live worker readiness", func() {
-			instance := &v1alpha1.ClusterOrder{
-				Status: v1alpha1.ClusterOrderStatus{
-					Phase: v1alpha1.ClusterOrderPhaseProgressing,
-					Conditions: []metav1.Condition{{
-						Type:   string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady),
-						Status: metav1.ConditionFalse,
-					}},
-					ProvisioningJobs: []v1alpha1.JobStatus{{
-						Type:  v1alpha1.JobTypeProvision,
-						State: v1alpha1.JobStateSucceeded,
-					}},
-				},
-				Spec: v1alpha1.ClusterOrderSpec{
-					AddOnOperators: []string{"operator-one"},
-					NodeRequests:   []v1alpha1.NodeRequest{{NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1}},
-				},
-			}
-			hc := &hypershiftv1beta1.HostedCluster{Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
-				{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
-				{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
-				{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
-				{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
-			}}}
-			nodePools := []hypershiftv1beta1.NodePool{readyClusterOrderNodePool("worker", 1)}
+		DescribeTable("finalizes readiness for manual and managed orders",
+			func(manual bool, jobState v1alpha1.JobState, ready int32, want v1alpha1.ClusterOrderPhaseType) {
+				instance := &v1alpha1.ClusterOrder{
+					Status: v1alpha1.ClusterOrderStatus{
+						Phase: v1alpha1.ClusterOrderPhaseProgressing,
+						Conditions: []metav1.Condition{{
+							Type:   string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady),
+							Status: metav1.ConditionFalse,
+						}},
+						DesiredWorkers: p32(1), CurrentWorkers: p32(1), ReadyWorkers: p32(ready),
+					},
+					Spec: v1alpha1.ClusterOrderSpec{
+						AddOnOperators: []string{"operator-one"},
+						NodeRequests:   []v1alpha1.NodeRequest{{NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1}},
+					},
+				}
+				if manual {
+					instance.Annotations = map[string]string{osacManagementStateAnnotation: ManagementStateManual}
+				}
+				if jobState != "" {
+					instance.Status.ProvisioningJobs = []v1alpha1.JobStatus{{Type: v1alpha1.JobTypeProvision, State: jobState}}
+				}
+				hc := &hypershiftv1beta1.HostedCluster{Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+					{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+					{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+				}}}
+				nodePools := []hypershiftv1beta1.NodePool{readyClusterOrderNodePool("worker", 1)}
 
-			Expect(finalizeReadyIfProvisioned(logr.Discard(), instance, hc, nodePools)).To(BeTrue())
-			Expect(instance.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseReady))
-			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
-			Expect(progressing).NotTo(BeNil())
-			Expect(progressing.Status).To(Equal(metav1.ConditionFalse))
-			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonAsExpected))
-			operatorCondition := apimeta.FindStatusCondition(instance.Status.Conditions, string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady))
-			Expect(operatorCondition).NotTo(BeNil())
-			Expect(operatorCondition.Status).To(Equal(metav1.ConditionFalse))
-		})
+				reconciler.reconcileClusterOrderReadiness(instance, hc, nodePools, false, instance.Status.Phase)
+				Expect(instance.Status.Phase).To(Equal(want))
+				progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
+				Expect(progressing).NotTo(BeNil())
+				if want == v1alpha1.ClusterOrderPhaseReady {
+					Expect(progressing.Status).To(Equal(metav1.ConditionFalse))
+					Expect(progressing.Reason).To(Equal(v1alpha1.ReasonAsExpected))
+				} else {
+					Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
+					Expect(progressing.Reason).To(Equal(v1alpha1.ReasonWorkersJoining))
+				}
+				operatorCondition := apimeta.FindStatusCondition(instance.Status.Conditions, string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady))
+				Expect(operatorCondition).NotTo(BeNil())
+				Expect(operatorCondition.Status).To(Equal(metav1.ConditionFalse))
+			},
+			Entry("managed with a successful job", false, v1alpha1.JobStateSucceeded, int32(1), v1alpha1.ClusterOrderPhaseReady),
+			Entry("manual without a job", true, v1alpha1.JobState(""), int32(1), v1alpha1.ClusterOrderPhaseReady),
+			Entry("manual with pending workers", true, v1alpha1.JobState(""), int32(0), v1alpha1.ClusterOrderPhaseProgressing),
+			Entry("managed without a job", false, v1alpha1.JobState(""), int32(1), v1alpha1.ClusterOrderPhaseProgressing),
+		)
+
+		DescribeTable("gates VM readiness on workers and the provision job",
+			func(ready int32, jobState v1alpha1.JobState, want v1alpha1.ClusterOrderPhaseType) {
+				instance := &v1alpha1.ClusterOrder{
+					Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{
+						{NodeSet: "compute", NumberOfNodes: 2, VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-large"}},
+						{NodeSet: "batch", NumberOfNodes: 1, VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-large"}},
+					}},
+					Status: v1alpha1.ClusterOrderStatus{
+						Phase:          v1alpha1.ClusterOrderPhaseProgressing,
+						DesiredWorkers: p32(3), CurrentWorkers: p32(3), ReadyWorkers: p32(ready),
+						ProvisioningJobs: []v1alpha1.JobStatus{{Type: v1alpha1.JobTypeProvision, State: jobState}},
+					},
+				}
+				hc := &hypershiftv1beta1.HostedCluster{Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+					{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+					{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+				}}}
+				pools := []hypershiftv1beta1.NodePool{readyClusterOrderNodePool("compute", 2), readyClusterOrderNodePool("batch", 1)}
+				for i := range pools {
+					pools[i].Labels[agentInstanceTypeLabel] = "vm-large"
+				}
+
+				reconciler.reconcileClusterOrderReadiness(instance, hc, pools, false, instance.Status.Phase)
+				Expect(instance.Status.Phase).To(Equal(want))
+			},
+			Entry("installed workers", int32(3), v1alpha1.JobStateSucceeded, v1alpha1.ClusterOrderPhaseReady),
+			Entry("pending workers", int32(2), v1alpha1.JobStateSucceeded, v1alpha1.ClusterOrderPhaseProgressing),
+			Entry("running provision job", int32(3), v1alpha1.JobStateRunning, v1alpha1.ClusterOrderPhaseProgressing),
+		)
 
 		It("should finalize Ready through handleHostedCluster", func() {
 			instance := &v1alpha1.ClusterOrder{
@@ -936,6 +1028,18 @@ var _ = Describe("ClusterOrder Controller", func() {
 				{NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1},
 			}, []hypershiftv1beta1.NodePool{
 				readyClusterOrderNodePool("worker", 1), readyClusterOrderNodePool("worker", 1),
+			}, false),
+			Entry("surplus cannot cover another NodeSet", []v1alpha1.NodeRequest{
+				{NodeSet: "compute", NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "compute"}},
+				{NodeSet: "batch", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "batch"}},
+			}, []hypershiftv1beta1.NodePool{
+				readyClusterOrderNodePool("compute", 3), readyClusterOrderNodePool("batch", 0),
+			}, false),
+			Entry("duplicate pools cannot cover a missing NodeSet", []v1alpha1.NodeRequest{
+				{NodeSet: "compute", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "compute"}},
+				{NodeSet: "batch", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "batch"}},
+			}, []hypershiftv1beta1.NodePool{
+				readyClusterOrderNodePool("compute", 1), readyClusterOrderNodePool("compute", 1),
 			}, false),
 			Entry("empty requests and pools do not match", []v1alpha1.NodeRequest{}, []hypershiftv1beta1.NodePool{}, false),
 		)
@@ -1330,8 +1434,11 @@ var _ = Describe("ClusterOrder Controller", func() {
 					DesiredWorkers: p32(1),
 					CurrentWorkers: p32(1),
 					ReadyWorkers:   p32(1),
+					ProvisioningJobs: []v1alpha1.JobStatus{{
+						Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateSucceeded,
+					}},
 					Workers: []v1alpha1.WorkerStatus{{
-						NodeSet: "compute",
+						NodeSet: "bm.large",
 						Name:    "worker-0",
 						Kind:    "BareMetalInstance",
 						Phase:   "Ready",
@@ -1340,6 +1447,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 
 			hc := &hypershiftv1beta1.HostedCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace},
 				Status: hypershiftv1beta1.HostedClusterStatus{
 					Conditions: []metav1.Condition{
 						{Type: string(hypershiftv1beta1.InfrastructureReady), Status: metav1.ConditionTrue, LastTransitionTime: metav1.Now(), Reason: "Ready"},
@@ -1350,6 +1458,14 @@ var _ = Describe("ClusterOrder Controller", func() {
 					},
 				},
 			}
+
+			nodePool := readyClusterOrderNodePool("bm.large", 1)
+			nodePool.Name, nodePool.Namespace = "test-hc-workers-ready-pool", instance.Namespace
+			nodePool.Labels[osacClusterOrderNameLabel] = instance.Name
+			reconciler.Client = fake.NewClientBuilder().
+				WithScheme(k8sClient.Scheme()).
+				WithObjects(&nodePool).
+				Build()
 
 			Expect(reconciler.handleHostedCluster(ctx, instance, hc)).To(Succeed())
 			reconciler.provisioningCallbacks(instance).OnSuccess(provisioning.ProvisionStatus{})
@@ -1378,30 +1494,30 @@ var _ = Describe("ClusterOrder Controller", func() {
 				}
 			}
 
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 2, 0, 0))).To(BeFalse(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 2, 0, 0))).To(BeFalse(),
 				"in-flight reservation is not ready")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
 				"converged capacity is ready")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
 				"surplus cleanup does not block readiness")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1), bareMetal("b", 1)}, 2, 2, 1))).To(BeFalse(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1), bareMetal("b", 1)}, 2, 2, 1))).To(BeFalse(),
 				"one missing NodeSet blocks readiness even when another is ready")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 1, 2, 2))).To(BeFalse(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 1, 2, 2))).To(BeFalse(),
 				"a summary that lags the spec must not promote readiness")
-			Expect(bareMetalWorkersReady(order(nil, 0, 0, 0))).To(BeTrue(),
+			Expect(workersReady(order(nil, 0, 0, 0))).To(BeTrue(),
 				"orders without bare-metal workers are ready")
-			Expect(bareMetalWorkersReady(nil)).To(BeFalse(), "nil order is not ready")
+			Expect(workersReady(nil)).To(BeFalse(), "nil order is not ready")
 
 			blocked := order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1)
 			blocked.SetStatusCondition(v1alpha1.ConditionFulfillmentServiceUnavailable,
 				metav1.ConditionTrue, "backend outage", "FulfillmentServiceUnavailable")
-			Expect(bareMetalWorkersReady(blocked)).To(BeFalse(),
+			Expect(workersReady(blocked)).To(BeFalse(),
 				"an unknown observation must not promote readiness from a stale ready summary")
 
 			failed := order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 0, 0)
 			failed.SetStatusCondition(v1alpha1.ConditionWorkersFailed,
 				metav1.ConditionTrue, "retry 1", "WorkersRetrying")
-			Expect(bareMetalWorkersReady(failed)).To(BeFalse(), "a retrying worker blocks readiness")
+			Expect(workersReady(failed)).To(BeFalse(), "a retrying worker blocks readiness")
 		})
 
 		It("should keep a CaaS order progressing until the HostedCluster is available", func() {
@@ -1627,7 +1743,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 		})
 	})
 
-	Context("bareMetalWorkersReady", func() {
+	Context("workersReady", func() {
 		newBMOrder := func() *v1alpha1.ClusterOrder {
 			return &v1alpha1.ClusterOrder{
 				Spec: v1alpha1.ClusterOrderSpec{
@@ -1640,7 +1756,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 		}
 
 		It("should reject bare-metal workers when aggregate counts are missing", func() {
-			Expect(bareMetalWorkersReady(newBMOrder())).To(BeFalse())
+			Expect(workersReady(newBMOrder())).To(BeFalse())
 		})
 
 		It("should reject bare-metal workers when all aggregate counts are zero", func() {
@@ -1649,7 +1765,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance.Status.CurrentWorkers = p32(0)
 			instance.Status.ReadyWorkers = p32(0)
 
-			Expect(bareMetalWorkersReady(instance)).To(BeFalse())
+			Expect(workersReady(instance)).To(BeFalse())
 		})
 
 		It("should reject bare-metal workers when current workers are below desired", func() {
@@ -1658,7 +1774,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance.Status.CurrentWorkers = p32(1)
 			instance.Status.ReadyWorkers = p32(1)
 
-			Expect(bareMetalWorkersReady(instance)).To(BeFalse())
+			Expect(workersReady(instance)).To(BeFalse())
 		})
 
 		It("should reject bare-metal workers when WorkersFailed is true", func() {
@@ -1668,7 +1784,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance.Status.ReadyWorkers = p32(1)
 			instance.SetStatusCondition(v1alpha1.ConditionWorkersFailed, metav1.ConditionTrue, "worker failed", "WorkersRetrying")
 
-			Expect(bareMetalWorkersReady(instance)).To(BeFalse())
+			Expect(workersReady(instance)).To(BeFalse())
 		})
 	})
 
@@ -1686,17 +1802,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 
 		ctx := context.Background()
 
-		It("records the observed instance type in status", func() {
-			instance := &v1alpha1.ClusterOrder{Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{
-				{NodeSet: "bm.large", NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm.large"}},
-			}}}
-			nodePool := readyClusterOrderNodePool("bm.large", 2)
+		DescribeTable("records the observed worker kind and count in status", func(request v1alpha1.NodeRequest) {
+			instance := &v1alpha1.ClusterOrder{Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{request}}}
+			nodePool := readyClusterOrderNodePool("workers", 1)
+			nodePool.Labels[agentInstanceTypeLabel] = "standard"
 
 			Expect(reconciler.handleNodePool(ctx, instance, &nodePool)).To(Succeed())
-			Expect(instance.Status.NodeRequests).To(ConsistOf(v1alpha1.NodeRequestStatus{NodeSet: "bm.large",
-				NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm.large"},
+			Expect(instance.Status.NodeRequests).To(ConsistOf(v1alpha1.NodeRequestStatus{
+				NodeSet: "workers", NumberOfNodes: 1, BareMetal: request.BareMetal, VirtualMachine: request.VirtualMachine,
 			}))
-		})
+			Expect(instance.Spec.NodeRequests).To(Equal([]v1alpha1.NodeRequest{request}))
+		},
+			Entry("bare metal", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 2,
+				BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "standard"}}),
+			Entry("virtual machine", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 2,
+				VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "standard"}}),
+		)
 
 		It("should write observed node count to status, not spec", func() {
 			instance := &v1alpha1.ClusterOrder{

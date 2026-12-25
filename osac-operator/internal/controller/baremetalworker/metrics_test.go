@@ -27,8 +27,8 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
-func histogramSampleCount(vec *prometheus.HistogramVec, tenant, instanceType string) uint64 {
-	obs, err := vec.GetMetricWithLabelValues(tenant, workerTypeBareMetal, instanceType)
+func histogramSampleCount(vec *prometheus.HistogramVec, tenant, workerType, instanceType string) uint64 {
+	obs, err := vec.GetMetricWithLabelValues(tenant, workerType, instanceType)
 	Expect(err).NotTo(HaveOccurred())
 	var m dto.Metric
 	Expect(obs.(prometheus.Metric).Write(&m)).To(Succeed())
@@ -65,6 +65,23 @@ func backedWorker(nodeSet, instanceType, name, id, phase string) v1alpha1.Worker
 }
 
 var _ = Describe("worker gauges", func() {
+	It("keeps BM and VM series separate for the same tenant and instance type", func() {
+		bm := backedWorker("standard", "standard", "bm", "bm-id", workerPhaseReady)
+		vm := backedWorker("standard", "standard", "vm", "vm-id", workerPhaseReady)
+		vm.Kind = v1alpha1.WorkerKindComputeInstance
+		updateWorkerGauges([]v1alpha1.ClusterOrder{
+			coWithIntent("bm", "shared-tenant", []v1alpha1.NodeRequest{nodeRequest("standard", 2)}, bm),
+			coWithIntent("vm", "shared-tenant", []v1alpha1.NodeRequest{computeNodeRequest("standard", 3)}, vm),
+		})
+		Expect(testutil.CollectAndCount(workerDesired)).To(Equal(2))
+		Expect(testutil.CollectAndCount(workerReady)).To(Equal(2))
+		Expect(testutil.ToFloat64(workerDesired.WithLabelValues("shared-tenant", workerTypeBareMetal, "standard"))).To(Equal(float64(2)))
+		Expect(testutil.ToFloat64(workerDesired.WithLabelValues("shared-tenant", workerTypeVirtualMachine, "standard"))).To(Equal(float64(3)))
+		for _, kind := range []string{workerTypeBareMetal, workerTypeVirtualMachine} {
+			Expect(testutil.ToFloat64(workerReady.WithLabelValues("shared-tenant", kind, "standard"))).To(Equal(float64(1)))
+		}
+	})
+
 	It("aggregates desired/ready by tenant and instance_type, labeled worker_type=bare_metal", func() {
 		updateWorkerGauges([]v1alpha1.ClusterOrder{
 			coWithIntent("cluster-a", "tenant-1",
@@ -184,14 +201,35 @@ var _ = Describe("worker provisioning failures counter", func() {
 })
 
 var _ = Describe("worker duration histograms", func() {
+	It("labels VM failures and durations independently of BM events", func() {
+		w := newWorkerStatus("standard", "shared", "vm", "id", workerPhaseFailed)
+		w.Kind = v1alpha1.WorkerKindComputeInstance
+		before := testutil.ToFloat64(workerProvisioningFailures.WithLabelValues("vm-events", workerTypeVirtualMachine, w.InstanceType))
+		bmBefore := testutil.ToFloat64(workerProvisioningFailures.WithLabelValues("vm-events", workerTypeBareMetal, w.InstanceType))
+		observeProvisioningFailure("vm-events", w)
+		Expect(testutil.ToFloat64(workerProvisioningFailures.WithLabelValues("vm-events", workerTypeVirtualMachine, w.InstanceType))).To(Equal(before + 1))
+		Expect(testutil.ToFloat64(workerProvisioningFailures.WithLabelValues("vm-events", workerTypeBareMetal, w.InstanceType))).To(Equal(bmBefore))
+		for _, histogram := range []*prometheus.HistogramVec{workerProvisioningDuration, workerCorrelationDuration} {
+			vmBefore := histogramSampleCount(histogram, "vm-events", workerTypeVirtualMachine, w.InstanceType)
+			bmBefore := histogramSampleCount(histogram, "vm-events", workerTypeBareMetal, w.InstanceType)
+			if histogram == workerProvisioningDuration {
+				observeProvisioningDuration("vm-events", w)
+			} else {
+				observeCorrelationDuration("vm-events", w)
+			}
+			Expect(histogramSampleCount(histogram, "vm-events", workerTypeVirtualMachine, w.InstanceType)).To(Equal(vmBefore + 1))
+			Expect(histogramSampleCount(histogram, "vm-events", workerTypeBareMetal, w.InstanceType)).To(Equal(bmBefore))
+		}
+	})
+
 	It("observes provisioning duration keyed by tenant and instance_type", func() {
 		w := v1alpha1.WorkerStatus{
 			InstanceType:      "hist-prov",
 			CreationTimestamp: metav1.NewTime(time.Now().Add(-2 * time.Minute)),
 		}
-		before := histogramSampleCount(workerProvisioningDuration, "tenant-h", "hist-prov")
+		before := histogramSampleCount(workerProvisioningDuration, "tenant-h", workerTypeBareMetal, "hist-prov")
 		observeProvisioningDuration("tenant-h", w)
-		Expect(histogramSampleCount(workerProvisioningDuration, "tenant-h", "hist-prov")).To(Equal(before + 1))
+		Expect(histogramSampleCount(workerProvisioningDuration, "tenant-h", workerTypeBareMetal, "hist-prov")).To(Equal(before + 1))
 	})
 
 	It("observes correlation duration keyed by tenant and instance_type", func() {
@@ -199,8 +237,8 @@ var _ = Describe("worker duration histograms", func() {
 			InstanceType:      "hist-corr",
 			CreationTimestamp: metav1.NewTime(time.Now().Add(-90 * time.Second)),
 		}
-		before := histogramSampleCount(workerCorrelationDuration, "tenant-h", "hist-corr")
+		before := histogramSampleCount(workerCorrelationDuration, "tenant-h", workerTypeBareMetal, "hist-corr")
 		observeCorrelationDuration("tenant-h", w)
-		Expect(histogramSampleCount(workerCorrelationDuration, "tenant-h", "hist-corr")).To(Equal(before + 1))
+		Expect(histogramSampleCount(workerCorrelationDuration, "tenant-h", workerTypeBareMetal, "hist-corr")).To(Equal(before + 1))
 	})
 })

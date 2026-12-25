@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -29,25 +28,23 @@ type workerObservation struct {
 	agents    *unstructured.UnstructuredList
 }
 
-// instanceObservation binds instance and attachment indexes to one selected
-// client. Lookups reuse List data or cache one Get result, including errors.
-// Create and Delete results leave these indexes unchanged; the next
-// reconciliation rebuilds them.
+// instanceObservation contains identity indexes, an observer and cached reads
+// for one instance kind. Lookups reuse List data or cache one Get result per ID,
+// including errors. Create and Delete leave the snapshot unchanged.
 type instanceObservation struct {
-	client                 workerInstanceClient
-	byID                   map[string]workerInstance
-	byName                 map[string][]workerInstance
-	gets                   map[string]instanceGetResult
-	networkAttachmentsByID map[string][]*v1alpha1.NetworkAttachment
+	adapter  workerInstanceAdapter
+	observer workerInstanceObserver
+	byID     map[string]workerInstance
+	byName   map[string][]workerInstance
+	gets     map[string]instanceGetResult
 }
 
-func indexWorkerInstances(instanceClient workerInstanceClient, instances []workerInstance) *instanceObservation {
+func indexWorkerInstances(adapter workerInstanceAdapter, instances []workerInstance) *instanceObservation {
 	o := &instanceObservation{
-		client:                 instanceClient,
-		byID:                   make(map[string]workerInstance),
-		byName:                 make(map[string][]workerInstance),
-		gets:                   make(map[string]instanceGetResult),
-		networkAttachmentsByID: make(map[string][]*v1alpha1.NetworkAttachment),
+		adapter: adapter,
+		byID:    make(map[string]workerInstance),
+		byName:  make(map[string][]workerInstance),
+		gets:    make(map[string]instanceGetResult),
 	}
 	for _, instance := range instances {
 		o.byID[instance.GetId()] = instance
@@ -64,36 +61,19 @@ func (o *instanceObservation) getInstance(ctx context.Context, id string) (worke
 	if got, ok := o.gets[id]; ok {
 		return got.instance, got.err
 	}
-	instance, err := o.client.Get(ctx, id)
+	instance, err := o.adapter.Get(ctx, id)
 	o.gets[id] = instanceGetResult{instance: instance, err: err}
 	return instance, err
 }
 
-// observeWorkerNetworkAttachments reads OSAC NetworkAttachment objects from
-// the networking namespace and indexes them by target instance kind and API ID.
-func (r *Reconciler) observeWorkerNetworkAttachments(ctx context.Context, o *workerObservation) error {
-	reader := r.apiReader
-	if reader == nil {
-		reader = r.Client
+// facts returns observations for an instance ID. Missing instances produce zero
+// facts; read errors are returned unchanged.
+func (o *instanceObservation) facts(ctx context.Context, id string) (workerFacts, error) {
+	instance, err := o.getInstance(ctx, id)
+	if err != nil || instance == nil {
+		return workerFacts{}, err
 	}
-	if reader == nil {
-		return fmt.Errorf("worker observation reader is not configured")
-	}
-	attachments := &v1alpha1.NetworkAttachmentList{}
-	if err := reader.List(ctx, attachments, client.InNamespace(r.networkingNamespace)); err != nil {
-		return workerReadError{fmt.Errorf("observing worker NetworkAttachments: %w", err)}
-	}
-	for i := range attachments.Items {
-		attachment := &attachments.Items[i]
-		kind := v1alpha1.WorkerKind(attachment.Spec.Target.Kind)
-		instances := o.instances[kind]
-		if instances == nil || attachment.Spec.Target.ID == "" {
-			continue
-		}
-		id := attachment.Spec.Target.ID
-		instances.networkAttachmentsByID[id] = append(instances.networkAttachmentsByID[id], attachment)
-	}
-	return nil
+	return o.observer.Facts(instance), nil
 }
 
 func (o *instanceObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, name string) (workerInstance, error) {
@@ -111,17 +91,15 @@ func (o *instanceObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, 
 	return instance, nil
 }
 
-// observeWorkerResources lists Fulfillment instances and Kubernetes Agents for
-// one reconciliation. Desired node requests and saved worker kinds select the
-// private instance APIs. It also reads Kubernetes NetworkAttachments when
-// automatic CaaS endpoints and provider networking are enabled.
+// observeWorkerResources collects worker instances, Agents and related network
+// resources for one reconciliation.
 func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.ClusterOrder) (*workerObservation, ctrl.Result, error) {
 	if err := validateWorkerInstanceReferences(co); err != nil {
 		return nil, ctrl.Result{}, err
 	}
 	kinds := make(map[v1alpha1.WorkerKind]bool)
 	for _, nr := range co.Spec.NodeRequests {
-		kind, _, err := nodeRequestInstance(nr)
+		kind, _, err := NodeRequestInstance(nr)
 		if err != nil {
 			return nil, ctrl.Result{}, err
 		}
@@ -138,20 +116,20 @@ func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.Cl
 		if !kinds[kind] {
 			continue
 		}
-		instanceClient, err := r.instanceClientFor(kind)
+		adapter, err := r.instanceAdapterFor(kind)
 		if err != nil {
 			return nil, ctrl.Result{}, err
 		}
-		instances, err := instanceClient.List(ctx, filter)
+		instances, err := adapter.List(ctx, filter)
 		if err != nil {
 			return nil, ctrl.Result{}, fmt.Errorf("observing worker %s: %w", kind, err)
 		}
-		o.instances[kind] = indexWorkerInstances(instanceClient, instances)
-	}
-	if co.Spec.SupportsAutomaticCaaSEndpoints && co.DeletionTimestamp.IsZero() && r.NetworkingProvisioningEnabled {
-		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
+		indexed := indexWorkerInstances(adapter, instances)
+		indexed.observer, err = adapter.NewObserver(ctx, co)
+		if err != nil {
 			return nil, ctrl.Result{}, err
 		}
+		o.instances[kind] = indexed
 	}
 	var err error
 	o.agents, err = r.listAgents(ctx, co)
@@ -169,27 +147,14 @@ func (r *Reconciler) observeWorkerMACs(ctx context.Context, workers []v1alpha1.W
 		if instances == nil {
 			continue
 		}
-		macs[w.Name] = instances.macAddresses(ctx, w.Instance.ID, r.NetworkingProvisioningEnabled)
+		facts, err := instances.facts(ctx, w.Instance.ID)
+		if err != nil {
+			ctrllog.FromContext(ctx).Error(err, "observing worker discovery MACs", "worker", w.Name)
+			continue
+		}
+		macs[w.Name] = facts.discoveryMACs
 	}
 	return macs
-}
-
-func (o *instanceObservation) macAddresses(ctx context.Context, id string, useAttachments bool) []string {
-	var macs []string
-	// Collect every attachment MAC so Agent discovery is independent of List order.
-	for _, attachment := range o.networkAttachmentsByID[id] {
-		if mac := attachment.Spec.Interface.MACAddress; mac != "" {
-			macs = append(macs, mac)
-		}
-	}
-	if useAttachments && len(macs) > 0 {
-		return macs
-	}
-	instance, err := o.getInstance(ctx, id)
-	if err != nil || instance == nil {
-		return nil
-	}
-	return instance.MACAddresses()
 }
 
 // observeExistingWorkers verifies all recorded IDs, including protected lifecycle
@@ -246,6 +211,9 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 			return nil, err
 		}
 	}
+	if err := observeProvisioningFailures(ctx, workers, o, now); err != nil {
+		return nil, err
+	}
 	projectReadySince(workers, now)
 	// Readiness telemetry belongs to this single projection boundary. It is
 	// emitted only for an actual Binding -> Ready observation; the caller
@@ -253,6 +221,33 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 	// pretending the transition happened.
 	r.observeAgentReadiness(ctx, co, co.Status.Workers, workers)
 	return workers, nil
+}
+
+// observeProvisioningFailures marks waiting workers without an associated Agent
+// as Failed after a confirmed provisioning or network failure.
+func observeProvisioningFailures(
+	ctx context.Context, workers []v1alpha1.WorkerStatus, o *workerObservation, now time.Time,
+) error {
+	for i := range workers {
+		w := &workers[i]
+		if w.Phase != workerPhaseWaitingForAgent || w.Instance.ID == "" || w.Agent != nil {
+			continue
+		}
+		facts, err := o.instances[w.Kind].facts(ctx, w.Instance.ID)
+		if err != nil {
+			return err
+		}
+		if facts.failure == nil {
+			continue
+		}
+		w.Phase = workerPhaseFailed
+		w.LastFailureReason = facts.failure.reason
+		w.LastFailureMessage = facts.failure.message
+		failedAt := metav1.NewTime(now)
+		w.LastFailureTime = &failedAt
+		clearWorkerStall(w)
+	}
+	return nil
 }
 
 // attemptOrigin returns the durable registration origin to backfill for a

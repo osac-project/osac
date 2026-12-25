@@ -2,6 +2,8 @@
 {{- $ns := include "osac-observability.namespace" . -}}
 # ACM Multicluster Observability is the only backend, so there is no in-cluster
 # store to gate. The only ingress policy left guards the admin query gates.
+# Egress to MCO stays open: the query URL, its issuer and DNS are supplied by
+# the operator, so an egress allowlist here would silently drop the mTLS hop.
 # The admin Route reaches the gate on the container port 9092. The same pod also
 # runs the allowlist on 9091; that stays closed to every other pod, so nothing
 # can skip the gate by connecting to the pod IP. Traffic between the containers

@@ -56,7 +56,7 @@ func newTestHandler(t *testing.T, upstream *httptest.Server, logger *slog.Logger
 	if err != nil {
 		t.Fatalf("parse upstream: %v", err)
 	}
-	return newHandler(target, allowlist.Default(), logger)
+	return newHandler(standaloneProxy(target), allowlist.Default(), logger)
 }
 
 func discardLogger() *slog.Logger {

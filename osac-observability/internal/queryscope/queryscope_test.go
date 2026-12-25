@@ -20,6 +20,20 @@ func testRewriter() Rewriter {
 	return Rewriter{Label: "visibility", Value: "platform"}
 }
 
+// TestClassifiedMetadata covers the matcher both admin scopes rely on: the
+// infrastructure admin sees the platform class alone, the provider admin both
+// classified classes, and neither ever matches an unclassified series.
+func TestClassifiedMetadata(t *testing.T) {
+	for _, visibility := range []string{"", "platform", "provider", "other"} {
+		if testRewriter().matcher().Matches(visibility) != (visibility == "platform") {
+			t.Errorf("platform scope matched visibility %q", visibility)
+		}
+		if got := (Rewriter{Label: "visibility", Value: "platform|provider"}).matcher().Matches(visibility); got != (visibility == "platform" || visibility == "provider") {
+			t.Errorf("provider scope matched visibility %q", visibility)
+		}
+	}
+}
+
 // assertEverySelectorScoped parses an expression and fails when any vector
 // selector escapes the scope matcher. Parsing the result rather than comparing
 // strings keeps the test independent of how the AST re-renders.

@@ -5,12 +5,18 @@
 {{- $services := $observability.services | default dict -}}
 {{- $metricsAuth := $services.metricsAuth | default dict -}}
 {{- $acm := $observability.acm | default dict -}}
+{{- $clientCert := $acm.clientCertSecret | default dict -}}
 {{- $ns := include "osac-observability.namespace" . -}}
 {{- /* ACM Multicluster Observability is the only backend: the allowlist sidecar
-       forwards the authorised request to the MCO query endpoint. The mTLS
-       client-cert transport to MCO is wired by a later task; only the upstream
-       URL is repointed here. validate.yaml fails the render when it is empty. */ -}}
+       forwards the authorised request to the MCO query endpoint over mTLS,
+       presenting the rotating client certificate and verifying the MCO serving
+       CA; no end-user credential ever reaches MCO. validate.yaml fails the
+       render when any of the three is empty. */ -}}
 {{- $queryURL := $acm.queryURL | default "" | toString -}}
+{{- $caConfigMap := $acm.queryCAConfigMap | default "" | toString -}}
+{{- $certSecret := $clientCert.name | default "" | toString -}}
+{{- $certKey := $clientCert.certKey | default "tls.crt" -}}
+{{- $keyKey := $clientCert.keyKey | default "tls.key" -}}
 {{- /* Authentication comes first: the Route reaches the gate, which answers
        with a plain 401 or 403 on the bearer path and forwards an authorised
        request to the allowlist sidecar on loopback. The sidecar forwards only
@@ -106,6 +112,16 @@ spec:
               value: ":9091"
             - name: UPSTREAM_URL
               value: {{ $queryURL }}
+            # The MCO hop is mTLS: the sidecar presents the rotating client
+            # certificate and verifies the MCO serving CA. The transport reloads
+            # the key pair on every handshake, so a kubelet-rotated Secret takes
+            # effect without a restart.
+            - name: UPSTREAM_CA_FILE
+              value: /etc/mco/ca.crt
+            - name: UPSTREAM_CERT_FILE
+              value: /etc/mco/{{ $certKey }}
+            - name: UPSTREAM_KEY_FILE
+              value: /etc/mco/{{ $keyKey }}
             - name: ALLOWLIST_FILE
               value: /etc/query-allowlist/endpoints.txt
           ports:
@@ -127,10 +143,28 @@ spec:
           securityContext:
             {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            - name: mco
+              mountPath: /etc/mco
+              readOnly: true
             - name: query-allowlist
               mountPath: /etc/query-allowlist
               readOnly: true
       volumes:
+        - name: mco
+          projected:
+            sources:
+              - configMap:
+                  name: {{ $caConfigMap | quote }}
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - secret:
+                  name: {{ $certSecret | quote }}
+                  items:
+                    - key: {{ $certKey | quote }}
+                      path: {{ $certKey }}
+                    - key: {{ $keyKey | quote }}
+                      path: {{ $keyKey }}
         - name: query-allowlist
           configMap:
             name: osac-observability-query-allowlist
@@ -219,6 +253,12 @@ spec:
               value: ":9091"
             - name: UPSTREAM_URL
               value: {{ $queryURL }}
+            - name: UPSTREAM_CA_FILE
+              value: /etc/mco/ca.crt
+            - name: UPSTREAM_CERT_FILE
+              value: /etc/mco/{{ $certKey }}
+            - name: UPSTREAM_KEY_FILE
+              value: /etc/mco/{{ $keyKey }}
             - name: ALLOWLIST_FILE
               value: /etc/query-allowlist/endpoints.txt
           ports:
@@ -240,10 +280,28 @@ spec:
           securityContext:
             {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            - name: mco
+              mountPath: /etc/mco
+              readOnly: true
             - name: query-allowlist
               mountPath: /etc/query-allowlist
               readOnly: true
       volumes:
+        - name: mco
+          projected:
+            sources:
+              - configMap:
+                  name: {{ $caConfigMap | quote }}
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - secret:
+                  name: {{ $certSecret | quote }}
+                  items:
+                    - key: {{ $certKey | quote }}
+                      path: {{ $certKey }}
+                    - key: {{ $keyKey | quote }}
+                      path: {{ $keyKey }}
         - name: query-allowlist
           configMap:
             name: osac-observability-query-allowlist

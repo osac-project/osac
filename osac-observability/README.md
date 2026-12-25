@@ -71,13 +71,15 @@ in prior sandbox findings.
   with a client certificate (MCO read-only-metrics identity, subject
   `grafana`) verified against the MCO serving CA. There is no projected
   service-account-token path; the gate must present a rotating client cert.
-- Current state in this module: `internal/authgate` authenticates the
-  *inbound* admin Routes with a bearer token and proxies to the in-cluster
-  allowlist sidecar/Thanos Query; `internal/authgate/httpclient.go` configures
-  only `RootCAs` (no client certificate). Pointing the gate's upstream at MCO
-  and adding the rotating client-cert transport (key/cert mount, MCO serving CA
-  as `RootCAs`) is new work for a later task. Wiring and cert rotation against
-  the live MCO endpoint are **DEFERRED (live)**.
+- Implemented in this module: `internal/authgate` authenticates the *inbound*
+  admin Routes with a bearer token and forwards to the in-cluster allowlist
+  sidecar; `NewMCOProxy` in `internal/authgate/httpclient.go` builds the
+  outbound hop with the MCO serving CA as `RootCAs` and a
+  `GetClientCertificate` callback that re-reads the mounted key pair on every
+  handshake, so a kubelet-rotated Secret takes effect without a restart. No
+  inbound header, cookie or bearer token is relayed: the outbound request
+  carries only the rewritten query. Cert rotation and the live endpoint
+  behaviour are **DEFERRED (live)**.
 - The gate's query surface stays the five allowlisted Prometheus endpoints
   (`internal/allowlist` `DefaultSpecifiers`): `/api/v1/query`,
   `/api/v1/query_range`, `/api/v1/series`, `/api/v1/labels`, and

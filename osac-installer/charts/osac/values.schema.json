@@ -334,7 +334,7 @@
                 },
                 "clientCertSecret": {
                   "type": "object",
-                  "description": "mTLS client certificate the admin gates present to MCO (the MCO read-only-metrics identity). The transport is wired by a later task; the names are defined here.",
+                  "description": "mTLS client certificate the admin gates present to MCO (the MCO read-only-metrics identity). The transport reloads the pair on every handshake, so a rotated Secret takes effect without a restart.",
                   "properties": {
                     "name": {
                       "type": "string",

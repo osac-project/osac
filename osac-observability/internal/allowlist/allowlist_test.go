@@ -15,6 +15,18 @@ import (
 	"testing"
 )
 
+// The MCO query URL carries a tenant prefix before the Prometheus API path.
+// That prefix belongs to the upstream hop alone: a client able to name it
+// verbatim must still be denied, or the allowlist would anchor on the prefix
+// and forward an unscoped path.
+func TestBackendPrefixIsNotAnEndpoint(t *testing.T) {
+	for _, method := range []string{"GET", "POST"} {
+		if Default().Allowed(method, "/tenant/api/v1/query") {
+			t.Fatal("the backend prefix was accepted from a client")
+		}
+	}
+}
+
 func writeFile(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "endpoints.txt")

@@ -525,6 +525,21 @@ for proxy in thanos-query-admin thanos-query-admin-openshift; do
   # The allowlist sidecar forwards the authorised request to the MCO query
   # endpoint, not to an in-cluster Thanos Query.
   require "${proxy_doc}" 'value: https://mco.example.com/api/metrics/v1/default'
+  # The MCO hop is mTLS: the CA and the client key pair are mounted read-only,
+  # the environment names all three files, and no token projection remains.
+  require "${proxy_doc}" 'name: UPSTREAM_CA_FILE'
+  require "${proxy_doc}" 'value: /etc/mco/ca.crt'
+  require "${proxy_doc}" 'name: UPSTREAM_CERT_FILE'
+  require "${proxy_doc}" 'value: /etc/mco/tls.crt'
+  require "${proxy_doc}" 'name: UPSTREAM_KEY_FILE'
+  require "${proxy_doc}" 'value: /etc/mco/tls.key'
+  require "${proxy_doc}" 'mountPath: /etc/mco'
+  require "${proxy_doc}" 'name: "mco-query-ca"'
+  require "${proxy_doc}" 'name: "mco-client-cert"'
+  require "${proxy_doc}" 'path: ca.crt'
+  require "${proxy_doc}" 'key: "tls.crt"'
+  require "${proxy_doc}" 'key: "tls.key"'
+  reject "${proxy_doc}" 'serviceAccountToken'
   reject "${proxy_doc}" 'thanos-query.osac-observability.svc.cluster.local'
   reject "${proxy_doc}" 'oauth2-proxy'
   reject "${proxy_doc}" 'ose-oauth-proxy'

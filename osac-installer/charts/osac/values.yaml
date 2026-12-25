@@ -101,8 +101,8 @@ global:
       # mTLS client certificate the admin gates present to MCO (the MCO
       # read-only-metrics identity). Names an existing Secret in
       # osac-observability and the data keys holding the certificate and key.
-      # The mTLS transport itself is wired by a later task; the names are
-      # defined here. Required when enabled.
+      # The transport reloads the pair on every handshake, so a rotated Secret
+      # takes effect without a restart. Required when enabled.
       clientCertSecret:
         name: ""
         certKey: tls.crt

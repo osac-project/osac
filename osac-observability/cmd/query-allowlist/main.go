@@ -63,16 +63,21 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	// The MCO environment names the CA bundle and client key pair; any of the
-	// three missing means the chart is wrong, so the process refuses to serve
-	// rather than degrading to an unauthenticated upstream.
-	proxy := standaloneProxy(upstream)
-	if ca, cert, key := os.Getenv("UPSTREAM_CA_FILE"), os.Getenv("UPSTREAM_CERT_FILE"), os.Getenv("UPSTREAM_KEY_FILE"); ca != "" || cert != "" || key != "" {
-		proxy, err = authgate.NewMCOProxy(upstream, ca, cert, key)
-		if err != nil {
-			logger.Error("configure MCO upstream", "error", err)
-			os.Exit(1)
-		}
+	// The MCO environment names the CA bundle and the client key pair. The
+	// upstream is mTLS-only, so all three must be set: any missing means the
+	// chart is wrong, and the process refuses to serve rather than degrading
+	// to an unauthenticated upstream hop. (standaloneProxy stays for the unit
+	// tests, which exercise the allowlist handler directly.)
+	ca, cert, key := os.Getenv("UPSTREAM_CA_FILE"), os.Getenv("UPSTREAM_CERT_FILE"), os.Getenv("UPSTREAM_KEY_FILE")
+	if ca == "" || cert == "" || key == "" {
+		logger.Error("the mTLS upstream is not configured",
+			"missing", "UPSTREAM_CA_FILE, UPSTREAM_CERT_FILE and UPSTREAM_KEY_FILE must all be set")
+		os.Exit(1)
+	}
+	proxy, err := authgate.NewMCOProxy(upstream, ca, cert, key)
+	if err != nil {
+		logger.Error("configure MCO upstream", "error", err)
+		os.Exit(1)
 	}
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,

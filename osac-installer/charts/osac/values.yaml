@@ -96,8 +96,11 @@ global:
       # endpoints here.
       queryURL: ""
       # Name of a ConfigMap in osac-observability holding the MCO serving CA the
-      # admin gates verify the query endpoint against. Required when enabled.
+      # admin gates verify the query endpoint against, and the ConfigMap data
+      # key holding the PEM bundle (default ca.crt). Required when enabled; the
+      # pre-install gate fails the install when either is missing.
       queryCAConfigMap: ""
+      queryCAKey: ca.crt
       # mTLS client certificate the admin gates present to MCO (the MCO
       # read-only-metrics identity). Names an existing Secret in
       # osac-observability and the data keys holding the certificate and key.

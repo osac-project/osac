@@ -14,6 +14,7 @@
        render when any of the three is empty. */ -}}
 {{- $queryURL := $acm.queryURL | default "" | toString -}}
 {{- $caConfigMap := $acm.queryCAConfigMap | default "" | toString -}}
+{{- $caKey := $acm.queryCAKey | default "ca.crt" | toString -}}
 {{- $certSecret := $clientCert.name | default "" | toString -}}
 {{- $certKey := $clientCert.certKey | default "tls.crt" -}}
 {{- $keyKey := $clientCert.keyKey | default "tls.key" -}}
@@ -75,6 +76,13 @@ spec:
               value: {{ $audiences | quote }}
             - name: ADMIN_ROLE
               value: {{ $adminRole | quote }}
+            # The cloud-provider admin sees both classified classes, but never
+            # unclassified fleet data: the gate injects the regex scope into
+            # every selector so no request can reach a visibility-less series.
+            - name: SCOPE_LABEL
+              value: visibility
+            - name: SCOPE_VALUE
+              value: "platform|provider"
             # The gate fetches discovery and the JWK set from the same issuer,
             # so it trusts the same copy of the cluster bundle.
             - name: OIDC_CA_FILE
@@ -117,7 +125,7 @@ spec:
             # the key pair on every handshake, so a kubelet-rotated Secret takes
             # effect without a restart.
             - name: UPSTREAM_CA_FILE
-              value: /etc/mco/ca.crt
+              value: /etc/mco/{{ $caKey }}
             - name: UPSTREAM_CERT_FILE
               value: /etc/mco/{{ $certKey }}
             - name: UPSTREAM_KEY_FILE
@@ -156,8 +164,8 @@ spec:
               - configMap:
                   name: {{ $caConfigMap | quote }}
                   items:
-                    - key: ca.crt
-                      path: ca.crt
+                    - key: {{ $caKey | quote }}
+                      path: {{ $caKey }}
               - secret:
                   name: {{ $certSecret | quote }}
                   items:
@@ -254,7 +262,7 @@ spec:
             - name: UPSTREAM_URL
               value: {{ $queryURL }}
             - name: UPSTREAM_CA_FILE
-              value: /etc/mco/ca.crt
+              value: /etc/mco/{{ $caKey }}
             - name: UPSTREAM_CERT_FILE
               value: /etc/mco/{{ $certKey }}
             - name: UPSTREAM_KEY_FILE
@@ -293,8 +301,8 @@ spec:
               - configMap:
                   name: {{ $caConfigMap | quote }}
                   items:
-                    - key: ca.crt
-                      path: ca.crt
+                    - key: {{ $caKey | quote }}
+                      path: {{ $caKey }}
               - secret:
                   name: {{ $certSecret | quote }}
                   items:

@@ -121,8 +121,10 @@ in prior sandbox findings.
 - Every forwarded series carries a `visibility` label, default `platform`,
   overridden to `provider` for the provider-class families. The query gate
   enforces it by injecting a `visibility="platform"` matcher for the
-  infrastructure admin (`SCOPE_LABEL`/`SCOPE_VALUE` in `admin-proxies.yaml`);
-  the cloud-provider-admin runs with scope unset and sees both classes.
+  infrastructure admin (`SCOPE_LABEL`/`SCOPE_VALUE` in `admin-proxies.yaml`)
+  and a `visibility=~"platform|provider"` matcher for the cloud-provider-admin,
+  so both personas see their classified classes and neither can enumerate an
+  unclassified series.
 - **Provider-class family list (verbatim).** These families are stamped
   `visibility=provider`; everything else stays `visibility=platform`. This is the
   `defaultProviderMetrics` list the deleted `internal/remotewrite`/

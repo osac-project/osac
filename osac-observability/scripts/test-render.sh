@@ -302,12 +302,15 @@ require "${TMP_DIR}/deployment-thanos-query-admin.yaml" 'value: keycloak'
 require "${TMP_DIR}/deployment-thanos-query-admin.yaml" \
   'value: "https://keycloak.example.com/realms/osac"'
 require "${TMP_DIR}/deployment-thanos-query-admin-openshift.yaml" 'value: openshift'
-# The infrastructure admin's arm is scoped to the platform visibility class;
-# the provider admin's arm is not.
+# Every arm is scoped: the infrastructure admin sees the platform visibility
+# class alone, the provider admin both classified classes and never an
+# unclassified series.
 require "${TMP_DIR}/deployment-thanos-query-admin-openshift.yaml" 'name: SCOPE_LABEL'
 require "${TMP_DIR}/deployment-thanos-query-admin-openshift.yaml" 'value: visibility'
 require "${TMP_DIR}/deployment-thanos-query-admin-openshift.yaml" 'value: platform'
-reject "${TMP_DIR}/deployment-thanos-query-admin.yaml" 'name: SCOPE_LABEL'
+require "${TMP_DIR}/deployment-thanos-query-admin.yaml" 'name: SCOPE_LABEL'
+require "${TMP_DIR}/deployment-thanos-query-admin.yaml" 'value: visibility'
+require "${TMP_DIR}/deployment-thanos-query-admin.yaml" 'value: "platform|provider"'
 
 allowlist="${TMP_DIR}/allowlist-configmap.yaml"
 extract_kind_name "${enabled}" ConfigMap osac-observability-query-allowlist >"${allowlist}"

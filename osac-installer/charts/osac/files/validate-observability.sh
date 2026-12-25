@@ -18,6 +18,7 @@ namespace="${OBS_NAMESPACE:-osac-observability}"
 enabled="${OBSERVABILITY_ENABLED:-true}"
 query_url="${OBS_ACM_QUERY_URL:-}"
 ca_configmap="${OBS_ACM_CA_CONFIGMAP:-}"
+ca_key="${OBS_ACM_CA_KEY:-ca.crt}"
 cert_secret="${OBS_ACM_CERT_SECRET:-}"
 cert_key="${OBS_ACM_CERT_KEY:-tls.crt}"
 key_key="${OBS_ACM_KEY_KEY:-tls.key}"
@@ -74,9 +75,20 @@ else
   fail "could not read namespace \"${namespace}\""
 fi
 
-# The admin gates verify the MCO query endpoint against this serving CA.
+# The admin gates verify the MCO query endpoint against this serving CA. A
+# ConfigMap that exists but omits the configured key would fail every query at
+# the sidecar, so name the key here instead of crash-looping after install.
+# Only the key name is reported; the value is never printed.
 if ! oc get configmap "${ca_configmap}" -n "${namespace}" >/dev/null 2>&1; then
   fail "observability MCO CA ConfigMap \"${ca_configmap}\" was not found in namespace \"${namespace}\""
+fi
+if ! key_output=$(oc get configmap "${ca_configmap}" -n "${namespace}" \
+    -o "jsonpath={.data.${ca_key}}" 2>&1); then
+  printf '%s\n' "${key_output}" >&2
+  fail "could not read key ${ca_key} from observability MCO CA ConfigMap \"${ca_configmap}\" in namespace \"${namespace}\""
+fi
+if [ -z "${key_output}" ]; then
+  fail "observability MCO CA ConfigMap \"${ca_configmap}\" has no ${ca_key} key in namespace \"${namespace}\""
 fi
 
 # The admin gates present this client certificate to MCO (mTLS). A Secret that

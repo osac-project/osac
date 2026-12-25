@@ -332,6 +332,11 @@
                   "description": "Name of a ConfigMap in osac-observability holding the MCO serving CA the admin gates verify the query endpoint against. Required when enabled.",
                   "default": ""
                 },
+                "queryCAKey": {
+                  "type": "string",
+                  "description": "ConfigMap data key holding the MCO serving CA PEM bundle. The pre-install gate fails the install when the key is missing.",
+                  "default": "ca.crt"
+                },
                 "clientCertSecret": {
                   "type": "object",
                   "description": "mTLS client certificate the admin gates present to MCO (the MCO read-only-metrics identity). The transport reloads the pair on every handshake, so a rotated Secret takes effect without a restart.",

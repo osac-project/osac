@@ -61,6 +61,19 @@ case "$*" in
       exit 1
     fi
     ;;
+  # The gate reads the configured CA key the way it reads the Secret keys: a
+  # missing ConfigMap fails before this case, an omitted key prints nothing.
+  "get configmap "*" -n osac-observability -o jsonpath="*)
+    if [ "${STUB_CA:-present}" != "present" ]; then
+      name=$(printf '%s' "$*" | cut -d' ' -f3)
+      echo "Error from server (NotFound): configmaps \"${name}\" not found" >&2
+      exit 1
+    fi
+    key=$(printf '%s' "$*" | sed -n 's/.*jsonpath={\.data\.\([A-Za-z0-9._]*\)}.*/\1/p')
+    case ",${STUB_CA_KEYS:-ca.crt}," in
+      *",${key},"*) echo "Y2VydA==" ;;
+    esac
+    ;;
   "get secret "*" -n osac-observability -o jsonpath="*)
     if [ "${STUB_SECRET:-present}" != "present" ]; then
       name=$(printf '%s' "$*" | cut -d' ' -f3)
@@ -177,6 +190,10 @@ expect_exit forbidden-namespace 1 \
 expect_exit missing-ca-configmap 1 \
   'observability MCO CA ConfigMap "mco-query-ca" was not found in namespace "osac-observability"' \
   STUB_NAMESPACE=present STUB_CA=missing
+
+expect_exit missing-ca-configmap-key 1 \
+  'observability MCO CA ConfigMap "mco-query-ca" has no ca.crt key in namespace "osac-observability"' \
+  STUB_NAMESPACE=present STUB_CA=present STUB_CA_KEYS=service-ca.crt STUB_SECRET=present
 
 expect_exit missing-client-cert-secret 1 \
   'observability MCO client-certificate Secret "mco-client-cert" was not found in namespace "osac-observability"' \

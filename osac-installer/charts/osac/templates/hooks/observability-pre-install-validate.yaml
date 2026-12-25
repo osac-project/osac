@@ -4,6 +4,7 @@
 {{- $acm := $observability.acm | default dict -}}
 {{- $queryURL := $acm.queryURL | default "" -}}
 {{- $caConfigMap := $acm.queryCAConfigMap | default "" -}}
+{{- $caKey := $acm.queryCAKey | default "ca.crt" -}}
 {{- $clientCert := $acm.clientCertSecret | default dict -}}
 {{- $certSecret := $clientCert.name | default "" -}}
 {{- $certKey := $clientCert.certKey | default "tls.crt" -}}
@@ -137,6 +138,8 @@ spec:
               value: {{ $queryURL | quote }}
             - name: OBS_ACM_CA_CONFIGMAP
               value: {{ $caConfigMap | quote }}
+            - name: OBS_ACM_CA_KEY
+              value: {{ $caKey | quote }}
             - name: OBS_ACM_CERT_SECRET
               value: {{ $certSecret | quote }}
             - name: OBS_ACM_CERT_KEY

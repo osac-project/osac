@@ -416,16 +416,22 @@ Required for a production deployment:
 Required for CaaS:
 
 - **DNS credentials.** The chart schema accepts `dns.route53.dns` (the
-  default) and `dns.noop.dns`. Route 53 requires an `AWS_ACCESS_KEY_ID` value
-  and an `AWS_SECRET_ACCESS_KEY` value that can manage the target hosted zone.
-  `dns.noop.dns` does not. To run without OSAC managing DNS, set
+  default), `dns.rfc2136.dns` and `dns.noop.dns`. Route 53 requires an
+  `AWS_ACCESS_KEY_ID` value and an `AWS_SECRET_ACCESS_KEY` value that can
+  manage the target hosted zone. `dns.rfc2136.dns` requires an authoritative
+  DNS primary (validated with BIND) that accepts TSIG-signed RFC 2136
+  dynamic updates for the zone, and its TSIG key
+  (`DNS_RFC2136_*` settings). `dns.noop.dns` does not need credentials. To
+  run without OSAC managing DNS, set
   `DNS_CLASS` as described in
   [Section 8.4](#84-installing-without-dns-management). For more information,
   see
   [`dns-backend.md`](https://github.com/osac-project/osac/blob/main/osac-installer/docs/dns-backend.md).
 - **The CaaS prerequisites** that OSAC does not create: the management
   publication on the hub (MetalLB and routes), the BMaaS provisioning network,
-  and, with `dns.route53.dns`, the public DNS zone `DNS_ZONE`.
+  and, with `dns.route53.dns`, the public DNS zone `DNS_ZONE`, or with
+  `dns.rfc2136.dns`, the BIND primary and zone described in
+  [`dns-backend.md`](https://github.com/osac-project/osac/blob/main/osac-installer/docs/dns-backend.md).
 - **CaaS endpoint networking.** Set
   `global.networking.provisioningEnabled: true` for the managed endpoint
   lifecycle. The NetworkClass address plan needs a non-empty `lbVip` share, and
@@ -2180,7 +2186,11 @@ configure endpoint routes and DNS outside OSAC.
   [Section 2.1](#21-cluster-and-access)). Hosted control planes provision
   etcd persistent volume claims from it.
 - If `DNS_CLASS` is `dns.route53.dns`, you have AWS Route 53 credentials
-  for the target hosted zone. They are not required for `dns.noop.dns`.
+  for the target hosted zone. If it is `dns.rfc2136.dns`, you have a
+  reachable primary DNS server (validated with BIND) that accepts
+  TSIG-signed RFC 2136 dynamic updates for the zone, and a TSIG key for it
+  that is scoped to the endpoint and marker records. Neither
+  is required for `dns.noop.dns`.
 - The CaaS prerequisites in
   [Section 2.4](#24-credentials-and-external-services), including those for
   provider networking, are in place.
@@ -2267,6 +2277,12 @@ configure endpoint routes and DNS outside OSAC.
            AWS_ACCESS_KEY_ID: "<route53_access_key_id>"
            AWS_SECRET_ACCESS_KEY: "<route53_secret_access_key>"
    ```
+
+   If `DNS_CLASS` is `dns.rfc2136.dns`, put `DNS_RFC2136_KEY_SECRET` in the
+   same file under `secret` — paste the `secret` value from `tsig-keygen`
+   unchanged, the script encodes it again for Kubernetes — and set the
+   server and key name settings in `my-values.yaml`; see
+   [RFC 2136 configuration](https://github.com/osac-project/osac/blob/main/osac-installer/docs/dns-backend.md#rfc-2136-configuration-bind).
 
    If `DNS_CLASS` is `dns.noop.dns`, set it in `my-values.yaml` as described
    in [Section 8.4](#84-installing-without-dns-management), skip the Route 53
@@ -3864,7 +3880,9 @@ values and run `helm upgrade` again.
   (`aap.configAsCode.eeImage`). With a provider Fabric Manager, it holds the
   provider's Ansible collection on top of OSAC's image.
 - **DNS backend (`DNS_CLASS`)** — How CaaS clusters get DNS records:
-  `dns.route53.dns` (default, AWS Route 53), or `dns.noop.dns` (OSAC manages
+  `dns.route53.dns` (default, AWS Route 53), `dns.rfc2136.dns` (RFC 2136
+  dynamic updates signed with a TSIG key against an authoritative DNS
+  primary, validated with BIND), or `dns.noop.dns` (OSAC manages
   no DNS records; see [Section 8.4](#84-installing-without-dns-management)).
 - **config-as-code** — The Ansible content that the `osac-aap-bootstrap` job
   loads into AAP. Its subscription manifest is stored in the

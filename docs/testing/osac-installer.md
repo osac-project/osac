@@ -16,6 +16,14 @@ Run `make help` to list the test targets.
 | Contract (machine-client realms) | Realm authorization suite in Fulfillment | Both actual resolvers with fresh imports, seven positive client/import claim/permission contracts, known prerequisites/UI rejection | Existing realms are not migrated. Prerequisites/UI positive remains missing (OSAC-8052). Disposable local Keycloak and PostgreSQL; no shared cluster, deployed Fulfillment or storage provider |
 | Component integration | `make test` (suite selection in `make help`) | Current images and chart wiring in Kind; `SUITE=bmf` also runs deployed BMF and OSAC controllers against captured AAP jobs | Depends on the selected suite; no real provider runs in the `SUITE=bmf` phase, and deployed automatic ExternalIP feedback remains a [follow-up gap](https://redhat.atlassian.net/browse/OSAC-7619) |
 
+The `dns.rfc2136.dns` backend selection and its `DNS_RFC2136_*` settings are
+part of the chart schema, but the Helm unittest suite that validates them
+(TC-CFG-01, `charts/osac/tests/dns_rfc2136_values_test.yaml`), the
+conditional requirement on the server, key name and secret, and the
+`DNS_SERVER` passthrough land with installer enablement
+([OSAC-8251](https://redhat.atlassian.net/browse/OSAC-8251)). Until then,
+offline renders of these settings are not covered by a chart test.
+
 With `MCP_TEST_ENABLED=true`, the fulfillment component-integration suite
 first confirms the configured exchange client exists, removes `osac-api` from
 the existing local Kind realm, reruns `install-infra` with

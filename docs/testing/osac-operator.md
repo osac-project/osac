@@ -91,6 +91,19 @@ real API, etcd, and CRDs with controlled AAP/HyperShift inputs; the deployed
 Kind suite covers installed CRD/status handling and manager timeout variables.
 Fulfillment persistence and the AAP workflow are not exercised.
 
+ClusterOrder DNS generation coverage (OSAC-2281 / OSAC-8247) extends the
+`internal/controller` Envtest cases in
+`clusterorder_networking_test.go`: generation persistence before dispatch,
+activation-before-publication ordering, IP and finalizer retention until
+verified revoke-and-remove, operator restart, lost dispatch, first-init
+pre-write rejection versus an unknown attempt, stale-result rejection and
+replacement activation. AAP results are doubled, so this tier proves no
+BIND behavior; the controller runs default-off until installer enablement
+([OSAC-8251](https://redhat.atlassian.net/browse/OSAC-8251)), and the
+deployed BIND lab evidence is owned by the manual QE tasks
+([OSAC-8249](https://redhat.atlassian.net/browse/OSAC-8249) /
+[OSAC-8250](https://redhat.atlassian.net/browse/OSAC-8250)).
+
 Subnet compute eligibility is covered at Unit and Envtest tier, in the
 Fulfillment servers suite (see the
 [fulfillment-service guide](fulfillment-service.md)), and by the

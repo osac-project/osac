@@ -2,4 +2,5 @@ apiVersion: v2
 name: osac-operator-crds
 description: CRDs for the OSAC Operator
 type: application
-version: 0.0.0
+version: 0.5.1-nightly.20261225.d2a04dd.222.1
+appVersion: 0.5.1-nightly.20261225.d2a04dd.222.1

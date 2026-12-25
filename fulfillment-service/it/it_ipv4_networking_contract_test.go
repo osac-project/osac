@@ -38,12 +38,10 @@ import (
 // through the same gRPC Update RPC used by clients, so these tests exercise the
 // handler path rather than constructing database state directly.
 type ipv4NetworkingContractFixture struct {
-	networkClasses  privatev1.NetworkClassesClient
 	virtualNetworks privatev1.VirtualNetworksClient
 	subnets         privatev1.SubnetsClient
 	securityGroups  privatev1.SecurityGroupsClient
 
-	networkClassID   string
 	virtualNetworkID string
 	subnetID         string
 	securityGroupID  string
@@ -52,7 +50,6 @@ type ipv4NetworkingContractFixture struct {
 func newIPv4NetworkingContractFixture(ctx context.Context) *ipv4NetworkingContractFixture {
 	adminConn := tool.InternalView().AdminConn()
 	fixture := &ipv4NetworkingContractFixture{
-		networkClasses:  privatev1.NewNetworkClassesClient(adminConn),
 		virtualNetworks: privatev1.NewVirtualNetworksClient(adminConn),
 		subnets:         privatev1.NewSubnetsClient(adminConn),
 		securityGroups:  privatev1.NewSecurityGroupsClient(adminConn),
@@ -142,22 +139,12 @@ func newIPv4NetworkingContractFixture(ctx context.Context) *ipv4NetworkingContra
 						return err
 					}))
 		}
-		// The NetworkClass is the installer's deployment singleton: the fixture never deletes it.
 		Expect(cleanupErrors).To(BeEmpty())
 	})
 
-	networkClassResponse, err := sharedNetworkClass(ctx, fixture.networkClasses)
-	Expect(err).ToNot(HaveOccurred())
-	fixture.networkClassID = networkClassResponse.GetObject().GetId()
-	err = updateNetworkClassStatusWithRetry(ctx, fixture.networkClasses, fixture.networkClassID, privatev1.NetworkClassStatus_builder{
-		State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-		Hub:   hubId,
-	}.Build(), &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.hub"}})
-	Expect(err).ToNot(HaveOccurred())
-
 	fixture.virtualNetworkID = fmt.Sprintf("ipv4-contract-vn-%s", uuid.New())
 	virtualNetworkName := fmt.Sprintf("ipv4-contract-vn-%s", uuid.New()[24:])
-	_, err = fixture.virtualNetworks.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
+	_, err := fixture.virtualNetworks.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
 		Object: privatev1.VirtualNetwork_builder{
 			Id: fixture.virtualNetworkID,
 			Metadata: privatev1.Metadata_builder{
@@ -402,16 +389,6 @@ var _ = Describe("IPv4-only VirtualNetwork gRPC contract", Label("area:networkin
 		Expect(err).ToNot(HaveOccurred())
 
 		subnet := fixture.createSubnet(ctx)
-		_, err = fixture.networkClasses.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{
-			Id: fixture.networkClassID,
-		}.Build())
-		expectFailedPrecondition(err, "VirtualNetwork")
-		networkClassResponse, err := fixture.networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{
-			Id: fixture.networkClassID,
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(networkClassResponse.GetObject().GetMetadata().GetDeletionTimestamp()).To(BeNil())
-
 		_, err = fixture.virtualNetworks.Delete(ctx, privatev1.VirtualNetworksDeleteRequest_builder{
 			Id: fixture.virtualNetworkID,
 		}.Build())
@@ -837,7 +814,6 @@ var _ = Describe("IPv4-only ExternalIPPool gRPC contract", Label("area:networkin
 	BeforeEach(func() {
 		ctx = context.Background()
 		client = privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
-		ndReadyNetworkClass(ctx, newNDClients())
 	})
 
 	It("supports one canonical IPv4 CIDR through CRUD and preserves it on metadata update", func() {

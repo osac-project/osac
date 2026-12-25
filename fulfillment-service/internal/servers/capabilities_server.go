@@ -28,6 +28,7 @@ type CapabilitiesServerBuilder struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
+	networkingSettings       *NetworkingSettings
 }
 
 // Make sure that we implement the interface:
@@ -40,6 +41,7 @@ type CapabilitiesServer struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
+	networkingSettings       NetworkingSettings
 }
 
 // NewCapabilitiesServer creates a builder that can the be used to configure and create a new capabilities server.
@@ -56,6 +58,13 @@ func (b *CapabilitiesServerBuilder) SetLogger(value *slog.Logger) *CapabilitiesS
 // SetServiceFlags sets the services advertised by the server.
 func (b *CapabilitiesServerBuilder) SetServiceFlags(value *services.Flags) *CapabilitiesServerBuilder {
 	b.serviceFlags = value
+	return b
+}
+
+// SetNetworkingSettings sets the networking installation settings that the capabilities report. This is optional; the
+// default is DefaultNetworkingSettings.
+func (b *CapabilitiesServerBuilder) SetNetworkingSettings(value NetworkingSettings) *CapabilitiesServerBuilder {
+	b.networkingSettings = &value
 	return b
 }
 
@@ -83,6 +92,7 @@ func (b *CapabilitiesServerBuilder) Build() (result *CapabilitiesServer, err err
 		logger:                   b.logger,
 		authnTrustedTokenIssuers: authnTrustedTokenIssuers,
 		serviceFlags:             b.serviceFlags,
+		networkingSettings:       resolveNetworkingSettings(b.networkingSettings),
 	}
 	return
 }
@@ -95,6 +105,11 @@ func (s *CapabilitiesServer) Get(ctx context.Context,
 			TrustedTokenIssuers: s.authnTrustedTokenIssuers,
 		},
 		EnabledServices: enabledPublicServiceTiers(s.serviceFlags),
+		Networking: publicv1.NetworkingCapabilities_builder{
+			// SecondaryInterfaces stays false until secondary-role VirtualNetworks can be created (OSAC-9067).
+			SecurityGroupIcmp: s.networkingSettings.acceptsICMPRules(),
+			EastWestEthernet:  s.networkingSettings.Networking.EastWestEthernet,
+		}.Build(),
 	}.Build()
 	return response, nil
 }

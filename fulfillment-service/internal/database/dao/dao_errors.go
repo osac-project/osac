@@ -59,7 +59,7 @@ type ErrAlreadyExists struct {
 	Reason string
 
 	// ConstraintName is the name of the PostgreSQL unique constraint or index that was violated, when known
-	// (e.g. "network_classes_singleton"). Callers can use this to distinguish between different uniqueness
+	// (e.g. "cluster_versions_single_default"). Callers can use this to distinguish between different uniqueness
 	// invariants on the same table without parsing the error message.
 	ConstraintName string
 }

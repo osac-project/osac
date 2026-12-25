@@ -56,7 +56,7 @@ it belongs in the PRD. If no, it belongs in the design.
 - Resources should include tenant isolation metadata (annotations for tenant-id, owner-reference)
 - Controller patterns should align with osac-operator conventions
 - Integration with osac-aap should be described for provisioning workflows
-- Pluggable architectures (like NetworkClass) are preferred over hardcoded implementations
+- Pluggable architectures (like the network managers) are preferred over hardcoded implementations
 
 ## Frequent Feedback Themes
 
@@ -91,7 +91,7 @@ Existing EPs as structure examples. Length is not a quality signal:
 
 | Slug | Description | Lines | Notable Patterns |
 |------|-------------|-------|------------------|
-| `networking` | Networking API with VirtualNetwork, Subnet, SecurityGroup, PublicIP | 818 | Terminology section, dual-stack IPv4/IPv6, NetworkClass pluggable architecture |
+| `networking` | Networking API with VirtualNetwork, Subnet, SecurityGroup, PublicIP | 818 | Terminology section, dual-stack IPv4/IPv6, pluggable network managers |
 | `bare-metal-fulfillment` | Bare metal provisioning with HostPool, Host, HostClass | ~400 | ESI integration, serial console, network attachment at interface level |
 | `vmaas` | VM as a Service with ComputeInstance and ComputeInstanceTemplate | ~300 | Template-based provisioning, GPU support, live migration |
 | `organizations` | Multi-tenancy organization model | ~300 | Tenant isolation, RBAC patterns |

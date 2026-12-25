@@ -46,6 +46,22 @@ message CapabilitiesGetResponse {
 
   // Service tiers enabled in this deployment.
   repeated ServiceTier enabled_services = 2;
+
+  // Networking capabilities of this deployment.
+  NetworkingCapabilities networking = 4;
+}
+
+// What the networking of this deployment supports. The values are set at installation.
+message NetworkingCapabilities {
+  // Whether VirtualNetworks for the secondary interfaces of virtual machines can be created.
+  bool secondary_interfaces = 1;
+
+  // Whether SecurityGroup rules can use protocol icmp. When false, creating or updating a SecurityGroup with an icmp
+  // rule is rejected; protocol all includes ICMP.
+  bool security_group_icmp = 2;
+
+  // Whether FabricDomains of type Ethernet east-west can be created.
+  bool east_west_ethernet = 3;
 }
 
 // Provides information about the capabilities of the server, such as the list of trusted token issuers for

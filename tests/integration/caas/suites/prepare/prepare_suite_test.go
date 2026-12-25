@@ -26,7 +26,7 @@ var _ = Describe("Persistent application fixtures", func() {
 	It("prepares identities, tenants and hub", func(ctx SpecContext) {
 		environment := fixtures.OpenKubernetes()
 		fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectNetworkClassReady(ctx, environment)
+		fixtures.ExpectNetworkManagers(ctx, environment)
 		fixtures.ExpectServiceControllers(ctx, environment)
 
 		tool := fixtures.NewFulfillmentTool(environment)

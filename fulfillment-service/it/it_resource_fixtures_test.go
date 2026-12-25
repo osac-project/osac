@@ -139,63 +139,10 @@ func createComputeInstanceTypeFixture(ctx context.Context) string {
 }
 
 type resourceNetworkFixture struct {
-	subnetID, securityGroupID, virtualNetworkID, networkClassID string
+	subnetID, securityGroupID, virtualNetworkID string
 }
 
-func createNetworkClassFixture(ctx context.Context) string {
-	GinkgoHelper()
-	// The NetworkClass is the installer's deployment singleton: the fixture never deletes it.
-	return createNetworkClassFixtureWithoutCleanup(ctx)
-}
-
-func createNetworkClassFixtureWithoutCleanup(ctx context.Context) string {
-	GinkgoHelper()
-	classes := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-	class, err := sharedNetworkClass(ctx, classes)
-	Expect(err).NotTo(HaveOccurred())
-	classID := class.GetObject().GetId()
-	ensureNetworkClassFixtureReady(ctx, classes, classID)
-	return classID
-}
-
-// ensureNetworkClassFixtureReady normalizes the deployment singleton for
-// test fixtures that need to create tenant default networking. Preserve an
-// existing canonical Hub; assign the integration suite's Hub when none exists.
-func ensureNetworkClassFixtureReady(
-	ctx context.Context,
-	client privatev1.NetworkClassesClient,
-	id string,
-) {
-	GinkgoHelper()
-	response, err := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-	Expect(err).NotTo(HaveOccurred())
-	object := response.GetObject()
-	if object.GetStatus().GetState() != privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY {
-		if !object.HasStatus() {
-			object.SetStatus(&privatev1.NetworkClassStatus{})
-		}
-		object.GetStatus().SetState(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
-		object.GetStatus().ClearMessage()
-		_, err = client.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-			Object: object,
-			UpdateMask: &fieldmaskpb.FieldMask{
-				Paths: []string{"status.state", "status.message"},
-			},
-		}.Build())
-		Expect(err).NotTo(HaveOccurred())
-	}
-	if object.GetStatus().GetHub() == "" {
-		setNetworkClassCanonicalHub(ctx, client, id, hubId)
-	}
-	waitForNetworkClassReady(ctx, client, id)
-}
-
-func createNetworkFixture(ctx context.Context, tenant, project string) resourceNetworkFixture {
-	GinkgoHelper()
-	return createNetworkInClassFixture(ctx, tenant, project, createNetworkClassFixture(ctx))
-}
-
-func createSubnetInClassFixture(ctx context.Context, tenant, project, classID string) resourceNetworkFixture {
+func createSubnetFixture(ctx context.Context, tenant, project string) resourceNetworkFixture {
 	GinkgoHelper()
 
 	networks := privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
@@ -296,12 +243,12 @@ func createSubnetInClassFixture(ctx context.Context, tenant, project, classID st
 		return response.GetObject().GetStatus().GetHub(), nil
 	})
 	setRoutingSubnetReady(ctx, subnets, subnetID)
-	return resourceNetworkFixture{subnetID: subnetID, virtualNetworkID: networkID, networkClassID: classID}
+	return resourceNetworkFixture{subnetID: subnetID, virtualNetworkID: networkID}
 }
 
-func createNetworkInClassFixture(ctx context.Context, tenant, project, classID string) resourceNetworkFixture {
+func createNetworkFixture(ctx context.Context, tenant, project string) resourceNetworkFixture {
 	GinkgoHelper()
-	network := createSubnetInClassFixture(ctx, tenant, project, classID)
+	network := createSubnetFixture(ctx, tenant, project)
 
 	groups := privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
 	group, err := groups.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
@@ -427,4 +374,37 @@ func createComputeInstanceTemplateFixture(ctx context.Context, defaults *private
 		return err
 	}, nil)
 	return id
+}
+
+func expectNetworkingResourceHub(ctx context.Context, expectedHubID string, getHub func(context.Context) (string, error)) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		hubID, err := getHub(ctx)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(hubID).To(Equal(expectedHubID))
+	}, 3*time.Minute, time.Second).Should(Succeed())
+}
+
+func setRoutingVirtualNetworkReady(ctx context.Context, client privatev1.VirtualNetworksClient, id string) {
+	GinkgoHelper()
+	response, err := client.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: id}.Build())
+	Expect(err).ToNot(HaveOccurred())
+	object := response.GetObject()
+	object.GetStatus().SetState(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
+	_, err = client.Update(ctx, privatev1.VirtualNetworksUpdateRequest_builder{
+		Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state"}},
+	}.Build())
+	Expect(err).ToNot(HaveOccurred())
+}
+
+func setRoutingSubnetReady(ctx context.Context, client privatev1.SubnetsClient, id string) {
+	GinkgoHelper()
+	response, err := client.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: id}.Build())
+	Expect(err).ToNot(HaveOccurred())
+	object := response.GetObject()
+	object.GetStatus().SetState(privatev1.SubnetState_SUBNET_STATE_READY)
+	_, err = client.Update(ctx, privatev1.SubnetsUpdateRequest_builder{
+		Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state"}},
+	}.Build())
+	Expect(err).ToNot(HaveOccurred())
 }

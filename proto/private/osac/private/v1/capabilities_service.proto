@@ -18,6 +18,7 @@ package osac.private.v1;
 import "cleanapi/cleanapi.proto";
 import "google/api/annotations.proto";
 import "osac/private/v1/authn_capabilities_type.proto";
+import "osac/private/v1/security_rule_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
@@ -51,9 +52,67 @@ message CapabilitiesGetResponse {
   // Service tiers enabled in this deployment.
   repeated ServiceTier enabled_services = 2;
 
-  // Whether provider networking is enabled, as stored at the first start of the fulfillment service. The operator
-  // and the bare metal fulfillment operator read it.
+  // Whether provider networking is enabled in this deployment, the value of global.networking.provisioningEnabled.
   bool networking_provisioning_enabled = 3 [(cleanapi.field).private = true];
+
+  // Networking capabilities of this deployment.
+  NetworkingCapabilities networking = 4;
+}
+
+// What the networking of this deployment supports. The values are set at installation.
+message NetworkingCapabilities {
+  // Whether VirtualNetworks for the secondary interfaces of virtual machines can be created.
+  bool secondary_interfaces = 1;
+
+  // Whether SecurityGroup rules can use protocol icmp. When false, creating or updating a SecurityGroup with an icmp
+  // rule is rejected; protocol all includes ICMP.
+  bool security_group_icmp = 2;
+
+  // Whether FabricDomains of type Ethernet east-west can be created.
+  bool east_west_ethernet = 3;
+
+  // Networking settings of the installation, for provider administrators.
+  NetworkingInstallation installation = 4 [(cleanapi.field).private = true];
+}
+
+// Networking settings chosen at installation, from global.networking.
+message NetworkingInstallation {
+  option (cleanapi.message).private = true;
+
+  // Name of the configured Fabric Manager; empty in a Kubernetes-only installation.
+  string fabric_manager = 1;
+
+  // Name of the configured Kubernetes Manager; empty when virtual machines are disabled.
+  string k8s_manager = 2;
+
+  // IPv4 CIDR of the VirtualNetwork that each tenant gets by default.
+  string default_virtual_network_ipv4_cidr = 3;
+
+  // IPv4 CIDR of the Subnet that each tenant gets by default.
+  string default_subnet_ipv4_cidr = 4;
+
+  // Ingress rules of the SecurityGroup that each tenant gets by default.
+  repeated SecurityRule default_ingress_rules = 5;
+
+  // Egress rules of the SecurityGroup that each tenant gets by default.
+  repeated SecurityRule default_egress_rules = 6;
+
+  // How the addresses of each Subnet are split.
+  AddressPlan address_plan = 7;
+}
+
+// Shares of the address space of each Subnet. The shares sum to 1.
+message AddressPlan {
+  option (cleanapi.message).private = true;
+
+  // Share of the overlay range: virtual machine addresses.
+  double overlay = 1;
+
+  // Share of the fabric range: DHCP addresses of physical servers.
+  double fabric = 2;
+
+  // Share of the load balancer VIP range: Cluster endpoints.
+  double lb_vip = 3;
 }
 
 // Provides information about the capabilities of the server, such as the list of trusted token issuers for

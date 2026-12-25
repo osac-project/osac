@@ -23,7 +23,7 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		if !environment.NetworkingEnabled || networkClass.Spec.FabricManager != "netris" {
+		if !environment.NetworkingEnabled || managers.Fabric != "netris" {
 			Skip("delete-during-provision requires networking-enabled Netris configuration")
 		}
 
@@ -52,7 +52,7 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 
 		var cleanupNetrisFixtures func(SpecContext)
 
-		if networkClass.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			cleanupNetrisFixtures = fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
 		}
 
@@ -133,12 +133,12 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		}
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":                fixtures.ConsumerProfileName(networkClass, environment),
+			"profile":                fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id":            "bmaas-standalone-lifecycle",
 			"entrypoints":            []string{"apply_network_attachment", "delete_network_attachment"},
 			"bare_metal_instance_id": bmi.GetId(),
 			"path":                   "delete-during-provision",
-			"fabric":                 networkClass.Spec.FabricManager,
+			"fabric":                 managers.Fabric,
 		})
 	}, SpecTimeout(30*time.Minute))
 
@@ -248,7 +248,7 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":                fixtures.ConsumerProfileName(networkClass, environment),
+			"profile":                fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id":            "bmaas-networking-disabled",
 			"entrypoints":            []string{},
 			"bare_metal_instance_id": bmi.GetId(),

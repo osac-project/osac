@@ -370,27 +370,6 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(base.Tenants.Inclusions()).To(ConsistOf("tenant-a"), "a review must not modify the caller's subject")
 		})
 
-		It("limits installation settings to administrators", func(ctx context.Context) {
-			method := "/osac.private.v1.InstallationSettings/Get"
-			admin := &AuthContext{Username: fmt.Sprintf("system:serviceaccount:%s:admin", testNamespace), AuthMethod: "serviceaccount"}
-			decision, err := evaluateAs(evaluator, ctx, admin, method)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decision.Allowed).To(BeTrue())
-
-			controller := &AuthContext{Username: "service-account-osac-controller", AuthorizedParty: "osac-controller", AuthMethod: "jwt"}
-			decision, err = evaluateAs(evaluator, ctx, controller, method)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decision.Allowed).To(BeTrue())
-			Expect(decision.ServiceAccountName).To(Equal(controller.Username))
-			Expect(decision.PlatformScoped).To(BeTrue())
-			Expect(decision.SubjectHomeTenant).To(Equal(SystemTenant))
-
-			client := &AuthContext{Username: "ordinary-user", Issuer: testRoleIssuer, TokenSubject: "ordinary", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
-			decision, err = evaluateAs(evaluator, ctx, client, method)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decision.Allowed).To(BeFalse())
-		})
-
 		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
@@ -1491,7 +1470,6 @@ var _ = Describe("Role authorization evaluator", func() {
 			Entry("public self access review", "/osac.public.v1.SelfSubjectAccessReviews/Create", true),
 			Entry("public project list", "/osac.public.v1.Projects/List", true),
 			Entry("private hub create", "/osac.private.v1.Hubs/Create", true),
-			Entry("private installation settings get", "/osac.private.v1.InstallationSettings/Get", true),
 		)
 
 		It("denies tenant personas, readers, and automation on every billing method", func(ctx context.Context) {

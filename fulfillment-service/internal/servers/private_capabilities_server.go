@@ -28,7 +28,7 @@ type PrivateCapabilitiesServerBuilder struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
-	provisioningEnabled      bool
+	networkingSettings       *NetworkingSettings
 }
 
 var _ privatev1.CapabilitiesServer = (*PrivateCapabilitiesServer)(nil)
@@ -40,7 +40,7 @@ type PrivateCapabilitiesServer struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
-	provisioningEnabled      bool
+	networkingSettings       NetworkingSettings
 }
 
 // NewPrivateCapabilitiesServer creates a builder that can then be used to configure and create a new private
@@ -61,10 +61,10 @@ func (b *PrivateCapabilitiesServerBuilder) SetServiceFlags(value *services.Flags
 	return b
 }
 
-// SetNetworkingProvisioningEnabled sets the value of global.networking.provisioningEnabled that the startup checks
-// compared with the value stored at the first start. The operator and the bare metal fulfillment operator read it.
-func (b *PrivateCapabilitiesServerBuilder) SetNetworkingProvisioningEnabled(value bool) *PrivateCapabilitiesServerBuilder {
-	b.provisioningEnabled = value
+// SetNetworkingSettings sets the networking installation settings that the capabilities report. This is optional; the
+// default is DefaultNetworkingSettings.
+func (b *PrivateCapabilitiesServerBuilder) SetNetworkingSettings(value NetworkingSettings) *PrivateCapabilitiesServerBuilder {
+	b.networkingSettings = &value
 	return b
 }
 
@@ -91,7 +91,7 @@ func (b *PrivateCapabilitiesServerBuilder) Build() (result *PrivateCapabilitiesS
 		logger:                   b.logger,
 		authnTrustedTokenIssuers: authnTrustedTokenIssuers,
 		serviceFlags:             b.serviceFlags,
-		provisioningEnabled:      b.provisioningEnabled,
+		networkingSettings:       resolveNetworkingSettings(b.networkingSettings),
 	}
 	return
 }
@@ -104,7 +104,8 @@ func (s *PrivateCapabilitiesServer) Get(ctx context.Context,
 			TrustedTokenIssuers: s.authnTrustedTokenIssuers,
 		},
 		EnabledServices:               enabledPrivateServiceTiers(s.serviceFlags),
-		NetworkingProvisioningEnabled: s.provisioningEnabled,
+		NetworkingProvisioningEnabled: s.networkingSettings.ProvisioningEnabled,
+		Networking:                    s.networkingCapabilities(),
 	}.Build()
 	return response, nil
 }
@@ -129,4 +130,27 @@ func enabledPrivateServiceTiers(flags *services.Flags) []privatev1.ServiceTier {
 		}
 	}
 	return result
+}
+
+// networkingCapabilities returns the networking capabilities and settings of the installation.
+func (s *PrivateCapabilitiesServer) networkingCapabilities() *privatev1.NetworkingCapabilities {
+	settings := s.networkingSettings.Networking
+	return privatev1.NetworkingCapabilities_builder{
+		// SecondaryInterfaces stays false until secondary-role VirtualNetworks can be created (OSAC-9067).
+		SecurityGroupIcmp: s.networkingSettings.acceptsICMPRules(),
+		EastWestEthernet:  settings.EastWestEthernet,
+		Installation: privatev1.NetworkingInstallation_builder{
+			FabricManager:                 settings.FabricManager,
+			K8SManager:                    settings.K8sManager,
+			DefaultVirtualNetworkIpv4Cidr: settings.Defaults.VirtualNetworkIPv4CIDR.String(),
+			DefaultSubnetIpv4Cidr:         settings.Defaults.SubnetIPv4CIDR.String(),
+			DefaultIngressRules:           settings.Defaults.IngressRules,
+			DefaultEgressRules:            settings.Defaults.EgressRules,
+			AddressPlan: privatev1.AddressPlan_builder{
+				Overlay: settings.AddressPlan.Overlay,
+				Fabric:  settings.AddressPlan.Fabric,
+				LbVip:   settings.AddressPlan.LBVip,
+			}.Build(),
+		}.Build(),
+	}.Build()
 }

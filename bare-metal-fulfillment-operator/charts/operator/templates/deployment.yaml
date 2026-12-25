@@ -104,18 +104,6 @@ spec:
           {{- end }}
           - name: OSAC_ENABLE_NETWORKING_PROVISIONING
             value: {{ .Values.global.networking.provisioningEnabled | quote }}
-          - name: OSAC_INSTALLATION_API_URL
-            value: {{ .Values.secretAPI.url | quote }}
-          - name: OSAC_INSTALLATION_API_ISSUER_URL
-            value: {{ tpl .Values.secretAPI.issuerUrl . | quote }}
-          - name: OSAC_INSTALLATION_API_CLIENT_ID_FILE
-            value: "/etc/osac/secret-api/credentials/client-id"
-          - name: OSAC_INSTALLATION_API_CLIENT_SECRET_FILE
-            value: "/etc/osac/secret-api/credentials/client-secret"
-          {{- if .Values.secretAPI.caBundle.configMap }}
-          - name: OSAC_INSTALLATION_API_CA_FILE
-            value: "/etc/osac/secret-api/ca/bundle.pem"
-          {{- end }}
           {{- if .Values.secretAPI.url }}
           - name: OSAC_SECRET_API_URL
             value: {{ .Values.secretAPI.url | quote }}

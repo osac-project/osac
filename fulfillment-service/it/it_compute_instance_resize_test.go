@@ -34,7 +34,6 @@ var _ = Describe("ComputeInstance InstanceType resize", Label("area:vmaas"), fun
 		storageBackendsClient          privatev1.StorageBackendsClient
 		subnetsClient                  privatev1.SubnetsClient
 		virtualNetworksClient          privatev1.VirtualNetworksClient
-		networkClassesClient           privatev1.NetworkClassesClient
 		diskImagesClient               privatev1.DiskImagesClient
 
 		computeInstanceId         string
@@ -43,7 +42,6 @@ var _ = Describe("ComputeInstance InstanceType resize", Label("area:vmaas"), fun
 		resizeInstanceTypeId      string
 		storageBackendId          string
 		storageTierId             string
-		networkClassId            string
 		virtualNetworkId          string
 		subnetId                  string
 		securityGroupId           string
@@ -62,7 +60,6 @@ var _ = Describe("ComputeInstance InstanceType resize", Label("area:vmaas"), fun
 		storageBackendsClient = fixtureClients.storageBackends
 		subnetsClient = fixtureClients.subnets
 		virtualNetworksClient = fixtureClients.virtualNetworks
-		networkClassesClient = fixtureClients.networkClasses
 		diskImagesClient = fixtureClients.diskImages
 
 		requestedStorageBackendId := fmt.Sprintf("test-resize-sb-%s", uuid.New())
@@ -141,20 +138,6 @@ var _ = Describe("ComputeInstance InstanceType resize", Label("area:vmaas"), fun
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		ncResp, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassId = ncResp.GetObject().GetId()
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassId)
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassId, hubId)
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassId,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-
 		virtualNetworkId = fmt.Sprintf("test-resize-vn-%s", uuid.New())
 		_, err = virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
 			Object: privatev1.VirtualNetwork_builder{
@@ -197,7 +180,7 @@ var _ = Describe("ComputeInstance InstanceType resize", Label("area:vmaas"), fun
 
 	AfterEach(func() {
 		cleanupComputeInstanceFixture(ctx, fixtureClients, computeInstanceId, resizeInstanceTypeId, instanceTypeId,
-			securityGroupId, subnetId, virtualNetworkId, networkClassId, computeInstanceTemplateId, diskImageId, storageTierId, storageBackendId)
+			securityGroupId, subnetId, virtualNetworkId, computeInstanceTemplateId, diskImageId, storageTierId, storageBackendId)
 	})
 
 	It("updates ComputeInstance InstanceType through the public API", func() {

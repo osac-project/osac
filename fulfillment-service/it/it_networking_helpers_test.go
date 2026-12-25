@@ -31,11 +31,6 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// The fulfillment-service integration suite does not run the networking
-// operator. This placeholder marks test NetworkClasses as VM-capable so API
-// tests can exercise attachment validation without testing manager dispatch.
-const testVMK8SManagerName = "test-k8s-manager"
-
 func waitForNetworkingFixtureResource(ctx context.Context, get func(context.Context) error) {
 	GinkgoHelper()
 	Eventually(func(g Gomega) {
@@ -98,78 +93,6 @@ func cleanupNetworkFixtureResource(
 		case <-ticker.C:
 		}
 	}
-}
-
-// cleanupNetworkClassFixture does nothing: the NetworkClass is a deployment singleton that the installer creates and
-// every suite shares, so fixtures never delete it.
-func cleanupNetworkClassFixture(context.Context, privatev1.NetworkClassesClient, string) error {
-	return nil
-}
-
-// sharedNetworkClass returns the deployment NetworkClass, as a create response so that fixtures can use it in place of
-// their own NetworkClass. The installer creates it; on a deployment without it the fixture creates it. The integration
-// environment runs without the operator, so the fixture reports it READY through the private API.
-func sharedNetworkClass(ctx context.Context,
-	client privatev1.NetworkClassesClient) (*privatev1.NetworkClassesCreateResponse, error) {
-	list, err := client.List(ctx, privatev1.NetworkClassesListRequest_builder{Limit: new(int32(1))}.Build())
-	if err != nil {
-		return nil, err
-	}
-	var object *privatev1.NetworkClass
-	if len(list.GetItems()) > 0 {
-		object = list.GetItems()[0]
-	} else {
-		response, err := client.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{
-			Object: privatev1.NetworkClass_builder{
-				Title:         "OSAC NetworkClass",
-				FabricManager: "netris",
-				K8SManager:    new(testVMK8SManagerName),
-				Spec: privatev1.NetworkClassSpec_builder{
-					Defaults: privatev1.NetworkDefaults_builder{
-						VirtualNetworkIpv4Cidr: "10.128.0.0/16",
-						SubnetIpv4Cidr:         "10.128.0.0/24",
-					}.Build(),
-					EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
-						SupportsEastWestEthernet: true,
-					}.Build(),
-					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
-						privatev1.ExternalIPProtocolPort_builder{
-							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
-							Port:     22,
-						}.Build(),
-					},
-					AddressPlan: privatev1.AddressPlan_builder{
-						Overlay: 0.75,
-						Fabric:  0.125,
-						LbVip:   0.125,
-					}.Build(),
-				}.Build(),
-			}.Build(),
-		}.Build())
-		if grpcstatus.Code(err) == grpccodes.AlreadyExists {
-			return sharedNetworkClass(ctx, client)
-		}
-		if err != nil {
-			return nil, err
-		}
-		object = response.GetObject()
-	}
-	if object.GetStatus().GetState() != privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY {
-		if !object.HasStatus() {
-			object.SetStatus(&privatev1.NetworkClassStatus{})
-		}
-		object.GetStatus().SetState(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
-		object.GetStatus().ClearMessage()
-		response, err := client.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-			Object:     object,
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.message"}},
-		}.Build())
-		if err != nil {
-			return nil, err
-		}
-		object = response.GetObject()
-	}
-	return privatev1.NetworkClassesCreateResponse_builder{Object: object}.Build(), nil
 }
 
 func cleanupSecurityGroupFixture(ctx context.Context, client privatev1.SecurityGroupsClient, id string) error {
@@ -663,37 +586,6 @@ func cleanupSubnetFixture(ctx context.Context, client privatev1.SubnetsClient, i
 		})
 }
 
-func waitForNetworkClassReady(
-	ctx context.Context,
-	client privatev1.NetworkClassesClient,
-	id string,
-) {
-	GinkgoHelper()
-	Eventually(func(g Gomega) {
-		response, err := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		g.Expect(err).NotTo(HaveOccurred())
-		object := response.GetObject()
-		g.Expect(object.GetStatus().GetState()).To(
-			Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY),
-			"NetworkClass %q did not become ready: %s",
-			id,
-			object.GetStatus().GetMessage(),
-		)
-	}, time.Minute, time.Second).Should(Succeed())
-
-	Eventually(func(g Gomega) {
-		response, err := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		g.Expect(err).NotTo(HaveOccurred())
-		object := response.GetObject()
-		g.Expect(object.GetStatus().GetHub()).NotTo(
-			BeEmpty(),
-			"NetworkClass %q has no canonical Hub binding: %s",
-			id,
-			object.GetStatus().GetMessage(),
-		)
-	}, time.Minute, time.Second).Should(Succeed())
-}
-
 func waitForNetworkingCR(
 	ctx context.Context,
 	list func(context.Context) (int, error),
@@ -717,47 +609,4 @@ func listNetworkingCR[T crclient.ObjectList](
 		err := kubeClient.List(ctx, objects, crclient.MatchingLabels{labelKey: resourceID})
 		return count(objects), err
 	}
-}
-
-func updateNetworkClassStatusWithRetry(
-	ctx context.Context,
-	client privatev1.NetworkClassesClient,
-	id string,
-	status *privatev1.NetworkClassStatus,
-	updateMask *fieldmaskpb.FieldMask,
-) error {
-	const maxAttempts = 5
-	var err error
-	for attempt := range maxAttempts {
-		response, getErr := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		if getErr != nil {
-			return getErr
-		}
-
-		object := response.GetObject()
-		object.SetStatus(status)
-		_, err = client.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-			Object:     object,
-			UpdateMask: updateMask,
-			Lock:       true,
-		}.Build())
-		if err == nil || grpcstatus.Code(err) != grpccodes.Aborted {
-			return err
-		}
-
-		if attempt < maxAttempts-1 {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-
-	return fmt.Errorf("update NetworkClass %q status after %d version conflicts: %w", id, maxAttempts, err)
-}
-
-// singletonNetworkClassID returns the ID of the deployment NetworkClass, or an empty string when there is none.
-func singletonNetworkClassID(ctx context.Context, client privatev1.NetworkClassesClient) string {
-	response, err := client.List(ctx, privatev1.NetworkClassesListRequest_builder{Limit: new(int32(1))}.Build())
-	if err != nil || len(response.GetItems()) == 0 {
-		return ""
-	}
-	return response.GetItems()[0].GetId()
 }

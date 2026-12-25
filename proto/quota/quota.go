@@ -67,7 +67,6 @@ var kindsThatUseNothing = []string{
 	"Hub",
 	"IdentityProvider",
 	"Model",
-	"NetworkClass",
 	"Notification",
 	"NotificationSubscription",
 	"NotificationSubscriptionDelivery",
@@ -355,7 +354,7 @@ func kindsOf(files *protoregistry.Files) (result []Kind, universe map[string]pro
 	// A resource-like message, one with both a metadata and a spec field, that isn't
 	// object shape can carry no annotations, so the loop above never reaches it. It
 	// must be on the list of kinds that use nothing, or its price is silently
-	// undecided: NetworkClass is covered only because the list names it.
+	// undecided.
 	for _, r := range roots {
 		if isObjectShape(r.message) || !isResourceLike(r.message) {
 			continue
@@ -1020,9 +1019,9 @@ func SortedKeys[V any](values map[string]V) []string {
 }
 
 // isResourceLike reports whether the message is shaped like a stored resource: it has
-// both a 'metadata' and a 'spec' field. Some stored kinds carry more fields than the
-// object shape, such as NetworkClass's title and description, so the rule that every
-// kind must have a price also checks resource-like messages.
+// both a 'metadata' and a 'spec' field. A stored kind can carry more fields than the
+// object shape, so the rule that every kind must have a price also checks resource-like
+// messages.
 func isResourceLike(message protoreflect.MessageDescriptor) bool {
 	return message.Fields().ByName("metadata") != nil && message.Fields().ByName("spec") != nil
 }

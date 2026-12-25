@@ -38,7 +38,7 @@ const (
 	// LabelValue is the value of a registration label.
 	LabelValue = "true"
 
-	// DataKeyName is the registration name a NetworkClass selects.
+	// DataKeyName is the registration name the deployment configuration selects.
 	DataKeyName = "name"
 	// DataKeyAnsibleRole is the fully qualified Ansible role of the manager.
 	DataKeyAnsibleRole = "ansible_role"
@@ -218,12 +218,12 @@ func ParseConfigMap(cm *corev1.ConfigMap, managerType ManagerType) (*Manager, er
 		}
 		m.NetworkType = cm.Data[DataKeyNetworkType]
 		// The network type is optional: a standalone manager pairs with no fabric
-		// network type. Resolve requires it when the class does select a Fabric.
+		// network type. Resolve requires it when a Fabric Manager is configured.
 		if m.NetworkType != "" && !validNetworkTypes[m.NetworkType] {
 			return nil, fmt.Errorf("%s: unknown network type %q", ref, m.NetworkType)
 		}
 		if !strings.HasPrefix(role, "osac.") {
-			return nil, fmt.Errorf("Kubernetes Manager %q: ansible_role %q must be in an osac.* collection", name, role) //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q: ansible_role %q must be in an osac.* collection", name, role) //nolint:staticcheck // user-facing condition message
 		}
 	}
 	return m, nil
@@ -311,7 +311,7 @@ func (d *Discovery) Find(ctx context.Context, name string, managerType ManagerTy
 	return ParseConfigMap(cm, managerType)
 }
 
-// Selection is the manager selection of a NetworkClass.
+// Selection is the manager selection of the installation.
 type Selection struct {
 	// FabricManager is the Fabric Manager name. It may be empty when the selected
 	// Kubernetes Manager permits standalone operation.
@@ -320,11 +320,11 @@ type Selection struct {
 	K8sManager string
 	// SecondaryK8sManager is the name of the Kubernetes Manager of secondary-role VirtualNetworks; may be empty.
 	SecondaryK8sManager string
-	// EastWestEthernet is the NetworkClass supports_east_west_ethernet setting.
+	// EastWestEthernet is the deployment's supportsEastWestEthernet setting.
 	EastWestEthernet bool
 }
 
-// Resolution is the result of resolving a NetworkClass.
+// Resolution is the result of resolving the configured managers.
 type Resolution struct {
 	Fabric              *Manager
 	Kubernetes          *Manager // nil without a Kubernetes Manager
@@ -348,16 +348,16 @@ func (r *Resolution) SecurityGroupPhysicalNoop() bool {
 	return r.Fabric != nil && r.Fabric.HasCapability(CapabilitySecurityGroupPhysicalNoop)
 }
 
-// Resolve resolves the managers a NetworkClass selects (contract §4.2).
+// Resolve resolves the configured managers (contract §4.2).
 func (d *Discovery) Resolve(ctx context.Context, sel Selection) (*Resolution, error) {
 	if sel.FabricManager == "" && sel.K8sManager == "" {
-		return nil, fmt.Errorf("a NetworkClass needs a Fabric Manager or a Kubernetes Manager")
+		return nil, fmt.Errorf("no Fabric Manager and no Kubernetes Manager is configured")
 	}
 	if sel.SecondaryK8sManager != "" && sel.K8sManager == "" {
-		return nil, fmt.Errorf("secondary_k8s_manager %q needs a k8s_manager, and the NetworkClass selects none", sel.SecondaryK8sManager)
+		return nil, fmt.Errorf("secondary_k8s_manager %q needs a k8s_manager, and none is configured", sel.SecondaryK8sManager)
 	}
 	if sel.SecondaryK8sManager != "" && sel.FabricManager == "" {
-		return nil, fmt.Errorf("secondary_k8s_manager %q needs a fabric_manager, and the NetworkClass selects none", sel.SecondaryK8sManager)
+		return nil, fmt.Errorf("secondary_k8s_manager %q needs a fabric_manager, and none is configured", sel.SecondaryK8sManager)
 	}
 	res := &Resolution{}
 	var fabric *Manager
@@ -375,7 +375,7 @@ func (d *Discovery) Resolve(ctx context.Context, sel Selection) (*Resolution, er
 		}
 		res.Kubernetes = k8s
 		// The network type is the pairing with a Fabric Manager's network_types:
-		// a standalone class selects no Fabric Manager, so it publishes none
+		// a standalone installation has no Fabric Manager, so it publishes none
 		// even if its registration declares one for the paired case.
 		if fabric != nil {
 			res.NetworkType = k8s.NetworkType
@@ -389,17 +389,17 @@ func (d *Discovery) Resolve(ctx context.Context, sel Selection) (*Resolution, er
 		// A secondary manager always runs beside a Fabric Manager, so a registration
 		// written for standalone operation cannot serve the role.
 		if !secondary.FabricManagerRequired {
-			return nil, fmt.Errorf("Kubernetes Manager %q sets %s: false, which a secondary_k8s_manager must not set", //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q sets %s: false, which a secondary_k8s_manager must not set", //nolint:staticcheck // user-facing condition message
 				secondary.Name, DataKeyFabricManagerRequired)
 		}
 		if secondary.EgressGuardRequired {
-			return nil, fmt.Errorf("Kubernetes Manager %q sets %s: true, which a secondary_k8s_manager must not set", //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q sets %s: true, which a secondary_k8s_manager must not set", //nolint:staticcheck // user-facing condition message
 				secondary.Name, DataKeyEgressGuardRequired)
 		}
 		res.SecondaryKubernetes = secondary
 	}
 	if sel.EastWestEthernet && fabric == nil {
-		return nil, fmt.Errorf("east-west Ethernet needs a Fabric Manager, and the NetworkClass selects none")
+		return nil, fmt.Errorf("east-west Ethernet needs a Fabric Manager, and none is configured")
 	}
 	if sel.EastWestEthernet && !fabric.HasCapability(CapabilityEastWestEthernet) {
 		return nil, fmt.Errorf("east-west Ethernet is enabled but Fabric Manager %q does not declare eastWestEthernet", fabric.Name)
@@ -408,29 +408,29 @@ func (d *Discovery) Resolve(ctx context.Context, sel Selection) (*Resolution, er
 }
 
 // resolveKubernetes finds the Kubernetes Manager of an interface role and checks
-// that it can build that role and pair with fabric, which is nil in a standalone class.
+// that it can build that role and pair with fabric, which is nil in a standalone installation.
 func (d *Discovery) resolveKubernetes(ctx context.Context, fabric *Manager, name, role string) (*Manager, error) {
 	k8s, err := d.Find(ctx, name, KubernetesManager)
 	if err != nil {
 		return nil, err
 	}
 	if !k8s.HasInterfaceRole(role) {
-		return nil, fmt.Errorf("Kubernetes Manager %q does not list %s in %s", k8s.Name, role, DataKeyInterfaceRoles) //nolint:staticcheck // user-facing NetworkClass message
+		return nil, fmt.Errorf("Kubernetes Manager %q does not list %s in %s", k8s.Name, role, DataKeyInterfaceRoles) //nolint:staticcheck // user-facing condition message
 	}
 	if fabric == nil {
 		if k8s.FabricManagerRequired {
-			return nil, fmt.Errorf("Kubernetes Manager %q requires a Fabric Manager but the NetworkClass has none; "+ //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q requires a Fabric Manager but none is configured; "+ //nolint:staticcheck // user-facing condition message
 				"its registration must set %s: false to run without one",
 				k8s.Name, DataKeyFabricManagerRequired)
 		}
 		return k8s, nil
 	}
 	if k8s.NetworkType == "" {
-		return nil, fmt.Errorf("Kubernetes Manager %q has no network_type to pair with Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
+		return nil, fmt.Errorf("Kubernetes Manager %q has no network_type to pair with Fabric Manager %q", //nolint:staticcheck // user-facing condition message
 			k8s.Name, fabric.Name)
 	}
 	if !fabric.HasNetworkType(k8s.NetworkType) {
-		return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
+		return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing condition message
 			k8s.Name, k8s.NetworkType, fabric.Name)
 	}
 	return k8s, nil

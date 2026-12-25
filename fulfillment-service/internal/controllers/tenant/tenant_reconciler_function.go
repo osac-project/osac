@@ -13,7 +13,6 @@ language governing permissions and limitations under the License.
 
 //go:generate mockgen -destination=projects_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 ProjectsClient
 //go:generate mockgen -destination=users_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 UsersClient
-//go:generate mockgen -destination=network_classes_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 NetworkClassesClient
 //go:generate mockgen -destination=virtual_networks_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 VirtualNetworksClient
 //go:generate mockgen -destination=subnets_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 SubnetsClient
 //go:generate mockgen -destination=security_groups_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 SecurityGroupsClient
@@ -160,7 +159,6 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		systemProjectCreator:     b.systemProjectCreator,
 		usersClient:              privatev1.NewUsersClient(b.connection),
 		roleBindingsClient:       privatev1.NewRoleBindingsClient(b.connection),
-		networkClassesClient:     privatev1.NewNetworkClassesClient(b.connection),
 		virtualNetworksClient:    privatev1.NewVirtualNetworksClient(b.connection),
 		subnetsClient:            privatev1.NewSubnetsClient(b.connection),
 		securityGroupsClient:     privatev1.NewSecurityGroupsClient(b.connection),
@@ -189,7 +187,6 @@ type function struct {
 	systemProjectCreator     privatev1.ProjectsClient
 	usersClient              privatev1.UsersClient
 	roleBindingsClient       privatev1.RoleBindingsClient
-	networkClassesClient     privatev1.NetworkClassesClient
 	virtualNetworksClient    privatev1.VirtualNetworksClient
 	subnetsClient            privatev1.SubnetsClient
 	securityGroupsClient     privatev1.SecurityGroupsClient
@@ -244,10 +241,9 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 
 // task contains the data needed to reconcile a single tenant.
 type task struct {
-	r                      *function
-	tenant                 *privatev1.Tenant
-	defaultNetworkDefaults *privatev1.NetworkDefaults
-	defaultNetworkErr      error
+	r                 *function
+	tenant            *privatev1.Tenant
+	defaultNetworkErr error
 }
 
 const (
@@ -1282,18 +1278,13 @@ func (t *task) ensureDefaultNetworking(ctx context.Context) error {
 	if t.r.defaultNetwork == nil {
 		return nil
 	}
-	defaults, err := t.r.defaultNetwork.Ensure(ctx, t.tenant.GetMetadata().GetName())
+	err := t.r.defaultNetwork.Ensure(ctx, t.tenant.GetMetadata().GetName())
 	if errors.Is(err, defaultnetworking.ErrNoPoolCapacity) || errors.Is(err, defaultnetworking.ErrNoReadyPool) {
 		// Reported by the DefaultNetworkingReady condition.
-		t.defaultNetworkDefaults = defaults
 		t.defaultNetworkErr = err
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	t.defaultNetworkDefaults = defaults
-	return nil
+	return err
 }
 
 // defaultPoolRetryInterval is how often a tenant waiting for a READY ExternalIPPool retries.
@@ -1304,6 +1295,8 @@ type defaultResource struct {
 	name   string
 	ready  bool
 	failed bool
+	// message is the status message of the resource, which says what a pending resource waits for.
+	message string
 }
 
 // checkDefaultNetworkingReadiness sets the DefaultNetworkingReady condition: True once the default VirtualNetwork,
@@ -1322,19 +1315,6 @@ func (t *task) checkDefaultNetworkingReadiness(ctx context.Context) error {
 		return nil
 	}
 
-	networkClass, err := t.activeNetworkClass(ctx)
-	if err != nil {
-		return err
-	}
-	if networkClass == nil {
-		t.setPending("no NetworkClass is configured")
-		return nil
-	}
-	if networkClass.GetStatus().GetState() != privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY {
-		t.setPending(fmt.Sprintf("the NetworkClass is not READY (current state: %s)",
-			networkClass.GetStatus().GetState()))
-		return nil
-	}
 	if errors.Is(t.defaultNetworkErr, defaultnetworking.ErrNoPoolCapacity) {
 		t.setFailed("no READY IPv4 ExternalIPPool has capacity")
 		return nil
@@ -1345,12 +1325,16 @@ func (t *task) checkDefaultNetworkingReadiness(ctx context.Context) error {
 		return err
 	}
 	var pending, failed []string
+	var pendingReason string
 	for _, resource := range resources {
 		switch {
 		case resource.failed:
 			failed = append(failed, resource.name)
 		case !resource.ready:
 			pending = append(pending, resource.name)
+			if pendingReason == "" && resource.message != "" {
+				pendingReason = fmt.Sprintf("%s: %s", resource.name, resource.message)
+			}
 		}
 	}
 	if len(failed) > 0 {
@@ -1359,6 +1343,9 @@ func (t *task) checkDefaultNetworkingReadiness(ctx context.Context) error {
 	}
 	if len(pending) > 0 {
 		message := fmt.Sprintf("Default networking resources pending: %s", strings.Join(pending, ", "))
+		if pendingReason != "" {
+			message += "; " + pendingReason
+		}
 		if errors.Is(t.defaultNetworkErr, defaultnetworking.ErrNoReadyPool) {
 			message += "; no READY IPv4 ExternalIPPool"
 			t.setPending(message)
@@ -1411,6 +1398,7 @@ func (t *task) listDefaultResources(ctx context.Context) ([]defaultResource, err
 	for _, item := range vns.GetItems() {
 		resource.ready = item.GetStatus().GetState() == privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY
 		resource.failed = item.GetStatus().GetState() == privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED
+		resource.message = item.GetStatus().GetMessage()
 	}
 	result = append(result, resource)
 
@@ -1424,6 +1412,7 @@ func (t *task) listDefaultResources(ctx context.Context) ([]defaultResource, err
 	for _, item := range subnets.GetItems() {
 		resource.ready = item.GetStatus().GetState() == privatev1.SubnetState_SUBNET_STATE_READY
 		resource.failed = item.GetStatus().GetState() == privatev1.SubnetState_SUBNET_STATE_FAILED
+		resource.message = item.GetStatus().GetMessage()
 	}
 	result = append(result, resource)
 
@@ -1437,6 +1426,7 @@ func (t *task) listDefaultResources(ctx context.Context) ([]defaultResource, err
 	for _, item := range groups.GetItems() {
 		resource.ready = item.GetStatus().GetState() == privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY
 		resource.failed = item.GetStatus().GetState() == privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED
+		resource.message = item.GetStatus().GetMessage()
 	}
 	result = append(result, resource)
 
@@ -1454,6 +1444,7 @@ func (t *task) listDefaultResources(ctx context.Context) ([]defaultResource, err
 	for _, item := range externalIPs.GetItems() {
 		resource.ready = item.GetStatus().GetState() == privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED
 		resource.failed = item.GetStatus().GetState() == privatev1.ExternalIPState_EXTERNAL_IP_STATE_FAILED
+		resource.message = item.GetStatus().GetMessage()
 	}
 	result = append(result, resource)
 
@@ -1467,6 +1458,7 @@ func (t *task) listDefaultResources(ctx context.Context) ([]defaultResource, err
 	for _, item := range gateways.GetItems() {
 		resource.ready = item.GetStatus().GetState() == privatev1.NATGatewayState_NAT_GATEWAY_STATE_READY
 		resource.failed = item.GetStatus().GetState() == privatev1.NATGatewayState_NAT_GATEWAY_STATE_FAILED
+		resource.message = item.GetStatus().GetMessage()
 	}
 	result = append(result, resource)
 	return result, nil
@@ -1510,21 +1502,4 @@ func (t *task) remainingDefaults(ctx context.Context) []string {
 		}
 	}
 	return names
-}
-
-// activeNetworkClass returns the deployment NetworkClass, or nil when there is none.
-func (t *task) activeNetworkClass(ctx context.Context) (*privatev1.NetworkClass, error) {
-	response, err := t.r.networkClassesClient.List(ctx, privatev1.NetworkClassesListRequest_builder{
-		Limit: new(int32(2)),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list NetworkClasses: %w", err)
-	}
-	if len(response.GetItems()) > 1 {
-		return nil, errors.New("multiple NetworkClasses are configured")
-	}
-	if len(response.GetItems()) == 0 {
-		return nil, nil
-	}
-	return response.GetItems()[0], nil
 }

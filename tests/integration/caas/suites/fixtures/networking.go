@@ -25,7 +25,6 @@ import (
 	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
-	"google.golang.org/protobuf/proto"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -59,118 +58,95 @@ type cudnStatusList struct {
 	Items []cudnStatusResource `json:"items"`
 }
 
-// ExpectNetworkClassReady waits for the installed manager registrations to resolve.
-func ExpectNetworkClassReady(
+// NetworkManagers names the managers the installed operator is configured with.
+type NetworkManagers struct {
+	Fabric     string
+	Kubernetes string
+}
+
+// ExpectNetworkManagers waits for the installed operator and returns the managers it is
+// configured with. The tenant resources prove that their registrations resolve.
+func ExpectNetworkManagers(
 	ctx SpecContext,
 	environment *harness.Environment,
-) *osacv1.NetworkClass {
+) NetworkManagers {
 	GinkgoHelper()
 
-	var selected *osacv1.NetworkClass
+	var selected NetworkManagers
 
 	Eventually(func(g Gomega) {
-		class, err := findNetworkClass(ctx, environment)
-		g.Expect(err).NotTo(HaveOccurred())
-
-		if err != nil {
-			return
-		}
-
-		selected = class.DeepCopy()
-		ready, message := networkClassReadiness(class)
-		g.Expect(ready).To(BeTrue(), "%s", message)
-
-		if !ready {
-			return
-		}
-
 		deployments, err := environment.Kube.AppsV1().Deployments(environment.Namespace).List(ctx, metav1.ListOptions{})
 		g.Expect(err).NotTo(HaveOccurred())
-
-		if err != nil {
-			return
-		}
 
 		_, operatorSettings, operatorAvailable := findOperatorSettings(deployments.Items)
 		g.Expect(operatorSettings).NotTo(BeNil(), "the OSAC operator deployment must expose controller settings")
 		g.Expect(operatorAvailable).To(BeTrue(), "the OSAC operator deployment must be available")
 
-		if operatorSettings == nil || !operatorAvailable {
-			return
-		}
-
-		provisioningEnabled, parseErr := strconv.ParseBool(operatorSettings["OSAC_PROVISIONING_ENABLED"])
-		g.Expect(parseErr).NotTo(HaveOccurred(), "OSAC_PROVISIONING_ENABLED must be a boolean setting")
-
-		if parseErr != nil {
-			return
-		}
+		provisioningEnabled, err := strconv.ParseBool(operatorSettings["OSAC_PROVISIONING_ENABLED"])
+		g.Expect(err).NotTo(HaveOccurred(), "OSAC_PROVISIONING_ENABLED must be a boolean setting")
 
 		environment.NetworkingEnabled = provisioningEnabled
-		if environment.NetworkingEnabled {
-			g.Expect(class.Status.NetworkManagers).NotTo(BeNil(), "the managers must be resolved when provisioning is enabled")
-			g.Expect(class.Status.NetworkManagers.Fabric).NotTo(BeNil(), "the Fabric Manager must be resolved")
+		selected = NetworkManagers{
+			Fabric:     operatorSettings["OSAC_NETWORKING_FABRIC_MANAGER"],
+			Kubernetes: operatorSettings["OSAC_NETWORKING_K8S_MANAGER"],
+		}
+
+		if provisioningEnabled {
+			g.Expect(selected.Fabric).NotTo(BeEmpty(), "the Fabric Manager must be configured when provisioning is enabled")
 		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
-		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
+		Should(Succeed(), "the operator must be available before tenant networking starts")
 
-	if environment.NetworkingEnabled && selected != nil {
-		expectResolvedNetworkManagers(selected)
+	if environment.NetworkingEnabled {
+		AddReportEntry("Configured networking managers", selected)
 	}
-
-	reportNetworkClass(selected, environment)
 
 	return selected
 }
 
-// ConsumerProfileName names the CI values configuration selected by a NetworkClass.
-func ConsumerProfileName(class *osacv1.NetworkClass, environment *harness.Environment) string {
+// ConsumerProfileName names the CI values configuration selected by the configured managers.
+func ConsumerProfileName(managers NetworkManagers, environment *harness.Environment) string {
 	if environment == nil || !environment.NetworkingEnabled {
 		return "networking-disabled"
 	}
 
 	switch {
-	case class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn":
+	case managers.Fabric == "netris" && managers.Kubernetes == "cudn_evpn":
 		return "netris"
-	case class.Spec.FabricManager == "agentless_net" && class.Spec.K8sManager == "":
+	case managers.Fabric == "agentless_net" && managers.Kubernetes == "":
 		return "agentless-net"
 	default:
-		kubernetesManager := class.Spec.K8sManager
+		kubernetesManager := managers.Kubernetes
 		if kubernetesManager == "" {
 			kubernetesManager = "no-kubernetes-manager"
 		}
 
-		return fmt.Sprintf("%s-%s", class.Spec.FabricManager, kubernetesManager)
+		return fmt.Sprintf("%s-%s", managers.Fabric, kubernetesManager)
 	}
 }
 
 // ExpectSupportedConsumerProfile fails when consumer tests would silently skip an unknown manager pair.
-func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, environment *harness.Environment) {
+func ExpectSupportedConsumerProfile(managers NetworkManagers, environment *harness.Environment) {
 	GinkgoHelper()
-
-	if class == nil {
-		Fail("consumer suites require one ready NetworkClass")
-		return
-	}
 
 	if !environment.NetworkingEnabled {
 		return
 	}
 
-	supported := (class.Spec.FabricManager == "netris" &&
-		(class.Spec.K8sManager == "cudn_evpn" || class.Spec.K8sManager == "")) ||
-		(class.Spec.FabricManager == "agentless_net" && class.Spec.K8sManager == "")
+	supported := (managers.Fabric == "netris" &&
+		(managers.Kubernetes == "cudn_evpn" || managers.Kubernetes == "")) ||
+		(managers.Fabric == "agentless_net" && managers.Kubernetes == "")
 
 	Expect(supported).To(
 		BeTrue(),
 		"no consumer integration coverage is defined for fabric manager %q and Kubernetes manager %q",
-		class.Spec.FabricManager, class.Spec.K8sManager)
+		managers.Fabric, managers.Kubernetes)
 }
 
 // SupportsVMaaSNetworkProfile reports whether this manager pair has VMaaS coverage.
-func SupportsVMaaSNetworkProfile(class *osacv1.NetworkClass, environment *harness.Environment) bool {
-	return environment != nil && environment.NetworkingEnabled && class != nil &&
-		class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn"
+func SupportsVMaaSNetworkProfile(managers NetworkManagers, environment *harness.Environment) bool {
+	return environment != nil && environment.NetworkingEnabled &&
+		managers.Fabric == "netris" && managers.Kubernetes == "cudn_evpn"
 }
 
 // SupportsVMaaSConsumer waits for the tenant StorageClass mapping after its tier has been created.
@@ -178,11 +154,11 @@ func SupportsVMaaSConsumer(
 	ctx context.Context,
 	environment *harness.Environment,
 	tenantID string,
-	class *osacv1.NetworkClass,
+	managers NetworkManagers,
 ) (bool, error) {
 	GinkgoHelper()
 
-	if !SupportsVMaaSNetworkProfile(class, environment) {
+	if !SupportsVMaaSNetworkProfile(managers, environment) {
 		return false, nil
 	}
 
@@ -262,104 +238,17 @@ func tenantVMaaSStorageClassReady(
 	return false, lastObserved, nil
 }
 
-// findNetworkClass reads the single NetworkClass owned by the CaaS installation.
-func findNetworkClass(ctx SpecContext, environment *harness.Environment) (*osacv1.NetworkClass, error) {
-	var classes osacv1.NetworkClassList
-
-	if err := environment.Client.List(ctx, &classes, client.InNamespace(environment.Namespace)); err != nil {
-		return nil, err
-	}
-
-	if len(classes.Items) != 1 {
-		return nil, fmt.Errorf("expected exactly one NetworkClass, found %d", len(classes.Items))
-	}
-
-	return &classes.Items[0], nil
-}
-
-// networkClassReadiness returns the Ready condition and useful polling detail.
-func networkClassReadiness(class *osacv1.NetworkClass) (bool, string) {
-	for _, condition := range class.Status.Conditions {
-		if condition.Type == "Ready" {
-			return condition.Status == metav1.ConditionTrue,
-				fmt.Sprintf("NetworkClass is %s: %s", condition.Reason, condition.Message)
-		}
-	}
-
-	return false, "NetworkClass has no Ready condition"
-}
-
-// expectResolvedNetworkManagers checks resolved registrations against the class spec.
-func expectResolvedNetworkManagers(class *osacv1.NetworkClass) {
-	managers := class.Status.NetworkManagers
-	Expect(managers).NotTo(BeNil())
-	Expect(managers.Fabric).NotTo(BeNil())
-	Expect(managers.Fabric.Name).To(Equal(class.Spec.FabricManager))
-
-	if class.Spec.K8sManager == "" {
-		Expect(managers.Kubernetes).To(BeNil())
-		return
-	}
-
-	Expect(managers.Kubernetes).NotTo(BeNil())
-	Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
-}
-
-// ExpectReportedNetworkManagers waits until the fulfillment NetworkClass reports the managers of the hub CR: the
-// deployed operator copies every role, and leaves out a role the CR does not record.
-func ExpectReportedNetworkManagers(ctx SpecContext, tool *fulfillmentit.Tool, class *osacv1.NetworkClass) {
+// ExpectReportedNetworkManagers checks that the private capabilities report the managers the operator is configured with.
+func ExpectReportedNetworkManagers(ctx SpecContext, tool *fulfillmentit.Tool, managers NetworkManagers) {
 	GinkgoHelper()
 
-	expected := &privatev1.NetworkManagers{}
-	reference := func(manager *osacv1.NetworkManagerRef) *privatev1.NetworkManager {
-		if manager == nil {
-			return nil
-		}
+	response, err := privatev1.NewCapabilitiesClient(tool.InternalView().AdminConn()).
+		Get(ctx, privatev1.CapabilitiesGetRequest_builder{}.Build())
+	Expect(err).NotTo(HaveOccurred())
 
-		return privatev1.NetworkManager_builder{
-			Name: manager.Name, AnsibleRole: manager.AnsibleRole, Cluster: manager.Cluster,
-		}.Build()
-	}
-
-	if managers := class.Status.NetworkManagers; managers != nil {
-		expected = privatev1.NetworkManagers_builder{
-			Fabric:              reference(managers.Fabric),
-			Kubernetes:          reference(managers.Kubernetes),
-			SecondaryKubernetes: reference(managers.SecondaryKubernetes),
-		}.Build()
-	}
-
-	classes := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-
-	Eventually(func(g Gomega) {
-		response, err := classes.List(ctx, privatev1.NetworkClassesListRequest_builder{}.Build())
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(response.GetItems()).To(HaveLen(1))
-
-		reported := response.GetItems()[0].GetStatus().GetNetworkManagers()
-		if reported == nil {
-			reported = &privatev1.NetworkManagers{}
-		}
-
-		g.Expect(proto.Equal(reported, expected)).To(BeTrue(), "reported %v, the CR records %v", reported, expected)
-	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
-		Should(Succeed(), "fulfillment must report the managers the operator resolved")
-}
-
-// reportNetworkClass records the installed manager choices in the test report.
-func reportNetworkClass(class *osacv1.NetworkClass, environment *harness.Environment) {
-	if environment.NetworkingEnabled && class != nil && class.Status.NetworkManagers != nil {
-		resolved := map[string]string{}
-		if manager := class.Status.NetworkManagers.Fabric; manager != nil {
-			resolved["fabric"] = manager.Name
-		}
-
-		if manager := class.Status.NetworkManagers.Kubernetes; manager != nil {
-			resolved["kubernetes"] = manager.Name
-		}
-
-		AddReportEntry("Resolved networking managers", resolved)
-	}
+	installation := response.GetNetworking().GetInstallation()
+	Expect(installation.GetFabricManager()).To(Equal(managers.Fabric))
+	Expect(installation.GetK8SManager()).To(Equal(managers.Kubernetes))
 }
 
 // ExpectServiceControllers checks controller availability against installed service settings.
@@ -457,7 +346,8 @@ func controllerSettings(environment []corev1.EnvVar) map[string]string {
 	settings := map[string]string{}
 
 	for _, variable := range environment {
-		if strings.HasPrefix(variable.Name, "OSAC_ENABLE_") || variable.Name == "OSAC_PROVISIONING_ENABLED" {
+		if strings.HasPrefix(variable.Name, "OSAC_ENABLE_") || variable.Name == "OSAC_PROVISIONING_ENABLED" ||
+			strings.HasPrefix(variable.Name, "OSAC_NETWORKING_") {
 			settings[variable.Name] = variable.Value
 		}
 	}
@@ -553,7 +443,7 @@ func ExpectTenantNetworkJobs(
 	executions *awx.Installation,
 	pods *awx.JobPodObserver,
 	tenantID string,
-	class *osacv1.NetworkClass,
+	selected NetworkManagers,
 ) int {
 	GinkgoHelper()
 
@@ -567,7 +457,7 @@ func ExpectTenantNetworkJobs(
 		expectTenantDefaultNetworkResourceKinds(g, resources, environment)
 
 		if environment.NetworkingEnabled {
-			expectTenantNetworkResourceManagers(g, resources, class)
+			expectTenantNetworkResourceManagers(g, resources, selected)
 		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "tenant default networking resources must be created")
@@ -584,11 +474,11 @@ func ExpectTenantNetworkJobs(
 
 	agentlessVLAN := 0
 
-	if environment.NetworkingEnabled && class.Spec.FabricManager == "netris" {
+	if environment.NetworkingEnabled && selected.Fabric == "netris" {
 		ExpectNetrisFixtureState(ctx, environment, resources)
 	}
 
-	if environment.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
+	if environment.NetworkingEnabled && selected.Fabric == "agentless_net" {
 		agentlessVLAN = ExpectAgentlessFixtureState(ctx, resources)
 	}
 
@@ -672,7 +562,7 @@ func ExpectNetworkProviderCleanup(
 	ctx SpecContext,
 	environment *harness.Environment,
 	executions *awx.Installation,
-	class *osacv1.NetworkClass,
+	managers NetworkManagers,
 	resources []osacv1.NetworkResourceObject,
 	agentlessVLAN int,
 ) {
@@ -682,18 +572,13 @@ func ExpectNetworkProviderCleanup(
 		return
 	}
 
-	if class == nil {
-		Fail("cannot verify provider cleanup without a NetworkClass")
-		return
-	}
-
-	switch class.Spec.FabricManager {
+	switch managers.Fabric {
 	case "netris":
 		ExpectNetrisFixtureCleanup(ctx, environment, resources)
 	case "agentless_net":
 		ExpectAgentlessFixtureCleanup(ctx, resources, agentlessVLAN)
 	default:
-		Fail(fmt.Sprintf("cannot verify cleanup for unsupported fabric %q", class.Spec.FabricManager))
+		Fail(fmt.Sprintf("cannot verify cleanup for unsupported fabric %q", managers.Fabric))
 	}
 }
 
@@ -931,26 +816,26 @@ func networkDeleteTask(resource osacv1.NetworkResourceObject) (string, bool) {
 func expectTenantNetworkResourceManagers(
 	g Gomega,
 	resources []osacv1.NetworkResourceObject,
-	class *osacv1.NetworkClass,
+	selected NetworkManagers,
 ) {
 	for _, resource := range resources {
 		managers := resource.GetNetworkManagers()
 		g.Expect(managers).NotTo(BeNil(), "%s must record its selected managers", resource.GetName())
 		g.Expect(managers.Fabric).NotTo(BeNil())
-		g.Expect(managers.Fabric.Name).To(Equal(class.Spec.FabricManager))
+		g.Expect(managers.Fabric.Name).To(Equal(selected.Fabric))
 
-		if class.Spec.K8sManager == "" {
+		if selected.Kubernetes == "" {
 			g.Expect(managers.Kubernetes).To(BeNil())
 			continue
 		}
 
-		if class.Spec.K8sManager == "cudn_evpn" && cudnEvpnHasNoTask(resource) {
+		if selected.Kubernetes == "cudn_evpn" && cudnEvpnHasNoTask(resource) {
 			g.Expect(managers.Kubernetes).To(BeNil(), "%T has no cudn_evpn task", resource)
 			continue
 		}
 
 		g.Expect(managers.Kubernetes).NotTo(BeNil())
-		g.Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
+		g.Expect(managers.Kubernetes.Name).To(Equal(selected.Kubernetes))
 	}
 }
 
@@ -1778,20 +1663,20 @@ func DefaultNetworkResources(
 	return resources, nil
 }
 
-// ExpectResourceManagers confirms each tenant resource uses its immutable NetworkClass selection.
-func ExpectResourceManagers(resource osacv1.NetworkResourceObject, class *osacv1.NetworkClass) {
+// ExpectResourceManagers confirms each tenant resource records the configured managers.
+func ExpectResourceManagers(resource osacv1.NetworkResourceObject, selected NetworkManagers) {
 	GinkgoHelper()
 
 	managers := resource.GetNetworkManagers()
 	Expect(managers).NotTo(BeNil(), "%s must record its selected managers", resource.GetName())
 	Expect(managers.Fabric).NotTo(BeNil())
-	Expect(managers.Fabric.Name).To(Equal(class.Spec.FabricManager))
+	Expect(managers.Fabric.Name).To(Equal(selected.Fabric))
 
-	if class.Spec.K8sManager == "" {
+	if selected.Kubernetes == "" {
 		Expect(managers.Kubernetes).To(BeNil())
 		return
 	}
 
 	Expect(managers.Kubernetes).NotTo(BeNil())
-	Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
+	Expect(managers.Kubernetes.Name).To(Equal(selected.Kubernetes))
 }

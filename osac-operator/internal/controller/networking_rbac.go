@@ -22,9 +22,6 @@ package controller
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=virtualnetworks;subnets;securitygroups;externalippools;externalips;externalipattachments;natgateways;fabricdomains;networkattachments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=virtualnetworks/status;subnets/status;securitygroups/status;externalippools/status;externalips/status;externalipattachments/status;natgateways/status;fabricdomains/status;networkattachments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=virtualnetworks/finalizers;subnets/finalizers;securitygroups/finalizers;externalippools/finalizers;externalips/finalizers;externalipattachments/finalizers;natgateways/finalizers;fabricdomains/finalizers;networkattachments/finalizers,verbs=update
-// +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses/finalizers,verbs=update
 //
 // The networking resource controllers read the target workloads of
 // NetworkAttachments and ExternalIPAttachments, and the namespace of an

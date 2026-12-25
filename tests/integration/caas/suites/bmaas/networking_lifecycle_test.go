@@ -24,12 +24,12 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 		DeferCleanup(pods.Close)
 
 		scenarioID := "bmaas-standalone-lifecycle"
-		if networkClass.Spec.FabricManager == "agentless_net" {
+		if managers.Fabric == "agentless_net" {
 			scenarioID = "bmaas-agentless-lifecycle"
 		}
 
 		if !environment.NetworkingEnabled ||
-			(networkClass.Spec.FabricManager != "netris" && networkClass.Spec.FabricManager != "agentless_net") {
+			(managers.Fabric != "netris" && managers.Fabric != "agentless_net") {
 			Skip("standalone BMaaS lifecycle requires networking-enabled Netris or AgentlessNet")
 		}
 
@@ -41,7 +41,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.ExpectNetworkProviderCleanup(
-				cleanupCtx, environment, executions, networkClass, providerResources, agentlessVLAN,
+				cleanupCtx, environment, executions, managers, providerResources, agentlessVLAN,
 			)
 		})
 
@@ -68,7 +68,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 
 		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 		providerResources = append(providerResources, hubSubnet)
-		if networkClass.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
 		}
 
@@ -89,11 +89,11 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 
 		By("checking provider network state before the BMI attachment moves its switch port")
 
-		if networkClass.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
-		if networkClass.Spec.FabricManager == "agentless_net" {
+		if managers.Fabric == "agentless_net" {
 			// Each process owns two adjacent worker ports, starting at swp4 for p1.
 			firstOwnedPort := 2*GinkgoParallelProcess() + 2
 			agentlessPorts = []string{
@@ -144,11 +144,11 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 		Expect(ready.GetStatus().GetNetworkAttachmentStatuses()[0].GetIpAddress()).
 			To(Equal(attachment.Status.DHCPLease.IPAddress))
 
-		if networkClass.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			fixtures.ExpectNetrisAttachmentPortAttached(ctx, environment, hubSubnet, hostName)
 		}
 
-		if networkClass.Spec.FabricManager == "agentless_net" {
+		if managers.Fabric == "agentless_net" {
 			selectedAgentlessPort := ""
 
 			for index, host := range defaultGroup.Inventory.Hosts {
@@ -175,11 +175,11 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 		)
 		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.BareMetalDeletePlaybook, pods)
 
-		if networkClass.Spec.FabricManager == "netris" {
+		if managers.Fabric == "netris" {
 			fixtures.ExpectNetrisAttachmentPortReturned(ctx, environment, hostName)
 		}
 
-		if networkClass.Spec.FabricManager == "agentless_net" {
+		if managers.Fabric == "agentless_net" {
 			if len(agentlessPorts) == 1 && agentlessPorts[0] != "" {
 				fixtures.ExpectAgentlessAccessPortsVLAN(ctx, agentlessPorts, 30)
 			}
@@ -190,7 +190,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(networkClass, environment),
+			"profile":     fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id": scenarioID,
 			"entrypoints": []string{
 				"apply_network_attachment", "query_dhcp_lease", "delete_network_attachment",
@@ -198,7 +198,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 			"bare_metal_instance_id": bmi.GetId(),
 			"network_attachment":     attachment.GetName(),
 			"dhcp_ip":                attachment.Status.DHCPLease.IPAddress,
-			"fabric":                 networkClass.Spec.FabricManager,
+			"fabric":                 managers.Fabric,
 			"inventory_group":        defaultGroup.Name,
 		})
 	}, SpecTimeout(35*time.Minute))

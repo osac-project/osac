@@ -39,7 +39,7 @@ capabilities:  # informational only here -- see the `capabilities` field note be
 **Fields:**
 - `fabric_manager`/`k8s_manager` — at least one required for `template_type: network`; informational, matches the registration `name` and the role directory name
 - `template_type` — `network`, `compute`, or `cluster`
-- `capabilities` — informational only for `template_type: network` roles; not published anywhere (NetworkClass creation happens via osac-installer's Helm chart, independent of this file)
+- `capabilities` — informational only for `template_type: network` roles; not published anywhere (the installer's registration ConfigMap declares the manager's capabilities, independent of this file)
 
 **Note:** Use underscores (`_`), not hyphens (`-`), in role names and `fabric_manager`/`k8s_manager`. Network roles are registered by a registration ConfigMap (`ansible_role`), not by `meta/osac.yaml`.
 

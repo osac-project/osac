@@ -58,6 +58,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/metrics"
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
@@ -259,6 +260,7 @@ func Cmd() *cobra.Command {
 	)
 	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	billing.AddFlags(flags)
+	networkingsettings.AddFlags(flags, &runner.args.networking)
 	pricing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
@@ -298,6 +300,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		networking                    networkingsettings.Flags
 		subscriptionNamespace         string
 	}
 }
@@ -332,6 +335,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
 	}
+	networking, err := networkingsettings.Parse(c.args.networking)
+	if err != nil {
+		return err
+	}
 	catalogOptions, err := pricing.LoadOptions(cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to load catalog pricing options: %w", err)
@@ -344,6 +351,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		ExcludedIPv4CIDRs:   excludedIPv4CIDRs,
 		BareMetalEnabled:    c.args.services.BMaaS,
 		QuotaEnabled:        c.args.services.Quota,
+		Networking:          networking,
 	}
 
 	// Publish the installation's networking settings before building any server. The quota
@@ -516,10 +524,8 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// that the installation doesn't support:
 	c.logger.InfoContext(ctx, "Checking installation settings")
 	err = startup.CheckInstallationSettings(ctx, c.logger, dbPool, startup.InstallationSettings{
-		ProvisioningEnabled: networkingSettings.ProvisioningEnabled,
-		EnabledServices:     c.args.services.EnabledServices(),
-		Release:             version.Get(),
-		ExcludedIPv4CIDRs:   networkingSettings.ExcludedIPv4CIDRs,
+		EnabledServices: c.args.services.EnabledServices(),
+		Release:         version.Get(),
 	})
 	if err != nil {
 		return err
@@ -964,6 +970,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	capabilitiesServer, err := servers.NewCapabilitiesServer().
 		SetLogger(c.logger).
 		SetServiceFlags(c.args.services).
+		SetNetworkingSettings(networkingSettings).
 		AddAutnTrustedTokenIssuers(c.args.trustedTokenIssuers...).
 		Build()
 	if err != nil {
@@ -974,7 +981,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	privateCapabilitiesServer, err := servers.NewPrivateCapabilitiesServer().
 		SetLogger(c.logger).
 		SetServiceFlags(c.args.services).
-		SetNetworkingProvisioningEnabled(networkingSettings.ProvisioningEnabled).
+		SetNetworkingSettings(networkingSettings).
 		AddAuthnTrustedTokenIssuers(c.args.trustedTokenIssuers...).
 		Build()
 	if err != nil {
@@ -982,8 +989,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	// filterable-resource-exempt: static introspection endpoint, no List RPC or CEL filter field
 	privatev1.RegisterCapabilitiesServer(grpcServer, privateCapabilitiesServer)
-	// filterable-resource-exempt: installation settings has only a Get RPC, with no CEL filter field
-	privatev1.RegisterInstallationSettingsServer(grpcServer, &installationSettingsServer{store: dbPool})
 
 	// Create the runtime scheme for typed OSAC API objects:
 	hubScheme, err := hubscheme.NewHub()

@@ -390,7 +390,7 @@ To create a dedicated class, follow [Step 3a](#step-3a-dedicated-tenant-storagec
 
 ### Networking CRDs must be applied when upgrading
 
-The networking CRDs (`VirtualNetwork`, `Subnet`, `SecurityGroup`, `NetworkClass`,
+The networking CRDs (`VirtualNetwork`, `Subnet`, `SecurityGroup`,
 `NetworkAttachment`, and the external IP, NAT gateway, and FabricDomain CRDs) are part of
 the OSAC operator. If you are upgrading an existing deployment that
 predates this work, these CRDs will not exist on your cluster and the operator will fail to

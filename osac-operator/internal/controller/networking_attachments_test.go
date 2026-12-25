@@ -115,12 +115,12 @@ var _ = Describe("ExternalIPPool and ExternalIP controllers", func() {
 	)
 	BeforeEach(func() {
 		h = newNetHarness(true)
-		pools = &ExternalIPPoolReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		pools = &ExternalIPPoolReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		eips = &ExternalIPReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
 	})
 
 	It("creates a pool on the Fabric Manager only, without tenant, and deletes it after its ExternalIPs", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		pool := &v1alpha1.ExternalIPPool{ObjectMeta: h.meta(kindExternalIPPool, "pool-1"),
 			Spec: v1alpha1.ExternalIPPoolSpec{CIDRs: []string{"198.51.100.0/24"}, IPFamily: "IPv4"}}
 		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
@@ -676,12 +676,12 @@ var _ = Describe("FabricDomain controller", func() {
 	}
 	BeforeEach(func() {
 		h = newNetHarness(true)
-		r = &FabricDomainReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r = &FabricDomainReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		h.readyVirtualNetwork("vn-1", true)
 	})
 
 	It("fails without a job when east-west Ethernet is not enabled", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		fd := newDomain()
 		reconcileNet(r, fd)
 		Expect(expectReady(fd, metav1.ConditionFalse, v1alpha1.ReasonFailed).Message).To(Equal(msgEastWestNotEnabled))
@@ -689,7 +689,7 @@ var _ = Describe("FabricDomain controller", func() {
 	})
 
 	It("creates the domain and records backend_id", func() {
-		h.networkClass(true, true)
+		h.registerManagers(true, true)
 		fd := newDomain()
 		reconcileNet(r, fd)
 		launch := h.aap.latest(networktask.CreateFabricDomain, netFabric)

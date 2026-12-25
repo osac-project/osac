@@ -27,7 +27,6 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		subnetID := uuid.NewString()
 		userSecurityGroupID := uuid.NewString()
 		autoSecurityGroupID := uuid.NewString()
-		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
 		_, err = server.subnetsDao.Create().SetObject(privatev1.Subnet_builder{
 			Id: subnetID,
 			Metadata: privatev1.Metadata_builder{
@@ -281,7 +280,6 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		clusterID := uuid.NewString()
 		subnetID := uuid.NewString()
 		autoSecurityGroupID := uuid.NewString()
-		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
 		_, err = server.subnetsDao.Create().SetObject(privatev1.Subnet_builder{
 			Id: subnetID,
 			Metadata: privatev1.Metadata_builder{

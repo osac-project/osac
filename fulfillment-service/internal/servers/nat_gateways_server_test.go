@@ -74,18 +74,11 @@ var _ = Describe("Public NAT gateways server", func() {
 			vnDao             *dao.GenericDAO[*privatev1.VirtualNetwork]
 			externalIPPoolDao *dao.GenericDAO[*privatev1.ExternalIPPool]
 			externalIPDao     *dao.GenericDAO[*privatev1.ExternalIP]
-			networkClassDao   *dao.GenericDAO[*privatev1.NetworkClass]
 			sharedPool        *privatev1.ExternalIPPool
-			// sharedNetworkClass memoizes the NetworkClass fixture across multiple
-			// createVirtualNetwork calls within a single It: the one-NetworkClass-per-deployment
-			// invariant (OSAC-4073) means only one non-deleted NetworkClass can exist in the
-			// (per-It) test database at a time.
-			sharedNetworkClass *privatev1.NetworkClass
 		)
 
 		BeforeEach(func() {
 			var err error
-			sharedNetworkClass = nil
 
 			publicServer, err = NewNATGatewaysServer().
 				SetLogger(logger).
@@ -112,13 +105,6 @@ var _ = Describe("Public NAT gateways server", func() {
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			networkClassDao, err = dao.NewGenericDAO[*privatev1.NetworkClass]().
-				SetLogger(logger).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-			_ = networkClassDao
-
 			poolResp, err := externalIPPoolDao.Create().SetObject(
 				privatev1.ExternalIPPool_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -140,24 +126,6 @@ var _ = Describe("Public NAT gateways server", func() {
 		})
 
 		createVirtualNetwork := func() string {
-			if sharedNetworkClass == nil {
-				ncResp, err := reuseNetworkClassDAO.Create().SetObject(
-					privatev1.NetworkClass_builder{
-						FabricManager: "netris",
-						Metadata: privatev1.Metadata_builder{
-							Tenant: auth.SharedTenant,
-							Name:   fmt.Sprintf("test-%s", uuid.NewString()[:8]),
-						}.Build(),
-						Status: privatev1.NetworkClassStatus_builder{
-							State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-							Hub:   "network-hub-a",
-						}.Build(),
-					}.Build(),
-				).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
-				sharedNetworkClass = ncResp.GetObject()
-			}
-
 			resp, err := vnDao.Create().SetObject(
 				privatev1.VirtualNetwork_builder{
 					Metadata: privatev1.Metadata_builder{

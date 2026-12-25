@@ -39,6 +39,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
@@ -1999,25 +2000,26 @@ const (
 )
 
 // syncWorkerSecurityGroupsUnfilteredCondition records the informational
-// WorkerSecurityGroupsUnfiltered condition. The Fabric Manager declares, through
-// the ready NetworkClass status, whether physical worker-port SecurityGroups are
-// a no-op. The condition is set True only when provider networking is enabled and
-// the capability is declared; it is removed otherwise and never gates readiness
-// or DEGRADED state.
+// WorkerSecurityGroupsUnfiltered condition. The Fabric Manager's registration
+// declares whether physical worker-port SecurityGroups are a no-op. The
+// condition is set True only when provider networking is enabled and the
+// capability is declared; it is removed otherwise, also while the managers do
+// not resolve, and never gates readiness or DEGRADED state.
 func (r *ClusterOrderReconciler) syncWorkerSecurityGroupsUnfilteredCondition(
 	ctx context.Context, instance *v1alpha1.ClusterOrder,
 ) error {
 	conditionType := string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered)
-	if r.Engine == nil || !r.Engine.ProvisioningEnabled() {
+	if r.Engine == nil || !r.Engine.ProvisioningEnabled() || r.Managers == nil {
 		apimeta.RemoveStatusCondition(&instance.Status.Conditions, conditionType)
 		return nil
 	}
-	networkClass, err := readyNetworkClass(ctx, r.Client, r.NetworkingNamespace, true)
+	managers, err := r.Managers.Resolve(ctx)
 	if err != nil {
-		return err
+		// The networking resources report the reason; a registration event
+		// re-queues the ClusterOrder.
+		ctrllog.FromContext(ctx).Info("network managers are not resolved", "reason", err.Error())
 	}
-	if networkClass == nil || networkClass.Status.SecurityGroupPhysicalNoop == nil ||
-		!*networkClass.Status.SecurityGroupPhysicalNoop {
+	if err != nil || !managers.SecurityGroupPhysicalNoop() {
 		apimeta.RemoveStatusCondition(&instance.Status.Conditions, conditionType)
 		return nil
 	}

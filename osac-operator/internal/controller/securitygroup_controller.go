@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -34,6 +35,11 @@ import (
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 )
 
+// msgICMPUnsupported fails a SecurityGroup with an icmp rule that the
+// managers cannot apply; updating the rule to protocol all recovers.
+const msgICMPUnsupported = "%s rule at index %d: protocol icmp is not supported by this deployment's " +
+	"network managers; use protocol all, which includes ICMP"
+
 // msgSecurityGroupUpdating is the Ready message of a READY SecurityGroup whose rule
 // update has not started its first job yet (Unified design, Status).
 const msgSecurityGroupUpdating = "Updating"
@@ -46,6 +52,9 @@ type SecurityGroupReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
 	NetworkingNamespace string
+	// Managers resolves the installation's network managers; icmp rules need
+	// every manager to declare security_group_icmp.
+	Managers *ManagerResolver
 }
 
 // Reconcile advances the create, rule update or delete of a SecurityGroup.
@@ -125,19 +134,34 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		networktask.SetProvisioningDisabled(sg, networktask.CreateSecurityGroup)
 		return ctrl.Result{}, store()
 	}
+	if securityGroupRulesStored(sg) {
+		// Check the rules the next job launches with; rules waiting for a
+		// running job are checked once they are stored.
+		if direction, index := firstICMPRule(sg.Spec); index >= 0 {
+			res, err := r.Managers.Resolve(ctx)
+			if err != nil {
+				networktask.SetProgressing(sg, waitingForManagers(err))
+				return waitResult(), nil
+			}
+			if !res.SecurityGroupICMP() {
+				networktask.SetFailed(sg, fmt.Sprintf(msgICMPUnsupported, direction, index))
+				return ctrl.Result{}, nil
+			}
+		}
+	}
 	ready := meta.FindStatusCondition(sg.Status.Conditions, v1alpha1.NetworkConditionReady)
 	updating := ready != nil && ready.Reason == v1alpha1.ReasonUpdating
 	out, done, err := runTasks(ctx, r.Engine, sg,
 		func() (networktask.Request, bool) {
 			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerFabric, input)
 			req.BeforeLaunch = store
-			// A standalone NetworkClass runs only the Kubernetes create.
+			// A standalone installation runs only the Kubernetes create.
 			return req, hasFabric(sg)
 		},
 		func() (networktask.Request, bool) {
 			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, input)
 			// The Fabric create stores the input before the first status write.
-			// A standalone NetworkClass runs no Fabric create, so this one does.
+			// A standalone installation runs no Fabric create, so this one does.
 			if !hasFabric(sg) {
 				req.BeforeLaunch = store
 			}
@@ -153,7 +177,7 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		return ctrl.Result{}, nil
 	case out.Failed():
 		// A final failure of the Fabric run means no Kubernetes run of this
-		// input. A standalone NetworkClass records no Fabric Manager, so its
+		// input. A standalone installation records no Fabric Manager, so its
 		// Kubernetes run is the one that failed.
 		if hasFabric(sg) {
 			networktask.Cancel(sg, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes)
@@ -166,6 +190,16 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		reportOutcome(sg, out)
 	}
 	return outcomeResult(out), nil
+}
+
+// firstICMPRule returns the direction and index of the first icmp rule, or
+// an index of -1 when there is none.
+func firstICMPRule(spec v1alpha1.SecurityGroupSpec) (string, int) {
+	isICMP := func(rule v1alpha1.SecurityRule) bool { return rule.Protocol == v1alpha1.SecurityGroupProtocolICMP }
+	if index := slices.IndexFunc(spec.IngressRules, isICMP); index >= 0 {
+		return "ingress", index
+	}
+	return "egress", slices.IndexFunc(spec.EgressRules, isICMP)
 }
 
 func updatingMessage(out networktask.Outcome) string {

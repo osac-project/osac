@@ -197,7 +197,7 @@ func (s *PrivateSecurityGroupsServer) prepareCreate(ctx context.Context, group *
 	if err := validateSecurityRules(spec); err != nil {
 		return err
 	}
-	if err := s.rejectUnsupportedICMP(ctx, spec); err != nil {
+	if err := s.rejectUnsupportedICMP(spec); err != nil {
 		return err
 	}
 	if group.GetMetadata().GetAnnotations() == nil {
@@ -274,7 +274,7 @@ func (s *PrivateSecurityGroupsServer) applyRuleUpdate(ctx context.Context,
 	if err := validateSecurityRules(candidate.GetSpec()); err != nil {
 		return err
 	}
-	if err := s.rejectUnsupportedICMP(ctx, candidate.GetSpec()); err != nil {
+	if err := s.rejectUnsupportedICMP(candidate.GetSpec()); err != nil {
 		return err
 	}
 	if securityGroupRulesEqual(current, candidate) {
@@ -389,32 +389,11 @@ func firstICMPRule(spec *privatev1.SecurityGroupSpec) (string, int) {
 	return "egress", slices.IndexFunc(spec.GetEgress(), isICMP)
 }
 
-// acceptsICMPRules reports whether SecurityGroup rules can use protocol icmp. A recorded capability decides. Without
-// one no manager was resolved: with provider networking disabled the rules are only stored, and otherwise the
-// capability is absent.
-func acceptsICMPRules(status *privatev1.NetworkClassStatus, provisioningEnabled bool) bool {
-	if status.HasSecurityGroupIcmp() {
-		return status.GetSecurityGroupIcmp()
-	}
-	return !provisioningEnabled
-}
-
-// rejectUnsupportedICMP rejects icmp rules on a NetworkClass whose managers cannot apply them. The cudn_evpn manager
-// keeps its own final error as a safety net.
-func (s *PrivateSecurityGroupsServer) rejectUnsupportedICMP(ctx context.Context,
-	spec *privatev1.SecurityGroupSpec) error {
+// rejectUnsupportedICMP rejects icmp rules when the network managers of the installation cannot apply them. The operator
+// checks the managers' own declaration too, as a safety net.
+func (s *PrivateSecurityGroupsServer) rejectUnsupportedICMP(spec *privatev1.SecurityGroupSpec) error {
 	direction, index := firstICMPRule(spec)
-	if index < 0 {
-		return nil
-	}
-	nc, err := findSingletonNetworkClass(ctx, s.guards.networkClasses)
-	if err != nil {
-		return grpcstatus.Error(grpccodes.Internal, "failed to find the NetworkClass")
-	}
-	if nc == nil {
-		return grpcstatus.Error(grpccodes.FailedPrecondition, "no NetworkClass is configured")
-	}
-	if acceptsICMPRules(nc.GetStatus(), s.settings.ProvisioningEnabled) {
+	if index < 0 || s.settings.acceptsICMPRules() {
 		return nil
 	}
 	return grpcstatus.Errorf(grpccodes.InvalidArgument, securityGroupICMPMessage, direction, index)

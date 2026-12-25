@@ -31,6 +31,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -143,8 +144,8 @@ func rejectDeleteIfReferenced[O lifecycleResource](
 // order, so concurrent requests can't deadlock:
 //
 //  1. Tenant (lockTenantForCreate).
-//  2. NetworkClass (lockNetworkClass): shared for VirtualNetwork and Cluster creates, exclusive for ExternalIPPool
-//     creates and address plan writes.
+//  2. Networking CIDRs advisory lock (lockNetworkingCIDRs): shared for VirtualNetwork and Cluster creates, exclusive
+//     for ExternalIPPool creates.
 //  3. Cluster, then its NetworkAttachment Subnet; for creates and updates that
 //     also take the network parents, VirtualNetwork precedes Subnet.
 //  4. ExternalIPPool, then ExternalIP.
@@ -309,52 +310,26 @@ func lockTenantForCreate(ctx context.Context, tenant string) error {
 	return lockTenantRow(ctx, nil, tenant)
 }
 
-// lockNetworkClass finds the deployment NetworkClass, including one being deleted, and locks its record: exclusively
-// when exclusive is true, shared otherwise. It returns nil when there is no NetworkClass.
-func lockNetworkClass(ctx context.Context, networkClassDao *dao.GenericDAO[*privatev1.NetworkClass],
-	exclusive bool) (*privatev1.NetworkClass, error) {
-	response, err := networkClassDao.List().SetLimit(2).Do(ctx)
-	if err != nil {
-		return nil, grpcstatus.Error(grpccodes.Internal, "failed to find the NetworkClass")
-	}
-	if len(response.GetItems()) == 0 {
-		return nil, nil
-	}
-	if len(response.GetItems()) > 1 {
-		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, errMultipleActiveNetworkClasses.Error())
-	}
-	request := networkClassDao.Get().SetId(response.GetItems()[0].GetId())
-	if exclusive {
-		request.SetLock(true)
-	} else {
-		request.SetShareLock(true)
-	}
-	locked, err := request.Do(ctx)
-	if err != nil {
-		return nil, translateLifecycleError(err)
-	}
-	return locked.GetObject(), nil
-}
+// networkingCIDRsLockKey is the key of the transaction-scoped Postgres advisory lock that serializes the CIDR overlap
+// checks between ExternalIPPool creates and VirtualNetwork and Cluster creates.
+const networkingCIDRsLockKey = `hashtextextended('osac/networking-cidrs', 0)`
 
-// requireReadyNetworkClass locks the NetworkClass and checks the gate that VirtualNetwork, ExternalIPPool and Cluster
-// creates share: the NetworkClass exists, is READY and isn't being deleted.
-func requireReadyNetworkClass(ctx context.Context, networkClassDao *dao.GenericDAO[*privatev1.NetworkClass],
-	exclusive bool) (*privatev1.NetworkClass, error) {
-	networkClass, err := lockNetworkClass(ctx, networkClassDao, exclusive)
+// lockNetworkingCIDRs takes the networking CIDRs advisory lock in the request transaction: exclusively when exclusive
+// is true, shared otherwise. The transaction end releases it.
+func lockNetworkingCIDRs(ctx context.Context, exclusive bool) error {
+	tx, err := database.TxFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if networkClass == nil {
-		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "no NetworkClass is configured")
+	query := `select pg_advisory_xact_lock_shared(` + networkingCIDRsLockKey + `)`
+	if exclusive {
+		query = `select pg_advisory_xact_lock(` + networkingCIDRsLockKey + `)`
 	}
-	if networkClass.GetMetadata().HasDeletionTimestamp() {
-		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "the NetworkClass is being deleted")
+	_, err = tx.Exec(ctx, query)
+	if err != nil {
+		return lockErrorStatus(err, "failed to lock the networking CIDRs")
 	}
-	if state := networkClass.GetStatus().GetState(); state != privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY {
-		return nil, grpcstatus.Errorf(grpccodes.FailedPrecondition,
-			"the NetworkClass is not READY (current state: %s)", state)
-	}
-	return networkClass, nil
+	return nil
 }
 
 // isAutomatic reports whether a record is an automatic resource: creator system and both auto-created labels. Labels
@@ -382,27 +357,6 @@ func validateReservedCreate(ctx context.Context, metadata *privatev1.Metadata, r
 			"name prefix '%s' is reserved for system-created resources", reservedPrefix)
 	}
 	return nil
-}
-
-// rejectDeleteIfAnyExists rejects a delete while any record of the dependent kind exists, including records being
-// deleted. Use a guard DAO, so records in every tenant and project count.
-func rejectDeleteIfAnyExists[O lifecycleResource](
-	ctx context.Context,
-	dependentDao *dao.GenericDAO[O],
-	dependentKind string,
-	parentKind string,
-	parentID string,
-) error {
-	count, firstID, err := countRecords(ctx, dependentDao, "")
-	if err != nil {
-		return grpcstatus.Errorf(grpccodes.Internal, "failed to check %s references", parentKind)
-	}
-	if count == 0 {
-		return nil
-	}
-	return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-		"cannot delete %s '%s': %d %s resource(s) still exist (including '%s')",
-		parentKind, parentID, count, dependentKind, firstID)
 }
 
 // countRecords counts the records that match the filter (all records when it is empty) and returns the ID of the

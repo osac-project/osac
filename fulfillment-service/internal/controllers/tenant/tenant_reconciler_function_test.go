@@ -2195,22 +2195,12 @@ type testDefaultNetworkingLifecycleManager struct {
 	deleteFunc func(context.Context, string) error
 }
 
-func (testDefaultNetworkingLifecycleManager) Ensure(context.Context, string) (*privatev1.NetworkDefaults, error) {
-	return nil, nil
+func (testDefaultNetworkingLifecycleManager) Ensure(context.Context, string) error {
+	return nil
 }
 
 func (m testDefaultNetworkingLifecycleManager) Delete(ctx context.Context, tenantName string) error {
 	return m.deleteFunc(ctx, tenantName)
-}
-
-type readinessNetworkClasses struct {
-	privatev1.NetworkClassesClient
-	items []*privatev1.NetworkClass
-}
-
-func (f *readinessNetworkClasses) List(context.Context, *privatev1.NetworkClassesListRequest,
-	...grpc.CallOption) (*privatev1.NetworkClassesListResponse, error) {
-	return privatev1.NetworkClassesListResponse_builder{Items: f.items}.Build(), nil
 }
 
 type readinessVirtualNetworks struct {
@@ -2265,14 +2255,13 @@ func (f *readinessNATGateways) List(context.Context, *privatev1.NATGatewaysListR
 
 var _ = Describe("Default networking readiness", func() {
 	var (
-		ctx            context.Context
-		networkClasses *readinessNetworkClasses
-		vns            *readinessVirtualNetworks
-		subnets        *readinessSubnets
-		groups         *readinessSecurityGroups
-		eips           *readinessExternalIPs
-		gateways       *readinessNATGateways
-		reconciler     *function
+		ctx        context.Context
+		vns        *readinessVirtualNetworks
+		subnets    *readinessSubnets
+		groups     *readinessSecurityGroups
+		eips       *readinessExternalIPs
+		gateways   *readinessNATGateways
+		reconciler *function
 	)
 
 	condType := privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY
@@ -2335,14 +2324,6 @@ var _ = Describe("Default networking readiness", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		networkClasses = &readinessNetworkClasses{items: []*privatev1.NetworkClass{
-			privatev1.NetworkClass_builder{
-				Id: "nc-1",
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-				}.Build(),
-			}.Build(),
-		}}
 		vns = &readinessVirtualNetworks{}
 		subnets = &readinessSubnets{}
 		groups = &readinessSecurityGroups{}
@@ -2351,7 +2332,6 @@ var _ = Describe("Default networking readiness", func() {
 		reconciler = &function{
 			provisioningEnabled:   true,
 			logger:                logger,
-			networkClassesClient:  networkClasses,
 			virtualNetworksClient: vns,
 			subnetsClient:         subnets,
 			securityGroupsClient:  groups,
@@ -2382,23 +2362,6 @@ var _ = Describe("Default networking readiness", func() {
 		Entry("shared", auth.SharedTenant),
 	)
 
-	It("waits when no NetworkClass is configured", func() {
-		networkClasses.items = nil
-		cond, err := check(newSyncedTenant("tenant-a"), nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
-		Expect(cond.GetMessage()).To(Equal("no NetworkClass is configured"))
-	})
-
-	It("waits while the NetworkClass isn't READY", func() {
-		networkClasses.items[0].GetStatus().SetState(privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING)
-		cond, err := check(newSyncedTenant("tenant-a"), nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
-		Expect(cond.GetMessage()).To(ContainSubstring("the NetworkClass is not READY"))
-	})
-
 	It("lists the missing and pending default resources", func() {
 		vns.items = []*privatev1.VirtualNetwork{privatev1.VirtualNetwork_builder{
 			Status: privatev1.VirtualNetworkStatus_builder{
@@ -2411,6 +2374,33 @@ var _ = Describe("Default networking readiness", func() {
 		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
 		Expect(cond.GetMessage()).To(Equal("Default networking resources pending: VirtualNetwork/default, " +
 			"Subnet/default-ipv4, SecurityGroup/default, ExternalIP/default-nat, NATGateway/default"))
+	})
+
+	It("says what the first pending resource with a status message waits for", func() {
+		setAllReady()
+		vns.items = []*privatev1.VirtualNetwork{privatev1.VirtualNetwork_builder{
+			Status: privatev1.VirtualNetworkStatus_builder{
+				State: privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_PENDING,
+			}.Build(),
+		}.Build()}
+		subnets.items = []*privatev1.Subnet{privatev1.Subnet_builder{
+			Status: privatev1.SubnetStatus_builder{
+				State:   privatev1.SubnetState_SUBNET_STATE_PENDING,
+				Message: new("waiting for network managers: Fabric Manager netris is not registered"),
+			}.Build(),
+		}.Build()}
+		groups.items = []*privatev1.SecurityGroup{privatev1.SecurityGroup_builder{
+			Status: privatev1.SecurityGroupStatus_builder{
+				State:   privatev1.SecurityGroupState_SECURITY_GROUP_STATE_PENDING,
+				Message: new("waiting for the VirtualNetwork"),
+			}.Build(),
+		}.Build()}
+		cond, err := check(newSyncedTenant("tenant-a"), nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources pending: VirtualNetwork/default, " +
+			"Subnet/default-ipv4, SecurityGroup/default; Subnet/default-ipv4: waiting for network managers: " +
+			"Fabric Manager netris is not registered"))
 	})
 
 	It("rechecks every 30 seconds while there is no READY pool", func() {

@@ -57,16 +57,6 @@ func registerReferenceLookups(
 	references.RegisterDAOLookup(validator, "osac.private.v1.VirtualNetworkLocalReference", virtualNetworksDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.VirtualNetworkLocalReference", virtualNetworksDAO)
 
-	networkClassesDAO, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-		SetLogger(logger).
-		SetTenancyLogic(tenancyLogic).
-		SetMetricsRegisterer(metricsRegisterer).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create NetworkClass DAO for reference lookups: %w", err)
-	}
-	references.RegisterDAOLookup(validator, "osac.private.v1.NetworkClassReference", networkClassesDAO)
-
 	subnetsDAO, err := dao.NewGenericDAO[*privatev1.Subnet]().
 		SetLogger(logger).
 		SetTenancyLogic(tenancyLogic).

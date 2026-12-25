@@ -102,6 +102,7 @@ func CreateInventory(
 			mac := net.HardwareAddr{
 				0x02, byte(ordinal >> 32), byte(ordinal >> 24), byte(ordinal >> 16), byte(ordinal >> 8), byte(ordinal),
 			}.String()
+
 			host := &metal3v1.BareMetalHost{
 				Name:      name,
 				Namespace: namespace,

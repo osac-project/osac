@@ -1529,10 +1529,11 @@ func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessPro
 	GinkgoHelper()
 
 	ids := agentlessProviderIDs{
-		VirtualNetworks: []string{},
-		Subnets:         []string{},
-		ExternalIPs:     []string{},
-		NATGateways:     []string{},
+		VirtualNetworks:       []string{},
+		Subnets:               []string{},
+		ExternalIPs:           []string{},
+		ExternalIPAttachments: []string{},
+		NATGateways:           []string{},
 	}
 
 	for _, resource := range resources {
@@ -2027,6 +2028,7 @@ func requestNetrisFixtureAdmin(
 	if !allowed {
 		return nil, fmt.Errorf("unsupported netris fixture admin method and path")
 	}
+
 	rawURL := (&url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}).String()
 
 	target, err := localNetrisAdminURL(rawURL, path)

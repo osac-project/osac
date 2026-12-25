@@ -49,7 +49,7 @@ var _ = Describe("Agentless provider resource IDs", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		expectedIDs := `{"virtual_networks":[],"subnets":["subnet-id"],` +
-			`"external_ips":[],"nat_gateways":[]}`
+			`"external_ips":[],"external_ip_attachments":[],"nat_gateways":[]}`
 		Expect(string(encodedIDs)).To(MatchJSON(expectedIDs))
 
 		const createDatabase = `
@@ -60,6 +60,7 @@ with tempfile.NamedTemporaryFile() as file:
         CREATE TABLE virtual_networks (uid TEXT);
         CREATE TABLE subnets (uid TEXT, vlan_id INTEGER, phase TEXT);
         CREATE TABLE external_ips (uid TEXT);
+        CREATE TABLE attachments (uid TEXT, phase TEXT);
         CREATE TABLE nat_gateways (uid TEXT);
     """)
     db.commit()
@@ -78,6 +79,7 @@ with tempfile.NamedTemporaryFile() as file:
 		Expect(state.Subnets).To(HaveKey("subnet-id"))
 		Expect(state.Subnets["subnet-id"]).To(BeNil())
 		Expect(state.ExternalIPs).To(BeEmpty())
+		Expect(state.Attachments).To(BeEmpty())
 		Expect(state.NATGateways).To(BeEmpty())
 	})
 })

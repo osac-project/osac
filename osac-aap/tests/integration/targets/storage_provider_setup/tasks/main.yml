@@ -30,7 +30,7 @@
             max_writes_bw_mbps: 100
     storage_provider_backend_connections:
       be-test:
-        endpoint: "127.0.0.1:18443"
+        endpoint: "https://127.0.0.1:18443"
         username: "admin"
         password: "mock-admin-password"
     storage_provider_action: setup
@@ -204,7 +204,7 @@
             max_writes_bw_mbps: 100
     storage_provider_backend_connections:
       be-test:
-        endpoint: "127.0.0.1:18443"
+        endpoint: "https://127.0.0.1:18443"
         username: "admin"
         password: "mock-admin-password"
     storage_provider_action: setup
@@ -404,6 +404,93 @@
           Credential-less setup must make no VAST calls (saw {{ _tco_setup_calls.json | length }}),
           write no hub Secret and report tenant_credentials_only: true.
         success_msg: "Credential-less setup made no VAST calls and wrote no hub Secret"
+
+# ── Test: an out-of-supernet VIP gateway fails before any VAST calls ──
+- name: "Storage Provider Setup - Reject gateway outside the VIP supernet"
+  hosts: localhost
+  gather_facts: false
+
+  environment:
+    VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
+    VAST_VIP_POOL_GW_IP: "10.0.1.1"
+    OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
+
+  vars:
+    vast_storage_config_namespace: osac-system
+    vast_storage_vip_pool_supernet: "10.0.0.0/24"
+    vast_storage_vip_pool_gw_ip: "10.0.1.1"
+    tenant_name: "test-setup-invalid-gateway"
+    tenant_namespace: "osac-system"
+    tenant_uid: "test-uid-setup-invalid-gateway"
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: vast
+        backend_id: be-invalid-gateway
+    storage_provider_backend_connections:
+      be-invalid-gateway:
+        endpoint: "127.0.0.1:18443"
+        username: "admin"
+        password: "mock-admin-password"
+    storage_provider_action: setup
+    storage_provider_provisioning_target: vmaas
+    vast_storage_validate_certs: false
+
+  tasks:
+    - name: Reset mock VMS server before the rejected setup
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:18443/_reset"
+        validate_certs: false
+        method: POST
+
+    - name: Require the invalid gateway to be rejected before provider calls
+      block:
+        - name: Call storage_provider role with setup action
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+
+        - name: Fail if setup accepted the out-of-supernet gateway
+          ansible.builtin.fail:
+            msg: "Setup unexpectedly accepted an out-of-supernet VAST VIP gateway"
+
+      rescue:
+        - name: Read mock VMS call log after gateway rejection
+          ansible.builtin.uri:
+            url: "https://127.0.0.1:18443/_calls"
+            validate_certs: false
+            method: GET
+            return_content: true
+          register: _invalid_gateway_calls
+
+        - name: Read hub Secret after gateway rejection
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "vast-tenant-config-test-setup-invalid-gateway-be-invalid-gateway"
+            namespace: "osac-system"
+          register: _invalid_gateway_secret
+
+        - name: Assert the gateway rejection happened before provider calls or Secret writes
+          ansible.builtin.assert:
+            that:
+              - >-
+                'VAST_VIP_POOL_GW_IP must be a valid IPv4 address within VAST_VIP_POOL_SUPERNET.'
+                in (ansible_failed_result.msg | default(''))
+              - _invalid_gateway_calls.json | length == 0
+              - _invalid_gateway_secret.resources | length == 0
+            fail_msg: >-
+              An out-of-supernet gateway must fail with the actionable validation error
+              before any VAST API call or hub Secret write.
+            success_msg: "The invalid VIP gateway was rejected before VAST API calls"
+
+      always:
+        - name: Remove any hub Secret left by the rejected setup test
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Secret
+            name: "vast-tenant-config-test-setup-invalid-gateway-be-invalid-gateway"
+            namespace: "osac-system"
 
 # ── Test: credential-less setup refuses when admin-flow leftovers exist ──
 # The hub Secret of an earlier admin-credentials run records VAST objects that

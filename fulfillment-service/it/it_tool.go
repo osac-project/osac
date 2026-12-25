@@ -1355,6 +1355,10 @@ func (t *Tool) makeControllerTokenSource() (result auth.TokenSource, err error) 
 func (t *Tool) KeycloakAdminRequest(ctx context.Context, method, path string, input any) (
 	code int, output []byte, err error,
 ) {
+	masterAdminPassword, err := keycloakMasterAdminPassword()
+	if err != nil {
+		return 0, nil, err
+	}
 	store, err := auth.NewMemoryTokenStore().
 		SetLogger(t.logger).
 		Build()
@@ -1370,7 +1374,7 @@ func (t *Tool) KeycloakAdminRequest(ctx context.Context, method, path string, in
 		SetFlow(oauth.PasswordFlow).
 		SetClientId("admin-cli").
 		SetUsername("admin").
-		SetPassword("admin").
+		SetPassword(masterAdminPassword).
 		SetScopes("openid").
 		Build()
 	if err != nil {
@@ -1434,6 +1438,10 @@ func (t *Tool) KeycloakAdminRequest(ctx context.Context, method, path string, in
 func (t *Tool) KeycloakAdminRequestForRealm(ctx context.Context, realm, method, path string, input any) (
 	code int, output []byte, err error,
 ) {
+	masterAdminPassword, err := keycloakMasterAdminPassword()
+	if err != nil {
+		return 0, nil, err
+	}
 	var fullURL string
 	if realm == "" {
 		fullURL = fmt.Sprintf("https://%s/admin%s", keycloakAddr, path)
@@ -1456,7 +1464,7 @@ func (t *Tool) KeycloakAdminRequestForRealm(ctx context.Context, realm, method, 
 		SetFlow(oauth.PasswordFlow).
 		SetClientId("admin-cli").
 		SetUsername("admin").
-		SetPassword("admin").
+		SetPassword(masterAdminPassword).
 		SetScopes("openid").
 		Build()
 	if err != nil {
@@ -1513,6 +1521,25 @@ func (t *Tool) KeycloakAdminRequestForRealm(ctx context.Context, realm, method, 
 	code = response.StatusCode
 	return
 }
+
+func keycloakMasterAdminPassword() (string, error) {
+	const defaultPassword = "admin"
+	passwordFile := os.Getenv(keycloakMasterAdminPasswordFileEnv)
+	if passwordFile == "" {
+		return defaultPassword, nil
+	}
+
+	password, err := os.ReadFile(passwordFile)
+	if err != nil {
+		return "", fmt.Errorf("read Keycloak master admin password file: %w", err)
+	}
+	if value := strings.TrimSpace(string(password)); value != "" {
+		return value, nil
+	}
+	return "", errors.New("keycloak master admin password file is empty")
+}
+
+const keycloakMasterAdminPasswordFileEnv = "OSAC_IT_KEYCLOAK_ADMIN_PASSWORD_FILE"
 
 // MakeUserConnection creates a gRPC connection authenticated as the specified user.
 // This is useful for creating connections for test users created during test execution.

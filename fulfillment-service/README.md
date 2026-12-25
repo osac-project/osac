@@ -333,6 +333,11 @@ want to use the secret. You can get it like this:
 $ kubectl get secret -n default random -o json | jq -r '.data["secret"] | @base64d'
 ```
 
+When Keycloak is provisioned with a non-default master admin password, set
+`OSAC_IT_KEYCLOAK_ADMIN_PASSWORD_FILE` to a file containing that password so the
+integration test admin API client can authenticate. The local dev fixture
+default remains `admin`.
+
 ### Login to the integration tests environment
 
 Once the cluster is running, you can log in using the credentials flow:

@@ -255,6 +255,10 @@ const (
 	vaultNamespaceCleanupRetryInterval = 5 * time.Second
 )
 
+// tenantDeletionRetryInterval lets tenant cleanup recheck asynchronous child
+// deletion promptly instead of waiting a minute between cascade stages.
+const tenantDeletionRetryInterval = time.Second
+
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.
 func (t *task) update(ctx context.Context) error {
@@ -741,7 +745,7 @@ func (t *task) delete(ctx context.Context) error {
 				t.updateCondition(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 					privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "Deleting",
 					"Deleting the default networking resources: "+strings.Join(t.remainingDefaults(ctx), ", "))
-				return controllers.RequeueAtInterval(wrapped, defaultRetryTimeout)
+				return controllers.RequeueAtInterval(wrapped, tenantDeletionRetryInterval)
 			}
 			return wrapped
 		}
@@ -754,7 +758,7 @@ func (t *task) delete(ctx context.Context) error {
 			return err
 		}
 		if pending {
-			return controllers.RequeueAtInterval(errors.New("tenant RoleBindings are still pending deletion"), defaultRetryTimeout)
+			return controllers.RequeueAtInterval(errors.New("tenant RoleBindings are still pending deletion"), tenantDeletionRetryInterval)
 		}
 	}
 
@@ -768,7 +772,7 @@ func (t *task) delete(ctx context.Context) error {
 	if pendingUsers {
 		return controllers.RequeueAtInterval(
 			errors.New("tenant users are still pending deletion"),
-			defaultRetryTimeout,
+			tenantDeletionRetryInterval,
 		)
 	}
 
@@ -783,7 +787,7 @@ func (t *task) delete(ctx context.Context) error {
 	if pendingQuota {
 		return controllers.RequeueAtInterval(
 			errors.New("tenant quota rows are still pending deletion"),
-			defaultRetryTimeout,
+			tenantDeletionRetryInterval,
 		)
 	}
 
@@ -797,7 +801,7 @@ func (t *task) delete(ctx context.Context) error {
 	if pendingProjects {
 		return controllers.RequeueAtInterval(
 			errors.New("tenant projects are still pending deletion"),
-			defaultRetryTimeout,
+			tenantDeletionRetryInterval,
 		)
 	}
 
@@ -813,7 +817,7 @@ func (t *task) delete(ctx context.Context) error {
 		)
 		return controllers.RequeueAtInterval(
 			fmt.Errorf("tenant still has %d project(s) pending deletion", remaining),
-			defaultRetryTimeout,
+			tenantDeletionRetryInterval,
 		)
 	}
 

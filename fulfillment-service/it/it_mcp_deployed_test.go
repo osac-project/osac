@@ -531,6 +531,10 @@ func exchangeMCPToken(ctx context.Context, subjectToken, resourceURL string) (st
 }
 
 func keycloakMasterToken(ctx context.Context) (string, error) {
+	masterAdminPassword, err := keycloakMasterAdminPassword()
+	if err != nil {
+		return "", err
+	}
 	store, err := auth.NewMemoryTokenStore().SetLogger(logger).Build()
 	if err != nil {
 		return "", err
@@ -543,7 +547,7 @@ func keycloakMasterToken(ctx context.Context) (string, error) {
 		SetFlow(oauth.PasswordFlow).
 		SetClientId("admin-cli").
 		SetUsername("admin").
-		SetPassword("admin").
+		SetPassword(masterAdminPassword).
 		SetScopes("openid").
 		Build()
 	if err != nil {

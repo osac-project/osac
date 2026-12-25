@@ -81,7 +81,11 @@ var _ = Describe("OAuth code flow", func() {
 		// Create a mock listener that accepts any event:
 		listener = NewMockFlowListener(ctrl)
 		listener.EXPECT().Start(gomock.Any(), gomock.Any()).
-			Return(nil).
+			DoAndReturn(func(ctx context.Context, event FlowStartEvent) error {
+				Expect(event.AuthorizationUri).ToNot(BeEmpty())
+				Expect(event.AuthorizationUri).ToNot(ContainSubstring("login_hint="))
+				return nil
+			}).
 			AnyTimes()
 		listener.EXPECT().End(gomock.Any(), gomock.Any()).
 			Return(nil).
@@ -265,6 +269,56 @@ var _ = Describe("OAuth code flow", func() {
 			codeChallengeMethod := authQuery.Get("code_challenge_method")
 			Expect(codeChallengeMethod).To(Equal("S256"))
 		})
+	})
+
+	It("Sends the e-mail as the login hint", func() {
+		var authUri string
+		source, err := NewTokenSource().
+			SetLogger(logger).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(listener).
+			SetUsername("my-user@example.com").
+			SetOpenFunc(func(ctx context.Context, url string) error {
+				authUri = url
+				return errors.New("stop after saving the authorization URI")
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = source.Token(ctx)
+		Expect(err).To(HaveOccurred())
+
+		parsedAuthUri, parseErr := url.Parse(authUri)
+		Expect(parseErr).ToNot(HaveOccurred())
+		Expect(parsedAuthUri.Query().Get("login_hint")).To(Equal("my-user@example.com"))
+	})
+
+	It("Does not send a login hint for a plain username", func() {
+		var authUri string
+		source, err := NewTokenSource().
+			SetLogger(logger).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(listener).
+			SetUsername("my-user").
+			SetOpenFunc(func(ctx context.Context, url string) error {
+				authUri = url
+				return errors.New("stop after saving the authorization URI")
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = source.Token(ctx)
+		Expect(err).To(HaveOccurred())
+
+		parsedAuthUri, parseErr := url.Parse(authUri)
+		Expect(parseErr).ToNot(HaveOccurred())
+		Expect(parsedAuthUri.Query()).ToNot(HaveKey("login_hint"))
 	})
 
 	It("Returns an error when the redirect requests contains an error", func() {

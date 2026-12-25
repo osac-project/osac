@@ -500,11 +500,10 @@ func (s *ExtRealmState) AddUser(
 // needed for that user to authenticate via an external IdP:
 //
 //  1. Creates the user in the osac realm (username, email, enabled).
-//  2. Sets their password (same as username, for direct-grant fallback in other tests).
-//  3. Links the user to the external IdP via a KC federated identity record.
+//  2. Links the user to the external IdP via a KC federated identity record.
 //     externalSubject must be the `sub` claim value in tokens issued by the ext realm
 //     (i.e. the user's UUID in the ext realm — returned by ExtRealmState.AddUser).
-//  4. Adds the user to the KC organization that corresponds to tenantName, and puts them
+//  3. Adds the user to the KC organization that corresponds to tenantName, and puts them
 //     in the /members group so the `organization` claim appears in their JWT.
 //
 // Returns the KC user ID in the osac realm.
@@ -548,18 +547,10 @@ func (t *Tool) ProvisionOIDCUser(
 	}
 	userID = users[0].ID
 
-	// 2. Set password.
-	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
-		fmt.Sprintf("/users/%s/reset-password", userID),
-		map[string]any{"type": "password", "value": username, "temporary": false})
-	if err != nil {
-		return "", fmt.Errorf("set password for KC osac user %q: %w", username, err)
-	}
-	if code != http.StatusNoContent {
-		return "", fmt.Errorf("set password for KC osac user %q: HTTP %d: %s", username, code, body)
-	}
+	// Do not set an osac-realm password. Keycloak only redirects a known user to
+	// their home organization IdP when the user has no first-factor credentials.
 
-	// 3. Link federated identity to the ext realm IdP.
+	// 2. Link federated identity to the ext realm IdP.
 	//    The identityProvider field must match the KC IdP alias exactly.
 	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/users/%s/federated-identity/%s", userID, idpAlias),
@@ -576,7 +567,7 @@ func (t *Tool) ProvisionOIDCUser(
 			username, idpAlias, code, body)
 	}
 
-	// 4. Add user to the KC organization for this tenant and put them in /members.
+	// 3. Add user to the KC organization for this tenant and put them in /members.
 	if addErr := t.addOIDCUserToOrg(ctx, userID, username, tenantName); addErr != nil {
 		return "", addErr
 	}

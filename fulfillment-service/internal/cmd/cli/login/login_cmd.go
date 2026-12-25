@@ -681,24 +681,35 @@ func (c *runnerContext) resolveFileFlags() error {
 }
 
 // inferFlow infers the OAuth flow from other command line flags when the user hasn't explicitly set the '--flow' flag.
-// If '--client-secret' is provided, the flow is inferred to be 'credentials'. If '--user' or '--password' is provided,
-// the flow is inferred to be 'password'. If both sets of flags are present without an explicit '--flow', an error is
-// returned asking the user to disambiguate.
+// If '--client-secret' is provided, the flow is inferred to be 'credentials'. If '--user' is an e-mail address and no
+// password is provided, the flow is inferred to be 'code' so the e-mail can be used as a login hint. If a plain user or
+// password is provided, the flow is inferred to be 'password'. If credentials and user/password hints are present without
+// an explicit '--flow', an error is returned asking the user to disambiguate.
 func (c *runnerContext) inferFlow(ctx context.Context) error {
 	if c.flags.Changed("flow") || c.flags.Changed("oauth-flow") {
 		return nil
 	}
 	credentialsHint := c.flags.Changed("client-secret") || c.flags.Changed("oauth-client-secret") ||
 		c.flags.Changed("client-secret-file")
-	passwordHint := c.flags.Changed("user") || c.flags.Changed("oauth-user") || c.flags.Changed("password") ||
-		c.flags.Changed("oauth-password") || c.flags.Changed("user-file") || c.flags.Changed("password-file")
-	if credentialsHint && passwordHint {
+	userHint := c.flags.Changed("user") || c.flags.Changed("oauth-user") ||
+		c.flags.Changed("user-file")
+	passwordHint := c.flags.Changed("password") || c.flags.Changed("oauth-password") ||
+		c.flags.Changed("password-file")
+	emailHint := userHint && oauth.ParseEmailLoginHint(c.args.user) != ""
+
+	if credentialsHint && (userHint || passwordHint) {
 		c.console.Render(ctx, "ambiguous_flow.txt", nil)
 		return exit.Error(1)
 	}
 	if credentialsHint {
 		c.args.flow = string(oauth.CredentialsFlow)
-	} else if passwordHint {
+		return nil
+	}
+	if emailHint && !passwordHint {
+		c.args.flow = string(oauth.CodeFlow)
+		return nil
+	}
+	if userHint || passwordHint {
 		c.args.flow = string(oauth.PasswordFlow)
 	}
 	return nil
@@ -843,10 +854,10 @@ _FLOW_ - OAuth flow to use. Must be one of {{ bt }}code{{ bt }}, {{ bt }}device{
 {{ bt }}password{{ bt }}.
 
 When this flag is omitted, the flow is inferred from other flags. If {{ bt }}--client-secret{{ bt }} or {{ bt
-}}--client-secret-file{{ bt }} is provided, the flow is set to {{ bt }}credentials{{ bt }}. If {{ bt }}--user{{ bt }},
-{{ bt }}--user-file{{ bt }}, {{ bt }}--password{{ bt }}, or {{ bt }}--password-file{{ bt }} is provided, the flow is
-set to {{ bt }}password{{ bt }}. If both credential and password hints are present, the flow cannot be inferred and
-this flag must be set explicitly.
+}}--client-secret-file{{ bt }} is provided, the flow is set to {{ bt }}credentials{{ bt }}. If {{ bt }}--user{{ bt }} or
+{{ bt }}--user-file{{ bt }} contains an e-mail address and no password is provided, the flow is set to {{ bt }}code{{ bt }}.
+If a plain username or any password is provided, the flow is set to {{ bt }}password{{ bt }}. If both credential and
+password hints are present, the flow cannot be inferred and this flag must be set explicitly.
 `
 
 const clientIdFlagHelp = `
@@ -871,7 +882,8 @@ to localhost on a randomly selected port.
 
 const userFlagHelp = `
 _USER_ - OAuth user name. Required when using the {{ bt }}password{{ bt }} flow, along with the
-{{ bt }}--password{{ bt }} flag.
+{{ bt }}--password{{ bt }} flag. When set to an e-mail address without a password, it selects the
+{{ bt }}code{{ bt }} flow and is sent as a login hint.
 `
 
 const passwordFlagHelp = `

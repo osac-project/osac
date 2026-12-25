@@ -18,6 +18,7 @@ and configure the necessary mappings and authorization rules.
 1. [Prerequisites](#prerequisites)
 2. [Installing Keycloak](#installing-keycloak)
 3. [Keycloak Configuration](#keycloak-configuration)
+   - [E-mail login hints](#e-mail-login-hints)
 4. [Fulfillment Service Configuration](#fulfillment-service-configuration)
    - [Service-account credential lifecycle](#service-account-credential-lifecycle)
 5. [User and Group Mapping](#user-and-group-mapping)
@@ -191,6 +192,13 @@ The realm has Keycloak Organizations enabled (`organizationsEnabled: true`). Whe
 configured, the `organization` claim is included in JWT tokens via the `oidc-organization-membership-mapper`.
 This claim is used by the authorization policy to determine the user's tenant (see [Subject
 Resolution](#subject-resolution)).
+
+### E-mail login hints
+
+When `--user` contains an e-mail address and no password is supplied, `osac login` selects the
+authorization-code flow and sends the full address as the standard OIDC `login_hint`. Keycloak uses
+the e-mail domain to select the matching Organization identity provider. The hint is routing input
+only; it does not authenticate the user or bypass the external identity provider.
 
 ### Accessing Keycloak Admin Console
 

@@ -293,9 +293,12 @@ $(error gatewayAddress (chart-managed static slices) cannot be combined with ING
 endif
 # OSAC-8612 fail-closed, at make level so the message surfaces before helm:
 # a gatewayapi install must name the private GatewayClass for the internal
-# hostname, or explicitly opt into the shared-Gateway escape hatch.
+# hostname, or explicitly opt into the shared-Gateway escape hatch. Only
+# goals that install or render the deployment are gated: parameter-free
+# goals (help, helm-lint, unittests) must not require install inputs.
 # Teardown goals are excluded: uninstall must work on an install whose
 # inputs are gone.
+ifneq (,$(filter install% validate-inputs,$(MAKECMDGOALS)))
 ifeq (,$(filter uninstall%,$(MAKECMDGOALS)))
 ifneq ($(INTERNAL_GATEWAY_CLASS_NAME),)
 ifneq ($(INTERNAL_SHARED_INGRESS),)
@@ -304,6 +307,7 @@ endif
 else
 ifneq ($(INTERNAL_SHARED_INGRESS),true)
 $(error INGRESS_DRIVER=gatewayapi requires INTERNAL_GATEWAY_CLASS_NAME (a private GatewayClass whose load balancer is unreachable from outside the provider network); single-network labs may set INTERNAL_SHARED_INGRESS=true instead)
+endif
 endif
 endif
 endif
@@ -318,14 +322,10 @@ endif
 # Whole-object assignments evade the literal-key check above: --set-json
 # 'service.ingress.gatewayapi={"internalSharedIngress":true}' (or either
 # parent key) applies AFTER INGRESS_DRIVER_HELM_ARGS and silently enables
-# shared mode, bypassing the fail-closed private-class gate. Reject any
-# flag whose key IS service, service.ingress or service.ingress.gatewayapi
-# in any --set form; sub-keys like service.enabled stay allowed, and the
-# global.ingressDriver overrides the test phases rely on are untouched.
-EXTRA_GATEWAYAPI_OBJECT_ASSIGN := $(shell printf '%s\n' $(EXTRA_HELM_ARGS_PLAIN) | grep -E '^(service|service\.ingress|service\.ingress\.gatewayapi)=' || true)
-ifneq (,$(EXTRA_GATEWAYAPI_OBJECT_ASSIGN))
-$(error EXTRA_HELM_ARGS cannot assign service, service.ingress or service.ingress.gatewayapi as a whole (including --set-json): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables)
-endif
+# shared mode, bypassing the fail-closed private-class gate. The values are
+# caller data and must never expand into shell code here: lib.sh's
+# reject_gatewayapi_object_assign inspects the split_argv result instead,
+# and every recipe that splits EXTRA_HELM_ARGS before Helm runs calls it.
 endif
 
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
@@ -1044,7 +1044,7 @@ ifeq ($(PLATFORM),kind)
 		$(MCP_SCOPE_UPGRADE_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
-	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && reject_gatewayapi_object_assign && \
 	netbox_seed_check osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
@@ -1098,7 +1098,7 @@ else
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
-	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && reject_gatewayapi_object_assign && \
 	netbox_seed_check osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
@@ -1195,7 +1195,7 @@ endif
 	if [[ -n "$${REMOTE_KUBECONFIG:-}" ]]; then \
 		validate_remote_kubeconfig_secret "$${REMOTE_KUBECONFIG_SECRET_NAME}" "$${REMOTE_KUBECONFIG_SECRET_KEY}"; \
 	fi; \
-	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; \
+	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; reject_gatewayapi_object_assign; \
 	bridge_pid=""; \
 	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
 		cluster_cli() { \
@@ -1470,7 +1470,7 @@ else
 		$(INFRA_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS)
 endif
-	source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+	source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && reject_gatewayapi_object_assign && \
 	helm template osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
 		--namespace $(NS) \

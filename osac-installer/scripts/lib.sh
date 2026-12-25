@@ -303,6 +303,45 @@ validate_oidc_idp_ca_file() {
 # instead of losing its quotes to word splitting and arriving as
 # `k="two` plus a stray positional `words"`.
 #
+# Reject EXTRA_HELM_ARGS flags that assign the gatewayapi subtree or its
+# parents as a whole object (--set-json 'service.ingress.gatewayapi={...}',
+# 'service.ingress={...}' or 'service={...}'). Those apply after the
+# installer's driver arguments and can silently enable shared mode,
+# bypassing the fail-closed private-class gate. Runs on the split_argv
+# result: the caller values are data, never evaluated as shell code.
+# Sub-keys (service.enabled=false) and global.* overrides stay allowed.
+reject_gatewayapi_object_assign() {
+    local arg key next i
+    for i in "${!ARGV[@]}"; do
+        arg="${ARGV[$i]}"
+        # Both spellings reach Helm: --set=key=value and --set key=value.
+        case "${arg}" in
+            --set=*|--set-string=*|--set-json=*)
+                key="${arg#--set*=}"
+                key="${key#--set-string*=}"
+                key="${key#--set-json*=}"
+                key="${key%%=*}"
+                ;;
+            --set|--set-string|--set-json)
+                next=$((i + 1))
+                [[ ${next} -lt ${#ARGV[@]} ]] || continue
+                key="${ARGV[$next]}"
+                key="${key%%=*}"
+                ;;
+            *)
+                continue
+                ;;
+        esac
+        case "${key}" in
+            service|service.ingress|service.ingress.gatewayapi)
+                echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} as a whole (including --set-json): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables" >&2
+                return 1
+                ;;
+        esac
+    done
+    return 0
+}
+
 # Usage: split_argv NAME STRING
 # NAME labels the variable in diagnostics. Only the quote shape is
 # reported: the value itself may carry caller data.

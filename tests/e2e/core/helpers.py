@@ -20,7 +20,7 @@ import pytest
 
 from tests.e2e.caas.readiness_diagnostics import snapshot_cluster_readiness
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
-from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.k8s_client import CLUSTER_ORDER_LABEL, K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import StuckState, poll_until, run_unchecked
 from tests.e2e.core.sanitize import sanitize_obj, sanitize_text
@@ -1463,7 +1463,6 @@ def _force_cleanup_agentcluster_finalizers(*, k8s: K8sClient, name: str) -> None
 
 def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
     agent_ns = "hardware-inventory"
-    clusterorder_label = "osac.openshift.io/cluster-order"
     clusterdeployment_ns_label = "agent-install.openshift.io/clusterdeployment-namespace"
     base_args = [*k8s._base(), "--as", "system:admin"]
     output, rc = run_unchecked(
@@ -1473,7 +1472,7 @@ def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
         "-n",
         agent_ns,
         "-l",
-        f"{clusterorder_label}={name}",
+        f"{CLUSTER_ORDER_LABEL}={name}",
         "-o",
         "jsonpath={.items[*].metadata.name}",
     )
@@ -1486,7 +1485,7 @@ def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
             f"agents.agent-install.openshift.io/{agent_name}",
             "-n",
             agent_ns,
-            f"{clusterorder_label}-",
+            f"{CLUSTER_ORDER_LABEL}-",
             f"{clusterdeployment_ns_label}-",
         )
 

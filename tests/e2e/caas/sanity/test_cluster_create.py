@@ -46,7 +46,7 @@ from tests.e2e.core.helpers import (
     wait_for_worker_aggregates,
     wait_for_worker_installation,
 )
-from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.k8s_client import CLUSTER_ORDER_LABEL, K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until, run
@@ -89,13 +89,13 @@ def _assert_worker_metric_labels(metric_name: str, samples: list[str]) -> None:
 
 def _list_owned_worker_bmis(*, grpc: GRPCClient, co_name: str, tenant: str) -> dict[str, dict[str, Any]]:
     """Find tenant-visible BMIs and reject any that falsely claim this ClusterOrder."""
-    bmi_filter = f'this.metadata.labels["osac.openshift.io/cluster-order"] == "{co_name}"'
+    bmi_filter = f'this.metadata.labels["{CLUSTER_ORDER_LABEL}"] == "{co_name}"'
     workers: dict[str, dict[str, Any]] = {}
     for bmi_id in grpc.list_baremetal_instance_ids(filter_expr=bmi_filter):
         bmi = grpc.get_baremetal_instance(bmi_id=bmi_id)["object"]
         metadata = bmi["metadata"]
         assert metadata["tenant"] == tenant
-        assert metadata["labels"]["osac.openshift.io/cluster-order"] == co_name
+        assert metadata["labels"][CLUSTER_ORDER_LABEL] == co_name
         assert metadata["annotations"]["osac.openshift.io/owner-reference"] == f"ClusterOrder/{co_name}"
         workers[bmi_id] = bmi
     return workers
@@ -267,7 +267,7 @@ def _assert_guest_workers_ready(
             (
                 item
                 for item in node_pools
-                if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
+                if item.get("metadata", {}).get("labels", {}).get(CLUSTER_ORDER_LABEL) == co_name
                 and item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/node-set") == worker_node_set
             ),
             None,
@@ -304,7 +304,7 @@ def _assert_guest_workers_ready(
     assert "osac.openshift.io/resource_class" not in labels
     selector = node_pool.get("spec", {}).get("platform", {}).get("agent", {}).get("agentLabelSelector", {})
     assert selector.get("matchLabels", {}) == {
-        "osac.openshift.io/cluster-order": co_name,
+        CLUSTER_ORDER_LABEL: co_name,
         "osac.openshift.io/node-set": worker_node_set,
     }
 
@@ -633,7 +633,7 @@ def _assert_cluster_deleted(
     co_name = cluster.co_name
     wait_for_cluster_deleting(k8s=k8s, name=co_name)
     wait_for_cluster_grpc_deleting_or_archived(grpc=grpc, uuid=uuid)
-    bmi_filter = f'this.metadata.labels["osac.openshift.io/cluster-order"] == "{co_name}"'
+    bmi_filter = f'this.metadata.labels["{CLUSTER_ORDER_LABEL}"] == "{co_name}"'
     last_snapshot = time.monotonic() - 60
 
     def _log_deletion_snapshot() -> None:
@@ -973,7 +973,7 @@ def _assert_installed_agents_by_node_set(
         items = k8s.list_json(resource="agents.agent-install.openshift.io", namespace=k8s.namespace).get("items", [])
         for item in items:
             labels = item.get("metadata", {}).get("labels", {})
-            if labels.get("osac.openshift.io/cluster-order") != co_name:
+            if labels.get(CLUSTER_ORDER_LABEL) != co_name:
                 continue
             node_set = labels.get("osac.openshift.io/node-set")
             if node_set in expected_replicas:
@@ -1019,7 +1019,7 @@ def _assert_isolated_node_pools(
         return {
             item.get("metadata", {}).get("labels", {}).get(node_set_label, ""): item
             for item in items
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
+            if item.get("metadata", {}).get("labels", {}).get(CLUSTER_ORDER_LABEL) == co_name
             and item.get("metadata", {}).get("labels", {}).get(node_set_label) in expected_replicas
         }
 
@@ -1044,7 +1044,7 @@ def _assert_isolated_node_pools(
         assert labels.get(instance_type_label) == instance_types[node_set]
         assert old_label not in labels
         selector = node_pool.get("spec", {}).get("platform", {}).get("agent", {}).get("agentLabelSelector", {})
-        assert selector.get("matchLabels", {}) == {"osac.openshift.io/cluster-order": co_name, node_set_label: node_set}
+        assert selector.get("matchLabels", {}) == {CLUSTER_ORDER_LABEL: co_name, node_set_label: node_set}
 
 
 def _assert_owned_workers_for_node_sets(

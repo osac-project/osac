@@ -18,7 +18,7 @@ from tests.e2e.core.helpers import (
     wait_for_cluster_order_cr,
     wait_for_cluster_progressing,
 )
-from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.k8s_client import CLUSTER_ORDER_LABEL, K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
@@ -78,7 +78,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
         # Wait for a worker to be allocated while the cluster installs: the
         # no-billing assertion below is about hardware that exists and would
         # bill if the gate were broken.
-        bmi_filter = f'this.metadata.labels["osac.openshift.io/cluster-order"] == "{co_name}"'
+        bmi_filter = f'this.metadata.labels["{CLUSTER_ORDER_LABEL}"] == "{co_name}"'
         worker_bmi_ids = poll_until(
             fn=lambda: grpc.list_baremetal_instance_ids(filter_expr=bmi_filter),
             until=lambda ids: bool(ids),

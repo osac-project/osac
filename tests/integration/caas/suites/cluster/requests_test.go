@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
@@ -77,7 +78,7 @@ func (s *clusterFixture) workerBMIs(ctx context.Context, g Gomega) []*publicv1.B
 	response, err := publicv1.NewBareMetalInstancesClient(connection).
 		List(ctx, publicv1.BareMetalInstancesListRequest_builder{
 			Filter: new(
-				fmt.Sprintf(`this.metadata.labels["osac.openshift.io/cluster-order"] == %q`, s.order.Name),
+				fmt.Sprintf(`this.metadata.labels[%q] == %q`, harness.OrderLabel, s.order.Name),
 			),
 			Limit: new(int32(100)),
 		}.Build())

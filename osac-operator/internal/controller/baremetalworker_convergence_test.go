@@ -1031,7 +1031,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		reserved := getOrder().Status.Workers
 		candidate := privatev1.BareMetalInstance_builder{Id: "incarnation", Metadata: privatev1.Metadata_builder{
 			Name: reserved[0].Instance.Name, Tenant: tenant,
-			Labels:      map[string]string{"osac.openshift.io/cluster-order": co.Name},
+			Labels:      map[string]string{osacClusterOrderNameLabel: co.Name},
 			Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
 		}.Build()}.Build()
 		candidates := []*privatev1.BareMetalInstance{candidate}
@@ -1238,7 +1238,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 	It("repairs identity and early Ready phase before the InfraEnv gate", func() {
 		ready()
 		reserveExistingWorker(co, "recorded")
-		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{Id: "owned-id", Metadata: privatev1.Metadata_builder{Name: "recorded", Tenant: tenant, Labels: map[string]string{"osac.openshift.io/cluster-order": co.Name}, Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name}}.Build()}.Build())
+		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{Id: "owned-id", Metadata: privatev1.Metadata_builder{Name: "recorded", Tenant: tenant, Labels: map[string]string{osacClusterOrderNameLabel: co.Name}, Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name}}.Build()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		fc.SetHostMAC(bmi.GetId(), "aa:bb:cc:dd:ee:ff")
 		agent := &unstructured.Unstructured{}
@@ -1360,7 +1360,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		if agentLabels == nil {
 			agentLabels = map[string]string{}
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = co.Name
+		agentLabels[osacClusterOrderNameLabel] = co.Name
 		agent.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agent) })
@@ -1445,7 +1445,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		future := metav1.NewTime(time.Now().Add(time.Hour))
 		w.NextRetryTime = &future
 		Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
-		_, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{Id: "old-bmi", Metadata: privatev1.Metadata_builder{Name: "failed-reservation", Tenant: tenant, DeletionTimestamp: timestamppb.Now(), Labels: map[string]string{"osac.openshift.io/cluster-order": co.Name}, Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name}}.Build(), Status: privatev1.BareMetalInstanceStatus_builder{State: privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING}.Build()}.Build())
+		_, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{Id: "old-bmi", Metadata: privatev1.Metadata_builder{Name: "failed-reservation", Tenant: tenant, DeletionTimestamp: timestamppb.Now(), Labels: map[string]string{osacClusterOrderNameLabel: co.Name}, Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name}}.Build(), Status: privatev1.BareMetalInstanceStatus_builder{State: privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING}.Build()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Delete(ctx, latest)).To(Succeed())
 		createsBefore := len(fc.CreateCalls())
@@ -1485,7 +1485,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		if labels == nil {
 			labels = map[string]string{}
 		}
-		labels["osac.openshift.io/cluster-order"] = co.Name
+		labels[osacClusterOrderNameLabel] = co.Name
 		agent.SetLabels(labels)
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agent) })
@@ -2396,7 +2396,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 			replacement.SetResourceVersion("")
 			replacement.SetCreationTimestamp(metav1.Time{})
 			replacement.SetManagedFields(nil)
-			replacement.SetLabels(map[string]string{"osac.openshift.io/cluster-order": co.Name})
+			replacement.SetLabels(map[string]string{osacClusterOrderNameLabel: co.Name})
 			return k8sClient.Create(callbackCtx, replacement)
 		}})
 		_, err := run()

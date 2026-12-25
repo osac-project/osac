@@ -64,7 +64,6 @@ rules:
 - apiGroups:
   - osac.openshift.io
   resources:
-  - networkclasses
   - subnets
   verbs:
   - get

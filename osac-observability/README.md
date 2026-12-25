@@ -18,8 +18,9 @@ helm upgrade --install osac osac-installer/charts/osac \
 
 The MCO serving-CA ConfigMap and the mTLS client-certificate Secret live in
 `osac-observability` and must exist before the install; a pre-install hook
-checks them, confirms UWM is enabled, and verifies the MCO query endpoint
-resolves.
+checks them and verifies the MCO query endpoint resolves. The install's
+post-install hook then enables User Workload Monitoring (see the runbook
+below for the lifecycle).
 
 `charts/osac-observability` renders the admin query gates. `cmd/query-auth-gate`
 authenticates admin callers and `cmd/query-allowlist` restricts the admin Routes
@@ -46,11 +47,16 @@ in prior sandbox findings.
   `prometheus-user-workload:9092`; it ignores a ScrapeConfig's `staticConfigs`.
   OSAC metrics reach MCO only if they are both scraped into UWM **and**
   allowlisted for forwarding.
-- UWM must be enabled on the management cluster. OSAC enables it by setting
-  `enableUserWorkload` in `cluster-monitoring-config` (`openshift-monitoring`);
-  the pre-install gate requires it, and a post-install hook merges the key
-  (that hook is added in a later task — the old `cmd/remote-write-config`
-  write path that performed this has been removed).
+- UWM must be enabled on the management cluster. The post-install
+  `osac-observability-enable-uwm` hook Job
+  (`osac-installer/charts/osac/templates/hooks/observability-enable-uwm.yaml`,
+  script `osac-installer/charts/osac/files/enable-uwm.sh`) merges exactly one
+  key, `enableUserWorkload: true`, into `cluster-monitoring-config`
+  (`openshift-monitoring`): a YAML-aware, idempotent, fail-closed merge that
+  preserves every other key, adds no remote-write entry, and never disables
+  UWM. The pre-install gate deliberately does not check UWM — it runs before
+  the hook could satisfy the check, so requiring it would deadlock a fresh
+  install; the gate still verifies the Prometheus Operator API is served.
 - Which UWM families are forwarded is controlled by the MCOA user-workload
   metrics allowlist: a custom allowlist ConfigMap in namespace
   `open-cluster-management-observability`. Its entries are `match[]` metric
@@ -235,3 +241,46 @@ Offline checks: `bash osac-installer/scripts/test-observability-rules.sh`
 helm, yq v4 and promtool. Sandbox acceptance — `sum by (osac_tenant,
 osac_project)(osac:vm_memory_resident_bytes)` matching known VM totals, and
 inventory-outage behavior — is **DEFERRED (live)**.
+
+## Lifecycle and rollback runbook
+
+The install lifecycle owns exactly two things outside the release namespace:
+the `osac-observability` namespace (created by the pre-install gate so Helm
+never deletes it or the admin's mTLS Secret on the upgrade that sets
+`enabled: false`) and the single `enableUserWorkload: true` key in
+`cluster-monitoring-config`. Disabling observability removes the scrapes, the
+gates and the ServiceMonitors through Helm, but **never disables UWM** and
+never touches any other key of the shared ConfigMap: UWM is a cluster-wide
+feature other workloads may rely on, and the hook has no disable path.
+
+Rollback of the UWM key, when an operator decides it, is a manual,
+non-destructive step. Record the pre-change state first:
+
+```bash
+oc get configmap cluster-monitoring-config -n openshift-monitoring \
+  -o jsonpath='{.data.config\.yaml}' | tee cluster-monitoring-config.pre.yaml
+```
+
+Then remove only the `enableUserWorkload` line (an operator edit, or
+`oc patch` with the saved document minus that line), leaving every other key
+— retention, other teams' settings, other workloads' monitoring — intact.
+Nothing in this rollback deletes the MCO/MCOA installation, its storage, any
+bucket, any PVC, or any shared ACM resource; the MCOA forward allowlist
+ConfigMap (`observability-metrics-custom-allowlist`), the attribution-rules
+artifact and the ServiceMonitors are release-owned Helm objects that
+`helm uninstall`/rollback removes on its own, and shared objects are never
+owned by the release.
+
+Restoring the prior query path is a values change, not a data migration: the
+admin gates read `global.observability.acm.queryURL` and the mounted CA/cert,
+so a rollback reinstates the previous `helm` values revision. MCO history and
+the UWM-scraped series are untouched by an OSAC uninstall; a rollback to the
+parent PRs' standalone stack is a separate, operator-owned migration that
+this PR does not automate. Historical continuity across a backend switch is
+**DEFERRED (live)** and must be verified per the spec's validation matrix
+before any writer retirement.
+
+Live acceptance: `bash osac-installer/scripts/test-observability-acm.sh`
+(read-only; every endpoint, context, persona identity and threshold is
+caller-provided, and unavailable dependencies are recorded UNVERIFIED, never
+passing). Sandbox results are **DEFERRED (live)** per the ledger ruling.

@@ -5,6 +5,9 @@
 # Monitoring and the MCOA forwarder, and the admin gates query MCO over mTLS.
 # The hook Job runs this before Helm creates any chart resource, so a failure
 # aborts the install with the missing prerequisite named and nothing deployed.
+# User Workload Monitoring is deliberately not checked here: the post-install
+# enable-uwm hook merges enableUserWorkload into cluster-monitoring-config, and
+# requiring it before that hook can run would deadlock every fresh install.
 #
 # The gate owns the osac-observability namespace: the chart renders no Namespace
 # object, because Helm would delete it and the admin's Secret on the upgrade
@@ -108,16 +111,9 @@ for key in "${cert_key}" "${key_key}"; do
   fi
 done
 
-# The MCOA user-workload collector forwards only series that are present in UWM,
-# so UWM must be enabled on the management cluster.
-uwm_config=$(oc get configmap cluster-monitoring-config -n openshift-monitoring \
-  -o "jsonpath={.data.config\.yaml}" 2>/dev/null || true)
-if ! printf '%s' "${uwm_config}" | grep -Eq 'enableUserWorkload:[[:space:]]*true'; then
-  fail "User Workload Monitoring must be enabled (enableUserWorkload: true in cluster-monitoring-config) before enabling observability"
-fi
-
 # The UWM scrape path needs the Prometheus Operator API that serves
-# ServiceMonitor.
+# ServiceMonitor. The pre-install RBAC still reads cluster-monitoring-config,
+# so the check happens after the gate's other reads and never blocks on it.
 if ! oc get --raw /apis/monitoring.coreos.com/v1 >/dev/null 2>&1; then
   fail "the monitoring.coreos.com/v1 API is not served; enable the OpenShift monitoring stack before enabling observability"
 fi

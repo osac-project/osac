@@ -443,6 +443,33 @@ require "${exporter_role}" 'verbs: ["get", "list", "watch"]'
 expect_count "${exporter_role}" 'verbs:' 1
 require "${enabled}" 'name: inventory-exporter'
 
+echo "checking the UWM enablement hook renders after install"
+# The hook merges enableUserWorkload into the shared cluster-monitoring-config
+# after the release objects exist. It must render when observability is
+# enabled, and its RBAC must be exactly the one ConfigMap: get plus patch.
+require "${enabled}" 'name: osac-observability-enable-uwm'
+enable_uwm_jobs="${TMP_DIR}/enable-uwm-jobs.yaml"
+extract_kind_name "${enabled}" Job osac-observability-enable-uwm >"${enable_uwm_jobs}"
+require "${enable_uwm_jobs}" 'post-install,post-upgrade'
+require "${enable_uwm_jobs}" 'enableUserWorkload'
+# The shared ConfigMap is patched with a merge patch naming only config.yaml;
+# no standalone remote-write entry or object-storage key may be written: the
+# hook script carries no remoteWrite, no OSAC writer name and no bucket.
+reject "${enable_uwm_jobs}" 'remoteWrite'
+reject "${enable_uwm_jobs}" 'thanos'
+reject "${enable_uwm_jobs}" 'objectStorage'
+enable_uwm_role="${TMP_DIR}/enable-uwm-role.yaml"
+extract_kind_name "${enabled}" Role osac-observability-enable-uwm >"${enable_uwm_role}"
+require "${enable_uwm_role}" 'resourceNames: ["cluster-monitoring-config"]'
+require "${enable_uwm_role}" 'verbs: ["get", "patch"]'
+# The grant is namespaced to openshift-monitoring and limited to the one
+# ConfigMap: no cluster-wide rights, no secrets, no other namespace.
+require "${enable_uwm_role}" 'namespace: openshift-monitoring'
+reject "${enable_uwm_role}" 'verbs: ["create"]'
+# Helm must not own the RBAC after the run: the delete policy removes it with
+# the hook whether it succeeded or failed.
+require "${enable_uwm_role}" 'before-hook-creation,hook-succeeded,hook-failed'
+
 echo "checking the observability gate renders before install"
 require "${enabled}" 'name: osac-observability-preflight'
 enabled_jobs="${TMP_DIR}/enabled-jobs.yaml"
@@ -471,7 +498,10 @@ preflight_role="${TMP_DIR}/preflight-clusterrole.yaml"
 extract_kind_name "${enabled}" ClusterRole osac-observability-preflight >"${preflight_role}"
 require "${preflight_role}" 'resourceNames: ["osac-observability"]'
 require "${preflight_role}" 'verbs: ["get"]'
-require "${preflight_role}" 'resourceNames: ["mco-query-ca", "cluster-monitoring-config"]'
+require "${preflight_role}" 'resourceNames: ["mco-query-ca"]'
+# The gate no longer reads cluster-monitoring-config (the enable-uwm hook owns
+# that ConfigMap), so the preflight grant must not carry it.
+reject "${preflight_role}" 'cluster-monitoring-config'
 require "${preflight_role}" 'resourceNames: ["mco-client-cert"]'
 # create cannot be restricted by resourceNames, so the grant is a hook-only
 # ClusterRole that Helm deletes whether the gate succeeds or fails.
@@ -619,7 +649,7 @@ reject "${disabled}" 'name: bmf-operator-metrics-scraper'
 
 echo "checking the disabled render keeps no observability resource"
 for name in thanos-receive thanos-store thanos-compactor \
-  osac-observability-preflight \
+  osac-observability-preflight osac-observability-enable-uwm \
   thanos-query-admin thanos-query-admin-openshift \
   osac-observability-query-allowlist osac-observability-admin-credentials \
   inventory-exporter; do

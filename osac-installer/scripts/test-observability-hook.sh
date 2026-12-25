@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 
-# Exercises the observability pre-install prerequisite gate without a cluster.
-# ACM Multicluster Observability is the only backend, so the gate validates the
-# MCO query URL, its serving CA ConfigMap, the mTLS client-certificate Secret,
-# that UWM is enabled and that the Prometheus Operator API is served. The gate
-# script is run from the chart's files/ directory; oc and getent are stubbed in a
-# temporary PATH so every abort path and the success path are covered locally.
+# Exercises the observability pre-install prerequisite gate and the UWM
+# enablement hook without a cluster. ACM Multicluster Observability is the only
+# backend: the gate validates the MCO query URL, its serving CA ConfigMap and
+# the mTLS client-certificate Secret, and the post-install enable-uwm hook
+# merges enableUserWorkload into the shared cluster-monitoring-config so the
+# install no longer deadlocks waiting for a manual UWM step. The stubbed oc
+# serves the current config.yaml from a file and captures the patched body, so
+# the merge fixtures prove the other keys survive, no standalone remote-write
+# entry is written, a re-run is a no-op and a disabled feature changes nothing.
+# Both scripts are run from the chart's files/ directory.
 
 set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "${SCRIPT_DIR}/../.." && pwd)
 GATE="${REPO_ROOT}/osac-installer/charts/osac/files/validate-observability.sh"
+ENABLE_UWM="${REPO_ROOT}/osac-installer/charts/osac/files/enable-uwm.sh"
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"' EXIT
 STUB_DIR="${TMP_DIR}/bin"
@@ -49,10 +54,37 @@ case "$*" in
     echo "namespace/osac-observability created"
     ;;
   "get configmap cluster-monitoring-config -n openshift-monitoring -o jsonpath="*)
-    # The gate greps the rendered config for enableUserWorkload: true.
-    if [ "${STUB_UWM:-enabled}" = "enabled" ]; then
+    # The gate and the hook both read the live config. jsonpath splits field
+    # names on '.', so the invocation must escape the data key's dot; an
+    # unescaped read returns nothing and would let the merge wipe the shared
+    # config down to the single key. STUB_CM_CONFIG, when set, holds the
+    # config.yaml the stub serves; without it the legacy STUB_UWM answer keeps
+    # the gate cases readable. STUB_CM_READ_ERROR makes the read itself fail,
+    # the way a transient API error does.
+    case "$*" in
+      *"jsonpath={.data.config\.yaml}"*) ;;
+      *"jsonpath="*)
+        echo 'unescaped data key in jsonpath' >&2
+        exit 2
+        ;;
+    esac
+    if [ "${STUB_CM_READ_ERROR:-}" = "yes" ]; then
+      echo 'Error from server (Timeout): request timed out' >&2
+      exit 1
+    fi
+    if [ -n "${STUB_CM_CONFIG:-}" ]; then
+      cat "${STUB_CM_CONFIG}"
+    elif [ "${STUB_UWM:-enabled}" = "enabled" ]; then
       printf 'enableUserWorkload: true\n'
     fi
+    ;;
+  # The enable-uwm hook patches the shared ConfigMap with a JSON merge body.
+  # The stub records the whole invocation and captures the body so the
+  # fixtures can assert on the exact patched config.yaml.
+  "patch configmap cluster-monitoring-config -n openshift-monitoring "*)
+    printf '%s\n' "$*" >>"${STUB_PATCH_CALLS:-/dev/null}"
+    printf '%s\n' "${@: -1}" >"${STUB_PATCHED_BODY:?STUB_PATCHED_BODY not set}"
+    echo 'configmap/cluster-monitoring-config patched'
     ;;
   "get configmap "*" -n osac-observability")
     if [ "${STUB_CA:-present}" != "present" ]; then
@@ -239,10 +271,18 @@ if grep -Fq -- 'label namespace' "${upgrade_calls}"; then
   fail "the gate must not label the namespace"
 fi
 
-# The MCOA forwarder ships only series present in UWM, so the gate requires UWM.
-expect_exit uwm-disabled 1 \
-  'User Workload Monitoring must be enabled (enableUserWorkload: true in cluster-monitoring-config) before enabling observability' \
-  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present STUB_UWM=disabled
+# UWM enablement belongs to the post-install hook, not the gate: requiring it
+# before the hook can run deadlocked every fresh install. A config without the
+# key yet must pass the gate; the hook merges the key afterwards.
+gate_fresh_calls="${TMP_DIR}/gate-fresh.calls"
+expect_exit gate-accepts-uwmenabled-absent 0 \
+  'observability prerequisites validated' \
+  STUB_NAMESPACE=present STUB_CA=present STUB_SECRET=present \
+  STUB_SECRET_KEYS=tls.crt,tls.key STUB_CM_CONFIG=/dev/null \
+  STUB_MONITORING_API=served STUB_CALLS="${gate_fresh_calls}"
+if grep -Fq -- 'label namespace' "${gate_fresh_calls}"; then
+  fail "the gate must not label the namespace"
+fi
 
 expect_exit missing-monitoring-api 1 \
   'the monitoring.coreos.com/v1 API is not served; enable the OpenShift monitoring stack before enabling observability' \
@@ -256,4 +296,161 @@ expect_exit validated 0 'observability prerequisites validated' \
 expect_exit disabled 0 'observability is disabled; skipping prerequisites' \
   OBSERVABILITY_ENABLED=false
 
-echo 'Observability prerequisite gate checks passed.'
+# ---- UWM enablement hook ----
+# run_merge <name> <current-config-file> <extra env...>: runs enable-uwm.sh
+# against the stubbed oc with the stub serving <current-config-file> as the
+# live config.yaml, and echoes the file holding the patched config.yaml
+# (extracted from the JSON patch body; empty when the hook patched nothing).
+run_merge() {
+  local name=$1 current=$2
+  shift 2
+  local body="${TMP_DIR}/${name}.body" merged="${TMP_DIR}/${name}.merged"
+  echo "checking ${name}" >&2
+  rm -f "${body}" "${merged}"
+  env "$@" \
+    STUB_CM_CONFIG="${current}" \
+    STUB_PATCHED_BODY="${body}" \
+    bash "${ENABLE_UWM}" >"${TMP_DIR}/${name}.log" 2>&1 || true
+  # The body is the JSON patch document; extract the config.yaml value. A
+  # missing body means the hook patched nothing (already enabled).
+  python3 -c '
+import json
+import os
+import sys
+
+body, merged = sys.argv[1], sys.argv[2]
+with open(merged, "w", encoding="utf-8") as handle:
+    if os.path.exists(body):
+        with open(body, encoding="utf-8") as source:
+            raw = source.read()
+        if raw.strip():
+            handle.write(json.loads(raw)["data"]["config.yaml"])
+' "${body}" "${merged}"
+  printf '%s' "${merged}"
+}
+
+# require_merged <merged-file> <pattern>: asserts the patched config.yaml
+# contains the pattern.
+require_merged() {
+  local merged=$1 pattern=$2
+  if ! grep -Fq -- "${pattern}" "${merged}"; then
+    echo "ERROR: expected ${pattern@Q} in the patched config.yaml" >&2
+    cat "${merged}" >&2
+    exit 1
+  fi
+}
+
+reject_merged() {
+  local merged=$1 pattern=$2
+  if grep -Fq -- "${pattern}" "${merged}"; then
+    echo "ERROR: did not expect ${pattern@Q} in the patched config.yaml" >&2
+    cat "${merged}" >&2
+    exit 1
+  fi
+}
+
+echo "checking the UWM enablement hook"
+
+# Feature enabled, UWM config absent: the hook creates the config.yaml with the
+# single enableUserWorkload key and patches the ConfigMap.
+empty_config="${TMP_DIR}/empty.yaml"
+: >"${empty_config}"
+merged=$(run_merge uwm-config-absent "${empty_config}")
+require_merged "${merged}" 'enableUserWorkload: true'
+
+# UWM already enabled: the hook reports it and patches nothing.
+already="${TMP_DIR}/already.yaml"
+cat >"${already}" <<'EOF'
+enableUserWorkload: true
+prometheusK8s:
+  retention: 24h
+EOF
+already_calls="${TMP_DIR}/already.calls"
+: >"${already_calls}"
+merged=$(run_merge uwm-already-enabled "${already}" STUB_PATCH_CALLS="${already_calls}")
+if grep -Fq -- 'patch configmap' "${already_calls}"; then
+  fail "an already-enabled UWM config must not be patched"
+fi
+
+# UWM config with other keys present: the merge preserves every other key and
+# adds exactly the one key. Other workloads' settings are untouched.
+shared="${TMP_DIR}/shared.yaml"
+cat >"${shared}" <<'EOF'
+prometheusK8s:
+  retention: 24h
+  remoteWrite:
+  - name: other-team
+    url: https://other-team.example.com/api/v1/write
+telemetryManagement: keep
+EOF
+shared_calls="${TMP_DIR}/shared.calls"
+: >"${shared_calls}"
+merged=$(run_merge uwm-merge-preserves-keys "${shared}" STUB_PATCH_CALLS="${shared_calls}")
+require_merged "${merged}" 'enableUserWorkload: true'
+require_merged "${merged}" 'retention: 24h'
+require_merged "${merged}" 'name: other-team'
+require_merged "${merged}" 'url: https://other-team.example.com/api/v1/write'
+require_merged "${merged}" 'telemetryManagement: keep'
+# No standalone remote-write entry is ever written by the hook.
+reject_merged "${merged}" 'name: osac'
+reject_merged "${merged}" 'thanos-receive'
+# Exactly one patch: the merge is a single write, not a read-modify-write cycle
+# per key.
+if [ "$(grep -c -- 'patch configmap' "${shared_calls}")" != "1" ]; then
+  fail "expected exactly one patch of cluster-monitoring-config"
+fi
+
+# Re-run idempotency: running the hook on its own output patches nothing. The
+# input is the hook's own output from the previous case.
+rerun_calls="${TMP_DIR}/rerun.calls"
+: >"${rerun_calls}"
+merged=$(run_merge uwm-rerun-noop "${TMP_DIR}/uwm-merge-preserves-keys.merged" \
+  STUB_PATCH_CALLS="${rerun_calls}")
+if grep -Fq -- 'patch configmap' "${rerun_calls}"; then
+  fail "a re-run against the hook's own output must not patch again"
+fi
+
+# The feature disabled: the hook is never rendered by the chart (the render
+# test rejects osac-observability-enable-uwm in the disabled render), and the
+# merge itself carries no enable/disable switch — nothing in its environment
+# turns a merge into a removal, so UWM stays untouched on the disable path.
+
+# A failed read must fail the hook: splicing into an unread (empty) document
+# would patch config.yaml down to the single key and wipe every other key of
+# the shared ConfigMap.
+read_error_calls="${TMP_DIR}/read-error.calls"
+: >"${read_error_calls}"
+echo "checking uwm-read-error"
+if env STUB_CM_READ_ERROR=yes STUB_PATCH_CALLS="${read_error_calls}" \
+     bash "${ENABLE_UWM}" >"${TMP_DIR}/read-error.log" 2>&1; then
+  fail "a failed cluster-monitoring-config read must fail the hook"
+fi
+grep -Fq 'could not read' "${TMP_DIR}/read-error.log" || {
+  echo "ERROR: read-error failure did not name the read error" >&2
+  cat "${TMP_DIR}/read-error.log" >&2
+  exit 1
+}
+if grep -Fq -- 'patch configmap' "${read_error_calls}"; then
+  fail "a failed read must never be patched"
+fi
+
+# A malformed config fails closed instead of being blindly rewritten.
+malformed="${TMP_DIR}/malformed.yaml"
+printf 'prometheusK8s: [oops\n' >"${malformed}"
+malformed_calls="${TMP_DIR}/malformed.calls"
+: >"${malformed_calls}"
+echo "checking uwm-malformed-config"
+if env STUB_CM_CONFIG="${malformed}" STUB_PATCH_CALLS="${malformed_calls}" \
+     bash "${ENABLE_UWM}" >"${TMP_DIR}/malformed.log" 2>&1; then
+  fail "a malformed cluster-monitoring-config must fail the hook"
+fi
+grep -Fq 'could not parse' "${TMP_DIR}/malformed.log" || {
+  echo "ERROR: malformed-config failure did not name the parse error" >&2
+  cat "${TMP_DIR}/malformed.log" >&2
+  exit 1
+}
+if grep -Fq -- 'patch configmap' "${malformed_calls}"; then
+  fail "a malformed config must never be patched"
+fi
+
+echo 'Observability hook checks passed.'

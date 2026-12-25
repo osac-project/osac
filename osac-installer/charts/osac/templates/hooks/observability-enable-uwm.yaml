@@ -1,0 +1,147 @@
+{{- if .Values.global.observability.enabled }}
+{{- $fullname := include "osac.fullname" . -}}
+{{- $name := printf "%s-observability-enable-uwm" $fullname -}}
+{{- /* Enabling User Workload Monitoring is a hard dependency of the feature:
+       the MCOA user-workload collector forwards only series scraped into UWM.
+       This post-install hook merges exactly one key, enableUserWorkload: true,
+       into the shared cluster-monitoring-config ConfigMap in
+       openshift-monitoring. The merge preserves every other key (other teams'
+       settings, other workloads' monitoring), never writes a remoteWrite
+       entry, never disables UWM, and is idempotent: a config that already has
+       the key patches nothing. The pre-install gate deliberately does not
+       check UWM: requiring it before this hook can run would deadlock every
+       fresh install.
+       The RBAC is one Role in openshift-monitoring limited to that single
+       ConfigMap with get and patch only. create cannot be restricted by
+       resourceNames, so a missing ConfigMap is not created here: CMO owns it
+       and a cluster without it is a platform prerequisite failure, not
+       something an OSAC hook should invent. The delete policy removes the Role
+       and its binding with the hook whether it succeeded or failed, so the
+       grant exists only while the hook runs. */ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: openshift-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["cluster-monitoring-config"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: openshift-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "25"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    "helm.sh/hook-output-log-policy": hook-failed
+spec:
+  # CMO reconciles the enabled state asynchronously after the key lands; a
+  # short retry covers the window where the patch races a concurrent editor.
+  backoffLimit: 3
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        {{- include "osac.labels" . | nindent 8 }}
+      annotations:
+        openshift.io/required-scc: restricted-v2
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        {{- if not (.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
+        runAsUser: 1000
+        fsGroup: 1000
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: enable-uwm
+          image: {{ .Values.cliImage }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -euo
+            - pipefail
+            - -c
+            - |
+              echo "=== Enabling User Workload Monitoring ==="
+{{ .Files.Get "files/enable-uwm.sh" | indent 14 }}
+              echo "=== User Workload Monitoring enabled ==="
+          env:
+            - name: HOME
+              value: /tmp
+            - name: OBS_UWM_CONFIGMAP
+              value: cluster-monitoring-config
+            - name: OBS_UWM_NAMESPACE
+              value: openshift-monitoring
+            - name: OBS_UWM_DATA_KEY
+              value: config.yaml
+            - name: OBS_UWM_KEY
+              value: enableUserWorkload
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

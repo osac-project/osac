@@ -67,7 +67,9 @@ summary can be read.
 ## Optional: full regression tests on a pull request
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
-regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
+regression every 5 hours on `main`, with each service's applicable reference tests. The Gateway API suite also runs
+scheduled every 5 hours on `main`, installing with `INGRESS_DRIVER=gatewayapi` and running the VMaaS sanity tier
+through the gateway, so driver coverage does not depend on the chart default (OSAC-8428). BMaaS runs its full service root
 serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as

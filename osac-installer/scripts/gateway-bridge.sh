@@ -24,6 +24,17 @@
 # the bridge exists, which would otherwise deadlock the wait.
 set -euo pipefail
 
+# Prefer oc; fall back to kubectl for environments that ship only kubectl
+# (OSAC-8428). The invocations below use only flags the two share.
+if command -v oc >/dev/null 2>&1; then
+    CLI=oc
+elif command -v kubectl >/dev/null 2>&1; then
+    CLI=kubectl
+else
+    echo "ERROR: neither oc nor kubectl found in PATH" >&2
+    exit 1
+fi
+
 NS="${1:?usage: gateway-bridge.sh <namespace> [gateway-namespace] [gateway-service] [timeout-seconds]}"
 GATEWAY_NAMESPACE="${2:-openshift-ingress}"
 GATEWAY_SERVICE="${3:-osac-gateway-openshift-default}"
@@ -62,7 +73,7 @@ discover_gateway_ips() {
     # (so a missing terminating condition would shift the address into the
     # terminating field), while a non-whitespace IFS keeps empty fields intact.
     local snapshot=""
-    if ! snapshot=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
+    if ! snapshot=$("${CLI}" get endpointslices -n "${GATEWAY_NAMESPACE}" \
       -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
       -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[*]}{.conditions.ready}{","}{.conditions.terminating}{","}{.addresses[*]}{"\n"}{end}' 2>/dev/null); then
       if (( SECONDS >= deadline )); then
@@ -102,7 +113,7 @@ bridge() {
   for ip in ${gateway_ips}; do
     eps+="- addresses:"$'\n'"  - ${ip}"$'\n'
   done
-  oc apply -n "${NS}" -f - <<EOF
+  "${CLI}" apply -n "${NS}" -f - <<EOF
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
 metadata:
@@ -125,7 +136,7 @@ EOF
 # controller recreate them. A missing Service (clean install, helm not
 # that far yet) also keeps waiting.
 for service in fulfillment-api fulfillment-internal-api; do
-  until selector=$(oc get service -n "${NS}" "${service}" \
+  until selector=$("${CLI}" get service -n "${NS}" "${service}" \
       -o jsonpath='{.spec.selector}' 2>/dev/null) && [ -z "${selector}" ]; do
     if (( SECONDS >= deadline )); then
       echo "ERROR: Service ${NS}/${service} did not become selectorless after ${TIMEOUT_SECONDS}s" >&2
@@ -150,14 +161,14 @@ discover_gateway_ips
 # from the Endpoints object (observed live). Delete the Endpoints object
 # first, then every slice that is not a bridge slice.
 for service in fulfillment-api fulfillment-internal-api; do
-  oc delete endpoints -n "${NS}" "${service}" --ignore-not-found
-  oc get endpointslices -n "${NS}" -l "kubernetes.io/service-name=${service}" \
+  "${CLI}" delete endpoints -n "${NS}" "${service}" --ignore-not-found
+  "${CLI}" get endpointslices -n "${NS}" -l "kubernetes.io/service-name=${service}" \
     -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
     | { grep -v -- '-gateway$' || true; } \
     | while read -r stale; do
         [ -n "${stale}" ] || continue
         echo "removing stale EndpointSlice ${NS}/${stale} (service ${service})"
-        oc delete endpointslice -n "${NS}" "${stale}"
+        "${CLI}" delete endpointslice -n "${NS}" "${stale}"
       done
 done
 
@@ -174,7 +185,7 @@ for service in fulfillment-api fulfillment-internal-api; do
   # into the count yields 0, and the `|| true` on the count would report a
   # broken verification as success.
   slice_list=""
-  if ! slice_list=$(oc get endpointslices -n "${NS}" -l "kubernetes.io/service-name=${service}" \
+  if ! slice_list=$("${CLI}" get endpointslices -n "${NS}" -l "kubernetes.io/service-name=${service}" \
     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{end}' 2>/dev/null); then
     echo "ERROR: could not list EndpointSlices for ${NS}/${service} after the bridge was applied; the bridge is unverified" >&2
     exit 1

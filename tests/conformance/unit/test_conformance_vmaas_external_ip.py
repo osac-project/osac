@@ -130,3 +130,11 @@ def test_owned_pool_is_retained_while_default_allocations_remain() -> None:
     grpc.call.side_effect = [{"total": 201}, {"total": 0}]
     assert not vmaas._release_pool({"id": "owned"}, grpc, Mock(spec=K8sClient))
     grpc.delete_external_ip_pool.assert_not_called()
+
+
+def test_billing_project_is_deleted_when_the_check_fails() -> None:
+    grpc = Mock(spec=GRPCClient)
+    grpc.create_project.return_value = "project"
+    with pytest.raises(AssertionError, match="not billed"), vmaas._billing_project(grpc):
+        raise AssertionError("not billed")
+    grpc.delete_project.assert_called_once_with(project_id="project")

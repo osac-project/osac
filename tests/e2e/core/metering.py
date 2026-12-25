@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import urllib.error
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -802,6 +802,19 @@ class MeteringCollector:
         validator = _DIMENSION_VALIDATORS.get(event["osacresourcetype"])
         if validator is not None:
             validator(bd)
+
+
+@contextlib.contextmanager
+def metering_collector(base_url: str, tenant: str) -> Iterator[MeteringCollector]:
+    """A collector that expects `tenant` on every heartbeat and verifies its expectations when the body succeeds."""
+    collector = MeteringCollector(base_url=base_url)
+    collector.with_tenant(tenant)
+    collector.start()
+    try:
+        yield collector
+        collector.verify()
+    finally:
+        collector.stop()
 
 
 def _validate_compute_dimensions(bd: dict[str, Any]) -> None:

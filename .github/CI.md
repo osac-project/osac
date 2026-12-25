@@ -101,7 +101,9 @@ isolation and the second-tenant automatic ExternalIP test, which are removed E2E
 moved coverage.
 
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
-routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
+routed pool. They send no traffic and skip when the metering echo adapter cannot be found. Two of
+them run beside another test, because they mostly wait: `test_12d` beside `test_12`, and `test_12c`
+beside `test_12b`.
 
 ## VMaaS Netris VAST
 

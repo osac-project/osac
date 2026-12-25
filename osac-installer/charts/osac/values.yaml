@@ -107,6 +107,33 @@ global:
         name: ""
         certKey: tls.crt
         keyKey: tls.key
+      # Spoke platform collection through the MCOA platform collector. This
+      # is the non-UWM path: role ScrapeConfigs federate each managed
+      # cluster's platform Prometheus into MCO. The hub/applications path is
+      # Task 2's UWM collection; a family collected there must not appear
+      # here (the templates drop mcoa.forwardFamilies from every spoke
+      # profile to keep exactly one source per family).
+      collection:
+        # Trusted ClusterVersion UUIDs per platform role. Only virt, caas and
+        # bmaas are selectable; the schema rejects any other key, so tenant
+        # clusters are never targets. An empty role remains unbound and
+        # renders nothing.
+        clusterIDs: {}
+        # Platform metric families to federate from each role's clusters.
+        # Regexes joined with | into the federate match[]. An absent or empty
+        # role collects nothing; the POC selection below is explicit and does
+        # not imply that an empty list expands ACM's default collection.
+        platformProfiles:
+          virt:
+            - kubevirt_vmi_.*
+            - kubelet_volume_stats_.*
+            - kube_persistentvolumeclaim_.*
+          caas:
+            - hypershift_.*
+            - xnu_.*
+          bmaas:
+            - metal3_.*
+            - baremetalhost_.*
     services:
       metricsAuth:
         # Builds the admin query gate and the query-allowlist sidecar.

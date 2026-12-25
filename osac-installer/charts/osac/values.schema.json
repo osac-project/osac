@@ -353,6 +353,57 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "collection": {
+                  "type": "object",
+                  "description": "Spoke platform collection through the MCOA platform collector (the non-UWM path). Role ScrapeConfigs federate each managed cluster's platform Prometheus; a family the hub collects via UWM is dropped from every spoke profile.",
+                  "properties": {
+                    "clusterIDs": {
+                      "type": "object",
+                      "description": "Trusted ClusterVersion UUIDs per platform role. Only virt, caas and bmaas are selectable; any other key (a tenant cluster) is rejected. An empty role remains unbound and renders nothing.",
+                      "patternProperties": {
+                        "^(virt|caas|bmaas)$": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "default": {}
+                    },
+                    "platformProfiles": {
+                      "type": "object",
+                      "description": "Platform metric families federated from each role's clusters (regexes joined into the federate match[]). An absent or empty role collects nothing; an empty list never expands ACM's default collection.",
+                      "patternProperties": {
+                        "^(virt|caas|bmaas)$": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "default": {
+                        "virt": [
+                          "kubevirt_vmi_.*",
+                          "kubelet_volume_stats_.*",
+                          "kube_persistentvolumeclaim_.*"
+                        ],
+                        "caas": [
+                          "hypershift_.*",
+                          "xnu_.*"
+                        ],
+                        "bmaas": [
+                          "metal3_.*",
+                          "baremetalhost_.*"
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false

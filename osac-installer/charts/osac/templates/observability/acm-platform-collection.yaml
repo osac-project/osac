@@ -1,0 +1,64 @@
+{{- if .Values.global.observability.enabled }}
+{{- $obs := .Values.global.observability }}
+{{- $collection := $obs.acm.collection }}
+{{- $profiles := $collection.platformProfiles | default dict }}
+{{- $owners := "osac_(vm|volume|hosted_cluster)_owner_info" }}
+{{- $hubFamilies := join "|" $obs.mcoa.forwardFamilies }}
+# Spoke platform metrics are the non-UWM path: the MCOA platform collector
+# federates each managed cluster's platform Prometheus into MCO. ACM 5.0
+# deploys a monitoring.rhobs ScrapeConfig to the clusters its Placement
+# selects, and the platform-metrics-collector component label makes the
+# add-on set the scrapeClass/targets that federate the spoke's platform
+# Prometheus. OSAC never sets scrapeClass or staticConfigs itself: doing so
+# would override the add-on's targets and duplicate or drop ACM's default
+# fleet jobs. Families come from platformProfiles per role, so the selection
+# stays explicit; an empty profile collects nothing, and a family the hub
+# already collects through UWM (mcoa.forwardFamilies) is excluded here to
+# keep exactly one source per family.
+{{- range $role, $families := $profiles }}
+{{- if $families }}
+{{- range $clusterID := uniq (get $collection.clusterIDs $role | default list) }}
+---
+apiVersion: monitoring.rhobs/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: osac-{{ $role }}-{{ $clusterID }}
+  namespace: open-cluster-management-observability
+  labels:
+    app.kubernetes.io/component: platform-metrics-collector
+    {{- include "osac.labels" $ | nindent 4 }}
+spec:
+  jobName: osac-{{ $role }}-{{ $clusterID }}
+  metricsPath: /federate
+  params:
+    match[]:
+      - '{__name__=~"{{ $families | join "|" }}"}'
+  metricRelabelings:
+    # Exactly one source per family: drop anything the hub already collects
+    # through UWM and the MCOA user-workload forwarder.
+    - sourceLabels: [__name__]
+      action: drop
+      regex: '{{ $hubFamilies }}'
+    # Ownership is published only by the hub inventory exporter; a spoke can
+    # never be trusted to attribute.
+    - sourceLabels: [__name__]
+      action: drop
+      regex: '{{ $owners }}'
+    # Strip every spoke-supplied identity label. The platform collector adds
+    # its own cluster identity labels at federation time; anything the spoke
+    # wrote into these names is untrusted, including a spoofed visibility or
+    # tenant attribution.
+    - action: labeldrop
+      regex: '(exported_)*(visibility|osac_tenant|osac_project|osac_has_project|resource_uid|workload_cluster_id|clusterID|cluster|tenant|project)'
+    # The normalized workload identity: the trusted ClusterVersion UUID the
+    # placement selected, not a name the spoke supplied.
+    - targetLabel: workload_cluster_id
+      replacement: {{ $clusterID | quote }}
+    # Spoke platform families are platform visibility, stamped after the
+    # labeldrop so a spoke cannot overwrite the class.
+    - targetLabel: visibility
+      replacement: platform
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

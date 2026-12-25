@@ -1,0 +1,34 @@
+{{- if .Values.global.observability.enabled }}
+{{- $obs := .Values.global.observability }}
+{{- $collection := $obs.acm.collection }}
+{{- $profiles := $collection.platformProfiles | default dict }}
+# Bind each role's ScrapeConfig to the managed clusters the administrator
+# verified: a ManagedCluster carrying both the trusted ClusterVersion UUID
+# (clusterID) and the administrator-set role label is the only collection
+# target. Tenant clusters are never targets: the schema rejects any clusterIDs
+# key outside virt/caas/bmaas, and this placement requires the role label an
+# administrator must set explicitly. The hub is never selected either: hub
+# families arrive through Task 2's UWM path, so no role profile carries a hub
+# clusterID, and local-cluster matches nothing here.
+{{- range $role, $families := $profiles }}
+{{- if $families }}
+{{- range $clusterID := uniq (get $collection.clusterIDs $role | default list) }}
+---
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: osac-{{ $role }}-{{ $clusterID }}
+  namespace: open-cluster-management-observability
+  labels:
+    {{- include "osac.labels" $ | nindent 4 }}
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            clusterID: {{ $clusterID | quote }}
+            osac.openshift.io/metrics-{{ $role }}: "true"
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

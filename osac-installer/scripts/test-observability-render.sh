@@ -688,6 +688,186 @@ expect_render_failure malformed-interval \
   --set global.observability.collection.osacControlPlane=30x
 
 echo "checking missing ACM prerequisites fail the render"
+echo "checking spoke platform collection (acm-platform-collection)"
+# Spoke platform metrics are the non-UWM path: the MCOA platform collector
+# federates each managed cluster's platform Prometheus through per-role
+# ScrapeConfigs, which ACM 5.0 wires when the ScrapeConfig carries the
+# platform-metrics-collector component label. An unbound role renders nothing:
+# an empty clusterIDs profile selects no cluster, and an empty family filter
+# must not be readable as "collect everything".
+SPOKE_CRD_ARGS=(
+  --api-versions cluster.open-cluster-management.io/v1beta1/Placement
+  --api-versions monitoring.rhobs/v1alpha1/ScrapeConfig
+)
+spoke="${TMP_DIR}/spoke.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${SPOKE_CRD_ARGS[@]}" \
+  "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" \
+  --set 'global.observability.acm.collection.clusterIDs.virt={11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222}' \
+  --set 'global.observability.acm.collection.clusterIDs.caas={33333333-3333-3333-3333-333333333333}' \
+  --set 'global.observability.acm.collection.platformProfiles.virt={kubevirt_vmi_.*,kubelet_volume_stats_.*,kube_persistentvolumeclaim_.*}' \
+  >"${spoke}"
+# No profile is bound by default, so the baseline render keeps the fleet
+# collection untouched: no ScrapeConfig, no Placement.
+reject "${enabled}" 'kind: ScrapeConfig'
+reject "${enabled}" '^kind: Placement'
+reject "${disabled}" 'kind: ScrapeConfig'
+reject "${disabled}" '^kind: Placement'
+reject "${spoke}" 'name: osac-bmaas'
+python3 - "${spoke}" <<'PY'
+import re
+import sys
+import yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+
+
+def fail(message):
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+placements = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Placement"}
+scrapes = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "ScrapeConfig"}
+if set(placements) != {
+    "osac-virt-11111111-1111-1111-1111-111111111111",
+    "osac-virt-22222222-2222-2222-2222-222222222222",
+    "osac-caas-33333333-3333-3333-3333-333333333333",
+}:
+    fail(f"unexpected placement names: {sorted(placements)}")
+if set(scrapes) != set(placements):
+    fail(f"ScrapeConfig and Placement names must match, got {sorted(scrapes)}")
+
+for name, placement in placements.items():
+    labels = placement["spec"]["predicates"][0]["requiredClusterSelector"]["labelSelector"]["matchLabels"]
+    role = "virt" if "virt" in name else "caas"
+    expected = {
+        "clusterID": name.split("-", 2)[2],
+        f"osac.openshift.io/metrics-{role}": "true",
+    }
+    if labels != expected:
+        fail(f"{name}: selector {labels} != {expected}")
+    # A tenant cluster is never a collection target: local-cluster must not
+    # be an alternative selector on any spoke placement.
+    if "local-cluster" in labels:
+        fail(f"{name}: spoke placement selects local-cluster")
+    spec = scrapes[name]["spec"]
+    if spec.get("metricsPath") != "/federate":
+        fail(f"{name}: metricsPath {spec.get('metricsPath')} != /federate")
+    if "staticConfigs" in spec or "scrapeClass" in spec:
+        fail(f"{name}: OSAC must not override the platform collector's "
+             "scrapeClass/targets (ACM default jobs stay untouched)")
+    if "jobName" not in spec:
+        fail(f"{name}: jobName is required by the MCOA platform collector")
+    matches = spec["params"]["match[]"]
+    if not matches:
+        fail(f"{name}: an empty match[] must never render")
+    component = scrapes[name]["metadata"]["labels"]["app.kubernetes.io/component"]
+    if component != "platform-metrics-collector":
+        fail(f"{name}: component label {component} != platform-metrics-collector")
+
+# One explicit POC selection per role: the families come from values, not a
+# hidden default, and the default render selected nothing.
+virt_match = scrapes["osac-virt-11111111-1111-1111-1111-111111111111"]["spec"]["params"]["match[]"][0]
+if "kubevirt_vmi_" not in virt_match:
+    fail(f"virt profile lost its families: {virt_match}")
+if "hypershift" in virt_match:
+    fail("virt profile must not collect the CaaS profile's families")
+caas_match = scrapes["osac-caas-33333333-3333-3333-3333-333333333333"]["spec"]["params"]["match[]"][0]
+if "hypershift" not in caas_match:
+    fail(f"caas profile lost its families: {caas_match}")
+
+
+# Apply one profile's metricRelabelings to a spoofed sample the way Prometheus
+# does, proving the spoke cannot smuggle attribution or visibility through.
+def apply(spec, name):
+    labels = {
+        "__name__": name,
+        "visibility": "provider",
+        "osac_tenant": "attacker",
+        "osac_project": "attacker",
+        "osac_has_project": "true",
+        "resource_uid": "spoofed",
+        "workload_cluster_id": "spoofed",
+        "clusterID": "spoofed",
+        "cluster": "spoofed",
+    }
+    for rule in spec["metricRelabelings"]:
+        action = rule.get("action", "replace")
+        if action == "labeldrop":
+            labels = {k: v for k, v in labels.items() if not re.fullmatch(rule["regex"], k)}
+            continue
+        source = ";".join(labels.get(k, "") for k in rule.get("sourceLabels", []))
+        match = re.fullmatch(rule.get("regex", "(.*)"), source)
+        if action == "drop" and match:
+            return None
+        if action == "keep" and not match:
+            return None
+        if match and action == "replace":
+            labels[rule["targetLabel"]] = match.expand(
+                rule.get("replacement", "$1").replace("$", "\\")
+            )
+    return labels
+
+
+virt_spec = scrapes["osac-virt-11111111-1111-1111-1111-111111111111"]["spec"]
+sample = apply(virt_spec, "kubevirt_vmi_memory_resident")
+if sample is None:
+    fail("virt platform family was dropped")
+if sample.get("visibility") != "platform":
+    fail(f"spoke-supplied visibility survived: {sample.get('visibility')}")
+if sample.get("workload_cluster_id") != "11111111-1111-1111-1111-111111111111":
+    fail(f"workload_cluster_id not normalized to the trusted UUID: {sample.get('workload_cluster_id')}")
+for untrusted in ("osac_tenant", "osac_project", "osac_has_project", "resource_uid", "clusterID", "cluster"):
+    if sample.get(untrusted):
+        fail(f"spoke-supplied {untrusted} survived: {sample.get(untrusted)}")
+if apply(virt_spec, "osac_vm_owner_info") is not None:
+    fail("owner-info must never be collected from a spoke")
+if apply(virt_spec, "osac_metering_some_total") is not None:
+    fail("a hub/UWM family must not also be collected from a spoke")
+if apply(virt_spec, "up") is None:
+    fail("the spoke's own up family is platform data and must survive")
+PY
+
+# A tenant-cluster role key is rejected by the schema outright.
+expect_render_failure tenant-role-not-selectable \
+  "additional properties 'tenant' not allowed" \
+  "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" \
+  --set 'global.observability.acm.collection.clusterIDs.tenant={44444444-4444-4444-4444-444444444444}'
+# An unbound role keeps rendering: only the bound roles' profiles deploy.
+spoke_unbound="${TMP_DIR}/spoke-unbound.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${SPOKE_CRD_ARGS[@]}" \
+  "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" \
+  --set 'global.observability.acm.collection.clusterIDs.bmaas={55555555-5555-5555-5555-555555555555}' \
+  >"${spoke_unbound}"
+expect_count "${spoke_unbound}" '^kind: ScrapeConfig' 1
+# An explicitly empty family list is not an "everything" selector: the spoke
+# profile must not render at all, because an empty federate regex would match
+# every series on the cluster.
+spoke_empty="${TMP_DIR}/spoke-empty.yaml"
+cat >"${TMP_DIR}/spoke-empty-values.yaml" <<'EOF'
+global:
+  observability:
+    acm:
+      collection:
+        platformProfiles:
+          bmaas: []
+EOF
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${SPOKE_CRD_ARGS[@]}" \
+  "${OBS_ARGS[@]}" "${METERING_ARGS[@]}" \
+  -f "${TMP_DIR}/spoke-empty-values.yaml" \
+  --set 'global.observability.acm.collection.clusterIDs.bmaas={55555555-5555-5555-5555-555555555555}' \
+  >"${spoke_empty}"
+if grep -q 'kind: ScrapeConfig' "${spoke_empty}"; then
+  fail "an empty platformProfiles role must render no ScrapeConfig"
+fi
+if grep -q 'kind: Placement' "${spoke_empty}"; then
+  fail "an empty platformProfiles role must render no Placement"
+fi
+reject "${spoke_unbound}" 'name: osac-virt'
+reject "${spoke_unbound}" 'name: osac-caas'
+# The disabled render keeps no spoke collection resource.
+reject "${disabled}" 'kind: ScrapeConfig'
+
 # ACM is the only backend, so the admin gates have no upstream without the MCO
 # query URL, no trust without its CA, and no identity without the client cert.
 # Each missing value fails the render with its own key named.

@@ -144,6 +144,39 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	return response, nil
 }
 
+// ListPlacementClusters returns the eligible model placement cluster names for older clients that have not moved to
+// the PlacementClusters service.
+func (s *PrivateModelsServer) ListPlacementClusters(ctx context.Context,
+	_ *privatev1.ModelsListPlacementClustersRequest) (*privatev1.ModelsListPlacementClustersResponse, error) {
+	names, err := s.listPlacementClusterNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return privatev1.ModelsListPlacementClustersResponse_builder{Clusters: names}.Build(), nil
+}
+
+// ListLocations preserves the older RPC name while returning the cluster names documented by its response.
+func (s *PrivateModelsServer) ListLocations(ctx context.Context,
+	_ *privatev1.ModelsListLocationsRequest) (*privatev1.ModelsListLocationsResponse, error) {
+	names, err := s.listPlacementClusterNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return privatev1.ModelsListLocationsResponse_builder{Locations: names}.Build(), nil
+}
+
+func (s *PrivateModelsServer) listPlacementClusterNames(ctx context.Context) ([]string, error) {
+	clusters, err := modelcatalog.ListEligibleModelClusters(ctx, s.workloadClusters)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(clusters))
+	for _, cluster := range clusters {
+		names = append(names, cluster.Name)
+	}
+	return names, nil
+}
+
 func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {
 	var response *privatev1.ModelsGetResponse
 	err := s.generic.Get(ctx, request, &response)
@@ -268,6 +301,9 @@ func privateModelUpdateTouchesSpec(request *privatev1.ModelsUpdateRequest) bool 
 // any other reference must name a placement cluster that is currently eligible.
 func (s *PrivateModelsServer) resolvePlacement(ctx context.Context, spec *privatev1.ModelSpec,
 	existing []*privatev1.PlacementClusterReference) error {
+	if err := normalizePrivateModelPlacement(spec); err != nil {
+		return err
+	}
 	references := spec.GetPlacement().GetClusters()
 	var eligible []modelcatalog.PlacementCluster
 	loaded := false
@@ -330,6 +366,41 @@ func (s *PrivateModelsServer) resolvePlacement(ctx context.Context, spec *privat
 	return nil
 }
 
+func normalizePrivateModelPlacement(spec *privatev1.ModelSpec) error {
+	placement := spec.GetPlacement()
+	if placement == nil || placement.GetLabelSelector() == nil {
+		return nil
+	}
+	selector := placement.GetLabelSelector()
+	expressions := make([]modelPlacementSelectorRequirement, 0, len(selector.GetMatchExpressions()))
+	for _, expression := range selector.GetMatchExpressions() {
+		expressions = append(expressions, modelPlacementSelectorRequirement{
+			key: expression.GetKey(), operator: expression.GetOperator(), values: expression.GetValues(),
+		})
+	}
+	names, err := modelPlacementSelectorNames(selector.GetMatchLabels(), expressions)
+	if err != nil {
+		return err
+	}
+	references := placement.GetClusters()
+	if len(references) == 0 {
+		for _, name := range names {
+			references = append(references, privatev1.PlacementClusterReference_builder{Name: name}.Build())
+		}
+		placement.SetClusters(references)
+	} else {
+		referenceNames := make([]string, 0, len(references))
+		for _, reference := range references {
+			referenceNames = append(referenceNames, reference.GetName())
+		}
+		if !placementNamesMatch(referenceNames, names) {
+			return status.Error(codes.InvalidArgument, "spec.placement clusters and label_selector must identify the same clusters")
+		}
+	}
+	placement.SetLabelSelector(nil)
+	return nil
+}
+
 func describePlacementClusterReference(reference *privatev1.PlacementClusterReference) string {
 	switch {
 	case reference.GetName() != "" && reference.GetId() != "":
@@ -385,6 +456,17 @@ func validatePrivateModelReplicaStrategy(spec *privatev1.ModelSpec) error {
 }
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {
+	if request.GetResourceVersion() != 0 {
+		// Keep the row lock through deletion so an update cannot land between
+		// this version check and the delete.
+		current, err := s.generic.dao.Get().SetId(request.GetId()).SetLock(true).Do(ctx)
+		if err != nil {
+			return nil, ConvertDAOErrorToGRPC(err, "get", request.GetId())
+		}
+		if request.GetResourceVersion() != current.GetObject().GetMetadata().GetVersion() {
+			return nil, status.Errorf(codes.Aborted, "Model %q has changed; fetch the latest version and retry", request.GetId())
+		}
+	}
 	// The database rejects the deletion of a model that a Subscription
 	// references.
 	object, err := s.generic.deleteObject(ctx, request)

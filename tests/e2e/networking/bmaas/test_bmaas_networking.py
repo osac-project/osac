@@ -10,6 +10,7 @@ import pytest
 
 from tests.conformance.model import CreationPath, ObjectState
 from tests.e2e.core.conformance import child_cleaner, track_automatic
+from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_bmh_available,
@@ -53,11 +54,112 @@ _NETRIS_BMI_RUNNING_RETRIES = 240
 _DEFAULT_LABEL = "osac.openshift.io/default"
 _LOG = logging.getLogger(__name__)
 
+# Public API condition / state strings used by FR-8 / FR-12 assertions below.
+_CONDITION_STATUS_TRUE = "CONDITION_STATUS_TRUE"
+_NETWORK_READY = "BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY"
+_RUN_STRATEGY_ALWAYS = "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS"
+_RUN_STRATEGY_HALTED = "BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED"
+_STATE_RUNNING = "BARE_METAL_INSTANCE_STATE_RUNNING"
+_STATE_STOPPED = "BARE_METAL_INSTANCE_STATE_STOPPED"
+
 
 def _require(state: dict[str, Any], *keys: str) -> None:
     missing = [k for k in keys if k not in state]
     if missing:
         pytest.skip(f"Prerequisite state missing: {', '.join(missing)}")
+
+
+def _find_bmi_condition(response: dict[str, Any], condition_type: str) -> dict[str, Any]:
+    """Return one status condition from a BareMetalInstances/Get response, or {} if absent."""
+    for condition in response.get("object", {}).get("status", {}).get("conditions", []):
+        if condition.get("type") == condition_type:
+            return condition
+    return {}
+
+
+def _bmi_condition_status(grpc: GRPCClient, bmi_id: str, condition_type: str) -> str:
+    """Fetch the BMI and return the status string of ``condition_type``, or "" if missing."""
+    return _find_bmi_condition(grpc.get_baremetal_instance(bmi_id=bmi_id), condition_type).get("status", "")
+
+
+def _wait_for_bmi_running_asserting_isolation_until_network_ready(
+    *,
+    grpc: GRPCClient,
+    k8s: K8sClient,
+    bmi_id: str,
+    bmi_cr: str,
+    bmi_name: str,
+    bmh_namespace: str,
+    retries: int = _NETRIS_BMI_RUNNING_RETRIES,
+) -> None:
+    """FR-8 (isolation-until-ready): wait for RUNNING while proving the tenant network is closed first.
+
+    Distinct from ``test_10`` (post-Ready management-cluster ping). Here we sample the BMI
+    while ``NETWORK_READY`` is still false and require that no tenant IP has been published
+    yet — the guest must not be on the tenant fabric before handoff + IP discovery finish.
+    The pre-ready sample uses one public API response for both readiness and tenant address.
+    After RUNNING we also require ``NETWORK_READY`` and a BMH that has left ``provisioning``.
+    """
+    saw_pre_network_ready_without_tenant_ip = False
+
+    def _sample() -> str:
+        nonlocal saw_pre_network_ready_without_tenant_ip
+        # Use one public API snapshot for state, readiness and the discovered tenant
+        # address. Mixing the public readiness condition with a CR read can pair
+        # values from different propagation points and fail a healthy deployment.
+        response = grpc.get_baremetal_instance(bmi_id=bmi_id)
+        status = response.get("object", {}).get("status", {})
+        state = status.get("state", "")
+        assert "FAILED" not in state, f"BareMetalInstance {bmi_name} ({bmi_id}) entered {state}"
+
+        network_ready = _find_bmi_condition(response, _NETWORK_READY).get("status") == _CONDITION_STATUS_TRUE
+        tenant_ip = next(
+            (
+                str(attachment.get("ipAddress", ""))
+                for attachment in status.get("networkAttachmentStatuses", [])
+                if attachment.get("primary") is True and attachment.get("ipAddress")
+            ),
+            "",
+        )
+
+        if not network_ready:
+            assert not tenant_ip, (
+                f"BMI {bmi_name} published tenant IP {tenant_ip} before public NETWORK_READY "
+                f"FR-8 requires isolation from the tenant network until networking is ready"
+            )
+            saw_pre_network_ready_without_tenant_ip = True
+
+        return state
+
+    poll_until(
+        fn=_sample,
+        until=lambda state: state == _STATE_RUNNING,
+        retries=retries,
+        delay=10,
+        description=(f"{bmi_name} RUNNING with FR-8 isolation-until-ready (no tenant IP while NETWORK_READY is false)"),
+        resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+        resource_id=bmi_id,
+    )
+
+    assert saw_pre_network_ready_without_tenant_ip, (
+        f"BMI {bmi_name} reached RUNNING without any pre-NETWORK_READY sample — "
+        f"cannot prove FR-8 isolation-until-ready (poll may have started too late)"
+    )
+
+    network_ready_cond = _find_bmi_condition(grpc.get_baremetal_instance(bmi_id=bmi_id), _NETWORK_READY)
+    assert network_ready_cond.get("status") == _CONDITION_STATUS_TRUE, (
+        f"BMI {bmi_name} is RUNNING but NETWORK_READY is {network_ready_cond.get('status')!r} "
+        f"(reason={network_ready_cond.get('reason')!r}, message={network_ready_cond.get('message')!r})"
+    )
+
+    ext_host = k8s.get_baremetal_instance_external_host_id(name=bmi_cr)
+    assert "/" in ext_host, f"BMI {bmi_name} externalHostID {ext_host!r} is not namespace/name"
+    bmh_name = ext_host.split("/", 1)[1]
+    bmh_state = k8s.get_bmh_provisioning_state(name=bmh_name, bmh_namespace=bmh_namespace)
+    assert bmh_state == "provisioned", (
+        f"BMI {bmi_name} is RUNNING but BMH {bmh_name} is still in provisioning state "
+        f"{bmh_state!r} — FR-8 expects the host off the provisioning workflow once ready"
+    )
 
 
 def _pool_external_ips(private_grpc: GRPCClient, pool_id: str) -> list[dict[str, Any]]:
@@ -319,6 +421,67 @@ class TestBmaasNetworking:
             nat_eip_id=nat_eip_id, nat_eip_cr=nat_eip_cr, nat_eip_name=nat_eip_name, nat_id=nat_id, nat_name=nat_name
         )
 
+    def test_04b_invalid_interface_rejected(
+        self,
+        cli: OsacCLI,
+        grpc: GRPCClient,
+        k8s_hub_client: K8sClient,
+        bmh_namespace: str,
+        catalog_item_name: str,
+        bmi_instance_type: str,
+        bmi_network_interface: str,
+        bmi_disk_image: str,
+        net_ssh_key_secret: str,
+        net_test_run_id: str,
+    ) -> None:
+        """AC-3: an unknown BMI network interface is rejected without creating a BMI."""
+        _require(self.state, "subnet_a_id", "sg_id")
+
+        # Keep the value DNS-label valid so the test exercises the real
+        # instance-type lookup, not a generic label-validation error.
+        invalid_interface = f"{bmi_network_interface}-does-not-exist"
+        name = f"bmi-invalid-interface-{net_test_run_id}"
+        leftovers: list[str] = []
+        try:
+            with pytest.raises(subprocess.CalledProcessError) as exc_info:
+                cli.create_baremetal_instance(
+                    name=name,
+                    catalog_item=catalog_item_name,
+                    instance_type=bmi_instance_type,
+                    ssh_key=net_ssh_key_secret,
+                    disk_image=bmi_disk_image,
+                    network_attachments=[
+                        f"subnet={self.state['subnet_a_id']},"
+                        f"interface={invalid_interface},primary,security-groups={self.state['sg_id']}"
+                    ],
+                )
+        finally:
+            # Defensive cleanup: if a regression lets the invalid create succeed,
+            # remove it before test_05 needs all three BMHs.
+            leftovers = grpc.list_baremetal_instance_ids(filter_expr=f'this.metadata.name == "{name}"')
+            for leftover_id in leftovers:
+                cr_name = k8s_hub_client.get_baremetal_instance_name(uuid=leftover_id, checked=False)
+                self._delete_bmi(
+                    grpc,
+                    k8s_hub_client,
+                    bmh_namespace,
+                    {"name": name, "id": leftover_id, "cr": cr_name or f"bmi-{leftover_id}"},
+                )
+            assert not leftovers, f"Rejected create left BareMetalInstance(s): {leftovers}"
+
+        combined = (exc_info.value.stderr or "") + (exc_info.value.stdout or "")
+        assert "InvalidArgument" in combined, f"Expected InvalidArgument, got: {combined.strip()}"
+        assert invalid_interface in combined, f"Expected the invalid interface in the error, got: {combined.strip()}"
+        assert "not found in instance type" in combined, (
+            f"Expected a user-visible instance-type lookup error, got: {combined.strip()}"
+        )
+
+        # OSAC-9404 / Task E evidence: Netris does not expose an enforceable
+        # fabric SecurityGroup binding-failure journey. Its create_security_group
+        # and apply_network_attachment tasks are documented no-ops; Kubernetes
+        # manager owns SecurityGroup enforcement. Do not create a false negative
+        # test for that path on this manager.
+
     # ── Phase 2: Provision Servers ──────────────────────────────────────
 
     def test_05_create_three_bmis(
@@ -369,7 +532,19 @@ class TestBmaasNetworking:
             bmi["cr"] = wait_for_bmi_cr(k8s=k8s_hub_client, uuid=bmi["id"])
             print("BMI custom resource found")
 
-        for bmi in bmis:
+        # BMI1 carries FR-8 isolation-until-ready (OSAC-9402 / Subtask C). BMI2/BMI3 keep the
+        # plain RUNNING wait so this suite does not triple the mid-provision sampling cost.
+        _wait_for_bmi_running_asserting_isolation_until_network_ready(
+            grpc=grpc,
+            k8s=k8s_hub_client,
+            bmi_id=bmis[0]["id"],
+            bmi_cr=bmis[0]["cr"],
+            bmi_name=bmis[0]["name"],
+            bmh_namespace=bmh_namespace,
+            retries=_NETRIS_BMI_RUNNING_RETRIES,
+        )
+        print("BMI1 is RUNNING (FR-8 isolation-until-ready checked)")
+        for bmi in bmis[1:]:
             wait_for_bmi_running(grpc=grpc, bmi_id=bmi["id"], retries=_NETRIS_BMI_RUNNING_RETRIES)
             print("BMI is RUNNING")
 
@@ -644,6 +819,78 @@ class TestBmaasNetworking:
             ingress_ext_addr=ext_addr,
         )
 
+    def test_12b_halted_blocks_external_ip_ingress(
+        self, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str
+    ) -> None:
+        """FR-12 stopped+EIP: after Halt, SSH to the attached external IP must fail with a visible reason.
+
+        Runs immediately after ``test_12`` (while the ingress EIP is still attached) and restores
+        Always + powered-on so ``test_13`` teardown and later connectivity assumptions stay valid.
+        """
+        _require(self.state, "bmi1", "ingress_ext_addr")
+        bmi1 = self.state["bmi1"]
+        ext_addr = self.state["ingress_ext_addr"]
+        bmh_name = bmi1["bmh"]
+
+        # --- power off via Halted run strategy ---
+        grpc.update_baremetal_instance_run_strategy(bmi_id=bmi1["id"], run_strategy=_RUN_STRATEGY_HALTED)
+        poll_until(
+            fn=lambda: k8s_hub_client.get_bmh_powered_on(name=bmh_name, bmh_namespace=bmh_namespace),
+            until=lambda powered: powered == "false",
+            retries=60,
+            delay=5,
+            description=f"BMI1 BMH {bmh_name} powered off after Halted (FR-12 stopped+EIP)",
+            resource_kind=WaitResourceKind.BARE_METAL_HOST,
+            resource_id=bmh_name,
+        )
+        poll_until(
+            fn=lambda: grpc.get_baremetal_instance_state(bmi_id=bmi1["id"]),
+            until=lambda state: state == _STATE_STOPPED,
+            retries=60,
+            delay=5,
+            description=f"BMI1 {bmi1['id']} STOPPED after Halted",
+            resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+            resource_id=bmi1["id"],
+        )
+
+        # --- ingress must fail while stopped; a successful probe is a classified regression ---
+        try:
+            bmi_ssh.ssh_via_external_ip(ext_addr, timeout=10)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as caught:
+            reason = type(caught).__name__
+            detail = getattr(caught, "stderr", None) or getattr(caught, "output", None) or str(caught)
+            print(f"FR-12: SSH via external IP {ext_addr} failed as expected while BMI1 Halted ({reason}: {detail!s})")
+        else:
+            raise E2EFailure(
+                Kind.ASSERTION,
+                f"SSH via external IP {ext_addr} succeeded while BMI1 {bmi1['id']} is Halted/STOPPED; "
+                f"FR-12 requires blocked ingress",
+                ids={"bmi_id": bmi1["id"], "external_ip": ext_addr},
+            )
+
+        # --- restore Always so the ordered suite can continue ---
+        grpc.update_baremetal_instance_run_strategy(bmi_id=bmi1["id"], run_strategy=_RUN_STRATEGY_ALWAYS)
+        poll_until(
+            fn=lambda: k8s_hub_client.get_bmh_powered_on(name=bmh_name, bmh_namespace=bmh_namespace),
+            until=lambda powered: powered == "true",
+            retries=60,
+            delay=5,
+            description=f"BMI1 BMH {bmh_name} powered on after Always restore",
+            resource_kind=WaitResourceKind.BARE_METAL_HOST,
+            resource_id=bmh_name,
+        )
+        poll_until(
+            fn=lambda: grpc.get_baremetal_instance_state(bmi_id=bmi1["id"]),
+            until=lambda state: state == _STATE_RUNNING,
+            retries=60,
+            delay=5,
+            description=f"BMI1 {bmi1['id']} RUNNING after Always restore",
+            resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+            resource_id=bmi1["id"],
+        )
+        # sshd can lag power-on; re-arm guest SSH before teardown deletes the EIP.
+        bmi_ssh.wait_for_ssh_ready([bmi1])
+
     # ── Phase 4: Teardown ───────────────────────────────────────────────
 
     def test_13_delete_external_ip_attachment(self, grpc: GRPCClient, k8s_hub_client: K8sClient) -> None:
@@ -657,16 +904,19 @@ class TestBmaasNetworking:
     def test_14_delete_bmis(
         self, cli: OsacCLI, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str
     ) -> None:
-        self._delete_bmis(cli, grpc, k8s_hub_client, bmh_namespace)
+        self._delete_bmis(cli, grpc, k8s_hub_client, bmh_namespace, self.state.get("created_bmis", []))
 
-    def _delete_bmis(self, cli: OsacCLI, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str) -> None:
+    def _delete_bmis(
+        self, cli: OsacCLI, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str, bmis: list[dict[str, str]]
+    ) -> None:
         if child_cleaner() is not None:
-            for bmi in self.state.get("created_bmis", []):
+            for bmi in bmis:
                 self._delete_bmi(grpc, k8s_hub_client, bmh_namespace, bmi)
             return
 
-        bmis = self.state.get("created_bmis", [])
         for bmi in bmis:
+            if bmi.get("deleted"):
+                continue
             cr_name = bmi.get("cr", f"bmi-{bmi['id']}")
             bmh_name = bmi.get("bmh")
             if not bmh_name:
@@ -680,6 +930,7 @@ class TestBmaasNetworking:
                 bmi["bmh"] = bmh_name
             print("Deleting BMI...")
             cli.delete_baremetal_instance(uuid=bmi["id"])
+            bmi["deleted"] = "true"
 
         for bmi in bmis:
             cr_name = bmi.get("cr", f"bmi-{bmi['id']}")
@@ -780,6 +1031,105 @@ class TestBmaasNetworking:
                 resource_kind=kind,
                 resource_id=identity,
             )
+
+    def test_14c_create_halted_bmi_handoff_then_stopped(
+        self,
+        cli: OsacCLI,
+        grpc: GRPCClient,
+        k8s_hub_client: K8sClient,
+        catalog_item_name: str,
+        bmi_instance_type: str,
+        bmi_network_interface: str,
+        bmi_disk_image: str,
+        net_ssh_key_secret: str,
+        bmh_namespace: str,
+        net_test_run_id: str,
+    ) -> None:
+        """FR-12 create-time Halted: handoff still powers on for discovery, then the BMI settles Halted/STOPPED.
+
+        Placed after ``test_14`` frees a BMH and before network teardown. Does **not** request
+        auto-EIP: a Halted create must not attach an external IP while the instance is not
+        Always/ready for ingress. Networking (subnet/SG) from earlier phases is still present.
+        """
+        _require(self.state, "subnet_a_id", "sg_id")
+
+        bmi_name = f"halted-{net_test_run_id}"
+        bmi_id, _ = cli.create_baremetal_instance(
+            name=bmi_name,
+            catalog_item=catalog_item_name,
+            instance_type=bmi_instance_type,
+            ssh_key=net_ssh_key_secret,
+            disk_image=bmi_disk_image,
+            run_strategy="Halted",
+            network_attachments=[
+                f"subnet={self.state['subnet_a_id']},interface={bmi_network_interface},"
+                f"primary,security-groups={self.state['sg_id']}"
+            ],
+            external_ip_attachment=False,
+        )
+        print(f"Created Halted BMI {bmi_name} ({bmi_id}) — expecting handoff then STOPPED, no auto-EIP")
+        halted_bmi = {"name": bmi_name, "id": bmi_id, "cr": f"bmi-{bmi_id}"}
+        self.__class__.state.setdefault("created_bmis", []).append(halted_bmi)
+        try:
+            bmi_cr = wait_for_bmi_cr(k8s=k8s_hub_client, uuid=bmi_id)
+            halted_bmi["cr"] = bmi_cr
+
+            # Handoff + IP discovery must still complete (NETWORK_READY) even though run strategy is Halted.
+            poll_until(
+                fn=lambda: _bmi_condition_status(grpc, bmi_id, _NETWORK_READY),
+                until=lambda status: status == _CONDITION_STATUS_TRUE,
+                retries=_NETRIS_BMI_RUNNING_RETRIES,
+                delay=10,
+                description=(f"Halted BMI {bmi_name} NETWORK_READY after network handoff and IP discovery (FR-12)"),
+                resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+                resource_id=bmi_id,
+            )
+            tenant_ip = poll_until(
+                fn=lambda: k8s_hub_client.get_baremetal_instance_tenant_ip(name=bmi_cr),
+                until=lambda ip: ip != "",
+                retries=60,
+                delay=10,
+                description=f"Halted BMI {bmi_name} tenant IP after IP discovery",
+                resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+                resource_id=bmi_cr,
+            )
+            assert tenant_ip.startswith("172.20.1."), (
+                f"Halted BMI {bmi_name} tenant IP {tenant_ip} is not in subnet A (172.20.1.0/24)"
+            )
+
+            ext_host = k8s_hub_client.get_baremetal_instance_external_host_id(name=bmi_cr)
+            assert "/" in ext_host, f"Halted BMI externalHostID {ext_host!r} is not namespace/name"
+            bmh_name = ext_host.split("/", 1)[1]
+            halted_bmi["bmh"] = bmh_name
+
+            # After discovery, Halted must win: host powered off and API state STOPPED (not left RUNNING).
+            poll_until(
+                fn=lambda: k8s_hub_client.get_bmh_powered_on(name=bmh_name, bmh_namespace=bmh_namespace),
+                until=lambda powered: powered == "false",
+                retries=60,
+                delay=5,
+                description=f"Halted BMI BMH {bmh_name} powered off after NETWORK_READY",
+                resource_kind=WaitResourceKind.BARE_METAL_HOST,
+                resource_id=bmh_name,
+            )
+            poll_until(
+                fn=lambda: grpc.get_baremetal_instance_state(bmi_id=bmi_id),
+                until=lambda state: state == _STATE_STOPPED,
+                retries=60,
+                delay=5,
+                description=f"Halted BMI {bmi_name} STOPPED after handoff/discovery",
+                resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+                resource_id=bmi_id,
+            )
+
+            # No auto-EIP while create omitted --external-ip-attachment and instance is Halted.
+            assert grpc.automatic_external_ips_absent(bmi_id), (
+                f"Halted BMI {bmi_name} unexpectedly has an automatic ExternalIP or ExternalIPAttachment "
+                f"— FR-12 forbids auto-EIP while not Always/ready"
+            )
+        finally:
+            self._delete_bmis(cli, grpc, k8s_hub_client, bmh_namespace, [halted_bmi])
+        print(f"Halted BMI {bmi_name} deprovisioned; BMH {halted_bmi.get('bmh', 'unknown')} available")
 
     def test_15_delete_nat_gateway(self, grpc: GRPCClient, k8s_hub_client: K8sClient) -> None:
         if "nat_eip_id" not in self.state:

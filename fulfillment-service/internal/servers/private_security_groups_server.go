@@ -357,7 +357,7 @@ func (s *PrivateSecurityGroupsServer) Delete(ctx context.Context,
 		}); err != nil {
 		return
 	}
-	if err = markDeleting(ctx, s.generic.dao, securityGroup); err != nil {
+	if err = markDeleting(ctx, s.logger, s.generic.dao, securityGroup); err != nil {
 		return
 	}
 	err = s.generic.Delete(ctx, request, &response)

@@ -189,23 +189,35 @@ func deleteAlreadyAccepted(metadata *privatev1.Metadata) bool {
 
 // markDeleting sets status.state to DELETING and clears status.message of a locked record, in the transaction of its
 // delete, so the API state sticks to DELETING once the delete is accepted.
-func markDeleting[O dao.Object](ctx context.Context, objectDao *dao.GenericDAO[O], object O) error {
-	setDeletingStatus(object)
+func markDeleting[O dao.Object](ctx context.Context, logger *slog.Logger, objectDao *dao.GenericDAO[O],
+	object O) error {
+	changed, transitionTime := setDeletingStatus(object)
 	if _, err := objectDao.Update().SetObject(object).Do(ctx); err != nil {
 		return translateLifecycleError(err)
+	}
+	if changed {
+		attributes := []any{slog.String("id", object.GetId())}
+		if !transitionTime.IsZero() {
+			attributes = append(attributes, slog.Time("stateTransitionTime", transitionTime))
+		}
+		// The write is still inside the request transaction, so a later failure can roll it back.
+		logger.InfoContext(ctx, "Marking record as deleting", attributes...)
 	}
 	return nil
 }
 
-func setDeletingStatus(object proto.Message) {
+// setDeletingStatus sets status.state to DELETING and clears status.message. It reports whether the state changed and
+// the state transition time it recorded, which is zero for kinds that don't record one.
+func setDeletingStatus(object proto.Message) (changed bool, transitionTime time.Time) {
 	message := object.ProtoReflect()
 	statusField := message.Descriptor().Fields().ByName("status")
 	if statusField == nil {
-		return
+		return false, time.Time{}
 	}
 	status := message.Mutable(statusField).Message()
 	if stateField := status.Descriptor().Fields().ByName("state"); stateField != nil &&
 		status.Get(stateField).Enum() != deletingStateNumber {
+		changed = true
 		status.Set(stateField, protoreflect.ValueOfEnum(deletingStateNumber))
 		// Metered kinds record the time of every state change, and it must move forward.
 		if timeField := status.Descriptor().Fields().ByName("state_transition_time"); timeField != nil {
@@ -217,11 +229,13 @@ func setDeletingStatus(object proto.Message) {
 				}
 			}
 			status.Set(timeField, protoreflect.ValueOfMessage(timestamppb.New(now).ProtoReflect()))
+			transitionTime = now
 		}
 	}
 	if messageField := status.Descriptor().Fields().ByName("message"); messageField != nil {
 		status.Clear(messageField)
 	}
+	return changed, transitionTime
 }
 
 func statusStateNumber(object proto.Message) protoreflect.EnumNumber {

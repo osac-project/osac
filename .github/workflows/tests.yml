@@ -21,7 +21,7 @@ on:  # yamllint disable-line rule:truthy
           Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-maas,
           it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
-          helm-unit, python-unit, release-scripts or
+          helm-unit, python-unit, mcp-unit, release-scripts or
           it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
@@ -1183,6 +1183,16 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'mcp-unit'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'mcp-unit'
+      - name: Run MCP client unit tests
+        if: inputs.kind == 'mcp-unit'
+        run: uv run --frozen pytest -q --noconftest tests/e2e/mcp/test_client.py tests/e2e/mcp/test_conftest.py
       # --- unit tests of the release automation helpers (mocked GitHub CLI)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'release-scripts'

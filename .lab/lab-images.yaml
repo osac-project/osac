@@ -1,0 +1,23 @@
+# Lab image overrides for the port (quay.io/rh-ee-ovishlit, tag ee82973).
+operator:
+  image:
+    repository: quay.io/rh-ee-ovishlit/osac-operator
+    tag: ee82973
+service:
+  images:
+    service:
+      repository: quay.io/rh-ee-ovishlit/fulfillment-service
+      tag: ee82973
+metering:
+  image:
+    repository: quay.io/rh-ee-ovishlit/metering-service
+    tag: ee82973
+  echoAdapter:
+    image:
+      repository: quay.io/rh-ee-ovishlit/metering-echo-adapter
+      tag: ee82973
+aap:
+  bootstrap:
+    image: quay.io/rh-ee-ovishlit/osac-aap:ee82973
+  configAsCode:
+    eeImage: quay.io/rh-ee-ovishlit/osac-aap:ee82973

@@ -7,6 +7,12 @@ export interface GpuSpecFields {
   pciDeviceSelector?: string;
 }
 
+export interface GpuSpecFields {
+  count?: number;
+  resourceName?: string;
+  pciDeviceSelector?: string;
+}
+
 export const isObsoleteInstanceType = (instanceType: InstanceType): boolean =>
   instanceType.spec?.state === InstanceTypeState.OBSOLETE;
 

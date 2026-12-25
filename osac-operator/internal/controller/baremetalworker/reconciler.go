@@ -26,14 +26,19 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	mcbuilder "sigs.k8s.io/multicluster-runtime/pkg/builder"
+	mchandler "sigs.k8s.io/multicluster-runtime/pkg/handler"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	mc "sigs.k8s.io/multicluster-runtime/pkg/multicluster"
+	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/proto/secretreference"
@@ -70,6 +75,10 @@ type Reconciler struct {
 	AgentRegistrationTimeout time.Duration
 	// WorkerNetworkConfigGate requires a bare-metal Agent's NMStateConfig before approval.
 	WorkerNetworkConfigGate bool
+	// The cluster hosting the InfraEnv, its pull secret, the Agents and the
+	// NodePools (SetTargetCluster); unset, the local cluster.
+	targetMgr     mcmanager.Manager
+	targetCluster mc.ClusterName
 }
 
 // SecretsClient is the private API subset used to resolve a registered SSH key
@@ -124,9 +133,42 @@ func (r *Reconciler) SetWorkerNetworkConfigGate(enabled bool) {
 	r.WorkerNetworkConfigGate = enabled
 }
 
+// SetTargetCluster wires the cluster that hosts the workers' infrastructure.
+func (r *Reconciler) SetTargetCluster(mgr mcmanager.Manager, target mc.ClusterName) {
+	r.targetMgr = mgr
+	r.targetCluster = target
+}
+
+// infrastructureClient returns the client for the workers' infrastructure.
+func (r *Reconciler) infrastructureClient(ctx context.Context) (client.Client, error) {
+	if r.targetMgr == nil {
+		return r.Client, nil
+	}
+	cluster, err := r.targetMgr.GetCluster(ctx, r.targetCluster)
+	if err != nil {
+		return nil, err
+	}
+	return cluster.GetClient(), nil
+}
+
+// infrastructureReader returns the uncached reader for the workers' infrastructure.
+func (r *Reconciler) infrastructureReader(ctx context.Context) (client.Reader, error) {
+	if r.targetMgr == nil {
+		if r.apiReader != nil {
+			return r.apiReader, nil
+		}
+		return r.Client, nil
+	}
+	cluster, err := r.targetMgr.GetCluster(ctx, r.targetCluster)
+	if err != nil {
+		return nil, err
+	}
+	return cluster.GetAPIReader(), nil
+}
+
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=clusterorders,verbs=get;list;watch
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=clusterorders/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;delete
 // +kubebuilder:rbac:groups=agent-install.openshift.io,resources=infraenvs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=agent-install.openshift.io,resources=agents,verbs=get;list;watch;patch;delete
 // +kubebuilder:rbac:groups=agent-install.openshift.io,resources=nmstateconfigs,verbs=get;list;watch
@@ -245,6 +287,18 @@ func clusterOrderPublicationChanged(old, current *v1alpha1.ClusterOrder) bool {
 	return false
 }
 
+// enqueueLocalNetworkAttachmentRequests keys NetworkAttachment events under the
+// local cluster: NetworkAttachments are hub objects watched like ClusterOrders.
+func enqueueLocalNetworkAttachmentRequests(
+	mapFunc handler.MapFunc,
+) mchandler.TypedEventHandlerFunc[client.Object, mcreconcile.Request] {
+	return func(mc.ClusterName, cluster.Cluster) handler.TypedEventHandler[client.Object, mcreconcile.Request] {
+		return mchandler.TypedForCluster[client.Object](
+			handler.EnqueueRequestsFromMapFunc(mapFunc), mcmanager.LocalCluster,
+		)
+	}
+}
+
 // clusterOrderWorkersChanged reports the external cluster reference and the worker
 // journal this controller owns.
 func clusterOrderWorkersChanged(old, current *v1alpha1.ClusterOrder) bool {
@@ -261,39 +315,54 @@ func (r *Reconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	}
 
 	log := ctrl.Log.WithName("baremetalworker")
-	bld := ctrl.NewControllerManagedBy(localMgr).
+	// ClusterOrders are hub objects: they stay on the local cluster. Agents
+	// and NodePools are infrastructure: with a provider configured their
+	// watches engage the provider cluster.
+	bld := mcbuilder.ControllerManagedBy(mgr).
 		Named("baremetalworker").
-		For(&v1alpha1.ClusterOrder{}, builder.WithPredicates(
+		For(&v1alpha1.ClusterOrder{}, mcbuilder.WithPredicates(
 			namespacePredicate(r.clusterOrderNamespace), workerClusterOrderChangedPredicate(),
-		))
+		), mcbuilder.WithEngageWithLocalCluster(true), mcbuilder.WithEngageWithProviderClusters(false))
 
-	if crdExists(mgr, agentGVK) {
+	agentCRD, err := r.crdExists(mgr, agentGVK)
+	if err != nil {
+		return err
+	}
+	if agentCRD {
 		agentObj := &unstructured.Unstructured{}
 		agentObj.SetGroupVersionKind(agentGVK)
-		bld = bld.Watches(agentObj, handler.EnqueueRequestsFromMapFunc(r.agentToClusterOrderMapper()))
+		bld = bld.Watches(agentObj, mchandler.EnqueueRequestsFromMapFunc(r.agentToClusterOrderMapper()))
 		log.Info("watching Agent CRs for MAC correlation")
 	} else {
 		log.Info("Agent CRD not found, skipping Agent watch")
 	}
 
 	networkAttachmentGVK := v1alpha1.GroupVersion.WithKind("NetworkAttachment")
-	if crdExists(mgr, networkAttachmentGVK) {
-		bld = bld.Watches(&v1alpha1.NetworkAttachment{}, handler.EnqueueRequestsFromMapFunc(
+	naCRD, err := r.crdExists(mgr, networkAttachmentGVK)
+	if err != nil {
+		return err
+	}
+	if naCRD {
+		bld = bld.Watches(&v1alpha1.NetworkAttachment{}, enqueueLocalNetworkAttachmentRequests(
 			r.networkAttachmentToClusterOrderMapper()))
 		log.Info("watching NetworkAttachment CRs for worker network readiness")
 	}
 
 	npGVK := schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: v1beta1APIVersion, Kind: "NodePool"}
-	if crdExists(mgr, npGVK) {
+	nodePoolCRD, err := r.crdExists(mgr, npGVK)
+	if err != nil {
+		return err
+	}
+	if nodePoolCRD {
 		npObj := &unstructured.Unstructured{}
 		npObj.SetGroupVersionKind(npGVK)
-		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(clusterOrderLabel)))
+		bld = bld.Watches(npObj, mchandler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper("osac.openshift.io/clusterorder")))
 		log.Info("watching NodePool CRs for replica convergence")
 	} else {
 		log.Info("NodePool CRD not found, skipping NodePool watch")
 	}
 
-	return bld.Complete(r)
+	return bld.Complete(reconcile.TypedFunc[mcreconcile.Request](r.reconcileLocalRequest))
 }
 
 func (r *Reconciler) networkAttachmentToClusterOrderMapper() handler.MapFunc {
@@ -328,15 +397,25 @@ func (r *Reconciler) mapBMIIDToClusterOrder(ctx context.Context, bmiID string) [
 	return []ctrl.Request{{Name: name, Namespace: r.clusterOrderNamespace}}
 }
 
-// crdExists checks whether a CRD for the given GVK is registered in the API server.
-func crdExists(mgr mcmanager.Manager, gvk schema.GroupVersionKind) bool {
-	localMgr := mgr.GetLocalManager()
-	if localMgr == nil {
-		return false
+// reconcileLocalRequest drops the request's source cluster: the reconciler picks its clients.
+func (r *Reconciler) reconcileLocalRequest(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
+	return r.Reconcile(ctx, req.Request)
+}
+
+// crdExists checks whether a CRD for the given GVK is registered in the API
+// server that hosts the reconciler's infrastructure: the wired target cluster
+// when one is set, otherwise the manager's local cluster.
+func (r *Reconciler) crdExists(mgr mcmanager.Manager, gvk schema.GroupVersionKind) (bool, error) {
+	mapper := mgr.GetLocalManager().GetRESTMapper()
+	if r.targetMgr != nil {
+		cluster, err := r.targetMgr.GetCluster(context.Background(), r.targetCluster)
+		if err != nil {
+			return false, fmt.Errorf("resolving the infrastructure cluster for the %s watch: %w", gvk.Kind, err)
+		}
+		mapper = cluster.GetRESTMapper()
 	}
-	mapper := localMgr.GetRESTMapper()
 	_, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
-	return err == nil
+	return err == nil, nil
 }
 
 // agentToClusterOrderMapper maps Agent events to ClusterOrder reconcile requests.

@@ -1,3 +1,10 @@
+{{- /* The share release (<run>-share) owns no databases: its uninstall must
+     not fire the drop against the run's databases -- the in-vcluster osac
+     release's own db-drop post-delete hook owns them. The per-run AAP
+     release (<run>-aap) renders no databases either: its install would run
+     the init before the realm exists, and its uninstall would fire a
+     second drop after the osac release's already did. */}}
+{{- if not (or .Values.shareRelease.enabled .Values.aapRelease.enabled) }}
 {{- $serviceDb := include "osac.dbNameService" . }}
 {{- $meteringDb := include "osac.dbNameMetering" . }}
 apiVersion: cert-manager.io/v1
@@ -202,3 +209,4 @@ subjects:
 - kind: ServiceAccount
   name: {{ include "osac.fullname" . }}-db-init
   namespace: {{ .Release.Namespace }}
+{{- end }}

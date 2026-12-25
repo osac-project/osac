@@ -31,6 +31,7 @@ from tests.e2e.core.keycloak_admin import (
     ensure_organization_group,
     get_admin_token,
     get_user_id,
+    osac_realm,
     wait_for_organization,
 )
 from tests.e2e.core.metering import MeteringCollector, metering_collector
@@ -493,6 +494,14 @@ def cluster_tenants(quota_defaults: None, namespace: str, k8s_hub_client: K8sCli
         wait_for_tenant_condition(k8s=k8s_hub_client, name=namespace, condition_type="ClusterStorageReady")
 
 
+def _cluster_domain() -> str:
+    # A vcluster has no ingresses.config.openshift.io: a run against one sets
+    # OSAC_CLUSTER_DOMAIN to the outer cluster's domain.
+    return env("OSAC_CLUSTER_DOMAIN", "") or run(
+        "kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}"
+    )
+
+
 @pytest.fixture(scope="session")
 def cluster_domain() -> str:
     return _cluster_domain()
@@ -544,7 +553,7 @@ def service_account() -> str:
 
 @pytest.fixture(scope="session")
 def keycloak_realm() -> str:
-    return env("OSAC_KEYCLOAK_REALM", "osac")
+    return osac_realm()
 
 
 @pytest.fixture(scope="session")
@@ -959,7 +968,7 @@ def jwt_password() -> str:
 
 
 def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> str:
-    url = shlex.quote(f"{keycloak_url}/realms/osac/protocol/openid-connect/token")
+    url = shlex.quote(f"{keycloak_url}/realms/{osac_realm()}/protocol/openid-connect/token")
     form = {
         "grant_type": "password",
         "client_id": "osac-cli",
@@ -1028,7 +1037,7 @@ def jwt_grpc_tenant2_admin(fulfillment_address: str) -> GRPCClient:
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
-            keycloak_url=keycloak_url, realm="osac", client_id="osac-cli", username="tenant2_admin", password=password
+            keycloak_url=keycloak_url, realm=osac_realm(), client_id="osac-cli", username="tenant2_admin", password=password
         ),
     )
 
@@ -1039,7 +1048,7 @@ def jwt_grpc_tenant1_admin(fulfillment_address: str, keycloak_url: str, jwt_pass
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant1_admin",
             password=jwt_password,
@@ -1053,7 +1062,7 @@ def jwt_grpc_tenant1(fulfillment_address: str, keycloak_url: str, jwt_password: 
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant1_user",
             password=jwt_password,
@@ -1067,7 +1076,7 @@ def jwt_grpc_tenant2(fulfillment_address: str, keycloak_url: str, jwt_password: 
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant2_user",
             password=jwt_password,

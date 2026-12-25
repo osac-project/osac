@@ -9,6 +9,7 @@ per-tenant event topics are created by fulfillment's event publisher, and
 the per-tenant heartbeat and dead-letter topics by metering itself, not
 here.
 */}}
+{{- if .Values.kafka.strimziResources }}
 {{- $ns := include "osac-metering.kafkaClusterNamespace" . -}}
 {{- $cluster := include "osac-metering.kafkaClusterName" . -}}
 {{- /*
@@ -46,3 +47,4 @@ spec:
     retention.ms: "{{ mul 30 86400000 }}"
     min.insync.replicas: "1"
     cleanup.policy: delete
+{{- end }}

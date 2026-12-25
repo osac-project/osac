@@ -35,6 +35,12 @@
   vars:
     hosted_cluster_name: "{{ cluster_order.metadata.name }}"
     hosted_cluster_namespace: "{{ cluster_working_namespace }}"
+    # The agent namespace is NOT redeclared here: group_vars/all/
+    # infrastructure.yaml derives it from osac_job_vars (the ClusterOrder's
+    # own namespace -- where Agents register next to the operator's
+    # InfraEnv), falling back to hardware-inventory. An include_role var
+    # would shadow group_vars, and a self-referencing one recursed and
+    # killed every create-hosted-cluster job (2026-12-05).
     hosted_cluster_settings:
       ocp_release_image: "{{ ocp_release_image }}"
       pull_secret: "{{ template_parameters.pull_secret }}"

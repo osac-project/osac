@@ -47,6 +47,10 @@ ComputeInstance Envtest coverage feeds a retryable missing-namespace error from
 an in-memory AAP to the controller, then checks backoff and the next attempt.
 It does not run the Ansible job or a deployed AAP server.
 
+ComputeInstance Envtest coverage feeds a retryable missing-namespace error from
+an in-memory AAP to the controller, then checks backoff and the next attempt.
+It does not run the Ansible job or a deployed AAP server.
+
 The networking suite and task engine use an in-memory AAP; shared wire goldens
 under `../tests/contract/network-task/` bind covered producer inputs and result
 parsers at Unit/Envtest tier, not the deployed AAP boundary. Physical

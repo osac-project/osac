@@ -26,3 +26,7 @@ argument_specs:
           name:
             type: str
             required: true
+      finalizer_kubeconfig:
+        type: str
+        required: false
+        description: Kubeconfig of the cluster holding the target; unset uses the in-cluster credentials.

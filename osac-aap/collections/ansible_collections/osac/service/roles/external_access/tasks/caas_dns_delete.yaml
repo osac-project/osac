@@ -8,6 +8,7 @@
 - name: Delete DNS records
   when: >-
     external_access_base_domain in external_access_supported_base_domains | default([])
+    and dns_class != 'dns.rfc2136.dns'
   ansible.builtin.include_role:
     name: "{{ dns_class }}"
     tasks_from: delete
@@ -21,4 +22,19 @@
     - "*.apps.{{ external_access_name }}.{{ external_access_base_domain }}"
   loop_control:
     label: dns-record
+  no_log: true
+
+- name: Revoke the generation-guarded RFC 2136 endpoints
+  when: >-
+    external_access_base_domain in external_access_supported_base_domains | default([])
+    and dns_class == 'dns.rfc2136.dns'
+  ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
+  vars:
+    rfc2136_tasks_from: revoke_and_remove
+    rfc2136_endpoint_kind: "{{ item }}"
+  loop:
+    - api
+    - ingress
+  loop_control:
+    label: endpoint-kind
   no_log: true

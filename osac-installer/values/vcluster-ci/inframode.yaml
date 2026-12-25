@@ -1,0 +1,28 @@
+# vcluster-ci infra mode: the per-run release of charts/osac-infra that
+# replaces the runner's keycloak-realm.sh (OSAC-8709). Layered on the chart
+# defaults with `helm upgrade --install <run>-infra charts/osac-infra
+# -n keycloak -f values/vcluster-ci/inframode.yaml
+# --set-string runRealmClusterDomain=<domain>`: the release name carries
+# the run id, runRealm derives the realm from it, and every shared
+# component is off, so the release renders only the run's realm create
+# and realm delete Jobs. The shared Keycloak, its admin credentials and
+# its CA stay owned by the shared osac-infra release this runs against.
+# `helm uninstall <run>-infra` fires the pre-delete realm-delete Job.
+# The remaining per-run input is the cluster's ingress domain, which
+# varies per lab and cannot live in a static file.
+
+# tpl-string: <run>-infra minus the suffix is the run id, which is also
+# the realm name and (with the runner's RESERVED_RUN_NAMES guard) never
+# osac, master or default.
+runRealm: '{{ .Release.Name | trimSuffix "-infra" }}'
+
+certManager:
+  enabled: false
+trustManager:
+  enabled: false
+caIssuer:
+  enabled: false
+keycloak:
+  enabled: false
+aapOperator:
+  enabled: false

@@ -1,0 +1,16 @@
+# CaaS run delta for a vcluster run. The install and every extraction
+# render layer values/caas-ci/instance.yaml (the suite profile: all three
+# services on, agentless_net, the ComputeInstance controller off, the
+# ingress CA trusted for MCE's Assisted Service ignition URL, the cluster
+# versions) under values/vcluster-ci/instance.yaml (the run layer); this
+# file carries only what a caas run adds on top of its suite profile: the
+# tpl-strings deriving the run's <run>-hosts namespace and the run's AAP
+# job-template prefix from global.instanceId. The CaaS hosted-cluster/DNS
+# block (HOSTED_CLUSTER_BASE_DOMAIN, CI_GUEST_INGRESS_IP_RANGE and the RFC
+# 2136 DNS settings) stays out of tree: it names lab-specific endpoints and
+# ranges, so CI injects it through an extra values file at run time.
+bmf:
+  metal3:
+    namespace: '{{ with .Values.global.instanceId }}{{ . }}-hosts{{ end }}'
+  env:
+    aapTemplatePrefix: '{{ .Values.global.instanceId }}'

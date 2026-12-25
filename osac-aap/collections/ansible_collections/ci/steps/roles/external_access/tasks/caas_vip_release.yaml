@@ -19,6 +19,11 @@
     kind: HostedCluster
     namespace: "{{ external_access_namespace }}"
     name: "{{ external_access_name }}"
+    # HostedClusters live on the remote (outer) cluster; the hub does not
+    # carry the CRD, so without this override the read reports
+    # api_found=false, the verified-teardown assert can never pass, and
+    # every CaaS deprovision retry fails forever holding the VIP claim.
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
   register: external_access_release_hosted_cluster
   no_log: true
 
@@ -45,6 +50,11 @@
 
 - name: Release the guest ingress VIP
   ci.steps.ingress_vip_claim:
+    # One shared registry on the outer cluster: without the kubeconfig each
+    # run's claims lived inside its own vcluster, so concurrent CaaS runs
+    # all claimed the same lowest-free VIP and their guest MetalLB fought
+    # over it (2026-12-05).
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     state: absent
     registry_namespace: "{{ external_access_vip_registry_namespace }}"
     registry_name: "{{ external_access_vip_registry_name }}"

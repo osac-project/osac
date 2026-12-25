@@ -52,6 +52,19 @@ bundledPostgres:
   database:
     name: service
     user: service
+  # Sized for the shared-cluster CI mode: the vcluster e2e runs layer
+  # one service and one metering database per run onto this instance,
+  # and the three suites drive them in parallel. The chart default
+  # (512Mi) predates that mode and OOM-kills the instance mid-suite --
+  # live-verified: six restarts during a three-suite run, every quota
+  # check and user listing in the window returned Internal.
+  resources:
+    limits:
+      cpu: "1"
+      memory: 2Gi
+    requests:
+      cpu: 100m
+      memory: 512Mi
 
 # --- Bundled OpenBao ---
 # Bundled OpenBao for testing and CI. Not for production.

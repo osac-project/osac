@@ -66,6 +66,7 @@
           kind: "{{ item.kind }}"
           namespace: "{{ item.namespace | default(omit) }}"
           name: "{{ item.name }}"
+        finalizer_kubeconfig: "{{ item.kubeconfig | default(omit) }}"
       loop:
         - api_version: osac.openshift.io/v1alpha1
           kind: ClusterOrder
@@ -74,6 +75,8 @@
         - api_version: v1
           kind: Namespace
           name: "{{ cluster_working_namespace }}"
+          # The working namespace lives on the remote cluster.
+          kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
 
     - name: Display cluster order information
       ansible.builtin.debug:

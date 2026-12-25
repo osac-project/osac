@@ -572,6 +572,7 @@ def test_node_pool_readiness_requires_replicas_to_match_ready_nodes() -> None:
 
 def test_wait_for_hosted_cluster_kubeconfig_reads_hcp_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     k8s = Mock()
+    k8s.target_client.return_value = k8s
     k8s.get_json.side_effect = [
         {"status": {"kubeConfig": {"name": "admin-kubeconfig", "key": "kubeconfig"}}},
         {"data": {"kubeconfig": base64.b64encode(b"apiVersion: v1\n").decode()}},
@@ -603,6 +604,7 @@ def test_wait_for_hosted_cluster_kubeconfig_reads_hcp_secret(monkeypatch: pytest
 
 def test_wait_for_hosted_cluster_kubeconfig_recovers_after_a_command_error(monkeypatch: pytest.MonkeyPatch) -> None:
     k8s = Mock()
+    k8s.target_client.return_value = k8s
     k8s.get_json.side_effect = [
         subprocess.CalledProcessError(1, ["kubectl"], stderr="Forbidden"),
         {"status": {"kubeConfig": {"name": "admin-kubeconfig", "key": "kubeconfig"}}},
@@ -886,6 +888,7 @@ def test_hosted_cluster_version_conditions_reject_a_missing_condition() -> None:
 
 def test_wait_for_hosted_cluster_version_health_reports_unsettled_conditions(monkeypatch: pytest.MonkeyPatch) -> None:
     k8s = Mock()
+    k8s.target_client.return_value = k8s
     k8s.get_json.side_effect = lambda *, resource, **_kwargs: (
         _hosted_control_plane(failing="True") if resource == "hostedcontrolplane" else _hosted_cluster()
     )
@@ -1206,6 +1209,7 @@ def test_wait_for_worker_agents_reports_each_registration(
 ) -> None:
     registrations = iter([[], [_agent(name="agent-0")], [_agent(name="agent-0"), _agent(name="agent-1")]])
     k8s = Mock()
+    k8s.target_client.return_value = k8s
     k8s.list_json.side_effect = lambda **_kwargs: {"items": next(registrations)}
     monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
     caplog.set_level("INFO", logger="tests.e2e.core.helpers")
@@ -1232,6 +1236,7 @@ def test_wait_for_worker_installation_reports_the_install_stage(
     finished = _agent(name="agent-0", state="installed", installed=True)
     observations = iter([[installing], [installing], [rebooted], [finished]])
     k8s = Mock()
+    k8s.target_client.return_value = k8s
     k8s.list_json.side_effect = lambda **_kwargs: {"items": next(observations)}
     monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
     caplog.set_level("INFO", logger="tests.e2e.core.helpers")

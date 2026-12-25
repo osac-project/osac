@@ -1,3 +1,7 @@
+{{- /* The component hook Jobs mount this ConfigMap, so it belongs to the
+       shared install only: a per-run realm release (runRealm set) renders
+       no component hooks and must carry nothing but its realm Jobs. */}}
+{{- if not .Values.runRealm }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,3 +17,4 @@ data:
   {{ $path | base }}: |
 {{ $.Files.Get $path | indent 4 }}
   {{- end }}
+{{- end }}

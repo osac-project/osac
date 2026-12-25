@@ -260,6 +260,13 @@ report Not run / Blocked via `test.skip`. See the
 [storage suite](../e2e-tests/README.md#vm-storage-suite) for credentials,
 quota, capacity, and cleanup requirements.
 
+The provider-admin browser session must be permitted to create tenant quota
+limits. The full flow creates limits on its own test tenant for networking,
+compute, and the test storage tier, then waits for `DefaultNetworkingReady`
+before creating a VM. These limits are removed with the tenant; the flow does
+not alter deployment-wide quota defaults. A READY NetworkClass and, when
+provider networking is enabled, an available ExternalIP pool are also required.
+
 The VM power-actions test (`lifecycle.vm.spec.ts`, project
 `vm-flow-power-actions`) is not part of the happy flow. It stops, starts, and
 restarts the VM from its details page as the tenant admin, checks the success
@@ -591,6 +598,13 @@ Optional:
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `IGNORE_HTTPS_ERRORS`  | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust.      |
 | `OSAC_SKIP_LOGO_CHECK` | Temporary opt-in workaround for [OSAC-8809](https://redhat.atlassian.net/browse/OSAC-8809): set to `true` to skip the shared login logo visibility check on affected deployments. Logo rendering is not validated when enabled. Remove the workaround after the product fix is deployed and validated. |
+
+### Security group (networking) flows
+
+`apps/e2e-tests/src/networking/` covers Security group create and edit-rules.
+See [`apps/e2e-tests/README.md`](../e2e-tests/README.md#security-group-networking-suite)
+for prerequisites, environment variables and the `security-group` project
+command.
 
 ### Security group (networking) flows
 

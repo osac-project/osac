@@ -3,6 +3,9 @@ kind: Pod
 metadata:
   labels:
     ansible_job: ''
+{% if aap_job_credential | default('') %}
+  namespace: {{ current_namespace }}
+{% endif %}
 spec:
   serviceAccountName: {{ osac_sa_name }}
   affinity:
@@ -27,6 +30,12 @@ spec:
         - name: kube-api-access
           mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           readOnly: true
+{% if remote_cluster_kubeconfig_secret_name | default('') %}
+        # The CaaS roles create the hosted cluster objects on the remote cluster.
+        - name: remote-cluster-kubeconfig
+          mountPath: /etc/osac
+          readOnly: true
+{% endif %}
       env:
         - name: POD_NAMESPACE
           valueFrom:
@@ -40,6 +49,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.uid
+{% if remote_cluster_kubeconfig_secret_name | default('') %}
+        - name: OSAC_REMOTE_CLUSTER_KUBECONFIG
+          value: /etc/osac/remote-cluster-kubeconfig
+{% endif %}
       envFrom:
         - configMapRef:
             name: cluster-fulfillment-ig
@@ -70,3 +83,12 @@ spec:
                 - key: service-ca.crt
                   path: service-ca.crt
         defaultMode: 420
+{% if remote_cluster_kubeconfig_secret_name | default('') %}
+    - name: remote-cluster-kubeconfig
+      secret:
+        secretName: {{ remote_cluster_kubeconfig_secret_name }}
+        items:
+          - key: {{ remote_cluster_kubeconfig_secret_key }}
+            path: remote-cluster-kubeconfig
+        defaultMode: 420
+{% endif %}

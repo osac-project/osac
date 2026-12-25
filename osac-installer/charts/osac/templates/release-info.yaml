@@ -4,6 +4,12 @@ name, so its runner needs get on this object only (no Secret or namespace-wide
 ConfigMap listing). Keep the name, the data keys and the chart name in sync
 with tests/conformance/release.py.
 */}}
+{{/* The vcluster share release renders the run's outer KafkaUsers, Topics and
+Routes only: a release-info ConfigMap there would sit in the shared Kafka
+namespace and belong to no OSAC install. The per-run AAP release
+(<run>-aap) renders only the AAP machinery: the release-info ConfigMap
+belongs to the in-vcluster install that follows. */}}
+{{- if not (or .Values.shareRelease.enabled .Values.aapRelease.enabled) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -15,3 +21,4 @@ metadata:
 data:
   chart: {{ .Chart.Name | quote }}
   version: {{ .Chart.Version | quote }}
+{{- end }}

@@ -8,9 +8,15 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": pre-install,pre-upgrade
+    # Post-install at weight 9, ahead of every weight-10 storage consumer
+    # (configure-kafka waits for Kafka Ready on lvms-vg1 volumes). As a
+    # pre-install hook it read the ConfigMap from before the upgrade: a
+    # retry after a failed install configured the OLD device list and
+    # deadlocked recovery. Post-install hooks run after the chart's
+    # resources apply, so this hook always reads the current ConfigMap.
+    "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -19,9 +25,9 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 rules:
   - apiGroups: ["operators.coreos.com"]
     resources: ["clusterserviceversions"]
@@ -43,9 +49,9 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -63,9 +69,9 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 spec:
   backoffLimit: 5
   activeDeadlineSeconds: 1800

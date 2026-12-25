@@ -1,0 +1,5 @@
+# Runs that share one outer cluster: the run id (global.instanceId) prefixes and
+# labels the tenant StorageClasses, so two runs with the same tenant never collide.
+osac_instance_id: "{{ lookup('env', 'OSAC_INSTANCE_ID', default='') }}"
+osac_instance_labels: >-
+  {{ {'osac.openshift.io/instance': osac_instance_id} if osac_instance_id else {} }}

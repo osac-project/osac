@@ -63,6 +63,9 @@ service:
           param: client-secret
 
 aap:
+  # The external AAP this scenario reaches: the token and publish-templates
+  # hooks require its URL, verified against the shared ca-bundle ConfigMap.
+  controllerUrl: https://osac-aap.example.com
   aap:
     instance:
       enabled: false

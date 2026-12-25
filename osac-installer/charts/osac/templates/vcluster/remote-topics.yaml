@@ -1,0 +1,72 @@
+{{- if and .Values.kafka.remoteTopics.enabled (or .Values.service.enabled .Values.shareRelease.enabled) }}
+{{/*
+Strimzi KafkaTopics for the run's event topics, pre-created so the
+publisher's auto-creation never runs: a topic created this way carries a
+KafkaTopic CR labelled with the run id, owned by the run's share release
+(<run>-share), whose uninstall deletes it -- the operator deprovisions the
+topic. The alternative (hand-written admin sweeps against the TLS+SCRAM
+listener) drifts: the broker's only listener is TLS (9093) with
+SCRAM-SHA-512, its certificates advertise the pod DNS names, and its
+CA is the shared CI authority, not Strimzi's own -- three facts a
+client must get exactly right (live-verified through two broken
+sweeps).
+
+The spec mirrors the publisher's auto-creation contract exactly
+(event_publisher.go prepareTopic): one partition (the outbox model
+assumes single-partition ordering), retention.ms -1 (the service's
+no-override default), retention.bytes -1, cleanup.policy delete. The
+replication factor is the cluster's default.replication.factor -- the
+service never inspects it. The tenants are the deployment's fixed set;
+a novel tenant falls back to the publisher's auto-creation, and its
+topic must be added to kafka.remoteTopics.tenants to stay
+CR-managed.
+*/}}
+{{- $prefix := include "osac.eventTopicPrefix" . }}
+{{- $cluster := .Values.kafka.clusterName | default "osac-kafka" }}
+{{- range .Values.kafka.remoteTopics.tenants }}
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ $prefix }}{{ . }}
+  namespace: {{ $.Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ $cluster }}
+    osac.openshift.io/instance: {{ $.Values.global.instanceId | required "kafka.remoteTopics requires global.instanceId: the label scopes the run's teardown" | quote }}
+spec:
+  topicName: {{ $prefix }}{{ . }}
+  partitions: 1
+  replicas: 3
+  config:
+    retention.ms: "-1"
+    retention.bytes: "-1"
+    cleanup.policy: delete
+---
+{{- end }}
+{{- /* The run's inference topics: the adapters' consumer group subscribes
+       to the inference topic alongside the per-tenant heartbeats, so it
+       must exist before the group forms -- and be run-scoped, or the
+       group blocks on a topic shared with every other deployment on the
+       Kafka (live-verified: every metering test failed on it). Same
+       ownership and label as the event topics; the shape matches the
+       metering chart's own kafka-topics.yaml. */}}
+{{- $instanceId := .Values.global.instanceId | required "kafka.remoteTopics requires global.instanceId: the label scopes the run's teardown" }}
+{{- range $topic := list (printf "%s.metering.inference" $instanceId) (printf "%s.metering.inference.dlq" $instanceId) }}
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ $topic }}
+  namespace: {{ $.Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ $cluster }}
+    osac.openshift.io/instance: {{ $instanceId | quote }}
+spec:
+  topicName: {{ $topic }}
+  partitions: 1
+  replicas: 3
+  config:
+    retention.ms: "-1"
+    retention.bytes: "-1"
+    cleanup.policy: delete
+---
+{{- end }}
+{{- end }}

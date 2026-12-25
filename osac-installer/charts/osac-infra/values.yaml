@@ -23,6 +23,23 @@ hookResources:
     memory: 1Gi
 osacNamespace: osac
 
+# --- Per-run realm mode (vcluster E2E runs only) ---
+# When set, this release renders ONLY the per-run realm Jobs: a
+# post-install Job that creates one run's realm on the shared Keycloak
+# (delete-then-import, then the shared set-passwords machinery) and a
+# pre-delete Job that removes it. Every shared component must be turned
+# off alongside (see values/vcluster-ci/inframode.yaml); the shared
+# Keycloak itself stays owned by the shared osac-infra release. Empty
+# (the default) keeps the chart rendering exactly the shared install.
+# A tpl-string: the run-mode values file derives it from the release name
+# (<run>-infra), so the release name is the single per-run input.
+runRealm: ""
+# The outer cluster's ingress domain, required when runRealm is set: the
+# run realm's osac-ui client needs its browser-facing redirect URL
+# (https://osac-ui-<run>.<domain>), which Keycloak validates the
+# authorization-code redirect_uri against.
+runRealmClusterDomain: ""
+
 certManager:
   enabled: true
   channel: "stable-v1"

@@ -14,6 +14,8 @@ import yaml
 INSTALLER = Path(__file__).resolve().parents[1]
 SERVICE = INSTALLER.parent / "fulfillment-service/charts/service"
 STATIC_REALM = INSTALLER / "prerequisites/keycloak/service/files/realm.json"
+INFRA = INSTALLER / "charts/osac-infra"
+INFRAMODE = INSTALLER / "values/vcluster-ci/inframode.yaml"
 
 
 def render(chart, *args):
@@ -208,7 +210,7 @@ def check():
     assert 'roles/view-clients' in setup_script
     assert 'roles/manage-clients' in setup_script
     assert "ensure_service_account_registration_policies" in setup_script
-    assert 'admin/realms/osac/components/${component_id}' in setup_script
+    assert 'admin/realms/${REALM}/components/${component_id}' in setup_script
     assert "ensure_service_account_registration_token_policy" in setup_script
     assert "client-policies/profiles" in setup_script
     assert "registration-access-token-rotation-disabled" in setup_script
@@ -217,6 +219,9 @@ def check():
     assert '"update-client-source": ["ByRegistrationAccessToken"]' in setup_script
     assert 'curl --cacert "${KEYCLOAK_CA_FILE}" "$@"' in setup_script
     assert "curl -k" not in setup_script
+    # ONE source: the shared script takes its realm from the environment and
+    # defaults to the shared osac realm, so the run-mode Job reuses it.
+    assert 'REALM="${REALM:-osac}"' in setup_script
     subprocess.run(["bash", "-n"], input=setup_script, check=True, text=True)
     setup_jobs = [d for d in documents if "kind: Job\n" in d and "  name: keycloak-set-passwords\n" in d]
     assert len(setup_jobs) == 1

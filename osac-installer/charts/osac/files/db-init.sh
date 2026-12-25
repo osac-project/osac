@@ -50,6 +50,31 @@ DO \$\$ BEGIN
 END \$\$;
 
 GRANT ${AUDIT_API_READER_ROLE} TO ${SERVICE_DB};
+
+-- The fulfillment-service migrations (20261220161535,
+-- 20261223161055, baked into the image) grant to the FIXED role names
+-- osac_audit_consumer / osac_audit_api_reader; with a run instanceId the
+-- prefixed names above do not match and every migration aborts. Roles are
+-- cluster-wide on the shared PostgreSQL, so runs share these two names;
+-- the grants themselves are per-database and stay run-scoped. Isolation
+-- hardening for these two roles is a follow-up.
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='osac_audit_consumer') THEN
+    CREATE ROLE osac_audit_consumer LOGIN;
+    RAISE NOTICE 'Created role osac_audit_consumer';
+  END IF;
+END \$\$;
+
+GRANT CONNECT ON DATABASE ${SERVICE_DB} TO osac_audit_consumer;
+
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='osac_audit_api_reader') THEN
+    CREATE ROLE osac_audit_api_reader NOLOGIN;
+    RAISE NOTICE 'Created role osac_audit_api_reader';
+  END IF;
+END \$\$;
+
+GRANT osac_audit_api_reader TO ${SERVICE_DB};
 SQL
 
 echo "Database initialization complete."

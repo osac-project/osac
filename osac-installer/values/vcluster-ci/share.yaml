@@ -1,0 +1,87 @@
+# vcluster-ci share mode: the values of the run's per-run outer release
+# (<run>-share). Layered on values/vcluster-ci/instance.yaml (the run layer)
+# and the per-run overlay ($VCLUSTER_OUT_DIR/instance-values.yaml), it turns
+# every component OFF and renders only the run's remote share: the Strimzi
+# KafkaUsers and KafkaTopics for the shared outer Kafka, the four remote
+# Routes for the run's host namespace, and the post-install route-reconcile
+# hook Job with its RBAC. `helm uninstall <run>-share` is then the delete:
+# the run's users, topics and routes go away in one declaration-owned step.
+#
+# The suite profiles (values/<suite>-ci/instance.yaml) contribute nothing to
+# the share objects -- no profile overrides global.eventTopicPrefix,
+# kafka.remoteTopics.tenants or the Kafka coordinates -- so they stay out of
+# this layering; the share render needs no Netris or agentless overrides
+# either (the chart skips its networking validation in share mode).
+#
+# Installed against the OUTER cluster, in the shared Kafka's namespace:
+#
+#   helm upgrade --install "${RUN}-share" charts/osac -n osac-kafka \
+#     --kubeconfig "${REMOTE_KUBECONFIG}" \
+#     -f values/vcluster-ci/instance.yaml \
+#     -f "${VCLUSTER_OUT_DIR}/instance-values.yaml" \
+#     -f values/vcluster-ci/share.yaml \
+#     --set-string "global.clusterDomain=${CLUSTER_DOMAIN}" \
+#     --set "service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}" \
+#     --set "service.internalHostname=fulfillment-internal-api-${RUN}.${CLUSTER_DOMAIN}" \
+#     --set "ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}" \
+#     --set-string "service.remoteRoutes.namespace=vc-${RUN}"
+#
+# Install it BEFORE install-osac: the console-proxy fetches its JWKS through
+# the run's external hostname and blocks helm --wait until the route answers,
+# so a route-less fresh install deadlocks. The Routes render with the
+# syncer's predicted backends; after install-osac, run the same command again
+# -- its post-upgrade reconcile hook then discovers the synced services,
+# re-points the backends and waits for the routes to be admitted. The Strimzi
+# secret mirroring into the vcluster (the fulfillment connection secret and
+# the per-user secrets) stays a runner step between the share install and
+# install-osac.
+
+global:
+  networking:
+    # The share release deploys no networking, but the chart's schema
+    # requires a registration-shaped fabricManager on every render; "none"
+    # matches no fabric-manager gate (netris, agentless_net), so nothing
+    # renders from it and the chart skips its networking validation in
+    # share mode.
+    fabricManager: none
+  services:
+    # The BMF operator belongs to the in-vcluster install, not the share.
+    bmaas:
+      enabled: false
+
+# The umbrella share gate: templates/vcluster/ renders the run's remote
+# KafkaUsers, KafkaTopics and Routes, templates/hooks/share-route-reconcile
+# renders the reconcile Job, and every install-time template (db-init,
+# db-drop, the deployment identity, the database Secrets, the preflight
+# report) is switched off. The chart's value validation fails the render
+# unless global.instanceId is set and every component below is off.
+shareRelease:
+  enabled: true
+
+operator:
+  enabled: false
+operatorCrds:
+  install: false
+service:
+  enabled: false
+  remoteRoutes:
+    enabled: true
+ui:
+  enabled: false
+aap:
+  enabled: false
+  # The umbrella's own publish-templates hook and auth ConfigMap ride the
+  # same value as the (disabled) aap subchart's machinery.
+  instanceGroups:
+    publishTemplates:
+      enabled: false
+metering:
+  enabled: false
+bmfCrds:
+  install: false
+kafka:
+  enabled: false
+  remoteUsers:
+    enabled: true
+  remoteTopics:
+    enabled: true

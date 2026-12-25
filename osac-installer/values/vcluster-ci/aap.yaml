@@ -1,0 +1,113 @@
+# vcluster-ci aap mode: the values of the run's per-run AAP release
+# (<run>-aap). Layered LAST on the same stack `make install-osac` uses for
+# the run (the suite profile, values/vcluster-ci/instance.yaml, the suite's
+# run delta, the per-run overlay $VCLUSTER_OUT_DIR/instance-values.yaml and
+# the run's extra-values.yaml), it turns every component OFF and renders
+# only the osac-aap subchart: the config-as-code bootstrap Job (the 3m42s
+# of AAP API calls), its bootstrap-state ConfigMap and RBAC, the
+# create-token hook Job, the pre-delete deprovision hook Job, the
+# config-as-code Secrets, the instance-group ConfigMaps/Secrets and the
+# ServiceAccounts. `helm uninstall <run>-aap` is then the delete: the run's
+# AAP footprint goes away in one declaration-owned step (the pre-delete
+# deprovision replays the config-as-code declarations with
+# platform_state: absent while the vcluster's Secrets still exist).
+#
+# The bootstrap's inputs are all staged inside the vcluster's osac namespace
+# before this release installs: osac-aap-admin-password and aap-vcluster-token
+# by the bootstrap phase, aap-fulfillment-secret-reader by the realm-secrets
+# mirror. The release is installed into that same namespace, so the bootstrap
+# needs no additional staging. Its output -- the <instanceId>-vcluster job
+# credential and the osac-aap-api-token Secret -- is what install-osac's
+# operator and publish-templates hook consume; because the release installs
+# during vcluster-up (backgrounded: helm --wait would otherwise hold the up
+# flow for the bootstrap's runtime), those consumers may start while the
+# bootstrap is still running, and the publish-templates hook polls for the
+# credential (bounded, then fails loudly).
+#
+# Installed into the run's vcluster, in the release namespace:
+#
+#   helm upgrade --install "${RUN}-aap" charts/osac -n osac \
+#     --kubeconfig "${KUBECONFIG}" \
+#     [-f values/<suite>-ci/instance.yaml -f values/vcluster-ci/<suite>.yaml] \
+#     -f values/vcluster-ci/instance.yaml \
+#     -f "${VCLUSTER_OUT_DIR}/instance-values.yaml" \
+#     [-f "${VCLUSTER_OUT_DIR}/extra-values.yaml] \
+#     -f values/vcluster-ci/aap.yaml \
+#     --set-string "global.clusterDomain=${CLUSTER_DOMAIN}" \
+#     --set "aap.aap.instance.name=${AAP_INSTANCE}" \
+#     --wait --wait-for-jobs --timeout 20m
+#
+# (vmaas needs no suite values: vmaas-ci is the base the run layer sits on.)
+# The suite profiles contribute the AAP subchart's own settings (the pinned
+# bootstrap image, the EE image, the project source, the suite's instance
+# groups), so they are layered here exactly as install-osac layers them --
+# unlike the share release, whose objects they do not touch.
+
+global:
+  networking:
+    # The aap release deploys no networking, but the chart's schema requires
+    # a registration-shaped fabricManager on every render; "none" matches no
+    # fabric-manager gate (netris, agentless_net), so nothing renders from
+    # it and the chart skips its networking validation in aap mode.
+    fabricManager: none
+    # Same for the Kubernetes manager: vmaas-ci's cudn_evpn registration
+    # ConfigMap belongs to the in-vcluster osac release.
+    k8sManager: ""
+  services:
+    # The BMF operator's subchart rides global.services.bmaas.enabled; the
+    # aap release renders no operator, so it stays off (the in-vcluster
+    # install owns it). The chart's schema requires one service tier on
+    # every render: vmaas is the inert choice here -- every component that
+    # could read it is off -- and matches what the vmaas profile already
+    # sets, so the bmaas/caas aap renders flip it on harmlessly.
+    bmaas:
+      enabled: false
+    vmaas:
+      enabled: true
+
+# The umbrella aap-release gate: templates/hooks/publish-templates.yaml and
+# templates/aap-fulfillment-auth-config.yaml stay with the in-vcluster
+# install (they need the fulfillment API), and every install-time template
+# (db-init, db-drop, the deployment identity, the database Secrets, the
+# preflight report) is switched off. The chart's value validation fails the
+# render unless global.instanceId is set, aap.enabled is true and every
+# other component below is off.
+aapRelease:
+  enabled: true
+
+operator:
+  enabled: false
+operatorCrds:
+  install: false
+service:
+  enabled: false
+ui:
+  enabled: false
+metering:
+  enabled: false
+bmfCrds:
+  install: false
+kafka:
+  enabled: false
+# vmaas-ci enables these umbrella extras; their hooks and registrations
+# belong to the in-vcluster install (the create-hub, register-local-storage
+# and seed-cluster-versions hooks all talk to the fulfillment API or the
+# operator, neither of which exists in this release).
+hubAccess:
+  enabled: false
+lvms:
+  enabled: false
+clusterVersions:
+  enabled: false
+
+aap:
+  enabled: true
+  instanceGroups:
+    # STAYS ON: config-as-code creates the publish-templates job template
+    # and its instance group in the AAP, and the subchart renders the
+    # publish-templates-ig ConfigMap the job pods read their env from. The
+    # umbrella's own publish-templates hook (which launches that job
+    # template) is gated off by aapRelease.enabled above and stays with the
+    # in-vcluster install, where the fulfillment API answers.
+    publishTemplates:
+      enabled: true

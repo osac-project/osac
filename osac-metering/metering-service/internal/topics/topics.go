@@ -12,20 +12,27 @@ compliance with the License. You may obtain a copy of the License at
 // tenant onboarding derive the same names.
 package topics
 
-import "github.com/osac-project/osac-metering/schema"
+import (
+	"cmp"
+	"os"
 
-const (
-	// EventsPrefix is prepended to the tenant name to form the topic that carries the
-	// tenant's change events.
-	EventsPrefix = schema.EventsPrefix
+	"github.com/osac-project/osac-metering/schema"
+)
 
+// EventsPrefix is prepended to the tenant name to form the topic that carries the
+// tenant's change events.
+const EventsPrefix = schema.EventsPrefix
+
+// A deployment that shares its Kafka cluster with others names its own heartbeat and
+// dead-letter topics through the environment; the adapters read the same variables.
+var (
 	// HeartbeatPrefix is prepended to the tenant name to form the topic that carries the
 	// tenant's metering heartbeats.
-	HeartbeatPrefix = schema.HeartbeatPrefix
+	HeartbeatPrefix = cmp.Or(os.Getenv("METERING_HEARTBEAT_TOPIC_PREFIX"), schema.HeartbeatPrefix)
 
 	// DeadLetterPrefix is prepended to the tenant name to form the topic that carries the
 	// tenant's heartbeats rejected by the billing provider.
-	DeadLetterPrefix = schema.DeadLetterPrefix
+	DeadLetterPrefix = cmp.Or(os.Getenv("METERING_DEADLETTER_TOPIC_PREFIX"), schema.DeadLetterPrefix)
 )
 
 // Metered reports whether a tenant is one metering serves. It is false only for the built-in

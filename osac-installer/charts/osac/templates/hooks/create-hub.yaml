@@ -113,7 +113,7 @@ spec:
 
             AUTH_TOKEN=$(get_fulfillment_access_token)
 
-            FULFILLMENT_URL="https://fulfillment-internal-api:8001"
+            FULFILLMENT_URL="${FULFILLMENT_INTERNAL_URL}"
 
             echo "Checking if hub 'hub' already exists..."
             HTTP_CODE=$(curl -s {{ include "osac.fulfillmentCurlTLS" . }} --connect-timeout 5 --max-time 30 \
@@ -151,6 +151,8 @@ spec:
         - name: HOME
           value: /tmp
         {{- include "osac.fulfillmentAuthEnv" . | nindent 8 }}
+        - name: FULFILLMENT_INTERNAL_URL
+          value: {{ include "osac.fulfillmentInternalUrl" . | quote }}
         volumeMounts:
         - name: tmp
           mountPath: /tmp

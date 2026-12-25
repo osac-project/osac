@@ -525,10 +525,14 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return err
 	}
 
-	// Create the network listener:
+	// Create the network listener. Advertise h2 during the TLS negotiation:
+	// gRPC needs HTTP/2, and gateway implementations that re-encrypt to this
+	// backend (BackendTLSPolicy) negotiate the protocol via ALPN -- Envoy
+	// Gateway refuses to speak HTTP/2 to a backend that does not offer it.
 	listener, err := network.NewListener().
 		SetLogger(c.logger).
 		SetFlags(c.flags, network.GrpcListenerName).
+		AddTLSProtocol("h2").
 		Build()
 	if err != nil {
 		return err

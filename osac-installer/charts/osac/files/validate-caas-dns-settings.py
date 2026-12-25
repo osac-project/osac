@@ -61,10 +61,45 @@ def read_previous_settings(namespace: str) -> dict[str, str] | None:
     return {field: str(data.get(field, "")) for field in FIELDS}
 
 
-def caas_enabled() -> bool:
-    base_url = os.environ.get("FULFILLMENT_URL", "").rstrip("/")
-    if not base_url:
+def resolve_fulfillment_url() -> str:
+    """Pick the reachable API endpoint at execution time.
+
+    Pre-upgrade and pre-rollback hooks validate the RUNNING release, but
+    Helm replays a stored hook on rollback, so an endpoint resolved when
+    the release was rendered can be stale after a driver switch. Probe
+    both candidates now: the legacy internal-API Service (reachable only
+    while the running release is in envoy mode, because under gatewayapi
+    it carries no selector) and the Gateway Service URL rendered for
+    this release.
+    """
+    cached = globals().get("_FULFILLMENT_URL")
+    if cached:
+        return cached
+    candidates = [
+        url.rstrip("/")
+        for url in (os.environ.get("FULFILLMENT_LEGACY_URL", ""), os.environ.get("FULFILLMENT_URL", ""))
+        if url
+    ]
+    if not candidates:
         raise RuntimeError("Fulfillment API is unavailable")
+    ca_file = os.environ.get("FULFILLMENT_CA_FILE")
+    context = ssl.create_default_context(cafile=ca_file or None)
+    last_error: Exception | None = None
+    for base_url in candidates:
+        request = urllib.request.Request(f"{base_url}/api/fulfillment/v1/capabilities")
+        try:
+            with urllib.request.urlopen(request, timeout=30, context=context):
+                globals()["_FULFILLMENT_URL"] = base_url
+                return base_url
+        except (urllib.error.URLError, TimeoutError, ValueError) as err:
+            last_error = err
+    # The candidate URLs are internal cluster hostnames; keep them out of
+    # the message so hook logs stay free of internal endpoints.
+    raise RuntimeError("no reachable Fulfillment API endpoint") from last_error
+
+
+def caas_enabled() -> bool:
+    base_url = resolve_fulfillment_url()
     request = urllib.request.Request(f"{base_url}/api/fulfillment/v1/capabilities")
     ca_file = os.environ.get("FULFILLMENT_CA_FILE")
     context = ssl.create_default_context(cafile=ca_file or None)
@@ -77,10 +112,12 @@ def caas_enabled() -> bool:
 
 
 def has_live_clusters() -> bool:
-    base_url = os.environ.get("FULFILLMENT_URL", "").rstrip("/")
+    # Check credentials first: with no token the endpoint question is
+    # moot, and the error must not depend on endpoint reachability.
     token = os.environ.get("AUTH_TOKEN", "")
-    if not base_url or not token:
+    if not token:
         raise RuntimeError("Fulfillment API credentials are unavailable")
+    base_url = resolve_fulfillment_url()
     query = urllib.parse.urlencode({"limit": 1})
     request = urllib.request.Request(f"{base_url}/api/private/v1/clusters?{query}")
     request.add_header("Authorization", f"Bearer {token}")

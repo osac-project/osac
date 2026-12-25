@@ -131,8 +131,17 @@ spec:
               value: {{ (get $settings "DNS_CLASS" | default "dns.route53.dns") | quote }}
             - name: PROPOSED_CAAS_ENABLED
               value: {{ .Values.global.services.caas.enabled | quote }}
+            {{- /* The hook runs against the RUNNING release, and Helm
+                 replays a stored hook on rollback, so the dial target
+                 cannot be resolved at render time (the recorded endpoint
+                 can go stale across a driver switch). The script probes
+                 both candidates at execution time: the Gateway Service
+                 URL rendered for THIS release and the legacy internal-API
+                 URL of the running envoy-mode release. */}}
             - name: FULFILLMENT_URL
-              value: https://fulfillment-internal-api:8001
+              value: {{ include "osac.fulfillmentInternalUrl" . }}
+            - name: FULFILLMENT_LEGACY_URL
+              value: "https://fulfillment-internal-api:8001"
             - name: FULFILLMENT_CA_FILE
               value: /etc/ca-bundle/bundle.pem
             {{- include "osac.fulfillmentAuthEnvOptional" . | nindent 12 }}

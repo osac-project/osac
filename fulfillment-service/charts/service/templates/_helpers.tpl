@@ -46,11 +46,16 @@ projections.
 Generate the token issuer URL for JWT signing and JWKS discovery.
 
 On OpenShift a Route provides TLS passthrough on port 443, so the URL omits the port. In the kind
-variant traffic goes directly to the Kubernetes Service on port 8000.
+variant traffic goes directly to the Kubernetes Service on port 8000 -- except under the gatewayapi
+driver, where the api Services are selectorless and the issuer is the stable-named Gateway Service
+the chart renders; its hostname is served by the gateway's gateway-service route, which carries
+the JWKS rule.
 */}}
 {{- define "fulfillment-api.tokenIssuerUrl" -}}
 {{- if eq .Values.variant "openshift" -}}
 https://{{ include "fulfillment-api.hostname" . }}
+{{- else if eq .Values.ingress.driver "gatewayapi" -}}
+https://{{ include "fulfillment-api.gatewayServiceHost" . }}
 {{- else -}}
 https://{{ include "fulfillment-api.hostname" . }}:8000
 {{- end -}}
@@ -177,6 +182,18 @@ SANs (SANs are hostnames without ports).
 {{- define "fulfillment-api.gatewayServiceHost" -}}
 {{- $dns := include "fulfillment-api.gatewayServiceDns" . -}}
 {{- trimSuffix ":443" $dns -}}
+{{- end -}}
+
+{{/*
+Name of the Gateway's own Service (the first DNS label of the Service
+hostname). On OpenShift the CIO creates it; on kind this chart renders it
+(gateway-api/gateway-service.yaml) with that name, selecting the Envoy
+Gateway proxy Pods, because Envoy Gateway's own managed Service carries a
+generated name the callers cannot derive.
+*/}}
+{{- define "fulfillment-api.gatewayServiceName" -}}
+{{- $gw := include "fulfillment-api.gatewayName" . -}}
+{{- printf "%s-%s" $gw .Values.ingress.gatewayapi.gatewayClassName -}}
 {{- end -}}
 
 {{/*

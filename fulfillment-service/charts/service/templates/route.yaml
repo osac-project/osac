@@ -45,7 +45,7 @@ spec:
 
 {{ end }}
 
-{{ if eq .Values.variant "kind" }}
+{{ if and (eq .Values.variant "kind") (eq .Values.ingress.driver "envoy") }}
 apiVersion: gateway.networking.k8s.io/v1alpha3
 kind: TLSRoute
 metadata:

@@ -769,7 +769,8 @@ func withStorageCatalogForTiers(
 }
 
 // handleCaaSUpdateWithTiers provisions cluster-side storage on CaaS clusters
-// belonging to this tenant using the eligible tier definitions. allTiers also
+// belonging to this tenant using the eligible tier definitions, recording
+// the resolved storage tier-definition version on each storage job. allTiers also
 // holds the tiers left out because their storage preparation is not ready. A
 // cluster is judged by the tiers its class job was launched with, and reports
 // the others as skipped, so a tier that becomes ready while the job runs does
@@ -784,6 +785,10 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	allTiers []provisioning.TierDefinition,
 	lookupUnavailable bool,
 ) (ctrl.Result, error) {
+	desiredVersion, err := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("hash resolved storage tiers for tenant %q: %w", tenant.Name, err)
+	}
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
 
@@ -867,7 +872,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
 			&provisioning.State{
 				Jobs:                 &co.Status.ClusterStorageJobs,
-				DesiredConfigVersion: clusterStorageConfigVersion(co.Status.ClusterStorageJobs, caasTiers),
+				DesiredConfigVersion: desiredVersion,
 			},
 			r.MaxJobHistory, r.StatusPollInterval, nil,
 			func() bool {
@@ -1406,7 +1411,10 @@ func (r *StorageReconciler) handleBackendProvisioning(ctx context.Context, tenan
 	if !r.canProvisionOSACStorage(ctx) {
 		return ctrl.Result{}, nil
 	}
-	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+	desiredVersion, err := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("hash resolved storage tiers for tenant %q: %w", tenant.Name, err)
+	}
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.StorageBackendJobs, v1alpha1.JobTypeProvision)
 	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
 		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {
@@ -1446,7 +1454,10 @@ func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context
 	if !r.canProvisionOSACStorage(ctx) {
 		return ctrl.Result{}, nil
 	}
-	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+	desiredVersion, err := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("hash resolved storage tiers for tenant %q: %w", tenant.Name, err)
+	}
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.ClusterStorageJobs, v1alpha1.JobTypeProvision)
 	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
 		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {

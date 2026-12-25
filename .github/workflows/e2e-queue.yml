@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   plan:
-    uses: osac-project/osac-ci/.github/workflows/e2e-queue-plan.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+    uses: osac-project/osac-ci/.github/workflows/e2e-queue-plan.yml@17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1  # v1.3.24
     permissions:
       contents: read
       actions: write
@@ -194,7 +194,7 @@ jobs:
   result:
     needs: plan
     if: always()
-    uses: osac-project/osac-ci/.github/workflows/e2e-queue-result.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+    uses: osac-project/osac-ci/.github/workflows/e2e-queue-result.yml@17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1  # v1.3.24
     permissions:
       actions: write
       contents: read

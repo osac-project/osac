@@ -38,7 +38,7 @@ jobs:
       - name: Check the title against the branch
         id: title
         if: github.event_name == 'pull_request'
-        uses: osac-project/osac-ci/.github/actions/check-title@54659c9fd766ae3d26ace2aa5c64615ed68d28fc  # v1.3.21
+        uses: osac-project/osac-ci/.github/actions/check-title@17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1  # v1.3.24
         with:
           base: ${{ github.event.pull_request.base.ref }}
           title: ${{ github.event.pull_request.title }}

@@ -1,14 +1,13 @@
 {{- if .Values.global.observability.enabled }}
-{{- $obs := .Values.global.observability }}
 # OSAC attribution recording rules for the MCO Thanos Ruler. Rendered as a
 # ConfigMap artifact only: an operator must merge the osac-attribution group
 # into thanos-ruler-custom-rules (the custom_rules.yaml key MCO's ruler
 # actually reads), preserving every other team's group; without that merge the
 # rules never load. The join fails closed: a workload is attributed only when
-# one distinct owner has been confirmed in each of the last ten evaluations,
-# the newest raw sample is older than the newest confirmed claim, and both
-# sides are fresh within the staleness bound below. Anything ambiguous yields
-# no attributed sample rather than a wrong-owner one.
+# one distinct owner has been confirmed in each of the last eleven
+# evaluations, the newest raw sample is older than the newest confirmed claim,
+# and both sides are fresh within the staleness bound below. Anything
+# ambiguous yields no attributed sample rather than a wrong-owner one.
 apiVersion: v1
 kind: ConfigMap
 metadata:

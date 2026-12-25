@@ -249,16 +249,10 @@ func (s *PrivateFabricDomainsServer) validateFabricDomain(ctx context.Context, o
 	}
 	spec.SetVirtualNetwork(vn.GetId())
 
-	nc, err := findSingletonNetworkClass(ctx, s.guards.networkClasses)
-	if err != nil {
-		return grpcstatus.Error(grpccodes.Internal, "failed to find the NetworkClass")
-	}
-	if nc == nil {
-		return grpcstatus.Error(grpccodes.FailedPrecondition, "no NetworkClass is configured")
-	}
-	if !nc.GetSpec().GetEastWestCapabilities().GetSupportsEastWestEthernet() {
+	if !s.settings.Networking.EastWestEthernet {
 		return grpcstatus.Error(grpccodes.InvalidArgument,
-			"the NetworkClass does not set east_west_capabilities.supports_east_west_ethernet")
+			"east-west Ethernet is not enabled: set "+
+				"global.networking.networkClass.eastWestCapabilities.supportsEastWestEthernet")
 	}
 
 	servers := slices.Clone(spec.GetServers())

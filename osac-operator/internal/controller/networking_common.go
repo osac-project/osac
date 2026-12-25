@@ -77,7 +77,6 @@ const networkingWaitInterval = 10 * time.Second
 
 // Progressing messages of the networking resource controllers.
 const (
-	msgWaitingForNetworkClass = "waiting for the NetworkClass to be READY"
 	msgWaitingForSlot         = "waiting for another Subnet task of the VirtualNetwork to finish"
 	msgWaitingForPhysicalSlot = "waiting for another physical attachment task of the Fabric Manager to finish"
 	msgWaitingForEndpoint     = "waiting for the target endpoint address"
@@ -290,43 +289,13 @@ func findExternalIP(ctx context.Context, c client.Reader, namespace, id string) 
 	return obj.(*v1alpha1.ExternalIP), nil
 }
 
-// readyNetworkClass returns the deployment's NetworkClass when it is Ready
-// (a deployment has exactly one), or nil while none is. Manager status is
-// required only when provider networking is enabled.
-func readyNetworkClass(
-	ctx context.Context, c client.Reader, namespace string, provisioningEnabled bool,
-) (*v1alpha1.NetworkClass, error) {
-	list := &v1alpha1.NetworkClassList{}
-	if err := c.List(ctx, list, client.InNamespace(namespace)); err != nil {
-		return nil, fmt.Errorf("listing NetworkClasses: %w", err)
-	}
-	var ready []*v1alpha1.NetworkClass
-	for i := range list.Items {
-		nc := &list.Items[i]
-		// A standalone NetworkClass records only its Kubernetes Manager, so either
-		// manager reference satisfies the requirement that the managers resolved.
-		managers := nc.Status.NetworkManagers
-		resolved := managers != nil && (managers.Fabric != nil || managers.Kubernetes != nil)
-		if nc.DeletionTimestamp == nil && meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady) &&
-			(!provisioningEnabled || resolved) {
-			ready = append(ready, nc)
-		}
-	}
-	if len(ready) != 1 {
-		return nil, nil
-	}
-	return ready[0], nil
-}
-
 // copyManagers records the managers (and, under a VirtualNetwork, the network
-// type) of a parent on a child once, at create (contract §4.1). Only the
-// NetworkClass records the secondary Kubernetes Manager.
+// type) of a parent on a child once, at create (contract §4.1).
 func copyManagers(obj networkResource, managers *v1alpha1.NetworkManagers, fabricOnly bool) {
 	if obj.GetNetworkManagers() != nil || managers == nil {
 		return
 	}
 	copied := managers.DeepCopy()
-	copied.SecondaryKubernetes = nil
 	if fabricOnly {
 		copied.Kubernetes = nil
 	}
@@ -399,7 +368,7 @@ func hasKubernetes(obj networkResource) bool {
 }
 
 // hasFabric reports whether a Fabric Manager is recorded. A standalone
-// NetworkClass records none, so the resource dispatches only Kubernetes tasks.
+// installation records none, so the resource dispatches only Kubernetes tasks.
 func hasFabric(obj networkResource) bool {
 	m := obj.GetNetworkManagers()
 	return m != nil && m.Fabric != nil
@@ -494,24 +463,29 @@ func anyItem(ctx context.Context, c client.Reader, list client.ObjectList, names
 // newList in namespace) that match it.
 func enqueueWhere(c client.Reader, namespace string, newList func() client.ObjectList, match func(obj, trigger client.Object) bool) handler.EventHandler {
 	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, trigger client.Object) []reconcile.Request {
-		list := newList()
-		if err := c.List(ctx, list, client.InNamespace(namespace)); err != nil {
-			ctrllog.FromContext(ctx).Error(err, "Failed to list objects to enqueue")
-			return nil
-		}
-		items, err := meta.ExtractList(list)
-		if err != nil {
-			return nil
-		}
-		var requests []reconcile.Request
-		for _, item := range items {
-			obj := item.(client.Object)
-			if match(obj, trigger) {
-				requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
-			}
-		}
-		return requests
+		return requestsWhere(ctx, c, namespace, newList, func(obj client.Object) bool { return match(obj, trigger) })
 	})
+}
+
+// requestsWhere returns a request for each object of the namespace that matches.
+func requestsWhere(ctx context.Context, c client.Reader, namespace string, newList func() client.ObjectList, match func(client.Object) bool) []reconcile.Request {
+	list := newList()
+	if err := c.List(ctx, list, client.InNamespace(namespace)); err != nil {
+		ctrllog.FromContext(ctx).Error(err, "Failed to list objects to enqueue")
+		return nil
+	}
+	items, err := meta.ExtractList(list)
+	if err != nil {
+		return nil
+	}
+	var requests []reconcile.Request
+	for _, item := range items {
+		obj := item.(client.Object)
+		if match(obj) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
+		}
+	}
+	return requests
 }
 
 // triggerID is the API ID of the object that triggered an event.

@@ -104,7 +104,6 @@ func TestDocumentContract(t *testing.T) {
 		"identity_provider":                19,
 		"instance_type":                    20,
 		"nat_gateway":                      21,
-		"network_class":                    22,
 		"project":                          23,
 		"project_membership":               24,
 		"quota_default_limit":              25,
@@ -142,6 +141,10 @@ func TestDocumentContract(t *testing.T) {
 			if field.Number() != number {
 				t.Fatalf("%s.object.%s is field %d, want %d", owner.FullName(), name, field.Number(), number)
 			}
+		}
+		// The removed NetworkClass owner must stay reserved so old documents can't be misread.
+		if !owner.ReservedRanges().Has(22) || !owner.ReservedNames().Has("network_class") {
+			t.Fatalf("%s must reserve field 22 and the name network_class", owner.FullName())
 		}
 	}
 

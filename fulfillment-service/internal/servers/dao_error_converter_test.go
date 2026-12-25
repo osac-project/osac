@@ -62,8 +62,8 @@ var _ = Describe("ConvertDAOErrorToGRPC", func() {
 
 		It("converts singleton constraint violations to FailedPrecondition", func() {
 			err := &dao.ErrAlreadyExists{
-				Kind:           "network class",
-				ConstraintName: "network_classes_singleton",
+				Kind:           "example",
+				ConstraintName: "examples_singleton",
 			}
 			result := ConvertDAOErrorToGRPC(err, "create", "")
 			Expect(grpcstatus.Code(result)).To(Equal(grpccodes.FailedPrecondition))
@@ -72,8 +72,8 @@ var _ = Describe("ConvertDAOErrorToGRPC", func() {
 
 		It("converts single_default constraint violations to FailedPrecondition", func() {
 			err := &dao.ErrAlreadyExists{
-				Kind:           "network class",
-				ConstraintName: "network_classes_single_default",
+				Kind:           "cluster version",
+				ConstraintName: "cluster_versions_single_default",
 			}
 			result := ConvertDAOErrorToGRPC(err, "create", "")
 			Expect(grpcstatus.Code(result)).To(Equal(grpccodes.FailedPrecondition))

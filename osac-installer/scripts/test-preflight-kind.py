@@ -39,6 +39,7 @@ import yaml
 
 INSTALLER = pathlib.Path(__file__).resolve().parents[1]
 CHART = INSTALLER / "charts/osac"
+FULFILLMENT_HELPERS = INSTALLER.parent / "fulfillment-service/charts/service/templates/_helpers.tpl"
 SCHEMA = json.loads((CHART / "files/preflight/report.schema.json").read_text(encoding="utf-8"))
 VALIDATOR = jsonschema.Draft202012Validator(SCHEMA, format_checker=jsonschema.FormatChecker())
 JSON_LINE = re.compile(r"(?m)^OSAC-PREFLIGHT-JSON v1: (\{.*\})$")
@@ -117,6 +118,8 @@ class Cluster:
         for entry in (self.chart / "templates").iterdir():
             if entry.name not in keep:
                 shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+        # The full chart gets the address plan helper from the fulfillment-service subchart.
+        shutil.copy(FULFILLMENT_HELPERS, self.chart / "templates/_fulfillment-service.tpl")
         values = yaml.safe_load((CHART / "ci/default-values.yaml").read_text(encoding="utf-8"))
         # The operator subchart supplies this default in the full chart.
         values["operator"] = {"networkManagers": {"enabled": True}}

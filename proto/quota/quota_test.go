@@ -1293,8 +1293,8 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 
 // TestKindsRejectsUnlistedResourceLikeMessage checks that a message with metadata and
 // spec fields can't escape the rule that every kind is annotated or listed as using
-// nothing by carrying extra top-level fields beyond the object shape: NetworkClass is
-// covered only because the list names it, and a new message shaped like it must fail
+// nothing by carrying extra top-level fields beyond the object shape: a listed kind is
+// covered because the list names it, and an unlisted message shaped like it must fail
 // validation naming it, not pass silently.
 func TestKindsRejectsUnlistedResourceLikeMessage(t *testing.T) {
 	// The message carries the object shape plus a title, so it is resource-like but
@@ -1311,8 +1311,8 @@ func TestKindsRejectsUnlistedResourceLikeMessage(t *testing.T) {
 		t.Fatalf("the error must name the message, got: %v", err)
 	}
 
-	// A listed kind such as NetworkClass passes: the list is what covers it.
-	listed := ratedResource("NetworkClass")
+	// A listed kind such as Hub passes: the list is what covers it.
+	listed := ratedResource("Hub")
 	listed[0].Field = append(listed[0].Field,
 		fieldDesc("title", 5, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil))
 	if _, _, err := kindsOf(syntheticRegistry(t, listed)); err != nil {

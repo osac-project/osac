@@ -1630,7 +1630,7 @@ endif
 ifeq ($(SUITE),operator)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 # A reused local output directory must not retain old reports for phases a failed run never reaches.
-	rm -f "$(abspath $(JUNIT_REPORT_DIR)/operator.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networkclass.xml)"
+	rm -f "$(abspath $(JUNIT_REPORT_DIR)/operator.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networkmanagers.xml)"
 endif
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
 	$(call kind-load-image,localhost/osac-operator:it)
@@ -1648,12 +1648,14 @@ ifeq ($(PLATFORM),kind)
 		OSAC_TEST_OPERATOR_IMAGE=localhost/osac-operator:it \
 		go test -v ./test/integration -run '^TestVASTNFSCSI(Operator|Transport)$$' -count=1
 endif
-	# Provisioning-enabled phase: the operator resolves NetworkClass manager
-	# registrations (chart-rendered netris and cudn_evpn), which
-	# it skips when provider networking is disabled. No AAP is needed.
+	# Provisioning-enabled phase: the operator resolves the chart-rendered netris
+	# and cudn_evpn manager registrations, which it skips when provider
+	# networking is disabled. No AAP is needed: the specs check the resolved
+	# managers, the immutable registrations and the startup refusal of an
+	# operator copy with another fabricManager, not a networking job.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
-	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
+	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkmanagers) --timeout 15m -v --label-filter 'networkmanagers' test/integration
 endif
 ifneq ($(BMF_TEST_PHASES),)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
@@ -2005,7 +2007,7 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 	uv run --project .. python scripts/test-chart-name-independence-render.py
 
 .PHONY: helm-validate
-helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
+helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
 	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
 	@# block); validate the same combination the installer deploys.
 	@for d in values/*/; do \
@@ -2034,10 +2036,6 @@ helm-networking-test: helm-deps ## Test global.networking values, validation, an
 	uv run --project .. python -m pytest -q scripts/test-caas-dns-settings.py
 	python3 scripts/test_it_networking_checks.py
 	uv run --with ansible-core --project .. python scripts/test-networking-provisioning-overlay.py
-
-.PHONY: network-class-step-test
-network-class-step-test: ## Test the installer NetworkClass step against a fake fulfillment API
-	python3 scripts/test-network-class-step.py
 
 .PHONY: input-validation-test
 input-validation-test: helm-deps helm-infra-deps ## Test the upfront input-validation gate wiring and schema rejections

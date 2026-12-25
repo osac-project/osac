@@ -58,8 +58,8 @@ VirtualNetwork (tenant network with an IPv4 CIDR)
 └── SecurityGroup (optional — firewall rules scoped to VirtualNetwork)
 ```
 
-- The provider configures one **NetworkClass** for the deployment at installation;
-  tenants do not select or see it.
+- The provider selects the network managers for the deployment at installation
+  (`global.networking`); tenants do not select or see them.
 - A **VirtualNetwork** is a tenant-scoped network. It defines an overall IPv4 CIDR range.
 - A **Subnet** is a CIDR range within a VirtualNetwork. Compute instances attach to
   subnets via network attachments.

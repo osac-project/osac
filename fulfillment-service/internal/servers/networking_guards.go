@@ -32,7 +32,6 @@ import (
 // They see every tenant and project, including the system tenant, and records being deleted.
 type networkingGuards struct {
 	logger                *slog.Logger
-	networkClasses        *dao.GenericDAO[*privatev1.NetworkClass]
 	virtualNetworks       *dao.GenericDAO[*privatev1.VirtualNetwork]
 	subnets               *dao.GenericDAO[*privatev1.Subnet]
 	securityGroups        *dao.GenericDAO[*privatev1.SecurityGroup]
@@ -49,9 +48,6 @@ type networkingGuards struct {
 
 func newNetworkingGuards(logger *slog.Logger) (result *networkingGuards, err error) {
 	result = &networkingGuards{logger: logger}
-	if result.networkClasses, err = newGuardDAO[*privatev1.NetworkClass](logger); err != nil {
-		return
-	}
 	if result.virtualNetworks, err = newGuardDAO[*privatev1.VirtualNetwork](logger); err != nil {
 		return
 	}

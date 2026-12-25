@@ -44,7 +44,6 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 	subnetsDao *dao.GenericDAO[*privatev1.Subnet],
 	virtualNetworksDao *dao.GenericDAO[*privatev1.VirtualNetwork],
-	networkClassesDao *dao.GenericDAO[*privatev1.NetworkClass],
 	securityGroupsDao *dao.GenericDAO[*privatev1.SecurityGroup],
 ) ([]string, error) {
 	if item == nil {
@@ -75,7 +74,7 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	}
 
 	if err := validateBareMetalInstanceCatalogItemNetworkPolicy(ctx, logger, item.GetMetadata(), scope, fields.GetNetworkAttachments(), template, fields.GetInstanceType(),
-		bareMetalInstanceTypesDao, subnetsDao, virtualNetworksDao, networkClassesDao, securityGroupsDao); err != nil {
+		bareMetalInstanceTypesDao, subnetsDao, virtualNetworksDao, securityGroupsDao); err != nil {
 		return nil, err
 	}
 	return warnings, nil
@@ -235,7 +234,6 @@ func validateBareMetalInstanceCatalogItemNetworkPolicy(
 	instanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
 	subnetsDao *dao.GenericDAO[*privatev1.Subnet],
 	virtualNetworksDao *dao.GenericDAO[*privatev1.VirtualNetwork],
-	networkClassesDao *dao.GenericDAO[*privatev1.NetworkClass],
 	securityGroupsDao *dao.GenericDAO[*privatev1.SecurityGroup],
 ) error {
 	if policy == nil {

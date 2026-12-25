@@ -558,7 +558,7 @@ def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient
 
 @pytest.fixture(scope="session")
 def networking_provisioning_enabled(private_grpc: GRPCClient) -> bool:
-    """The provider networking mode the installation stored at its first start."""
+    """The provider networking mode the deployment runs with."""
     return read_installed_networking_mode(private_grpc=private_grpc)
 
 

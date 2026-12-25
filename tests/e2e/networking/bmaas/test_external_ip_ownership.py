@@ -59,21 +59,12 @@ def _exercise_external_ip_ownership_lifecycle(
     pool: dict[str, str],
     record_property: Callable[[str, str], None],
 ) -> None:
-    network_class = _active_network_class(private_grpc)
-    fabric_manager = _network_class_value(network_class, "fabric_manager", "fabricManager")
-    k8s_manager = _network_class_value(network_class, "k8s_manager", "k8sManager")
-    assert fabric_manager == "netris", f"{profile} expected fabric_manager='netris', got {fabric_manager!r}"
-    assert k8s_manager == "", f"{profile} expected no Kubernetes Manager, got {k8s_manager!r}"
-
-    manager = fabric_manager
+    manager = "netris"
     collection_versions = _declared_aap_collection_versions(manager)
-    network_metadata = network_class.get("metadata", {})
     record_property("osac_profile", profile)
     record_property("osac_manager_implementation", manager)
-    record_property("osac_network_class", str(network_metadata.get("name", "")))
-    record_property("osac_network_class_id", str(network_class.get("id", "")))
-    record_property("osac_fabric_manager", fabric_manager)
-    record_property("osac_k8s_manager", k8s_manager)
+    record_property("osac_fabric_manager", manager)
+    record_property("osac_k8s_manager", "")
     record_property("aap_collection_versions_source", "osac-aap source manifests; not deployed runtime")
     record_property("aap_collection_versions_declared", json.dumps(collection_versions, sort_keys=True))
 
@@ -176,16 +167,6 @@ def _exercise_external_ip_ownership_lifecycle(
                 expected_uid=external_ip_uid,
                 external_ip_cr_name=external_ip_cr_name,
             )
-
-
-def _active_network_class(private_grpc: GRPCClient) -> dict[str, Any]:
-    network_classes = private_grpc.list_network_classes()
-    assert len(network_classes) == 1, f"Expected one active NetworkClass, found {len(network_classes)}"
-    return network_classes[0].get("object", network_classes[0])
-
-
-def _network_class_value(network_class: dict[str, Any], snake_case: str, camel_case: str) -> str:
-    return str(network_class.get(snake_case, network_class.get(camel_case, "")) or "")
 
 
 def _declared_aap_collection_versions(manager: str) -> dict[str, str]:

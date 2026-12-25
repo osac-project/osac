@@ -45,8 +45,8 @@ superseded or extended design explicitly.
 2. **Shared networking resources:** VirtualNetwork, Subnet, SecurityGroup,
    ExternalIP, ExternalIPAttachment, and NATGateway serve VMaaS, CaaS, and BMaaS.
    A Subnet can host VMs, bare-metal servers, and cluster nodes.
-3. **Provider configuration:** One provider-owned networking hub and one
-   deployment NetworkClass are supported. Tenants do not configure NetworkClass.
+3. **Provider configuration:** OSAC supports one hub. The deployment's network
+   managers come from `global.networking`. Tenants do not configure them.
    This networking boundary does not define hub behavior for other OSAC areas.
 4. **Connected, IPv4 deployments:** Disconnected networking, IPv6, and dual-stack
    are outside the accepted support boundary. Do not infer support from legacy
@@ -182,7 +182,7 @@ Find auto-created attachments through `osac.openshift.io/auto-created` and
 orphaned ExternalIPs through `osac.openshift.io/auto-created-for`, as specified
 by the unified design. Manually created external resources and tenant-shared
 default networking persist when a workload is deleted. Follow the full design's
-reverse-reference guards when deleting shared resources or replacing NetworkClass.
+reverse-reference guards when deleting shared resources or changing the networking setup.
 
 ## Implementation notes
 
@@ -216,8 +216,8 @@ as follows:
   `osac.openshift.io/network-fabric-manager` or
   `osac.openshift.io/network-k8s-manager` (`name`, `ansible_role`, optional
   `network_types` and `capabilities`, which apply to both manager types). The
-  operator discovers registrations and derives NetworkClass capabilities from
-  them. Manager-specific registration content and provider behavior remain with
+  operator discovers registrations and derives the managers' capabilities from
+  them in memory. Manager-specific registration content and provider behavior remain with
   the owning teams. A Kubernetes Manager registration may also set
   `interface_roles` (`primary`, `secondary` or both; default `primary`).
 - **Kubernetes Manager per interface role:** `k8s_manager` must name a
@@ -225,29 +225,40 @@ as follows:
   one that lists `secondary`. The secondary one needs `k8s_manager` and
   `fabric_manager`, pairs with the Fabric Manager's `network_types` like the
   primary, and cannot set `fabric_manager_required: false` or
-  `egress_guard_required: true`. Only the NetworkClass records it, as
-  `status.networkManagers.secondaryKubernetes`.
+  `egress_guard_required: true`. No resource records it, and it has no Helm
+  value yet: the operator reads it from `OSAC_NETWORKING_SECONDARY_K8S_MANAGER`.
+- **Capabilities API:** the UI and other clients read deployment-wide networking
+  facts from Capabilities, not from a resource. Public: `secondary_interfaces`
+  (false until secondary-role VirtualNetworks exist), `security_group_icmp` and
+  `east_west_ethernet`; it is readable without login, so it carries nothing about
+  the provider's setup. Private `networking.installation`: the configured manager
+  names, the tenant defaults and the Subnet address plan, for provider admins.
+  Resolved manager state is not reported; each resource reports its own problem.
 - **Capability types:** the operator fixes them. `eastWestEthernet` (Fabric
   Manager only) means the manager implements the FabricDomain tasks.
   `security_group_icmp` (any manager) means its `create_security_group` accepts
-  `icmp` rules. The operator records `status.securityGroupIcmp` on the
-  NetworkClass, true only when every resolved manager declares it, and
-  fulfillment copies it to `status.security_group_icmp`. SecurityGroup create
-  and rule update reject `PROTOCOL_ICMP` with InvalidArgument when the value is
-  false, or unset with provider networking enabled. The message says to remove
-  the rule or use `all`, which also allows TCP and UDP. `cudn_evpn` does not declare
-  it because NetworkPolicy cannot match ICMP; `all` includes ICMP. Netris
-  declares it although its SecurityGroup tasks are no-ops. The value is derived,
-  so it has no Helm value. A class whose default rules use `icmp` without the
-  capability fails resolution. `security_group_physical_noop` (Fabric only)
-  means the manager documents a no-op for physical SecurityGroup creation or
-  attachment binding, so physical worker traffic is unfiltered. The operator
-  records `status.securityGroupPhysicalNoop` on the NetworkClass: true when the
-  resolved Fabric Manager declares it, false when it does not, and unset before
-  resolution, on FAILED, or with provider networking disabled. The ClusterOrder
-  then reports the informational `WorkerSecurityGroupsUnfiltered` condition,
+  `icmp` rules. ICMP is supported only when every configured manager declares
+  it. The chart derives the value (`global.networking.securityGroupICMP` sets it
+  for a Fabric Manager that OSAC does not ship) and passes it to fulfillment,
+  which reports it as `networking.security_group_icmp` in the Capabilities API.
+  SecurityGroup create and rule update reject `PROTOCOL_ICMP` with
+  InvalidArgument when it is false and provider networking is enabled. The
+  message says to remove the rule or use `all`, which also allows TCP and UDP.
+  The operator still checks the registrations: it logs a mismatch, and a
+  SecurityGroup with an ICMP rule its managers cannot apply becomes FAILED
+  without a job. `cudn_evpn` does not declare it because NetworkPolicy cannot
+  match ICMP; `all` includes ICMP. Netris declares it although its SecurityGroup
+  tasks are no-ops. The chart rejects default rules that use `icmp` without the
+  capability; if the registrations lack it, networking resources wait.
+  `security_group_physical_noop`
+  (Fabric only) means the manager documents a no-op for physical SecurityGroup
+  creation or attachment binding, so physical worker traffic is unfiltered.
+  When the resolved Fabric Manager declares it, the ClusterOrder reports the
+  informational `WorkerSecurityGroupsUnfiltered` condition,
   which the fulfillment service publishes to the tenant; it never changes
-  readiness or DEGRADED state. Netris and AgentlessNet declare it in their
+  readiness or DEGRADED state. The condition is absent when the manager does
+  not declare it, before the managers resolve, and with provider networking
+  disabled. Netris and AgentlessNet declare it in their
   installer registrations because their physical SecurityGroup tasks are
   documented no-ops.
 - **Physical attachment concurrency and capacity:** the accepted contract
@@ -280,9 +291,11 @@ as follows:
   is rejected with `PERMISSION_DENIED`. Automatic ExternalIP pool selection
   does not check the pool's tenant, so it relies on this rule. Pools stored in
   a tenant before this rule keep it, because the tenant is immutable.
-- **NetworkClass and NetworkAttachment CRDs:** the fulfillment reconciler
-  creates the single NetworkClass CR, which resolves its managers from the
-  registrations. BMaaS (BMF) and VMaaS create a NetworkAttachment per
+- **NetworkAttachment CRD and managers:** the operator resolves its managers
+  from the registrations in memory; networking resources wait with "waiting for
+  network managers: <reason>" until it succeeds, and the operator refuses to
+  start when VirtualNetwork or ExternalIPPool CRs record other manager names.
+  BMaaS (BMF) and VMaaS create a NetworkAttachment per
   workload attachment; the operator networking controller runs its tasks.
 - **Status:** networking CRs have no `status.phase`. They report the `Ready`
   condition (reasons `Progressing`, `Succeeded`, `Failed`, `Updating`,
@@ -293,11 +306,8 @@ as follows:
   (cleanup tasks retry until they succeed).
 - **Provider networking disabled:** with
   `global.networking.provisioningEnabled: false` no networking job runs;
-  the operator does not read manager registration ConfigMaps. It marks the
-  NetworkClass Ready with reason `ProvisioningDisabled` and leaves
-  `status.networkManagers`, `status.networkType`, `status.securityGroupIcmp`
-  and `status.securityGroupPhysicalNoop` empty, and ICMP rules are stored. The
-  configured manager names remain part of the NetworkClass spec but are not resolved;
+  the operator does not read manager registration ConfigMaps, and ICMP rules
+  are stored. The configured manager names are not resolved;
   VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool and FabricDomain
   become Ready with reason `ProvisioningDisabled`; workloads create no
   NetworkAttachment. The networking APIs remain registered; registration does
@@ -305,8 +315,8 @@ as follows:
   with `FailedPrecondition`, exact message `provider networking is disabled`,
   before persistence or pool accounting changes. ExternalIPAttachment and
   NATGateway need an ALLOCATED ExternalIP, so disabled provisioning cannot
-  establish their provider-backed paths. The fulfillment service refuses to
-  start when the stored value changes.
+  establish their provider-backed paths. Changing the value after installation
+  is not supported; nothing stores or compares it.
 - **CaaS endpoint lifecycle:** CaaS ClusterOrders using this shared lifecycle
   discover the management API and guest ingress endpoints, request automatic
   ExternalIPAttachments after each target is ready and its ExternalIP is
@@ -410,8 +420,7 @@ newly created VirtualNetworks are not added to an existing attachment.
 Physical apply and DHCP lease query are
 BMaaS-specific paths. SecurityGroup tasks are documented physical-policy
 no-ops, and the installer registration declares `security_group_physical_noop`,
-so the NetworkClass status and the tenant condition report unfiltered worker
-SecurityGroups.
+so the tenant condition reports unfiltered worker SecurityGroups.
 
 The accepted integration design marks this implementation as under review;
 these code paths do not establish released or conformance status. Conformance

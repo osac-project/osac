@@ -131,7 +131,6 @@ def ensure_shared_bmi_instance_type(
 
 FABRIC_MANAGER_CONFIGMAP = "osac-network-fabric-manager-netris"
 K8S_MANAGER_CONFIGMAP = "osac-network-k8s-manager-cudn-evpn"
-NETWORK_CLASS_READY = "NETWORK_CLASS_STATE_READY"
 
 
 def _manager_configmap_problems(cm: dict[str, Any] | None, *, name: str, label: str, manager: str) -> list[str]:
@@ -178,55 +177,3 @@ def netris_evpn_install_problems(*, fabric_cm: dict[str, Any] | None, k8s_cm: di
     if k8s_cm is not None and "capabilities" in (k8s_cm.get("data") or {}):
         problems.append(f"{K8S_MANAGER_CONFIGMAP}: data must not have a capabilities key")
     return problems
-
-
-def wait_for_ready_network_class(
-    private_grpc: GRPCClient,
-    *,
-    fabric_manager: str = "netris",
-    k8s_manager: str = "cudn_evpn",
-    network_type: str = "evpn",
-    retries: int = 30,
-    delay: int = 10,
-) -> dict[str, Any]:
-    """Wait for exactly one READY NetworkClass and require it to select the given managers.
-
-    The installer creates the NetworkClass; the operator sets READY once it resolved the managers' registrations.
-    """
-
-    snapshot: list[dict[str, Any]] = []
-
-    def states() -> str:
-        # Keep the listing the poll accepts: a second read could see the class leave READY.
-        snapshot[:] = private_grpc.list_network_classes()
-        return ",".join(str(item.get("status", {}).get("state", "UNSET")) for item in snapshot)
-
-    poll_until(
-        fn=states,
-        until=lambda found: found.split(",").count(NETWORK_CLASS_READY) == 1,
-        retries=retries,
-        delay=delay,
-        description=f"exactly one NetworkClass in state {NETWORK_CLASS_READY} (states found are shown on timeout)",
-        resource_kind=WaitResourceKind.NETWORK_CLASS,
-        resource_id=f"{fabric_manager}/{k8s_manager}",
-        retry_on_error=True,
-    )
-
-    items = snapshot
-    observed = [item.get("status") for item in items]
-    assert len(items) == 1, f"expected exactly one NetworkClass, observed statuses: {observed}"
-    item = items[0]
-    status: dict[str, Any] = item.get("status", {})
-    # grpcurl prints proto JSON, whose keys are lowerCamelCase (fabric_manager -> fabricManager).
-    assert item.get("fabricManager") == fabric_manager, (
-        f"NetworkClass fabricManager is {item.get('fabricManager')!r}, expected {fabric_manager!r}; "
-        f"observed: {observed}"
-    )
-    assert item.get("k8sManager") == k8s_manager, (
-        f"NetworkClass k8sManager is {item.get('k8sManager')!r}, expected {k8s_manager!r}; observed: {observed}"
-    )
-    # proto3 JSON omits an empty networkType; only a present value is checked.
-    assert status.get("networkType", network_type) == network_type, (
-        f"NetworkClass status.networkType is {status.get('networkType')!r}, expected {network_type!r}"
-    )
-    return item

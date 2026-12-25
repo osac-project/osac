@@ -17,6 +17,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"net/netip"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -63,48 +65,15 @@ func controllerContext(ctx context.Context) context.Context {
 	return auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": username, "azp": "osac-controller"}})
 }
 
-// fixtureAddressPlan is the default address plan: shares 12/16, 2/16 and 2/16, so the prefix limit is /25.
-func fixtureAddressPlan() *privatev1.AddressPlan {
-	return privatev1.AddressPlan_builder{Overlay: 0.75, Fabric: 0.125, LbVip: 0.125}.Build()
-}
-
-// fixtureExternalIPProtocolPorts is the installation-wide inbound pair list every NetworkClass must carry.
-func fixtureExternalIPProtocolPorts() []*privatev1.ExternalIPProtocolPort {
-	return []*privatev1.ExternalIPProtocolPort{
-		privatev1.ExternalIPProtocolPort_builder{
-			Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
-			Port:     22,
-		}.Build(),
-	}
-}
-
-// seedNetworkClass creates the deployment NetworkClass in the given state.
-func seedNetworkClass(state privatev1.NetworkClassState) *privatev1.NetworkClass {
-	response, err := fixtureDAO[*privatev1.NetworkClass]().Create().SetObject(privatev1.NetworkClass_builder{
-		Title:         "OSAC NetworkClass",
-		FabricManager: "netris",
-		Metadata: privatev1.Metadata_builder{
-			Name:   "netris",
-			Tenant: auth.SharedTenant,
-		}.Build(),
-		Spec: privatev1.NetworkClassSpec_builder{
-			Defaults: privatev1.NetworkDefaults_builder{
-				VirtualNetworkIpv4Cidr: "10.250.0.0/16",
-				SubnetIpv4Cidr:         "10.250.0.0/24",
-			}.Build(),
-			EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
-				SupportsEastWestEthernet: true,
-			}.Build(),
-			AddressPlan:             fixtureAddressPlan(),
-			ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
-		}.Build(),
-		Status: privatev1.NetworkClassStatus_builder{
-			State: state,
-			Hub:   "network-hub-a",
-		}.Build(),
-	}.Build()).Do(ctx)
-	ExpectWithOffset(1, err).ToNot(HaveOccurred())
-	return response.GetObject()
+// fixtureNetworkingSettings returns the default settings with the fixture address plan (prefix limit /25), the
+// default VirtualNetwork CIDR 10.250.0.0/16 and east-west Ethernet.
+func fixtureNetworkingSettings() NetworkingSettings {
+	result := DefaultNetworkingSettings()
+	result.Networking.AddressPlan = networkingsettings.AddressPlan{Overlay: 0.75, Fabric: 0.125, LBVip: 0.125}
+	result.Networking.Defaults.VirtualNetworkIPv4CIDR = netip.MustParsePrefix("10.250.0.0/16")
+	result.Networking.Defaults.SubnetIPv4CIDR = netip.MustParsePrefix("10.250.0.0/24")
+	result.Networking.EastWestEthernet = true
+	return result
 }
 
 // seedVirtualNetwork creates a VirtualNetwork in the given tenant and state.
@@ -239,7 +208,6 @@ func markTenantDeleting(id string) {
 
 // defaultNetworkingFixture holds the IDs of the default networking that seedReadyDefaultNetworking creates.
 type defaultNetworkingFixture struct {
-	networkClassID   string
 	virtualNetworkID string
 	subnetID         string
 	securityGroupID  string
@@ -248,7 +216,7 @@ type defaultNetworkingFixture struct {
 }
 
 // seedReadyDefaultNetworking gives a tenant READY default networking, as the tenant controller would: the
-// deployment NetworkClass (created when missing), the default VirtualNetwork 10.200.0.0/16, Subnet default-ipv4 and
+// default VirtualNetwork 10.200.0.0/16, Subnet default-ipv4 and
 // SecurityGroup default, and the tenant condition DEFAULT_NETWORKING_READY. When capacity is positive it also creates a
 // READY NATGateway with its ExternalIP from a full ExternalIPPool (so that pool is never selected for automatic
 // ExternalIPs), and a READY ExternalIPPool with that many available addresses for automatic ExternalIPs. It is
@@ -256,13 +224,6 @@ type defaultNetworkingFixture struct {
 func seedReadyDefaultNetworking(tenant string, capacity int64) defaultNetworkingFixture {
 	var result defaultNetworkingFixture
 	ensureFixtureTenant(tenant)
-	networkClasses, err := fixtureDAO[*privatev1.NetworkClass]().List().SetLimit(1).Do(ctx)
-	ExpectWithOffset(1, err).ToNot(HaveOccurred())
-	if len(networkClasses.GetItems()) > 0 {
-		result.networkClassID = networkClasses.GetItems()[0].GetId()
-	} else {
-		result.networkClassID = seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY).GetId()
-	}
 
 	vnDao := fixtureDAO[*privatev1.VirtualNetwork]()
 	existing, err := vnDao.List().SetFilter(fmt.Sprintf(
@@ -363,53 +324,6 @@ func markSecurityGroupReady(id string) {
 	object.GetStatus().SetState(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY)
 	_, err = groups.Update().SetObject(object).Do(ctx)
 	ExpectWithOffset(1, err).ToNot(HaveOccurred())
-}
-
-// reuseNetworkClassDAO stands in for a NetworkClass DAO in fixtures that predate the deployment NetworkClass
-// singleton: its create returns the existing NetworkClass when there is one, and creates the given one otherwise.
-var reuseNetworkClassDAO networkClassReuser
-
-type networkClassReuser struct {
-	object *privatev1.NetworkClass
-}
-
-type networkClassReuseResponse struct {
-	object *privatev1.NetworkClass
-}
-
-func (r networkClassReuseResponse) GetObject() *privatev1.NetworkClass {
-	return r.object
-}
-
-func (networkClassReuser) Create() networkClassReuser {
-	return networkClassReuser{}
-}
-
-func (r networkClassReuser) SetObject(object *privatev1.NetworkClass) networkClassReuser {
-	r.object = object
-	return r
-}
-
-func (r networkClassReuser) Do(ctx context.Context) (networkClassReuseResponse, error) {
-	classes := fixtureDAO[*privatev1.NetworkClass]()
-	existing, err := classes.List().SetLimit(1).Do(ctx)
-	if err != nil {
-		return networkClassReuseResponse{}, err
-	}
-	if len(existing.GetItems()) > 0 {
-		return networkClassReuseResponse{object: existing.GetItems()[0]}, nil
-	}
-	if !r.object.GetSpec().HasAddressPlan() {
-		if !r.object.HasSpec() {
-			r.object.SetSpec(&privatev1.NetworkClassSpec{})
-		}
-		r.object.GetSpec().SetAddressPlan(fixtureAddressPlan())
-	}
-	created, err := classes.Create().SetObject(r.object).Do(ctx)
-	if err != nil {
-		return networkClassReuseResponse{}, err
-	}
-	return networkClassReuseResponse{object: created.GetObject()}, nil
 }
 
 // clearSeededDefaultNetworking removes the default VirtualNetwork that seedReadyDefaultNetworking created for a tenant,

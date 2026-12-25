@@ -32,10 +32,8 @@ import (
 
 var _ = Describe("FabricDomain tenant API component integration", Label("networking", "multitenancy", "area:networking"), func() {
 	var (
-		networkClassID       string
 		tenantA              string
 		tenantB              string
-		networkClasses       privatev1.NetworkClassesClient
 		virtualNetworks      privatev1.VirtualNetworksClient
 		adminDomains         publicv1.FabricDomainsClient
 		createdDomainIDs     []string
@@ -49,7 +47,6 @@ var _ = Describe("FabricDomain tenant API component integration", Label("network
 		adminConn := tool.InternalView().AdminConn()
 		tenants := privatev1.NewTenantsClient(adminConn)
 		projects := privatev1.NewProjectsClient(adminConn)
-		networkClasses = privatev1.NewNetworkClassesClient(adminConn)
 		virtualNetworks = privatev1.NewVirtualNetworksClient(adminConn)
 		adminDomains = publicv1.NewFabricDomainsClient(tool.ExternalView().AdminConn())
 		tenantA = fmt.Sprintf("fd-it-a-%s", uuid.New()[24:])
@@ -96,10 +93,6 @@ var _ = Describe("FabricDomain tenant API component integration", Label("network
 				Annotations: identityMetadata.Annotations,
 			})).To(Succeed())
 		}
-
-		response, err := sharedNetworkClass(setupCtx, networkClasses)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassID = response.GetObject().GetId()
 
 		DeferCleanup(func(cleanupCtx context.Context) {
 			for _, createdVirtualNetID := range slices.Backward(createdVirtualNetIDs) {
@@ -160,27 +153,21 @@ var _ = Describe("FabricDomain tenant API component integration", Label("network
 		return publicv1.NewFabricDomainsClient(conn), conn
 	}
 
-	// requireEastWest skips the specs that store a FabricDomain: a create needs a NetworkClass with
-	// supports_east_west_ethernet and servers that are BareMetalInstance hosts of the tenant. The installer's
-	// NetworkClass of the dev profile doesn't enable east-west Ethernet, so in the SUITE=fulfillment target these
-	// creates fail with INVALID_ARGUMENT, which TC-FD-01 checks.
+	// requireEastWest skips the specs that store a FabricDomain: a create needs the service setting
+	// --networking-east-west-ethernet (global.networking.networkClass.eastWestCapabilities.supportsEastWestEthernet)
+	// and servers that are BareMetalInstance hosts of the tenant. The dev profile doesn't enable east-west Ethernet, so
+	// in the SUITE=fulfillment target these creates fail with INVALID_ARGUMENT, which TC-FD-01 checks.
 	requireEastWest := func(ctx context.Context) {
-		response, err := networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: networkClassID}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		if !response.GetObject().GetSpec().GetEastWestCapabilities().GetSupportsEastWestEthernet() {
-			Skip("FabricDomain creates need a NetworkClass with supports_east_west_ethernet and BareMetalInstance " +
-				"hosts; this deployment's NetworkClass doesn't enable east-west Ethernet")
+		if !ndNetworkingSettings(ctx).EastWestEthernet {
+			Skip("FabricDomain creates need east-west Ethernet and BareMetalInstance hosts; this deployment " +
+				"doesn't enable global.networking.networkClass.eastWestCapabilities.supportsEastWestEthernet")
 		}
 	}
 
 	It("TC-FD-01 validates type, servers, VirtualNetwork and the east-west gate through the public API",
 		func(ctx context.Context) {
 			vnetA := createVirtualNetwork(ctx, tenantA)
-			response, err := networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{
-				Id: networkClassID,
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			eastWest := response.GetObject().GetSpec().GetEastWestCapabilities().GetSupportsEastWestEthernet()
+			eastWest := ndNetworkingSettings(ctx).EastWestEthernet
 			for _, testCase := range []struct {
 				name       string
 				fabricType publicv1.FabricDomainType
@@ -203,7 +190,7 @@ var _ = Describe("FabricDomain tenant API component integration", Label("network
 					servers:    []string{"server-a.example.test"}, vnet: vnetA, wantCode: grpccodes.InvalidArgument,
 					fragment: map[bool]string{
 						true:  "is not a bare-metal host of this tenant",
-						false: "does not set east_west_capabilities.supports_east_west_ethernet",
+						false: "eastWestCapabilities.supportsEastWestEthernet",
 					}[eastWest]},
 			} {
 				By(testCase.name)

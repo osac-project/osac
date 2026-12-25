@@ -37,6 +37,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
+	"github.com/osac-project/osac/osac-operator/pkg/networkmanager"
 )
 
 // Test doubles and fixtures of the networking resource controller specs.
@@ -261,6 +262,9 @@ type netHarness struct {
 	tenant string
 	aap    *netFakeAAP
 	engine *networktask.Engine
+	// managers resolves the acme_fabric Fabric Manager from registrations in
+	// ns; registerManagers creates them.
+	managers *ManagerResolver
 }
 
 func newNetHarness(enabled bool) *netHarness {
@@ -269,6 +273,8 @@ func newNetHarness(enabled bool) *netHarness {
 	h.engine = networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
 		TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: enabled,
 	})
+	h.managers = &ManagerResolver{Reader: k8sClient, Namespace: h.ns,
+		Settings: ManagerSettings{ProvisioningEnabled: enabled, FabricManager: "acme_fabric"}}
 	return h
 }
 
@@ -294,30 +300,22 @@ func (h *netHarness) meta(kind, id string) metav1.ObjectMeta {
 	}
 }
 
-// networkClass creates a Ready NetworkClass.
-func (h *netHarness) networkClass(k8s, eastWest bool) {
-	nc := &v1alpha1.NetworkClass{
-		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: h.ns, Labels: map[string]string{osacNetworkClassIDLabel: "nc-1"}},
-		Spec: v1alpha1.NetworkClassSpec{
-			FabricManager: "acme_fabric",
-			Defaults:      v1alpha1.NetworkClassDefaults{VirtualNetworkIPv4CIDR: "10.0.0.0/16", SubnetIPv4CIDR: "10.0.1.0/24"},
-			AddressPlan:   v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4},
-		},
-	}
-	if k8s {
-		nc.Spec.K8sManager = "cudn_evpn"
-	}
+// registerManagers creates the manager registrations and configures the
+// harness resolver as Helm would: the acme_fabric Fabric Manager, the
+// cudn_evpn Kubernetes Manager when k8s, and east-west Ethernet when eastWest.
+func (h *netHarness) registerManagers(k8s, eastWest bool) {
+	capabilities := ""
 	if eastWest {
-		nc.Spec.EastWestCapabilities = &v1alpha1.NetworkClassEastWestCapabilities{SupportsEastWestEthernet: true}
+		capabilities = networkmanager.CapabilityEastWestEthernet
 	}
-	Expect(k8sClient.Create(ctx, nc)).To(Succeed())
-	nc.Status.NetworkManagers = testManagers(k8s)
+	Expect(k8sClient.Create(ctx, testFabricRegistration(h.ns, capabilities))).To(Succeed())
 	if k8s {
-		nc.Status.NetworkType = v1alpha1.NetworkTypeEVPN
+		Expect(k8sClient.Create(ctx, testK8sRegistration(h.ns))).To(Succeed())
+		h.managers.Settings.K8sManager = "cudn_evpn"
 	}
-	meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{Type: v1alpha1.NetworkConditionReady,
-		Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonSucceeded})
-	Expect(k8sClient.Status().Update(ctx, nc)).To(Succeed())
+	h.managers.Settings.EastWestEthernet = eastWest
+	// What the registration watch does when a registration appears.
+	h.managers.forgetFailure()
 }
 
 // markReady sets the status of a parent fixture: managers, Ready and extra changes.

@@ -572,8 +572,6 @@ var _ = Describe("BareMetalInstance lifecycle", Label("area:bmaas"), func() {
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "Automatic ExternalIPs of a BareMetalInstance")
 		// Keep an automatically created ExternalIP terminating so this test can
 		// observe whether the workload CR is deleted before its child is gone.
-		Expect(defaultNetworkingFixture.networkClassID).NotTo(BeEmpty(),
-			"the BMI lifecycle fixture should provide a ready NetworkClass on its Hub")
 
 		poolsClient := privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
 		externalIPsClient := privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
@@ -760,8 +758,7 @@ var _ = Describe("BareMetalInstance lifecycle", Label("area:bmaas"), func() {
 	})
 
 	It("rejects public updates that change network attachments", func(ctx context.Context) {
-		// NetworkClass is a deployment singleton. Reuse the tenant-default subnet
-		// and security group instead of creating a second NetworkClass.
+		// Reuse the tenant-default subnet and security group.
 		network := getTenantDefaultNetworkFixture(ctx, tenantName, "")
 		createResp, err := bareMetalInstancesClient.Create(ctx, publicv1.BareMetalInstancesCreateRequest_builder{
 			Object: publicv1.BareMetalInstance_builder{

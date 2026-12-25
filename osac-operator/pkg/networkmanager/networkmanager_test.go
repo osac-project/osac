@@ -92,7 +92,7 @@ func resolve(eastWest bool, k8sName string, objs ...client.Object) (*networkmana
 	}, objs...)
 }
 
-// standalone resolves a NetworkClass that selects no Fabric Manager.
+// standalone resolves an installation without a Fabric Manager.
 func standalone(k8sName string, objs ...client.Object) (*networkmanager.Resolution, error) {
 	return resolveSelection(networkmanager.Selection{K8sManager: k8sName}, objs...)
 }
@@ -323,12 +323,12 @@ var _ = Describe("Resolve a standalone Kubernetes Manager (OSAC-7848)", func() {
 			_, err := standalone(k8sName, objs...)
 			Expect(err).To(MatchError(message))
 		},
-		Entry("no manager at all", "", `a NetworkClass needs a Fabric Manager or a Kubernetes Manager`),
+		Entry("no manager at all", "", `no Fabric Manager and no Kubernetes Manager is configured`),
 		Entry("fabric_manager_required defaults to true", "k8s_only",
-			`Kubernetes Manager "k8s_only" requires a Fabric Manager but the NetworkClass has none; its registration must set fabric_manager_required: false to run without one`,
+			`Kubernetes Manager "k8s_only" requires a Fabric Manager but none is configured; its registration must set fabric_manager_required: false to run without one`,
 			standaloneK8s(map[string]string{"fabric_manager_required": "<delete>"})),
 		Entry("fabric_manager_required set to true", "k8s_only",
-			`Kubernetes Manager "k8s_only" requires a Fabric Manager but the NetworkClass has none; its registration must set fabric_manager_required: false to run without one`,
+			`Kubernetes Manager "k8s_only" requires a Fabric Manager but none is configured; its registration must set fabric_manager_required: false to run without one`,
 			standaloneK8s(map[string]string{"fabric_manager_required": "true"})),
 		Entry("fabric_manager_required is not a boolean", "k8s_only",
 			`ConfigMap osac-operator/network-manager-k8s-only: fabric_manager_required "nope" is not true or false`,
@@ -342,7 +342,7 @@ var _ = Describe("Resolve a standalone Kubernetes Manager (OSAC-7848)", func() {
 
 	It("rejects east-west Ethernet without a Fabric Manager", func() {
 		_, err := resolveSelection(networkmanager.Selection{K8sManager: "k8s_only", EastWestEthernet: true}, standaloneK8s(nil))
-		Expect(err).To(MatchError(`east-west Ethernet needs a Fabric Manager, and the NetworkClass selects none`))
+		Expect(err).To(MatchError(`east-west Ethernet needs a Fabric Manager, and none is configured`))
 	})
 
 	It("rejects the standalone properties on a Fabric Manager registration", func() {
@@ -435,11 +435,11 @@ var _ = Describe("Resolve a secondary Kubernetes Manager (TC-REG-01)", func() {
 		},
 		Entry("no k8s_manager",
 			networkmanager.Selection{FabricManager: "acme_fabric", SecondaryK8sManager: "openperouter_evpn"},
-			`secondary_k8s_manager "openperouter_evpn" needs a k8s_manager, and the NetworkClass selects none`,
+			`secondary_k8s_manager "openperouter_evpn" needs a k8s_manager, and none is configured`,
 			fabric(nil), secondary(nil)),
 		Entry("a standalone class",
 			networkmanager.Selection{K8sManager: "k8s_only", SecondaryK8sManager: "openperouter_evpn"},
-			`secondary_k8s_manager "openperouter_evpn" needs a fabric_manager, and the NetworkClass selects none`,
+			`secondary_k8s_manager "openperouter_evpn" needs a fabric_manager, and none is configured`,
 			standaloneK8s(nil), secondary(nil)),
 		Entry("no registration", all,
 			`kubernetes manager "openperouter_evpn" matches no ConfigMap labelled osac.openshift.io/network-k8s-manager`,

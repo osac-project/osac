@@ -23,7 +23,7 @@ custom resources and reconciles them to their desired state:
 - **Subnet** (`subnet`) — represents a subnet within a VirtualNetwork.
 - **SecurityGroup** (`sg`) — defines network security (firewall) rules with
   ingress/egress rules, protocols, port ranges, and CIDR blocks.
-- **NetworkClass**, **NetworkAttachment**, **ExternalIPPool**, **ExternalIP**,
+- **NetworkAttachment**, **ExternalIPPool**, **ExternalIP**,
   **ExternalIPAttachment**, **NATGateway**, **FabricDomain** — the other
   networking resources. Networking CRs report the `Ready` condition and their
   network manager jobs in `status.jobs` (see `internal/networktask/doc.go`).
@@ -60,10 +60,8 @@ See [API status ownership](../fulfillment-service/docs/API.md#computeinstance-pr
 
 ## Configuration
 
-When connected to Fulfillment, the operator compares
-`global.networking.provisioningEnabled` with the saved installation value
-before reconciliation. Set `fulfillment.serverAddress` to the private gRPC
-endpoint and provide the matching credentials and CA bundle. The operator can
+To connect the operator to Fulfillment, set `fulfillment.serverAddress` to the
+private gRPC endpoint and provide the matching credentials and CA bundle. The operator can
 also run without Fulfillment for standalone tests.
 
 Configuration is supplied via environment variables (e.g. from a Secret mounted
@@ -95,6 +93,20 @@ service over gRPC only (no AAP integration).
 - `OSAC_PROVISIONING_ENABLED` — provider networking (default: `true`). When
   `false`, no networking job runs and networking resources become Ready with
   reason `ProvisioningDisabled`.
+- `OSAC_NETWORKING_FABRIC_MANAGER`, `OSAC_NETWORKING_K8S_MANAGER` — registration
+  names of the Fabric and Kubernetes Managers (`global.networking.fabricManager`
+  and `k8sManager`). The operator refuses to start when existing
+  VirtualNetworks or ExternalIPPools recorded different names.
+- `OSAC_NETWORKING_EAST_WEST_ETHERNET` — enables FabricDomains (default: `false`).
+- `OSAC_NETWORKING_SECONDARY_K8S_MANAGER` — registration name of the Kubernetes
+  Manager of secondary-role VirtualNetworks (default: empty). The chart does not
+  set it yet.
+- `OSAC_NETWORKING_SECURITY_GROUP_ICMP` — whether fulfillment accepts
+  SecurityGroup rules that use protocol icmp. The operator logs a message when
+  the manager registrations say otherwise (default: `false`).
+- `OSAC_NETWORKING_DEFAULT_RULES_ICMP` — `true` when a default SecurityGroup rule
+  uses protocol icmp; manager resolution then needs `security_group_icmp`
+  (default: `false`).
 - `OSAC_AAP_STATUS_POLL_INTERVAL` — job status polling interval (default:
   `30s`). Duration string, e.g. `30s`, `1m`.
 - `OSAC_AAP_INSECURE_SKIP_VERIFY` — skip TLS verification for AAP (default:
@@ -226,7 +238,7 @@ ComputeInstance custom resource job status.
 
 - `OSAC_FULFILLMENT_SERVER_ADDRESS` — fulfillment service gRPC address
   (e.g. `fulfillment-internal-api:8001`). When unset, the Fulfillment client
-  and installation setting check are disabled.
+  is disabled.
 - `OSAC_FULFILLMENT_ISSUER_URL` — Keycloak realm issuer URL used for OIDC
   discovery and client-credentials token requests.
 - `OSAC_FULFILLMENT_CLIENT_ID` and `OSAC_FULFILLMENT_CLIENT_SECRET` — Keycloak

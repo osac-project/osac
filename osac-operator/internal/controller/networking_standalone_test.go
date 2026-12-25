@@ -20,18 +20,15 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/networkmanager"
 )
 
-// A standalone NetworkClass selects only a Kubernetes Manager (OSAC-7848). No
+// A standalone installation has only a Kubernetes Manager (OSAC-7848). No
 // Fabric Manager is recorded, so only the Kubernetes tasks of its resources
 // run and no Fabric result (segment, l3_vni, VM address) is ever recorded.
 
@@ -42,46 +39,20 @@ func standaloneManagers() *v1alpha1.NetworkManagers {
 		Name: "k8s_only", AnsibleRole: "osac.templates.k8s_only", Cluster: standaloneHub}}
 }
 
-// standaloneNetworkClass resolves the NetworkClass of a standalone deployment
-// with the real resolver, so the dispatch specs below consume the status the
-// resolver produces rather than a hand-written one.
-func (h *netHarness) standaloneNetworkClass() {
-	Expect(k8sClient.Create(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "k8s-only", Namespace: h.ns,
-			Labels: map[string]string{networkmanager.LabelK8sManager: "true"}},
-		Immutable: ptr.To(true),
-		Data: map[string]string{
-			"name": "k8s_only", "ansible_role": "osac.templates.k8s_only",
-			"fabric_manager_required": "false", "egress_guard_required": "true",
-		},
-	})).To(Succeed())
-	nc := &v1alpha1.NetworkClass{
-		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: h.ns,
-			Labels:      map[string]string{osacNetworkClassIDLabel: "nc-1"},
-			Annotations: map[string]string{vmClusterAnnotation: standaloneHub}},
-		Spec: v1alpha1.NetworkClassSpec{
-			K8sManager:  "k8s_only",
-			Defaults:    v1alpha1.NetworkClassDefaults{VirtualNetworkIPv4CIDR: "10.0.0.0/16", SubnetIPv4CIDR: "10.0.1.0/24"},
-			AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 16},
-			ExternalIPProtocolPorts: []v1alpha1.NetworkClassExternalIPProtocolPort{
-				{Protocol: "TCP", Port: 22},
-			},
-		},
-	}
-	Expect(k8sClient.Create(ctx, nc)).To(Succeed())
-	r := &NetworkClassReconciler{Client: k8sClient, APIReader: k8sClient,
-		NetworkingNamespace: h.ns, RegistrationNamespace: h.ns, ProvisioningEnabled: true}
-	_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(nc)})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), nc)).To(Succeed())
-	Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue(),
-		"the standalone registration must resolve: %v", nc.Status.Conditions)
-	Expect(nc.Status.NetworkManagers).To(Equal(standaloneManagers()))
-	Expect(nc.Status.NetworkType).To(BeEmpty())
+// standaloneResolver registers the standalone manager and returns the real
+// resolver, so the dispatch specs below consume what it resolves rather than
+// hand-written managers.
+func (h *netHarness) standaloneResolver() *ManagerResolver {
+	Expect(k8sClient.Create(ctx, managerRegistration(h.ns, "k8s-only", networkmanager.LabelK8sManager, map[string]string{
+		"name": "k8s_only", "ansible_role": "osac.templates.k8s_only",
+		"fabric_manager_required": "false", "egress_guard_required": "true",
+	}))).To(Succeed())
+	return &ManagerResolver{Reader: k8sClient, Namespace: h.ns,
+		Settings: ManagerSettings{ProvisioningEnabled: true, K8sManager: "k8s_only"}}
 }
 
 // standaloneVirtualNetwork is a Ready VirtualNetwork with the Kubernetes
-// Manager of a standalone NetworkClass and no Fabric Manager.
+// Manager of a standalone installation and no Fabric Manager.
 func (h *netHarness) standaloneVirtualNetwork(id string) *v1alpha1.VirtualNetwork {
 	vn := h.virtualNetwork(id)
 	return markReady(vn, false, func(v *v1alpha1.VirtualNetwork) {
@@ -112,17 +83,20 @@ func (h *netHarness) tenantNamespace() string {
 
 var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 	var h *netHarness
+	var managers *ManagerResolver
 	BeforeEach(func() {
 		h = newNetHarness(true)
-		h.standaloneNetworkClass()
+		managers = h.standaloneResolver()
 	})
 
 	It("creates the VirtualNetwork on Kubernetes only, with its hub and without network_type", func() {
-		r := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: managers}
 		vn := h.virtualNetwork("vn-1")
+		vn.Annotations[vmClusterAnnotation] = standaloneHub
+		Expect(k8sClient.Update(ctx, vn)).To(Succeed())
 		reconcileNet(r, vn)
 		Expect(vn.Status.NetworkManagers).To(Equal(standaloneManagers()))
-		Expect(vn.Status.NetworkType).To(BeEmpty(), "a standalone class publishes no network type")
+		Expect(vn.Status.NetworkType).To(BeEmpty(), "a standalone installation has no network type")
 		Expect(h.aap.tasks("vn-1")).To(Equal([]string{"create_virtual_network/kubernetes"}))
 		launch := h.aap.latest(networktask.CreateVirtualNetwork, netK8s)
 		Expect(launch.template).To(Equal("osac-create-virtual-network"))
@@ -135,6 +109,15 @@ var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 		reconcileNet(r, vn)
 		expectReady(vn, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
 		Expect(vn.Status.L3VNI).To(BeZero())
+	})
+
+	It("fails a VirtualNetwork that names no hub, before any job", func() {
+		r := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: managers}
+		vn := h.virtualNetwork("vn-1")
+		reconcileNet(r, vn)
+		Expect(expectReady(vn, metav1.ConditionFalse, v1alpha1.ReasonFailed).Message).To(Equal(msgNoVMCluster))
+		Expect(vn.Status.NetworkManagers).To(BeNil())
+		Expect(h.aap.tasks("")).To(BeEmpty())
 	})
 
 	It("creates the Subnet on Kubernetes only, without an l3_vni or segment wait", func() {
@@ -156,7 +139,7 @@ var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 	})
 
 	It("creates the SecurityGroup on Kubernetes only", func() {
-		r := &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r := &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: managers}
 		h.standaloneVirtualNetwork("vn-1")
 		sg := &v1alpha1.SecurityGroup{ObjectMeta: h.meta(kindSecurityGroup, "sg-1"),
 			Spec: v1alpha1.SecurityGroupSpec{VirtualNetwork: "vn-1", IngressRules: []v1alpha1.SecurityRule{{

@@ -1019,7 +1019,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 		It("Maps table names using the DAO pluralization convention", func() {
 			tenant := "dao-" + uuid.New()
 			topic := DefaultEventTopicPrefix + tenant
-			insertChange("network_classes", tenant, "nc-1", "")
+			insertChange("notification_subscription_deliveries", tenant, "nsd-1", "")
 			insertChange("external_ips", tenant, "ip-1", "")
 
 			cancel, done := startPublisher(pub)
@@ -1030,7 +1030,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			for _, item := range events {
 				byID[item.key] = item.event
 			}
-			Expect(byID["nc-1"].GetNetworkClass().GetId()).To(Equal("nc-1"))
+			Expect(byID["nsd-1"].GetNotificationSubscriptionDelivery().GetId()).To(Equal("nsd-1"))
 			Expect(byID["ip-1"].GetExternalIp().GetId()).To(Equal("ip-1"))
 		})
 

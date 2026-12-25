@@ -27,8 +27,8 @@ import (
 
 // The deployed operator's networking permissions, asked of the real
 // authorizer with SubjectAccessReviews for its ServiceAccount (inventory item
-// I5: NetworkAttachment, NetworkClass, the BareMetalInstance watch of the
-// NetworkAttachment controller, and the registration ConfigMaps).
+// I5: NetworkAttachment, the BareMetalInstance watch of the NetworkAttachment
+// controller, and the registration ConfigMaps).
 
 // pluralOf returns the resource name of an OSAC kind.
 func pluralOf(kind string) string {
@@ -76,21 +76,18 @@ var _ = Describe("Deployed operator networking RBAC (SubjectAccessReview)", Labe
 
 		managed := []string{"virtualnetworks", "subnets", "securitygroups", "externalippools",
 			"externalips", "externalipattachments", "natgateways"}
-		granted := make([]permission, 0, 12+3*len(managed))
+		granted := make([]permission, 0, 9+3*len(managed))
 		granted = append(granted,
 			osac("networkattachments", "", "get", "list", "watch", "create", "update", "patch", "delete"),
 			osac("networkattachments", "status", "get", "update", "patch"),
 			osac("networkattachments", "finalizers", "update"),
-			osac("networkclasses", "", "get", "list", "watch", "update", "patch"),
-			osac("networkclasses", "status", "get", "update", "patch"),
-			osac("networkclasses", "finalizers", "update"),
 			// The NetworkAttachment controller watches BareMetalInstances (BMaaS targets).
 			osac("baremetalinstances", "", "get", "list", "watch"),
 			osac("computeinstances", "", "get", "list", "watch"),
 			osac("fabricdomains", "", "get", "list", "watch", "update", "patch"),
 			osac("fabricdomains", "status", "get", "update", "patch"),
 			osac("fabricdomains", "finalizers", "update"),
-			// The NetworkClass controller reads the registrations in its namespace.
+			// The manager resolver reads the registrations in its namespace.
 			permission{group: "", resource: "configmaps", verbs: []string{"get", "list", "watch"}},
 			// The network task engine holds the physical-attachment slot in a Lease.
 			permission{group: "coordination.k8s.io", resource: "leases", verbs: []string{"get", "create", "update"}},
@@ -107,12 +104,6 @@ var _ = Describe("Deployed operator networking RBAC (SubjectAccessReview)", Labe
 				Expect(allowed).To(BeTrue(), "%s must be allowed to %s %s/%s in %s: %s",
 					identity, verb, p.resource, p.subresource, operatorNamespace, reason)
 			}
-		}
-
-		By("checking that the operator cannot create or delete NetworkClasses (the fulfillment reconciler owns them)")
-		for _, verb := range []string{"create", "delete"} {
-			allowed, _ := subjectAccessReview(identity, operatorNamespace, "osac.openshift.io", "networkclasses", "", verb)
-			Expect(allowed).To(BeFalse(), "%s must not be allowed to %s networkclasses", identity, verb)
 		}
 	})
 })

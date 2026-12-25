@@ -38,9 +38,9 @@ For prerequisite setup instructions, see the
         - [4.4.3 Setting the networking Helm values](#443-setting-the-networking-helm-values)
         - [4.4.4 Settings fixed at installation](#444-settings-fixed-at-installation)
         - [4.4.5 Applying the Fabric Manager registration](#445-applying-the-fabric-manager-registration)
-        - [4.4.6 Checking the `NetworkClass`](#446-checking-the-networkclass)
+        - [4.4.6 Checking the networking setup](#446-checking-the-networking-setup)
         - [4.4.7 Creating the ExternalIPPools](#447-creating-the-externalippools)
-        - [4.4.8 Replacing the `NetworkClass`](#448-replacing-the-networkclass)
+        - [4.4.8 Changing the networking setup](#448-changing-the-networking-setup)
 5. [Helm chart configuration parameters](#5-helm-chart-configuration-parameters)
     - [5.1 Values set on the command line](#51-values-set-on-the-command-line)
 6. [Installation workflows by service](#6-installation-workflows-by-service)
@@ -162,9 +162,9 @@ NATGateways through two network managers:
   it. Its host side is EVPN host networking (see
   [Section 2.6](#26-evpn-host-networking-for-vmaas)).
 
-The installer creates the deployment's one `NetworkClass` from the Helm values
-`global.networking.*`. The `NetworkClass` names both managers and holds the
-tenant defaults. With provider networking enabled, the provider's Fabric
+The installer passes the Helm values `global.networking.*` to the Fulfillment
+Service and the OSAC operator. They name both managers and hold the tenant
+defaults and the address plan. OSAC supports one hub. With provider networking enabled, the provider's Fabric
 Manager registers with a `ConfigMap` that you apply. Its Ansible role runs in
 the AAP execution environment image `aap.configAsCode.eeImage`.
 
@@ -184,7 +184,7 @@ provider networking remains unsupported.
 
 The installer also creates an admission policy. It rejects any create, update
 (also of `status`), or delete of an OSAC networking custom resource
-(`NetworkClass`, `ExternalIPPool`, `VirtualNetwork`, `Subnet`,
+(`ExternalIPPool`, `VirtualNetwork`, `Subnet`,
 `SecurityGroup`, `ExternalIP`, `ExternalIPAttachment`, `NATGateway`,
 `FabricDomain`, `NetworkAttachment`) in the OSAC namespace that does not come
 from the OSAC controllers, with the message "OSAC manages this resource; change
@@ -428,7 +428,7 @@ Required for CaaS:
   and, with `dns.route53.dns`, the public DNS zone `DNS_ZONE`.
 - **CaaS endpoint networking.** Set
   `global.networking.provisioningEnabled: true` for the managed endpoint
-  lifecycle. The NetworkClass address plan needs a non-empty `lbVip` share, and
+  lifecycle. The address plan needs a non-empty `lbVip` share, and
   automatic API and ingress ExternalIP attachments need a `READY`
   ExternalIPPool. Fulfillment assigns the guest ingress VIP from the Subnet's
   LB VIP range, the ClusterOrder waits for the automatic endpoint attachments,
@@ -447,7 +447,7 @@ Required for networking, for every service:
 
 - **A Fabric Manager.** Every deployment names one in
   `global.networking.fabricManager`, also with provider networking disabled,
-  because the `NetworkClass` needs it. Netris is the only Fabric Manager that
+  because OSAC reads it. Netris is the only Fabric Manager that
   OSAC ships; any other is supplied by the provider
   ([Section 9.4](#94-not-supported)). With provider networking enabled, you
   get from the provider the execution environment image, the settings and
@@ -594,9 +594,9 @@ With the Netris Fabric Manager, also note:
   `172.16.0.0/12` for tenants. The chart's default tenant CIDRs
   (`10.200.0.0/16` and `10.200.0.0/20`) lie inside it, so set
   `networkClass.defaults` outside it, for example `172.16.0.0/16` and
-  `172.16.0.0/20`; otherwise `create-network-class` fails with
-  "excludedIpv4Cidrs range 10.0.0.0/8 overlaps the default VirtualNetwork
-  CIDR". The 10.x addresses in the examples of this guide are for other Fabric
+  `172.16.0.0/20`; otherwise the install fails with
+  "global.networking.excludedIpv4Cidrs[0] overlaps
+  global.networking.networkClass.defaults.virtualNetworkIPv4CIDR". The 10.x addresses in the examples of this guide are for other Fabric
   Managers.
 - Observed on the lab: Netris builds a V-Net on a switch only where a member
   port exists. A probe V-Net with no member port appeared on no leaf or
@@ -629,10 +629,10 @@ With the Netris Fabric Manager, also note:
 - ICMP SecurityGroup rules need the registration capability
   `security_group_icmp`. Netris declares it, although its SecurityGroup tasks
   are no-ops. `cudn_evpn` does not, because a NetworkPolicy cannot match ICMP,
-  so a NetworkClass with Netris and `cudn_evpn` rejects ICMP: the fulfillment
-  API answers `InvalidArgument` with the message "remove the rule or use
-  protocol all, which also allows TCP and UDP traffic".
-  A NetworkClass with Netris alone (`k8sManager` empty) accepts ICMP.
+  so with Netris and `cudn_evpn` the fulfillment API rejects ICMP rules: it
+  answers `InvalidArgument` with the message "remove the rule or use protocol
+  all, which also allows TCP and UDP traffic". With Netris alone (`k8sManager`
+  empty), ICMP rules work.
 - DHCP and DNS: OVN-Kubernetes DHCP assigns VM addresses from
   `overlay_ipv4_cidrs` and provides cluster DNS on the primary UDN. Netris DHCP
   serves the disjoint `physical_ipv4_cidrs` range from Subnet creation when it
@@ -1135,7 +1135,7 @@ Use this procedure when the cluster already meets the prerequisites.
   enabled, from
   [Section 4.4.5](#445-applying-the-fabric-manager-registration) to
   [Section 4.4.7](#447-creating-the-externalippools); with it disabled, only
-  [Section 4.4.6](#446-checking-the-networkclass).
+  [Section 4.4.6](#446-checking-the-networking-setup).
 
 **Verification**
 
@@ -1148,10 +1148,9 @@ managers, the provider's Fabric Manager, and the setup after installation.
 
 With provider networking disabled, you still set `fabricManager` (any
 registration name, for example the one you plan to use) and, with VMaaS,
-`k8sManager: cudn_evpn`, and you check the `NetworkClass`. OSAC reads no
-registration and runs no networking job. You need no registration, no EVPN
-host networking, and no provider image, settings, or secrets. The
-`NetworkClass` becomes `READY` without managers.
+`k8sManager: cudn_evpn`. OSAC reads no registration and runs no networking
+job. You need no registration, no EVPN host networking, and no provider image,
+settings, or secrets. Networking resources become `READY` without managers.
 
 Provider networking supports VMaaS and the CaaS endpoint lifecycle. Set
 `provisioningEnabled: true` for CaaS endpoint reservation, automatic ExternalIP
@@ -1319,9 +1318,9 @@ aap:
   use `PROTOCOL_ICMP`: `cudn_evpn` does not declare `security_group_icmp`, so
   the chart rejects it with
   "PROTOCOL_ICMP needs the security_group_icmp capability, which cudn_evpn
-  does not declare; use PROTOCOL_ALL". `PROTOCOL_ALL` includes ICMP. There is
-  no Helm value for this capability: OSAC derives it from the managers'
-  registrations. The default CIDRs are canonical, the
+  does not declare; use PROTOCOL_ALL". `PROTOCOL_ALL` includes ICMP. With a
+  Fabric Manager that OSAC does not ship and an empty `k8sManager`, the chart
+  accepts `PROTOCOL_ICMP` only with `global.networking.securityGroupICMP: true`. The default CIDRs are canonical, the
   Subnet CIDR is inside the VirtualNetwork CIDR, and the VirtualNetwork CIDR
   does not overlap `excludedIpv4Cidrs`.
 - **Image.** The provider builds the image on the `osac-aap` image of the OSAC
@@ -1514,28 +1513,27 @@ it keeps them that long.
 
 Set these at the first install. A later rollout that breaks a rule in
 [Table 4.2](#table-42-settings-fixed-at-installation) fails with the message
-shown. The `NetworkClass` and the stored settings stay unchanged, but the
-release is marked failed, and the other resources of the rollout may already
-be updated. Restore the earlier value and roll out again.
+shown. The release may be marked failed, and the other resources of the rollout
+may already be updated. Restore the earlier value and roll out again.
 
 <a id="table-42-settings-fixed-at-installation"></a>
 **Table 4.2. Settings fixed at installation**
 
 | Setting | Rule after the first install | What enforces it |
 |---|---|---|
-| `global.networking.provisioningEnabled` | Never changes. To change it, reinstall. | The fulfillment service, the OSAC operator and the bare-metal fulfillment operator refuse to start: "global.networking.provisioningEnabled cannot change after installation; reinstall to change it". |
+| `global.networking.provisioningEnabled` | Never changes. To change it, reinstall. | Nothing: set it before the first install. |
 | Enabled services (`global.services.*`) | Enabling BMaaS or CaaS while any VirtualNetwork exists is not supported. Disabling CaaS or BMaaS changes a derived address plan; see the `addressPlan` row. | The fulfillment service refuses to start: "Enabling BMaaS or CaaS after networking resources exist is not supported in this release; delete every VirtualNetwork or reinstall". |
-| `fabricManager`, `k8sManager`, `networkClass.defaults`, `networkClass.eastWestCapabilities` | Any difference from the `NetworkClass` fails the rollout. Set `k8sManager` at the first install if VMaaS will run. To change them, see [Section 4.4.8](#448-replacing-the-networkclass). | The installer: "NetworkClass <field>[, <field>] cannot change after installation; see Replacing the NetworkClass". |
-| `networkClass.addressPlan` | Never changes. The installer compares the plan in force with the stored one at every rollout. With `addressPlan` set, that is your plan. Unset, the installer derives it again from the enabled services and `k8sManager` ([Table 4.1](#table-41-default-address-plan)), so enabling or disabling CaaS or BMaaS changes it. To change it, see [Section 4.4.8](#448-replacing-the-networkclass). To disable a service without replacing the `NetworkClass`, first set `addressPlan` to the stored plan. | The installer: "NetworkClass spec.address_plan cannot change after installation; see Replacing the NetworkClass". A plan that breaks a rule fails earlier with the rule's message, for example "global.networking.networkClass.addressPlan.lbVip must be greater than 0 when CaaS is enabled". |
-| `excludedIpv4Cidrs` | You can add ranges that overlap none of these: the default `virtualNetworkIPv4CIDR`, a VirtualNetwork, or an ExternalIPPool. | The fulfillment service refuses to start: "excludedIpv4Cidrs range <CIDR> overlaps <kind> <ID or CIDR>". |
+| `fabricManager`, `k8sManager` | Do not change them while any VirtualNetwork or ExternalIPPool exists. Set `k8sManager` at the first install if VMaaS will run. To change them, see [Section 4.4.8](#448-changing-the-networking-setup). | The OSAC operator refuses to start: "global.networking.<fabricManager\|k8sManager> cannot change while networking resources exist: <Kind> <name> records <old>". |
+| `networkClass.defaults`, `networkClass.eastWestCapabilities` | Do not change them after the first install. Existing resources keep the values they were created with. | Nothing: set them for your deployment before the first install. |
+| `networkClass.addressPlan` | Do not change it. With `addressPlan` set, that is your plan. Unset, the installer derives it again from the enabled services and `k8sManager` ([Table 4.1](#table-41-default-address-plan)), so enabling or disabling CaaS or BMaaS changes it. Existing Subnets keep the plan they recorded. To change it, see [Section 4.4.8](#448-changing-the-networking-setup). To disable a service without changing the plan, first set `addressPlan` to the plan in force. | Nothing at rollout. A plan that breaks a rule fails the install with the rule's message, for example "global.networking.networkClass.addressPlan.lbVip must be greater than 0 when CaaS is enabled". |
+| `excludedIpv4Cidrs` | You can add ranges that overlap none of these: the default `virtualNetworkIPv4CIDR`, a VirtualNetwork, or an ExternalIPPool. | The overlap with the default `virtualNetworkIPv4CIDR` fails the install or upgrade: "global.networking.excludedIpv4Cidrs[<index>] overlaps global.networking.networkClass.defaults.virtualNetworkIPv4CIDR". Nothing checks existing VirtualNetworks and ExternalIPPools: check them before you add a range. New ones that overlap are refused. |
 | Node ASN, VTEP range and VNI range (`evpn.bgp.asn` and `evpn.nodes[].asn`, `evpn.vtepCIDR`, the Fabric Manager's VNI setting; none for Netris) | Fixed. To change them, reinstall. You can add or remove VMaaS nodes ([Section 2.6](#26-evpn-host-networking-for-vmaas)). | Nothing: agree on both sides before the first install ([Section 4.4.2](#442-prerequisites-for-provider-networking)). |
 | CaaS `EXTERNAL_ACCESS_BASE_DOMAIN`, `HOSTED_CLUSTER_BASE_DOMAIN`, `DNS_ZONE`, and `DNS_CLASS` | Do not change them while any Cluster exists. Keep each in-use HostedCluster base domain in `EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS` until all Clusters using it are deleted. | The endpoint jobs reject unsupported publication domains; removing a published domain blocks DNS cleanup and holds its automatic endpoint IPs until the domain is supported again. |
 | OSAC release | Patch releases (x.y.z) of the same minor release roll out in place. Another minor release, up or down, does not: delete all workloads and networking resources, or reinstall. | While any VirtualNetwork, ExternalIPPool, or workload exists, the fulfillment service refuses to start: "in-place upgrade or downgrade between minor releases is not supported; delete all workloads and networking resources or reinstall". |
 
-The installer's checks run in the post-installation and post-upgrade Job
-`create-network-class`, which is kept when it fails. Read a failure with
-`oc logs job/create-network-class -n "$NS"`. The fulfillment service's
-refusals appear in `oc logs deploy/fulfillment-grpc-server -n "$NS"`. A value
+The fulfillment service's refusals appear in
+`oc logs deploy/fulfillment-grpc-server -n "$NS"`, and the OSAC operator's in
+its pod log. A value
 that breaks a rule of
 [Section 4.4.1](#441-choosing-the-networking-settings) can also fail
 `helm install` or `helm upgrade` before anything is applied: a value of the
@@ -1546,8 +1544,8 @@ fails with a message that starts with `global.networking.`.
 
 Use this procedure with provider networking enabled, after
 [Section 4.1](#41-preparing-the-cluster), before or after the installation.
-Until you apply it, the `NetworkClass` is `FAILED` with the message "fabric
-manager "acme_fabric" matches no ConfigMap labelled
+Until you apply it, networking resources wait with the message "waiting for
+network managers: fabric manager "acme_fabric" matches no ConfigMap labelled
 osac.openshift.io/network-fabric-manager". Applying the registration resolves
 it again. The installer registers `cudn_evpn` itself, and, with
 `global.networking.fabricManager: netris`, also the Netris Fabric Manager
@@ -1558,8 +1556,8 @@ it again. The installer registers `cudn_evpn` itself, and, with
 A release that changes the `data` of a registration the installer renders
 cannot upgrade in place: the `ConfigMap` is immutable, so `helm upgrade` fails
 on it. Delete the registration first, and the upgrade recreates it with the new
-content. The `NetworkClass` reports `FAILED` with the "matches no ConfigMap"
-message until the recreated registration is read.
+content. The operator keeps the managers it resolved until it restarts; the
+release upgrade restarts it, and it then reads the recreated registration.
 
 ```console
 oc delete configmap -n "$NS" osac-network-fabric-manager-netris
@@ -1603,16 +1601,19 @@ With `global.networking.fabricManager: agentless_net`, delete
      are `eastWestEthernet`, needed for
      `networkClass.eastWestCapabilities.supportsEastWestEthernet`, and
      `security_group_icmp`, which the manager declares only if its
-     `create_security_group` handles `icmp` rules. The NetworkClass accepts
-     ICMP rules only when every manager declares it, and `cudn_evpn` does not.
-     Acme declares it, as in the FM guide's example. An unknown value fails
-     the `NetworkClass`.
+     `create_security_group` handles `icmp` rules. ICMP rules
+     work only when every manager declares it, and `cudn_evpn` does not. If you
+     declare it and `k8sManager` is empty, also set
+     `global.networking.securityGroupICMP: true`; without it the API rejects
+     ICMP rules. Acme declares it, as in the FM guide's example. An unknown value
+     keeps networking resources waiting.
    - An optional key (`capabilities`, `network_types`, `description`) with an
      empty value counts as absent. Any other `data` key, such as the typo
-     `networkTypes`, fails the `NetworkClass`, even with an empty value.
-   - Two registrations with the same `name` fail the `NetworkClass` ("matches
-     more than one ConfigMap"), and so does one `ConfigMap` with both manager
-     labels.
+     `networkTypes`, keeps networking resources waiting, even with an empty
+     value.
+   - Two registrations with the same `name` keep networking resources waiting
+     ("matches more than one ConfigMap"), and so does one `ConfigMap` with both
+     manager labels.
 
 2. Apply it:
 
@@ -1624,9 +1625,10 @@ OSAC checks only the format of `ansible_role`. If the role or a task file is
 missing from the image, every task fails and is retried until the image has
 it.
 
-#### 4.4.6 Checking the `NetworkClass`
+#### 4.4.6 Checking the networking setup
 
-Read the `NetworkClass` through the private API of the Fulfillment Service.
+Check that the registration of the Fabric Manager exists, and set the variables
+that the next section uses to call the private API of the Fulfillment Service.
 
 **Procedure**
 
@@ -1670,33 +1672,32 @@ Read the `NetworkClass` through the private API of the Fulfillment Service.
    fi
    ```
 
-3. Check the `NetworkClass`:
+3. List the registrations:
 
    ```console
-   curl --fail-with-body "${CURL_CA_ARGS[@]}" --header "Authorization: Bearer ${OSAC_ADMIN_TOKEN}" \
-       "${FULFILLMENT_API}/api/private/v1/network_classes" | jq '.items[0].status'
+   oc get configmap -n "$NS" -l osac.openshift.io/network-fabric-manager
    ```
 
 **Verification**
 
-- `state` is `NETWORK_CLASS_STATE_READY`. With provider networking enabled,
-  the status also records the managers (the Fabric Manager, and with
-  `cudn_evpn` also the Kubernetes Manager) and, with `cudn_evpn`, the network
-  type `evpn`. With provider networking disabled, both are empty.
-- If the state is `FAILED`, `message` gives the reason: for example, no
-  registration has the name of `global.networking.fabricManager`, the
-  registration lacks `immutable: true`, or its `network_types` lacks `evpn`.
-  OSAC resolves a `PENDING` or `FAILED` `NetworkClass` again whenever a
-  registration is created or deleted, so create the missing registration, or
-  delete the wrong one and create it again. A wrong Helm value needs
-  [Section 4.4.8](#448-replacing-the-networkclass). OSAC never resolves a
-  `READY` `NetworkClass` again.
+- The list holds a registration whose `name` is the value of
+  `global.networking.fabricManager`. With `cudn_evpn`, the installer registers
+  it too.
+- Once a Tenant exists, its default VirtualNetwork leaves `PENDING`. If a
+  networking resource's `message` reads "waiting for network managers:
+  <reason>", the reason says what is missing: for example, no registration has
+  the name of `global.networking.fabricManager`, the registration lacks
+  `immutable: true`, or its `network_types` lacks `evpn`. OSAC resolves the
+  managers again whenever a registration is created or deleted, so create the
+  missing registration, or delete the wrong one and create it again. A wrong
+  Helm value needs [Section 4.4.8](#448-changing-the-networking-setup). With
+  provider networking disabled, no registration is read and nothing waits.
 
 #### 4.4.7 Creating the ExternalIPPools
 
 ExternalIPs and NATGateways, including each tenant's default NATGateway
 ExternalIP `default-nat`, take their addresses from an ExternalIPPool. Create
-the pools after the `NetworkClass` is `READY` and before the first Tenant:
+the pools after the registration exists and before the first Tenant:
 tenant onboarding waits for a `READY` pool. Every pool is shared by all
 tenants: OSAC places it in the `shared` tenant and rejects a pool that names
 another tenant with `PERMISSION_DENIED`.
@@ -1704,7 +1705,7 @@ another tenant with `PERMISSION_DENIED`.
 **Procedure**
 
 - For each pool, run the following command with the variables, including
-  `CURL_CA_ARGS`, from [Section 4.4.6](#446-checking-the-networkclass). Each
+  `CURL_CA_ARGS`, from [Section 4.4.6](#446-checking-the-networking-setup). Each
   pool has exactly one IPv4 CIDR. If you changed `CA_FILE` since that section,
   repeat its step 2 before these requests to refresh `CURL_CA_ARGS`:
 
@@ -1737,12 +1738,13 @@ another tenant with `PERMISSION_DENIED`.
 With provider networking disabled, OSAC rejects every ExternalIP, so tenants
 get no default NATGateway and no pool is needed.
 
-#### 4.4.8 Replacing the `NetworkClass`
+#### 4.4.8 Changing the networking setup
 
-You need a new `NetworkClass` for a new Fabric Manager role name or network
-types, new `fabricManager`, `k8sManager`, or `networkClass` values, or a new
-address plan, for example to enable CaaS on a plan without `lbVip`: once the
-`NetworkClass` is `READY`, every resource uses the managers it recorded.
+You need a new networking setup for a new Fabric Manager role name or network
+types, or new `fabricManager`, `k8sManager`, `networkClass` or address plan
+values, for example to enable CaaS on a plan without `lbVip`. Existing
+resources use the managers they recorded, and the OSAC operator refuses to
+start while a VirtualNetwork or ExternalIPPool records other manager names.
 
 **Procedure**
 
@@ -1750,22 +1752,35 @@ address plan, for example to enable CaaS on a plan without `lbVip`: once the
    default, then every Tenant, which deletes its defaults. The reserved tenants
    `system` and `shared` have no defaults; keep them. Each delete runs the
    recorded managers' tasks, so the image must still hold the recorded roles.
-2. Delete every ExternalIPPool, then the `NetworkClass`, with the variables,
-   including `CURL_CA_ARGS`, from
-   [Section 4.4.6](#446-checking-the-networkclass). If `CA_FILE` changed since
-   that section, repeat its step 2 before these requests to refresh
+2. Delete every ExternalIPPool with the variables, including `CURL_CA_ARGS`,
+   from [Section 4.4.6](#446-checking-the-networking-setup). If `CA_FILE`
+   changed since that section, repeat its step 2 before this request to refresh
    `CURL_CA_ARGS`:
 
    ```console
    curl --fail-with-body "${CURL_CA_ARGS[@]}" --header "Authorization: Bearer ${OSAC_ADMIN_TOKEN}" \
        --request DELETE "${FULFILLMENT_API}/api/private/v1/external_ip_pools/<pool_id>"
-   curl --fail-with-body "${CURL_CA_ARGS[@]}" --header "Authorization: Bearer ${OSAC_ADMIN_TOKEN}" \
-       --request DELETE "${FULFILLMENT_API}/api/private/v1/network_classes/<network_class_id>"
    ```
-3. Roll out the new Helm values. The installer creates the new
-   `NetworkClass`.
-4. Once the `NetworkClass` is `READY`, create the ExternalIPPools again
+3. Roll out the new Helm values.
+4. Create the ExternalIPPools again
    ([Section 4.4.7](#447-creating-the-externalippools)), then the Tenants.
+
+**After upgrading from a release with NetworkClass.** OSAC no longer uses the
+NetworkClass resource. The upgrade keeps the `networkclasses.osac.openshift.io`
+CRD, because it carries `helm.sh/resource-policy: keep`, and an earlier
+NetworkClass keeps the finalizer `osac.openshift.io/networkclass-feedback`,
+which no controller removes now. To clean them up, remove the finalizer from
+each NetworkClass, then delete the CRD:
+
+```console
+oc get networkclasses.osac.openshift.io -A --no-headers \
+    -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name |
+  while read -r ns name; do
+    oc patch networkclasses.osac.openshift.io "$name" -n "$ns" --type=merge \
+        -p '{"metadata":{"finalizers":null}}'
+  done
+oc delete crd networkclasses.osac.openshift.io
+```
 
 ---
 
@@ -1806,7 +1821,7 @@ subchart's own `values.yaml` file.
 | `operator.aap.token` | schema | Direct AAP token value. If `operator.aap.tokenSecret.name` is set, the Deployment uses that Secret and ignores this value; clear the Secret name when switching to a direct token. |
 | `operator.aap.tokenSecret.name` | schema | Secret containing the AAP API token. Set to `osac-aap-api-token` when using the `create-api-token` hook or when supplying a token for external AAP. |
 | `operator.aap.tokenSecret.key` | schema | Key in the referenced Secret containing the AAP token. The hook-created Secret uses `token`. |
-| `operator.fulfillment.serverAddress` | schema | Fulfillment gRPC endpoint. When configured, the Operator uses it to verify the saved installation networking setting before reconciliation; it can be empty for standalone runs. |
+| `operator.fulfillment.serverAddress` | schema | Fulfillment gRPC endpoint that the Operator calls; it can be empty for standalone runs. |
 | `operator.fulfillment.tls.caBundle.configMap` | schema | ConfigMap with the PEM bundle used by the Operator's Fulfillment TLS client. Keep this name aligned with `service.certs.caBundle.configMap` when using a custom bundle name. The default is `ca-bundle`; the key defaults to `bundle.pem`. |
 | `operator.fulfillment.credentials.secretName`, `clientIdKey`, `clientSecretKey` | schema | Name and keys of the Kubernetes Secret holding the `osac-controller` Keycloak service-account credentials. Provide this Secret before installation; the OSAC chart only references it. |
 | `operator.controllers.tenant`, `operator.controllers.networking`, `operator.controllers.storage` | schema | Enable or disable individual reconcilers. Which services run is driven by `global.services.*`. |
@@ -1822,7 +1837,8 @@ subchart's own `values.yaml` file.
 <a id="table-53-networking-globalnetworking"></a>
 **Table 5.3. Networking (`global.networking.*`)**
 
-The installer creates the one `NetworkClass` from these values. Fabric Manager
+The installer passes these values to the Fulfillment Service and the OSAC
+operator. Fabric Manager
 registrations of provider Fabric Managers are `ConfigMap` resources that you
 apply, not Helm values; the installer registers `cudn_evpn` itself, and the
 Netris Fabric Manager when `fabricManager` is `netris`. EVPN host networking is
@@ -1831,13 +1847,13 @@ prepared by your platform administrators
 [Section 4.4](#44-installing-with-provider-networking).
 
 For chart `0.6.0`, configure `global.networking` directly. The chart creates
-the deployment NetworkClass through the Fulfillment API. Manager selection,
-NetworkClass defaults, capabilities, and address plan are fixed at installation;
-an upgrade rejects changes to the existing NetworkClass spec. The provider
+no stored networking record. Manager selection, tenant defaults, capabilities,
+and address plan are fixed at installation; an upgrade that changes the
+managers is refused while networking resources exist. The provider
 provisioning switch is also fixed at installation.
 
 Normal deployments configure `global.networking`; Helm derives the AAP
-backend, manager registrations, and NetworkClass from it. Chart `0.6.0`
+backend and manager registrations from it. Chart `0.6.0`
 configures CUDN EVPN through `global.networking`, as shown in
 [Section 6.1](#cudn-evpn-with-netris). The legacy top-level `networkClass` and
 `global.expertOverrides` paths are not part of the `0.6.0` chart schema.
@@ -1848,6 +1864,7 @@ configures CUDN EVPN through `global.networking`, as shown in
 | `global.networking.excludedIpv4Cidrs` | schema | IPv4 CIDRs that your infrastructure uses: management, provisioning, and node networks and, with EVPN host networking, the EVPN ranges. No VirtualNetwork or ExternalIPPool can overlap them. You can add ranges later (see [Table 4.2](#table-42-settings-fixed-at-installation)). | `[]` |
 | `global.networking.fabricManager` | schema | The registration `name` of the Fabric Manager. Required for every deployment. | Not set |
 | `global.networking.k8sManager` | schema | The OSAC Kubernetes Manager: `cudn_evpn`, or empty. Required for VMaaS. | Not set |
+| `global.networking.securityGroupICMP` | schema | Whether SecurityGroup rules can use protocol ICMP. Set it to `true` only when `k8sManager` is empty and the registration of your own Fabric Manager declares `security_group_icmp`. | Derived: `true` for `netris` and `agentless_net` without `k8sManager`, otherwise `false` |
 | `global.networking.caBundle.adminGroups` | schema | Groups allowed to create, update, or delete the customer-managed Netris CA ConfigMap used by CaaS `cluster-fulfillment` jobs. Its name comes from `aap.instanceGroups.networkFulfillment.config.NETRIS_CA_CONFIGMAP`; this protects the ConfigMap but does not mount it into networking jobs. Use `eeImage` and `NETRIS_CA_PATH` for private-CA networking jobs (see [Section 4.4.3](#443-setting-the-networking-helm-values)). Add identity-provider groups bound directly to `cluster-admin`; they are not included in the defaults. | `["system:masters", "system:cluster-admins"]` |
 | `global.networking.networkClass.defaults.virtualNetworkIPv4CIDR`, `global.networking.networkClass.defaults.subnetIPv4CIDR` | schema | The CIDRs of every tenant's default VirtualNetwork and Subnet. The Subnet CIDR is inside the VirtualNetwork CIDR and meets the prefix limit of the address plan. The chart defaults suit evaluation, except with Netris, whose reserved `10.0.0.0/8` contains them ([Section 2.6](#26-evpn-host-networking-for-vmaas)); set them for your deployment, because they cannot change after installation. | `10.200.0.0/16` and `10.200.0.0/20` |
 | `global.networking.networkClass.defaults.ingressRules`, `global.networking.networkClass.defaults.egressRules` | schema | Rules of every tenant's default SecurityGroup, as camelCase SecurityGroup rules, for example `{protocol: PROTOCOL_TCP, ipv4Cidr: 0.0.0.0/0, portFrom: 22, portTo: 22}`. Set them for your deployment; they cannot change after installation. | `[]` and one allow-all egress rule |
@@ -1920,7 +1937,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `bmf.metal3.enabled`, `bmf.metal3.namespace`, `bmf.metal3.hostClass` | schema | Use the Metal3 backend. Set `namespace` to where your `BareMetalHost` resources live. Requires BareMetalOperator and a `Provisioning` custom resource with `spec.watchAllNamespaces: true`. | `false` |
 | `bmf.env.aapInsecureSkipVerify` | schema | Skip TLS verification for BMF's AAP API calls. Set to `"false"` for production and use an AAP certificate trusted by BMF's system trust store; `"true"` is for temporary evaluation only. The Fulfillment CA bundle does not configure AAP trust. | `"true"` |
 | `bmf.env.aapUrl` | subchart | AAP controller URL that the Bare Metal Fulfillment Operator drives. Set it to the external Controller URL when BMaaS uses external AAP; it does not inherit `operator.aap.url`. | Not applicable |
-| `bmf.secretAPI.url`, `bmf.secretAPI.issuerUrl`, `bmf.secretAPI.caBundle.*` | schema | When `bmf.netbox.enabled` is false and `bmf.secretAPI.url` is empty, BMF runs in standalone mode without Fulfillment verification. NetBox requires `bmf.secretAPI.url`. When the URL is set, BMF uses the Fulfillment private API, Keycloak issuer, and optional CA bundle to verify the saved installation networking setting, including when NetBox is disabled. If Keycloak is external, create the `fulfillment-controller-credentials` Secret with `client-id` and `client-secret` keys in the OSAC namespace before starting BMF. | Internal Fulfillment API URL; Keycloak `osac` realm issuer URL; `ca-bundle` ConfigMap (`bundle.pem`) |
+| `bmf.secretAPI.url`, `bmf.secretAPI.issuerUrl`, `bmf.secretAPI.caBundle.*` | schema | When `bmf.netbox.enabled` is false and `bmf.secretAPI.url` is empty, BMF runs in standalone mode without Fulfillment. NetBox requires `bmf.secretAPI.url`. When the URL is set, BMF uses the Fulfillment private API, Keycloak issuer, and optional CA bundle to read Secrets. If Keycloak is external, create the `fulfillment-controller-credentials` Secret with `client-id` and `client-secret` keys in the OSAC namespace before starting BMF. | Internal Fulfillment API URL; Keycloak `osac` realm issuer URL; `ca-bundle` ConfigMap (`bundle.pem`) |
 | `bmf.bcm.enabled`, `bmf.bcm.url`, `bmf.bcm.cert`, `bmf.bcm.key`, `bmf.bcm.caCert`, `bmf.bcm.insecureSkipVerify`, `bmf.bcm.hostClass`, `bmf.bcm.bmhNamespace` | subchart | Base Command Manager (BCM) backend. | `false` |
 | `bmf.secrets.inventoryConfig`, `bmf.secrets.managementConfig`, `bmf.secrets.osClouds`, `bmf.configMaps.profiles` | schema | Names of the inventory, management, and `clouds.yaml` Secrets and the profiles `ConfigMap`. | Default names |
 | `operatorCrds.install` | schema | Install the OSAC CRDs. Set it to `false` if a cluster administrator manages them. | `true` |
@@ -2062,11 +2079,11 @@ override; publish the required templates to Fulfillment separately.
 3. Install OSAC. See [Section 4.3](#43-installing-osac).
 
 4. With provider networking enabled, apply the Fabric Manager registration,
-   check the `NetworkClass`, and create the ExternalIPPools. See
+   check the registration, and create the ExternalIPPools. See
    [Section 4.4.5](#445-applying-the-fabric-manager-registration) to
    [Section 4.4.7](#447-creating-the-externalippools). With provider networking
-   disabled, check the `NetworkClass`
-   ([Section 4.4.6](#446-checking-the-networkclass)).
+   disabled, see
+   [Section 4.4.6](#446-checking-the-networking-setup).
 
 **Verification**
 
@@ -2152,7 +2169,7 @@ your platform administrators.
 In `0.6.0`, `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn` directly select the two managers.
 The chart supplies their registration roles, network types, and capabilities.
-The old expert NetworkClass block and manual `capabilities: [ipv4]`
+The old expert network class block and manual `capabilities: [ipv4]`
 registrations are not needed. Keep the chart's pinned AAP execution image and
 project revision together so the installed Ansible content matches the chart.
 
@@ -2375,8 +2392,8 @@ configure endpoint routes and DNS outside OSAC.
    and
    [`dns-backend.md`](https://github.com/osac-project/osac/blob/main/osac-installer/docs/dns-backend.md).
 
-5. Check the `NetworkClass`
-   ([Section 4.4.6](#446-checking-the-networkclass)). With provider networking
+5. Check the networking setup
+   ([Section 4.4.6](#446-checking-the-networking-setup)). With provider networking
    enabled and a Cluster using automatic external access, create a `READY`
    ExternalIPPool with at least two available addresses in one pool before
    creating the Cluster
@@ -2478,8 +2495,8 @@ configure endpoint routes and DNS outside OSAC.
 
 2. Install OSAC. See [Section 4.3](#43-installing-osac).
 
-3. Check the `NetworkClass`
-   ([Section 4.4.6](#446-checking-the-networkclass)).
+3. Check the networking setup
+   ([Section 4.4.6](#446-checking-the-networking-setup)).
 
 **Verification**
 
@@ -2882,8 +2899,8 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
 
     The response must be `200` or a `302` redirect to Keycloak.
 
-13. Check networking. The `NetworkClass` must be `READY`
-    ([Section 4.4.6](#446-checking-the-networkclass)), and, with provider
+13. Check networking. The registration must exist
+    ([Section 4.4.6](#446-checking-the-networking-setup)), and, with provider
     networking enabled, at least one ExternalIPPool must be `READY`
     ([Section 4.4.7](#447-creating-the-externalippools)). After you create a
     Tenant, its `DefaultNetworkingReady` condition must become `True`. In the
@@ -2892,7 +2909,7 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     `CONDITION_STATUS_TRUE`:
 
     Use `FULFILLMENT_API` and `CURL_CA_ARGS` from
-    [Section 4.4.6](#446-checking-the-networkclass). For a publicly trusted
+    [Section 4.4.6](#446-checking-the-networking-setup). For a publicly trusted
     Route, run `unset CA_FILE`; whenever `CA_FILE` changes, repeat step 2 of
     Section 4.4.6 before reusing `CURL_CA_ARGS`. Create a fresh token
     immediately before the request:
@@ -3237,7 +3254,7 @@ reconciles the `ConfigMap` from those values.
 - An external Keycloak configured with the `osac` realm, clients, and roles
   through `service.auth` and `service.idp`.
 - A single hub cluster.
-- Networking in a connected deployment, with one `NetworkClass`, IPv4 only.
+- Networking in a connected deployment, IPv4 only.
   Provider networking supports VMaaS and the standard CaaS endpoint lifecycle
   only with a Fabric Manager that passes the networking conformance suite
   profiles for each enabled service in a `conformant` report for this OSAC
@@ -3284,7 +3301,7 @@ instance values in production and follow the storage handoff in
   `Unimplemented`).
 - The agentless VLAN Fabric Manager (`agentless_net`). It appears in the chart
   schema, but its registration does not meet the network manager contract, so
-  a `NetworkClass` cannot select it. Netris is the only Fabric Manager that
+  OSAC cannot select it. Netris is the only Fabric Manager that
   OSAC ships in this release; a provider can supply its own.
 - More than one hub. OSAC networking supports exactly one hub, the cluster
   that runs the OSAC operator, AAP, and the VMs.
@@ -3362,7 +3379,7 @@ retained for inspection. If installation or upgrade fails during an OSAC
 hook, list the retained Jobs in the `osac` release namespace:
 
 ```console
-oc get jobs -n <namespace> | grep -E 'db-init|publish-templates|bootstrap|network-class|create-hub'
+oc get jobs -n <namespace> | grep -E 'db-init|publish-templates|bootstrap|create-hub'
 ```
 
 With Helm 3.18 or later, or Helm 4, Helm prints the log of a failed hook job in
@@ -3700,10 +3717,8 @@ oc logs deploy/fulfillment-controller -n <namespace>
   external store's namespace, policy, JWT role, or credentials are incorrect.
   Check the endpoint and follow the
   [secrets management configuration guide](secrets-management-configuration.md#troubleshooting).
-- `... cannot change after installation ...`,
-  `Enabling BMaaS or CaaS after networking resources exist ...`,
-  `in-place upgrade or downgrade ...`, or
-  `excludedIpv4Cidrs range ... overlaps ...` in the `fulfillment-grpc-server`
+- `Enabling BMaaS or CaaS after networking resources exist ...` or
+  `in-place upgrade or downgrade ...` in the `fulfillment-grpc-server`
   log: a setting fixed at installation changed. Restore it (see
   [Table 4.2](#table-42-settings-fixed-at-installation)).
 
@@ -3746,8 +3761,8 @@ values and run `helm upgrade` again.
 - **A rollout fails after the first install** with one of the messages in
   [Table 4.2](#table-42-settings-fixed-at-installation): a fixed setting
   changed. Restore the earlier value. `provisioningEnabled` can change only
-  with a reinstall. Read the installer's message with
-  `oc logs job/create-network-class -n <namespace>`.
+  with a reinstall. Read the message in the pod log of the
+  OSAC operator or, for the other rules, of the Fulfillment Service.
 - **EVPN host setup fails.** Ask your platform administrators for the setup
   logs and use the host-network procedure in the
   [Helm Deployment Guide](helm-deployment-guide.md#evpn-host-networking-vmaas).
@@ -3757,10 +3772,11 @@ values and run `helm upgrade` again.
   - "configured EVPN node '<node>' does not exist" or "EVPN requires
     defaultNetwork.type OVNKubernetes": fix the values or the cluster. Nothing
     on the cluster was changed.
-- **The `NetworkClass` is `FAILED`.** Read its `message`
-  ([Section 4.4.6](#446-checking-the-networkclass)), then fix or re-create the
+- **Networking resources wait with "waiting for network managers: ...".** The
+  reason names the problem
+  ([Section 4.4.6](#446-checking-the-networking-setup)). Fix or re-create the
   registration. For a wrong Helm value, see
-  [Section 4.4.8](#448-replacing-the-networkclass).
+  [Section 4.4.8](#448-changing-the-networking-setup).
 - **A networking resource stays `PENDING`.** Its `message` names the running
   task and AAP job ID, or, after a retryable failure, the manager's message and
   the next retry time. OSAC retries with a backoff from 2 to 30 minutes, with
@@ -3788,8 +3804,8 @@ values and run `helm upgrade` again.
   until it succeeds. Repair the provider's backend. You cannot remove the
   finalizer by hand: the admission policy rejects it.
 - **A Tenant's `DefaultNetworkingReady` is `False`.** Reason
-  `ResourcesPending`: a default is still `PENDING`, or onboarding waits for the
-  `NetworkClass` or a `READY` ExternalIPPool; the message says which. Reason
+  `ResourcesPending`: a default is still `PENDING`, or onboarding waits for a
+  `READY` ExternalIPPool; the message says which. Reason
   `ResourceFailed`: a default failed, or every `READY` pool is full. A failed
   default SecurityGroup can be fixed with a rule update; otherwise add pool
   capacity or repair the cause, then delete and create the Tenant again.
@@ -3851,9 +3867,6 @@ values and run `helm upgrade` again.
 - **EVPN host networking** — The OpenShift side of the EVPN connection between
   the VMaaS nodes and the provider's fabric, prepared by your platform
   administrators.
-- **`NetworkClass`** — The deployment's one networking configuration: the
-  selected managers, the tenant defaults, and the address plan. The installer
-  creates it from `global.networking.*`.
 - **Provider networking enabled or disabled** — The value of
   `global.networking.provisioningEnabled`, fixed at installation. When
   disabled, OSAC runs no networking job.

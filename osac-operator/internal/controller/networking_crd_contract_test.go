@@ -159,46 +159,6 @@ var _ = Describe("Networking CRD contracts", func() {
 		})
 	})
 
-	Describe("NetworkClass", func() {
-		newClass := func() *v1alpha1.NetworkClass {
-			return &v1alpha1.NetworkClass{ObjectMeta: crdMeta("nc"), Spec: v1alpha1.NetworkClassSpec{
-				FabricManager: "acme_fabric",
-				Defaults: v1alpha1.NetworkClassDefaults{
-					VirtualNetworkIPv4CIDR: "10.0.0.0/16", SubnetIPv4CIDR: "10.0.1.0/24",
-					EgressRules: []v1alpha1.SecurityRule{{Protocol: "all", DestinationCIDR: "0.0.0.0/0"}},
-				},
-				AddressPlan: evenPlan(),
-			}}
-		}
-
-		It("keeps the whole spec immutable", func() {
-			nc := newClass()
-			Expect(k8sClient.Create(ctx, nc)).To(Succeed())
-
-			changed := nc.DeepCopy()
-			changed.Spec.AddressPlan = v1alpha1.SubnetAddressPlan{Overlay: 12, Fabric: 4}
-			expectRejected(k8sClient.Update(ctx, changed), "addressPlan is immutable")
-			changed = nc.DeepCopy()
-			changed.Spec.FabricManager = "other"
-			expectRejected(k8sClient.Update(ctx, changed), "fabricManager is immutable")
-			changed = nc.DeepCopy()
-			changed.Spec.K8sManager = "cudn_evpn"
-			expectRejected(k8sClient.Update(ctx, changed), "k8sManager is immutable")
-			changed = nc.DeepCopy()
-			changed.Spec.Defaults.SubnetIPv4CIDR = "10.0.2.0/24"
-			expectRejected(k8sClient.Update(ctx, changed), "defaults is immutable")
-			changed = nc.DeepCopy()
-			changed.Spec.EastWestCapabilities = &v1alpha1.NetworkClassEastWestCapabilities{SupportsEastWestEthernet: true}
-			expectRejected(k8sClient.Update(ctx, changed), "eastWestCapabilities is immutable")
-		})
-
-		It("requires the address plan", func() {
-			nc := newClass()
-			nc.Spec.AddressPlan = v1alpha1.SubnetAddressPlan{}
-			expectRejected(k8sClient.Create(ctx, nc), "addressPlan shares must sum to 16 sixteenths")
-		})
-	})
-
 	Describe("NetworkAttachment", func() {
 		It("accepts an overlay and a physical attachment and keeps the spec immutable", func() {
 			overlay := newCRDAttachment(nil)

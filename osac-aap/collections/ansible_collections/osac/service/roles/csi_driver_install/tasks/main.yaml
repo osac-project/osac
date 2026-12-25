@@ -61,12 +61,13 @@
     _csi_driver_install_dispatched_vendors: "{{ _csi_driver_install_unique_providers | intersect(csi_driver_install_supported_vendors) }}"
   when: csi_driver_install_enabled | default(false) | bool
 
+# Same condition as the install below: an lvms-only dispatch installs too.
 - name: Check the csi-driver chart version
   when:
     - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_vendors | length > 0
+    - _csi_driver_install_dispatched_servable | length > 0
   ansible.builtin.assert:
-    that: csi_driver_install_chart_version | length > 0
+    that: csi_driver_install_chart_version | default('', true) | trim | length > 0
     fail_msg: >-
       No csi-driver chart version: set aap.csiCharts.driver.version, which sets
       OSAC_CSI_DRIVER_CHART_VERSION on the job.
@@ -366,7 +367,8 @@
       ansible.builtin.set_fact:
         _csi_driver_install_precheck_status: "{{ _csi_driver_install_precheck_release_info.status | default(none, true) }}"
 
-    # True only when the deployed release is at the pinned chart version, every
+    # True only when the deployed release is at the pinned chart version, carries
+    # every image field csi_driver_install_image sets, every
     # dispatched network vendor is already enabled with the exact controller and
     # node vendorSockets it would be assigned now, a dispatched lvms provider
     # already carries its "none" attach route, and the deployed fulfillment
@@ -406,6 +408,11 @@
           {% if (_controller.get('fulfillment') or {}) != _csi_driver_install_expected_fulfillment -%}
           {% set _ns.ok = false -%}
           {% endif -%}
+          {% for _key, _want in csi_driver_install_image.items() -%}
+          {% if (_values.get('image') or {}).get(_key) != _want -%}
+          {% set _ns.ok = false -%}
+          {% endif -%}
+          {% endfor -%}
           {% if 'lvms' in _csi_driver_install_dispatched_servable and _ctrl.get('lvms') != 'none' -%}
           {% set _ns.ok = false -%}
           {% endif -%}
@@ -699,6 +706,12 @@
           node:
             vendorSockets: "{{ _csi_driver_install_node_vendor_sockets }}"
           vendors: "{{ _csi_driver_install_vendors_enabled }}"
+
+    - name: Add the csi-driver image override
+      when: csi_driver_install_image | length > 0
+      ansible.builtin.set_fact:
+        _csi_driver_install_driver_values: >-
+          {{ _csi_driver_install_driver_values | combine({'image': csi_driver_install_image}) }}
 
     # state: present is Helm's own required-state idempotency (an upgrade -i that
     # no-ops when nothing changed) — not a manual existence-only skip. reuse_values

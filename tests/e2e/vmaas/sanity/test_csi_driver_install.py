@@ -30,6 +30,7 @@ from tests.e2e.core.runner import env, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.networking.vmaas.stack import poll_or_fail
 from tests.e2e.storage.conftest import NAMESPACE_MANIFEST, TENANT_MANIFEST
+from tests.e2e.vmaas.csi_driver import driver_container
 
 pytestmark = pytest.mark.sanity
 
@@ -359,8 +360,7 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
     # The hub driver must talk to the real fulfillment service, never the
     # in-memory volume stub, and must mount the copied credential Secret.
     deployment = k8s_hub_client.get_json(resource="deployment", name="csi-driver-controller", namespace=CSI_NAMESPACE)
-    containers = deployment["spec"]["template"]["spec"]["containers"]
-    controller = next(c for c in containers if "osac-csi-driver" in c["image"])
+    controller = driver_container(deployment["spec"]["template"]["spec"])
     # The failure messages report only the missing or forbidden flag: the
     # raw args carry the fulfillment endpoint and issuer URL, which have no
     # place in logs.

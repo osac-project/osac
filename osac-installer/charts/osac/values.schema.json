@@ -1890,6 +1890,29 @@
                   "type": "string",
                   "description": "csi-driver chart version",
                   "default": ""
+                },
+                "image": {
+                  "type": "object",
+                  "description": "Optional csi-driver image override for the hub VMaaS install, written to OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. An empty field keeps the image the release already has (the chart's own on a first install); clearing an override does not restore the chart's.",
+                  "properties": {
+                    "repository": {
+                      "type": "string",
+                      "description": "csi-driver image repository",
+                      "default": ""
+                    },
+                    "tag": {
+                      "type": "string",
+                      "description": "csi-driver image tag",
+                      "default": ""
+                    },
+                    "pullPolicy": {
+                      "type": "string",
+                      "description": "csi-driver image pull policy",
+                      "enum": ["", "Always", "IfNotPresent", "Never"],
+                      "default": ""
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false

@@ -56,6 +56,36 @@ describe('VmDetailsActionButtons', () => {
     expect(screen.getByRole('button', { name: 'Open console' })).toBeDisabled();
   });
 
+  it('explains why Restart is unavailable for a stopped VM on keyboard focus', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<VmDetailsActionButtons vm={stoppedVm} onOpenConsole={vi.fn()} />);
+
+    const restart = screen.getByRole('button', { name: 'Restart' });
+    expect(restart).toHaveAttribute('aria-disabled', 'true');
+
+    screen.getByRole('button', { name: 'Start' }).focus();
+    await user.tab();
+
+    expect(restart).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+    );
+    expect(restart).toHaveAccessibleDescription(
+      'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+    );
+  });
+
+  it('explains why Restart is unavailable for a stopped VM on hover', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<VmDetailsActionButtons vm={stoppedVm} onOpenConsole={vi.fn()} />);
+
+    await user.hover(screen.getByRole('button', { name: 'Restart' }));
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+    );
+  });
+
   it('allows restarting a failed VM', () => {
     renderWithProviders(<VmDetailsActionButtons vm={failedVm} onOpenConsole={vi.fn()} />);
 

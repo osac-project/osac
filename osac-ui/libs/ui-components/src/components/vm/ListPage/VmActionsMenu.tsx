@@ -16,6 +16,7 @@ import { ComputeInstanceState } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import { getRestartDisabledReason } from '../powerActionMessages';
 import { useVmPowerAction } from '../useVmPowerAction';
 import VmDeleteConfirmModal from '../VmDeleteConfirmModal';
 
@@ -115,7 +116,12 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
               <DropdownItem isDisabled={!canStop} onClick={onStop}>
                 {t('Stop')}
               </DropdownItem>
-              <DropdownItem isDisabled={!canRestart} onClick={onRestart}>
+              <DropdownItem
+                isDisabled={!canRestart && !canStart}
+                isAriaDisabled={canStart}
+                tooltipProps={canStart ? { content: getRestartDisabledReason(t) } : undefined}
+                onClick={onRestart}
+              >
                 {t('Restart')}
               </DropdownItem>
               <DeleteResourceButton isDropdown canDelete={canDelete} onClick={onDelete} />

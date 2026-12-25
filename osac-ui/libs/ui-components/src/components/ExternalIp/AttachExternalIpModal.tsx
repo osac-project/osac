@@ -4,16 +4,11 @@ import { Formik } from 'formik';
 import type { TFunction } from 'i18next';
 import * as Yup from 'yup';
 
-import { ExternalIPs } from '@osac/types';
-
+import EligibleExternalIpSelectField from './EligibleExternalIpSelectField';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import OsacForm from '../Form/OsacForm';
-import {
-  ResourceSelectField,
-  type ResourceSelectValue,
-  emptyResourceSelectValue,
-} from '../Form/ResourceSelectField';
+import { type ResourceSelectValue, emptyResourceSelectValue } from '../Form/ResourceSelectField';
 import { unallocatedExternalIpFilter } from '../networking/networking';
 
 export interface ExternalIpAttachModalProps {
@@ -44,6 +39,9 @@ const ExternalIpAttachModal = ({
 }: ExternalIpAttachModalProps) => {
   const { t } = useTranslation();
   const [submitError, setSubmitError] = useState<unknown>();
+  // The same filter drives the picker field's own fetch, so the candidate
+  // query inside the consumer lookup dedupes with it.
+  const candidateFilter = unallocatedExternalIpFilter(project);
 
   return (
     <Formik<FormValues>
@@ -72,16 +70,12 @@ const ExternalIpAttachModal = ({
           <ModalHeader title={title} labelId="attach-external-ip-modal-title" />
           <ModalBody>
             <OsacForm>
-              <ResourceSelectField
+              <EligibleExternalIpSelectField
                 name="externalIp"
-                label={t('External IP')}
                 fieldId="attach-external-ip"
-                service={ExternalIPs}
-                request={{ filter: unallocatedExternalIpFilter(project) }}
+                candidateFilter={candidateFilter}
                 isRequired
                 autoSelectSingleOption
-                placeholder={t('Select an external IP')}
-                loadErrorTitle={t('Error loading external IPs')}
                 emptyTitle={t('No unattached external IPs available')}
                 emptyDescription={emptyDescription}
               />

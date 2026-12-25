@@ -169,6 +169,18 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Create subnet' })).toBeInTheDocument();
   });
 
+  it('renders the NAT gateways list route through the tenant shell', async () => {
+    renderAppShell('/networking/nat-gateways', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'NAT gateways' })).toBeInTheDocument();
+  });
+
+  it('renders the NAT gateway create route through the tenant shell', async () => {
+    renderAppShell('/networking/nat-gateways/create', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'Create NAT gateway' })).toBeInTheDocument();
+  });
+
   it('renders the instance type list route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/instance-types');
 

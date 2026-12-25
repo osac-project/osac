@@ -105,7 +105,11 @@ create_cluster() {
       jq -Rn --arg marker "$DEMO_MARKER" '$marker'
       printf '        containerPath: /run/osac-maas-demo-owner\n        readOnly: true\n'
     } >>"$owned_config"
-    kind create cluster --name "$name" --config "$owned_config" --kubeconfig "$kubeconfig" --wait 120s
+    local -a kind_args=(create cluster --name "$name" --config "$owned_config" --kubeconfig "$kubeconfig" --wait 120s)
+    if [[ -n "${KIND_NODE_IMAGE:-}" ]]; then
+      kind_args+=(--image "${KIND_NODE_IMAGE}")
+    fi
+    kind "${kind_args[@]}"
   fi
   export_kubeconfig "$name" "$kubeconfig"
 }

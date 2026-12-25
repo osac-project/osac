@@ -20,7 +20,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-kind create cluster --name "${CLUSTER}" --wait 5m
+kind_args=(create cluster --name "${CLUSTER}" --wait 5m)
+if [[ -n "${KIND_NODE_IMAGE:-}" ]]; then
+  kind_args+=(--image "${KIND_NODE_IMAGE}")
+fi
+kind "${kind_args[@]}"
 CREATED=true
 export ANSIBLE_INVENTORY_UNPARSED_WARNING=False ANSIBLE_LOCALHOST_WARNING=False
 INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"

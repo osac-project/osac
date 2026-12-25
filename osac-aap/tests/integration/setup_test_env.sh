@@ -83,7 +83,11 @@ uv run python -c "import kubernetes, openstack"
 
 # 1. Create kind cluster
 echo "Creating kind cluster..."
-kind create cluster --name osac-test --wait 5m
+kind_args=(create cluster --name osac-test --wait 5m)
+if [ -n "${KIND_NODE_IMAGE:-}" ]; then
+  kind_args+=(--image "${KIND_NODE_IMAGE}")
+fi
+kind "${kind_args[@]}"
 
 # 1.5. Export kubeconfig to dedicated file
 echo "Exporting kubeconfig to dedicated file..."

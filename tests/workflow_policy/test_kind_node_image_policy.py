@@ -1,4 +1,4 @@
-"""Protect the operator integration step's Kind node image pin."""
+"""Protect the CI Kind node image pins."""
 
 import re
 import shlex
@@ -12,6 +12,25 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 MAKE_FLAGS = {"MAKEFLAGS", "GNUMAKEFLAGS"}
 PROTECTED_ENV = MAKE_FLAGS | {"KIND_NODE_IMAGE"}
+PINNED_KIND_NODE_IMAGE = (
+    "quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f"
+)
+INSTALL_INFRA_PINS = {
+    ("inputs.kind == 'it-osac-operator'", "Install infrastructure on Kind"),
+    ("inputs.kind == 'it-fulfillment-service'", "Install infrastructure on Kind"),
+    ("inputs.kind == 'it-bare-metal-fulfillment-operator'", "Install infrastructure on Kind"),
+    ("inputs.kind == 'it-osac-installer'", "Install infrastructure on Kind"),
+}
+OTHER_PINS = {
+    ("inputs.kind == 'it-maas'", "Set up MaaS integration clusters"): "tests/integration/maas/run-kind.sh --setup-only",
+    ("inputs.kind == 'it-osac-aap'", "Run integration tests"): "uv run make test",
+}
+KIND_IMAGE_SCRIPTS = (
+    "tests/integration/maas/run-kind.sh",
+    "osac-aap/tests/integration/setup_test_env.sh",
+    "osac-aap/tests/integration/run_storage_target_routing_tests.sh",
+    "osac-aap/tests/coverage/run_role_targets.sh",
+)
 ASSIGNMENT = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*([:+?!]*=)\s*(.*)")
 # Recognize only options that affect this check. Other Make flags need no interpretation.
 SHORT_PREFIX = r"-[bBmdeikLprRsSw]*"
@@ -106,21 +125,7 @@ def test_make_operands_accepts_ordinary_options(options: list[str]) -> None:
     )
 
 
-def test_operator_infrastructure_uses_pinned_kind_image() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())
-    assert "KIND_NODE_IMAGE" not in (workflow.get("env") or {})
-    for job in workflow["jobs"].values():
-        assert "KIND_NODE_IMAGE" not in (job.get("env") or {})
-
-    pinned_steps = [
-        (job, step)
-        for job in workflow["jobs"].values()
-        for step in job.get("steps", [])
-        if "KIND_NODE_IMAGE" in (step.get("env") or {})
-    ]
-    assert len(pinned_steps) == 1, "Only the operator infrastructure step should set KIND_NODE_IMAGE"
-    job, step = pinned_steps[0]
-    assert step.get("if") == "inputs.kind == 'it-osac-operator'"
+def _assert_kind_dev_install_infra(workflow: dict, job: dict, step: dict) -> None:
     for scope in (workflow, job, step):
         assert not MAKE_FLAGS.intersection(scope.get("env") or {}), "Installer must use the default Make flags"
 
@@ -157,6 +162,52 @@ def test_operator_infrastructure_uses_pinned_kind_image() -> None:
                 found = True
     assert found, "Expected a Make install-infra invocation in osac-installer"
 
-    image = step["env"]["KIND_NODE_IMAGE"]
-    assert isinstance(image, str)
-    assert re.fullmatch(r"quay\.io/osac-project/kind-node:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}", image)
+
+def test_ci_kind_clusters_use_pinned_kind_image() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())
+    assert "KIND_NODE_IMAGE" not in (workflow.get("env") or {})
+    for job in workflow["jobs"].values():
+        assert "KIND_NODE_IMAGE" not in (job.get("env") or {})
+
+    pinned_steps = [
+        (job, step)
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if "KIND_NODE_IMAGE" in (step.get("env") or {})
+    ]
+    found = {(step.get("if"), step.get("name")): (job, step) for job, step in pinned_steps}
+    assert len(found) == len(pinned_steps)
+    assert set(found) == INSTALL_INFRA_PINS | set(OTHER_PINS)
+
+    for key in INSTALL_INFRA_PINS:
+        job, step = found[key]
+        assert step["env"]["KIND_NODE_IMAGE"] == PINNED_KIND_NODE_IMAGE
+        _assert_kind_dev_install_infra(workflow, job, step)
+
+    for key, run in OTHER_PINS.items():
+        _job, step = found[key]
+        assert step["env"]["KIND_NODE_IMAGE"] == PINNED_KIND_NODE_IMAGE
+        assert step.get("run") == run
+    assert found[("inputs.kind == 'it-osac-aap'", "Run integration tests")][1].get("working-directory") == "osac-aap"
+
+    preflight = []
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            uses = step.get("uses") or ""
+            if "helm/kind-action@" not in uses:
+                continue
+            action_input = step.get("with") or {}
+            if step.get("if") == "startsWith(inputs.kind, 'it-osac-installer-preflight')":
+                preflight.append(step)
+                assert action_input.get("node_image") == PINNED_KIND_NODE_IMAGE
+                assert action_input.get("version") == "v0.31.0"
+                assert action_input.get("install_only") is not True
+            else:
+                assert "node_image" not in action_input
+                assert action_input.get("install_only") is True
+    assert len(preflight) == 1
+
+    for relative in KIND_IMAGE_SCRIPTS:
+        text = (ROOT / relative).read_text()
+        assert "KIND_NODE_IMAGE:-" in text
+        assert '--image "${KIND_NODE_IMAGE}"' in text

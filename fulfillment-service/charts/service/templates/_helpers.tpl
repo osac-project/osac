@@ -239,6 +239,11 @@ cannot call a parent or sibling template, so the resolution is duplicated.
 {{- $providerMetrics := $serviceMonitor.providerOnlyMetrics | default $collection.providerOnlyMetrics | default (list) -}}
 - targetLabel: visibility
   replacement: platform
+# Only the inventory exporter may publish the owner-info families: an
+# application scrape that emits them is untrusted and dropped at scrape time.
+- sourceLabels: [__name__]
+  action: drop
+  regex: osac_(vm|volume|hosted_cluster)_owner_info
 {{- if $providerMetrics }}
 - sourceLabels: [__name__]
   regex: {{ printf "(%s)" (join "|" $providerMetrics) | quote }}

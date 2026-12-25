@@ -30,4 +30,31 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
+---
+{{- /* Only the user workload Prometheus scrapes the inventory exporter. A
+       restricted source set keeps other pods from reading ownership off the
+       exporter's pod IP; ownership is published to MCO through the monitored
+       scrape path alone, never from an untrusted endpoint. Kubelet probes
+       come from the node and are not filtered. */ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" (dict "root" . "component" "inventory-exporter") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-user-workload-monitoring
+      ports:
+        - protocol: TCP
+          port: 8080
 {{- end }}

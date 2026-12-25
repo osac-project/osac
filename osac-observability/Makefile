@@ -7,10 +7,10 @@
 
 .PHONY: all clean helm-lint render-test test go-test image-build image-push
 
-# The helper image (query-allowlist, admin-credentials, query-auth-gate) is
-# built from the monorepo root context, the same way every other component's
-# image is, so the Containerfile can copy the shared go.work and sibling
-# modules.
+# The helper image (query-allowlist, admin-credentials, query-auth-gate and
+# inventory-exporter) is built from the monorepo root context, the same way
+# every other component's image is, so the Containerfile can copy the shared
+# go.work and sibling modules it depends on.
 IMG ?= ghcr.io/osac-project/osac-observability:latest
 CONTAINERFILE ?= Containerfile
 CONTAINER_TOOL ?= podman

@@ -1,0 +1,52 @@
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- $component := dict "root" . "component" "inventory-exporter" -}}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $collection := $observability.collection | default dict -}}
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
+{{- /* UWM scrapes the exporter through the same ServiceMonitor API every OSAC
+       component uses; the MCOA user-workload collector forwards the
+       osac_*_owner_info families to MCO (Task 2's allowlist carries them).
+       honorLabels keeps the exporter's own labels: the ownership series are
+       keyed by the workload's namespace, not the discovery namespace, and a
+       rename there would break the hub join. */ -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.componentLabels" $component | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames:
+    - {{ $ns }}
+  selector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" $component | nindent 6 }}
+  endpoints:
+    - port: metrics
+      scheme: http
+      path: /metrics
+      interval: {{ $collection.osacControlPlane | default "30s" | quote }}
+      # Preserve the ownership labels verbatim: workload_cluster_id, namespace
+      # and name must survive the scrape or the join key is destroyed.
+      honorLabels: true
+      relabelings:
+        - targetLabel: job
+          replacement: inventory-exporter
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: replace
+          targetLabel: visibility
+          replacement: platform
+        # The owner-info families carry tenant and project attribution, so
+        # they stay in the provider visibility class: the infrastructure
+        # admin's platform scope must not enumerate ownership metadata.
+        - sourceLabels: [__name__]
+          action: replace
+          regex: "(osac_(vm|volume|hosted_cluster)_owner_info)"
+          targetLabel: visibility
+          replacement: provider
+{{- end }}
+{{- end }}

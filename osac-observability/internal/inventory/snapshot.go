@@ -48,6 +48,13 @@ type Object struct {
 	Kind Kind
 	UID  string
 
+	// HostingClusterID, ResourceUID and TargetObservedAt are the observed
+	// target's identity and last verified observation. UID above is only the
+	// management CR's watch identity, never the workload's.
+	HostingClusterID string
+	ResourceUID      string
+	TargetObservedAt int64
+
 	Tenant     string
 	Project    string
 	HasProject bool
@@ -70,6 +77,7 @@ type Object struct {
 // Snapshot is an immutable view of the inventory at one point in time.
 type Snapshot struct {
 	Organizations map[string]*Organization
+	ownerships    []Ownership
 }
 
 // Organization is one tenant's organization-wide scope.
@@ -111,7 +119,7 @@ func BuildSnapshot(objects []Object) *Snapshot {
 		return len(owners[object.HostedCluster]) > 1
 	}
 
-	snapshot := &Snapshot{Organizations: map[string]*Organization{}}
+	snapshot := &Snapshot{Organizations: map[string]*Organization{}, ownerships: buildOwnerships(objects)}
 	for _, object := range objects {
 		if object.Tenant == "" {
 			continue

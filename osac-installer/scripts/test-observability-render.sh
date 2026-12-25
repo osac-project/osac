@@ -184,7 +184,8 @@ echo "checking acm render"
 
 enabled_sms="${TMP_DIR}/enabled-servicemonitors.yaml"
 extract_kind "${enabled}" ServiceMonitor >"${enabled_sms}"
-expect_count "${enabled_sms}" '^kind: ServiceMonitor' 8
+# Eight component monitors plus the inventory exporter's own.
+expect_count "${enabled_sms}" '^kind: ServiceMonitor' 9
 # UWM is the only collector: every ServiceMonitor must stay on the coreos
 # API group, never the rhobs one a COO MonitoringStack would need; the count
 # mirrors the kind count so one converted monitor fails the check.
@@ -199,7 +200,8 @@ for job in \
   fulfillment-console-proxy \
   osac-metering \
   osac-operator \
-  bmf-operator; do
+  bmf-operator \
+  inventory-exporter; do
   require "${enabled_sms}" "replacement: ${job}"
 done
 require "${enabled_sms}" 'targetLabel: job'
@@ -217,7 +219,7 @@ require "${enabled_sms}" 'path: /metrics'
 # Helm rewrites .Chart.Name to the subchart alias, so the metering selector is
 # "metering" here even though the chart's own name is osac-metering.
 require "${enabled_sms}" 'app.kubernetes.io/name: metering'
-expect_count "${enabled_sms}" 'interval: "30s"' 9
+expect_count "${enabled_sms}" 'interval: "30s"' 10
 expect_count "${enabled_sms}" '^    - osac$' 8
 for forbidden in insecureSkipVerify bearerTokenSecret basicAuth oauth2; do
   reject "${enabled_sms}" "${forbidden}"
@@ -235,12 +237,22 @@ require "${enabled_sms}" 'replacement: platform'
 require "${enabled_sms}" 'replacement: provider'
 require "${enabled_sms}" 'sourceLabels: [__name__]'
 require "${enabled_sms}" 'regex: "(osac_metering_.*)"'
-# Two relabelings per endpoint (platform default, then the provider override),
-# across all nine endpoints.
-expect_count "${enabled_sms}" 'targetLabel: visibility' 18
-expect_count "${enabled_sms}" 'replacement: platform' 9
-expect_count "${enabled_sms}" 'replacement: provider' 9
+# The platform default plus the provider override per endpoint: eight
+# component endpoints with the metering override, the exporter's endpoint with
+# the owner-info override.
+expect_count "${enabled_sms}" 'targetLabel: visibility' 20
+expect_count "${enabled_sms}" 'replacement: platform' 10
+expect_count "${enabled_sms}" 'replacement: provider' 10
 expect_count "${enabled_sms}" 'regex: "(osac_metering_.*)"' 9
+expect_count "${enabled_sms}" 'regex: "(osac_(vm|volume|hosted_cluster)_owner_info)"' 1
+# Only the inventory exporter may publish the owner-info families; every
+# application endpoint drops them at scrape time so a spoofed application
+# series can never reach MCO as ownership.
+expect_count "${enabled_sms}" 'action: drop' 9
+expect_count "${enabled_sms}" 'regex: osac_(vm|volume|hosted_cluster)_owner_info' 9
+# The exporter's join key must survive the scrape, or the hub rules cannot
+# attribute anything to a tenant.
+require "${enabled_sms}" 'honorLabels: true'
 
 echo "checking the MCOA user-workload allowlist"
 # The MCOA user-workload collector forwards only the families listed in the
@@ -316,13 +328,15 @@ default_render="${TMP_DIR}/default.yaml"
 default_sms="${TMP_DIR}/default-servicemonitors.yaml"
 extract_kind "${default_render}" ServiceMonitor >"${default_sms}"
 # Metering is deployed unconditionally, so its own target is present; only the
-# adapter endpoint (derived from the Service component label) is absent.
-expect_count "${default_sms}" '^kind: ServiceMonitor' 8
+# adapter endpoint (derived from the Service component label) is absent. The
+# inventory exporter renders in the observability namespace either way.
+expect_count "${default_sms}" '^kind: ServiceMonitor' 9
 require "${default_sms}" 'replacement: osac-metering'
+require "${default_sms}" 'replacement: inventory-exporter'
 reject "${default_sms}" '__meta_kubernetes_service_label_app_kubernetes_io_component'
 # The visibility stamp is present on every monitor regardless of the adapters.
 require "${default_sms}" 'targetLabel: visibility'
-expect_count "${default_sms}" 'replacement: platform' 8
+expect_count "${default_sms}" 'replacement: platform' 9
 
 echo "checking custom scrape interval"
 interval="${TMP_DIR}/interval.yaml"
@@ -331,7 +345,7 @@ interval="${TMP_DIR}/interval.yaml"
   --set global.observability.collection.osacControlPlane=45s >"${interval}"
 interval_sms="${TMP_DIR}/interval-servicemonitors.yaml"
 extract_kind "${interval}" ServiceMonitor >"${interval_sms}"
-expect_count "${interval_sms}" 'interval: "45s"' 9
+expect_count "${interval_sms}" 'interval: "45s"' 10
 expect_count "${interval_sms}" 'interval: "30s"' 0
 
 echo "checking no standalone Thanos stack renders"
@@ -384,14 +398,18 @@ reject "${enabled}" 'name: osac-observability-remote-write'
 reject "${enabled}" 'name: metrics-stamper'
 reject "${enabled}" 'bucket: "thanos"'
 
-echo "checking the gate network policy"
+echo "checking the gate and exporter network policies"
 obs_policies="${TMP_DIR}/obs-networkpolicies.yaml"
 extract_kind_ns "${enabled}" NetworkPolicy osac-observability >"${obs_policies}"
-# Only one policy is left: the one that fronts the admin query gates.
-expect_count "${obs_policies}" '^kind: NetworkPolicy' 1
+# Two policies: the admin query gates and the inventory exporter.
+expect_count "${obs_policies}" '^kind: NetworkPolicy' 2
 require "${obs_policies}" 'name: thanos-query-auth-proxy'
 require "${obs_policies}" 'network.openshift.io/policy-group: ingress'
 require "${obs_policies}" 'port: 9092'
+# Only the user workload Prometheus may scrape ownership off the exporter.
+require "${obs_policies}" 'name: inventory-exporter'
+require "${obs_policies}" 'kubernetes.io/metadata.name: openshift-user-workload-monitoring'
+expect_count "${obs_policies}" 'port: 8080' 1
 # The allowlist (9091) must not be admitted from anywhere else, or a pod can
 # skip the gate by connecting to the pod IP.
 reject "${obs_policies}" 'port: 9091'
@@ -399,6 +417,31 @@ for policy in thanos-authorizer thanos-store thanos-receive \
   thanos-compactor metrics-stamper; do
   reject "${obs_policies}" "name: ${policy}"
 done
+
+echo "checking the inventory exporter"
+# The exporter is the only writer of ownership series: a Deployment in the
+# observability namespace, scraped by its own UWM ServiceMonitor, with
+# read-only inventory RBAC and its own ServiceAccount.
+exporter="${TMP_DIR}/inventory-exporter.yaml"
+extract_kind_name "${enabled}" Deployment inventory-exporter >"${exporter}"
+require "${exporter}" 'name: inventory-exporter'
+require "${exporter}" 'namespace: osac-observability'
+require "${exporter}" '- /inventory-exporter'
+require "${exporter}" 'serviceAccountName: inventory-exporter'
+require "${exporter}" 'containerPort: 8080'
+require "${exporter}" 'path: /healthz'
+# One replica only: two exporters would publish identical ownership series
+# that the hub join must still collapse, but a single writer keeps the lease
+# renewal unambiguous.
+expect_count "${exporter}" 'replicas: 1' 1
+# The exporter never receives tenant credentials and never writes: its whole
+# grant is get/list/watch on the three inventory kinds.
+exporter_role="${TMP_DIR}/inventory-exporter-role.yaml"
+extract_kind_name "${enabled}" ClusterRole osac-inventory-exporter >"${exporter_role}"
+require "${exporter_role}" 'resources: ["clusterorders", "computeinstances", "volumes"]'
+require "${exporter_role}" 'verbs: ["get", "list", "watch"]'
+expect_count "${exporter_role}" 'verbs:' 1
+require "${enabled}" 'name: inventory-exporter'
 
 echo "checking the observability gate renders before install"
 require "${enabled}" 'name: osac-observability-preflight'
@@ -560,7 +603,8 @@ echo "checking the disabled render keeps no observability resource"
 for name in thanos-receive thanos-store thanos-compactor \
   osac-observability-preflight \
   thanos-query-admin thanos-query-admin-openshift \
-  osac-observability-query-allowlist osac-observability-admin-credentials; do
+  osac-observability-query-allowlist osac-observability-admin-credentials \
+  inventory-exporter; do
   reject "${disabled}" "name: ${name}"
 done
 reject "${disabled}" 'namespace: osac-observability'

@@ -1,0 +1,41 @@
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- /* The exporter is a read-only observer of the OSAC resources that carry
+       tenant attribution. It never writes and never reads tenant credentials:
+       list and watch on the three inventory kinds is its whole grant. The
+       ClusterRole is cluster-scoped because the CRs live in their own
+       namespaces; nothing else is granted and no tenant secret is readable. */ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-inventory-exporter
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["osac.openshift.io"]
+    resources: ["clusterorders", "computeinstances", "volumes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-inventory-exporter
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-inventory-exporter
+subjects:
+  - kind: ServiceAccount
+    name: inventory-exporter
+    namespace: {{ $ns }}
+{{- end }}

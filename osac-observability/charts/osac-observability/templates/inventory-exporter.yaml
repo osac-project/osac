@@ -1,0 +1,72 @@
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- $component := dict "root" . "component" "inventory-exporter" -}}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $services := $observability.services | default dict -}}
+{{- $metricsAuth := $services.metricsAuth | default dict -}}
+{{- /* The exporter publishes one ownership series per resource keyed by the
+       hosting cluster ID, so the join rules on the hub can attribute raw
+       resource series to tenants without exposing ownership to the spokes.
+       UWM scrapes it through the same ServiceMonitor API every OSAC component
+       uses, and the MCOA allowlist forwards the osac_*_owner_info families. */ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.componentLabels" $component | nindent 4 }}
+spec:
+  selector:
+    {{- include "osac-observability.componentSelectorLabels" $component | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.componentLabels" $component | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" $component | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osac-observability.componentLabels" $component | nindent 8 }}
+    spec:
+      serviceAccountName: inventory-exporter
+      securityContext:
+        {{- include "osac-observability.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: inventory-exporter
+          image: "{{ $metricsAuth.repository }}:{{ $metricsAuth.tag }}"
+          imagePullPolicy: IfNotPresent
+          command:
+            - /inventory-exporter
+          ports:
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              port: metrics
+              path: /healthz
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
+{{- end }}

@@ -341,13 +341,26 @@ spec:
                 properties:
                   hostedClusterName:
                     type: string
+                  hostingClusterID:
+                    description: HostingClusterID is the OpenShift cluster ID of the
+                      host, not the guest.
+                    type: string
                   namespace:
                     description: Namespace that contains the HostedCluster resource
+                    type: string
+                  resourceUID:
+                    description: ResourceUID identifies the observed HostedCluster,
+                      not the ClusterOrder.
                     type: string
                   roleBindingName:
                     type: string
                   serviceAccountName:
                     type: string
+                  targetObservedAt:
+                    description: TargetObservedAt is the Unix time of the last verified
+                      target observation.
+                    format: int64
+                    type: integer
                 required:
                 - hostedClusterName
                 - namespace

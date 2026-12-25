@@ -185,11 +185,39 @@ if [ -s "${obs_secrets}" ]; then
   fail "the observability render must not create a Secret"
 fi
 
-echo "checking the only network policy fronts the admin gates"
+echo "checking the inventory exporter"
+# The exporter owns the osac_*_owner_info families: one Deployment, one UWM
+# ServiceMonitor, read-only inventory RBAC, and its own ServiceAccount.
+exporter="${TMP_DIR}/inventory-exporter-deployment.yaml"
+extract_kind_name "${enabled}" Deployment inventory-exporter >"${exporter}"
+require "${exporter}" 'name: inventory-exporter'
+require "${exporter}" '- /inventory-exporter'
+require "${exporter}" 'serviceAccountName: inventory-exporter'
+expect_count "${exporter}" 'replicas: 1' 1
+exporter_monitor="${TMP_DIR}/inventory-exporter-monitor.yaml"
+extract_kind_name "${enabled}" ServiceMonitor inventory-exporter >"${exporter_monitor}"
+require "${exporter_monitor}" 'apiVersion: monitoring.coreos.com/v1'
+require "${exporter_monitor}" 'honorLabels: true'
+require "${exporter_monitor}" 'replacement: inventory-exporter'
+# Ownership is provider-class: the platform scope must not enumerate it.
+require "${exporter_monitor}" 'regex: "(osac_(vm|volume|hosted_cluster)_owner_info)"'
+require "${exporter_monitor}" 'replacement: provider'
+exporter_role="${TMP_DIR}/inventory-exporter-role.yaml"
+extract_kind_name "${enabled}" ClusterRole osac-inventory-exporter >"${exporter_role}"
+require "${exporter_role}" 'resources: ["clusterorders", "computeinstances", "volumes"]'
+require "${exporter_role}" 'verbs: ["get", "list", "watch"]'
+reject "${disabled}" 'name: inventory-exporter'
+
+echo "checking the network policies front the admin gates and the exporter"
 policies="${TMP_DIR}/networkpolicies.yaml"
 extract_kind_ns "${enabled}" NetworkPolicy osac-observability >"${policies}"
-expect_count "${policies}" '^kind: NetworkPolicy' 1
+# Two policies: the admin query gates and the inventory exporter, whose only
+# admitted client is the user workload Prometheus.
+expect_count "${policies}" '^kind: NetworkPolicy' 2
 require "${policies}" 'name: thanos-query-auth-proxy'
+require "${policies}" 'name: inventory-exporter'
+require "${policies}" 'kubernetes.io/metadata.name: openshift-user-workload-monitoring'
+expect_count "${policies}" 'port: 8080' 1
 # Only the gate port is admitted from the router. The allowlist (9091) and any
 # OAuth proxy ports must stay unreachable from other pods, or the token check can
 # be skipped by connecting to the proxy pod IP.

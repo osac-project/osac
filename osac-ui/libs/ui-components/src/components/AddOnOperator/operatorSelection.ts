@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import { coerce, gt, lt } from 'semver';
 
-import type { AddOnOperator, AddOnOperatorLocalReference } from '@osac/types';
+import type { AddOnOperator } from '@osac/types';
 
 export interface OperatorReferenceValue {
   id: string;
@@ -38,59 +38,6 @@ export const resolveOperatorReference = (
       (!reference.project || operator.metadata?.project === reference.project),
   );
   return matches.length === 1 ? matches[0] : undefined;
-};
-
-export const resolveOperatorDependency = (
-  operators: AddOnOperator[],
-  owner: AddOnOperator,
-  reference: AddOnOperatorLocalReference,
-): AddOnOperator | undefined => {
-  if (reference.id) {
-    return operators.find((operator) => operator.id === reference.id);
-  }
-  const matches = operators.filter(
-    (operator) => sameScope(owner, operator) && reference.name === operator.metadata?.name,
-  );
-  return matches.length === 1 ? matches[0] : undefined;
-};
-
-const dependencyClosure = (
-  operators: AddOnOperator[],
-  operator: AddOnOperator,
-): AddOnOperator[] => {
-  const included = new Map<string, AddOnOperator>();
-  const visit = (current: AddOnOperator) => {
-    if (included.has(current.id)) {
-      return;
-    }
-    included.set(current.id, current);
-    current.dependencies.forEach((reference) => {
-      const dependency = resolveOperatorDependency(operators, current, reference);
-      if (dependency) {
-        visit(dependency);
-      }
-    });
-  };
-  visit(operator);
-  return [...included.values()];
-};
-
-export const requiredDependencyIds = (
-  operators: AddOnOperator[],
-  selectedIds: string[],
-): Set<string> => {
-  const required = new Set<string>();
-  selectedIds.forEach((id) => {
-    const operator = operators.find((candidate) => candidate.id === id);
-    if (operator) {
-      dependencyClosure(operators, operator).forEach((dependency) => {
-        if (dependency.id !== id) {
-          required.add(dependency.id);
-        }
-      });
-    }
-  });
-  return required;
 };
 
 const incompatibleVersion = (operator: AddOnOperator, version?: string): boolean => {
@@ -136,52 +83,23 @@ export const operatorDisabledReason = (
     return t('Operator metadata is unavailable');
   }
   if (selectedIds.includes(id)) {
-    if (
-      requiredDependencyIds(
-        operators,
-        selectedIds.filter((selected) => selected !== id),
-      ).has(id)
-    ) {
-      return t('Required by another selected operator');
-    }
     return undefined;
   }
 
-  const closure = dependencyClosure(operators, operator);
-  for (const candidate of closure) {
-    const unavailable = candidate.dependencies.find(
-      (reference) => !resolveOperatorDependency(operators, candidate, reference),
-    );
-    if (unavailable) {
-      return t('Required operator {{name}} is unavailable', {
-        name: unavailable.name || unavailable.id,
-      });
-    }
-    const versionWarning = operatorVersionWarning(candidate, version, t);
-    if (versionWarning) {
-      return versionWarning;
-    }
-    const internalConflict = closure.find(
-      (other) =>
-        other.id !== candidate.id && (excludes(candidate, other) || excludes(other, candidate)),
-    );
-    if (internalConflict) {
-      return t('{{name}} cannot be used with {{other}}', {
-        name: operatorDisplayName(candidate),
-        other: operatorDisplayName(internalConflict),
-      });
-    }
-    const conflict = operators.find(
-      (selected) =>
-        selectedIds.includes(selected.id) &&
-        (excludes(candidate, selected) || excludes(selected, candidate)),
-    );
-    if (conflict) {
-      return t('{{name}} cannot be used with {{other}}', {
-        name: operatorDisplayName(candidate),
-        other: operatorDisplayName(conflict),
-      });
-    }
+  const versionWarning = operatorVersionWarning(operator, version, t);
+  if (versionWarning) {
+    return versionWarning;
+  }
+  const conflict = operators.find(
+    (selected) =>
+      selectedIds.includes(selected.id) &&
+      (excludes(operator, selected) || excludes(selected, operator)),
+  );
+  if (conflict) {
+    return t('{{name}} cannot be used with {{other}}', {
+      name: operatorDisplayName(operator),
+      other: operatorDisplayName(conflict),
+    });
   }
   return undefined;
 };
@@ -198,20 +116,11 @@ export const toggleOperatorSelection = (
     (reference) => reference.id || resolveOperatorReference(operators, reference)?.id || '',
   );
   if (selectedIds.includes(id)) {
-    if (requiredDependencyIds(operators, selectedIds).has(id)) {
-      return selected;
-    }
     return selected.filter((_, index) => selectedIds[index] !== id);
   }
   const operator = operators.find((candidate) => candidate.id === id);
   if (!operator) {
     return selected;
   }
-  const next = [...selected];
-  dependencyClosure(operators, operator).forEach((candidate) => {
-    if (!selectedIds.includes(candidate.id)) {
-      next.push(operatorReference(candidate));
-    }
-  });
-  return next;
+  return [...selected, operatorReference(operator)];
 };

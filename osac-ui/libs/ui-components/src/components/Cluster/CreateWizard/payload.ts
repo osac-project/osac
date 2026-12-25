@@ -43,6 +43,15 @@ export const buildClusterCreatePayload = (
     spec.nodeSets = nodeSets;
   }
 
+  if (!values.spec.addOnOperators.locked && values.spec.addOnOperators.value.length > 0) {
+    spec.addOnOperators = values.spec.addOnOperators.value.map(({ id, name, project, tenant }) => ({
+      id,
+      name,
+      project,
+      tenant,
+    }));
+  }
+
   const podCidr = values.spec.network.podCidr.locked
     ? ''
     : values.spec.network.podCidr.value.trim();

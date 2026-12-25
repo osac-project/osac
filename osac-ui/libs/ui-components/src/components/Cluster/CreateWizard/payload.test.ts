@@ -243,6 +243,20 @@ describe('buildClusterCreatePayload', () => {
 });
 
 describe('buildClusterCreatePayload — locked catalog fields', () => {
+  it('omits a locked operator override and sends an editable replacement list', () => {
+    const values = createEmptyClusterValues();
+    values.spec.addOnOperators = provisioningFieldValue(
+      [{ id: 'gpu', name: 'gpu', tenant: 'shared', project: 'platform' }],
+      true,
+    );
+    expect(buildClusterCreatePayload(values).spec).not.toHaveProperty('addOnOperators');
+
+    values.spec.addOnOperators.locked = false;
+    expect(buildClusterCreatePayload(values).spec?.addOnOperators).toEqual([
+      { id: 'gpu', name: 'gpu', tenant: 'shared', project: 'platform' },
+    ]);
+  });
+
   it('omits a locked version so the catalog policy can apply it', () => {
     const values = {
       ...createEmptyClusterValues(),

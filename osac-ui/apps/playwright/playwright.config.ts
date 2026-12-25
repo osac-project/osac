@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -89,6 +90,24 @@ if (!/^[a-z0-9]{1,32}$/i.test(catalogTestRunId)) {
   throw new Error('OSAC_CATALOG_TEST_RUN_ID must contain 1-32 letters or digits.');
 }
 process.env.OSAC_CATALOG_TEST_RUN_ID = catalogTestRunId.toLowerCase();
+
+// Storage E2E run identity: always generated, matching the per-run IDs the
+// other flows use for resource ownership and cleanup.
+const storageRunId = process.env.OSAC_STORAGE_E2E_RUN_ID ?? randomUUID().replace(/-/g, '');
+if (!/^[a-f0-9]{32}$/.test(storageRunId)) {
+  throw new Error('OSAC_STORAGE_E2E_RUN_ID must be 32 lowercase hexadecimal characters.');
+}
+process.env.OSAC_STORAGE_E2E_RUN_ID = storageRunId;
+process.env.OSAC_STORAGE_E2E_RUN_TOKEN ??= randomUUID();
+process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(
+  process.env.OSAC_STORAGE_E2E_RUN_DIR_BASE ??
+    process.env.OSAC_E2E_CREDENTIALS_DIR ??
+    tmpdir(),
+  `osac-storage-${storageRunId}`,
+);
+process.env.OSAC_STORAGE_E2E_CATALOG ??= `storage-e2e-catalog-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_DISK_IMAGE ??= `storage-e2e-image-${storageRunId}`;
+process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE ??= `storage-e2e-type-${storageRunId}`;
 
 if (flowMode !== 'delete' && fullFlowProjectRequested && !process.argv.includes('--list')) {
   writeVmaasFullFlowRunState({
@@ -223,6 +242,34 @@ export default defineConfig({
       teardown: flowMode === 'full' ? 'vm-flow-teardown' : undefined,
     },
     {
+      name: 'vmaas-storage-prerequisites',
+      testDir: vmaasDir,
+      testMatch: /storage-prerequisites\.create\.spec\.ts/,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+      dependencies: allFullFlowsProjectRequested ? ['vmaas_full_happy_basic', 'vmaas-full-resize'] : [],
+      teardown: 'vmaas-storage-prerequisites-delete',
+    },
+    {
+      name: 'vmaas-storage-prerequisites-delete',
+      testDir: vmaasDir,
+      testMatch: /storage-prerequisites\.delete\.spec\.ts/,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+    },
+    {
+      name: 'vmaas-storage',
+      testDir: vmaasDir,
+      testMatch: /storage\.vm\.spec\.ts/,
+      fullyParallel: false,
+      workers: 1,
+      retries: 0,
+      use: { ...devices['Desktop Chrome'], actionTimeout: 30_000, trace: 'off', video: 'off' },
+      dependencies: allFullFlowsProjectRequested
+        ? ['vmaas-storage-prerequisites', 'vmaas_full_happy_basic', 'vmaas-full-resize']
+        : ['vmaas-storage-prerequisites'],
+    },
+    {
       name: 'vm-flow-teardown',
       testDir: vmaasDir,
       testMatch: /delete\.vm\.spec\.ts/,
@@ -291,7 +338,7 @@ export default defineConfig({
       testMatch: /$^/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       // Add future complete VMaaS flows here as they become available.
-      dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize'],
+      dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize', 'vmaas-storage'],
     },
     {
       name: 'vmaas-full-flow-pre-resource-delete',

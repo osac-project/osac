@@ -251,9 +251,14 @@ before creating a VM. These limits are removed with the tenant; the flow does
 not alter deployment-wide quota defaults. A READY NetworkClass and, when
 provider networking is enabled, an available ExternalIP pool are also required.
 
-`vmaas-all-full-flows` is the aggregator for complete VMaaS flows. It depends
-on `vmaas_full_happy_basic` and `vmaas-full-resize`; add future full-flow
-projects to its dependencies in `playwright.config.ts`.
+`vmaas-all-full-flows` aggregates the happy, resize, and `vmaas-storage`
+projects. Storage runs after the other full flows and behaves like the other
+vmaas flows — it uses automatic provisioning via the provider and identity-
+provider administrators. On a deployment whose provider admin can write the
+private API, the storage cases run end to end; on one where it cannot, they
+report Not run / Blocked via `test.skip`. See the
+[storage suite](../e2e-tests/README.md#vm-storage-suite) for credentials,
+quota, capacity, and cleanup requirements.
 
 The VM power-actions test (`lifecycle.vm.spec.ts`, project
 `vm-flow-power-actions`) is not part of the happy flow. It stops, starts, and
@@ -582,9 +587,9 @@ instead of failing. Delete the tenant first, or remove the pool by hand.
 
 Optional:
 
-| Variable              | Description                                                                                                                                                                                                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IGNORE_HTTPS_ERRORS` | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust. |
+| Variable               | Description                                                                                                                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IGNORE_HTTPS_ERRORS`  | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust.      |
 | `OSAC_SKIP_LOGO_CHECK` | Temporary opt-in workaround for [OSAC-8809](https://redhat.atlassian.net/browse/OSAC-8809): set to `true` to skip the shared login logo visibility check on affected deployments. Logo rendering is not validated when enabled. Remove the workaround after the product fix is deployed and validated. |
 
 ### Security group (networking) flows

@@ -138,11 +138,13 @@ export const findComputeInstanceIdByName = async (
   expectOsacCommandSucceeded(result, `Get compute instance '${name}'`);
 
   const parsed: unknown = JSON.parse(result.stdout);
-  if (Array.isArray(parsed)) {
-    // The CLI prints an empty list when nothing matches.
+  // The CLI prints an empty list when nothing matches; a present instance is
+  // either a bare object or a single-item list.
+  const record: unknown = Array.isArray(parsed) ? parsed[0] : parsed;
+  if (record === undefined || record === null) {
     return undefined;
   }
-  const id = (parsed as { id?: unknown } | null)?.id;
+  const id = (record as { id?: unknown }).id;
   if (typeof id !== 'string' || id.length === 0) {
     throw new Error(`The CLI returned an unexpected response while getting '${name}'.`);
   }
@@ -150,7 +152,7 @@ export const findComputeInstanceIdByName = async (
 };
 
 /** Wait until no compute instance with this name remains in the tenant. */
-export const expectComputeInstanceAbsentByName = async (
+export const expectComputeInstanceDeleted = async (
   tenantName: string,
   name: string,
   timeout = 180_000,
@@ -162,48 +164,6 @@ export const expectComputeInstanceAbsentByName = async (
       intervals: [1_000, 2_000, 5_000],
     })
     .toBeUndefined();
-};
-
-/** Confirm deletion through the API, independently of the VM list in the UI. */
-export const expectComputeInstanceDeleted = async (
-  tenantName: string,
-  name: string,
-  timeout = 180_000,
-): Promise<void> => {
-  await expect
-    .poll(
-      async () => {
-        const result = await runOsacCommand([
-          '--tenant',
-          tenantName,
-          'get',
-          'computeinstance',
-          '--filter',
-          `this.metadata.name == ${JSON.stringify(name)}`,
-          '--output',
-          'json',
-        ]);
-        expectOsacCommandSucceeded(result, `List compute instance '${name}'`);
-        const instances: unknown = JSON.parse(result.stdout);
-        if (Array.isArray(instances)) {
-          return instances.length;
-        }
-        if (instances !== null && typeof instances === 'object' && 'id' in instances) {
-          const instance = instances as { metadata?: { name?: string } };
-          if (instance.metadata?.name !== name) {
-            throw new Error('The CLI returned an unexpected compute instance.');
-          }
-          return 1;
-        }
-        throw new Error('The CLI returned an unexpected compute instance list.');
-      },
-      {
-        message: `Wait for compute instance '${name}' to be deleted`,
-        timeout,
-        intervals: [1_000, 2_000, 5_000],
-      },
-    )
-    .toBe(0);
 };
 
 /** Return the time the controller last processed a restart, if any. */

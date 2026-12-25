@@ -389,6 +389,8 @@ test.describe('independent CLI checks', () => {
   });
 
   test('accepts a successful empty result', async () => {
+    // The real CLI answers a missing instance with an empty list.
+    process.env.OSAC_CLI_TEST_OUTPUT = '[]';
     const { expectComputeInstanceDeleted } =
       await import('../../../libs/osac-cli/src/compute_instance');
     await expectComputeInstanceDeleted('test-tenant', 'test-vm', 2_000);
@@ -421,7 +423,7 @@ test.describe('independent CLI checks', () => {
     delete process.env.OSAC_CLI_TEST_FAIL;
     process.env.OSAC_CLI_TEST_OUTPUT = '{}';
     await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow(
-      'unexpected compute instance list',
+      "unexpected response while getting 'test-vm'",
     );
   });
 

@@ -33,7 +33,7 @@ export interface CreateVmFromCatalogOptions {
   vmName: string;
   onCreationStarted?: () => void;
   /** Receives the new compute instance ID as soon as the details page is shown. */
-  onVmCreated?: (vmId: string) => Promise<void>;
+  onVmCreated?: (vmId: string) => void | Promise<void>;
   /** Wait for Running after creation. Delete flows that act on the provisioning VM set this to false. */
   waitForRunning?: boolean;
 }
@@ -166,9 +166,9 @@ export const createVmFromCatalog = async (
   if (recordCreatedVm) {
     // Recorded before any later step can fail or time out, so cleanup can tell
     // this run's VM from an instance left behind by another run.
-    await testStep(progressLabel, 'Record the created compute instance', () =>
-      recordCreatedVm(getVmDetailsId(page)),
-    );
+    await testStep(progressLabel, 'Record the created compute instance', async () => {
+      await recordCreatedVm(getVmDetailsId(page));
+    });
   }
   await testStep(progressLabel, 'Verify the VM catalog reference', () =>
     expectComputeInstanceCatalogItem(tenantName, options.vmName, catalogItemId),

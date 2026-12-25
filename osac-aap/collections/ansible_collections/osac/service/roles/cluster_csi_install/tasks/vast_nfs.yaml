@@ -85,7 +85,7 @@
         kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
         release_name: "{{ cluster_csi_install_node_release }}"
         chart_ref: "{{ cluster_csi_install_chart_ref }}"
-        chart_version: "{{ cluster_csi_install_chart_version }}"
+        chart_version: "{{ omit if '@sha256:' in cluster_csi_install_chart_ref else cluster_csi_install_chart_version }}"
         release_namespace: "{{ cluster_csi_install_guest_namespace }}"
         create_namespace: false
         wait: true

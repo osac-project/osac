@@ -3,7 +3,8 @@
 # workflow_dispatch for the commit that was approved, because the policy names this file for the suite
 # (`workflow: e2e-pr-vmaas.yml` in .github/e2e-policy.yml). It is a run of its own so that a failed VMaaS suite can be run
 # again at once (GitHub's "Re-run" of this run, or `/test vmaas`) without waiting for the CaaS and BMaaS suites. It does
-# what the `vmaas` job of e2e-pr.yml did: it calls e2e-vmaas-full-install.yml with the same arguments; nothing else runs here.
+# what the `vmaas` job of e2e-pr.yml did: it calls e2e-vmaas-full-install.yml with the same arguments, plus
+# `csi-driver-image`, which the `csi-driver-image` job decides from the commit's values schema.
 #
 # The inputs are given by the decision and checked by `verify` (osac-ci) against the pull request: anyone with write
 # access can start this workflow with any inputs, and the fork author and association, which decide whether a fork's code
@@ -61,14 +62,61 @@ jobs:
       sha: ${{ inputs.sha }}
       pr-number: ${{ inputs.pr-number }}
 
+  # The hub csi-driver install runs the chart of the commit under test, so the suite builds that commit's driver image
+  # too. This run comes from the default branch, and a commit not yet rebased has no aap.csiCharts.driver.image in its
+  # umbrella schema, which would reject the override: build it only when the schema has it. Reads the schema of the
+  # verified commit as data through the API; no pull request code is checked out or run. A run of its own ends by its
+  # own result, so a failed read fails the suite.
+  csi-driver-image:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      choice: ${{ steps.decide.outputs.choice }}
+    steps:
+      - name: Decide whether to build the csi-driver image
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ inputs.repo }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          SCHEMA_PATH=osac-installer/charts/osac/values.schema.json
+          # A transient API failure must not decide the components: retry, then fail.
+          for attempt in 1 2 3 4; do
+            if schema=$(gh api -H "Accept: application/vnd.github.raw+json" \
+                "repos/${REPO}/contents/${SCHEMA_PATH}?ref=${SHA}"); then
+              break
+            fi
+            if [[ "${attempt}" == 4 ]]; then
+              echo "::error::Could not read ${SCHEMA_PATH} of ${REPO}@${SHA}" >&2
+              exit 1
+            fi
+            sleep $((attempt * 2))
+          done
+          if ! accepts=$(jq '
+              if type != "object" then error("not a schema object") else . end
+              | (.properties.aap.properties.csiCharts.properties.driver.properties // {})
+              | has("image")' <<<"${schema}") || [[ "${accepts}" != true && "${accepts}" != false ]]; then
+            echo "::error::${SCHEMA_PATH} of ${REPO}@${SHA} is not a readable JSON schema" >&2
+            exit 1
+          fi
+          choice=skip
+          [[ "${accepts}" == true ]] && choice=build
+          echo "csi-driver image: ${choice}"
+          echo "choice=${choice}" >> "${GITHUB_OUTPUT}"
+
   # Named after the suite id of .github/e2e-policy.yml: the line of the suite follows the deepest job of this run.
   vmaas:
-    needs: verify
+    needs: [verify, csi-driver-image]
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/e2e-vmaas-full-install.yml
     with:
+      csi-driver-image: ${{ needs.csi-driver-image.outputs.choice }}
       tier: ${{ inputs.tier }}
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}

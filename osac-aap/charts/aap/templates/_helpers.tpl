@@ -474,6 +474,10 @@ groups whose jobs install them. Empty values are left out. Usage:
 {{- $charts := .Values.csiCharts | default dict -}}
 {{- $driver := $charts.driver | default dict -}}
 {{- $env := dict "OSAC_CSI_DRIVER_CHART_REF" ($driver.ref | default "") "OSAC_CSI_DRIVER_CHART_VERSION" ($driver.version | default "") -}}
+{{- $image := $driver.image | default dict -}}
+{{- $_ := set $env "OSAC_CSI_DRIVER_IMAGE_REPOSITORY" ($image.repository | default "") -}}
+{{- $_ = set $env "OSAC_CSI_DRIVER_IMAGE_TAG" ($image.tag | default "") -}}
+{{- $_ = set $env "OSAC_CSI_DRIVER_IMAGE_PULL_POLICY" ($image.pullPolicy | default "") -}}
 {{- if .backends -}}
 {{- $backends := $charts.backends | default dict -}}
 {{- $_ := set $env "OSAC_CSI_BACKENDS_CHART_REF" ($backends.ref | default "") -}}

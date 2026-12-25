@@ -77,6 +77,14 @@ csiCharts:
   driver:
     ref: oci://ghcr.io/osac-project/charts/csi-driver
     version: ""
+    # Optional image override for the hub VMaaS install (csi_driver_install)
+    # and the hosted-cluster install (cluster_csi_install). In the VMaaS one an
+    # empty field keeps the image the release already has (the chart's own on a
+    # first install), so clearing an override does not restore the chart's.
+    image:
+      repository: ""
+      tag: ""
+      pullPolicy: ""
   backends:
     ref: oci://ghcr.io/osac-project/charts/csi-backends
     version: ""

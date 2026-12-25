@@ -42,13 +42,12 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
 # CI overlay values files with their own separate floating image tag
 # overrides for mono-repo components (operator/aap/bmf/metering),
 # on top of the umbrella chart's own values.yaml. Not every file overrides
-# every component -- see stamp_ci_overlay_if_present.
+# every component -- see stamp_ci_overlay_if_present. Every *-ci profile is
+# matched, so E2E never runs a new one's floating images. The pattern expands
+# where this file is sourced: from the repository root, as prepare does.
 readonly NIGHTLY_CI_OVERLAY_VALUES=(
     osac-installer/values/dev/instance.yaml
-    osac-installer/values/vmaas-ci/instance.yaml
-    osac-installer/values/bmaas-ci/instance.yaml
-    osac-installer/values/full-ci/instance.yaml
-    osac-installer/values/full-ci/netris.yaml
+    osac-installer/values/*-ci/*.yaml
 )
 
 # Usage: append_chart_source <manifest_file> <chart_name> <version> [short_sha] [full_sha]
@@ -252,8 +251,8 @@ read_validated_chart_name() {
 # GitHub Actions OIDC identity (Fulcio/Rekor). Requires cosign already
 # installed on PATH and the calling job to grant permissions: id-token: write.
 # Digest is parsed straight from `helm push`'s own stdout ("Digest:
-# sha256:...") -- skopeo/crane-style inspection doesn't support Helm's OCI
-# artifact media type, so there's no simpler way to resolve it.
+# sha256:...") -- plain `skopeo inspect` rejects Helm's OCI artifact media
+# type; only `skopeo inspect --raw` reads it.
 push_and_sign_chart() {
     local chart_tgz="$1" chart_name="$2" oci_repo="$3"
     local output digest status=0
@@ -442,6 +441,54 @@ stamp_ci_overlay_if_present() {
     if yq -e "${yq_path}" "${values_yaml}" > /dev/null 2>&1; then
         VALUE="${new_value}" yq -i "${yq_path} = strenv(VALUE)" "${values_yaml}"
     fi
+}
+
+# Usage: stamp_ci_overlay_csi_charts <values_yaml> <driver_ref> <backends_ref> <version> <image_tag>
+# Sets the packaged CSI charts and the csi-driver image that E2E installs.
+stamp_ci_overlay_csi_charts() {
+    DRIVER_REF="$2" BACKENDS_REF="$3" CHART_VERSION="$4" IMAGE_TAG="$5" yq -i '
+        .aap.csiCharts.driver.ref = strenv(DRIVER_REF) |
+        .aap.csiCharts.driver.version = strenv(CHART_VERSION) |
+        .aap.csiCharts.driver.image.tag = strenv(IMAGE_TAG) |
+        .aap.csiCharts.backends.ref = strenv(BACKENDS_REF) |
+        .aap.csiCharts.backends.version = strenv(CHART_VERSION)' "$1"
+}
+
+# Usage: stage_chart <chart_dir> <staging_repo> <oci_repo> <tag>
+# Packages a chart, pushes it to <oci_repo> under <tag> and prints its
+# <repo>@sha256:<digest> reference. Helm installs that reference before the
+# chart's version exists as a tag, so a failed run leaves no release-looking
+# chart tag. helm push always tags with the version,
+# so the chart goes through <staging_repo>, a throwaway plain-HTTP registry.
+# Callers capture the output, where errexit is off: every step checks itself.
+stage_chart() {
+    local chart_dir="$1" staging_repo="$2" oci_repo="$3" tag="$4"
+    local name version package_dir staged digest
+    name=$(read_validated_chart_name "${chart_dir}") || return 1
+    version=$(yq -r '.version' "${chart_dir}/Chart.yaml") || return 1
+    package_dir=$(mktemp -d) || return 1
+    staged="docker://${staging_repo}/${name}:${version}"
+    {
+        helm package "${chart_dir}" --destination "${package_dir}" &&
+            helm push --plain-http "${package_dir}/${name}-${version}.tgz" "oci://${staging_repo}" &&
+            retry_command 60 10 skopeo copy --preserve-digests --src-tls-verify=false \
+                "${staged}" "docker://${oci_repo}/${name}:${tag}"
+    } >&2 || return 1
+    digest=$(skopeo inspect --raw --tls-verify=false "${staged}" | sha256sum | cut -d' ' -f1) || return 1
+    echo "${oci_repo}/${name}@sha256:${digest}"
+}
+
+# Usage: promote_chart <digest_ref> <version>
+# Tags the chart E2E installed (stage_chart's reference) with its version and
+# signs it. The digest does not change, so what ships is what was tested.
+# A tag left by an earlier attempt at the same version is overwritten, as helm
+# push does: only a version without a git tag is built, so it never shipped,
+# and refusing would block the retry of a release that failed after this step.
+promote_chart() {
+    local digest_ref="$1" version="$2"
+    retry_command 60 10 skopeo copy --preserve-digests \
+        "docker://${digest_ref}" "docker://${digest_ref%@*}:${version}" &&
+        retry_command 60 10 cosign sign --yes "${digest_ref}"
 }
 
 # Usage: _chart_slack_rank <chart_name>

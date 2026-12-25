@@ -37,31 +37,6 @@ var _ = Describe("SecurityGroups server", func() {
 	BeforeEach(func() {
 		var err error
 
-		// Create a default NetworkClass for tests:
-		ncDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-			SetLogger(logger).
-			SetTenancyLogic(tenancy).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-
-		nc := privatev1.NetworkClass_builder{
-			Id:            "default",
-			FabricManager: "ovn-kubernetes",
-			Metadata: privatev1.Metadata_builder{
-				Tenant: testTenant,
-			}.Build(),
-			Spec: privatev1.NetworkClassSpec_builder{AddressPlan: fixtureAddressPlan()}.Build(),
-			Status: privatev1.NetworkClassStatus_builder{
-				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			}.Build(),
-		}.Build()
-
-		createNCResponse, err := ncDao.Create().
-			SetObject(nc).
-			Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(createNCResponse.GetObject().GetId()).To(Equal("default"))
-
 		// Create a default VirtualNetwork for tests:
 		vnDao, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 			SetLogger(logger).
@@ -941,21 +916,6 @@ var _ = Describe("SecurityGroups server", func() {
 			private *PrivateSecurityGroupsServer
 		)
 
-		// setCapability records status.security_group_icmp on the deployment NetworkClass; nil clears it.
-		setCapability := func(value *bool) {
-			classes := fixtureDAO[*privatev1.NetworkClass]()
-			response, err := classes.Get().SetId("default").Do(ctx)
-			ExpectWithOffset(1, err).ToNot(HaveOccurred())
-			object := response.GetObject()
-			if value == nil {
-				object.GetStatus().ClearSecurityGroupIcmp()
-			} else {
-				object.GetStatus().SetSecurityGroupIcmp(*value)
-			}
-			_, err = classes.Update().SetObject(object).Do(ctx)
-			ExpectWithOffset(1, err).ToNot(HaveOccurred())
-		}
-
 		newPrivate := func(settings NetworkingSettings) *PrivateSecurityGroupsServer {
 			result, err := NewPrivateSecurityGroupsServer().
 				SetLogger(logger).
@@ -1021,43 +981,41 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err = groups.Update().SetObject(object).Do(ctx)
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
-		BeforeEach(func() {
+		// setCapability rebuilds the servers for an installation whose network managers can or cannot apply icmp rules.
+		setCapability := func(value bool) {
+			settings := DefaultNetworkingSettings()
+			settings.Networking.SecurityGroupICMP = value
 			var err error
 			server, err = NewSecurityGroupsServer().
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
+				SetNetworkingSettings(settings).
 				Build()
-			Expect(err).ToNot(HaveOccurred())
-			private = newPrivate(DefaultNetworkingSettings())
-		})
+			ExpectWithOffset(1, err).ToNot(HaveOccurred())
+			private = newPrivate(settings)
+		}
 
 		DescribeTable("acceptsICMPRules",
-			func(status *privatev1.NetworkClassStatus, provisioningEnabled, want bool) {
-				Expect(acceptsICMPRules(status, provisioningEnabled)).To(Equal(want))
+			func(provisioningEnabled, capability, want bool) {
+				settings := NetworkingSettings{ProvisioningEnabled: provisioningEnabled}
+				settings.Networking.SecurityGroupICMP = capability
+				Expect(settings.acceptsICMPRules()).To(Equal(want))
 			},
-			Entry("true with provisioning enabled",
-				privatev1.NetworkClassStatus_builder{SecurityGroupIcmp: new(true)}.Build(), true, true),
-			Entry("true with provisioning disabled",
-				privatev1.NetworkClassStatus_builder{SecurityGroupIcmp: new(true)}.Build(), false, true),
-			Entry("false with provisioning enabled",
-				privatev1.NetworkClassStatus_builder{SecurityGroupIcmp: new(false)}.Build(), true, false),
-			Entry("false with provisioning disabled",
-				privatev1.NetworkClassStatus_builder{SecurityGroupIcmp: new(false)}.Build(), false, false),
-			Entry("unset with provisioning disabled", &privatev1.NetworkClassStatus{}, false, true),
-			Entry("unset with provisioning enabled", &privatev1.NetworkClassStatus{}, true, false),
-			Entry("a nil status with provisioning enabled", nil, true, false),
+			Entry("supported", true, true, true),
+			Entry("not supported", true, false, false),
+			Entry("not supported with provisioning disabled: the rules are only stored", false, false, true),
 		)
 
 		It("rejects an ingress icmp rule on create with the rule's index", func() {
-			setCapability(new(false))
+			setCapability(false)
 			_, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{tcp(), icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(ingressMessage))
 		})
 
 		It("rejects an egress icmp rule on create", func() {
-			setCapability(new(false))
+			setCapability(false)
 			_, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{tcp()},
 				[]*publicv1.SecurityRule{icmp()})
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
@@ -1065,7 +1023,7 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("rejects through the private Create", func() {
-			setCapability(new(false))
+			setCapability(false)
 			_, err := private.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
 				Object: privatev1.SecurityGroup_builder{
 					Metadata: privatev1.Metadata_builder{Name: "private-icmp", Tenant: testTenant}.Build(),
@@ -1082,21 +1040,14 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("creates an icmp rule when the capability is true", func() {
-			setCapability(new(true))
+			setCapability(true)
 			response, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(stored(response.GetObject().GetId()).GetSpec().GetIngress()[0].GetProtocol()).
 				To(Equal(privatev1.Protocol_PROTOCOL_ICMP))
 		})
 
-		It("fails closed on a NetworkClass without the field", func() {
-			setCapability(nil)
-			_, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-		})
-
 		It("stores icmp rules with provider networking disabled", func() {
-			setCapability(nil)
 			disabled := NetworkingSettings{ProvisioningEnabled: false}
 			disabledServer, err := NewSecurityGroupsServer().
 				SetLogger(logger).
@@ -1156,29 +1107,21 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("accepts protocol all without the capability", func() {
-			setCapability(new(false))
+			setCapability(false)
 			_, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{all()},
 				[]*publicv1.SecurityRule{all()})
 			Expect(err).ToNot(HaveOccurred())
 		})
 
 		It("keeps the parent VirtualNetwork error first", func() {
-			setCapability(new(false))
+			setCapability(false)
 			_, err := publicCreate(server, "missing-network", []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("does not exist"))
 		})
 
-		It("fails with FailedPrecondition without a NetworkClass", func() {
-			_, err := fixtureDAO[*privatev1.NetworkClass]().Delete().SetId("default").Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			_, err = publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			Expect(grpcstatus.Convert(err).Message()).To(Equal("no NetworkClass is configured"))
-		})
-
 		It("rejects a rule update adding icmp and leaves the group unchanged", func() {
-			setCapability(new(false))
+			setCapability(false)
 			created, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{all()}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			id := created.GetObject().GetId()
@@ -1196,12 +1139,12 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("rejects an update keeping a stored icmp rule", func() {
-			setCapability(new(true))
+			setCapability(true)
 			created, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			id := created.GetObject().GetId()
 			setState(id, privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED)
-			setCapability(new(false))
+			setCapability(false)
 
 			err = publicUpdate(id, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
@@ -1209,12 +1152,12 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("accepts an update replacing a stored icmp rule with all", func() {
-			setCapability(new(true))
+			setCapability(true)
 			created, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			id := created.GetObject().GetId()
 			setState(id, privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED)
-			setCapability(new(false))
+			setCapability(false)
 
 			Expect(publicUpdate(id, []*publicv1.SecurityRule{all()}, nil)).To(Succeed())
 			after := stored(id)
@@ -1223,11 +1166,11 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("keeps status updates, get and delete working on a stored icmp group", func() {
-			setCapability(new(true))
+			setCapability(true)
 			created, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			id := created.GetObject().GetId()
-			setCapability(new(false))
+			setCapability(false)
 
 			Expect(stored(id).GetSpec().GetIngress()[0].GetProtocol()).To(Equal(privatev1.Protocol_PROTOCOL_ICMP))
 			_, err = private.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{
@@ -1246,57 +1189,6 @@ var _ = Describe("SecurityGroups server", func() {
 			Expect(deleted).ToNot(BeNil())
 			Expect(deleted.GetId()).To(Equal(id))
 			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
-		})
-
-		It("round-trips false and clears the field through NetworkClasses.Update", func() {
-			// The shared fixture class is not valid for a validated private update, so replace it.
-			fixtures := fixtureDAO[*privatev1.NetworkClass]()
-			_, err := fixtures.Delete().SetId("default").Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			created, err := fixtures.Create().SetObject(privatev1.NetworkClass_builder{
-				Id:            "round-trip",
-				FabricManager: "netris",
-				Metadata:      privatev1.Metadata_builder{Name: "round-trip", Tenant: testTenant}.Build(),
-				Spec: privatev1.NetworkClassSpec_builder{
-					AddressPlan:             fixtureAddressPlan(),
-					ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
-					Defaults: privatev1.NetworkDefaults_builder{
-						VirtualNetworkIpv4Cidr: "10.0.0.0/16", SubnetIpv4Cidr: "10.0.0.0/24",
-					}.Build(),
-				}.Build(),
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-				}.Build(),
-			}.Build()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			classID := created.GetObject().GetId()
-
-			classes, err := NewPrivateNetworkClassesServer().
-				SetLogger(logger).
-				SetAttributionLogic(attribution).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-			mask := &fieldmaskpb.FieldMask{Paths: []string{"status.security_group_icmp"}}
-			update := func(status *privatev1.NetworkClassStatus) {
-				_, err := classes.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-					Object:     privatev1.NetworkClass_builder{Id: classID, Status: status}.Build(),
-					UpdateMask: mask,
-				}.Build())
-				ExpectWithOffset(1, err).ToNot(HaveOccurred())
-			}
-			read := func() *privatev1.NetworkClassStatus {
-				response, err := classes.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: classID}.Build())
-				ExpectWithOffset(1, err).ToNot(HaveOccurred())
-				return response.GetObject().GetStatus()
-			}
-
-			update(privatev1.NetworkClassStatus_builder{SecurityGroupIcmp: new(false)}.Build())
-			Expect(read().HasSecurityGroupIcmp()).To(BeTrue())
-			Expect(read().GetSecurityGroupIcmp()).To(BeFalse())
-
-			update(&privatev1.NetworkClassStatus{})
-			Expect(read().HasSecurityGroupIcmp()).To(BeFalse())
 		})
 	})
 })

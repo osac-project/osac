@@ -40,7 +40,6 @@ var _ = Describe("Networking tenant isolation", Label("area:networking"), func()
 		ctx context.Context
 
 		tenantsClient         privatev1.TenantsClient
-		networkClassesClient  privatev1.NetworkClassesClient
 		virtualNetworksClient privatev1.VirtualNetworksClient
 		subnetsClient         privatev1.SubnetsClient
 		securityGroupsClient  privatev1.SecurityGroupsClient
@@ -52,16 +51,14 @@ var _ = Describe("Networking tenant isolation", Label("area:networking"), func()
 		templatesClient       privatev1.ClusterTemplatesClient
 		clustersClient        privatev1.ClustersClient
 
-		tenantAName    string
-		tenantBName    string
-		networkClassId string
+		tenantAName string
+		tenantBName string
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
 
 		tenantsClient = privatev1.NewTenantsClient(tool.InternalView().AdminConn())
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
 		subnetsClient = privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
 		securityGroupsClient = privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
@@ -87,29 +84,6 @@ var _ = Describe("Networking tenant isolation", Label("area:networking"), func()
 			deleteTenant(cleanupCtx, tenantsClient, projectsClient, tenantBID, tenantBName)
 			deleteTenant(cleanupCtx, tenantsClient, projectsClient, tenantAID, tenantAName)
 		})
-
-		ncResp, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassId = ncResp.GetObject().GetId()
-		DeferCleanup(func(cleanupCtx context.Context) {
-			Expect(cleanupNetworkClassFixture(cleanupCtx, networkClassesClient, networkClassId)).To(Succeed())
-		})
-
-		// NetworkClass reconciliation can update the object after Create returns.
-		// Fetch the current version before setting the simulated Ready status.
-		err = updateNetworkClassStatusWithRetry(ctx, networkClassesClient, networkClassId, privatev1.NetworkClassStatus_builder{
-			State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			Hub:   hubId,
-		}.Build(), &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.hub"}})
-		Expect(err).ToNot(HaveOccurred())
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassId,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
 	})
 
 	createReadyVirtualNetwork := func(tenant, ipv4Cidr string) string {
@@ -283,7 +257,7 @@ var _ = Describe("Networking tenant isolation", Label("area:networking"), func()
 		})
 
 		clusterID := fmt.Sprintf("cluster-%s", uuid.New())
-		network := createNetworkInClassFixture(ctx, tenant, "", networkClassId)
+		network := createNetworkFixture(ctx, tenant, "")
 		_, err = clustersClient.Create(ctx, privatev1.ClustersCreateRequest_builder{
 			Object: privatev1.Cluster_builder{
 				Id: clusterID,

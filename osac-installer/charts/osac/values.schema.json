@@ -690,9 +690,6 @@
             "enabled": {
               "type": "boolean"
             },
-            "capabilitiesSyncInterval": {
-              "type": "string"
-            },
             "fabricManagers": {
               "type": "object",
               "additionalProperties": {
@@ -3198,7 +3195,7 @@
     },
     "globalNetworking": {
       "type": "object",
-      "description": "Networking installation settings shared by the osac chart and its subcharts. The installer's NetworkClass step creates the NetworkClass from fabricManager, k8sManager and networkClass; none of them, addressPlan included, can change after installation.",
+      "description": "Networking installation settings shared by the osac chart and its subcharts. fabricManager, k8sManager and networkClass cannot change after installation, addressPlan included.",
       "properties": {
         "caBundle": {
           "type": "object",
@@ -3251,13 +3248,17 @@
           ],
           "default": ""
         },
+        "securityGroupICMP": {
+          "type": "boolean",
+          "description": "Whether SecurityGroup rules can use protocol ICMP. Leave it unset with the netris or agentless_net Fabric Manager, or with a k8sManager: the chart derives it. Set it to true when the registration of another Fabric Manager declares security_group_icmp. It cannot be true with a k8sManager. With false, the API rejects ICMP rules."
+        },
         "kubernetesOnly": {
           "type": "object",
           "description": "Settings of the Kubernetes-only profile: an empty fabricManager with k8sManager k8s_only. The chart rejects this section in any other profile, and it rejects BMaaS or CaaS in this one. The profile uses the management hub as its only VM-hosting cluster.",
           "properties": {
             "externalIPProtocolPorts": {
               "type": "array",
-              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. The Kubernetes-only profile defaults to TCP/22. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
+              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. The chart validates the list; no component reads it until standalone ExternalIPs are available (OSAC-7850). A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
               "minItems": 1,
               "maxItems": 64,
               "uniqueItems": true,
@@ -3296,7 +3297,7 @@
         },
         "networkClass": {
           "type": "object",
-          "description": "NetworkClass values. defaults and eastWestCapabilities cannot change after installation.",
+          "description": "Tenant networking defaults, address plan and east-west capability. defaults and eastWestCapabilities cannot change after installation.",
           "properties": {
             "defaults": {
               "type": "object",

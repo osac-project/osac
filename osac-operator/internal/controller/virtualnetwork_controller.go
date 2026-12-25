@@ -31,13 +31,24 @@ import (
 
 // VirtualNetworkReconciler runs the VirtualNetwork tasks (contract §4.10):
 // Fabric create_virtual_network, then Kubernetes create_virtual_network when
-// the NetworkClass selects a Kubernetes Manager; delete in reverse order once
+// a Kubernetes Manager is configured; delete in reverse order once
 // every child is gone.
 type VirtualNetworkReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
 	NetworkingNamespace string
+	// Managers resolves the installation's network managers.
+	Managers *ManagerResolver
 }
+
+// vmClusterAnnotation names the registered management hub that hosts
+// VM-targeted networking. Fulfillment writes it once, when it creates the
+// VirtualNetwork CR; a standalone installation forwards it as cluster.id to
+// every Kubernetes Manager task.
+const vmClusterAnnotation = osacPrefix + "/vm-cluster"
+
+const msgNoVMCluster = "a VirtualNetwork without a Fabric Manager needs the " + vmClusterAnnotation +
+	" annotation: it names the hub whose credential runs the Kubernetes Manager tasks"
 
 // Reconcile advances the create or delete of a VirtualNetwork.
 func (r *VirtualNetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -53,16 +64,21 @@ func (r *VirtualNetworkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 func (r *VirtualNetworkReconciler) create(ctx context.Context, vn *v1alpha1.VirtualNetwork) (ctrl.Result, error) {
 	if vn.Status.NetworkManagers == nil {
-		nc, err := readyNetworkClass(ctx, r.Client, vn.Namespace, r.Engine.ProvisioningEnabled())
+		res, err := r.Managers.Resolve(ctx)
 		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if nc == nil {
-			networktask.SetProgressing(vn, msgWaitingForNetworkClass)
+			networktask.SetProgressing(vn, waitingForManagers(err))
 			return waitResult(), nil
 		}
-		copyManagers(vn, nc.Status.NetworkManagers, false)
-		vn.Status.NetworkType = nc.Status.NetworkType
+		vmCluster := vn.Annotations[vmClusterAnnotation]
+		if res.Kubernetes != nil && res.Fabric == nil && vmCluster == "" {
+			// Every task of a standalone installation runs with a hub's
+			// credential, so a job without the hub would have no cluster.id. The
+			// annotation is immutable: it cannot appear later.
+			networktask.SetFailed(vn, msgNoVMCluster)
+			return ctrl.Result{}, nil
+		}
+		copyManagers(vn, managersOf(res, vmCluster), false)
+		vn.Status.NetworkType = v1alpha1.NetworkType(res.NetworkType)
 	}
 	input, store, err := inputOf(vn, func() (map[string]any, error) {
 		resource, err := networktask.Snapshot(vn, kindVirtualNetwork, vn.Spec, "ipv4Cidr")
@@ -105,14 +121,14 @@ func (r *VirtualNetworkReconciler) create(ctx context.Context, vn *v1alpha1.Virt
 				}
 				return nil
 			}
-			// A standalone NetworkClass has no Fabric Manager, so the
+			// A standalone installation has no Fabric Manager, so the
 			// Kubernetes create is the only one that runs.
 			return req, hasFabric(vn)
 		},
 		func() (networktask.Request, bool) {
 			req := taskRequest(vn, kindVirtualNetwork, networktask.CreateVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, input)
 			// The Fabric create stores the input before the first status write.
-			// A standalone NetworkClass runs no Fabric create, so this one does.
+			// A standalone installation runs no Fabric create, so this one does.
 			if !hasFabric(vn) {
 				req.BeforeLaunch = store
 			}
@@ -189,8 +205,9 @@ func (r *VirtualNetworkReconciler) hasChildren(ctx context.Context, namespace, i
 	return false, nil
 }
 
-// SetupWithManager registers the controller. NetworkClass events re-queue
-// waiting VirtualNetworks; child events re-queue a VirtualNetwork being deleted.
+// SetupWithManager registers the controller. Manager registration events
+// re-queue VirtualNetworks waiting for managers; child events re-queue a
+// VirtualNetwork being deleted.
 func (r *VirtualNetworkReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	localMgr := mgr.GetLocalManager()
 	if localMgr == nil {
@@ -204,12 +221,15 @@ func (r *VirtualNetworkReconciler) SetupWithManager(mgr mcmanager.Manager) error
 			return obj.GetLabels()[osacVirtualNetworkIDLabel] == vnID(trigger)
 		}
 	}
-	return ctrl.NewControllerManagedBy(localMgr).
+	b, err := r.Managers.watchRegistrations(localMgr, ctrl.NewControllerManagedBy(localMgr).
 		Named("virtualnetwork").
-		For(&v1alpha1.VirtualNetwork{}, inNamespace).
-		Watches(&v1alpha1.NetworkClass{}, enqueueWhere(r.Client, ns, vnList, func(obj, _ client.Object) bool {
-			return obj.(*v1alpha1.VirtualNetwork).Status.NetworkManagers == nil
-		}), inNamespace).
+		For(&v1alpha1.VirtualNetwork{}, inNamespace), r.Client, ns, vnList, func(obj client.Object) bool {
+		return obj.(*v1alpha1.VirtualNetwork).Status.NetworkManagers == nil
+	})
+	if err != nil {
+		return err
+	}
+	return b.
 		Watches(&v1alpha1.Subnet{}, enqueueWhere(r.Client, ns, vnList, parentOf(func(o client.Object) string {
 			return o.(*v1alpha1.Subnet).Spec.VirtualNetwork
 		})), inNamespace).

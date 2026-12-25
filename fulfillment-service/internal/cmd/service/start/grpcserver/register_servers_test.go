@@ -847,8 +847,9 @@ func isSingularMessage(field protoreflect.FieldDescriptor) bool {
 
 // findPublicListMethod finds the service in osac.public.v1 whose List method's output has an 'items' field whose
 // element type is publicDesc. Matching by the items element type (rather than constructing a method path from the
-// message name) is required because pluralization isn't uniform — for example NetworkClass's service is
-// NetworkClasses, not NetworkClasss.
+// message name) is required because pluralization isn't uniform — for example
+// NotificationSubscriptionDelivery's service is NotificationSubscriptionDeliveries, not
+// NotificationSubscriptionDeliverys.
 func findPublicListMethod(publicDesc protoreflect.MessageDescriptor) (methodPath string,
 	requestDesc, responseDesc protoreflect.MessageDescriptor, filterField protoreflect.FieldDescriptor, found bool) {
 	protoregistry.GlobalFiles.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
@@ -1081,7 +1082,6 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.VirtualNetworks",
 		"osac.private.v1.Subnets",
 		"osac.private.v1.SecurityGroups",
-		"osac.private.v1.NetworkClasses",
 		"osac.private.v1.Roles",
 		"osac.private.v1.RoleBindings",
 		"osac.private.v1.ServiceAccounts",

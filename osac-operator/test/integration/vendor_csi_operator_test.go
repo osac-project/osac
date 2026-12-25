@@ -327,7 +327,7 @@ spec:
       args:
         - |
           until test -x /work/server; do sleep 1; done
-          exec /work/server --nfs-csi --networking-provisioning-enabled=false \
+          exec /work/server --nfs-csi \
             --issuer-url=https://%[3]s:8443/realms/osac
       readinessProbe:
         httpGet: {path: /healthz, port: 8080}

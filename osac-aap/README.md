@@ -18,7 +18,7 @@ User ─► fulfillment-service (API) ─► osac-operator (watches K8s CRs) ─
 
 1. **[fulfillment-service](https://github.com/osac-project/fulfillment-service)** —
    The backend API that users interact with. It exposes available resource types
-   (NetworkClasses, ComputeClasses, ClusterTemplates) that are auto-discovered
+   (ComputeClasses, ClusterTemplates) that are auto-discovered
    from this repo.
 2. **[osac-operator](https://github.com/osac-project/osac-operator)** —
    A Kubernetes operator that watches Custom Resources (VirtualNetwork, Subnet,
@@ -169,11 +169,11 @@ the database alone loses ownership/allocation records and can orphan VLANs,
 namespaces and dnsmasq processes; a fresh allocator may then reuse live IDs.
 This is a manual, lab-only reset procedure, not an in-place upgrade path.
 
-Existing labs must also plan a coordinated registration/NetworkClass replacement
-or reinstall to pick up `security_group_icmp`: the AgentlessNet registration
-ConfigMap is immutable, and the operator derives capabilities only until the
-NetworkClass first becomes READY. A Helm upgrade alone cannot refresh this
-capability on an existing READY class; respect dependency guards and the manual
+Existing labs must also plan a coordinated registration replacement or
+reinstall to pick up `security_group_icmp`: the AgentlessNet registration
+ConfigMap is immutable, and the operator caches its resolution for the process
+lifetime. A Helm upgrade alone cannot refresh this capability on existing
+resources; respect dependency guards and the manual
 cleanup above rather than deleting live resources indiscriminately.
 
 AgentlessNet ExternalIPPool and ExternalIP jobs use the same inventory and
@@ -399,7 +399,7 @@ capabilities:
 ```
 
 Network roles declare their dispatcher identity for the operator. The installer
-owns NetworkClass creation; `agentless_net` is selected through the installer
+selects the managers; `agentless_net` is selected through the installer
 [overlay instructions](../osac-installer/docs/network-backend.md)
 and is not published as a ComputeClass. The generic
 resource playbooks then include the selected role without changing the API.

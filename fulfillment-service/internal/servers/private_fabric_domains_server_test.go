@@ -30,7 +30,8 @@ var _ = Describe("Private fabric domains server", func() {
 
 	BeforeEach(func() {
 		var err error
-		server, err = NewPrivateFabricDomainsServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		server, err = NewPrivateFabricDomainsServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+			SetNetworkingSettings(fixtureNetworkingSettings()).Build()
 		Expect(err).ToNot(HaveOccurred())
 		object = privatev1.FabricDomain_builder{
 			Metadata: privatev1.Metadata_builder{Name: "test-domain", Project: "project-a"}.Build(),
@@ -41,26 +42,9 @@ var _ = Describe("Private fabric domains server", func() {
 		}.Build()
 	})
 
-	seedNetwork := func(ethernet bool) {
+	seedNetwork := func() {
 		seedProject("project-a")
-		_, err := fixtureDAO[*privatev1.NetworkClass]().Create().SetObject(privatev1.NetworkClass_builder{
-			Id:            "test-class",
-			Metadata:      privatev1.Metadata_builder{Name: "test-class", Tenant: auth.SharedTenant}.Build(),
-			Title:         "OSAC NetworkClass",
-			FabricManager: "netris",
-			Spec: privatev1.NetworkClassSpec_builder{
-				EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
-					SupportsEastWestEthernet: ethernet,
-				}.Build(),
-				AddressPlan: fixtureAddressPlan(),
-			}.Build(),
-			Status: privatev1.NetworkClassStatus_builder{
-				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-				Hub:   "hub-a",
-			}.Build(),
-		}.Build()).Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		_, err = fixtureDAO[*privatev1.VirtualNetwork]().Create().SetObject(privatev1.VirtualNetwork_builder{
+		_, err := fixtureDAO[*privatev1.VirtualNetwork]().Create().SetObject(privatev1.VirtualNetwork_builder{
 			Id: "test-network",
 			Metadata: privatev1.Metadata_builder{
 				Name: "test-network", Tenant: testTenant, Project: "project-a", Finalizers: []string{"test/cleanup"},
@@ -83,7 +67,7 @@ var _ = Describe("Private fabric domains server", func() {
 	}
 
 	It("creates an Ethernet domain", func() {
-		seedNetwork(true)
+		seedNetwork()
 		response, err := server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(response.GetObject().GetSpec().GetServers()).To(Equal([]string{"server-a"}))
@@ -93,7 +77,7 @@ var _ = Describe("Private fabric domains server", func() {
 
 	Describe("BMI host validation", func() {
 		BeforeEach(func() {
-			seedNetwork(true)
+			seedNetwork()
 		})
 
 		It("rejects a server that is not a same-tenant BMI host", func() {
@@ -208,7 +192,7 @@ var _ = Describe("Private fabric domains server", func() {
 				SetTenancyLogic(tenancy).
 				Build()
 			Expect(err).NotTo(HaveOccurred())
-			seedNetwork(true)
+			seedNetwork()
 		})
 
 		It("blocks deletion while an active FabricDomain references the assigned host", func() {
@@ -366,15 +350,24 @@ var _ = Describe("Private fabric domains server", func() {
 		})
 	})
 
-	It("requires the NetworkClass Ethernet capability", func() {
-		seedNetwork(false)
-		_, err := server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
+	It("requires the east-west Ethernet setting", func() {
+		seedNetwork()
+		settings := fixtureNetworkingSettings()
+		settings.Networking.EastWestEthernet = false
+		server, err := NewPrivateFabricDomainsServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			SetNetworkingSettings(settings).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		_, err = server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-		Expect(err).To(MatchError(ContainSubstring("supports_east_west_ethernet")))
+		Expect(err).To(MatchError(ContainSubstring("eastWestCapabilities.supportsEastWestEthernet")))
 	})
 
 	It("requires BMaaS", func() {
-		seedNetwork(true)
+		seedNetwork()
 		disabled, err := NewPrivateFabricDomainsServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
@@ -417,7 +410,7 @@ var _ = Describe("Private fabric domains server", func() {
 	})
 
 	It("rejects a servers change", func() {
-		seedNetwork(true)
+		seedNetwork()
 		created, err := server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		_, err = server.Update(ctx, privatev1.FabricDomainsUpdateRequest_builder{
@@ -432,7 +425,7 @@ var _ = Describe("Private fabric domains server", func() {
 	})
 
 	DescribeTable("retains immutable and nonempty update validation", func(path string) {
-		seedNetwork(true)
+		seedNetwork()
 		created, err := server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		_, err = server.Update(ctx, privatev1.FabricDomainsUpdateRequest_builder{
@@ -448,7 +441,7 @@ var _ = Describe("Private fabric domains server", func() {
 	)
 
 	It("allows the fulfillment controller to update FabricDomain-owned status", func() {
-		seedNetwork(true)
+		seedNetwork()
 		created, err := server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
 		Expect(err).NotTo(HaveOccurred())
 
@@ -514,7 +507,7 @@ var _ = Describe("Private fabric domains server", func() {
 	})
 
 	DescribeTable("serializes FabricDomain creation and BMI deletion", func(createFirst bool) {
-		seedNetwork(true)
+		seedNetwork()
 		bmiServer, err := NewPrivateBareMetalInstancesServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
@@ -585,7 +578,7 @@ var _ = Describe("Private fabric domains server", func() {
 			var err error
 			vnServer, err = NewPrivateVirtualNetworksServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
-			seedNetwork(true)
+			seedNetwork()
 		})
 
 		It("rejects a cross-tenant VN even with administrator visibility", func() {

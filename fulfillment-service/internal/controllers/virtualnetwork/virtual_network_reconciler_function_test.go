@@ -140,9 +140,9 @@ func newTaskForDelete(virtualNetworkID, hubID string, hubCache controllers.HubCa
 	}.Build()
 
 	f := &function{
-		logger:              logger,
-		hubCache:            hubCache,
-		networkingHubReader: &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs},
+		logger:     logger,
+		hubCache:   hubCache,
+		hubsClient: (&fakeHub{}).hubs(),
 	}
 
 	return &task{
@@ -151,19 +151,51 @@ func newTaskForDelete(virtualNetworkID, hubID string, hubCache controllers.HubCa
 	}
 }
 
-type fakeNetworkingHubReader struct {
-	result controllers.NetworkingHub
-	err    error
-	calls  int
+// fakeHub is a Hub registry with at most one Hub. It provides the Hubs client and the Hub cache.
+type fakeHub struct {
+	id        string
+	namespace string
+	name      string
+	client    clnt.Client
+	listErr   error
+	getErr    error
 }
 
-func (f *fakeNetworkingHubReader) Resolve(context.Context) (controllers.NetworkingHubResolution, error) {
-	f.calls++
-	return controllers.NetworkingHubResolution{
-		NetworkingHub: f.result,
-		HubID:         f.result.ID,
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-	}, f.err
+func (f *fakeHub) hubs() privatev1.HubsClient { return fakeHubsClient{hub: f} }
+
+func (f *fakeHub) cache() controllers.HubCache { return fakeHubCache{f} }
+
+type fakeHubsClient struct {
+	privatev1.HubsClient
+	hub *fakeHub
+}
+
+func (f fakeHubsClient) List(context.Context, *privatev1.HubsListRequest,
+	...grpc.CallOption) (*privatev1.HubsListResponse, error) {
+	if f.hub.listErr != nil {
+		return nil, f.hub.listErr
+	}
+	var items []*privatev1.Hub
+	if f.hub.id != "" {
+		items = append(items, privatev1.Hub_builder{Id: f.hub.id}.Build())
+	}
+	return privatev1.HubsListResponse_builder{Items: items}.Build(), nil
+}
+
+type fakeHubCache struct{ hub *fakeHub }
+
+func (f fakeHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if f.hub.getErr != nil {
+		return nil, f.hub.getErr
+	}
+	if id != f.hub.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Name: f.hub.name, Namespace: f.hub.namespace, Client: f.hub.client}, nil
+}
+
+func readyHub(id, namespace string, client clnt.Client) *fakeHub {
+	return &fakeHub{id: id, namespace: namespace, client: client}
 }
 
 var _ = Describe("delete", func() {
@@ -557,11 +589,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := &fakeNetworkingHubReader{result: controllers.NetworkingHub{
-			ID:        hubID,
-			Namespace: hubNamespace,
-			Client:    fakeClient,
-		}}
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		vnClient := NewMockVirtualNetworksClient(ctrl)
 		vnClient.EXPECT().
@@ -586,13 +614,12 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                logger,
 			virtualNetworksClient: vnClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        masks.NewCalculator().Build(),
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, vn)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.calls).To(Equal(1))
 		Expect(vn.GetStatus().GetHub()).To(Equal(hubID))
 
 		list := &osacv1alpha1.VirtualNetworkList{}
@@ -607,14 +634,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs}
-
-		vnClient := NewMockVirtualNetworksClient(ctrl)
-		vnClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, req *privatev1.VirtualNetworksUpdateRequest, opts ...grpc.CallOption) (*privatev1.VirtualNetworksUpdateResponse, error) {
-				return &privatev1.VirtualNetworksUpdateResponse{Object: req.GetObject()}, nil
-			})
+		resolver := &fakeHub{}
 
 		vn := privatev1.VirtualNetwork_builder{
 			Id: virtualNetworkID,
@@ -630,17 +650,14 @@ var _ = Describe("hub persistence", func() {
 		}.Build()
 
 		f := &function{
-			logger:                logger,
-			virtualNetworksClient: vnClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        masks.NewCalculator().Build(),
+			logger:   logger,
+			hubCache: resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, vn)
-		Expect(errors.Is(err, controllers.ErrNoNetworkingHubs)).To(BeTrue())
-		Expect(vn.GetStatus().GetState()).To(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_PENDING))
+		Expect(err).To(MatchError(ContainSubstring("there are no hubs")))
 		Expect(vn.GetStatus().GetHub()).To(BeEmpty())
-		Expect(vn.GetStatus().GetMessage()).To(ContainSubstring(controllers.ErrNoNetworkingHubs.Error()))
 		var retryable interface{ RequeueAfter() time.Duration }
 		Expect(errors.As(err, &retryable)).To(BeTrue())
 		Expect(retryable.RequeueAfter()).To(Equal(hubResolutionRetryDelay))
@@ -656,11 +673,7 @@ var _ = Describe("hub persistence", func() {
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		resolver := &fakeNetworkingHubReader{result: controllers.NetworkingHub{
-			ID:        hubID,
-			Namespace: hubNamespace,
-			Client:    fakeClient,
-		}}
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		vnClient := NewMockVirtualNetworksClient(ctrl)
 		vnClient.EXPECT().
@@ -686,13 +699,12 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                logger,
 			virtualNetworksClient: vnClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, vn)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.calls).To(Equal(1))
 
 		list := &osacv1alpha1.VirtualNetworkList{}
 		err = fakeClient.List(ctx, list)
@@ -701,17 +713,49 @@ var _ = Describe("hub persistence", func() {
 		Expect(list.Items[0].Namespace).To(Equal(hubNamespace))
 	})
 
+	It("records the hub name on the CR at create and does not add it later", func() {
+		scheme := runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		newTask := func(hub *fakeHub) *task {
+			return &task{
+				r: &function{logger: logger, hubsClient: hub.hubs(), hubCache: hub.cache()},
+				virtualNetwork: privatev1.VirtualNetwork_builder{
+					Id: virtualNetworkID,
+					Metadata: privatev1.Metadata_builder{
+						Finalizers: []string{finalizers.Controller},
+						Tenant:     tenantName,
+					}.Build(),
+					Spec: privatev1.VirtualNetworkSpec_builder{}.Build(),
+				}.Build(),
+			}
+		}
+		annotationsOf := func(client clnt.Client) map[string]string {
+			list := &osacv1alpha1.VirtualNetworkList{}
+			Expect(client.List(ctx, list)).To(Succeed())
+			Expect(list.Items).To(HaveLen(1))
+			return list.Items[0].Annotations
+		}
+
+		hub := readyHub(hubID, hubNamespace, fake.NewClientBuilder().WithScheme(scheme).Build())
+		hub.name = "hub-a"
+		Expect(newTask(hub).update(ctx)).To(Succeed())
+		Expect(annotationsOf(hub.client)).To(HaveKeyWithValue(labels.VMCluster, "hub-a"))
+
+		By("updating a CR created without the annotation: it is immutable, so it stays unset")
+		hub = readyHub(hubID, hubNamespace, fake.NewClientBuilder().WithScheme(scheme).
+			WithObjects(newVirtualNetworkCR(virtualNetworkID, hubNamespace, "vn-existing", nil)).Build())
+		hub.name = "hub-a"
+		Expect(newTask(hub).update(ctx)).To(Succeed())
+		Expect(annotationsOf(hub.client)).ToNot(HaveKey(labels.VMCluster))
+	})
+
 	DescribeTable("creates the CR, persists the hub and preserves subsequent READY feedback", func(initialStatus *privatev1.VirtualNetworkStatus, expectedMask string) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := &fakeNetworkingHubReader{result: controllers.NetworkingHub{
-			ID:        hubID,
-			Namespace: hubNamespace,
-			Client:    fakeClient,
-		}}
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		updates := 0
 		vnClient := NewMockVirtualNetworksClient(ctrl)
 		vnClient.EXPECT().
@@ -740,8 +784,8 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                logger,
 			virtualNetworksClient: vnClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        masks.NewCalculator().Build(),
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		// The CR is created or adopted by label first, so a restart before the status write finds it again; the hub is
@@ -766,38 +810,6 @@ var _ = Describe("hub persistence", func() {
 	)
 })
 
-var _ = Describe("canonical networking Hub resolution", func() {
-	It("rejects a conflicting assignment and never selects a Hub when resolution is unavailable", func() {
-		resolver := &fakeNetworkingHubReader{result: controllers.NetworkingHub{
-			ID:        "hub-a",
-			Namespace: "hub-a-ns",
-			Client:    fake.NewClientBuilder().Build(),
-		}}
-		r := &function{logger: logger, networkingHubReader: resolver}
-		t := &task{
-			r: r,
-			virtualNetwork: privatev1.VirtualNetwork_builder{
-				Status: privatev1.VirtualNetworkStatus_builder{Hub: "hub-b"}.Build(),
-			}.Build(),
-		}
-		err := t.selectHub(context.Background())
-		Expect(err).To(HaveOccurred())
-		Expect(errors.Is(err, controllers.ErrResourceHubConflict)).To(BeTrue())
-		Expect(t.hubClient).To(BeNil())
-
-		for _, resolutionErr := range []error{
-			controllers.ErrNoNetworkingHubs,
-			controllers.ErrMultipleNetworkingHubs,
-			controllers.ErrCanonicalHubUnavailable,
-		} {
-			resolver.err = resolutionErr
-			t := &task{r: r, virtualNetwork: privatev1.VirtualNetwork_builder{}.Build()}
-			Expect(t.selectHub(context.Background())).To(MatchError(resolutionErr))
-			Expect(t.hubClient).To(BeNil())
-		}
-	})
-})
-
 var _ = Describe("Kubernetes validation error handling", func() {
 	It("should set state to FAILED when K8s Create returns Invalid error", func() {
 		ctx := context.Background()
@@ -815,18 +827,14 @@ var _ = Describe("Kubernetes validation error handling", func() {
 						schema.GroupKind{Group: "osac.openshift.io", Kind: "VirtualNetwork"},
 						"",
 						field.ErrorList{
-							field.Invalid(field.NewPath("spec", "networkClass"), "bad-class", "network class is invalid"),
+							field.Invalid(field.NewPath("spec", "ipv4Cidr"), "bad-cidr", "ipv4 cidr is invalid"),
 						},
 					)
 				},
 			}).
 			Build()
 
-		resolver := &fakeNetworkingHubReader{result: controllers.NetworkingHub{
-			ID:        "hub-validation",
-			Namespace: "hub-ns",
-			Client:    fakeClient,
-		}}
+		resolver := readyHub("hub-validation", "hub-ns", fakeClient)
 		vnClient := NewMockVirtualNetworksClient(ctrl)
 		vnClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -851,8 +859,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		f := &function{
 			logger:                logger,
 			virtualNetworksClient: vnClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, vn)
@@ -861,7 +869,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		Expect(vn.GetStatus().GetState()).To(
 			Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED),
 		)
-		Expect(vn.GetStatus().GetMessage()).To(ContainSubstring("network class is invalid"))
+		Expect(vn.GetStatus().GetMessage()).To(ContainSubstring("ipv4 cidr is invalid"))
 	})
 })
 
@@ -909,14 +917,6 @@ var _ = Describe("Transient errors", func() {
 		}.Build()
 	}
 
-	readyHubReader := func(client clnt.Client) *fakeNetworkingHubReader {
-		return &fakeNetworkingHubReader{result: controllers.NetworkingHub{
-			ID:        hubID,
-			Namespace: hubNamespace,
-			Client:    client,
-		}}
-	}
-
 	It("retries a Create that timed out after committing, and adopts the object instead of creating another", func() {
 		failedCreates := 0
 		kubeClient := fake.NewClientBuilder().
@@ -946,8 +946,8 @@ var _ = Describe("Transient errors", func() {
 		f := &function{
 			logger:                logger,
 			virtualNetworksClient: vnClient,
-			networkingHubReader:   readyHubReader(kubeClient),
-			maskCalculator:        masks.NewCalculator().Build(),
+			hubsClient:            readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, newVirtualNetwork())
@@ -978,7 +978,7 @@ var _ = Describe("Transient errors", func() {
 			}).
 			Build()
 		vn := newVirtualNetwork()
-		t := &task{r: &function{logger: logger, networkingHubReader: readyHubReader(kubeClient)}, virtualNetwork: vn}
+		t := &task{r: &function{logger: logger, hubsClient: readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache()}, virtualNetwork: vn}
 
 		err := t.update(ctx)
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
@@ -995,7 +995,7 @@ var _ = Describe("Transient errors", func() {
 			}).
 			Build()
 		vn := newVirtualNetwork()
-		t := &task{r: &function{logger: logger, networkingHubReader: readyHubReader(kubeClient)}, virtualNetwork: vn}
+		t := &task{r: &function{logger: logger, hubsClient: readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache()}, virtualNetwork: vn}
 
 		err := t.update(ctx)
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
@@ -1013,7 +1013,7 @@ var _ = Describe("Transient errors", func() {
 			}).
 			Build()
 		vn := newVirtualNetwork()
-		t := &task{r: &function{logger: logger, networkingHubReader: readyHubReader(kubeClient)}, virtualNetwork: vn}
+		t := &task{r: &function{logger: logger, hubsClient: readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache()}, virtualNetwork: vn}
 
 		err := t.update(ctx)
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
@@ -1057,25 +1057,22 @@ var _ = Describe("Transient errors", func() {
 		Expect(hasFinalizer(t.virtualNetwork)).To(BeTrue())
 	})
 
-	It("retries when the canonical hub is unavailable", func() {
-		vnClient := NewMockVirtualNetworksClient(ctrl)
-		vnClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(&privatev1.VirtualNetworksUpdateResponse{}, nil)
-		f := &function{
-			logger:                logger,
-			virtualNetworksClient: vnClient,
-			networkingHubReader:   &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
-			maskCalculator:        masks.NewCalculator().Build(),
-		}
+	DescribeTable("retries when selecting a hub fails",
+		func(hub *fakeHub, message string) {
+			f := &function{logger: logger, hubsClient: hub.hubs(), hubCache: hub.cache()}
 
-		err := f.run(ctx, newVirtualNetwork())
-		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
-		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-		var retryable interface{ RequeueAfter() time.Duration }
-		Expect(errors.As(err, &retryable)).To(BeTrue())
-		Expect(retryable.RequeueAfter()).To(Equal(hubResolutionRetryDelay))
-	})
+			err := f.run(ctx, newVirtualNetwork())
+			Expect(err).To(MatchError(message))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			var retryable interface{ RequeueAfter() time.Duration }
+			Expect(errors.As(err, &retryable)).To(BeTrue())
+			Expect(retryable.RequeueAfter()).To(Equal(hubResolutionRetryDelay))
+		},
+		Entry("listing the hubs fails", &fakeHub{listErr: errors.New("connection refused")}, "connection refused"),
+		Entry("there are no hubs", &fakeHub{}, "there are no hubs"),
+		Entry("getting the hub client fails", &fakeHub{id: hubID, getErr: errors.New("connection refused")},
+			"connection refused"),
+	)
 
 	It("retries when saving the status fails", func() {
 		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1086,8 +1083,8 @@ var _ = Describe("Transient errors", func() {
 		f := &function{
 			logger:                logger,
 			virtualNetworksClient: vnClient,
-			networkingHubReader:   readyHubReader(kubeClient),
-			maskCalculator:        masks.NewCalculator().Build(),
+			hubsClient:            readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, newVirtualNetwork())

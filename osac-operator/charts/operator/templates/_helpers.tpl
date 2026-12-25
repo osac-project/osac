@@ -31,6 +31,23 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
 {{/*
+Whether the network managers can apply SecurityGroup rules that use protocol icmp: every manager has to declare
+security_group_icmp. The OSAC Kubernetes Managers don't, and Netris and AgentlessNet do. For another Fabric Manager
+global.networking.securityGroupICMP says so. Keep it equal to
+"fulfillment-service.securityGroupICMP".
+*/}}
+{{- define "osac-operator.securityGroupICMP" -}}
+{{- $networking := dig "networking" dict (.Values.global | default dict) -}}
+{{- if $networking.k8sManager -}}
+false
+{{- else if hasKey $networking "securityGroupICMP" -}}
+{{- $networking.securityGroupICMP -}}
+{{- else -}}
+{{- has ($networking.fabricManager | default "") (list "netris" "agentless_net") -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Selector labels
 */}}
 {{- define "osac-operator.selectorLabels" -}}

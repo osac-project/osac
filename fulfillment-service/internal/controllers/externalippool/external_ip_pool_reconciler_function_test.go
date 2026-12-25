@@ -43,23 +43,50 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-type fakeNetworkingHubReader struct {
-	result controllers.NetworkingHubResolution
-	err    error
-	calls  int
+// fakeHub is a Hub registry with at most one Hub. It provides the Hubs client and the Hub cache.
+type fakeHub struct {
+	id        string
+	namespace string
+	client    clnt.Client
+	listErr   error
+	getErr    error
 }
 
-func (f *fakeNetworkingHubReader) Resolve(context.Context) (controllers.NetworkingHubResolution, error) {
-	f.calls++
-	return f.result, f.err
+func (f *fakeHub) hubs() privatev1.HubsClient { return fakeHubsClient{hub: f} }
+
+func (f *fakeHub) cache() controllers.HubCache { return fakeHubCache{f} }
+
+type fakeHubsClient struct {
+	privatev1.HubsClient
+	hub *fakeHub
 }
 
-func readyNetworkingHubReader(id, namespace string, client clnt.Client) *fakeNetworkingHubReader {
-	return &fakeNetworkingHubReader{result: controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: id, Namespace: namespace, Client: client},
-		HubID:         id,
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-	}}
+func (f fakeHubsClient) List(context.Context, *privatev1.HubsListRequest,
+	...grpc.CallOption) (*privatev1.HubsListResponse, error) {
+	if f.hub.listErr != nil {
+		return nil, f.hub.listErr
+	}
+	var items []*privatev1.Hub
+	if f.hub.id != "" {
+		items = append(items, privatev1.Hub_builder{Id: f.hub.id}.Build())
+	}
+	return privatev1.HubsListResponse_builder{Items: items}.Build(), nil
+}
+
+type fakeHubCache struct{ hub *fakeHub }
+
+func (f fakeHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if f.hub.getErr != nil {
+		return nil, f.hub.getErr
+	}
+	if id != f.hub.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: f.hub.namespace, Client: f.hub.client}, nil
+}
+
+func readyHub(id, namespace string, client clnt.Client) *fakeHub {
+	return &fakeHub{id: id, namespace: namespace, client: client}
 }
 
 var _ = Describe("buildSpec", func() {
@@ -326,8 +353,8 @@ var _ = Describe("delete", func() {
 		}.Build()
 
 		f := &function{
-			logger:              logger,
-			networkingHubReader: &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs},
+			logger:     logger,
+			hubsClient: (&fakeHub{}).hubs(),
 		}
 
 		t := &task{
@@ -498,7 +525,7 @@ var _ = Describe("addFinalizer", func() {
 
 // newTaskForUpdate creates a task configured for testing update() with the K8s create/patch paths.
 // The pool has a finalizer already present, one tenant, valid IP family, and a pre-set hub ID
-func newTaskForUpdate(poolID, hubID string, networkingHubReader controllers.NetworkingHubReader) *task {
+func newTaskForUpdate(poolID, hubID string, hub *fakeHub) *task {
 	pool := privatev1.ExternalIPPool_builder{
 		Id: poolID,
 		Metadata: privatev1.Metadata_builder{
@@ -515,8 +542,8 @@ func newTaskForUpdate(poolID, hubID string, networkingHubReader controllers.Netw
 	}.Build()
 
 	f := &function{
-		logger:              logger,
-		networkingHubReader: networkingHubReader,
+		logger:   logger,
+		hubCache: hub.cache(), hubsClient: hub.hubs(),
 	}
 
 	return &task{
@@ -682,7 +709,7 @@ var _ = Describe("update", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		t := newTaskForUpdate(poolID, hubID, resolver)
 
 		err := t.update(ctx)
@@ -713,7 +740,7 @@ var _ = Describe("update", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		t := newTaskForUpdate(poolID, hubID, resolver)
 
 		err := t.update(ctx)
@@ -732,7 +759,7 @@ var _ = Describe("update", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		t := newTaskForUpdate(poolID, hubID, resolver)
 
 		err := t.update(ctx)
@@ -753,7 +780,7 @@ var _ = Describe("update", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		t := newTaskForUpdate(poolID, hubID, resolver)
 
 		err := t.update(ctx)
@@ -772,7 +799,7 @@ var _ = Describe("update", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		t := newTaskForUpdate(poolID, hubID, resolver)
 
 		err := t.update(ctx)
@@ -791,7 +818,7 @@ var _ = Describe("update", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 		t := newTaskForUpdate(poolID, hubID, resolver)
 
 		err := t.update(ctx)
@@ -883,7 +910,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		poolsClient := NewMockExternalIPPoolsClient(ctrl)
 		poolsClient.EXPECT().
@@ -911,8 +938,8 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                logger,
 			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, pool)
@@ -931,14 +958,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs}
-
-		poolsClient := NewMockExternalIPPoolsClient(ctrl)
-		poolsClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, req *privatev1.ExternalIPPoolsUpdateRequest, opts ...grpc.CallOption) (*privatev1.ExternalIPPoolsUpdateResponse, error) {
-				return &privatev1.ExternalIPPoolsUpdateResponse{Object: req.GetObject()}, nil
-			})
+		resolver := &fakeHub{}
 
 		pool := privatev1.ExternalIPPool_builder{
 			Id: poolID,
@@ -957,17 +977,14 @@ var _ = Describe("hub persistence", func() {
 		}.Build()
 
 		f := &function{
-			logger:                logger,
-			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			logger:   logger,
+			hubCache: resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, pool)
-		Expect(errors.Is(err, controllers.ErrNoNetworkingHubs)).To(BeTrue())
-		Expect(pool.GetStatus().GetState()).To(Equal(privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_PENDING))
+		Expect(err).To(MatchError("there are no hubs"))
 		Expect(pool.GetStatus().GetHub()).To(BeEmpty())
-		Expect(pool.GetStatus().GetMessage()).To(ContainSubstring(controllers.ErrNoNetworkingHubs.Error()))
 
 		// No CR should be created
 		list := &osacv1alpha1.ExternalIPPoolList{}
@@ -982,7 +999,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		poolsClient := NewMockExternalIPPoolsClient(ctrl)
 		poolsClient.EXPECT().
@@ -1011,13 +1028,12 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                logger,
 			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, pool)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.calls).To(Equal(1), "existing assignments must be checked against the canonical Hub")
 
 		list := &osacv1alpha1.ExternalIPPoolList{}
 		err = fakeClient.List(ctx, list)
@@ -1032,7 +1048,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		poolsClient := NewMockExternalIPPoolsClient(ctrl)
 		poolsClient.EXPECT().
@@ -1060,8 +1076,8 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                logger,
 			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		// First reconcile: the hub is selected and persisted, then the CR is created
@@ -1078,40 +1094,11 @@ var _ = Describe("hub persistence", func() {
 
 		err = f.run(ctx, pool)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.calls).To(Equal(2), "each reconciliation must revalidate the stored Hub assignment")
 
 		err = fakeClient.List(ctx, list)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(list.Items).To(HaveLen(1))
 		Expect(list.Items[0].Namespace).To(Equal(hubNamespace))
-	})
-})
-
-var _ = Describe("canonical networking Hub resolution", func() {
-	It("rejects conflicting assignments and never selects a fallback Hub", func() {
-		resolver := readyNetworkingHubReader("hub-a", "hub-a-ns", fake.NewClientBuilder().Build())
-		r := &function{logger: logger, networkingHubReader: resolver}
-		t := &task{
-			r: r,
-			externalIPPool: privatev1.ExternalIPPool_builder{
-				Status: privatev1.ExternalIPPoolStatus_builder{Hub: "hub-b"}.Build(),
-			}.Build(),
-		}
-		err := t.selectHub(context.Background())
-		Expect(err).To(HaveOccurred())
-		Expect(errors.Is(err, controllers.ErrResourceHubConflict)).To(BeTrue())
-		Expect(t.hubClient).To(BeNil())
-
-		for _, resolutionErr := range []error{
-			controllers.ErrNoNetworkingHubs,
-			controllers.ErrMultipleNetworkingHubs,
-			controllers.ErrCanonicalHubUnavailable,
-		} {
-			resolver.err = resolutionErr
-			t := &task{r: r, externalIPPool: privatev1.ExternalIPPool_builder{}.Build()}
-			Expect(t.selectHub(context.Background())).To(MatchError(resolutionErr))
-			Expect(t.hubClient).To(BeNil())
-		}
 	})
 })
 
@@ -1139,7 +1126,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader("hub-validation", "hub-ns", fakeClient)
+		resolver := readyHub("hub-validation", "hub-ns", fakeClient)
 
 		poolsClient := NewMockExternalIPPoolsClient(ctrl)
 		poolsClient.EXPECT().
@@ -1168,8 +1155,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		f := &function{
 			logger:                logger,
 			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   resolver,
-			maskCalculator:        nil,
+			hubCache:              resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, pool)
@@ -1232,8 +1219,8 @@ var _ = Describe("Transient errors", func() {
 	newUpdateTask := func(kubeClient clnt.Client) *task {
 		return &task{
 			r: &function{
-				logger:              logger,
-				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+				logger:     logger,
+				hubsClient: readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
 			},
 			externalIPPool: newPool(),
 		}
@@ -1268,8 +1255,8 @@ var _ = Describe("Transient errors", func() {
 		f := &function{
 			logger:                logger,
 			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
-			maskCalculator:        masks.NewCalculator().Build(),
+			hubsClient:            readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, newPool())
@@ -1358,22 +1345,19 @@ var _ = Describe("Transient errors", func() {
 		Expect(hasFinalizer(t.externalIPPool)).To(BeTrue())
 	})
 
-	It("retries when the canonical hub is unavailable", func() {
-		poolsClient := NewMockExternalIPPoolsClient(ctrl)
-		poolsClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(&privatev1.ExternalIPPoolsUpdateResponse{}, nil)
-		f := &function{
-			logger:                logger,
-			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
-			maskCalculator:        masks.NewCalculator().Build(),
-		}
+	DescribeTable("retries when selecting a hub fails",
+		func(hub *fakeHub, message string) {
+			f := &function{logger: logger, hubsClient: hub.hubs(), hubCache: hub.cache()}
 
-		err := f.run(ctx, newPool())
-		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
-		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-	})
+			err := f.run(ctx, newPool())
+			Expect(err).To(MatchError(message))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		},
+		Entry("listing the hubs fails", &fakeHub{listErr: errors.New("connection refused")}, "connection refused"),
+		Entry("there are no hubs", &fakeHub{}, "there are no hubs"),
+		Entry("getting the hub client fails", &fakeHub{id: hubID, getErr: errors.New("connection refused")},
+			"connection refused"),
+	)
 
 	It("retries when saving the status fails", func() {
 		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1384,8 +1368,8 @@ var _ = Describe("Transient errors", func() {
 		f := &function{
 			logger:                logger,
 			externalIPPoolsClient: poolsClient,
-			networkingHubReader:   readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
-			maskCalculator:        masks.NewCalculator().Build(),
+			hubsClient:            readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, newPool())

@@ -235,8 +235,8 @@ spec:
                 - manager
                 x-kubernetes-list-type: map
               networkManagers:
-                description: NetworkManagers records the Fabric Manager taken from
-                  the NetworkClass at create.
+                description: NetworkManagers records the configured Fabric Manager
+                  at create.
                 properties:
                   fabric:
                     description: Fabric is the Fabric Manager.
@@ -249,7 +249,7 @@ spec:
                       cluster:
                         description: |-
                           Cluster is the registered management hub that hosts the Kubernetes Manager
-                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          objects. It is set only for a standalone (Fabric-less) installation, where the
                           hub is the only VM-hosting cluster: every task of that manager receives it as
                           cluster.id, which selects the hub's per-cluster credential.
                         maxLength: 63
@@ -274,33 +274,7 @@ spec:
                       cluster:
                         description: |-
                           Cluster is the registered management hub that hosts the Kubernetes Manager
-                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
-                          hub is the only VM-hosting cluster: every task of that manager receives it as
-                          cluster.id, which selects the hub's per-cluster credential.
-                        maxLength: 63
-                        type: string
-                      name:
-                        description: Name is the registration name of the manager.
-                        minLength: 1
-                        type: string
-                    required:
-                    - ansibleRole
-                    - name
-                    type: object
-                  secondaryKubernetes:
-                    description: |-
-                      SecondaryKubernetes is the OSAC Kubernetes Manager of secondary-role VirtualNetworks. Only a NetworkClass
-                      records it, and only when it selects one.
-                    properties:
-                      ansibleRole:
-                        description: AnsibleRole is the fully qualified Ansible role
-                          of the manager.
-                        minLength: 1
-                        type: string
-                      cluster:
-                        description: |-
-                          Cluster is the registered management hub that hosts the Kubernetes Manager
-                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          objects. It is set only for a standalone (Fabric-less) installation, where the
                           hub is the only VM-hosting cluster: every task of that manager receives it as
                           cluster.id, which selects the hub's per-cluster credential.
                         maxLength: 63

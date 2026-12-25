@@ -17,7 +17,7 @@ resources are matched in every namespace.
       (printf "system:serviceaccount:%s:osac-sa" $ns)
       "system:serviceaccount:kube-system:generic-garbage-collector"
       "system:serviceaccount:kube-system:namespace-controller" }}
-{{- $networking := list "networkclasses" "externalippools" "virtualnetworks" "subnets" "securitygroups" "externalips" "externalipattachments" "natgateways" "fabricdomains" "networkattachments" }}
+{{- $networking := list "externalippools" "virtualnetworks" "subnets" "securitygroups" "externalips" "externalipattachments" "natgateways" "fabricdomains" "networkattachments" }}
 {{- $resources := list }}
 {{- range $networking }}{{ $resources = append (append $resources .) (printf "%s/status" .) }}{{ end }}
 {{/*

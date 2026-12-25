@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/annotations"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -46,18 +48,19 @@ const retryDelay = time.Second
 
 // FunctionBuilder contains the data and logic needed to build a function that reconciles subnets.
 type FunctionBuilder struct {
-	logger     *slog.Logger
-	connection *grpc.ClientConn
-	hubCache   controllers.HubCache
+	logger      *slog.Logger
+	connection  *grpc.ClientConn
+	hubCache    controllers.HubCache
+	addressPlan *networkingsettings.AddressPlan
 }
 
 type function struct {
-	logger               *slog.Logger
-	hubCache             controllers.HubCache
-	subnetsClient        privatev1.SubnetsClient
-	networkClassesClient privatev1.NetworkClassesClient
-	networkingHubReader  controllers.NetworkingHubReader
-	maskCalculator       *masks.Calculator
+	logger         *slog.Logger
+	hubCache       controllers.HubCache
+	subnetsClient  privatev1.SubnetsClient
+	hubsClient     privatev1.HubsClient
+	addressPlan    networkingsettings.AddressPlan
+	maskCalculator *masks.Calculator
 }
 
 type task struct {
@@ -91,6 +94,13 @@ func (b *FunctionBuilder) SetHubCache(value controllers.HubCache) *FunctionBuild
 	return b
 }
 
+// SetAddressPlan sets the address plan copied into each new Subnet CR. The default is the plan of
+// networkingsettings.Default().
+func (b *FunctionBuilder) SetAddressPlan(value networkingsettings.AddressPlan) *FunctionBuilder {
+	b.addressPlan = &value
+	return b
+}
+
 // Build uses the information stored in the builder to create a new subnet reconciler.
 func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privatev1.Subnet], err error) {
 	// Check parameters:
@@ -107,22 +117,19 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		return
 	}
 
-	networkingHubReader, err := controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
+	addressPlan := networkingsettings.Default().AddressPlan
+	if b.addressPlan != nil {
+		addressPlan = *b.addressPlan
 	}
 
 	// Create and populate the object:
 	object := &function{
-		logger:               b.logger,
-		subnetsClient:        privatev1.NewSubnetsClient(b.connection),
-		networkClassesClient: privatev1.NewNetworkClassesClient(b.connection),
-		networkingHubReader:  networkingHubReader,
-		hubCache:             b.hubCache,
-		maskCalculator:       masks.NewCalculator().Build(),
+		logger:         b.logger,
+		subnetsClient:  privatev1.NewSubnetsClient(b.connection),
+		hubsClient:     privatev1.NewHubsClient(b.connection),
+		addressPlan:    addressPlan,
+		hubCache:       b.hubCache,
+		maskCalculator: masks.NewCalculator().Build(),
 	}
 	result = object.run
 	return
@@ -140,16 +147,6 @@ func (r *function) run(ctx context.Context, subnet *privatev1.Subnet) error {
 	} else {
 		err = t.update(ctx)
 	}
-	var hubResolutionRetryErr error
-	if err != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
-		if handled {
-			if retry {
-				hubResolutionRetryErr = err
-			}
-			err = nil
-		}
-	}
 	if err != nil {
 		return err
 	}
@@ -166,7 +163,7 @@ func (r *function) run(ctx context.Context, subnet *privatev1.Subnet) error {
 	if err != nil {
 		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
+	return nil
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -202,11 +199,8 @@ func (t *task) update(ctx context.Context) error {
 
 	// Create or update the Kubernetes object:
 	if object == nil {
-		// The address plan is copied from the NetworkClass once, at create; it is immutable in the CR.
-		spec.AddressPlan, err = t.addressPlan(ctx)
-		if err != nil {
-			return err
-		}
+		// The address plan is copied from the settings once, at create; it is immutable in the CR.
+		spec.AddressPlan = controllers.AddressPlanSixteenths(t.r.addressPlan)
 		object := &osacv1alpha1.Subnet{
 			Namespace:    t.hubNamespace,
 			GenerateName: objectPrefix,
@@ -268,7 +262,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	t.hubId = t.subnet.GetStatus().GetHub()
 	if t.hubId == "" {
 		// The CR may exist without status.hub when the controller restarted between its create and the hub
-		// write, so look it up in the canonical hub.
+		// write, so look it up in the selected hub.
 		if selectErr := t.selectHub(ctx); selectErr != nil {
 			t.removeFinalizer()
 			return nil
@@ -330,18 +324,28 @@ func (t *task) delete(ctx context.Context) (err error) {
 }
 
 func (t *task) selectHub(ctx context.Context) error {
-	resolution, err := controllers.ResolveResourceNetworkingHub(ctx, t.r.networkingHubReader, t.subnet.GetStatus().GetHub())
-	if err != nil {
-		return err
+	t.hubId = t.subnet.GetStatus().GetHub()
+	if t.hubId == "" {
+		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
+		if err != nil {
+			return controllers.RequeueAfter(err, retryDelay)
+		}
+		if len(response.Items) == 0 {
+			return controllers.RequeueAfter(errors.New("there are no hubs"), retryDelay)
+		}
+		t.hubId = response.Items[rand.IntN(len(response.Items))].GetId()
 	}
-	t.hubId = resolution.HubID
 	t.r.logger.DebugContext(
 		ctx,
-		"Resolved canonical networking hub",
+		"Selected hub",
 		slog.String("id", t.hubId),
 	)
-	t.hubNamespace = resolution.Namespace
-	t.hubClient = resolution.Client
+	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
+	if err != nil {
+		return controllers.RequeueAfter(err, retryDelay)
+	}
+	t.hubNamespace = hubEntry.Namespace
+	t.hubClient = hubEntry.Client
 	return nil
 }
 
@@ -412,14 +416,6 @@ func (t *task) removeFinalizer() {
 	}
 }
 
-func (t *task) setPending(err error) {
-	if !t.subnet.HasStatus() {
-		t.subnet.SetStatus(&privatev1.SubnetStatus{})
-	}
-	t.subnet.GetStatus().SetState(privatev1.SubnetState_SUBNET_STATE_PENDING)
-	t.subnet.GetStatus().SetMessage(err.Error())
-}
-
 func (t *task) setFailed(err error) {
 	if !t.subnet.HasStatus() {
 		t.subnet.SetStatus(&privatev1.SubnetStatus{})
@@ -430,23 +426,6 @@ func (t *task) setFailed(err error) {
 
 // buildSpec constructs the spec for the Kubernetes Subnet object based on the
 // subnet from the database.
-// addressPlan reads the address plan of the NetworkClass and converts its shares to sixteenths.
-func (t *task) addressPlan(ctx context.Context) (result osacv1alpha1.SubnetAddressPlan, err error) {
-	response, err := t.r.networkClassesClient.List(ctx, privatev1.NetworkClassesListRequest_builder{
-		Limit: new(int32(1)),
-	}.Build())
-	if err != nil {
-		err = controllers.RequeueAfter(fmt.Errorf("failed to read the NetworkClass address plan: %w", err), retryDelay)
-		return
-	}
-	if len(response.GetItems()) == 0 || !response.GetItems()[0].GetSpec().HasAddressPlan() {
-		err = errors.New("the NetworkClass has no address plan")
-		return
-	}
-	result = controllers.AddressPlanSixteenths(response.GetItems()[0].GetSpec().GetAddressPlan())
-	return
-}
-
 func (t *task) buildSpec() osacv1alpha1.SubnetSpec {
 	spec := osacv1alpha1.SubnetSpec{
 		VirtualNetwork: controllers.RefKeyStr(t.subnet.GetSpec().GetVirtualNetwork()),

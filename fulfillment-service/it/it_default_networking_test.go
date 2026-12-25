@@ -24,7 +24,6 @@ import (
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -37,43 +36,17 @@ import (
 
 var _ = Describe("Default networking provisioning", Label("area:networking"), func() {
 	var (
-		ctx context.Context
-
 		tenantsClient         privatev1.TenantsClient
-		networkClassesClient  privatev1.NetworkClassesClient
 		virtualNetworksClient privatev1.VirtualNetworksClient
 		subnetsClient         privatev1.SubnetsClient
 		securityGroupsClient  privatev1.SecurityGroupsClient
-
-		networkClassId string
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
-
 		tenantsClient = privatev1.NewTenantsClient(tool.InternalView().AdminConn())
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
 		subnetsClient = privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
 		securityGroupsClient = privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
-
-		// Create the deployment singleton NetworkClass. The tenant controller
-		// asynchronously consumes it after its Hub status becomes READY.
-		networkClassId = createDefaultNetworkClass(
-			ctx,
-			networkClassesClient,
-			"test-default-nc",
-			"Test Default Network Class",
-			"10.200.0.0/16",
-			"10.200.0.0/20",
-		)
-		DeferCleanup(func(cleanupCtx context.Context) {
-			if networkClassId == "" {
-				return
-			}
-			Expect(cleanupDefaultNetworkingForAllTenants(cleanupCtx, networkClassId)).To(Succeed())
-			Expect(cleanupNetworkClassFixture(cleanupCtx, networkClassesClient, networkClassId)).To(Succeed())
-		})
 	})
 
 	It("creates K8s CRs for default VN/Subnet/SG and transitions DefaultNetworkingReady to True", func(ctx context.Context) {
@@ -97,15 +70,6 @@ var _ = Describe("Default networking provisioning", Label("area:networking"), fu
 			resp, err := virtualNetworksClient.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: vnId}.Build())
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(resp.GetObject().GetStatus().GetHub()).ToNot(BeEmpty())
-		}, time.Minute, time.Second).Should(Succeed())
-
-		By("Waiting for the NetworkClass canonical Hub to be persisted")
-		Eventually(func(g Gomega) {
-			resp, err := networkClassesClient.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: networkClassId}.Build())
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(hubId))
-			g.Expect(resp.GetObject().GetStatus().GetState()).To(
-				Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		By("Waiting for VN K8s CR to appear (pass 3: hubClient.Create done)")
@@ -290,7 +254,6 @@ var _ = Describe("Default networking provisioning", Label("area:networking"), fu
 
 	It("waits for every default networking dependency before creating NAT and reporting ready", func(ctx context.Context) {
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "the default ExternalIP and NATGateway")
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassId)
 
 		poolsClient := privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
 		externalIPsClient := privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
@@ -309,10 +272,8 @@ var _ = Describe("Default networking provisioning", Label("area:networking"), fu
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		// Registered before tenant creation: DeferCleanup removes default
-		// networking, then the tenant, then this pool and the outer NetworkClass.
+		// Registered before tenant creation: DeferCleanup waits for the tenant to go, then removes this pool.
 		DeferCleanup(func(cleanupCtx context.Context) {
-			Expect(cleanupDefaultNetworkingForAllTenants(cleanupCtx, networkClassId)).To(Succeed())
 			if tenantID != "" {
 				Eventually(func(g Gomega) {
 					_, getErr := tenantsClient.Get(cleanupCtx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
@@ -672,135 +633,6 @@ var _ = Describe("Default networking provisioning", Label("area:networking"), fu
 			g.Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 			g.Expect(condition.GetReason()).To(Equal("AllResourcesReady"))
 		}, time.Minute, time.Second).Should(Succeed())
-
-		By("Creating independent nondefault VirtualNetworks in both live tenants")
-		deleteManualVN := func(deleteCtx context.Context, id string) {
-			_, deleteErr := virtualNetworksClient.Delete(deleteCtx, privatev1.VirtualNetworksDeleteRequest_builder{Id: id}.Build())
-			if grpcstatus.Code(deleteErr) != grpccodes.NotFound {
-				Expect(deleteErr).ToNot(HaveOccurred())
-			}
-			Eventually(func(g Gomega) {
-				_, getErr := virtualNetworksClient.Get(deleteCtx, privatev1.VirtualNetworksGetRequest_builder{Id: id}.Build())
-				g.Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
-				crs := &osacv1alpha1.VirtualNetworkList{}
-				g.Expect(tool.KubeClient().List(deleteCtx, crs, crclient.MatchingLabels{labels.VirtualNetworkUuid: id})).To(Succeed())
-				g.Expect(crs.Items).To(BeEmpty())
-			}, 2*time.Minute, time.Second).Should(Succeed())
-		}
-		manualVNs := make([]*privatev1.VirtualNetwork, 0, 2)
-		for _, name := range []string{tenantName, secondTenantName} {
-			cidr := uniqueCIDR()
-			response, createErr := virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
-				Object: privatev1.VirtualNetwork_builder{
-					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-drain-manual-%s", uuid.New()[24:32]), Tenant: name}.Build(),
-					Spec: privatev1.VirtualNetworkSpec_builder{
-						Ipv4Cidr: &cidr,
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(createErr).ToNot(HaveOccurred())
-			id := response.GetObject().GetId()
-			DeferCleanup(func(cleanupCtx context.Context) { deleteManualVN(cleanupCtx, id) })
-			Eventually(func(g Gomega) {
-				crs := &osacv1alpha1.VirtualNetworkList{}
-				g.Expect(tool.KubeClient().List(ctx, crs, crclient.MatchingLabels{labels.VirtualNetworkUuid: id})).To(Succeed())
-				g.Expect(crs.Items).To(HaveLen(1))
-			}, time.Minute, time.Second).Should(Succeed())
-			fresh, getErr := virtualNetworksClient.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: id}.Build())
-			Expect(getErr).ToNot(HaveOccurred())
-			object := fresh.GetObject()
-			Expect(object.GetMetadata().GetTenant()).To(Equal(name))
-			Expect(object.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
-			Expect(object.GetMetadata().GetLabels()).ToNot(HaveKey("osac.openshift.io/default"))
-			manualVNs = append(manualVNs, proto.Clone(object).(*privatev1.VirtualNetwork))
-		}
-
-		By("Snapshotting live tenants and original defaults before cleanup")
-		tenantSnapshot, err := tenantsClient.List(ctx, privatev1.TenantsListRequest_builder{}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(int(tenantSnapshot.GetTotal())).To(Equal(len(tenantSnapshot.GetItems())), "Tenant snapshot must be complete")
-		snapshotNames := make([]string, 0, len(tenantSnapshot.GetItems()))
-		snapshotIDs := make([]string, 0, len(tenantSnapshot.GetItems()))
-		for _, tenant := range tenantSnapshot.GetItems() {
-			snapshotNames = append(snapshotNames, tenant.GetMetadata().GetName())
-			snapshotIDs = append(snapshotIDs, tenant.GetId())
-			if tenant.GetId() == tenantID || tenant.GetId() == secondTenantID {
-				Expect(tenant.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
-			}
-		}
-		Expect(snapshotNames).To(ContainElements(tenantName, secondTenantName))
-		Expect(snapshotIDs).To(ContainElements(tenantID, secondTenantID))
-		for _, name := range []string{tenantName, secondTenantName} {
-			for kind, objects := range listDefaults(Default, tenantDefaultFilter(name)) {
-				Expect(objects).To(HaveLen(1), kind)
-				Expect(objects[0].object.GetId()).ToNot(BeEmpty())
-				Expect(objects[0].object.GetMetadata().GetTenant()).To(Equal(name))
-				Expect(objects[0].object.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
-			}
-		}
-		originalDefaults := listDefaults(Default, defaultFilter)
-		Expect(cleanupDefaultNetworkingForAllTenants(ctx, networkClassId)).To(Succeed())
-
-		expectGlobalAbsence := func(g Gomega) {
-			for kind, objects := range listDefaults(g, defaultFilter) {
-				g.Expect(objects).To(BeEmpty(), kind)
-			}
-		}
-		expectDrainedAndPreserved := func(g Gomega) {
-			for _, name := range snapshotNames {
-				for kind, objects := range listDefaults(g, tenantDefaultFilter(name)) {
-					g.Expect(objects).To(BeEmpty(), "%s in tenant %s", kind, name)
-				}
-			}
-			expectGlobalAbsence(g)
-			for _, objects := range originalDefaults {
-				for _, resource := range objects {
-					g.Expect(grpcstatus.Code(resource.get())).To(Equal(grpccodes.NotFound))
-				}
-			}
-			for _, original := range manualVNs {
-				response, getErr := virtualNetworksClient.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: original.GetId()}.Build())
-				g.Expect(getErr).ToNot(HaveOccurred())
-				current := response.GetObject()
-				g.Expect(current.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
-				g.Expect(current.GetId()).To(Equal(original.GetId()))
-				g.Expect(current.GetMetadata().GetName()).To(Equal(original.GetMetadata().GetName()))
-				g.Expect(current.GetMetadata().GetTenant()).To(Equal(original.GetMetadata().GetTenant()))
-				g.Expect(current.GetMetadata().GetLabels()).To(Equal(original.GetMetadata().GetLabels()))
-				g.Expect(proto.Equal(current.GetSpec(), original.GetSpec())).To(BeTrue())
-			}
-			response, getErr := networkClassesClient.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: networkClassId}.Build())
-			g.Expect(getErr).ToNot(HaveOccurred())
-			g.Expect(response.GetObject().GetSpec().HasDefaults()).To(BeFalse())
-		}
-		expectDrainedAndPreserved(Default)
-		for _, id := range []string{tenantID, secondTenantID} {
-			_, signalErr := tenantsClient.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
-			Expect(signalErr).ToNot(HaveOccurred())
-		}
-		Eventually(func(g Gomega) {
-			for _, id := range []string{tenantID, secondTenantID} {
-				response, getErr := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
-				g.Expect(getErr).ToNot(HaveOccurred())
-				condition := findTenantCondition(response.GetObject().GetStatus().GetConditions(),
-					privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY)
-				g.Expect(condition).ToNot(BeNil())
-				g.Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
-				g.Expect(condition.GetReason()).To(Equal("NoDefaultNetworking"))
-			}
-		}, time.Minute, time.Second).Should(Succeed())
-		Consistently(expectDrainedAndPreserved, 5*time.Second, time.Second).Should(Succeed())
-
-		By("Ordinarily deleting the preserved manual networks before the NetworkClass barrier")
-		for _, original := range manualVNs {
-			deleteManualVN(ctx, original.GetId())
-		}
-		expectGlobalAbsence(Default)
-		Expect(cleanupNetworkClassFixture(ctx, networkClassesClient, networkClassId)).To(Succeed())
-		_, err = networkClassesClient.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: networkClassId}.Build())
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
-		networkClassId = ""
-		Consistently(expectGlobalAbsence, 5*time.Second, time.Second).Should(Succeed())
 	})
 
 	It("rejects Delete and default-label removal for system-managed VN/Subnet/SG", func(ctx context.Context) {
@@ -972,298 +804,6 @@ func findTenantCondition(conditions []*privatev1.TenantCondition, condType priva
 		}
 	}
 	return nil
-}
-
-func createDefaultNetworkClass(
-	ctx context.Context,
-	client privatev1.NetworkClassesClient,
-	namePrefix string,
-	title string,
-	virtualNetworkCIDR string,
-	subnetCIDR string,
-) string {
-	response, err := sharedNetworkClass(ctx, client)
-	Expect(err).ToNot(HaveOccurred())
-	return response.GetObject().GetId()
-}
-
-// cleanupDefaultNetworkingForAllTenants used to remove the default networking of every tenant before a spec deleted
-// its NetworkClass. The NetworkClass is now the installer's deployment singleton, which the specs never delete, its
-// defaults are immutable, and tenant default networking belongs to the tenant: deleting a tenant removes its defaults.
-// It is kept as a no-op so the fixtures that registered it stay correct.
-func cleanupDefaultNetworkingForAllTenants(context.Context, string) error {
-	return nil
-}
-
-var _ = Describe("Canonical networking Hub resolution", Label("area:networking"), func() {
-	var (
-		ctx                   context.Context
-		networkClassesClient  privatev1.NetworkClassesClient
-		virtualNetworksClient privatev1.VirtualNetworksClient
-		hubsClient            privatev1.HubsClient
-		networkClassID        string
-	)
-
-	BeforeEach(func() {
-		ctx = context.Background()
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-		virtualNetworksClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
-		hubsClient = privatev1.NewHubsClient(tool.InternalView().AdminConn())
-
-		networkClassID = createDefaultNetworkClass(
-			ctx,
-			networkClassesClient,
-			"test-canonical-nc",
-			"Test Canonical Network Class",
-			"10.220.0.0/16",
-			"10.220.0.0/20",
-		)
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassID, hubId)
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-		DeferCleanup(func(cleanupCtx context.Context) {
-			Expect(cleanupDefaultNetworkingForAllTenants(cleanupCtx, networkClassID)).To(Succeed())
-			setNetworkClassCanonicalHub(cleanupCtx, networkClassesClient, networkClassID, hubId)
-			expectNetworkClassStatus(
-				cleanupCtx,
-				networkClassesClient,
-				networkClassID,
-				privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-				hubId,
-				"",
-			)
-			Expect(cleanupNetworkClassFixture(cleanupCtx, networkClassesClient, networkClassID)).To(Succeed())
-		})
-	})
-
-	It("keeps a multiple-Hub deployment pending without selecting a Hub", func(ctx context.Context) {
-		By("waiting for the current single-Hub assignment to settle")
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-		additionalHubID := fmt.Sprintf("additional-hub-%s", uuid.New())
-		createTestHub(ctx, hubsClient, additionalHubID)
-		expectActiveHubIDs(ctx, hubsClient, hubId, additionalHubID)
-		By("clearing a Hub that may have been selected before the additional Hub was created")
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassID, "")
-
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			"",
-			"expected exactly one active networking hub, found multiple",
-		)
-		tenantID, tenantName := createTenantForDefaultNetworking(ctx)
-		expectTenantDefaultNetworkingBlocked(ctx, tenantID, tenantName, virtualNetworksClient)
-	})
-
-	It("retries default networking when the canonical Hub becomes available", func(ctx context.Context) {
-		By("waiting for the current single-Hub assignment to settle")
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-		additionalHubID := fmt.Sprintf("additional-hub-%s", uuid.New())
-		createTestHub(ctx, hubsClient, additionalHubID)
-		expectActiveHubIDs(ctx, hubsClient, hubId, additionalHubID)
-		By("clearing a Hub that may have been selected before the additional Hub was created")
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassID, "")
-
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			"",
-			"expected exactly one active networking hub, found multiple",
-		)
-		tenantID, tenantName := createTenantForDefaultNetworking(ctx)
-		expectTenantDefaultNetworkingBlocked(ctx, tenantID, tenantName, virtualNetworksClient)
-
-		By("Removing the extra Hub and waiting for NetworkClass reconciliation")
-		_, err := hubsClient.Delete(ctx, privatev1.HubsDeleteRequest_builder{Id: additionalHubID}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Eventually(func(g Gomega) {
-			filter := "!has(this.metadata.deletion_timestamp)"
-			response, listErr := hubsClient.List(ctx, privatev1.HubsListRequest_builder{
-				Filter: &filter,
-				Limit:  new(int32(2)),
-			}.Build())
-			g.Expect(listErr).ToNot(HaveOccurred())
-			g.Expect(response.GetItems()).To(HaveLen(1))
-			g.Expect(response.GetItems()[0].GetId()).To(Equal(hubId))
-		}, time.Minute, time.Second).Should(Succeed())
-
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-		Eventually(func(g Gomega) {
-			filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
-			response, listErr := virtualNetworksClient.List(ctx, privatev1.VirtualNetworksListRequest_builder{Filter: &filter}.Build())
-			g.Expect(listErr).ToNot(HaveOccurred())
-			g.Expect(response.GetItems()).To(HaveLen(1))
-			g.Expect(response.GetItems()[0].GetStatus().GetHub()).To(Equal(hubId))
-		}, time.Minute, time.Second).Should(Succeed())
-	})
-
-	It("keeps default networking blocked when the canonical reference is invalid", func(ctx context.Context) {
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassID, "missing-canonical-hub")
-
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			"missing-canonical-hub",
-			`canonical networking hub "missing-canonical-hub" is not registered`,
-		)
-		tenantID, tenantName := createTenantForDefaultNetworking(ctx)
-		expectTenantDefaultNetworkingBlocked(ctx, tenantID, tenantName, virtualNetworksClient)
-	})
-
-	It("keeps default networking blocked when the canonical Hub is unavailable", func(ctx context.Context) {
-		unavailableHubID := fmt.Sprintf("unavailable-hub-%s", uuid.New())
-		createTestHub(ctx, hubsClient, unavailableHubID)
-
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassID, unavailableHubID)
-
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassID,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			unavailableHubID,
-			fmt.Sprintf(`canonical networking hub %q is unavailable`, unavailableHubID),
-		)
-		tenantID, tenantName := createTenantForDefaultNetworking(ctx)
-		expectTenantDefaultNetworkingBlocked(ctx, tenantID, tenantName, virtualNetworksClient)
-	})
-})
-
-func expectNetworkClassStatus(
-	ctx context.Context,
-	client privatev1.NetworkClassesClient,
-	id string,
-	state privatev1.NetworkClassState,
-	hubID string,
-	message string,
-) {
-	Eventually(func(g Gomega) {
-		response, err := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-		g.Expect(response.GetObject().GetStatus().GetHub()).To(Equal(hubID))
-		g.Expect(response.GetObject().GetStatus().GetState()).To(Equal(state))
-		g.Expect(response.GetObject().GetStatus().GetMessage()).To(Equal(message))
-	}, time.Minute, time.Second).Should(Succeed())
-}
-
-func expectActiveHubIDs(ctx context.Context, client privatev1.HubsClient, expectedIDs ...string) {
-	filter := "!has(this.metadata.deletion_timestamp)"
-	limit := int32(len(expectedIDs) + 1)
-	Eventually(func(g Gomega) {
-		response, err := client.List(ctx, privatev1.HubsListRequest_builder{
-			Filter: &filter,
-			Limit:  &limit,
-		}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-		g.Expect(response.GetTotal()).To(Equal(int32(len(expectedIDs))))
-		ids := make([]string, 0, len(response.GetItems()))
-		expected := make([]any, 0, len(expectedIDs))
-		for _, hub := range response.GetItems() {
-			ids = append(ids, hub.GetId())
-		}
-		for _, id := range expectedIDs {
-			expected = append(expected, id)
-		}
-		g.Expect(ids).To(ConsistOf(expected...))
-	}, time.Minute, time.Second).Should(Succeed())
-}
-
-func expectTenantDefaultNetworkingBlocked(
-	ctx context.Context,
-	tenantID, tenantName string,
-	virtualNetworksClient privatev1.VirtualNetworksClient,
-) {
-	tenantsClient := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
-	Eventually(func(g Gomega) {
-		response, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-		condition := findTenantCondition(response.GetObject().GetStatus().GetConditions(),
-			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY)
-		g.Expect(condition).ToNot(BeNil())
-		g.Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-	}, time.Minute, time.Second).Should(Succeed())
-	filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
-	Consistently(func(g Gomega) {
-		response, err := virtualNetworksClient.List(ctx, privatev1.VirtualNetworksListRequest_builder{Filter: &filter}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-		for _, network := range response.GetItems() {
-			g.Expect(network.GetStatus().GetState()).NotTo(
-				Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY),
-				"VirtualNetwork unexpectedly became READY while its canonical Hub was unresolved: %s",
-				ndText(network),
-			)
-		}
-	}, 3*time.Second, time.Second).Should(Succeed())
-}
-
-func createTestHub(ctx context.Context, hubsClient privatev1.HubsClient, id string) {
-	_, err := hubsClient.Create(ctx, privatev1.HubsCreateRequest_builder{
-		Object: privatev1.Hub_builder{
-			Id:       id,
-			Metadata: privatev1.Metadata_builder{Name: id}.Build(),
-			Spec: privatev1.HubSpec_builder{
-				Kubeconfig: []byte("not-a-kubeconfig"),
-				Namespace:  hubNamespace,
-			}.Build(),
-		}.Build(),
-	}.Build())
-	Expect(err).ToNot(HaveOccurred())
-	DeferCleanup(func(cleanupCtx context.Context) {
-		_, _ = hubsClient.Delete(cleanupCtx, privatev1.HubsDeleteRequest_builder{Id: id}.Build())
-	})
-}
-
-func setNetworkClassCanonicalHub(ctx context.Context, client privatev1.NetworkClassesClient, id, hubID string) {
-	Eventually(func(g Gomega) {
-		response, err := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-		networkClass := response.GetObject()
-		if !networkClass.HasStatus() {
-			networkClass.SetStatus(&privatev1.NetworkClassStatus{})
-		}
-		networkClass.GetStatus().SetHub(hubID)
-		_, err = client.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-			Object: networkClass,
-			UpdateMask: &fieldmaskpb.FieldMask{
-				Paths: []string{"status.hub"},
-			},
-			Lock: true,
-		}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-	}, time.Minute, time.Second).Should(Succeed())
 }
 
 func createTenantAndDefaultVirtualNetwork(

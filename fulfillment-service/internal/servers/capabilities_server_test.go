@@ -18,7 +18,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -99,6 +101,41 @@ var _ = Describe("Capabilities server", func() {
 				},
 			),
 		)
+
+		It("returns the networking capabilities, and the installation settings only on the private API", func() {
+			settings := DefaultNetworkingSettings()
+			settings.Networking.SecurityGroupICMP = true
+			settings.Networking.EastWestEthernet = true
+			settings.Networking.FabricManager = "acme"
+			settings.Networking.AddressPlan = networkingsettings.AddressPlan{Overlay: 0.5, Fabric: 0.25, LBVip: 0.25}
+
+			publicServer, err := NewCapabilitiesServer().SetLogger(logger).SetNetworkingSettings(settings).Build()
+			Expect(err).ToNot(HaveOccurred())
+			publicResponse, err := publicServer.Get(ctx, &publicv1.CapabilitiesGetRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(proto.Equal(publicResponse.GetNetworking(), publicv1.NetworkingCapabilities_builder{
+				SecurityGroupIcmp: true,
+				EastWestEthernet:  true,
+			}.Build())).To(BeTrue(), "networking: %v", publicResponse.GetNetworking())
+
+			privateServer, err := NewPrivateCapabilitiesServer().SetLogger(logger).SetNetworkingSettings(settings).Build()
+			Expect(err).ToNot(HaveOccurred())
+			privateResponse, err := privateServer.Get(ctx, &privatev1.CapabilitiesGetRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(proto.Equal(privateResponse.GetNetworking(), privatev1.NetworkingCapabilities_builder{
+				SecurityGroupIcmp: true,
+				EastWestEthernet:  true,
+				Installation: privatev1.NetworkingInstallation_builder{
+					FabricManager:                 "acme",
+					DefaultVirtualNetworkIpv4Cidr: "10.200.0.0/16",
+					DefaultSubnetIpv4Cidr:         "10.200.0.0/20",
+					DefaultEgressRules: []*privatev1.SecurityRule{privatev1.SecurityRule_builder{
+						Protocol: privatev1.Protocol_PROTOCOL_ALL, Ipv4Cidr: new("0.0.0.0/0"),
+					}.Build()},
+					AddressPlan: privatev1.AddressPlan_builder{Overlay: 0.5, Fabric: 0.25, LbVip: 0.25}.Build(),
+				}.Build(),
+			}.Build())).To(BeTrue(), "networking: %v", privateResponse.GetNetworking())
+		})
 
 		It("Returns no token issuer", func() {
 			server, err := NewCapabilitiesServer().

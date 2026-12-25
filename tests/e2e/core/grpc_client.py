@@ -1228,12 +1228,6 @@ class GRPCClient:
     def delete_project_membership(self, *, membership_id: str) -> None:
         self.call(service=f"{PUBLIC_API}.ProjectMemberships/Delete", data={"id": membership_id})
 
-    # NetworkClass operations (private API only)
-
-    def list_network_classes(self) -> list[dict[str, Any]]:
-        response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.NetworkClasses/List")
-        return response.get("items", [])
-
     # StorageTier operations (private API)
 
     def get_storage_tier(self, *, name: str) -> dict[str, Any]:

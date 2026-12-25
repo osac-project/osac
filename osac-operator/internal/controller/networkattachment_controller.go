@@ -214,7 +214,7 @@ func (r *NetworkAttachmentReconciler) kubernetesVars(subnet *v1alpha1.Subnet, in
 func (r *NetworkAttachmentReconciler) applyOverlay(ctx context.Context, na *v1alpha1.NetworkAttachment, subnet *v1alpha1.Subnet,
 	workload attachmentWorkload, input map[string]any, store func() error) (ctrl.Result, error) {
 	// The Kubernetes apply needs the Fabric segment of a paired manager. A
-	// standalone NetworkClass has no Fabric Manager and no segment to wait for.
+	// standalone installation has no Fabric Manager and no segment to wait for.
 	if hasFabric(na) && !networktask.Started(na, networktask.ApplyNetworkAttachment, v1alpha1.NetworkJobManagerKubernetes) &&
 		subnet.Status.NetworkSegment == nil {
 		networktask.SetProgressing(na, msgWaitingForParent(kindSubnet, na.Spec.Subnet))

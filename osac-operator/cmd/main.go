@@ -554,7 +554,7 @@ func setupCSIInstallController(mgr mcmanager.Manager, maxJobHistory int) error {
 // controllers and, when grpcConn is set, the cluster Feedback controller.
 func setupClusterControllers(
 	mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface,
-	maxJobHistory int, engine *networktask.Engine,
+	maxJobHistory int, engine *networktask.Engine, managers *controller.ManagerResolver,
 ) error {
 	localMgr := mgr.GetLocalManager()
 
@@ -623,6 +623,7 @@ func setupClusterControllers(
 			reconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
 			reconciler.ManagementRootCAs = managementRoots
 			reconciler.Engine = engine
+			reconciler.Managers = managers
 			reconciler.StallThresholds = clusterOrderStallThresholdsFromEnv()
 			reconciler.Recorder = localMgr.GetEventRecorder(controller.ClusterOrderControllerName)
 			if grpcConn != nil {
@@ -894,8 +895,14 @@ func setupControllers(
 		engine = newNetworkTaskEngine(mgr.GetLocalManager())
 		setupLog.Info("network task engine ready", "provisioningEnabled", engine.ProvisioningEnabled())
 	}
+	// One resolver serves every controller: a resolution is kept for the
+	// process lifetime. Registrations live in the networking namespace.
+	managers := &controller.ManagerResolver{
+		Reader: mgr.GetLocalManager().GetAPIReader(), Namespace: os.Getenv(envNetworkingNamespace),
+		Settings: controller.ManagerSettingsFromEnv(),
+	}
 	if flags.Cluster {
-		if err := setupClusterControllers(mgr, grpcConn, maxJobHistory, engine); err != nil {
+		if err := setupClusterControllers(mgr, grpcConn, maxJobHistory, engine, managers); err != nil {
 			return fmt.Errorf("cluster controllers: %w", err)
 		}
 		if helpers.GetEnvWithDefault(envEnableFulfillmentTrust, false) {
@@ -944,7 +951,7 @@ func setupControllers(
 		}
 	}
 	if flags.Networking {
-		if err := setupNetworkingControllers(mgr, grpcConn, engine); err != nil {
+		if err := setupNetworkingControllers(mgr, grpcConn, engine, managers); err != nil {
 			return fmt.Errorf("networking controllers: %w", err)
 		}
 	}
@@ -1141,38 +1148,32 @@ func newNetworkTaskEngine(localMgr ctrl.Manager) *networktask.Engine {
 	})
 }
 
-// setupNetworkingControllers registers the NetworkClass controllers, the
-// networking resource controllers, which run on the shared network task
-// engine, and the networking feedback controllers.
+// setupNetworkingControllers registers the networking resource controllers,
+// which run on the shared network task engine and resolve the managers named
+// by the environment, and the networking feedback controllers.
 func setupNetworkingControllers(
 	mgr mcmanager.Manager,
 	grpcConn grpc.ClientConnInterface,
 	engine *networktask.Engine,
+	managers *controller.ManagerResolver,
 ) error {
 	localMgr := mgr.GetLocalManager()
 	networkingNamespace := os.Getenv(envNetworkingNamespace)
 
-	if err := (&controller.NetworkClassReconciler{
-		Client:                localMgr.GetClient(),
-		APIReader:             localMgr.GetAPIReader(),
-		NetworkingNamespace:   networkingNamespace,
-		RegistrationNamespace: networkingNamespace,
-		ProvisioningEnabled:   networkingProvisioningEnabled(),
-	}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("networkclass controller: %w", err)
-	}
-
 	hubClient := localMgr.GetClient()
-	c, e, ns := hubClient, engine, networkingNamespace
-	fabricDomain := &controller.FabricDomainReconciler{Client: c, Engine: e, NetworkingNamespace: ns,
+	c, e, ns, m := hubClient, engine, networkingNamespace, managers
+	fabricDomain := &controller.FabricDomainReconciler{Client: c, Engine: e, NetworkingNamespace: ns, Managers: m,
 		Recorder: localMgr.GetEventRecorder("fabricdomain-controller")}
 	resources := map[string]interface {
 		SetupWithManager(mcmanager.Manager) error
 	}{
-		"virtualnetwork":       &controller.VirtualNetworkReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
-		"subnet":               &controller.SubnetReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
-		"securitygroup":        &controller.SecurityGroupReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
-		"externalippool":       &controller.ExternalIPPoolReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
+		"virtualnetwork": &controller.VirtualNetworkReconciler{Client: c, Engine: e, NetworkingNamespace: ns,
+			Managers: m},
+		"subnet": &controller.SubnetReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
+		"securitygroup": &controller.SecurityGroupReconciler{Client: c, Engine: e, NetworkingNamespace: ns,
+			Managers: m},
+		"externalippool": &controller.ExternalIPPoolReconciler{Client: c, Engine: e, NetworkingNamespace: ns,
+			Managers: m},
 		"externalip":           &controller.ExternalIPReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
 		"externalipattachment": &controller.ExternalIPAttachmentReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
 		"natgateway":           &controller.NATGatewayReconciler{Client: c, Engine: e, NetworkingNamespace: ns},
@@ -1191,7 +1192,6 @@ func setupNetworkingControllers(
 	feedbacks := map[string]interface {
 		SetupWithManager(mcmanager.Manager) error
 	}{
-		"networkclass":         controller.NewNetworkClassFeedbackReconciler(hubClient, grpcConn, networkingNamespace),
 		"virtualnetwork":       controller.NewVirtualNetworkFeedbackReconciler(hubClient, grpcConn, networkingNamespace),
 		"subnet":               controller.NewSubnetFeedbackReconciler(hubClient, grpcConn, networkingNamespace),
 		"securitygroup":        controller.NewSecurityGroupFeedbackReconciler(hubClient, grpcConn, networkingNamespace),
@@ -1501,14 +1501,6 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 	} else {
 		setupLog.Info("gRPC connection to fulfillment service is disabled")
 	}
-	if grpcConn != nil {
-		if err := checkInstallationProvisioningAtStartup(
-			context.Background(), grpcConn, networkingProvisioningEnabled(),
-		); err != nil {
-			setupLog.Error(err, "unable to verify installation networking setting")
-			os.Exit(1)
-		}
-	}
 
 	maxJobHistory := helpers.GetEnvWithDefault(envMaxJobHistory, provisioning.DefaultMaxJobHistory, func(v int) bool {
 		return v >= 1
@@ -1521,6 +1513,14 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 	}
 
 	// +kubebuilder:scaffold:builder
+
+	if ctrlFlags.Networking {
+		if err := controller.CheckRecordedManagers(context.Background(), mgr.GetLocalManager().GetAPIReader(),
+			os.Getenv(envNetworkingNamespace), controller.ManagerSettingsFromEnv()); err != nil {
+			setupLog.Error(err, "networking manager settings conflict with existing resources")
+			os.Exit(1)
+		}
+	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")

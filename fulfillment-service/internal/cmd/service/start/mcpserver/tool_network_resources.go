@@ -164,7 +164,7 @@ func handleCreateNetworkResource(
 				}.Build(),
 			}.Build())
 			if err != nil {
-				return nil, CreateNetworkResourceOutput{}, safeVirtualNetworkCreateError(err)
+				return nil, CreateNetworkResourceOutput{}, safeNetworkCreateError(err)
 			}
 			created := response.GetObject()
 			return nil, networkCreateOutput(request.resourceType, created.GetId(), created.GetMetadata(), created.GetStatus().GetState().String()), nil
@@ -771,14 +771,6 @@ func isMissingVirtualNetworkParentError(message string) bool {
 	lockedMissing := strings.Contains(message, "parent VirtualNetwork") &&
 		strings.Contains(message, "does not exist")
 	return referenceMissing || lockedMissing
-}
-
-func safeVirtualNetworkCreateError(err error) error {
-	if status.Code(err) == codes.FailedPrecondition &&
-		strings.Contains(status.Convert(err).Message(), "no NetworkClass is configured") {
-		return safeMissingPrerequisiteError("NetworkClass", "")
-	}
-	return safeNetworkCreateError(err)
 }
 
 func safeNetworkDeleteError(err error) error {

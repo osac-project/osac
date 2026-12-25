@@ -18,12 +18,12 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	"github.com/osac-project/osac/fulfillment-service/internal/validation"
 )
 
 // NetworkingSettings holds the installation settings that the networking and workload servers check. The values come
-// from the command line flags of the gRPC server, which the startup checks compare with the stored installation
-// settings.
+// from the command line flags of the gRPC server.
 type NetworkingSettings struct {
 	// ProvisioningEnabled is the value of global.networking.provisioningEnabled.
 	ProvisioningEnabled bool
@@ -36,6 +36,9 @@ type NetworkingSettings struct {
 
 	// QuotaEnabled tells whether the quota admission check is on.
 	QuotaEnabled bool
+
+	// Networking holds the deployment networking settings: tenant defaults, address plan and east-west capability.
+	Networking networkingsettings.Settings
 }
 
 // DefaultNetworkingSettings returns the settings used when a server builder doesn't receive explicit settings:
@@ -44,6 +47,7 @@ func DefaultNetworkingSettings() NetworkingSettings {
 	return NetworkingSettings{
 		ProvisioningEnabled: true,
 		BareMetalEnabled:    true,
+		Networking:          networkingsettings.Default(),
 	}
 }
 
@@ -72,6 +76,12 @@ func (s NetworkingSettings) firstExcludedOverlap(prefix netip.Prefix) (netip.Pre
 		}
 	}
 	return netip.Prefix{}, false
+}
+
+// acceptsICMPRules tells whether SecurityGroup rules can use protocol icmp. With provider networking disabled the rules
+// are only stored, so every protocol is accepted.
+func (s NetworkingSettings) acceptsICMPRules() bool {
+	return !s.ProvisioningEnabled || s.Networking.SecurityGroupICMP
 }
 
 func resolveNetworkingSettings(value *NetworkingSettings) NetworkingSettings {

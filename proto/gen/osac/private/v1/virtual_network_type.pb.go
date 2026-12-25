@@ -51,7 +51,7 @@ const (
 	//
 	// During this state, the system is:
 	// - Validating CIDR blocks
-	// - Checking NetworkClass compatibility
+	// - Waiting for the deployment's network managers
 	// - Allocating IP address space
 	// - Configuring the network backend
 	//
@@ -70,7 +70,6 @@ const (
 	// Common failure reasons include:
 	// - Invalid CIDR notation
 	// - CIDR block conflicts with existing networks
-	// - NetworkClass is not in READY state
 	// - Network backend configuration error
 	//
 	// The status.message field will contain specific error details. Failed networks typically require deletion
@@ -122,8 +121,8 @@ func (x VirtualNetworkState) Number() protoreflect.EnumNumber {
 
 // Represents a tenant-isolated virtual network.
 //
-// VirtualNetwork provides network isolation for a tenant's workloads. The deployment's NetworkClass decides which
-// managers implement it. VirtualNetworks support canonical IPv4 addressing only.
+// VirtualNetwork provides network isolation for a tenant's workloads. The deployment's configured network managers
+// implement it. VirtualNetworks support canonical IPv4 addressing only.
 //
 // Tenant isolation is enforced via the standard Metadata tenant field.
 type VirtualNetwork struct {

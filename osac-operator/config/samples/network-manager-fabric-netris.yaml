@@ -4,7 +4,7 @@
 # global.networking.fabricManager=netris. The operator discovers Fabric
 # Managers by selecting ConfigMaps with the label
 # osac.openshift.io/network-fabric-manager. The data.name value is referenced
-# by NetworkClass.fabricManager. The ConfigMap must be immutable and may only
+# by global.networking.fabricManager. The ConfigMap must be immutable and may only
 # use the data keys below.
 apiVersion: v1
 kind: ConfigMap

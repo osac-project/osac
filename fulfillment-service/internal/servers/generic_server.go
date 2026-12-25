@@ -596,7 +596,7 @@ func (s *GenericServer[O]) Get(ctx context.Context, request any, response any) e
 }
 
 // isSingletonConstraintViolation reports whether constraintName identifies a unique partial index that enforces a
-// "singleton" or "single default" invariant (e.g. network_classes_singleton, network_classes_single_default) rather
+// "singleton" or "single default" invariant (e.g. cluster_versions_single_default) rather
 // than an ordinary per-object name/ID uniqueness constraint.
 func isSingletonConstraintViolation(constraintName string) bool {
 	return strings.HasSuffix(constraintName, "_singleton") || strings.HasSuffix(constraintName, "_single_default")

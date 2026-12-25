@@ -36,7 +36,6 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 		subnetsClient                  privatev1.SubnetsClient
 		securityGroupsClient           privatev1.SecurityGroupsClient
 		virtualNetworksClient          privatev1.VirtualNetworksClient
-		networkClassesClient           privatev1.NetworkClassesClient
 		computeInstancesClient         publicv1.ComputeInstancesClient
 		computeInstanceTemplatesClient privatev1.ComputeInstanceTemplatesClient
 		instanceTypesClient            privatev1.InstanceTypesClient
@@ -44,7 +43,6 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 		storageBackendsClient          privatev1.StorageBackendsClient
 		diskImagesClient               privatev1.DiskImagesClient
 
-		networkClassId            string
 		virtualNetworkId          string
 		subnetId                  string
 		securityGroupId           string
@@ -65,7 +63,6 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 		subnetsClient = fixtureClients.subnets
 		securityGroupsClient = fixtureClients.securityGroups
 		virtualNetworksClient = fixtureClients.virtualNetworks
-		networkClassesClient = fixtureClients.networkClasses
 		computeInstancesClient = fixtureClients.computeInstances
 		computeInstanceTemplatesClient = fixtureClients.computeInstanceTemplates
 		instanceTypesClient = fixtureClients.instanceTypes
@@ -162,21 +159,6 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		// Create NetworkClass
-		ncResp, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassId = ncResp.GetObject().GetId()
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassId)
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassId, hubId)
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassId,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-
 		// Create VirtualNetwork
 		virtualNetworkId = fmt.Sprintf("test-vnet-%s", uuid.New())
 		_, err = virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
@@ -221,7 +203,7 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 
 	AfterEach(func() {
 		cleanupComputeInstanceFixture(ctx, fixtureClients, computeInstanceId, "", instanceTypeId,
-			securityGroupId, subnetId, virtualNetworkId, networkClassId, computeInstanceTemplateId, diskImageId, storageTierId, storageBackendId)
+			securityGroupId, subnetId, virtualNetworkId, computeInstanceTemplateId, diskImageId, storageTierId, storageBackendId)
 	})
 
 	It("creates ComputeInstance with network attachments", func() {
@@ -340,7 +322,6 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 	It("TC-ATTACH-01 defaults the attachment from the tenant: INVALID_ARGUMENT without a default, "+
 		"FAILED_PRECONDITION while it isn't READY", func() {
 		c := newNDClients()
-		ndReadyNetworkClass(ctx, c)
 		privateInstances := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn())
 		_, tenantName := ndCreateTenant(ctx, c)
 

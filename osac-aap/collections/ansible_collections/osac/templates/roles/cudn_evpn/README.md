@@ -206,11 +206,15 @@ Check the prerequisites and the registration:
 NS=osac
 oc get vtep tenant-vtep -o jsonpath='{.status.conditions[?(@.type=="Accepted")].status}{"\n"}'   # True
 oc get routeadvertisements osac-evpn
+oc -n $NS get cm osac-network-fabric-manager-netris osac-network-k8s-manager-cudn-evpn
 oc -n $NS get cm osac-network-k8s-manager-cudn-evpn -o yaml
-oc get networkclass -A   # Ready, networkType evpn
 ```
 
-Create the resources as a tenant (`ICMP` rules are rejected; use `all`):
+If the registrations aren't resolved, a VirtualNetwork stays `PENDING` and its status message says it is
+waiting for the network managers (`osac get virtualnetwork <name> -o yaml`).
+
+Create the resources as a tenant. `cudn_evpn` doesn't support ICMP rules: a SecurityGroup with an `icmp`
+rule becomes `FAILED`. Use protocol `all`, which includes ICMP:
 
 ```bash
 osac create virtualnetwork --name lab-vn --ipv4-cidr 172.16.0.0/16

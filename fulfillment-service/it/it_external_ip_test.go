@@ -36,7 +36,7 @@ import (
 
 // cidrCounter and cidrOffset provide a process-wide sequence with a different starting
 // subnet on each run, avoiding pool CIDR collisions within and across repeated test runs.
-// The pools live in 100.64.0.0/10, which no VirtualNetwork, NetworkClass default or default
+// The pools live in 100.64.0.0/10, which no VirtualNetwork, default VirtualNetwork CIDR or default
 // Cluster pod or service network of the suite uses: an ExternalIPPool that overlaps one of
 // them is rejected.
 var cidrCounter atomic.Int64
@@ -178,39 +178,6 @@ func uniqueCIDR() string {
 	return fmt.Sprintf("100.%d.%d.0/28", 64+subnet/256, subnet%256)
 }
 
-func createReadyExternalIPNetworkClass(ctx context.Context, client privatev1.NetworkClassesClient) string {
-	id := createDefaultNetworkClass(
-		ctx,
-		client,
-		"test-external-ip-nc",
-		"External IP Test Network Class",
-		"10.230.0.0/16",
-		"10.230.0.0/20",
-	)
-	DeferCleanup(func(cleanupCtx context.Context) {
-		Expect(cleanupDefaultNetworkingForAllTenants(cleanupCtx, id)).To(Succeed())
-		Expect(cleanupNetworkClassFixture(cleanupCtx, client, id)).To(Succeed())
-	})
-
-	Eventually(func(g Gomega) {
-		response, err := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		g.Expect(err).ToNot(HaveOccurred())
-		g.Expect(response.GetObject().GetStatus().GetHub()).ToNot(BeEmpty())
-		g.Expect(response.GetObject().GetStatus().GetState()).To(
-			Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY))
-	}, time.Minute, time.Second).Should(Succeed())
-	setNetworkClassCanonicalHub(ctx, client, id, hubId)
-	expectNetworkClassStatus(
-		ctx,
-		client,
-		id,
-		privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-		hubId,
-		"",
-	)
-	return id
-}
-
 var _ = Describe("Private ExternalIPPool CRUD", Label("area:networking"), func() {
 	var (
 		ctx    context.Context
@@ -220,7 +187,6 @@ var _ = Describe("Private ExternalIPPool CRUD", Label("area:networking"), func()
 	BeforeEach(func() {
 		ctx = context.Background()
 		client = privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
-		ndReadyNetworkClass(ctx, newNDClients())
 	})
 
 	It("Can create, get, and list an ExternalIPPool", func() {
@@ -394,8 +360,6 @@ var _ = Describe("Private ExternalIPPool CRUD", Label("area:networking"), func()
 
 	It("Rejects delete when IPs are allocated", func() {
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "An ExternalIPPool with allocated ExternalIPs")
-		networkClassesClient := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-		createReadyExternalIPNetworkClass(ctx, networkClassesClient)
 
 		poolId := fmt.Sprintf("test-pool-%s", uuid.New())
 		ipId := fmt.Sprintf("test-ip-%s", uuid.New())
@@ -498,7 +462,6 @@ var _ = Describe("Private ExternalIPPool CRUD", Label("area:networking"), func()
 var _ = Describe("ExternalIP lifecycle", Label("area:networking"), func() {
 	var (
 		ctx                      context.Context
-		networkClassesClient     privatev1.NetworkClassesClient
 		poolsClient              privatev1.ExternalIPPoolsClient
 		externalIPsClient        publicv1.ExternalIPsClient
 		privateExternalIPsClient privatev1.ExternalIPsClient
@@ -509,12 +472,10 @@ var _ = Describe("ExternalIP lifecycle", Label("area:networking"), func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "ExternalIP lifecycle")
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 		poolsClient = privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
 		externalIPsClient = publicv1.NewExternalIPsClient(tool.ExternalView().UserConn())
 		privateExternalIPsClient = privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
 		publicPoolsClient = publicv1.NewExternalIPPoolsClient(tool.ExternalView().UserConn())
-		createReadyExternalIPNetworkClass(ctx, networkClassesClient)
 
 		poolId = fmt.Sprintf("test-pool-%s", uuid.New())
 		_, err := poolsClient.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
@@ -810,7 +771,6 @@ var _ = Describe("ExternalIP lifecycle", Label("area:networking"), func() {
 var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:networking"), func() {
 	var (
 		ctx                      context.Context
-		networkClassesClient     privatev1.NetworkClassesClient
 		poolsClient              privatev1.ExternalIPPoolsClient
 		externalIPsClient        publicv1.ExternalIPsClient
 		privateExternalIPsClient privatev1.ExternalIPsClient
@@ -829,7 +789,6 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 		templateId              string
 		attachmentIDs           []string
 		additionalExternalIPIDs []string
-		networkClassHubID       string
 		network                 resourceNetworkFixture
 	)
 
@@ -839,7 +798,6 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 		attachmentIDs = nil
 		additionalExternalIPIDs = nil
 		racingClusterID = ""
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 		poolsClient = privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
 		externalIPsClient = publicv1.NewExternalIPsClient(tool.ExternalView().UserConn())
 		privateExternalIPsClient = privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
@@ -849,17 +807,10 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 		privateClustersClient = privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		clusterTemplatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		networkClassID := createReadyExternalIPNetworkClass(ctx, networkClassesClient)
-		networkClassResponse, err := networkClassesClient.Get(ctx, privatev1.NetworkClassesGetRequest_builder{
-			Id: networkClassID,
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		networkClassHubID = networkClassResponse.GetObject().GetStatus().GetHub()
-		Expect(networkClassHubID).ToNot(BeEmpty())
-		network = createNetworkInClassFixture(ctx, usersGroup, "", networkClassID)
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		poolId = fmt.Sprintf("test-pool-%s", uuid.New())
-		_, err = poolsClient.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
+		_, err := poolsClient.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
 			Object: privatev1.ExternalIPPool_builder{
 				Id: poolId,
 				Metadata: privatev1.Metadata_builder{
@@ -937,7 +888,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 				Id: externalIPId,
 			}.Build())
 			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(networkClassHubID))
+			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(hubId))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		// State promotion requires private API (admin-only)
@@ -1019,8 +970,6 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 				})
 		})
 
-		// The ready fixture shares the ExternalIP NetworkClass and Hub.
-
 		createClusterResp, err := clustersClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{
@@ -1038,7 +987,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 		Expect(err).ToNot(HaveOccurred())
 		clusterId = createClusterResp.GetObject().GetId()
 		Expect(setClusterFixtureReadiness(ctx, privateClustersClient, clusterId, true)).To(Succeed())
-		expectNetworkingResourceHub(ctx, networkClassHubID, func(getCtx context.Context) (string, error) {
+		expectNetworkingResourceHub(ctx, hubId, func(getCtx context.Context) (string, error) {
 			response, getErr := privateClustersClient.Get(getCtx, privatev1.ClustersGetRequest_builder{Id: clusterId}.Build())
 			if getErr != nil {
 				return "", getErr
@@ -1285,7 +1234,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 		Eventually(func(g Gomega) {
 			ip, getErr := getRaceIP()
 			g.Expect(getErr).NotTo(HaveOccurred())
-			g.Expect(ip.GetStatus().GetHub()).To(Equal(networkClassHubID))
+			g.Expect(ip.GetStatus().GetHub()).To(Equal(hubId))
 		}, time.Minute, time.Second).Should(Succeed())
 		Expect(setExternalIPFixtureState(ctx, privateExternalIPsClient, deferredIPID,
 			privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)).To(Succeed())
@@ -1524,7 +1473,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 		Eventually(func(g Gomega) {
 			ip, getErr := getRaceIP()
 			g.Expect(getErr).NotTo(HaveOccurred())
-			g.Expect(ip.GetStatus().GetHub()).To(Equal(networkClassHubID))
+			g.Expect(ip.GetStatus().GetHub()).To(Equal(hubId))
 		}, time.Minute, time.Second).Should(Succeed())
 		Expect(setExternalIPFixtureState(ctx, privateExternalIPsClient, raceIPID,
 			privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)).To(Succeed())
@@ -1747,7 +1696,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:n
 				Id: pendingIPId,
 			}.Build())
 			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(networkClassHubID))
+			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(hubId))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		attachmentId := fmt.Sprintf("test-att-%s", uuid.New())

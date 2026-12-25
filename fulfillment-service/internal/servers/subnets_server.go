@@ -28,10 +28,11 @@ import (
 )
 
 type SubnetsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
+	logger             *slog.Logger
+	attributionLogic   auth.AttributionLogic
+	tenancyLogic       auth.TenancyLogic
+	metricsRegisterer  prometheus.Registerer
+	networkingSettings *NetworkingSettings
 }
 
 var _ publicv1.SubnetsServer = (*SubnetsServer)(nil)
@@ -74,6 +75,13 @@ func (b *SubnetsServerBuilder) SetMetricsRegisterer(value prometheus.Registerer)
 	return b
 }
 
+// SetNetworkingSettings sets the networking installation settings. This is optional; the default is
+// DefaultNetworkingSettings.
+func (b *SubnetsServerBuilder) SetNetworkingSettings(value NetworkingSettings) *SubnetsServerBuilder {
+	b.networkingSettings = &value
+	return b
+}
+
 func (b *SubnetsServerBuilder) Build() (result *SubnetsServer, err error) {
 	// Check parameters:
 	if b.logger == nil {
@@ -108,6 +116,7 @@ func (b *SubnetsServerBuilder) Build() (result *SubnetsServer, err error) {
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc((*publicv1.Subnet)(nil).ProtoReflect().Descriptor()).
+		SetNetworkingSettings(resolveNetworkingSettings(b.networkingSettings)).
 		Build()
 	if err != nil {
 		return

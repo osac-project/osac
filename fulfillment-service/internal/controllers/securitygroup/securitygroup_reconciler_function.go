@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -53,7 +54,7 @@ type FunctionBuilder struct {
 type function struct {
 	logger               *slog.Logger
 	securityGroupsClient privatev1.SecurityGroupsClient
-	networkingHubReader  controllers.NetworkingHubReader
+	hubsClient           privatev1.HubsClient
 	hubCache             controllers.HubCache
 	maskCalculator       *masks.Calculator
 }
@@ -105,19 +106,11 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		return
 	}
 
-	networkingHubReader, err := controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
-	}
-
 	// Create and populate the object:
 	object := &function{
 		logger:               b.logger,
 		securityGroupsClient: privatev1.NewSecurityGroupsClient(b.connection),
-		networkingHubReader:  networkingHubReader,
+		hubsClient:           privatev1.NewHubsClient(b.connection),
 		hubCache:             b.hubCache,
 		maskCalculator:       masks.NewCalculator().Build(),
 	}
@@ -137,16 +130,6 @@ func (r *function) run(ctx context.Context, securityGroup *privatev1.SecurityGro
 	} else {
 		err = t.update(ctx)
 	}
-	var hubResolutionRetryErr error
-	if err != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
-		if handled {
-			if retry {
-				hubResolutionRetryErr = err
-			}
-			err = nil
-		}
-	}
 	if err != nil {
 		return err
 	}
@@ -163,7 +146,7 @@ func (r *function) run(ctx context.Context, securityGroup *privatev1.SecurityGro
 	if err != nil {
 		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
+	return nil
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -261,11 +244,11 @@ func (t *task) validateTenant() error {
 
 func (t *task) delete(ctx context.Context) (err error) {
 	// Delete from the Hub where this resource was created. Older security groups do not
-	// have a stored Hub assignment, so use the canonical Hub as a best-effort fallback.
+	// have a stored Hub assignment, so select a Hub as a best-effort fallback.
 	t.hubId = t.securityGroup.GetStatus().GetHub()
 	if t.hubId == "" {
 		if err = t.selectHub(ctx); err != nil {
-			if errors.Is(err, controllers.ErrHubNotFound) || errors.Is(err, controllers.ErrCanonicalHubNotFound) {
+			if errors.Is(err, controllers.ErrHubNotFound) {
 				controllers.RemoveFinalizerOnDecommissionedHub(ctx, t.r.logger, t.hubId, "security_group_id", t.securityGroup.GetId(), t.removeFinalizer)
 				return nil
 			}
@@ -325,18 +308,28 @@ func (t *task) delete(ctx context.Context) (err error) {
 }
 
 func (t *task) selectHub(ctx context.Context) error {
-	resolution, err := controllers.ResolveResourceNetworkingHub(ctx, t.r.networkingHubReader, t.securityGroup.GetStatus().GetHub())
-	t.hubId = resolution.HubID
-	if err != nil {
-		return err
+	t.hubId = t.securityGroup.GetStatus().GetHub()
+	if t.hubId == "" {
+		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
+		if err != nil {
+			return controllers.RequeueAfter(err, retryDelay)
+		}
+		if len(response.Items) == 0 {
+			return controllers.RequeueAfter(errors.New("there are no hubs"), retryDelay)
+		}
+		t.hubId = response.Items[rand.IntN(len(response.Items))].GetId()
 	}
 	t.r.logger.DebugContext(
 		ctx,
-		"Resolved canonical networking hub",
+		"Selected hub",
 		slog.String("id", t.hubId),
 	)
-	t.hubNamespace = resolution.Namespace
-	t.hubClient = resolution.Client
+	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
+	if err != nil {
+		return controllers.RequeueAfter(err, retryDelay)
+	}
+	t.hubNamespace = hubEntry.Namespace
+	t.hubClient = hubEntry.Client
 	return nil
 }
 
@@ -405,14 +398,6 @@ func (t *task) removeFinalizer() {
 		})
 		t.securityGroup.GetMetadata().SetFinalizers(list)
 	}
-}
-
-func (t *task) setPending(err error) {
-	if !t.securityGroup.HasStatus() {
-		t.securityGroup.SetStatus(&privatev1.SecurityGroupStatus{})
-	}
-	t.securityGroup.GetStatus().SetState(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_PENDING)
-	t.securityGroup.GetStatus().SetMessage(err.Error())
 }
 
 func (t *task) setFailed(err error) {

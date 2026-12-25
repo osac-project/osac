@@ -60,7 +60,6 @@ type PrivateComputeInstancesServer struct {
 	generic            *GenericServer[*privatev1.ComputeInstance]
 	templatesDao       *dao.GenericDAO[*privatev1.ComputeInstanceTemplate]
 	catalogItemsDao    *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
-	networkClassesDao  *dao.GenericDAO[*privatev1.NetworkClass]
 	subnetsDao         *dao.GenericDAO[*privatev1.Subnet]
 	virtualNetworksDao *dao.GenericDAO[*privatev1.VirtualNetwork]
 	securityGroupsDao  *dao.GenericDAO[*privatev1.SecurityGroup]
@@ -256,10 +255,6 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 	if err != nil {
 		return
 	}
-	networkClassesDao, err := newNetworkClassesDAO(b.logger, b.tenancyLogic, b.metricsRegisterer)
-	if err != nil {
-		return
-	}
 	storageTiersDao, err := dao.NewGenericDAO[*privatev1.StorageTier]().SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
 	if err != nil {
 		return
@@ -273,7 +268,6 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 		generic:            generic,
 		templatesDao:       templatesDao,
 		catalogItemsDao:    catalogItemsDao,
-		networkClassesDao:  networkClassesDao,
 		subnetsDao:         subnetsDao,
 		virtualNetworksDao: virtualNetworksDao,
 		securityGroupsDao:  securityGroupsDao,
@@ -588,7 +582,6 @@ func (s *PrivateComputeInstancesServer) validateNetworkAttachmentsForUpdate(
 	}
 
 	metadata := current.GetMetadata()
-	hubReferences := make([]networkingHubReference, 0, len(attachments))
 	for i, attachment := range attachments {
 		request := networkAttachmentRequest{
 			tenant:            metadata.GetTenant(),
@@ -614,14 +607,8 @@ func (s *PrivateComputeInstancesServer) validateNetworkAttachmentsForUpdate(
 		if err := checkAttachmentResolution(request, resolution); err != nil {
 			return err
 		}
-		hubReferences = append(hubReferences, resolution.hubReferences()...)
 	}
-
-	canonicalHubID, err := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-	if err != nil {
-		return err
-	}
-	return validateNetworkingHubReferences(canonicalHubID, hubReferences...)
+	return nil
 }
 
 // validateNetworkReferencesTenancy keeps tenant filtering in place during deletion while
@@ -1356,10 +1343,5 @@ func (s *PrivateComputeInstancesServer) resolveNetworkAttachments(ctx context.Co
 	attachment.SetSubnet(resolution.subnetReference())
 	attachment.SetSecurityGroups(resolution.securityGroupReferences())
 	spec.SetNetworkAttachments([]*privatev1.ComputeNetworkAttachment{attachment})
-
-	canonicalHubID, err := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-	if err != nil {
-		return err
-	}
-	return validateNetworkingHubReferences(canonicalHubID, resolution.hubReferences()...)
+	return nil
 }

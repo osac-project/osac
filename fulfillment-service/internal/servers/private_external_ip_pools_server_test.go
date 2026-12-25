@@ -31,10 +31,6 @@ import (
 )
 
 var _ = Describe("Private external IP pools server", func() {
-	BeforeEach(func() {
-		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
-	})
-
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
 			server, err := NewPrivateExternalIPPoolsServer().
@@ -107,6 +103,21 @@ var _ = Describe("Private external IP pools server", func() {
 			Expect(object.GetId()).ToNot(BeEmpty())
 			Expect(object.GetSpec().GetCidrs()).To(ConsistOf("192.168.1.0/24"))
 			Expect(object.GetSpec().GetIpFamily()).To(Equal(privatev1.IPFamily_IP_FAMILY_IPV4))
+		})
+
+		It("rejects a range that overlaps the default VirtualNetwork CIDR of the settings", func() {
+			_, err := poolsServer.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
+				Object: privatev1.ExternalIPPool_builder{
+					Metadata: privatev1.Metadata_builder{Name: "overlaps-default"}.Build(),
+					Spec: privatev1.ExternalIPPoolSpec_builder{
+						Cidrs:    []string{"10.200.1.0/24"},
+						IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal(
+				"field 'spec.cidrs[0]' overlaps the default VirtualNetwork CIDR 10.200.0.0/16"))
 		})
 
 		Describe("Tenant placement", func() {

@@ -45,31 +45,6 @@ var _ = Describe("Subnets server", func() {
 			},
 		)
 
-		// Create a default NetworkClass for tests:
-		ncDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-			SetLogger(logger).
-			SetTenancyLogic(tenancy).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-
-		nc := privatev1.NetworkClass_builder{
-			Id:            "default",
-			FabricManager: "ovn-kubernetes",
-			Metadata: privatev1.Metadata_builder{
-				Tenant: testTenant,
-			}.Build(),
-			Spec: privatev1.NetworkClassSpec_builder{AddressPlan: fixtureAddressPlan()}.Build(),
-			Status: privatev1.NetworkClassStatus_builder{
-				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			}.Build(),
-		}.Build()
-
-		createNCResponse, err := ncDao.Create().
-			SetObject(nc).
-			Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(createNCResponse.GetObject().GetId()).To(Equal("default"))
-
 		// Create a default VirtualNetwork for tests:
 		vnDao, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 			SetLogger(logger).

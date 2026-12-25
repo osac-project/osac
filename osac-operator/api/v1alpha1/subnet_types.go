@@ -39,7 +39,7 @@ type SubnetSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="ipv4Cidr is immutable"
 	IPv4CIDR string `json:"ipv4Cidr,omitempty"`
 
-	// AddressPlan is the NetworkClass address plan at the Subnet's create, in
+	// AddressPlan is the installation address plan at the Subnet's create, in
 	// sixteenths. OSAC computes status.ipam from it once.
 	// +kubebuilder:validation:Required
 	AddressPlan SubnetAddressPlan `json:"addressPlan"`

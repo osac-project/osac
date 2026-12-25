@@ -12,7 +12,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/mcpserver"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -151,18 +150,6 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(afterUpdate.GetObject().GetMetadata().GetCreator()).To(Equal(userID))
-
-		networkClasses := privatev1.NewNetworkClassesClient(adminConn)
-		networkClass, err := sharedNetworkClass(ctx, networkClasses)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassID := networkClass.GetObject().GetId()
-		waitForNetworkClassReady(ctx, networkClasses, networkClassID)
-		err = updateNetworkClassStatusWithRetry(ctx, networkClasses, networkClassID, privatev1.NetworkClassStatus_builder{
-			State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			Hub:   hubId,
-		}.Build(), &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.hub"}})
-		Expect(err).ToNot(HaveOccurred())
-		waitForNetworkClassReady(ctx, networkClasses, networkClassID)
 
 		networkName := ndUniqueName("mcp-write-diagnostics-vn")
 		createdNetwork, err := callMCPTool[mcpserver.CreateNetworkResourceOutput](

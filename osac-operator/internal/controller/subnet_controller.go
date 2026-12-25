@@ -80,7 +80,7 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 		}
 		// With a network type the stored input carries the VirtualNetwork's
 		// l3_vni (EP #427): store nothing and launch nothing until the Fabric
-		// create records it. A standalone NetworkClass has no Fabric Manager,
+		// create records it. A standalone installation has no Fabric Manager,
 		// so no l3_vni is ever recorded.
 		if hasFabric(vn) && hasKubernetes(vn) && vn.Status.NetworkType != "" && vn.Status.L3VNI == 0 {
 			networktask.SetProgressing(subnet, msgWaitingForL3VNI)
@@ -125,7 +125,7 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 	if !hasKubernetes(subnet) {
 		supported := false
 		subnet.Status.ComputeInstanceSupported = &supported
-		subnet.Status.ComputeInstanceUnsupportedReason = "NetworkClass has no Kubernetes manager for VM workloads"
+		subnet.Status.ComputeInstanceUnsupportedReason = "no Kubernetes Manager is configured for VM workloads"
 	}
 	slot := &networktask.SubnetSlot{VirtualNetworkID: subnet.Spec.VirtualNetwork}
 	networkType := r.networkType(subnet)
@@ -140,13 +140,13 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 			req.Accept = func(ctx context.Context, result networktask.Result) error {
 				return networktask.AcceptSegment(ctx, r.Engine.APIReader(), subnet, networkType, result)
 			}
-			// A standalone NetworkClass runs only the Kubernetes create.
+			// A standalone installation runs only the Kubernetes create.
 			return req, hasFabric(subnet)
 		},
 		func() (networktask.Request, bool) {
 			req := taskRequest(subnet, kindSubnet, networktask.CreateSubnet, v1alpha1.NetworkJobManagerKubernetes, r.kubernetesVars(subnet, input))
 			// The Fabric create stores the input and the IPAM layout before the
-			// first status write. A standalone NetworkClass runs no Fabric
+			// first status write. A standalone installation runs no Fabric
 			// create, so this one does.
 			if !hasFabric(subnet) {
 				req.BeforeLaunch = store

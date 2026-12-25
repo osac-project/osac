@@ -207,6 +207,25 @@ spec:
             value: {{ .Values.controllers.volume | quote }}
           - name: OSAC_PROVISIONING_ENABLED
             value: {{ dig "networking" "provisioningEnabled" true (.Values.global | default dict) | quote }}
+{{- $networking := dig "networking" dict (.Values.global | default dict) }}
+{{- $networkClass := $networking.networkClass | default dict }}
+{{- $defaultRulesICMP := false }}
+{{- $defaults := $networkClass.defaults | default dict }}
+{{- range $rule := concat ($defaults.ingressRules | default list) ($defaults.egressRules | default list) }}
+{{- if eq ($rule.protocol | default "") "PROTOCOL_ICMP" }}
+{{- $defaultRulesICMP = true }}
+{{- end }}
+{{- end }}
+          - name: OSAC_NETWORKING_FABRIC_MANAGER
+            value: {{ $networking.fabricManager | default "" | quote }}
+          - name: OSAC_NETWORKING_K8S_MANAGER
+            value: {{ $networking.k8sManager | default "" | quote }}
+          - name: OSAC_NETWORKING_EAST_WEST_ETHERNET
+            value: {{ dig "eastWestCapabilities" "supportsEastWestEthernet" false $networkClass | quote }}
+          - name: OSAC_NETWORKING_SECURITY_GROUP_ICMP
+            value: {{ include "osac-operator.securityGroupICMP" . | quote }}
+          - name: OSAC_NETWORKING_DEFAULT_RULES_ICMP
+            value: {{ $defaultRulesICMP | quote }}
 {{- with $effectiveVendorControllers }}
 {{- $pairs := list }}
 {{- range $k, $v := . }}

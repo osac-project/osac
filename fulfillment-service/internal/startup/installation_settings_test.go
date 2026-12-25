@@ -40,8 +40,8 @@ var _ = Describe("Installation settings", func() {
 		DeferCleanup(pool.Close)
 	})
 
-	settings := func(enabled bool, release string, services ...string) InstallationSettings {
-		return InstallationSettings{ProvisioningEnabled: enabled, Release: release, EnabledServices: services}
+	settings := func(release string, services ...string) InstallationSettings {
+		return InstallationSettings{Release: release, EnabledServices: services}
 	}
 
 	exec := func(sql string, args ...any) {
@@ -55,37 +55,28 @@ var _ = Describe("Installation settings", func() {
 	}
 
 	It("stores the settings at the first start", func() {
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0", "vmaas"))).To(Succeed())
-		var enabled bool
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", "vmaas"))).To(Succeed())
 		var services []string
 		var release string
-		err := pool.QueryRow(ctx, `select provisioning_enabled, enabled_services, release from installation_settings`).
-			Scan(&enabled, &services, &release)
+		err := pool.QueryRow(ctx, `select enabled_services, release from installation_settings`).
+			Scan(&services, &release)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(enabled).To(BeTrue())
 		Expect(services).To(Equal([]string{"vmaas"}))
 		Expect(release).To(Equal("0.2.0"))
 	})
 
 	It("starts again with the same settings", func() {
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(false, "0.2.0", "vmaas"))).To(Succeed())
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(false, "0.2.0", "vmaas"))).To(Succeed())
-	})
-
-	It("refuses a changed provisioningEnabled with the exact message", func() {
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0"))).To(Succeed())
-		err := CheckInstallationSettings(ctx, logger, pool, settings(false, "0.2.0"))
-		Expect(err).To(MatchError(
-			"global.networking.provisioningEnabled cannot change after installation; reinstall to change it"))
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", "vmaas"))).To(Succeed())
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", "vmaas"))).To(Succeed())
 	})
 
 	DescribeTable("newly enabled BMaaS or CaaS",
 		func(withNetwork bool, services []string, expectErr bool) {
-			Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0", "vmaas"))).To(Succeed())
+			Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", "vmaas"))).To(Succeed())
 			if withNetwork {
 				addVirtualNetwork("10.0.0.0/16")
 			}
-			err := CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0", services...))
+			err := CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", services...))
 			if expectErr {
 				Expect(err).To(MatchError("Enabling BMaaS or CaaS after networking resources exist is not " +
 					"supported in this release; delete every VirtualNetwork or reinstall"))
@@ -100,19 +91,19 @@ var _ = Describe("Installation settings", func() {
 	)
 
 	It("refuses re-enabling BMaaS after it was disabled while networking resources existed", func() {
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0", "bmaas"))).To(Succeed())
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", "bmaas"))).To(Succeed())
 		addVirtualNetwork("10.0.0.0/16")
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0"))).To(Succeed())
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0", "bmaas"))).ToNot(Succeed())
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0"))).To(Succeed())
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0", "bmaas"))).ToNot(Succeed())
 	})
 
 	DescribeTable("release changes",
 		func(stored, current string, withNetwork, expectErr bool) {
-			Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, stored))).To(Succeed())
+			Expect(CheckInstallationSettings(ctx, logger, pool, settings(stored))).To(Succeed())
 			if withNetwork {
 				addVirtualNetwork("10.0.0.0/16")
 			}
-			err := CheckInstallationSettings(ctx, logger, pool, settings(true, current))
+			err := CheckInstallationSettings(ctx, logger, pool, settings(current))
 			if expectErr {
 				Expect(err).To(MatchError("in-place upgrade or downgrade between minor releases is not " +
 					"supported; delete all workloads and networking resources or reinstall"))
@@ -128,8 +119,8 @@ var _ = Describe("Installation settings", func() {
 	)
 
 	It("stores the release of a patch upgrade", func() {
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.0"))).To(Succeed())
-		Expect(CheckInstallationSettings(ctx, logger, pool, settings(true, "0.2.5"))).To(Succeed())
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0"))).To(Succeed())
+		Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.5"))).To(Succeed())
 		var release string
 		Expect(pool.QueryRow(ctx, `select release from installation_settings`).Scan(&release)).To(Succeed())
 		Expect(release).To(Equal("0.2.5"))
@@ -138,8 +129,9 @@ var _ = Describe("Installation settings", func() {
 	DescribeTable("excluded ranges",
 		func(setup func(), excluded, message string) {
 			setup()
-			current := settings(true, "0.2.0")
+			current := settings("0.2.0")
 			current.ExcludedIPv4CIDRs = []netip.Prefix{netip.MustParsePrefix(excluded)}
+			Expect(CheckInstallationSettings(ctx, logger, pool, settings("0.2.0"))).To(Succeed())
 			err := CheckInstallationSettings(ctx, logger, pool, current)
 			if message == "" {
 				Expect(err).ToNot(HaveOccurred())
@@ -148,12 +140,6 @@ var _ = Describe("Installation settings", func() {
 			}
 		},
 		Entry("no overlap", func() { addVirtualNetwork("10.0.0.0/16") }, "192.168.0.0/24", ""),
-		Entry("the NetworkClass default", func() {
-			exec(`insert into network_classes (id, name, tenant, data) values ('nc', 'nc', 'shared',
-				'{"spec":{"defaults":{"virtual_network_ipv4_cidr":"10.200.0.0/16"}}}')`)
-		}, "10.200.1.0/24",
-			"excludedIpv4Cidrs range 10.200.1.0/24 overlaps the NetworkClass default virtual_network_ipv4_cidr "+
-				"10.200.0.0/16"),
 		Entry("a VirtualNetwork", func() { addVirtualNetwork("10.0.0.0/16") }, "10.0.5.0/24",
 			"excludedIpv4Cidrs range 10.0.5.0/24 overlaps VirtualNetwork vn-1"),
 		Entry("an ExternalIPPool", func() {
@@ -166,7 +152,16 @@ var _ = Describe("Installation settings", func() {
 		}, "10.0.0.0/8", ""),
 	)
 
+	It("checks the excluded ranges at the first start too", func() {
+		addVirtualNetwork("10.0.0.0/16")
+		current := settings("0.2.0")
+		current.ExcludedIPv4CIDRs = []netip.Prefix{netip.MustParsePrefix("10.0.5.0/24")}
+		Expect(CheckInstallationSettings(ctx, logger, pool, current)).To(MatchError(
+			"excludedIpv4Cidrs range 10.0.5.0/24 overlaps VirtualNetwork vn-1"))
+	})
+
 	It("serializes concurrent first starts", func() {
+		addVirtualNetwork("10.0.0.0/16")
 		var wg sync.WaitGroup
 		errs := make([]error, 4)
 		for i := range errs {
@@ -174,7 +169,11 @@ var _ = Describe("Installation settings", func() {
 			go func() {
 				defer GinkgoRecover()
 				defer wg.Done()
-				errs[i] = CheckInstallationSettings(ctx, logger, pool, settings(i%2 == 0, "0.2.0"))
+				release := "0.2.0"
+				if i%2 != 0 {
+					release = "0.3.0"
+				}
+				errs[i] = CheckInstallationSettings(ctx, logger, pool, settings(release))
 			}()
 		}
 		wg.Wait()

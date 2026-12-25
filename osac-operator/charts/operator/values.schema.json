@@ -11,7 +11,7 @@
             "provisioningEnabled": {
               "type": "boolean",
               "default": true,
-              "description": "Installation-time provider-networking setting. When connected to Fulfillment, the Operator verifies it matches the saved value before reconciliation."
+              "description": "Installation-time provider-networking setting. Changing it after installation is not supported."
             }
           }
         }

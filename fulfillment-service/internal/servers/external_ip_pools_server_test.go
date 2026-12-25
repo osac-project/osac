@@ -27,10 +27,6 @@ import (
 )
 
 var _ = Describe("Public external IP pools server", func() {
-	BeforeEach(func() {
-		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
-	})
-
 	var privatePool *PrivateExternalIPPoolsServer
 
 	BeforeEach(func() {

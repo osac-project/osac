@@ -48,8 +48,8 @@ type fakeDefaultNetworkingManager struct {
 	deleteError error
 }
 
-func (m *fakeDefaultNetworkingManager) Ensure(context.Context, string) (*privatev1.NetworkDefaults, error) {
-	return nil, nil
+func (m *fakeDefaultNetworkingManager) Ensure(context.Context, string) error {
+	return nil
 }
 
 func (m *fakeDefaultNetworkingManager) Delete(context.Context, string) error {

@@ -52,7 +52,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/identityprovider"
 	modelscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/natgateway"
-	"github.com/osac-project/osac/fulfillment-service/internal/controllers/networkclass"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/onboarding"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/project"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/projectmembership"
@@ -73,7 +72,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
-	"github.com/osac-project/osac/fulfillment-service/internal/networking"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
@@ -194,6 +193,7 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs. The controllers accept it for symmetry with the "+
 			"gRPC server, which checks it.",
 	)
+	networkingsettings.AddFlags(flags, &runner.args.networking)
 	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	vault.AddBaseFlags(flags)
 	vault.AddLifecycleFlags(flags)
@@ -227,9 +227,11 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		networking                    networkingsettings.Flags
 		subscriptionNamespace         string
 	}
-	client *grpc.ClientConn
+	networkingSettings networkingsettings.Settings
+	client             *grpc.ClientConn
 }
 
 const serviceAccountEventFilter = "has(event.service_account)"
@@ -255,6 +257,10 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	r.flags = cmd.Flags()
 
 	// Check the flags:
+	r.networkingSettings, err = networkingsettings.Parse(r.args.networking)
+	if err != nil {
+		return err
+	}
 	if r.args.authIssuerUrl != "" && r.args.authIssuerUrlFile != "" {
 		return fmt.Errorf("flags '--auth-issuer-url' and '--auth-issuer-url-file' are mutually exclusive")
 	}
@@ -357,11 +363,6 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC client: %w", err)
 	}
-	if err := networking.CheckRemoteInstallationProvisioning(
-		ctx, privatev1.NewInstallationSettingsClient(r.client), r.args.networkingProvisioningEnabled,
-	); err != nil {
-		return err
-	}
 
 	// Create the gRPC server:
 	r.logger.InfoContext(ctx, "Creating gRPC listener")
@@ -442,6 +443,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	defaultNetworking, err := defaultnetworking.NewManager().
 		SetLogger(r.logger).
 		SetProvisioningEnabled(r.args.networkingProvisioningEnabled).
+		SetSettings(r.networkingSettings).
 		SetConnection(r.client).
 		Build()
 	if err != nil {
@@ -588,51 +590,13 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}
 	}()
 
-	// Create the NetworkClass reconciler:
-	r.logger.InfoContext(ctx, "Creating NetworkClass reconciler")
-	networkClassReconcilerFunction, err := networkclass.NewFunction().
-		SetLogger(r.logger).
-		SetConnection(r.client).
-		SetHubCache(hubCache).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create NetworkClass reconciler function: %w", err)
-	}
-	networkClassReconciler, err := controllers.NewReconciler[*privatev1.NetworkClass]().
-		SetSync(r.args.sync).
-		SetLogger(r.logger).
-		SetName("network-class").
-		SetClient(r.client).
-		SetFunction(networkClassReconcilerFunction).
-		SetSyncInterval(10 * time.Second).
-		SetEventFilter("has(event.network_class) || has(event.hub)").
-		SetHealthReporter(healthAggregator).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create NetworkClass reconciler: %w", err)
-	}
-
-	// Start the NetworkClass reconciler:
-	r.logger.InfoContext(ctx, "Starting NetworkClass reconciler")
-	go func() {
-		err := networkClassReconciler.Start(ctx)
-		if err == nil || errors.Is(err, context.Canceled) {
-			r.logger.InfoContext(ctx, "NetworkClass reconciler finished")
-		} else {
-			r.logger.InfoContext(
-				ctx,
-				"NetworkClass reconciler failed",
-				slog.Any("error", err),
-			)
-		}
-	}()
-
 	// Create the subnet reconciler:
 	r.logger.InfoContext(ctx, "Creating subnet reconciler")
 	subnetReconcilerFunction, err := subnet.NewFunction().
 		SetLogger(r.logger).
 		SetConnection(r.client).
 		SetHubCache(hubCache).
+		SetAddressPlan(r.networkingSettings.AddressPlan).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create subnet reconciler function: %w", err)
@@ -681,7 +645,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetName("virtual-network").
 		SetClient(r.client).
 		SetFunction(virtualNetworkReconcilerFunction).
-		SetEventFilter("has(event.virtual_network) || has(event.network_class) || has(event.hub)").
+		SetEventFilter("has(event.virtual_network) || has(event.hub)").
 		SetHealthReporter(healthAggregator).
 		Build()
 	if err != nil {
@@ -1149,7 +1113,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create tenant reconciler function: %w", err)
 	}
 	var tenantEventFilter strings.Builder
-	tenantEventFilter.WriteString("has(event.tenant) || has(event.network_class) || has(event.hub)")
+	tenantEventFilter.WriteString("has(event.tenant) || has(event.hub)")
 	for _, resource := range []string{"virtual_network", "subnet", "security_group", "nat_gateway", "external_ip"} {
 		// Subscribe only to non-CREATE events for default-labeled resources. The tenant
 		// reconciler needs these events to detect when default networking resources

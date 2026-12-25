@@ -3,7 +3,7 @@
 Phase 1 provisions administrator-selected physical servers through Netris Server
 Clusters. An administrator supplies exact Netris inventory hostnames and one
 VirtualNetwork. OSAC resolves each host's BareMetalInstanceType, selects its
-private Ethernet profile for the NetworkClass's fabric manager, and provisions
+private Ethernet profile for the deployment's fabric manager, and provisions
 the domain in the VN's VPC. For Netris, that profile is a Server Cluster
 template ID.
 
@@ -32,7 +32,7 @@ The deployment needs:
 - Netris inventory hosts and an administrator-maintained Server Cluster
   template. Template NIC names must match the participating hosts.
 
-NetworkClass supplies fabric capability and network policy. It no longer stores
+The deployment's networking settings supply fabric capability and network policy. They do not store
 `east_west_config.ethernet_ew.template_id`. The hardware binding belongs to the
 BareMetalInstanceType and is private API configuration.
 
@@ -63,8 +63,8 @@ fabric_bindings:
 
 The keys are fabric-manager names and values are manager-specific profile
 references. For Netris, use the canonical positive decimal Server Cluster
-template ID. NetworkClass selects the manager; the profile is stored on the
-instance type and is independent of NetworkClass. Different instance types may
+template ID. `global.networking.fabricManager` selects the manager; the profile is stored on the
+instance type and is independent of it. Different instance types may
 use the same profile. All members of one FabricDomain must resolve to the same
 profile because one Server Cluster uses one template.
 
@@ -93,7 +93,7 @@ see [installer onboarding](../../../osac-installer/README.md#fabricdomain-admin-
 
 The operator reads this map on reconciliation and watches it for changes. It
 does not reverse-match `host_label_selector`, infer a type from a hostname, or
-fall back to a NetworkClass template. Missing inventory, missing/deleting types,
+fall back to a default template. Missing inventory, missing/deleting types,
 missing manager profiles, and incompatible profiles block provisioning.
 The AAP role independently verifies that every requested server resolves
 unambiguously in the Netris inventory before changing membership.
@@ -161,7 +161,7 @@ waits for the new job. An older job completing does not make newly requested
 members Active. Type and VirtualNetwork are immutable, and the server list
 must remain nonempty in Phase 1.
 
-The selected template, NetworkClass, VPC, and region are recorded before the
+The selected template, fabric manager, VPC, and region are recorded before the
 first backend launch. Editing the catalog or inventory to select a different
 binding blocks further provisioning. Restore the compatible configuration or
 plan deletion and recreation; a catalog edit is not an in-place fabric migration.
@@ -191,7 +191,7 @@ kubectl -n osac get events --field-selector involvedObject.kind=FabricDomain
 |---|---|
 | No hub CR yet | Check the fulfillment controller, VN hub assignment, and API tenant metadata. |
 | `VirtualNetworkNotReady` | Restore the VN's provisioning and numeric VPC identity. |
-| `UnsupportedNetworkClass` | Check Netris manager registration and Ethernet EW capability. |
+| `Failed`: east-west Ethernet is not enabled for this deployment | Set `global.networking.networkClass.eastWestCapabilities.supportsEastWestEthernet` and check the Netris manager registration. |
 | `InvalidHardwareBinding` | Correct the exact hostname map, shared instance type, manager profile, or profile compatibility. |
 | `BackendBindingChanged` | Restore the recorded binding or plan domain recreation. |
 | `TenantMismatch` | Correct the administrative request; the domain and VN must belong to the same tenant. |

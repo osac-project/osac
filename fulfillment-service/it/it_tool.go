@@ -1729,8 +1729,7 @@ func (t *Tool) registerHub(ctx context.Context) error {
 
 	// The installer registers the in-cluster hub as "hub" before the
 	// integration suite starts. Reuse that hub instead of creating a second
-	// active hub: NetworkClass reconciliation requires exactly one active hub
-	// to resolve the canonical hub reference.
+	// active hub: OSAC supports a single hub.
 	activeHubs := make([]*privatev1.Hub, 0, len(hubsResponse.GetItems()))
 	for _, hub := range hubsResponse.GetItems() {
 		if hub.GetMetadata().GetDeletionTimestamp() == nil {

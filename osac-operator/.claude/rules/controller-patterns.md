@@ -74,7 +74,7 @@ Subnet drives dual-dispatch (fabric + k8s manager) via
 triggers/polls its own AAP job independently, and the resource only reaches
 Ready/fully-deprovisioned once every target's callback confirms success. One target
 set per resource may set `AbsorbsLegacyHistory: true` so pre-existing, untargeted job
-history is attributed to it rather than orphaned when a NetworkClass gains a second
+history is attributed to it rather than orphaned when a resource gains a second
 manager.
 
 Template naming: `{prefix}-{action}-{kind}` (e.g., `osac-create-subnet`).

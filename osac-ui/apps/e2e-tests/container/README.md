@@ -235,12 +235,24 @@ The image is a self-contained test step: it takes a flow tag, runs it against
 a deployed OSAC, returns the result as its exit code, and exports reports when
 generated. It can run from a CI pipeline or a GitHub Actions job.
 
+### The startup check in OSAC CI
+
+[`osac-ui-runner-image.yaml`](../../../../.github/workflows/osac-ui-runner-image.yaml)
+builds this image on a pull request that changes `osac-ui/**` and starts it with
+its default command. The check passes when the container exits 0, which needs the
+image to build, the entrypoint to run and `run-ui-e2e.sh` to print its options;
+a build or startup error fails the required `CI` check and stays in its log. It
+runs no flow and needs no deployment, kubeconfig, credentials or `osac` CLI, so
+it says nothing about the flows themselves. It builds rootful, because a hosted
+runner has no subordinate UID/GID ranges, and it uses none of the run-time mounts
+described below.
+
 It has been run end to end on two different hosts (a Fedora workstation with
 podman 5.8, and a RHEL 9 lab host with podman 5.4), with both route discovery
-methods, for `vmaas_full_happy_basic` and `full_vm_power`. It has not yet run
-inside a hosted CI service; the example below is illustrative, not an OSAC
-project CI integration. For that integration, follow the authorization, suite
-selection, path-filter, check, and merge-queue requirements in the
+methods, for `vmaas_full_happy_basic` and `full_vm_power`. No CI job runs a flow
+yet; the example below is illustrative, not an OSAC project CI integration. For
+that integration, follow the authorization, suite selection, path-filter, check,
+and merge-queue requirements in the
 [OSAC CI guide](../../../../.github/CI.md). Do not expose deployment secrets
 to untrusted pull request code.
 

@@ -19,6 +19,7 @@ import (
 	hivev1 "github.com/openshift/hive/apis/hive/v1"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
@@ -31,6 +32,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/cpo"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/guestapi"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
 )
 
@@ -54,6 +57,7 @@ func prepareCaches(ctx context.Context, mgr ctrl.Manager) error {
 		&agentv1.AgentMachineTemplate{},
 		&hypershiftv1.HostedControlPlane{},
 		&corev1.Service{},
+		&discoveryv1.EndpointSlice{},
 		&routev1.Route{},
 		&corev1.Secret{},
 		&hypershiftv1.HostedCluster{},
@@ -92,6 +96,7 @@ func Run(ctx context.Context, cfg Config) error {
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
 		corev1.AddToScheme,
+		discoveryv1.AddToScheme,
 		routev1.AddToScheme,
 		metal3v1.AddToScheme,
 		assistedv1.AddToScheme,
@@ -153,12 +158,29 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 
+	apiServer, err := guestapi.EnsureServer(ctx, direct, cfg.SettingsNamespace)
+	if err != nil {
+		return err
+	}
+
+	routeTLSServer := cpo.NewRouteTLSServer()
+
 	// Register every controller and cache before the manager starts its watches.
-	if err = setupControllers(mgr, direct, cfg); err != nil {
+	if err = setupControllers(mgr, direct, cfg, apiServer, routeTLSServer); err != nil {
 		return err
 	}
 
 	if err = prepareCaches(ctx, mgr); err != nil {
+		return err
+	}
+
+	if err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		return apiServer.Run(ctx, cfg.SimulatorPodIP)
+	})); err != nil {
+		return err
+	}
+
+	if err = mgr.Add(manager.RunnableFunc(routeTLSServer.Run)); err != nil {
 		return err
 	}
 

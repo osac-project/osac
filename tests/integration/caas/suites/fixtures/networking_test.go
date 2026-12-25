@@ -49,7 +49,7 @@ var _ = Describe("Agentless provider resource IDs", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		expectedIDs := `{"virtual_networks":[],"subnets":["subnet-id"],` +
-			`"external_ips":[],"nat_gateways":[]}`
+			`"external_ips":[],"external_ip_attachments":[],"nat_gateways":[]}`
 		Expect(string(encodedIDs)).To(MatchJSON(expectedIDs))
 
 		const createDatabase = `
@@ -60,6 +60,7 @@ with tempfile.NamedTemporaryFile() as file:
         CREATE TABLE virtual_networks (uid TEXT);
         CREATE TABLE subnets (uid TEXT, vlan_id INTEGER, phase TEXT);
         CREATE TABLE external_ips (uid TEXT);
+        CREATE TABLE attachments (uid TEXT, phase TEXT);
         CREATE TABLE nat_gateways (uid TEXT);
     """)
     db.commit()
@@ -78,6 +79,7 @@ with tempfile.NamedTemporaryFile() as file:
 		Expect(state.Subnets).To(HaveKey("subnet-id"))
 		Expect(state.Subnets["subnet-id"]).To(BeNil())
 		Expect(state.ExternalIPs).To(BeEmpty())
+		Expect(state.Attachments).To(BeEmpty())
 		Expect(state.NATGateways).To(BeEmpty())
 	})
 })
@@ -120,6 +122,21 @@ var _ = Describe("network attachment delete managers", func() {
 })
 
 var _ = Describe("Netris fixture admin access", func() {
+	It("does not duplicate seeded inventory hosts or ports", func() {
+		state := netrisFixtureInventoryState{
+			Servers: []netrisFixtureServer{{ID: 50, Name: "p1-worker-01"}},
+			ServerPorts: map[string][]netrisFixturePort{
+				"50": {{ID: 51, Port: "eth0"}},
+			},
+		}
+
+		seeds := buildNetrisFixtureInventorySeeds([]string{"p1-worker-01"}, state)
+
+		Expect(seeds).To(HaveLen(2))
+		Expect(seeds[0].Objects).To(BeEmpty())
+		Expect(seeds[1].Objects).To(BeEmpty())
+	})
+
 	It("uses the fixture HTTPS certificate for loopback-only admin calls", func(ctx SpecContext) {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
@@ -202,6 +219,10 @@ var _ = Describe("Netris fixture admin access", func() {
 	})
 
 	It("rejects non-HTTPS, non-loopback, and non-admin URLs", func() {
+		updated, err := localNetrisAdminURL("https://127.0.0.1:8080", "/__admin/update")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated).To(Equal("https://127.0.0.1:8080/__admin/update"))
+
 		for _, target := range []struct {
 			url  string
 			path string
@@ -228,5 +249,98 @@ var _ = Describe("Netris attachment fixture leases", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(addresses).To(Equal([]string{"10.220.1.193", "10.220.1.194"}))
+	})
+})
+
+var _ = Describe("Netris provisioning V-Net fixture", func() {
+	It("creates the base V-Net with the suite hosts' eth0 ports", func() {
+		state := netrisFixtureInventoryState{
+			Servers: []netrisFixtureServer{
+				{ID: 50, Name: "p1-worker-01"},
+				{ID: 60, Name: "p1-worker-02"},
+			},
+			ServerPorts: map[string][]netrisFixturePort{
+				"50": {{ID: 51, Port: "eth0"}},
+				"60": {{ID: 61, Port: "eth0"}},
+			},
+		}
+
+		plan, err := buildNetrisFixtureProvisioningVNetPlan([]string{"p1-worker-01", "p1-worker-02"}, state)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Create).To(BeTrue())
+		Expect(plan.Changed).To(BeTrue())
+		Expect(plan.Ports).To(Equal([]netrisFixtureVNetPort{
+			{ID: 51, State: "active", AccessMode: true},
+			{ID: 61, State: "active", AccessMode: true},
+		}))
+	})
+
+	It("adds missing ports while preserving the existing provisioning V-Net members", func() {
+		state := netrisFixtureInventoryState{
+			Servers:     []netrisFixtureServer{{ID: 50, Name: "p1-worker-01"}},
+			ServerPorts: map[string][]netrisFixturePort{"50": {{ID: 51, Port: "eth0"}}},
+			Vnets: []netrisFixtureVNet{{
+				ID: 401, Name: caasNetrisProvisioningVNet, State: "active",
+				Ports: []netrisFixtureVNetPort{{ID: 99, State: "active", AccessMode: true}},
+			}},
+		}
+
+		plan, err := buildNetrisFixtureProvisioningVNetPlan([]string{"p1-worker-01"}, state)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Create).To(BeFalse())
+		Expect(plan.ID).To(Equal(401))
+		Expect(plan.Changed).To(BeTrue())
+		Expect(plan.Ports).To(Equal([]netrisFixtureVNetPort{
+			{ID: 99, State: "active", AccessMode: true},
+			{ID: 51, State: "active", AccessMode: true},
+		}))
+	})
+
+	It("leaves an already prepared provisioning V-Net unchanged", func() {
+		state := netrisFixtureInventoryState{
+			Servers:     []netrisFixtureServer{{ID: 50, Name: "p1-worker-01"}},
+			ServerPorts: map[string][]netrisFixturePort{"50": {{ID: 51, Port: "eth0"}}},
+			Vnets: []netrisFixtureVNet{{
+				ID: 401, Name: caasNetrisProvisioningVNet, State: "active",
+				Ports: []netrisFixtureVNetPort{{ID: 51, State: "active", AccessMode: true}},
+			}},
+		}
+
+		plan, err := buildNetrisFixtureProvisioningVNetPlan([]string{"p1-worker-01"}, state)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Create).To(BeFalse())
+		Expect(plan.ID).To(Equal(401))
+		Expect(plan.Changed).To(BeFalse())
+		Expect(plan.Ports).To(Equal(state.Vnets[0].Ports))
+	})
+
+	It("marks the provisioning V-Net active before a worker attaches to it", func() {
+		state := netrisFixtureInventoryState{
+			Servers:     []netrisFixtureServer{{ID: 50, Name: "p1-worker-01"}},
+			ServerPorts: map[string][]netrisFixturePort{"50": {{ID: 51, Port: "eth0"}}},
+			Vnets: []netrisFixtureVNet{{
+				ID: 401, Name: caasNetrisProvisioningVNet,
+				Ports: []netrisFixtureVNetPort{{ID: 51, State: "active", AccessMode: true}},
+			}},
+		}
+
+		plan, err := buildNetrisFixtureProvisioningVNetPlan([]string{"p1-worker-01"}, state)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.State).To(Equal("active"))
+		Expect(plan.Changed).To(BeTrue())
+		Expect(plan.Ports).To(Equal(state.Vnets[0].Ports))
+	})
+
+	It("reports missing provider hosts or ports instead of creating an incomplete V-Net", func() {
+		_, err := buildNetrisFixtureProvisioningVNetPlan([]string{"p1-worker-01"}, netrisFixtureInventoryState{})
+		Expect(err).To(MatchError("netris server p1-worker-01 is not registered"))
+
+		state := netrisFixtureInventoryState{Servers: []netrisFixtureServer{{ID: 50, Name: "p1-worker-01"}}}
+		_, err = buildNetrisFixtureProvisioningVNetPlan([]string{"p1-worker-01"}, state)
+		Expect(err).To(MatchError("netris server p1-worker-01 has no eth0 port"))
 	})
 })

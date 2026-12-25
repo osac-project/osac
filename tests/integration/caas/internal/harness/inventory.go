@@ -18,6 +18,7 @@ import (
 // SlotLabel partitions fixture inventory using the product’s host selector.
 const SlotLabel = "caas-test.osac-project.io/slot"
 
+// metal3InterfaceMACsAnnotation supplies BMF's logical-port-to-MAC inventory contract.
 const metal3InterfaceMACsAnnotation = "osac.openshift.io/interface-macs"
 
 // Inventory records original host and hardware identities for fixture ownership.

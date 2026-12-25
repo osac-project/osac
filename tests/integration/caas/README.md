@@ -73,7 +73,7 @@ the CaaS directory:
 
 ```bash
 cd tests/integration/caas
-ginkgo run --procs=1 --dry-run --label-filter=caas-it \
+ginkgo run --procs=1 --dry-run --label-filter='caas-it && !managed-endpoint' \
   ./suites/cluster ./suites/networking ./suites/shared ./suites/bmaas
 ```
 
@@ -116,7 +116,7 @@ and cleanup. Clients use the kubeconfig's current context.
 | `KUBECONFIG` | `~/.kube/<cluster-name>-kind.kubeconfig` | Absolute kubeconfig filename or colon-separated list of absolute filenames. |
 | `CONTAINER_TOOL` | `podman` | Image builds and the Kind provider. |
 | `PROCS` | `4` | Number of parallel Ginkgo processes. |
-| `GINKGO_LABEL_FILTER` | `caas-it` | Ginkgo label filter applied to every selected suite. |
+| `GINKGO_LABEL_FILTER` | `caas-it && !managed-endpoint` | Ginkgo selection; enabled networking profiles select `managed-endpoint` explicitly. |
 | `LOG_LEVEL` | `info` | Test logging; simulator logging when deploying. |
 | `PROJECT_URL` | Checkout's `origin` URL, or `https://github.com/osac-project/osac.git` if unavailable | Credential-free HTTPS repository URL accessible to the AWX bootstrap Job. |
 | `PROJECT_COMMIT` | Checkout's full HEAD revision | Full 40-character lowercase commit ID available from `PROJECT_URL`. |

@@ -15,6 +15,29 @@ import (
 
 const createPlaybook = "osac-aap/playbook_osac_create_bare_metal_instance.yml"
 
+var _ = Describe("AWX API address", func() {
+	DescribeTable("validates the selected host port",
+		func(configuredPort, expectedURL, expectedError string) {
+			GinkgoT().Setenv("IT_AWX_PORT", configuredPort)
+
+			actualURL, err := apiBaseURL()
+			if expectedError != "" {
+				Expect(err).To(MatchError(expectedError))
+				Expect(actualURL).To(BeEmpty())
+				return
+			}
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(actualURL).To(Equal(expectedURL))
+		},
+		Entry("uses the default host port", "", "http://awx.awx.localhost:8080/api", ""),
+		Entry("uses the isolated host port", "8081", "http://awx.awx.localhost:8081/api", ""),
+		Entry("rejects a nonnumeric port", "invalid", "", "IT_AWX_PORT must be a valid TCP port"),
+		Entry("rejects port zero", "0", "", "IT_AWX_PORT must be a valid TCP port"),
+		Entry("rejects an out-of-range port", "65536", "", "IT_AWX_PORT must be a valid TCP port"),
+	)
+})
+
 var _ = Describe("Observed AWX execution evidence", func() {
 	var (
 		job      aap.Job
@@ -81,6 +104,14 @@ var _ = Describe("Observed AWX execution evidence", func() {
 		actual, err := selected.executionGroupID("osac-aap/playbook_osac_network_task.yml")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual).To(Equal(5))
+	})
+
+	It("selects the cluster fulfillment group for endpoint jobs", func() {
+		selected.instanceGroupIDs["osac-cluster-fulfillment-ig"] = 4
+
+		actual, err := selected.executionGroupID("osac-aap/playbook_osac_cluster_endpoints.yml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual).To(Equal(4))
 	})
 
 	DescribeTable(

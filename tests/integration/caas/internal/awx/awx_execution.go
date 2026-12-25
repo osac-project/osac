@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
+	"os"
 	"strconv"
 
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -52,14 +54,34 @@ type Installation struct {
 
 // Open connects to AWX and verifies the installed project, execution image and required groups.
 func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
+	baseURL, err := apiBaseURL()
+	if err != nil {
+		return nil, err
+	}
+
 	secret, err := e.Kube.CoreV1().Secrets(e.Namespace).Get(ctx, "awx-token", metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
 
-	api := aap.NewClient("http://awx.awx.localhost:8080/api", string(secret.Data["token"]), false)
+	api := aap.NewClient(baseURL, string(secret.Data["token"]), false)
 
 	return checkConfiguration(ctx, e, api)
+}
+
+// apiBaseURL uses the isolated host port when one is configured for this Kind cluster.
+func apiBaseURL() (string, error) {
+	port := os.Getenv("IT_AWX_PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return "", fmt.Errorf("IT_AWX_PORT must be a valid TCP port")
+	}
+
+	return "http://" + net.JoinHostPort("awx.awx.localhost", strconv.Itoa(portNumber)) + "/api", nil
 }
 
 // checkConfiguration verifies deployment inputs independently of observed jobs.
@@ -361,6 +383,8 @@ func (selected *Installation) executionGroupID(playbook string) (int, error) {
 		name = "osac-compute-instance-operations-ig"
 	case "osac-aap/playbook_osac_create_hosted_cluster.yml",
 		"osac-aap/playbook_osac_delete_hosted_cluster.yml":
+		name = "osac-cluster-fulfillment-ig"
+	case "osac-aap/playbook_osac_cluster_endpoints.yml":
 		name = "osac-cluster-fulfillment-ig"
 	case "osac-aap/playbook_osac_network_task.yml":
 		name = "osac-networking-operations-ig"

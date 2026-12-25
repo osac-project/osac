@@ -148,6 +148,10 @@ func (s *clusterFixture) observeWorkers(ctx context.Context, order *osacv1.Clust
 
 	Expect(s.workers).To(HaveLen(int(s.requestedWorkers)))
 
+	if s.beforeRegisterHosts != nil {
+		s.beforeRegisterHosts(ctx)
+	}
+
 	expected, err := s.ignition.Stored(ctx)
 	Expect(err).NotTo(HaveOccurred())
 
@@ -160,6 +164,7 @@ func (s *clusterFixture) observeWorkers(ctx context.Context, order *osacv1.Clust
 			s.infraEnv,
 			tenantID,
 			expected,
+			worker.dhcpLeases...,
 		)
 		s.agents[worker.agent.GetUID()] = worker.agent
 	}

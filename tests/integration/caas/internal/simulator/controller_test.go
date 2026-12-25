@@ -18,6 +18,7 @@ import (
 	hivev1 "github.com/openshift/hive/apis/hive/v1"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	kubevirtv1 "kubevirt.io/api/core/v1"
@@ -43,6 +44,7 @@ var _ = Describe("Simulator startup configuration", func() {
 			AgentNamespaces:   []string{"agents"},
 			SettingsNamespace: "release",
 			Metal3Namespace:   "inventory",
+			SimulatorPodIP:    "10.244.0.10",
 		}
 	})
 
@@ -78,13 +80,17 @@ var _ = Describe("Simulator startup configuration", func() {
 			func(c *Config) { c.Metal3Namespace = "" },
 			"Metal3 inventory namespace is required",
 		),
+		Entry("missing simulator Pod IP", func(c *Config) { c.SimulatorPodIP = "" },
+			"simulator Pod IP must be an IPv4 address"),
+		Entry("IPv6 simulator Pod IP", func(c *Config) { c.SimulatorPodIP = "2001:db8::10" },
+			"simulator Pod IP must be an IPv4 address"),
 	)
 })
 
 var _ = DescribeTable("prepares watched kinds before startup", func(ctx SpecContext, fail bool) {
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
-		corev1.AddToScheme, metal3v1.AddToScheme, assistedv1.AddToScheme, installv1.AddToScheme,
+		corev1.AddToScheme, discoveryv1.AddToScheme, metal3v1.AddToScheme, assistedv1.AddToScheme, installv1.AddToScheme,
 		hivev1.AddToScheme, capiv1.AddToScheme, agentv1.AddToScheme, hypershiftv1.AddToScheme, routev1.AddToScheme,
 		kubevirtv1.AddToScheme, ovn.AddToScheme,
 	} {
@@ -106,6 +112,7 @@ var _ = DescribeTable("prepares watched kinds before startup", func(ctx SpecCont
 	Expect(informers.InformersByGVK).To(HaveKey(agentv1.GroupVersion.WithKind("AgentMachineTemplate")))
 	Expect(informers.InformersByGVK).To(HaveKey(routev1.GroupVersion.WithKind("Route")))
 	Expect(informers.InformersByGVK).To(HaveKey(kubevirtv1.SchemeGroupVersion.WithKind("VirtualMachine")))
+	Expect(informers.InformersByGVK).To(HaveKey(discoveryv1.SchemeGroupVersion.WithKind("EndpointSlice")))
 	Expect(informers.InformersByGVK).To(HaveKey(ovn.CUDNObject().GroupVersionKind()))
 	Expect(informers.InformersByGVK).To(HaveKey(ovn.VTEPObject().GroupVersionKind()))
 },

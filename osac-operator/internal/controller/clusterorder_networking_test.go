@@ -117,6 +117,18 @@ func (c *failDNSHoldReleaseOnceClient) Patch(
 }
 
 var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
+	It("recognizes rejected BIND launch data as a pre-write failure", func() {
+		job := &v1alpha1.NetworkJobStatus{
+			Attempt: 1, State: v1alpha1.NetworkJobStateFailed,
+			Message: endpointDNSInvalidInputPrewriteRejection,
+		}
+		Expect(endpointDNSPublishRejectedBeforeWrite(job)).To(BeTrue())
+
+		job.Attempt = 2
+		Expect(endpointDNSPublishRejectedBeforeWrite(job)).To(BeFalse(),
+			"a later failed attempt could follow a partial DNS write")
+	})
+
 	var h *netHarness
 	var r *ClusterOrderReconciler
 	var order *v1alpha1.ClusterOrder

@@ -23,6 +23,7 @@ import (
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/host"
 	scenario "github.com/osac-project/osac/tests/integration/caas/internal/simulator/scenario"
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
@@ -40,6 +41,7 @@ type clusterWorker struct {
 	externalHostID string
 	agent          *assistedv1.Agent
 	machineClaim   client.ObjectKey
+	dhcpLeases     []host.DHCPLease
 }
 
 // clusterFixture retains the identities and execution evidence of one cluster request.
@@ -51,26 +53,35 @@ type clusterWorker struct {
 // The deployed providers keep responding independently of this scenario. The
 // AWX Pod observer stays active through deletion to retain worker-image evidence.
 type clusterFixture struct {
-	requestedWorkers int32
-	clusters         publicv1.ClustersClient
-	group            fixtures.InventoryGroup
-	ignition         *harness.Ignition
-	jobPods          *awx.JobPodObserver
-	settings         *scenario.Scenario
-	namespaces       map[string]types.UID
-	instances        map[types.UID]*bmfv1.BareMetalInstance
-	agents           map[types.UID]*assistedv1.Agent
-	runID            string
-	clusterID        string
-	createAttempted  bool
-	capiCluster      *capiv1.Cluster
-	order            *osacv1.ClusterOrder
-	workers          map[string]*clusterWorker
-	hostedCluster    *hypershiftv1.HostedCluster
-	nodePool         *hypershiftv1.NodePool
-	infraEnv         *assistedv1.InfraEnv
-	userDataSecrets  map[types.NamespacedName]struct{}
-	cleanupFinished  bool
+	requestedWorkers             int32
+	clusters                     publicv1.ClustersClient
+	group                        fixtures.InventoryGroup
+	ignition                     *harness.Ignition
+	jobPods                      *awx.JobPodObserver
+	settings                     *scenario.Scenario
+	namespaces                   map[string]types.UID
+	instances                    map[types.UID]*bmfv1.BareMetalInstance
+	agents                       map[types.UID]*assistedv1.Agent
+	runID                        string
+	clusterID                    string
+	createAttempted              bool
+	capiCluster                  *capiv1.Cluster
+	order                        *osacv1.ClusterOrder
+	workers                      map[string]*clusterWorker
+	hostedCluster                *hypershiftv1.HostedCluster
+	nodePool                     *hypershiftv1.NodePool
+	infraEnv                     *assistedv1.InfraEnv
+	userDataSecrets              map[types.NamespacedName]struct{}
+	managedAPIExternalIP         *osacv1.ExternalIP
+	managedAPIAttachment         *osacv1.ExternalIPAttachment
+	managedIngressExternalIP     *osacv1.ExternalIP
+	managedIngressAttachment     *osacv1.ExternalIPAttachment
+	managedIngressFabricManager  string
+	managedEndpointFabricManager string
+	managedEndpointDNSClass      string
+	managedWorkerAttachments     map[string]*osacv1.NetworkAttachment
+	beforeRegisterHosts          func(context.Context)
+	cleanupFinished              bool
 }
 
 // newClusterFixture retains explicit worker demand and execution evidence through cleanup.
@@ -90,18 +101,26 @@ func newClusterFixture(
 		requestedWorkers: workers,
 		clusters:         publicv1.NewClustersClient(connection),
 		group:            group,
-		ignition:         &harness.Ignition{Kube: environment.Kube, Namespace: environment.Namespace, Group: group.Name},
-		runID:            "caas-" + hex.EncodeToString(bytes),
-		workers:          map[string]*clusterWorker{},
-		instances:        map[types.UID]*bmfv1.BareMetalInstance{},
-		agents:           map[types.UID]*assistedv1.Agent{},
-		namespaces:       map[string]types.UID{},
-		userDataSecrets:  map[types.NamespacedName]struct{}{},
+		ignition: &harness.Ignition{
+			Kube:      environment.Kube,
+			Namespace: environment.Namespace,
+			Group:     group.Name,
+		},
+		runID:                    "caas-" + hex.EncodeToString(bytes),
+		workers:                  map[string]*clusterWorker{},
+		instances:                map[types.UID]*bmfv1.BareMetalInstance{},
+		agents:                   map[types.UID]*assistedv1.Agent{},
+		namespaces:               map[string]types.UID{},
+		userDataSecrets:          map[types.NamespacedName]struct{}{},
+		managedWorkerAttachments: map[string]*osacv1.NetworkAttachment{},
 	}
 
 	By("configuring provider responses for this cluster request")
-	s.settings = &scenario.Scenario{Client: environment.Client, Namespace: environment.Namespace, Name: s.runID}
-	Expect(s.settings.Create(ctx, profile, s.ignition.URL())).To(Succeed())
+	s.settings = &scenario.Scenario{
+		Client: environment.Client, Namespace: environment.Namespace, Name: s.runID,
+		DNSWrites: fixtures.RFC2136DNSWriteFault{Namespace: environment.Namespace},
+	}
+	Expect(s.settings.Create(ctx, profile, s.ignition.DiscoveryURL())).To(Succeed())
 	AddReportEntry("Provider profile", profile)
 	AddReportEntry("Inventory group", group.Name)
 	DeferCleanup(func(ctx context.Context) {

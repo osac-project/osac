@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,8 +36,93 @@ var _ = Describe("Control-plane responses", func() {
 	BeforeEach(func() {
 		scheme = runtime.NewScheme()
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		Expect(discoveryv1.AddToScheme(scheme)).To(Succeed())
 		Expect(hypershiftv1.AddToScheme(scheme)).To(Succeed())
 	})
+
+	It("publishes the guest API listener as a ready EndpointSlice owned by the HostedControlPlane", func(ctx SpecContext) {
+		controlPlane := &hypershiftv1.HostedControlPlane{
+			Namespace: "cp", Name: "cluster", UID: "hosted-control-plane",
+		}
+		service := &corev1.Service{
+			Namespace: "cp", Name: apiServiceName, UID: "api-service",
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "client", Port: apiServicePort}}},
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme).Build()
+		r := &HostedControlPlaneReconciler{Client: c, APIReader: c, GuestAPIAddress: "10.0.0.20"}
+
+		Expect(r.ensureGuestAPIEndpoint(ctx, controlPlane, service)).To(Succeed())
+
+		key := client.ObjectKey{Namespace: service.Namespace, Name: guestAPIEndpointSliceName}
+		endpointSlice := &discoveryv1.EndpointSlice{}
+		Expect(c.Get(ctx, key, endpointSlice)).To(Succeed())
+		Expect(endpointSlice.Labels).To(HaveKeyWithValue(discoveryv1.LabelServiceName, service.Name))
+		Expect(endpointSlice.Labels).To(HaveKeyWithValue(discoveryv1.LabelManagedBy, "osac-provider-simulator"))
+		Expect(kube.MatchesController(endpointSlice, controlPlane,
+			hypershiftv1.GroupVersion.WithKind("HostedControlPlane"))).To(BeTrue())
+		Expect(endpointSlice.AddressType).To(Equal(discoveryv1.AddressTypeIPv4))
+		Expect(endpointSlice.Ports).To(Equal([]discoveryv1.EndpointPort{{
+			Name: new("client"), Protocol: new(corev1.ProtocolTCP), Port: new(apiServicePort),
+		}}))
+		Expect(endpointSlice.Endpoints).To(Equal([]discoveryv1.Endpoint{{
+			Addresses:  []string{"10.0.0.20"},
+			Conditions: discoveryv1.EndpointConditions{Ready: new(true)},
+		}}))
+
+		By("updating the listener address while preserving unrelated metadata")
+
+		endpointSlice.Labels["example.test/retained"] = "yes"
+		endpointSlice.Annotations = map[string]string{"example.test/retained": "yes"}
+		Expect(c.Update(ctx, endpointSlice)).To(Succeed())
+
+		r.GuestAPIAddress = "10.0.0.21"
+		Expect(r.ensureGuestAPIEndpoint(ctx, controlPlane, service)).To(Succeed())
+		Expect(c.Get(ctx, key, endpointSlice)).To(Succeed())
+		Expect(endpointSlice.Labels).To(HaveKeyWithValue("example.test/retained", "yes"))
+		Expect(endpointSlice.Annotations).To(HaveKeyWithValue("example.test/retained", "yes"))
+		Expect(endpointSlice.Endpoints[0].Addresses).To(Equal([]string{"10.0.0.21"}))
+	})
+
+	It("does not take over an EndpointSlice owned by another HostedControlPlane", func(ctx SpecContext) {
+		controlPlane := &hypershiftv1.HostedControlPlane{
+			Namespace: "cp", Name: "cluster", UID: "current",
+		}
+		service := &corev1.Service{
+			Namespace: "cp", Name: apiServiceName, UID: "api-service",
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: apiServicePort}}},
+		}
+		previous := controlPlane.DeepCopy()
+		previous.UID = "previous"
+		endpointSlice := &discoveryv1.EndpointSlice{
+			Namespace: service.Namespace, Name: guestAPIEndpointSliceName,
+		}
+		Expect(controllerutil.SetControllerReference(previous, endpointSlice, scheme)).To(Succeed())
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(endpointSlice).Build()
+		r := &HostedControlPlaneReconciler{Client: c, APIReader: c, GuestAPIAddress: "10.0.0.20"}
+		before := endpointSlice.DeepCopy()
+
+		Expect(
+			r.ensureGuestAPIEndpoint(ctx, controlPlane, service),
+		).To(MatchError(ContainSubstring("belongs to another HostedControlPlane")))
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(endpointSlice), endpointSlice)).To(Succeed())
+		Expect(endpointSlice).To(Equal(before))
+	})
+
+	DescribeTable("rejects an invalid guest API address", func(ctx SpecContext, address string) {
+		service := &corev1.Service{
+			Namespace: "cp", Name: apiServiceName,
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: apiServicePort}}},
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme).Build()
+		r := &HostedControlPlaneReconciler{Client: c, APIReader: c, GuestAPIAddress: address}
+		controlPlane := &hypershiftv1.HostedControlPlane{
+			Namespace: "cp", Name: "cluster", UID: "hosted-control-plane",
+		}
+
+		Expect(
+			r.ensureGuestAPIEndpoint(ctx, controlPlane, service),
+		).To(MatchError("guest API address must be an IPv4 address"))
+	}, Entry("missing", ""), Entry("IPv6", "2001:db8::20"), Entry("not an address", "guest-api"))
 
 	const future = "2099-01-01T00:00:00Z"
 
@@ -65,6 +151,7 @@ var _ = Describe("Control-plane responses", func() {
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp).WithStatusSubresource(cp).Build()
 			r := &HostedControlPlaneReconciler{
 				Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}},
+				GuestAPIAddress: "10.0.0.20",
 				Availability: func(context.Context, *hypershiftv1.HostedControlPlane) (bool, error) {
 					return false, nil
 				},
@@ -143,6 +230,7 @@ var _ = Describe("Control-plane responses", func() {
 			before := service.DeepCopy()
 			r := &HostedControlPlaneReconciler{
 				Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}},
+				GuestAPIAddress: "10.0.0.20",
 				Availability: func(context.Context, *hypershiftv1.HostedControlPlane) (bool, error) {
 					observations++
 
@@ -372,6 +460,7 @@ var _ = Describe("Control-plane responses", func() {
 
 			r := &HostedControlPlaneReconciler{
 				Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}},
+				GuestAPIAddress: "10.0.0.20",
 				Availability: func(_ context.Context, observed *hypershiftv1.HostedControlPlane) (bool, error) {
 					Expect(observed.UID).To(Equal(controlPlane.UID))
 
@@ -719,6 +808,7 @@ var _ = Describe("Control-plane responses", func() {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp, backend).WithStatusSubresource(cp).Build()
 		r := &HostedControlPlaneReconciler{
 			Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}},
+			GuestAPIAddress: "10.0.0.20",
 			Availability: func(context.Context, *hypershiftv1.HostedControlPlane) (bool, error) {
 				return false, nil
 			},
@@ -763,6 +853,7 @@ var _ = Describe("Control-plane responses", func() {
 
 		restarted := &HostedControlPlaneReconciler{
 			Client: c, APIReader: c, Scope: r.Scope, Availability: r.Availability,
+			GuestAPIAddress: r.GuestAPIAddress,
 		}
 		_, err = restarted.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
@@ -852,9 +943,10 @@ var _ = Describe("Control-plane responses", func() {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp).WithStatusSubresource(cp).Build()
 		reads := 0
 		r := &HostedControlPlaneReconciler{
-			Client:    c,
-			APIReader: c,
-			Scope:     kube.Scope{AgentNamespaces: []string{"hub"}},
+			Client:          c,
+			APIReader:       c,
+			Scope:           kube.Scope{AgentNamespaces: []string{"hub"}},
+			GuestAPIAddress: "10.0.0.20",
 			Availability: func(context.Context, *hypershiftv1.HostedControlPlane) (bool, error) {
 				reads++
 				return false, nil
@@ -868,7 +960,10 @@ var _ = Describe("Control-plane responses", func() {
 		cp.Labels = nil
 		Expect(c.Update(ctx, cp)).To(Succeed())
 		Expect(c.Delete(ctx, cp)).To(Succeed())
-		restarted := &HostedControlPlaneReconciler{Client: c, APIReader: c, Scope: r.Scope, Availability: r.Availability}
+		restarted := &HostedControlPlaneReconciler{
+			Client: c, APIReader: c, Scope: r.Scope, Availability: r.Availability,
+			GuestAPIAddress: r.GuestAPIAddress,
+		}
 		_, err = restarted.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(reads).To(Equal(1), "cleanup must be independent of current case controls")

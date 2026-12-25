@@ -20,6 +20,12 @@ import (
 )
 
 var _ = Describe("Group discovery fixtures", func() {
+	It("publishes a trusted HTTPS discovery URL", func() {
+		fixture := &Ignition{Namespace: "hub", Group: "p1"}
+		Expect(fixture.URL()).To(Equal("http://caas-it-ignition.hub.svc/p1.json"))
+		Expect(fixture.DiscoveryURL()).To(Equal("https://caas-it-ignition.hub.svc/p1.json"))
+	})
+
 	It("preserves other groups and metadata during concurrent key changes", func(ctx SpecContext) {
 		kube := kubefake.NewClientset()
 		groups := []string{"load-001", "load-100"}

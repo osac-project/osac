@@ -97,6 +97,7 @@
   timeout: 240  # Kind setup, local image builds and selected integration suites
   artifact_suffix: -caas-default
   test_suites: cluster networking shared bmaas
+  ginkgo_label_filter: "caas-it && !managed-endpoint"
   filters: [integration-tests-caas]
 - id: Integration test (CaaS networking / Netris)
   group: integration
@@ -113,6 +114,51 @@
   artifact_suffix: -caas-agentless-net
   extra_values: values/networking/agentless-net.yaml
   test_suites: networking shared bmaas
+  filters: [integration-tests-caas]
+- id: Integration test (CaaS managed endpoints / Netris)
+  group: integration
+  kind: it-caas
+  timeout: 180
+  artifact_suffix: -caas-netris-managed
+  extra_values: values/networking/netris.yaml
+  test_suites: cluster networking
+  ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
+  filters: [integration-tests-caas]
+- id: Integration test (CaaS managed endpoints / AgentlessNet)
+  group: integration
+  kind: it-caas
+  timeout: 180
+  artifact_suffix: -caas-agentless-net-managed
+  extra_values: values/networking/agentless-net.yaml
+  test_suites: cluster networking
+  ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
+  filters: [integration-tests-caas]
+- id: Integration test (CaaS networking / Netris without Kubernetes Manager)
+  group: integration
+  kind: it-caas
+  timeout: 180
+  artifact_suffix: -caas-netris-no-k8s
+  extra_values: values/networking/netris.yaml values/networking/no-k8s-manager.yaml
+  test_suites: cluster networking
+  ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
+  filters: [integration-tests-caas]
+- id: Integration test (CaaS networking / AgentlessNet with CUDN EVPN)
+  group: integration
+  kind: it-caas
+  timeout: 180
+  artifact_suffix: -caas-agentless-net-cudn-evpn
+  extra_values: values/networking/agentless-net.yaml values/networking/cudn-evpn.yaml
+  test_suites: cluster networking
+  ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
+  filters: [integration-tests-caas]
+- id: Integration test (CaaS networking / Netris with Route53 DNS)
+  group: integration
+  kind: it-caas
+  timeout: 180
+  artifact_suffix: -caas-netris-route53
+  extra_values: values/networking/netris.yaml values/networking/route53.yaml
+  test_suites: cluster networking
+  ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
   filters: [integration-tests-caas]
 - id: Integration test (fulfillment-service)
   group: integration

@@ -51,11 +51,55 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {cpu: 200m, memory: 128Mi}
+        - name: https
+          image: {{ .Values.images.ignition | quote }}
+          imagePullPolicy: {{ .Values.images.ignitionPullPolicy }}
+          command: [python3, /https-server/https_ignition.py]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: https
+              containerPort: 8443
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /
+              port: https
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /
+              port: https
+          volumeMounts:
+            - name: ignition
+              mountPath: /ignition
+              readOnly: true
+            - name: ignition-tls
+              mountPath: /tls
+              readOnly: true
+            - name: https-server
+              mountPath: /https-server
+              readOnly: true
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
       volumes:
         - name: ignition
           configMap:
             name: caas-it-ignition
             optional: true
+        - name: ignition-tls
+          secret:
+            secretName: caas-it-ignition-tls
+        - name: https-server
+          configMap:
+            name: caas-it-ignition-https
 ---
 apiVersion: v1
 kind: Service
@@ -66,5 +110,9 @@ spec:
   selector:
     app: caas-it-ignition
   ports:
-    - port: 80
+    - name: http
+      port: 80
       targetPort: 8080
+    - name: https
+      port: 443
+      targetPort: 8443

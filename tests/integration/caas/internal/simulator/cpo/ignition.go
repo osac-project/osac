@@ -36,22 +36,41 @@ func (r *HostedControlPlaneReconciler) ensureIgnition(
 		return err
 	}
 
+	var route *routev1.Route
+
 	if strategy.Type == hypershiftv1.Route {
-		route, err := r.ensureIgnitionRoute(ctx, cp, strategy.Route)
+		var err error
+
+		route, err = r.ensureIgnitionRoute(ctx, cp, strategy.Route)
 		if err != nil {
 			return err
 		}
 
-		if len(route.Status.Ingress) == 0 || route.Status.Ingress[0].Host == "" {
+		if route.Spec.Host == "" || r.RouteTLS == nil &&
+			(len(route.Status.Ingress) == 0 || route.Status.Ingress[0].Host == "") {
 			return nil
 		}
+	} else {
+		r.removeRouteCertificate(client.ObjectKey{Namespace: cp.Namespace, Name: "ignition-server"})
 	}
 
 	if _, disabled := cp.Annotations[hypershiftv1.DisablePKIReconciliationAnnotation]; disabled {
 		return nil
 	}
 
-	return r.ensureIgnitionCA(ctx, cp)
+	if err := r.ensureIgnitionCA(ctx, cp); err != nil {
+		return err
+	}
+
+	if route != nil && r.RouteTLS != nil {
+		if err := r.ensureIgnitionServingCertificate(ctx, cp, route); err != nil {
+			return err
+		}
+
+		return r.ensureRouteProbeEndpoint(ctx, cp, "ignition-server-proxy")
+	}
+
+	return nil
 }
 
 // ensureIgnitionServices publishes the backend and proxy Services from a native strategy.

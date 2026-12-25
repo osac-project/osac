@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
@@ -68,6 +69,43 @@ func bootInputs() bootFixture {
 
 	return bootFixture{machine: m, host: bmh, hardware: hardware, userData: data, infra: infra}
 }
+
+// Tests that DHCP results replace the simulator's documentation address on the matching NIC.
+var _ = Describe("host interface inventory", func() {
+	It("reports a supplied DHCP lease on the matching hardware interface", func() {
+		inputs := bootInputs()
+		lease := DHCPLease{
+			MACAddress: "02:00:00:00:00:01",
+			Prefix:     netip.MustParsePrefix("10.200.8.1/22"),
+		}
+
+		interfaces, err := Interfaces(inputs.hardware, lease)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(interfaces).To(HaveLen(1))
+		Expect(interfaces[0].MacAddress).To(Equal(lease.MACAddress))
+		Expect(interfaces[0].IPV4Addresses).To(Equal([]string{"10.200.8.1/22"}))
+	})
+
+	DescribeTable(
+		"rejects invalid or unmatched DHCP leases",
+		func(leases []DHCPLease) {
+			inputs := bootInputs()
+			_, err := Interfaces(inputs.hardware, leases...)
+			Expect(err).To(HaveOccurred())
+		},
+		Entry("an invalid MAC address", []DHCPLease{{MACAddress: "invalid", Prefix: netip.MustParsePrefix("10.200.8.1/22")}}),
+		Entry("a non-IPv4 prefix", []DHCPLease{{
+			MACAddress: "02:00:00:00:00:01", Prefix: netip.MustParsePrefix("2001:db8::1/64"),
+		}}),
+		Entry("a MAC absent from hardware", []DHCPLease{{
+			MACAddress: "02:00:00:00:00:02", Prefix: netip.MustParsePrefix("10.200.8.1/22"),
+		}}),
+		Entry("duplicate leases for one MAC", []DHCPLease{
+			{MACAddress: "02:00:00:00:00:01", Prefix: netip.MustParsePrefix("10.200.8.1/22")},
+			{MACAddress: "02:00:00:00:00:01", Prefix: netip.MustParsePrefix("10.200.8.2/22")},
+		}),
+	)
+})
 
 var _ = Describe("Physical host boot", func() {
 	var inputs bootFixture

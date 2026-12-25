@@ -109,8 +109,29 @@ type Scenario struct {
 	Client    client.Client
 	Namespace string
 	Name      string
+	DNSWrites DNSWriteFaultController
 	uid       types.UID
 	caseID    types.UID
+}
+
+// DNSWriteFaultController applies a scoped fault at the authoritative DNS
+// interface. The scenario owns when the fault is enabled and removed.
+type DNSWriteFaultController interface {
+	SetWriteFailure(context.Context, string, bool) error
+}
+
+// SetDNSWriteFailure changes a fault only while this case still owns its
+// response settings.
+func (environment *Scenario) SetDNSWriteFailure(ctx context.Context, name string, enabled bool) error {
+	if _, _, err := environment.read(ctx); err != nil {
+		return err
+	}
+
+	if environment.DNSWrites == nil {
+		return fmt.Errorf("DNS write-failure controller is unavailable")
+	}
+
+	return environment.DNSWrites.SetWriteFailure(ctx, name, enabled)
 }
 
 // read validates the original store and case identities before changing shared settings.
@@ -173,7 +194,7 @@ func (environment *Scenario) Create(ctx context.Context, profile Profile, discov
 
 	endpoint, err := url.Parse(discoveryURL)
 	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return fmt.Errorf("discovery ignition URL must be an absolute HTTP URL")
+		return fmt.Errorf("discovery ignition URL must be an absolute HTTP or HTTPS URL")
 	}
 
 	entry := caseSettings{ID: uuid.NewUUID(), Profile: profile, DiscoveryURL: discoveryURL}

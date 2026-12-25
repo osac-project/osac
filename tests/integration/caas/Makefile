@@ -28,7 +28,9 @@ override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
 LOG_LEVEL ?= info
 PROCS ?= 4
 CRD_ESTABLISHED_TIMEOUT ?= 60
-GINKGO_LABEL_FILTER ?= caas-it
+IT_AWX_PORT ?= 8080
+GINKGO_TIMEOUT ?= 45m
+GINKGO_LABEL_FILTER ?= caas-it && !managed-endpoint
 TEST_SUITES ?= cluster networking shared bmaas
 export GINKGO_LABEL_FILTER TEST_SUITES
 # Optional JUnit output: one file per Ginkgo suite. CI passes the directory
@@ -62,6 +64,16 @@ BASE_KIND_CONFIG := $(value KIND_CONFIG)
 endif
 AGENTLESS_FIXTURE_ROOT := $(CURDIR)/.tmp/$(KIND_CLUSTER_NAME)/agentless-net
 AGENTLESS_FIXTURE_NODE_PATH := /osac-agentless-fixture
+NETRIS_SECRET_VALUES_FILE := $(AGENTLESS_FIXTURE_ROOT)/netris-secret-values.yaml
+NETRIS_SECRET_VALUES_ARG := -f "$(NETRIS_SECRET_VALUES_FILE)"
+NETRIS_SECRET_VALUES_DEP := _netris-secret-values
+DNS_SECRET_VALUES_FILE := $(AGENTLESS_FIXTURE_ROOT)/dns-secret-values.yaml
+DNS_SECRET_VALUES_ARG := -f "$(DNS_SECRET_VALUES_FILE)"
+DNS_SECRET_VALUES_DEP := _dns-secret-values
+IGNITION_TLS_ROOT := $(AGENTLESS_FIXTURE_ROOT)/ignition-tls
+IGNITION_TLS_CERT_FILE := $(IGNITION_TLS_ROOT)/tls.crt
+IGNITION_TLS_KEY_FILE := $(IGNITION_TLS_ROOT)/tls.key
+IGNITION_TLS_CA_FILE := $(IGNITION_TLS_ROOT)/ca.crt
 export AGENTLESS_FIXTURE_NODE_PATH
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
@@ -80,7 +92,7 @@ EXTRA_VALUE_ARGS = $(foreach values_file,$(EXTRA_VALUE_FILES),-f "$(values_file)
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string networking.agentlessFixtureNodePath=$(AGENTLESS_FIXTURE_NODE_PATH) \
   --set-string "project.url=$$PROJECT_URL" --set-string "project.commit=$$PROJECT_COMMIT"
-OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) \
+OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) $(NETRIS_SECRET_VALUES_ARG) $(DNS_SECRET_VALUES_ARG) \
   --set-string global.osacDeploymentId=$(NS)/osac
 OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) \
   --namespace $(NS) --create-namespace --wait --timeout 40m
@@ -108,6 +120,7 @@ help:
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
 	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
+	  '  IT_AWX_PORT=<port> Select this Kind cluster's loopback AWX port' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \
@@ -154,7 +167,7 @@ fixtures: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/prepare.xml)"
 endif
-	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 IT_AWX_PORT=$(IT_AWX_PORT) \
 	  ginkgo run --procs=1 --fail-on-empty --timeout=25m -v $(call junit-report,prepare) ./suites/prepare -- --log-level=$(LOG_LEVEL)
 
 run: _namespace-check _kubeconfig-check
@@ -176,8 +189,8 @@ endif
 	  if [[ -n "$(JUNIT_REPORT_DIR)" ]]; then report_args+=(--junit-report="$(abspath $(JUNIT_REPORT_DIR))/$$suite.xml"); fi; \
 	    label_args=(); \
 	    if [[ -n "$$GINKGO_LABEL_FILTER" ]]; then label_args+=(--label-filter="$$GINKGO_LABEL_FILTER"); fi; \
-	    NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	      $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" "$${label_args[@]}" \
+	    NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 IT_AWX_PORT=$(IT_AWX_PORT) \
+	      $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=$(GINKGO_TIMEOUT) -v "$${report_args[@]}" "$${label_args[@]}" \
 	        ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
 	done
 
@@ -257,7 +270,7 @@ _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))
 
 # Native APIs, AWX inputs and provider infrastructure precede application controller startup.
-_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentless-fixture-prepare
+_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentless-fixture-prepare $(NETRIS_SECRET_VALUES_DEP) $(DNS_SECRET_VALUES_DEP) _ignition-tls-fixture
 	$(MAKE) _networking-fixture-apis
 	kubectl --namespace $(NS) create configmap caas-it-netris-fake \
 	  --from-file=fake_netris.py=$(ROOT_DIR)/osac-aap/tests/integration/fixtures/netris/fake_netris.py \
@@ -281,9 +294,11 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	helm upgrade --install osac-providers charts/providers --namespace $(NS) \
 	  --set-string images.simulator=$(SIMULATOR_IMAGE) --set images.simulatorPullPolicy=Never \
 	  --set-string images.ignition=$(EE_IMAGE) --set images.ignitionPullPolicy=Never \
+	  --set-string dns.image=$(EE_IMAGE) --set dns.imagePullPolicy=Never \
 	  --set-string logLevel=$(LOG_LEVEL) --wait --timeout 10m
 	kubectl --namespace $(NS) delete pods -l app=caas-it-netris-fake --ignore-not-found=true --wait=true
 	kubectl --namespace $(NS) rollout status deployment/caas-it-netris-fake --timeout=180s
+	kubectl --namespace $(NS) rollout status deployment/caas-it-rfc2136-fake --timeout=180s
 	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1
 
 # The local CDI, CUDN, VTEP and VM API schemas are installed before OSAC starts.
@@ -340,7 +355,7 @@ _simulator-image-load: _kubeconfig-check
 	fi
 
 # Internal check helpers; unit execution stays separate from static/chart checks.
-.PHONY: _agentless-fixture-prepare _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
+.PHONY: _agentless-fixture-prepare _netris-secret-values _dns-secret-values _ignition-tls-fixture _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
 
 # Initialize the Kind-node provider workspace once and preserve it on reruns.
 # AgentlessNet's read-only lease query requires its fixture directory to be private.
@@ -383,6 +398,71 @@ _agentless-fixture-prepare:
     chmod 0700 "$$root/caas/dhcp" \
   ' _ "$$node_path"
 
+# Keep one generated, private test credential per cluster across reruns.
+_netris-secret-values:
+	@set -euo pipefail; \
+	  umask 077; \
+	  mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
+	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)"; \
+	  if [[ ! -f "$(NETRIS_SECRET_VALUES_FILE)" ]]; then \
+	    secret_file=$$(mktemp "$(AGENTLESS_FIXTURE_ROOT)/.netris-secret-values.XXXXXX"); \
+	    trap 'rm -f -- "$$secret_file"' EXIT; \
+	    python3 -c 'import json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"networkFulfillment":{"secret":{"NETRIS_PASSWORD":secrets.token_urlsafe(32)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8")' \
+	      "$$secret_file"; \
+	    chmod 0600 "$$secret_file"; \
+	    mv -n "$$secret_file" "$(NETRIS_SECRET_VALUES_FILE)"; \
+	  fi; \
+	  chmod 0600 "$(NETRIS_SECRET_VALUES_FILE)"
+
+# Keep DNS fixture credentials private and stable across local reruns.
+_dns-secret-values:
+	@set -euo pipefail; \
+	  umask 077; \
+	  mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
+	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)"; \
+	  if [[ ! -f "$(DNS_SECRET_VALUES_FILE)" ]]; then \
+	    secret_file=$$(mktemp "$(AGENTLESS_FIXTURE_ROOT)/.dns-secret-values.XXXXXX"); \
+	    trap 'rm -f -- "$$secret_file"' EXIT; \
+	    python3 -c 'import base64,json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"clusterFulfillment":{"secret":{"DNS_RFC2136_KEY_SECRET":base64.b64encode(secrets.token_bytes(32)).decode(),"AWS_ACCESS_KEY_ID":secrets.token_urlsafe(20),"AWS_SECRET_ACCESS_KEY":secrets.token_urlsafe(40)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8")' \
+	      "$$secret_file"; \
+	    chmod 0600 "$$secret_file"; \
+	    mv -n "$$secret_file" "$(DNS_SECRET_VALUES_FILE)"; \
+	  fi; \
+	  chmod 0600 "$(DNS_SECRET_VALUES_FILE)"
+
+# Create a private HTTPS fixture and its trusted CaaS ingress CA outside the repository.
+_ignition-tls-fixture: _namespace-check _kubeconfig-check
+	@set -euo pipefail; \
+	  umask 077; \
+	  root="$(IGNITION_TLS_ROOT)"; \
+	  mkdir -p "$$root"; \
+	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)" "$$root"; \
+	  if [[ ! -s "$(IGNITION_TLS_CA_FILE)" || ! -s "$(IGNITION_TLS_CERT_FILE)" || ! -s "$(IGNITION_TLS_KEY_FILE)" ]]; then \
+	    staging=$$(mktemp -d "$$root/.tls.XXXXXX"); \
+	    trap 'rm -rf -- "$$staging"' EXIT; \
+	    openssl req -x509 -newkey rsa:2048 -nodes -keyout "$$staging/ca.key" \
+	      -out "$$staging/ca.crt" -days 30 -subj "/CN=OSAC CaaS test ingress CA" \
+	      -addext "basicConstraints=critical,CA:TRUE" \
+	      -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1; \
+	    openssl req -new -newkey rsa:2048 -nodes -keyout "$$staging/tls.key" \
+	      -out "$$staging/tls.csr" -subj "/CN=caas-it-ignition.$(NS).svc" \
+	      -addext "subjectAltName=DNS:caas-it-ignition.$(NS).svc" \
+	      -addext "extendedKeyUsage=serverAuth" >/dev/null 2>&1; \
+	    openssl x509 -req -in "$$staging/tls.csr" -CA "$$staging/ca.crt" \
+	      -CAkey "$$staging/ca.key" -CAcreateserial -out "$$staging/tls.crt" \
+	      -days 30 -sha256 -copy_extensions copy >/dev/null 2>&1; \
+	    chmod 0644 "$$staging/ca.crt" "$$staging/tls.crt"; \
+	    chmod 0600 "$$staging/tls.key"; \
+	    mv "$$staging/ca.crt" "$(IGNITION_TLS_CA_FILE)"; \
+	    mv "$$staging/tls.crt" "$(IGNITION_TLS_CERT_FILE)"; \
+	    mv "$$staging/tls.key" "$(IGNITION_TLS_KEY_FILE)"; \
+	  fi; \
+	  kubectl create namespace openshift-config-managed --dry-run=client -o yaml | kubectl apply -f -; \
+	  kubectl create configmap default-ingress-cert --namespace openshift-config-managed \
+	    --from-file=ca-bundle.crt="$(IGNITION_TLS_CA_FILE)" --dry-run=client -o yaml | kubectl apply -f -; \
+	  kubectl --namespace "$(NS)" create secret tls caas-it-ignition-tls \
+	    --cert="$(IGNITION_TLS_CERT_FILE)" --key="$(IGNITION_TLS_KEY_FILE)" \
+	    --dry-run=client -o yaml | kubectl apply -f -
 _namespace-check:
 	@if [[ "$(NS)" != "osac" ]]; then \
 	  echo 'ERROR: CaaS integration requires NS=osac; Fulfillment IT and AWX setup use the fixed osac namespace.' >&2; \
@@ -395,7 +475,7 @@ _mod-check:
 
 _chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string project.commit=0000000000000000000000000000000000000000 --set bootstrap.enabled=true
-_chart-check: _helm-check prepare-crds
+_chart-check: _helm-check prepare-crds $(NETRIS_SECRET_VALUES_DEP) $(DNS_SECRET_VALUES_DEP)
 	helm lint charts/bootstrap --strict $(BOOTSTRAP_CHECK_ARGS)
 	helm template caas-it charts/bootstrap --namespace $(NS) --include-crds $(BOOTSTRAP_CHECK_ARGS) >/dev/null
 	helm lint charts/providers --strict

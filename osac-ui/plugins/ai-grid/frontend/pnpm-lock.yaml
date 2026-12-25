@@ -82,8 +82,8 @@ importers:
         specifier: 0.56.0-beta.1
         version: 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
       '@perses-dev/gauge-chart-plugin':
-        specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        specifier: 0.15.0-beta.5
+        version: 0.15.0-beta.5(4b1f66c029f5111523eae07439b6856a)
       '@perses-dev/loki-plugin':
         specifier: 0.8.0-beta.1
         version: 0.8.0-beta.1(33750d57c930b99f57e6c917b1c62366)
@@ -1237,15 +1237,15 @@ packages:
       react: ^18.3.0 || ^19.0.0
       react-dom: ^18.3.0 || ^19.0.0
 
-  '@perses-dev/gauge-chart-plugin@0.15.0-beta.1':
-    resolution: {integrity: sha512-FJS7z/8tKgxLC2lOHx1QWiuWLABWwDNCpKDPv5dIg60z+7N1GBJYfH76dhxQHcsYkSnimn2aBPtcdKij7d8bJA==}
+  '@perses-dev/gauge-chart-plugin@0.15.0-beta.5':
+    resolution: {integrity: sha512-IHH7xS/hsuWtXwjJMJAB9xoRPd7tenvrv3urygTVldJvYdBe7lAs9/D015/43zoie4CmtpKlltqIgpa3t+2o5g==}
     peerDependencies:
       '@emotion/react': ^11.7.1
       '@emotion/styled': ^11.6.0
       '@hookform/resolvers': ^5.9.1
-      '@perses-dev/components': ^0.56.0-beta.1
-      '@perses-dev/plugin-system': ^0.56.0-beta.1
-      '@perses-dev/spec': ^0.3.0
+      '@perses-dev/components': ^0.56.0-beta.6
+      '@perses-dev/plugin-system': ^0.56.0-beta.6
+      '@perses-dev/spec': ^0.4.0-beta.2
       date-fns: ^4.1.0
       date-fns-tz: ^3.2.0
       echarts: 6.1.0
@@ -4439,7 +4439,7 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/gauge-chart-plugin@0.15.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/gauge-chart-plugin@0.15.0-beta.5(4b1f66c029f5111523eae07439b6856a)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)

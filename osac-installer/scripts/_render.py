@@ -8,6 +8,7 @@ a check addresses.
 from __future__ import annotations
 
 import pathlib
+import re
 import subprocess
 from collections.abc import Callable
 
@@ -54,6 +55,13 @@ def render(profile: str) -> list[str]:
             f"helm template timed out after {exc.timeout} seconds for profile {profile}"
         ) from exc
     return [doc for doc in manifest.split("\n---\n") if doc.strip()]
+
+
+def hook_weight(job: str, name: str) -> int:
+    """Return a rendered Job's numeric Helm hook weight."""
+    match = re.search(r'(?m)^    "helm\.sh/hook-weight": "(\d+)"$', job)
+    assert match, f"{name}: missing helm.sh/hook-weight"
+    return int(match.group(1))
 
 
 def select_one(docs: list[str], predicate: Callable[[str], bool], description: str) -> str:

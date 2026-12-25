@@ -108,8 +108,11 @@ finalize the deployment:
 
 | Hook | Weight | What it does |
 |------|--------|-------------|
+| `seed-cluster-versions` | 10 | Optionally seeds shared DiskImages and ClusterVersions |
 | `osac-publish-templates` | 20 | Publishes cluster templates (CaaS, MaaS), compute instance templates (VMaaS), bare-metal instance templates, and add-on operators (CaaS) to the fulfillment catalog |
-| `seed-cluster-versions` | 30 | Optionally seeds shared DiskImages and ClusterVersions |
+
+`seed-cluster-versions` runs before `osac-publish-templates` so referenced
+ClusterVersions are available when templates are published.
 
 **Template publishing** (`osac-publish-templates`): An init container
 waits for the fulfillment REST gateway to be healthy (up to 600s),
@@ -137,6 +140,8 @@ aap:
 ### Seeding ClusterVersions
 
 Set `clusterVersions.enabled: true` to add cluster versions during installation.
+The hook also requires `global.services.caas.enabled: true`; ClusterVersions are
+CaaS catalog resources and are not seeded for BMaaS-only or VMaaS-only upgrades.
 Set `image` to the OpenShift release image and `diskImage` to a compatible Red
 Hat Enterprise Linux CoreOS (RHCOS) boot disk for the workers. A version marked
 `default: true` requires a `diskImage`.
@@ -163,11 +168,16 @@ compatible RHCOS image. `architecture` defaults to `[ARCHITECTURE_AMD64]`;
 `ARCHITECTURE_ARM64` and `ARCHITECTURE_S390X` are also accepted. Versions other
 than the default may omit `diskImage`.
 
-On retry, HTTP 409 retains existing named records without updating their image
-or default selection. Choose a new DiskImage name when changing immutable image
-parameters; use the API to update existing ClusterVersion references or default
-selection. All other API errors fail the hook and print the response. The new
-fields and validation are exposed through the chart JSON Schema for the
+On retry, existing named DiskImages remain unchanged. For a ClusterVersion with
+a configured `diskImage`, HTTP 409 triggers a lookup of the existing version. If
+that version is enabled and not `OBSOLETE` but has no DiskImage, the hook patches
+only `spec.disk_image`; immutable fields, lifecycle state, enabled state, default
+selection, and an existing valid DiskImage remain unchanged. Disabled or obsolete
+versions fail with an actionable error. Versions without a configured `diskImage`
+retain the create-only HTTP 409 behavior. All other API errors fail the hook and
+print the response.
+
+The new fields and validation are exposed through the chart JSON Schema for the
 Enclave Wizard; plugin schema adoption and live Wizard rendering require
 separate verification.
 

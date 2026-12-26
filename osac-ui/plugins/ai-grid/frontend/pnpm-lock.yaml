@@ -43,8 +43,8 @@ importers:
         specifier: 11.14.1
         version: 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
       '@hookform/resolvers':
-        specifier: 5.9.2
-        version: 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+        specifier: 7.0.26
+        version: 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@mui/material':
         specifier: 6.5.0
         version: 6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -68,7 +68,7 @@ importers:
         version: 6.7.0
       '@perses-dev/bar-chart-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(4b1f66c029f5111523eae07439b6856a)
+        version: 0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(d287b46fd470b51b6ed68d4dcce84950)
       '@perses-dev/client':
         specifier: 0.56.0-beta.1
         version: 0.56.0-beta.1(react@19.2.5)
@@ -77,43 +77,43 @@ importers:
         version: 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@perses-dev/dashboards':
         specifier: 0.56.0-beta.1
-        version: 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
+        version: 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
       '@perses-dev/explore':
         specifier: 0.56.0-beta.1
-        version: 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
+        version: 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
       '@perses-dev/gauge-chart-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        version: 0.15.0-beta.1(d287b46fd470b51b6ed68d4dcce84950)
       '@perses-dev/loki-plugin':
         specifier: 0.8.0-beta.1
-        version: 0.8.0-beta.1(33750d57c930b99f57e6c917b1c62366)
+        version: 0.8.0-beta.1(2d3115e9dc62759d98e4cd99f75e9013)
       '@perses-dev/markdown-plugin':
         specifier: 0.14.0-beta.1
-        version: 0.14.0-beta.1(5713ca30c52aee0084c0d4107e3d9273)
+        version: 0.14.0-beta.1(6e4c78560c80779d43872e6a3d24edf7)
       '@perses-dev/pie-chart-plugin':
         specifier: 0.16.0-beta.1
-        version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        version: 0.16.0-beta.1(d287b46fd470b51b6ed68d4dcce84950)
       '@perses-dev/plugin-system':
         specifier: 0.56.0-beta.1
-        version: 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+        version: 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/prometheus-plugin':
         specifier: 0.60.0-beta.1
-        version: 0.60.0-beta.1(62a9785d4335f056b68fe72065fd38d5)
+        version: 0.60.0-beta.1(1b766d61c6e9940126412d042060332b)
       '@perses-dev/spec':
         specifier: 0.3.0
         version: 0.3.0
       '@perses-dev/stat-chart-plugin':
         specifier: 0.16.0-beta.1
-        version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        version: 0.16.0-beta.1(d287b46fd470b51b6ed68d4dcce84950)
       '@perses-dev/static-list-variable-plugin':
         specifier: 0.11.0-beta.1
-        version: 0.11.0-beta.1(8f9b02864a5e7a10ac6957a43a27fc3a)
+        version: 0.11.0-beta.1(808191c01eb47c5142ad3020ac1603a5)
       '@perses-dev/table-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(a750561d17d513e35cc9585d7c03c814)
+        version: 0.15.0-beta.1(c1138035b565abe5b70454f695ded8fb)
       '@perses-dev/timeseries-chart-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(2be7073002a49df201f17334f701b60c)
+        version: 0.15.0-beta.1(6a08d0946cee8dfcab5831c7d89f2833)
       '@tanstack/react-query':
         specifier: 5.105.0
         version: 5.105.0(@types/react@19.3.0)(react@19.2.5)
@@ -750,23 +750,21 @@ packages:
     peerDependencies:
       '@lezer/lr': ^1.0.0
 
-  '@hookform/resolvers@5.9.2':
-    resolution: {integrity: sha512-RtjTnZqsC38s4NKp2XO3fD8IA5uyN4tB7McQ5C6uiMPcV+WWO8F+wVa3e+BXUpH2ScgxghAlwFRMVqjT9WChAQ==}
+  '@hookform/resolvers@7.0.26':
+    resolution: {integrity: sha512-vPU1hFNXVy3/5BVYpfSy2qyk0bbH+riBT5aDUcFBkaHpvcwjoLYkX+CGBgPEni4v1j1ARVBvquXRxHZd1twlFw==}
     peerDependencies:
-      '@sinclair/typebox': '>=0.25.24'
       '@standard-schema/spec': ^1.0.0
-      '@typeschema/main': '>=0.13.7'
       '@vinejs/vine': ^2.0.0 || ^3.0.0 || ^4.0.0
       ajv: ^8.12.0
       ajv-errors: ^3.0.0
-      ajv-formats: ^2.1.1
-      arktype: ^2.0.0
+      ajv-formats: ^2.1.1 || ^3.0.0
+      arktype: ^2.0.0 || ^3.0.0
       ata-validator: ^1.23.0
       class-transformer: '>=0.4.0'
       class-validator: '>=0.12.0'
       computed-types: ^1.0.0
-      effect: ^3.10.3
-      fluentvalidation-ts: ^3.0.0
+      effect: ^4.0.0
+      fluentvalidation-ts: ^3.0.0 || ^4.0.0 || ^5.0.0
       fp-ts: ^2.7.0
       io-ts: ^2.0.0
       joi: ^17.0.0 || ^18.0.0
@@ -774,16 +772,13 @@ packages:
       react-hook-form: ^7.55.0
       superstruct: '>=0.12.0'
       typanion: ^3.3.2
+      typebox: ^1.0.0
       valibot: '>=0.31.0 || ^1.0.0-beta.4 || ^1.0.0-rc'
       vest: '>=6.0.0'
       yup: ^1.0.0
       zod: ^3.25.0 || ^4.0.0
     peerDependenciesMeta:
-      '@sinclair/typebox':
-        optional: true
       '@standard-schema/spec':
-        optional: true
-      '@typeschema/main':
         optional: true
       '@vinejs/vine':
         optional: true
@@ -818,6 +813,8 @@ packages:
       superstruct:
         optional: true
       typanion:
+        optional: true
+      typebox:
         optional: true
       valibot:
         optional: true
@@ -3844,7 +3841,7 @@ snapshots:
     dependencies:
       '@lezer/lr': 1.4.11
 
-  '@hookform/resolvers@5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)':
+  '@hookform/resolvers@7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)':
     dependencies:
       '@standard-schema/utils': 0.3.0
       react-hook-form: 7.91.0(@types/react@19.3.0)(react@19.2.5)
@@ -4256,13 +4253,13 @@ snapshots:
 
   '@patternfly/react-tokens@6.7.0': {}
 
-  '@perses-dev/bar-chart-plugin@0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/bar-chart-plugin@0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(d287b46fd470b51b6ed68d4dcce84950)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
@@ -4333,14 +4330,14 @@ snapshots:
       - moment-hijri
       - moment-jalaali
 
-  '@perses-dev/dashboards@0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)':
+  '@perses-dev/dashboards@0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)':
     dependencies:
       '@dnd-kit/dom': 0.4.0
       '@dnd-kit/react': 0.4.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@mui/material': 6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@perses-dev/client': 0.56.0-beta.1(react@19.2.5)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       '@snapgridjs/react': 0.10.0(@dnd-kit/abstract@0.4.0)(@dnd-kit/collision@0.4.0)(@dnd-kit/dom@0.4.0)(@dnd-kit/react@0.4.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@tanstack/hotkeys': 0.8.0
@@ -4392,13 +4389,13 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/explore@0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)':
+  '@perses-dev/explore@0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)':
     dependencies:
       '@mui/material': 6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@nexucis/fuzzy': 0.5.1
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/dashboards': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/dashboards': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.2.5)
       mdi-material-ui: 7.9.4(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react@19.2.5)
       qs: 6.16.1
@@ -4439,13 +4436,13 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/gauge-chart-plugin@0.15.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/gauge-chart-plugin@0.15.0-beta.1(d287b46fd470b51b6ed68d4dcce84950)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
@@ -4457,16 +4454,16 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/loki-plugin@0.8.0-beta.1(33750d57c930b99f57e6c917b1c62366)':
+  '@perses-dev/loki-plugin@0.8.0-beta.1(2d3115e9dc62759d98e4cd99f75e9013)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
       '@grafana/lezer-logql': 0.2.9(@lezer/lr@1.4.11)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/dashboards': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/explore': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/dashboards': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/explore': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.2.5)
       date-fns: 4.4.0
@@ -4482,13 +4479,13 @@ snapshots:
     transitivePeerDependencies:
       - '@lezer/lr'
 
-  '@perses-dev/markdown-plugin@0.14.0-beta.1(5713ca30c52aee0084c0d4107e3d9273)':
+  '@perses-dev/markdown-plugin@0.14.0-beta.1(6e4c78560c80779d43872e6a3d24edf7)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
@@ -4501,13 +4498,13 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/pie-chart-plugin@0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/pie-chart-plugin@0.16.0-beta.1(d287b46fd470b51b6ed68d4dcce84950)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
@@ -4519,11 +4516,11 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/plugin-system@0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)':
+  '@perses-dev/plugin-system@0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@module-federation/enhanced': 2.9.2(@rspack/core@2.2.9(@module-federation/runtime-tools@2.9.2))(typescript@5.9.3)
       '@mui/material': 6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@perses-dev/client': 0.56.0-beta.1(react@19.2.5)
@@ -4569,17 +4566,17 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/prometheus-plugin@0.60.0-beta.1(62a9785d4335f056b68fe72065fd38d5)':
+  '@perses-dev/prometheus-plugin@0.60.0-beta.1(1b766d61c6e9940126412d042060332b)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@nexucis/fuzzy': 0.5.1
       '@perses-dev/client': 0.56.0-beta.1(react@19.2.5)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/dashboards': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/explore': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/dashboards': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/explore': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       '@prometheus-io/codemirror-promql': 0.315.1(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/lint@6.9.7)(@codemirror/state@6.7.6)(@codemirror/view@6.43.15)(@lezer/common@1.5.4)(@lezer/highlight@1.2.5)(@lezer/lr@1.4.11)
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.2.5)
@@ -4613,13 +4610,13 @@ snapshots:
       mathjs: 15.2.0
       zod: 4.6.7
 
-  '@perses-dev/stat-chart-plugin@0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/stat-chart-plugin@0.16.0-beta.1(d287b46fd470b51b6ed68d4dcce84950)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       chroma-js: 3.2.0
       date-fns: 4.4.0
@@ -4632,13 +4629,13 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/static-list-variable-plugin@0.11.0-beta.1(8f9b02864a5e7a10ac6957a43a27fc3a)':
+  '@perses-dev/static-list-variable-plugin@0.11.0-beta.1(808191c01eb47c5142ad3020ac1603a5)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       color-hash: 2.0.2
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
@@ -4649,14 +4646,14 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/table-plugin@0.15.0-beta.1(a750561d17d513e35cc9585d7c03c814)':
+  '@perses-dev/table-plugin@0.15.0-beta.1(c1138035b565abe5b70454f695ded8fb)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/dashboards': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/dashboards': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       '@tanstack/react-table': 9.3.1(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       date-fns: 4.4.0
@@ -4668,14 +4665,14 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.1(2be7073002a49df201f17334f701b60c)':
+  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.1(6a08d0946cee8dfcab5831c7d89f2833)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
-      '@hookform/resolvers': 5.9.2(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
+      '@hookform/resolvers': 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.91.0(@types/react@19.3.0)(react@19.2.5))(zod@4.6.7)
       '@perses-dev/components': 0.56.0-beta.1(patch_hash=089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff)(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(@mui/system@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(codemirror@6.0.2)(lodash@4.18.1)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@perses-dev/dashboards': 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
-      '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
+      '@perses-dev/dashboards': 0.56.0-beta.1(b79f2cd132cbb677fc29351934880fe7)
+      '@perses-dev/plugin-system': 0.56.0-beta.1(7cae5d067efc60580eb95fb60be3f988)
       '@perses-dev/spec': 0.3.0
       color-hash: 2.0.2
       d3-scale-chromatic: 3.1.0

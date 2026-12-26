@@ -17,12 +17,12 @@
 # so no wheel candidate is ever fetched or selected for anything here.
 # Once any entry below has a --hash, pip's own hash-checking mode requires
 # every entry in this file to have one -- keep all of them hashed.
-ansible-core==2.20.10 --hash=sha256:577b8d3c18e4228310a4e5180c3e133bb3955b378367077bfc643f3c21ebee5c
+ansible-core==2.22.1 --hash=sha256:12faa3d9d61e4334bc8b38be6bb896196feafd240778c119f31e901329a79b59 --hash=sha256:6e6d1a811f23e811b3279ffc18d856a885647402f60d342276885ba9d5e70475
 ansible-runner==2.4.3 --hash=sha256:5f3025529bb968fdc3b627457dd8d418dbf9d53bc73735d50e69c28544d53031
 bindep==2.14.0 --hash=sha256:0c804c7e48dd17db24cb39121ade7171f684fb463c8aa01d0338cd11d254364a
-PyYAML==6.0.3 --hash=sha256:d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f
-packaging==26.3 --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79
-dumb-init==1.2.5 --hash=sha256:2881d15410cc9f175e20a252c2f24331f5ba05c6a8340954d152ff58435e4ca9
+PyYAML==6.0.5 --hash=sha256:00c1e74dbc5ce2b78be70ec547d311b31b7598f8eb5b0375a5925431f7e6e71b --hash=sha256:01bc28a0460b74fb5125d953cb8fcbccb5ecf56e8d8774d9f0f9e9e366181fb5 --hash=sha256:02659ca813c5fcd9927f99c156c02f0f350a779be99147391bc6180466729e3f --hash=sha256:04cfd47f3835a72097fe032e33021e0f59546dd2cff3a20b13b9c43faeaa4aac --hash=sha256:062fea43a552b0ffbf93d8da953736ec9968bae79439e54aefb697e13fd5d954 --hash=sha256:0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4 --hash=sha256:0ad91b16a4731b59f48a9cf700b05bd47d4d32f12a86ea239c31e7154c435fc6 --hash=sha256:0ca525bb8f626a083c253ec7ce5ab1df26e9452055511fab49b936b080a012fd --hash=sha256:0d383bcd79d1279fb7930ba3067be8c8456636d2e0c58da5f80e9207f35046a5 --hash=sha256:0f935902142c023cf270be95ea6ef994e733d066bfc6b9f1427060bf46776a53 --hash=sha256:0fffddba0026fe4ef2b98b7a6f0066e70b83dff1cf0fb51749d779c139cf6872 --hash=sha256:141dbb7ddd9207ca020721adc8e4ab8ace1e05303a9c92d0d22f1a40201d30e1 --hash=sha256:14f372f8aebda41c9b59772dd2bd1dc130c2200b0e8c00772ea9e9ebcff6cf88 --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426 --hash=sha256:19b913617aa21ec50cbf762a2bded1c87a37ba284743fee5223b716490785592 --hash=sha256:1b893bedc082063067ef924d65a3a334d3c25621a006d6073640fcc5136eb293 --hash=sha256:20923b6b33608f3d296a1ad81f123046fd7a75bdc0fd2e6f5e91919e501dff54 --hash=sha256:22cacb3b1e63564251e61185f2c37af5e5b86766f4c83a08d8eadb1bb799fcef --hash=sha256:3070a496f8da53a60a49c809704bb9114f12ddada9eac7c5adabf7b41dd62230 --hash=sha256:33484b3c959ab405a3b120f664b0d8eb6aeae302b4e3fe3eab0e558d9eac7b5c --hash=sha256:33a42822785818bfb7622680a044ac602ff6552c4fd42b126d6ffeee0829e041 --hash=sha256:36eb9133875df9c67a76d2896f6ca8bfd02202e7b1b133ded8986c585e7a02a3 --hash=sha256:3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36 --hash=sha256:39fd8d3b6f00bc6809fba328ca10d6e28fe129d33f8f2c6486ac3e587d12af2b --hash=sha256:3d5946ea0489776e7c869b0e3a4c844fcc8526700e57a5282d65303ac1cfada0 --hash=sha256:3db641018e7a2de2f5c43c4130a9f6858ab7f1091c31bc9dab9fe8e5620ae39b --hash=sha256:4669bbe5e38dc123de3f08337093f3e611152519c271209ba8fcd3d7ffc5e783 --hash=sha256:4f013bb6f65cdb963f1f0b4a92e4f2369786af3b3e38cebc72704b21c703c972 --hash=sha256:4febb3bef66a34343284932b0ba3dbc18be693592b419c13b0b2b667efa1f129 --hash=sha256:503402dd85b6f52374204ca7c7b11af5afccf244e3b6ed986338cf96a96c9a37 --hash=sha256:544e1ee9cafed6c542e73f221e9802014b979aa26a359900e3c828b8d083c27f --hash=sha256:54a8ddd7e0eb8eff9fa26b201b0fd21c004c3d7f35b3763a037f56479880e089 --hash=sha256:56b07bdc81243a3e010d92823d95058b5a87f8cb145b226b7c0485bce44fae35 --hash=sha256:5ab1c80dfbb3270f09263756b8daa60521272e2e317ff392fb002d9738a3570c --hash=sha256:6727d1d02d61f0b3d1d8f3d1e9cdf5ba9f0a81a51634cb015278f5b5f2e80818 --hash=sha256:6852f7dbe5c9f189e3674bbe939bc78bc0f83b0f5eb7db69ff36f0133ea2b822 --hash=sha256:6d8c1a4960ce9ce489d7495ee344dda3234bab80c187a1d916d9516a7eb88846 --hash=sha256:75ab866ab87566bc5b592be38476c5f9ec580726492d6917e8cd7be2de1704ad --hash=sha256:78d791e838cca4b5a8880141356c64ab00d533453dec738342808de42713b347 --hash=sha256:7a96540ef91a14000deb0c261d0cd4e4c8c68615bcee32fbfbcdf3a61cee7b89 --hash=sha256:7ee8c95b9882fd00cc32ef3bb61a1cce63d373f70ccc486b669ae2b97a87516e --hash=sha256:7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e --hash=sha256:83a144c90b4cfaa44c0805987cbd133ea52fbf3e58b4d40eaf0e63c441dda52e --hash=sha256:890ee49b130b8df5afe1a7864b6fa931e5fba236299a8cff995ede44b845e2b3 --hash=sha256:898692e16e960e3fc48a300f4b005b89041eb6381cfbf09a9fdfc8cdbb03daac --hash=sha256:8f1588aac963d527bc5bf95a48066abf2271b256c13a2e11305f32baf13dfb5f --hash=sha256:9a2a3ae0fb2974694e23827d63534b19f28619f24c694fd55b6a9bdc61924bcf --hash=sha256:a4b16f83777eef76db37cc56ff6a00db7a9fd140e3b3eac8e3c10ba8bde7fe9b --hash=sha256:a4fab30d431d21b4e84685c570c4b39a1d6a625dcc65219b739426eb0f9a2767 --hash=sha256:a8f976664832f3ed08c675098dbc9cba566b1d3b3b87693fa9c35f5d9ae9c315 --hash=sha256:aa2ba242109a54cd494b790ee5c50fa280a90df2a866c2fd3ad16fafeb3becef --hash=sha256:aabd838ca752102019b47c6306198daae637831f1baa181ffbeb6d4f14ac612d --hash=sha256:ac872f477d3bc86414a25276fa040f2845e90436b9d1ab1615a59e67435b88df --hash=sha256:b1e508addd80d6736a5bb61b284238d246cdaebd9412879b108c3edfe9085e6b --hash=sha256:b3d0974632f0810bc6e2e31d7d09ffa7a58c4e9dd26aa1a0cf2ddbe0a0509ac2 --hash=sha256:b8af7b47814023c0a0be0a7d33e1d33100c02d11a3adbd77c04eb9e1d25c32b6 --hash=sha256:bc89cfde795ecb6a2dc2486697f0efe0a96a8aef48af2787edf1aec31ad399cf --hash=sha256:bcc5c900edf28be86ef0062dd9f5e84502f2de0172d61cf8f8465cb1b4bad4be --hash=sha256:bf4b84e9a030f6e4b11fc8d6e3083f9de062709c76ccbfb05f646513369c0a7c --hash=sha256:c9fdb09796dcf62f6f23a501abdb1a2b97d8ae5a4896b08b08b14a0452c900a0 --hash=sha256:cc7d000b00dad317f2a7498e5a1dad502aab02e1e174e6bd209e9c7b4eaece4b --hash=sha256:d5265bc061c7156650077716201d6105c70512a80209ef1cb6b5ac937b980f2e --hash=sha256:d5a766d9e9f6ca9f1e5e43006a9c8dcd0eea7e1913d85f37d1c9e2920e723ec9 --hash=sha256:d85502b5bd804df96195b2b30b6e4694d6d028af28a8a94b0445f53b8a2b786c --hash=sha256:de71486f7196b2a0300b1df9688baefd98f4795ef18d9b67d0b284a62bec6fae --hash=sha256:e0266cb4c1362d126ed25049dd57c8504411c9a6c1a545d286a1a364801f437b --hash=sha256:e5e6d932c47ac683ea3d13749264b9d79595bf0dc0bf8d978fb118f10c6b9f32 --hash=sha256:e7e18b33d66191caf8c1a2a98482efc73425775aefbe8a171ffbbdf50297efd2 --hash=sha256:e89399a0b45571b040cc90c71e88749f99681a15f04e42b74a59181bfbbcd9aa --hash=sha256:ec172e6f219922dcaaf7fc0681ce477d6e9bc23f0d4b6d70b3a891166c2567d6 --hash=sha256:ed98192279dd03cf6ca5147b4a0e478c9e8665fdb1655b40a51d1139768eec2c --hash=sha256:f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17 --hash=sha256:f647603562ec4d26b4a0af1d4126809e9e5ab876664d187d1fc0021fa75a9ff9 --hash=sha256:f7e4db8e8cc1b38cdbf6cc86f0908b3c274fa72c069ddd883eccd85161d79cc2 --hash=sha256:ffdb7956c5bca882b520fa9c5a1e48393211028b32bd2220b10f26d001d7ae03
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+dumb-init==1.2.5.post1 --hash=sha256:5d6b1fe9b8efcdbbdcb670efe7a55f9117251ee9648d35ffd0c487fd79515ea5 --hash=sha256:6510538a975e0de10658b0210ec2ad62dc3617543af5c6fbd29a3af111eae981 --hash=sha256:a516a16a7dfed012de2524eb449e31f7f583b11b938eebb3ec09fd194497293d --hash=sha256:c52a20fe73a6f56501079f969775098ab83bd9c73648b9e4eb68fa1b02a9b98e --hash=sha256:fc1e309f52c898ee00df056189f46ca3f6055a72b77015f4eefbd7c58c45290f
 # bindep's own transitive dependencies -- Cachi2 didn't auto-resolve these
 # for a build-requirements entry the way it did for ansible-core/
 # ansible-runner's own transitive deps (confirmed live: distro>=1.7 missing
@@ -45,8 +45,8 @@ Parsley==1.3 --hash=sha256:9444278d47161d5f2be76a767809a3cbe6db4db822f46a4fd7481
 # 70.0.0 is the single version satisfying both packages' constraints at
 # once, so one pin covers both rather than needing two coexisting
 # versions.
-setuptools==70.0.0 --hash=sha256:f211a66637b8fa059bb28183da127d4e86396c991a942b028c6650d4319c3fd0
-# ansible-core's build-system.requires also hard-pins wheel == 0.45.1
+setuptools==84.2.1 --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+# ansible-core's build-system.requires also hard-pins wheel == 0.48.0
 # exactly (confirmed via its real sdist pyproject.toml), a different
 # exact version than python-esiclient's own wheel need below -- both
 # coexist fine in the shared prefetch cache since pip resolves each
@@ -76,11 +76,11 @@ wheel==0.48.0 --hash=sha256:94800765601e9171bf5d58d066e640662842bcedcbab982b2c90
 # (unlike the now-removed orphaned ansible.eda, which contributed a much
 # bigger and genuinely unneeded set of these -- see its vendor removal
 # commit).
-pytz==2026.5 --hash=sha256:fa23724b9c486543b9ff54a327ee7569ac83ade54bb9afd0fc18676620401c86
+pytz==2026.6 --hash=sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284 --hash=sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3
 awxkit==24.6.1 --hash=sha256:015421c2c525c5c5dd13890624f453ac3fc7ca2bc3e301b82db871bc4b8da23c
-textfsm==2.1.0 --hash=sha256:45c18ff2b7c90163dfdff7e20d3f482514cc7aac26bc2547744e79dfa761e458
+textfsm==2.1.2 --hash=sha256:0039e9a831691d1606270eca25648b9f7f803e65f4efdd7b08e7c5632a940481 --hash=sha256:7389383db9d85d05790fc0cc6a9cb925cd56b866776ff3d3db3e781247cf85fe
 ttp==0.10.1 --hash=sha256:9c928aeb1f2dade05419c7ecc756d62cb45857deb5cc6b1b9f2058e70f25ae59
-xmltodict==1.0.4 --hash=sha256:6d94c9f834dd9e44514162799d344d815a3a4faec913717a9ecbfa5be1bb8e61
+xmltodict==1.1.1 --hash=sha256:3a039b00d42d599c1d558cfde30e53b803f3cb4328631b56cd2b154f86998445 --hash=sha256:6bf5d7f787c3faa3d6925421162bc403bc8bc8294a915cbf710b23f3b7beed96
 # cryptography/pydantic-core/rpds-py are maturin (Rust/PyO3) build-
 # backend packages -- no pure-Python or prebuilt-wheel fallback, so
 # building them from source hermetically (instead of fetching a wheel,
@@ -90,7 +90,7 @@ xmltodict==1.0.4 --hash=sha256:6d94c9f834dd9e44514162799d344d815a3a4faec913717a9
 # pyproject.toml: all three declare `build-backend = "maturin"`. rust/
 # cargo RPMs are prefetched in rpms.in.yaml/rpms.lock.yaml for the
 # actual compilation.
-maturin==1.15.0 --hash=sha256:94b26cc8e8aba61a5f2099715fe640e18c5f678e9a500408b38761263954228a
+maturin==1.17.0 --hash=sha256:04c24099ccdd407a0b297862f4e33be19f94d4d4bce49b3f0b1c5b6f375df57f --hash=sha256:3754a0494425e8e7e028c7b6d218dcbc4f2b6f0a2e43591753dcf00736fc794c --hash=sha256:41be0ca5e84d354795c1906414754df078b0a1f38098d5ec477458e20615a084 --hash=sha256:54b649f4dcbf0f4b2ba25bf675ab526eb63a68fc89c787581efea3dfb1f0d19e --hash=sha256:6e87a58a05273777d737c76bf2a49af8fb7cfb9520b86f65cefc1791aea01279 --hash=sha256:8101679a7f16c5e465f0e12d8016d075248c9677a1f7d385fb8d1ee582d819b2 --hash=sha256:9629e80483deb295226e878ce20e657a293f014fa4e4e2128784ba731fda2263 --hash=sha256:ab0cc52cbb2c900e54e4ce8659a06db4121ebc4a9ffa63bff2e1d734885c7d8e --hash=sha256:b84f9fb5a77a31498495974597c80dea4149861b68bfd265aa075c59555479ec --hash=sha256:ba61e006e828597002a48fb08b9af64cc5414ff582171aacd0d2d2ab5803eb29 --hash=sha256:cb2693312e57dd97d291f8c6bad9527959ae887aeb121432367be487d45c0f07 --hash=sha256:dcc536c60e4c1fe640a4ba0059e73254e582bc8248daae5695ecaa7c3066b84c --hash=sha256:ece3b46703e5885b350026e65da3f8a54198294d4a0905b29d1ba9a1c45b58c0 --hash=sha256:fb047be59162017baf23dae2134abb5b956968b3c56bb0898ddb16d140b3568f
 # maturin's OWN build-system.requires (confirmed via its real sdist
 # pyproject.toml) needs setuptools>=77.0.0 -- a range that doesn't
 # overlap ansible-runner's own <=70.0.0 upper bound above, so this
@@ -103,8 +103,8 @@ maturin==1.15.0 --hash=sha256:94b26cc8e8aba61a5f2099715fe640e18c5f678e9a500408b3
 # real PyPI metadata) has no pyproject.toml (legacy setuptools backend,
 # same bootstrap as Cython/python-esiclient) and whose own build-system
 # needs only setuptools>=62.4 + setuptools_scm (already prefetched).
-setuptools==82.0.0 --hash=sha256:22e0a2d69474c6ae4feb01951cb69d515ed23728cf96d05513d36e42b62b37cb
-setuptools-rust==1.13.0 --hash=sha256:f2afcf4baeee689910ce49cfa8aad4e08cce72f417449bcc32891b8664fdc726
+setuptools==84.2.1 --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+setuptools-rust==1.14.0 --hash=sha256:506bcfa4431dfdc864b669e254c5573e309adce30802b2c41a736804d0450135 --hash=sha256:b5b593a58a716797b097e4a6097d1d202170327e38697721e2a335c826cbea51
 semantic_version==2.10.0 --hash=sha256:bdabb6d336998cbb378d4b9db3a4b56a1e3235701dc05ea2690d9a997ed5041c
 # cryptography's sdist requires cffi>=2.0.0 on CPython 3.14 for
 # the Rust/CFFI bridge.
@@ -118,7 +118,7 @@ cffi==2.1.1 --hash=sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc82
 # requirement flit_core<4,>=3.8 (from versions: none)". flit_core's own
 # build-system.requires is empty (self-hosting), confirmed via its real
 # sdist pyproject.toml, so no further transitive need here.
-flit_core==3.12.0 --hash=sha256:18f63100d6f94385c6ed57a72073443e1a71a4acb4339491615d0f16d6ff01b2
+flit_core==4.2.0 --hash=sha256:2bee22dc8ba89c2e35b4e1ad575e596aac945c85672dd8f3cad21b629036e044 --hash=sha256:84e4e4d8fdd45ba2613800a3ebc6834de26d47ec9746efc3719f94181137b460
 # ansible-runner's build-system.requires also lists
 # setuptools-scm[toml]>=6.2,<=8.1.0 (confirmed via its real sdist
 # pyproject.toml) alongside setuptools -- 8.1.0 is the exact upper
@@ -128,13 +128,13 @@ flit_core==3.12.0 --hash=sha256:18f63100d6f94385c6ed57a72073443e1a71a4acb4339491
 # bootstrap quirk of that package); its runtime requires_dist reduces
 # to packaging+setuptools (already prefetched above) for Python 3.14 --
 # the tomli/typing-extensions entries are gated to python_version<3.11.
-setuptools-scm==8.1.0 --hash=sha256:42dea1b65771cba93b7a515d65a65d8246e560768a66b9106a592c8e7f26c8a7
+setuptools-scm==10.3.4 --hash=sha256:82f34c3e3084fc2b57d397200637cc13f2338004052d2fee47baa5f0e902464e --hash=sha256:a69f28bfc245608781205e912faae437c2b2165773afa4e7b979d77447a69dd2
 # python-dateutil 2.9.0.post0 requires setuptools-scm<8 to build its sdist.
-setuptools-scm==7.1.0 --hash=sha256:6c508345a771aad7d56ebff0e70628bf2b0ec7573762be9960214730de278f27
+setuptools-scm==10.3.4 --hash=sha256:82f34c3e3084fc2b57d397200637cc13f2338004052d2fee47baa5f0e902464e --hash=sha256:a69f28bfc245608781205e912faae437c2b2165773afa4e7b979d77447a69dd2
 # PyYAML's sdist requires Cython>=3.0 on Python 3.14, alongside setuptools.
 # Cython itself uses the legacy setuptools backend and can build with
 # the setuptools/wheel already prefetched above.
-Cython==3.3.0 --hash=sha256:eed0d93fbca7087f143b42c34b05a825849bdf17f101572c2105acfa49aa88b8
+Cython==3.3.2 --hash=sha256:087dd0dfd85a40f17f88befdd7a9448fcc7ed6689e70aae1ca003c7b87951138 --hash=sha256:0acfcf02010f56bb211e9b4e03c262ce85a2e15bbc041038b7f2958058b3752a --hash=sha256:0b2b865e94b0464bc3e1b4aeee4b9224b19727e26ba2b53c535eb6c9729c1822 --hash=sha256:11d40feefebd712e571f811b7c0ae922eafa388f4d3b9e2c22274b0cf15c6184 --hash=sha256:135821f97059980d7f2c7be9b527db6d678e9f6f3623ef2af9770dd3f0519118 --hash=sha256:15aec2b43368e9781a80e7e52ff470ffda8d93e1f115a47467b14fe189af1536 --hash=sha256:1e06773efe53957c00782fba641c1262cb8def78ae14eeeefa344b663aed0e00 --hash=sha256:1fdb32187141db8bdbe172636d4892187b9115ccba425a39cf1fa5d9575ac86e --hash=sha256:3e51a6bf45d1c40334071de7fc36774f1296b2cd3c2778a8e0efdb89a321049c --hash=sha256:50a90024b29057b3c1948a3f14e9666ce589006e954df8507538987c280a8dc0 --hash=sha256:50d897bf566eed97f3a24328bc8aba8881a80a885eb98e313c496a2a1538904e --hash=sha256:53234bb85a21f3735ed42c787cf5db3cc74b115943a3c46f81567140a48b9a89 --hash=sha256:53d681bee402add71745229efc99e3e7e6521a4acc3ff61b115a3b1f0c460321 --hash=sha256:5a67eaeba88ca5674e23160b4fb884e9fb8766e8c38c979c0522707be0bd0246 --hash=sha256:5aa4f21ac90350a2c3893e40049fd66daa37b636341f523e97bc554276954331 --hash=sha256:5e7e8d959ad262d1cda9e4a43b19cfc8c84b78830cf39d8a402e985dd9e7b5e5 --hash=sha256:6fe8f608e8a1949715e59ebe44fb88f493ded20403ac1c5ed50753247cd759ba --hash=sha256:70b42d46b4a63da7c78538ec9b97374813b4967817eece5112c0f62e538e3fd3 --hash=sha256:77f7eb2b1615ff1c6504c7a9986130910c0064ac5f46a6be29cee9910ce7a8e0 --hash=sha256:83489ca3f20dc6a60394b9fb69342a7589dd9c9daf5c69c4160d18cd8458d77f --hash=sha256:835fb36d75736f24792e4c056772dd920b037f0015cf7a618badcc1c8f52816c --hash=sha256:8b138c8351b29d361d866c3b3ab142a1ed318df977c90e0a522ee8f90575d183 --hash=sha256:93ebae3f7d1cd0ce5e49cdc8df2e83c54596fe2f1971767738efb78f43e4032b --hash=sha256:9bb14b1d8bffad0b0f76e246a63f387a281118005915ab89f47b9f62396190d7 --hash=sha256:a15465611e6b5b12ae8822a45f53ecc7b0fe47b4e36d21be7d816079fdc7438b --hash=sha256:aa604d17130cbfcf1c253db427612e900b9ddb107345e6ded95b7ef09e5810e7 --hash=sha256:aaa520548f0c6186fb4b40c4899efe65e298dc2deab023e43aeb871f2ab21edc --hash=sha256:b2830879d118ffa057d6819eb6be66f11e222d00b779e39253cf2931e0b0b32b --hash=sha256:b553d3ad24c9fdb5f62c0d34eb4224bf0c7e349ce76b48a8295e6e6b1ffaeac2 --hash=sha256:bdf74fa39f5949de6004704684d721185535f754be6d18a7e5921c9bf04b1b86 --hash=sha256:cd5637d8b53dfa96a554e9a9e59ba998c6fd5f6dedc35db7a5b2421f45719d4b --hash=sha256:d0978d0b247701acbe97fcb223ef812f687700ccefd25939be23340c6cd48ee2 --hash=sha256:ddcd76f9cf3cf14438995ce8ec09b3c070607185defccbb4556170cab5ade716 --hash=sha256:e5f298e45245c07d3094962a1cc77be9cb34b1efeefbaaae7ad659f83145b3ed --hash=sha256:e789d9fd939b74fb8c572fc2b689e3b14bd141ba95243693a546064c8179a1d3 --hash=sha256:ebdd98653e2a64e7d6ff5abaa526dce94a1ec99e033174eba84151f477640db6 --hash=sha256:f407195e0e87193ba9d79b5155ae6f02714ae5dc625f6d622ea8427705ac4517 --hash=sha256:f7efcadf660ab16198fd1573fd17214a506e9d45af2c69ab6fce46354efccbc0 --hash=sha256:f87d479106fa67bf06808ae80e6c02eefa0e0ebf597e42e6a8653b038372d18f
 # maturin's build-system.requires also lists puccinialin>=0.1,<0.2
 # (confirmed live: "Could not find a version that satisfies the
 # requirement puccinialin>=0.1,<0.2") -- a helper that bootstraps a
@@ -168,25 +168,25 @@ Cython==3.3.0 --hash=sha256:eed0d93fbca7087f143b42c34b05a825849bdf17f101572c2105
 #
 # Resolved via each package's real PyPI metadata/sdist pyproject.toml,
 # same methodology as everything else in this file -- not guessed.
-puccinialin==0.1.14 --hash=sha256:c186d3ab26ceceae709f7edb7a620ea51e46fbeeb4f58d2de717c485e507914b
-filelock==3.32.7 --hash=sha256:37b8a3d9811b0f9aef7e5ec5c71bb320de52df51e6ca9bcd6f5ad81187660da7
-httpx==0.28.1 --hash=sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc
-anyio==4.15.1 --hash=sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94
-certifi==2026.10.19 --hash=sha256:035c1e85572b141bf1c3a3eff0e33a8eb74917522f2559075ff8d2fea780a1ae
+puccinialin==0.1.15 --hash=sha256:bc58c6c8230152329caf6953e8217ee72cecd78cd5061ef3cd57c7845bf3542a --hash=sha256:eaeb866dc0b4c6179274b9baedd7494625014fb6483a5d7319b01d61db0ac371
+filelock==4.7.0 --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b --hash=sha256:e8bd243a446fc6d5b72beaf66ea9c8fe861b9c9282cd22866c41e9899182c076
+httpx==0.29.0 --hash=sha256:6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1 --hash=sha256:700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593
+anyio==4.16.0 --hash=sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
+certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
 httpcore==1.0.9 --hash=sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8
-idna==3.20 --hash=sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44
+idna==3.22 --hash=sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
 h11==0.16.0 --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1
 typing_extensions==4.16.0 --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
-platformdirs==4.13.5 --hash=sha256:05831adf87d392760f4b5c3a0a95579ab5a10b18b9b9bd43680dcb47544788a0
-tqdm==4.70.1 --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
-hatchling==1.32.4 --hash=sha256:c4468f73144c054d2aab4ef0f0378c43b9878bf07f8ffd6b79690e970d375f07
+platformdirs==4.16.0 --hash=sha256:95b650a05a7ff99a7b1dc618e19ae3fd4711431d0bd42fef3ece7d4014b6a2ef --hash=sha256:b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18
+tqdm==4.70.2 --hash=sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e --hash=sha256:ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c
+hatchling==1.33.0 --hash=sha256:415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d --hash=sha256:4c422bd4d554fcff5de5b73e9596f85e41e9f97f7e553d8f7595ecb31a627bef
 hatch-vcs==0.5.0 --hash=sha256:0395fa126940340215090c344a2bf4e2a77bcbe7daab16f41b37b98c95809ff9
 hatch-fancy-pypi-readme==25.1.0 --hash=sha256:9c58ed3dff90d51f43414ce37009ad1d5b0f08ffc9fc216998a06380f01c0045
-setuptools-scm==8.3.1 --hash=sha256:3d555e92b75dacd037d32bafdf94f97af51ea29ae8c7b234cf94b7a5bd242a63
+setuptools-scm==10.3.4 --hash=sha256:82f34c3e3084fc2b57d397200637cc13f2338004052d2fee47baa5f0e902464e --hash=sha256:a69f28bfc245608781205e912faae437c2b2165773afa4e7b979d77447a69dd2
 # hatchling's own runtime deps (packaging already prefetched above):
 pathspec==1.1.1 --hash=sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a
 pluggy==1.7.0 --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
-tomlkit==0.15.2 --hash=sha256:83e32755ba1d20d9340bd069ee97e9f6232ba2346b63ffcba425de01f7e327a6
+tomlkit==0.15.3 --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1 --hash=sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81
 trove-classifiers==2026.9.21.13 --hash=sha256:0a9ebc8d4e2f3e8a22848c5258033035bec17a3012ac3fea16dbaa764489eb71
 # tomlkit's build backend is poetry-core (a THIRD build-backend
 # ecosystem, alongside setuptools/flit_core/hatchling) -- self-hosting
@@ -206,9 +206,9 @@ calver==2025.10.20 --hash=sha256:c98b376c2424642224d456b2f70c51402343e008c63d204
 # >=3.11,<4 satisfied by 3.12.0). semver's own runtime need
 # (fast-semver-rs-backend) is gated behind an unused "native" extra, so
 # nothing further.
-docutils==0.23 --hash=sha256:746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e
+docutils==0.23.2 --hash=sha256:6a1fd7a2f948c0f79c004e7667a1e33a7bd201c3eacdcdede797bf5d5ac23d57 --hash=sha256:fec9e0c783ddf63dd47727924e28382f5ba2ceae089eb68f150781cd8c4a8bee
 changelog-chug==0.0.3 --hash=sha256:98ee1e8be75b6e9d512c35292c3c293a124541a4ec2014a6ec3cf33a3d265d2d
-semver==3.1.0 --hash=sha256:14bc073439513d7773662a338f4db9829cf16c12b74b9568e2d2689975fbd7fc
+semver==3.2.2 --hash=sha256:7ae23e812c4c274ddc842d5a4283b24d0da11418c2957ffb0c29220c4c36012c --hash=sha256:ac792a1e542488942e6f13c86a5357c32aa2563a7c5f40b05fd5ff6ef6049dc1
 # aiohttp (from osac-aap's own execution-environment/requirements.txt,
 # the main 99-package file, not just the build-tools one) needs
 # pkgconfig (bare) alongside setuptools>=67.0 (already have), confirmed
@@ -222,7 +222,7 @@ pkgconfig==1.6.0 --hash=sha256:4a5a6631ce937fafac457104a40d558785a658bbdca5c49b6
 # (already have); its own runtime need is packaging (have) +
 # pyproject_hooks (new, bare, also flit_core-backed, no further
 # cascade).
-setuptools-scm==9.2.2 --hash=sha256:1c674ab4665686a0887d7e24c03ab25f24201c213e82ea689d2f3e169ef7ef57
+setuptools-scm==10.3.4 --hash=sha256:82f34c3e3084fc2b57d397200637cc13f2338004052d2fee47baa5f0e902464e --hash=sha256:a69f28bfc245608781205e912faae437c2b2165773afa4e7b979d77447a69dd2
 pyproject_hooks==1.3.3 --hash=sha256:defda19b854fa0d3bd4f76ea4ddcba8abd7dcfcdd585a6690ade050744fc5f43
 build==1.6.1 --hash=sha256:51cc11666391ab6f092070437ac747002ff46f3e4113a3622177ee6b488bfc53
 # frozenlist's own build-system.requires also lists a bare "expandvars"
@@ -242,7 +242,7 @@ expandvars==1.1.2 --hash=sha256:6c5822b7b756a99a356b915dd1267f52ab8a4efaa135963b
 # satisfies the requirement Cython~=3.1.0 (from versions: 3.3.0)". A
 # SECOND coexisting Cython version, same pattern as setuptools/wheel/
 # setuptools-scm above.
-Cython==3.1.8 --hash=sha256:518475fbe633ba30c1577669f417440f41e1a23ad6b6e2dbb20703cd457f04ef
+Cython==3.3.2 --hash=sha256:087dd0dfd85a40f17f88befdd7a9448fcc7ed6689e70aae1ca003c7b87951138 --hash=sha256:0acfcf02010f56bb211e9b4e03c262ce85a2e15bbc041038b7f2958058b3752a --hash=sha256:0b2b865e94b0464bc3e1b4aeee4b9224b19727e26ba2b53c535eb6c9729c1822 --hash=sha256:11d40feefebd712e571f811b7c0ae922eafa388f4d3b9e2c22274b0cf15c6184 --hash=sha256:135821f97059980d7f2c7be9b527db6d678e9f6f3623ef2af9770dd3f0519118 --hash=sha256:15aec2b43368e9781a80e7e52ff470ffda8d93e1f115a47467b14fe189af1536 --hash=sha256:1e06773efe53957c00782fba641c1262cb8def78ae14eeeefa344b663aed0e00 --hash=sha256:1fdb32187141db8bdbe172636d4892187b9115ccba425a39cf1fa5d9575ac86e --hash=sha256:3e51a6bf45d1c40334071de7fc36774f1296b2cd3c2778a8e0efdb89a321049c --hash=sha256:50a90024b29057b3c1948a3f14e9666ce589006e954df8507538987c280a8dc0 --hash=sha256:50d897bf566eed97f3a24328bc8aba8881a80a885eb98e313c496a2a1538904e --hash=sha256:53234bb85a21f3735ed42c787cf5db3cc74b115943a3c46f81567140a48b9a89 --hash=sha256:53d681bee402add71745229efc99e3e7e6521a4acc3ff61b115a3b1f0c460321 --hash=sha256:5a67eaeba88ca5674e23160b4fb884e9fb8766e8c38c979c0522707be0bd0246 --hash=sha256:5aa4f21ac90350a2c3893e40049fd66daa37b636341f523e97bc554276954331 --hash=sha256:5e7e8d959ad262d1cda9e4a43b19cfc8c84b78830cf39d8a402e985dd9e7b5e5 --hash=sha256:6fe8f608e8a1949715e59ebe44fb88f493ded20403ac1c5ed50753247cd759ba --hash=sha256:70b42d46b4a63da7c78538ec9b97374813b4967817eece5112c0f62e538e3fd3 --hash=sha256:77f7eb2b1615ff1c6504c7a9986130910c0064ac5f46a6be29cee9910ce7a8e0 --hash=sha256:83489ca3f20dc6a60394b9fb69342a7589dd9c9daf5c69c4160d18cd8458d77f --hash=sha256:835fb36d75736f24792e4c056772dd920b037f0015cf7a618badcc1c8f52816c --hash=sha256:8b138c8351b29d361d866c3b3ab142a1ed318df977c90e0a522ee8f90575d183 --hash=sha256:93ebae3f7d1cd0ce5e49cdc8df2e83c54596fe2f1971767738efb78f43e4032b --hash=sha256:9bb14b1d8bffad0b0f76e246a63f387a281118005915ab89f47b9f62396190d7 --hash=sha256:a15465611e6b5b12ae8822a45f53ecc7b0fe47b4e36d21be7d816079fdc7438b --hash=sha256:aa604d17130cbfcf1c253db427612e900b9ddb107345e6ded95b7ef09e5810e7 --hash=sha256:aaa520548f0c6186fb4b40c4899efe65e298dc2deab023e43aeb871f2ab21edc --hash=sha256:b2830879d118ffa057d6819eb6be66f11e222d00b779e39253cf2931e0b0b32b --hash=sha256:b553d3ad24c9fdb5f62c0d34eb4224bf0c7e349ce76b48a8295e6e6b1ffaeac2 --hash=sha256:bdf74fa39f5949de6004704684d721185535f754be6d18a7e5921c9bf04b1b86 --hash=sha256:cd5637d8b53dfa96a554e9a9e59ba998c6fd5f6dedc35db7a5b2421f45719d4b --hash=sha256:d0978d0b247701acbe97fcb223ef812f687700ccefd25939be23340c6cd48ee2 --hash=sha256:ddcd76f9cf3cf14438995ce8ec09b3c070607185defccbb4556170cab5ade716 --hash=sha256:e5f298e45245c07d3094962a1cc77be9cb34b1efeefbaaae7ad659f83145b3ed --hash=sha256:e789d9fd939b74fb8c572fc2b689e3b14bd141ba95243693a546064c8179a1d3 --hash=sha256:ebdd98653e2a64e7d6ff5abaa526dce94a1ec99e033174eba84151f477640db6 --hash=sha256:f407195e0e87193ba9d79b5155ae6f02714ae5dc625f6d622ea8427705ac4517 --hash=sha256:f7efcadf660ab16198fd1573fd17214a506e9d45af2c69ab6fce46354efccbc0 --hash=sha256:f87d479106fa67bf06808ae80e6c02eefa0e0ebf597e42e6a8653b038372d18f
 # ansible-builder's own build-time introspection (introspect.py, vendored
 # under execution-environment/ansible-builder-scripts/) independently
 # scans every vendored collection's own requirements.txt and merges them
@@ -264,7 +264,7 @@ pycountry==26.2.16 --hash=sha256:5b6027d453fcd6060112b951dd010f01f168b51b4bf8a1f
 # setuptools version, same pattern as above; its own build-system.
 # requires is commented out in its real sdist (self-hosting, no further
 # cascade).
-setuptools==80.10.2 --hash=sha256:8b0e9d10c784bf7d262c4e5ec5d4ec94127ce206e8738f29a437945fbc219b70
+setuptools==84.2.1 --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
 # pycountry's own build backend is poetry-core (unconstrained),
 # confirmed via its real sdist pyproject.toml -- already satisfied by
 # poetry-core==2.5.0 above, no further need.
@@ -283,4 +283,4 @@ zope.interface==8.7 --hash=sha256:0b47b62e8d0d99b24bcdd32f4f2120425e5019c3bee2ad
 # Keep 0.11.7, whose sdist lockfile matches Cargo.toml and requires
 # rustc 1.92 or newer. Both the previous and refreshed RPM locks meet it.
 # Its sdist uses maturin>=1,<2, already pinned above.
-uv_build==0.11.7 --hash=sha256:258e3a10929b5de79074078ba1ad8edbdd4db5d9c3cafba81f11b329eeaaca08
+uv_build==0.14.0 --hash=sha256:1cb29c89fa43ede37d672a98535f24b1a6e8aae2ba95d7cfaca62f07e0bb7c24 --hash=sha256:243f57168e7758a2914db5064c8c8a7ef5b18646010be4f6f2b65fe2950256e7 --hash=sha256:30e6eef17951ba60016a16d273b3281db7e4482fa8b2285bdc80fcfd6da6cbe5 --hash=sha256:3bd6437a9cd375a59313dc2c6c74748888e1c29021abf429af32ebe8c179d391 --hash=sha256:3f609ef151cd58cb8e604f99c64248279fd3c4e07a42ff08af5c9558cdcecbe3 --hash=sha256:4166a62e26643fe6b1ebced92f1fcb9a6fe2c190829dd9ce75be1990c8b42b77 --hash=sha256:4c41a03a698760f689a24ab2c246f74781a6e461c4c84a505fba50650016e242 --hash=sha256:5a951fa19257f078f820f691d5a04309ca4dfa17b799dc12ba539a3ff7cab141 --hash=sha256:5c2f2daf0d62a20da96bb715a7f45fff9d509b32c92fafd9d47e41ae58336926 --hash=sha256:7dde1268624cdb440aee5c56b601527db31c85eb5b8fd58de68fa80d75121c61 --hash=sha256:83a498f89d8016084e0df101c7ca7eddae084371a4a72efec8a4b8a6bb0fda14 --hash=sha256:8e2e1ee8994a50cf205855bac93ff31979d6960faac80fe3ef386bc2c70f746c --hash=sha256:a4abfa556d6a505980c4a1c57a1d68a591fa3b416d0a24fb5d0fb3113812cd15 --hash=sha256:afb52c48508354f515d1a41a25f64166a755c080e16ae7e37bc7bb13c63642cd --hash=sha256:b59334348f34844a1daf5fce65dca7515ff17ba9efe5e0c748d80c20a511d6f4 --hash=sha256:dc07928fae0746d1c1fe66c3cdf764ae3f69b1775769da35e5088a778cc3df41 --hash=sha256:dec241db67e23d74f98b1b633ccda2291cbd965e7b21bd477349c817509025ed --hash=sha256:e556d09bc28da3acea054f1443dac0b015cc03f930dd580aea17478b928b0d39 --hash=sha256:e5aa0e4c29e576b065bfda2317284cc0dece174d1d699c4d7f4b4cb1476edb8b

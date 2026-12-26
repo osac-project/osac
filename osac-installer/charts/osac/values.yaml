@@ -10,9 +10,12 @@ global:
   osacDeploymentId: ""
   # Ingress driver for the deployment (envoy or gatewayapi). Shared through
   # global values so every subchart can derive its own dial addresses from
-  # the same source of truth (OSAC-9197). The Makefile always sets this
-  # alongside service.ingress.driver; a direct helm install must set it too.
-  ingressDriver: ""
+  # the same source of truth (OSAC-9197). Defaults to service.ingress.driver's
+  # default; the Makefile always sets this alongside service.ingress.driver,
+  # and a direct helm install that changes service.ingress.driver must change
+  # this too. An empty value (standalone component chart) disables dial
+  # derivation in the subcharts.
+  ingressDriver: envoy
   # Gateway identity for the gatewayapi driver, mirrored from
   # service.ingress.gatewayapi. The Makefile sets both together; a direct
   # helm install must keep them in sync. Subcharts that cannot see the
@@ -23,6 +26,20 @@ global:
     gatewayNamespace: openshift-ingress
     gatewayClassName: openshift-default
     gatewayName: ""
+    # OSAC-8612 split mode: mirrors service.ingress.gatewayapi.internalGateway
+    # so the UI (which cannot see the fulfillment subchart's values) derives
+    # its dial target from the private Gateway. A non-empty gatewayClassName
+    # selects split mode for the UI; empty keeps the shared/public dial.
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      namespace: ""
+      serviceDns: ""
+    # Mirrors service.ingress.gatewayapi.internalSharedIngress. When true,
+    # subcharts dial the PUBLIC Gateway even if internalGateway.gatewayClassName
+    # is set: shared mode never renders a private Gateway, so a class set
+    # alongside it must not steer callers at a missing Service.
+    internalSharedIngress: false
   # Prefix fulfillment prepends to a tenant name to form that tenant's event
   # topic (osac.events.acme by default). Metering discovers tenants by this
   # prefix, and the Kafka ACLs for event topics use it too. Include the
@@ -222,7 +239,10 @@ operator:
   agentRegistration:
     timeout: "45m"
   fulfillment:
-    serverAddress: "fulfillment-internal-api:8001"
+    # Empty derives the dial target from the ingress driver (gatewayapi:
+    # the Gateway's own Service, the private one in split mode; other
+    # drivers: fulfillment-internal-api:8001). An explicit value overrides.
+    serverAddress: ""
     credentials:
       secretName: fulfillment-controller-credentials
       clientIdKey: client-id
@@ -320,6 +340,22 @@ service:
       # trust-manager Bundle source: the ClusterIssuer CA Secret. Defaults to
       # service.certs.issuerRef.name when empty.
       backendCaSecret: ""
+      # OSAC-8612: dedicated private Gateway serving the internal hostname
+      # from the provider network only. gatewayClassName is REQUIRED for
+      # gatewayapi installs (the service chart fails rendering without it):
+      # it must be a GatewayClass whose load balancer is unreachable from
+      # outside the provider network, and must differ from the public class.
+      # Empty name defaults to osac-gateway-internal-<release-namespace>;
+      # empty namespace defaults to gatewayNamespace above (a different
+      # namespace gets its own frontend Certificate copy and requires a
+      # ClusterIssuer).
+      internalGateway:
+        gatewayClassName: ""
+        name: ""
+        namespace: ""
+      # Single-network environments only (labs, CI): serve the internal
+      # hostname from the shared public Gateway. Never enable in production.
+      internalSharedIngress: false
   mcp:
     enabled: false
     externalHostname: ""
@@ -510,8 +546,15 @@ aap:
     projectGitUri: ""
     projectGitBranch: ""
     projectArchiveUri: ""
-    # Override with the internal API Route when AAP runs on a separate cluster.
-    fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
+    # Empty derives the dial URL from the ingress driver (gatewayapi: the
+    # Gateway's own Service, the private one in split mode; other drivers:
+    # fulfillment-internal-api:8001). The derived address is only reachable
+    # from inside the cluster/provider network: in gatewayapi mode it is the
+    # private Gateway's Service, in other modes the internal API Service.
+    # When AAP runs on a separate cluster it cannot dial either — set an
+    # explicit URL pointing at an internal-API endpoint reachable from the
+    # AAP host (for example the internal API Route's HTTPS URL).
+    fulfillmentInternalApiUrl: ""
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
   # OSAC CSI charts the storage and CSI install jobs deploy. The release
@@ -561,7 +604,10 @@ aap:
       enabled: true
       config:
         OSAC_TEMPLATE_COLLECTIONS: "osac.templates"
-        OSAC_FULFILLMENT_SERVICE_URI: "https://fulfillment-internal-api:8001"
+        # Empty derives the URI from the ingress driver (gatewayapi: the
+        # Gateway's own Service, the private one in split mode; other
+        # drivers: fulfillment-internal-api:8001).
+        OSAC_FULFILLMENT_SERVICE_URI: ""
 
 # --- UI ---
 ui:
@@ -692,7 +738,10 @@ bmf:
     # Required labels identifying the Machines this installation may claim.
     machinePoolSelector: {}
   secretAPI:
-    url: "https://fulfillment-internal-api:8001"
+    # Empty derives the URL from the ingress driver (gatewayapi: the
+    # Gateway's own Service, the private one in split mode; other drivers:
+    # fulfillment-internal-api:8001). An explicit value overrides.
+    url: ""
     # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain at render time.
     issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
     caBundle:

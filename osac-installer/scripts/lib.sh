@@ -303,6 +303,61 @@ validate_oidc_idp_ca_file() {
 # instead of losing its quotes to word splitting and arriving as
 # `k="two` plus a stray positional `words"`.
 #
+# Reject EXTRA_HELM_ARGS flags that assign the gatewayapi subtree or its
+# parents as a whole object (--set-json 'service.ingress.gatewayapi={...}',
+# 'service.ingress={...}' or 'service={...}'). Those apply after the
+# installer's driver arguments and can silently enable shared mode,
+# bypassing the fail-closed private-class gate. Runs on the split_argv
+# result: the caller values are data, never evaluated as shell code.
+# Sub-keys (service.enabled=false) and global.* overrides stay allowed.
+reject_gatewayapi_object_assign() {
+    local arg key next i
+    for i in "${!ARGV[@]}"; do
+        arg="${ARGV[$i]}"
+        # Both spellings reach Helm: --set=key=value and --set key=value.
+        case "${arg}" in
+            --set=*|--set-string=*|--set-json=*)
+                key="${arg#--set*=}"
+                key="${key#--set-string*=}"
+                key="${key#--set-json*=}"
+                key="${key%%=*}"
+                ;;
+            --set|--set-string|--set-json)
+                next=$((i + 1))
+                [[ ${next} -lt ${#ARGV[@]} ]] || continue
+                key="${ARGV[$next]}"
+                key="${key%%=*}"
+                ;;
+            *)
+                continue
+                ;;
+        esac
+        # Helm unescapes backslash sequences in --set keys, so a literal
+        # backslash defeats substring checks on the raw text: normalize
+        # before matching (gatewayapi\.internalSharedIngress must land on
+        # the same rule as gatewayapi.internalSharedIngress).
+        key="${key//\\/}"
+        case "${key}" in
+            # The installer owns the whole gatewayapi subtree: assigning
+            # any of these objects or their subkeys through EXTRA_HELM_ARGS
+            # applies after the driver arguments and silently flips the
+            # split/shared selection or the Gateway identity.
+            service|service.ingress|service.ingress.gatewayapi|service.ingress.gatewayapi.*)
+                echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} (including --set-json and escaped keys): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables" >&2
+                return 1
+                ;;
+            # The global.gatewayapi mirror must stay in lockstep with the
+            # service subtree; overriding only one side splits the callers
+            # (public dial) from the rendered Gateway (private listeners).
+            global.gatewayapi|global.gatewayapi.*)
+                echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key}: the global gatewayapi mirror is owned by the installer (GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME/INTERNAL_*); the service-side selector must stay in lockstep" >&2
+                return 1
+                ;;
+        esac
+    done
+    return 0
+}
+
 # Usage: split_argv NAME STRING
 # NAME labels the variable in diagnostics. Only the quote shape is
 # reported: the value itself may carry caller data.

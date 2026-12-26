@@ -65,7 +65,7 @@ spec:
         - name: NETWORK_CLASS_STEP_INPUT
           value: {{ include "osac.networking.stepInput" . | quote }}
         - name: FULFILLMENT_URL
-          value: https://fulfillment-internal-api:8001
+          value: {{ include "osac.fulfillmentApiUrl" . | quote }}
         - name: FULFILLMENT_CA_FILE
           value: /etc/ca-bundle/bundle.pem
         {{- include "osac.fulfillmentAuthEnv" . | nindent 8 }}

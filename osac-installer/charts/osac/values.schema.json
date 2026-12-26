@@ -34,6 +34,33 @@
             "gatewayName": {
               "type": "string",
               "description": "Name of the CIO-managed Gateway; empty defaults to osac-gateway-<release-namespace>, matching the service chart's default"
+            },
+            "internalGateway": {
+              "additionalProperties": false,
+              "description": "OSAC-8612 private Gateway identity, mirrored from service.ingress.gatewayapi.internalGateway; a non-empty gatewayClassName selects split mode for the UI dial target",
+              "properties": {
+                "gatewayClassName": {
+                  "description": "GatewayClass of the private Gateway",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Private Gateway name; empty defaults to osac-gateway-internal-<release-namespace>",
+                  "type": "string"
+                },
+                "namespace": {
+                  "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
+                  "type": "string"
+                },
+                "serviceDns": {
+                  "description": "In-cluster host:port of the private Gateway Service; empty derives <name>-<class>.<namespace>.svc:443",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "internalSharedIngress": {
+              "description": "Mirrors service.ingress.gatewayapi.internalSharedIngress: single-network labs only, serve the internal hostname from the shared public Gateway; never in production. When true, subcharts dial the public Gateway even if internalGateway.gatewayClassName is set",
+              "type": "boolean"
             }
           }
         },
@@ -534,8 +561,8 @@
           "properties": {
             "serverAddress": {
               "type": "string",
-              "description": "Fulfillment service gRPC address; leave empty to disable the operator Fulfillment client",
-              "default": "fulfillment-internal-api:8001"
+              "description": "Fulfillment service gRPC address; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+              "default": ""
             },
             "credentials": {
               "type": "object",
@@ -988,6 +1015,33 @@
                 "backendCaSecret": {
                   "type": "string",
                   "description": "ClusterIssuer CA Secret sourced by the trust-manager Bundle; defaults to certs.issuerRef.name"
+                },
+                "internalGateway": {
+                  "additionalProperties": false,
+                  "description": "OSAC-8612: dedicated private Gateway serving the internal hostname from the provider network only",
+                  "properties": {
+                    "gatewayClassName": {
+                      "description": "GatewayClass of the private Gateway; required for gatewayapi installs, must differ from the public class",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Private Gateway name; empty defaults to osac-gateway-internal-<release-namespace>",
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
+                      "type": "string"
+                    },
+                    "serviceDns": {
+                      "description": "In-cluster host:port of the private Gateway's Service; empty derives the CIO convention <name>-<class>.<namespace>.svc:443",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "internalSharedIngress": {
+                  "description": "Single-network labs only: serve the internal hostname from the shared public Gateway; never in production",
+                  "type": "boolean"
                 }
               }
             }
@@ -1830,9 +1884,9 @@
             },
             "fulfillmentInternalApiUrl": {
               "type": "string",
-              "pattern": "^https://[^/?#@\\s]+/?$",
-              "description": "HTTPS origin for Fulfillment's private API as seen by the ComputeInstance runner",
-              "default": "https://fulfillment-internal-api:8001"
+              "pattern": "^(https://[^/?#@\\s]+/?)?$",
+              "description": "HTTPS origin for Fulfillment's private API as seen by the ComputeInstance runner; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+              "default": ""
             },
             "remoteClusterKubeconfigSecretName": {
               "type": "string",
@@ -2157,8 +2211,8 @@
                     },
                     "OSAC_FULFILLMENT_SERVICE_URI": {
                       "type": "string",
-                      "description": "Internal URI for the fulfillment service",
-                      "default": "https://fulfillment-internal-api:8001"
+                      "description": "Internal URI for the fulfillment service; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+                      "default": ""
                     }
                   },
                   "additionalProperties": false
@@ -2847,8 +2901,8 @@
           "properties": {
             "url": {
               "type": "string",
-              "description": "Fulfillment Secret API endpoint.",
-              "default": "https://fulfillment-internal-api:8001"
+              "description": "Fulfillment Secret API endpoint; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+              "default": ""
             },
             "issuerUrl": {
               "type": "string",

@@ -44,9 +44,66 @@ spec:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
   - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
   - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-api.gatewayServiceHost" .)) | quote }}
+  {{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" }}
+  - {{ include "fulfillment-internal-gateway.serviceHost" . | quote }}
+  - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-internal-gateway.serviceHost" .)) | quote }}
+  {{- end }}
   secretName: {{ include "fulfillment-api.gatewaySecretName" . }}
   privateKey:
     rotationPolicy: Always
     algorithm: ECDSA
     size: 256
+{{- end }}
+{{- if and (eq .Values.ingress.driver "gatewayapi") (eq (include "fulfillment-gatewayapi.internalMode" .) "split") (ne (include "fulfillment-internal-gateway.namespace" .) .Values.ingress.gatewayapi.gatewayNamespace) }}
+---
+{{- end }}
+
+{{/*
+OSAC-8612, split mode: the private Gateway references the same TLS Secret
+name in its own namespace. When that namespace differs from the public
+gateway namespace, a third copy of the Certificate is issued there (same
+rationale as the gateway-namespace copy above, including the ClusterIssuer
+requirement). The SAN list is identical: one Certificate template, three
+possible namespaces.
+*/}}
+{{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- $mode := include "fulfillment-gatewayapi.internalMode" . }}
+{{- if eq $mode "split" }}
+{{- $igwNs := include "fulfillment-internal-gateway.namespace" . }}
+{{- if ne $igwNs .Values.ingress.gatewayapi.gatewayNamespace }}
+{{- if ne .Values.certs.issuerRef.kind "ClusterIssuer" }}
+{{- fail "ingress.gatewayapi.internalGateway.namespace differing from ingress.gatewayapi.gatewayNamespace requires certs.issuerRef.kind=ClusterIssuer: the private Gateway's Certificate is issued in the internal gateway namespace, and cert-manager resolves an Issuer only in the Certificate's namespace" }}
+{{- end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  namespace: {{ $igwNs }}
+  name: fulfillment-api-gateway-{{ .Release.Namespace }}
+spec:
+  issuerRef:
+    kind: {{ .Values.certs.issuerRef.kind }}
+    name: {{ required "certs.issuerRef.name is required" .Values.certs.issuerRef.name }}
+  dnsNames:
+  - localhost
+  - fulfillment-api
+  - fulfillment-api.{{ .Release.Namespace }}
+  - fulfillment-api.{{ .Release.Namespace }}.svc.cluster.local
+  - fulfillment-internal-api
+  - fulfillment-internal-api.{{ .Release.Namespace }}
+  - fulfillment-internal-api.{{ .Release.Namespace }}.svc.cluster.local
+  - {{ include "fulfillment-api.hostname" . | quote }}
+  - {{ include "fulfillment-internal-api.hostname" . | quote }}
+  - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
+  - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-api.gatewayServiceHost" .)) | quote }}
+  {{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" }}
+  - {{ include "fulfillment-internal-gateway.serviceHost" . | quote }}
+  - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-internal-gateway.serviceHost" .)) | quote }}
+  {{- end }}
+  secretName: {{ include "fulfillment-api.gatewaySecretName" . }}
+  privateKey:
+    rotationPolicy: Always
+    algorithm: ECDSA
+    size: 256
+{{- end }}
+{{- end }}
 {{- end }}

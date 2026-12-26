@@ -99,3 +99,16 @@ instanceGroups:
     config:
       OSAC_TEMPLATE_COLLECTIONS: ""
       OSAC_FULFILLMENT_SERVICE_URI: ""
+
+# Standalone-install defaults; the osac-installer umbrella overrides these.
+global:
+  ingressDriver: ""
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      namespace: ""
+      serviceDns: ""

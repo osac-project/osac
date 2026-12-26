@@ -74,7 +74,7 @@ spec:
         - --http-cors-allowed-origins={{ . }}
         {{- end }}
         {{- if eq .Values.ingress.driver "gatewayapi" }}
-        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        - --grpc-server-address={{ include "fulfillment-api.callerGatewayServiceDns" . }}
         {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
         {{- end }}

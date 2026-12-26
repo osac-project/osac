@@ -35,6 +35,7 @@ def render(
     custom_auth_credentials: bool = False,
     openshift: bool = False,
     server_address: str | None = None,
+    driver: str | None = None,
 ) -> list[str]:
     cmd = [
         "helm",
@@ -75,6 +76,8 @@ def render(
         cmd.extend(("--api-versions", "security.openshift.io/v1"))
     if server_address is not None:
         cmd.extend(("--set", f"operator.fulfillment.serverAddress={server_address}"))
+    if driver is not None:
+        cmd.extend(("--set", f"global.ingressDriver={driver}"))
     manifest = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     return [doc for doc in manifest.split("\n---\n") if doc.strip()]
 
@@ -330,7 +333,14 @@ def check_profile_emergency_service_accounts() -> None:
 
 
 def check_operator_fulfillment_can_be_disabled() -> None:
-    docs = render(False, server_address="")
+    """An explicitly empty global.ingressDriver disables the derived dial.
+
+    The umbrella defaults global.ingressDriver to its service.ingress.driver
+    default, so the operator's fulfillment client derives a dial target in a
+    plain render. Setting the driver explicitly empty turns derivation off
+    and the client stays disabled.
+    """
+    docs = render(False, driver="")
     operator = select(docs, "osac/charts/operator/templates/deployment.yaml")
     assert "OSAC_FULFILLMENT_SERVER_ADDRESS" not in operator
     assert "OSAC_FULFILLMENT_CLIENT_ID" not in operator

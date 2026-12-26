@@ -794,8 +794,15 @@ make install-infra PLATFORM=openshift PROFILE=<profile> NS=<ns> \
 # Phase 2: select the driver
 make install-osac PLATFORM=openshift PROFILE=<profile> NS=<ns> \
   INFRA_VALUES=my-infra-values.yaml \
-  INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
+  INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi \
+  INTERNAL_GATEWAY_CLASS_NAME=<private-class>
 ```
+
+(`INTERNAL_GATEWAY_CLASS_NAME` names the private GatewayClass serving
+the internal hostname — a class whose load balancer is unreachable from
+outside the provider network. The install fails closed without it;
+single-network labs may set `INTERNAL_SHARED_INGRESS=true` instead.
+See the [ingress drivers guide](ingress-drivers.md#the-private-gateway-for-the-internal-hostname-osac-8612).)
 
 (`<profile>` and `<ns>` are the same values every install target needs;
 see the Makefile's input validation for the accepted spellings. Pass

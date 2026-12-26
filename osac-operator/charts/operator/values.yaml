@@ -5,6 +5,21 @@ global:
   fulfillmentTrust:
     enabled: false
     tenantNamespace: osac-csi
+  # Standalone-install defaults; the osac-installer umbrella overrides these.
+  ingressDriver: ""
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      namespace: ""
+      serviceDns: ""
+    # Mirrors the umbrella's global.gatewayapi.internalSharedIngress: true
+    # keeps the public-Gateway dial target even when internalGateway is
+    # configured (shared mode renders no private Gateway).
+    internalSharedIngress: false
 
 image:
   repository: ghcr.io/osac-project/osac-operator
@@ -56,6 +71,13 @@ ignition:
   trustIngressCA: false
 
 fulfillment:
+  # Under the umbrella (global.ingressDriver set), empty derives the dial
+  # address from the ingress driver (gatewayapi: the Gateway's own
+  # Service, the private one in split mode; envoy:
+  # fulfillment-internal-api:8001). An explicit value overrides. In a
+  # standalone install (global.ingressDriver empty) empty keeps the
+  # fulfillment client disabled, so the pod starts without fulfillment
+  # credentials — the pre-derivation default.
   serverAddress: ""
   credentials:
     secretName: fulfillment-controller-credentials

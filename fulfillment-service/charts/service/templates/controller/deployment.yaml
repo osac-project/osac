@@ -205,7 +205,7 @@ spec:
         - --idp-client-id-file=/etc/fulfillment-controller/idp/client-id
         - --idp-client-secret-file=/etc/fulfillment-controller/idp/client-secret
         {{- if eq .Values.ingress.driver "gatewayapi" }}
-        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        - --grpc-server-address={{ include "fulfillment-api.callerGatewayServiceDns" . }}
         {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
         {{- end }}

@@ -143,6 +143,39 @@ ingress:
     # ClusterIssuer is named differently.
     backendCaSecret: ""
 
+    # Dedicated private Gateway serving the internal hostname from the
+    # provider network only (OSAC-8612). The private Gateway is rendered by
+    # this chart next to the public one; its class must be backed by a
+    # load balancer reachable ONLY from the provider network (a
+    # provider-side prerequisite, e.g. MetalLB on an internal interface or
+    # a cloud LB on a private subnet). Required unless
+    # internalSharedIngress is true: rendering fails rather than serving
+    # the internal hostname from the public Gateway.
+    internalGateway:
+      # GatewayClass of the private Gateway. MUST NOT be the public
+      # openshift-default class: a private Gateway on the public class is
+      # silently reachable from outside the provider network.
+      gatewayClassName: ""
+      # Gateway name. Empty defaults to osac-gateway-internal-<release-namespace>.
+      name: ""
+      # Namespace of the private Gateway. Empty defaults to gatewayNamespace
+      # above, so both Gateways share the frontend TLS Secret; a different
+      # namespace gets its own copy of the Certificate.
+      namespace: ""
+      # In-cluster "host:port" of the private Gateway's Service, which
+      # in-cluster callers (controller, REST gateway, MCP server, UI proxy)
+      # dial in split mode so their private-API traffic enters through the
+      # private Gateway. Empty derives the CIO convention
+      # <name>-<class>.<namespace>.svc:443 from the values above; set it
+      # explicitly when the private class's controller names its Service
+      # differently (for example Envoy Gateway).
+      serviceDns: ""
+    # Transitional escape hatch for single-network environments (labs, CI,
+    # kind): serve the internal hostname from the shared public Gateway, as
+    # before OSAC-8612. Never enable in production: it defeats the
+    # provider-network boundary the chart otherwise enforces.
+    internalSharedIngress: false
+
 # MCP is an opt-in integration endpoint.
 # Custom external ports are supported on Kind; OpenShift Routes use HTTPS port 443.
 mcp:

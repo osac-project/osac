@@ -91,6 +91,13 @@ attempt the wrong issuer.
 
 ### What the chart renders
 
+This is the shared-mode topology (the single-Gateway shape, selected
+with `INTERNAL_SHARED_INGRESS=true` on the installer; a gatewayapi
+install without a private class and without that flag fails closed
+rather than rendering it).
+[Split mode](#the-private-gateway-for-the-internal-hostname-osac-8612) moves the internal hostname
+and the private-API listeners to a dedicated private Gateway instead.
+
 * A `Gateway` with six HTTPS listeners on port 443: the external and
   internal hostnames, and the Service names in both spellings —
   `fulfillment-api`, `fulfillment-internal-api`,
@@ -138,9 +145,11 @@ with credentials. Verified live in both directions on OSAC-7867.
 
 ### The installer bridge
 
-In-cluster callers (the UI, the operator, CLI pods) reach the APIs
-through the well-known Service DNS names, so the selectorless Services
-must still resolve to something. The installer's
+In shared mode, in-cluster callers (the UI, the operator, CLI pods)
+reach the APIs through the well-known Service DNS names, so the
+selectorless Services must still resolve to something. In split mode
+the callers dial the private Gateway's own Service instead and the
+bridge serves only the public names. The installer's
 `scripts/gateway-bridge.sh` runs alongside `helm install --wait`, as the
 installing admin, and maintains `EndpointSlice`s that point those
 Services at the ready gateway Pod IPs.
@@ -197,6 +206,69 @@ fails early with a clear message if the full Service name —
 defaults the checked name is
 `osac-gateway-<namespace>-openshift-default`, so the namespace can
 be at most 32 characters.
+
+### The private Gateway for the internal hostname (OSAC-8612)
+
+A `gatewayapi` install serves every private-API path exclusively from a
+dedicated private Gateway, so the private API is unreachable from
+outside the provider network. The GatewayClass is the boundary:
+`INTERNAL_GATEWAY_CLASS_NAME` must name a class whose load balancer is
+reachable only from the provider network (a provider-side
+prerequisite, e.g. MetalLB announcing on an internal interface or a
+cloud load balancer on a private subnet). It must differ from the
+public `GATEWAY_CLASS_NAME`. The install fails closed — at make level,
+before Helm — when the class is missing, so the internal hostname is
+never silently served from the public Gateway:
+
+```bash
+make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> \
+  INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=<private-class>
+```
+
+In split mode the private Gateway carries all private-API traffic: the
+internal hostname listener, the Gateway-Service route that in-cluster
+callers (controller, REST gateway, MCP server, UI proxy) use for both
+public and private RPCs, and the legacy internal Route is removed. Helm
+applies the Gateway update and the Route deletion as separate steps, so
+the cutover is fail-closed by ordering rather than atomic: while the
+legacy Route still exists after the Gateway update has landed, it
+passthrough-forwards to the public Gateway, which no longer has an
+internal-hostname listener and rejects the SNI; once the Route deletion
+lands the path is gone entirely. The pre-upgrade state (Route and
+internal listener both present) is unchanged until the upgrade starts.
+The callers' dial target derives as
+`<name>-<class>.<namespace>.svc:443` from the private Gateway identity;
+`INTERNAL_GATEWAY_SERVICE_DNS` overrides it when the private class's
+controller names its Service differently (for example Envoy Gateway).
+`INTERNAL_GATEWAY_NAME` and `INTERNAL_GATEWAY_NAMESPACE` are optional
+and default to `osac-gateway-internal-<namespace>` and the shared
+gateway namespace in the chart; a different namespace gets its own copy
+of the frontend certificate and requires a `ClusterIssuer`.
+
+The installer passes the split selection as `--set` values, which take
+precedence over any values file, so a values file cannot silently
+enable `internalSharedIngress` or override the private class behind the
+make-level gate.
+
+Rolling back a split-mode install with `helm rollback` restores the
+pre-split topology, including the legacy internal Route and the public
+Gateway's internal listeners -- and with them external network
+reachability to the private API: an external client can connect to the
+public address using the internal hostname as SNI, so keeping that
+hostname unresolvable in public DNS does not close the path (for
+example, `curl --resolve` supplies the address without changing the
+SNI), and the same applies to the restored `int-svc` and `int-svc-fqdn`
+Service hostnames. Before rolling back, block external access to the
+public Gateway (or apply controls that cover every restored
+private-API listener and route), and keep the block in place until
+split mode is restored. Private DNS is an additional precaution, never
+a substitute for that control. API authentication alone does not
+preserve the provider-network boundary.
+
+Single-network environments (labs, CI, offline harnesses) may set
+`INTERNAL_SHARED_INGRESS=true` instead, which keeps the pre-OSAC-8612
+single-Gateway behavior. Never enable this in production: it defeats
+the provider-network boundary. Setting both variables is rejected.
 
 ### Verification status
 

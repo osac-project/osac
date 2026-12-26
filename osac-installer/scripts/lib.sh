@@ -332,9 +332,25 @@ reject_gatewayapi_object_assign() {
                 continue
                 ;;
         esac
+        # Helm unescapes backslash sequences in --set keys, so a literal
+        # backslash defeats substring checks on the raw text: normalize
+        # before matching (gatewayapi\.internalSharedIngress must land on
+        # the same rule as gatewayapi.internalSharedIngress).
+        key="${key//\\/}"
         case "${key}" in
-            service|service.ingress|service.ingress.gatewayapi)
-                echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} as a whole (including --set-json): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables" >&2
+            # The installer owns the whole gatewayapi subtree: assigning
+            # any of these objects or their subkeys through EXTRA_HELM_ARGS
+            # applies after the driver arguments and silently flips the
+            # split/shared selection or the Gateway identity.
+            service|service.ingress|service.ingress.gatewayapi|service.ingress.gatewayapi.*)
+                echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} (including --set-json and escaped keys): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables" >&2
+                return 1
+                ;;
+            # The global.gatewayapi mirror must stay in lockstep with the
+            # service subtree; overriding only one side splits the callers
+            # (public dial) from the rendered Gateway (private listeners).
+            global.gatewayapi|global.gatewayapi.*)
+                echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key}: the global gatewayapi mirror is owned by the installer (GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME/INTERNAL_*); the service-side selector must stay in lockstep" >&2
                 return 1
                 ;;
         esac

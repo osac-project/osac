@@ -138,7 +138,7 @@ spec:
         - name: resolve
           # Same image build-helm-chart-oci-ta's own "package-and-push" step
           # uses -- already has git.
-          image: quay.io/konflux-ci/tools@sha256:2112b51ba80d1041c120c32b67b871d371fde4e5775b32a3c7bf01a2f9ec0964
+          image: quay.io/konflux-ci/tools@sha256:5277bdc44ee97d24af0a66936c1519b398949a32683a36d1323ba9fc4c5c62ac
           env:
           - name: TRIGGER_REF
             value: $(params.trigger-ref)

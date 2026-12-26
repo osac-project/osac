@@ -589,9 +589,9 @@ cliff==4.13.2 \
     #   osc-lib
     #   python-ironicclient
     #   python-openstackclient
-cmd2==3.4.0 \
-    --hash=sha256:9bf15718bcc5a99c863518d6209f8e36990b18826dbb4aceeb53d17215edcbaf \
-    --hash=sha256:fd43ef7540609469f055858146f2c592ca4c58e3c336b5efbc5502459ab0bdb2
+cmd2==4.5.0 \
+    --hash=sha256:1c719d8915a91f222c66a130501ab8e9e7f1fbe438a0059cef95416df1430803 \
+    --hash=sha256:cc9fcfd64f53de8d6c2ecb51cc7e6cf7e6ed1881d6cffbe3bdd6caa76fd10f7e
     # via
     #   cliff
 cryptography==50.0.2 \

@@ -1395,7 +1395,7 @@ oslo-serialization==5.9.1 \
     # via
     #   python-keystoneclient
     #   python-novaclient
-oslo-utils==10.0.0 \
+oslo-utils==10.4.0 \
     --hash=sha256:bb46713e760d94446a084f5e94c1cf273935369308ad88ee5b53917923d9c393 \
     --hash=sha256:cda6926cc4cf090ac6a92f694c3f5a6983b082c3c5ae7f47e71945634534802e
     # via
@@ -2486,3 +2486,6 @@ yarl==1.25.1 \
     --hash=sha256:fe01645169a2112aa1d4ebc3e4c5f029c5c8f97adfc32e5d37c993b39a994d75
     # via
     #   aiohttp
+oslo.utils==10.4.0 \
+    --hash=sha256:8721a063bf186a4d9c7aab65fc0f2068a57e1eef28909ac6925ec872f97fc878 \
+    --hash=sha256:ef1a10dcb700eb009c507895961602196e1648c537d792b00eca477ec0479b46

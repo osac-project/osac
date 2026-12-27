@@ -275,7 +275,7 @@
           ansible.builtin.include_role:
             name: "{{ production_role }}"
       rescue:
-        # The role reports only "Project update failed"; the Git error is in AWX.
+        # The role reports only "Project update failed"; the reason is in AWX.
         - name: Find the latest failed project syncs
           ansible.builtin.uri:
             url: "{{ aap_hostname }}/api/v2/project_updates/?failed=true&order_by=-id&page_size=2"
@@ -302,36 +302,44 @@
           failed_when: false
           no_log: true
 
-        # Named fields and Git error lines only: other output can hold credentials, also over several lines.
-        - name: Redact the failed project syncs
+        # The output can hold credentials and this log is public. Print only which of the reasons
+        # below it contains, HTTP status codes and numbers, never text from AWX.
+        - name: Show why the project syncs failed
           vars:
-            sync: "{{ item.item }}"
-            newline: "\n"
-            error_lines: >-
-              {{ (item.content | default('', true)).splitlines()
-                 | select('search', '^TASK \[|fatal: |error: |ERROR\]|FAILED!|unable to |timed out|denied') | list }}
-          ansible.builtin.command:
-            argv: [bash, "{{ playbook_dir }}/redact-log.sh"]
-            stdin: |
-              status={{ sync.status }} started={{ sync.started }} elapsed={{ sync.elapsed }}s
-              explanation: {{ (sync.job_explanation | default('none', true)).splitlines() | join(' ') }}
-              {{ (error_lines[-20:] or ['no error lines in the output, HTTP status ' ~ item.status | default('unknown')]) | join(newline) }}
-          loop: "{{ failed_project_outputs.results | default([]) }}"
-          register: redacted_project_syncs
-          changed_when: false
-          failed_when: false
-          no_log: true
-
-        - name: Show the failed project syncs
+            known_reasons:
+              - Job terminated due to timeout
+              - Could not resolve host
+              - Could not connect to server
+              - Connection timed out
+              - Connection reset by peer
+              - Operation too slow
+              - early EOF
+              - RPC failed
+              - SSL_ERROR_SYSCALL
+              - certificate problem
+              - could not read Username
+              - Authentication failed
+              - Repository not found
+              - couldn't find remote ref
+              - not our ref
+              - Failed to checkout
+              - No space left on device
+            sync_text: "{{ item.item.job_explanation | default('', true) }} {{ item.content | default('', true) }}"
+            http_errors: "{{ sync_text | regex_findall('returned error: ([1-5][0-9][0-9])(?![0-9])') | unique | list }}"
           ansible.builtin.debug:
-            msg: "{{ item.stdout_lines if item.rc | default(1) == 0 else 'output withheld: the redaction failed' }}"
-          loop: "{{ redacted_project_syncs.results | default([]) }}"
+            msg:
+              project_update: "{{ item.item.id | int }}"
+              seconds: "{{ item.item.elapsed | int }}"
+              output_lines: "{{ (item.content | default('', true)).splitlines() | length }}"
+              known_reasons_found: "{{ known_reasons | select('in', sync_text) | list }}"
+              http_errors: "{{ http_errors }}"
+          loop: "{{ failed_project_outputs.results | default([]) }}"
           loop_control:
-            label: "project update {{ item.item.item.id }}"
+            label: "project update {{ item.item.id | int }}"
 
         - name: Fail the bootstrap attempt
           ansible.builtin.fail:
-            msg: "The shared configuration role failed at: {{ ansible_failed_task.name | default('unknown task') }}"
+            msg: "The shared configuration role failed; its error is above."
 
     - name: Read the completed project
       ansible.builtin.set_fact:

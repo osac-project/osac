@@ -185,6 +185,17 @@ mirror_realm_secrets() {
     vc_secret_from_files "${VCLUSTER_OSAC_NAMESPACE}" "${RUN}-fulfillment-controller-credentials" \
         "client-id=${WORK_DIR}/realm.controller-client-id" \
         "client-secret=${WORK_DIR}/realm.controller-client-secret"
+    # The unprefixed twin: the AAP CSI-driver install role reads
+    # fulfillment-controller-credentials by its standalone name
+    # (osac-infra's create-controller-credentials hook provisions it
+    # there on standalone installs; inside a vcluster the name can only
+    # mean this run's credentials). Without it the tenant storage
+    # dispatch dies at "Secret ... not found" and onboarding never
+    # reaches ClusterStorageReady (live-verified: the csi-driver e2e
+    # failed on every incarnation until this line existed).
+    vc_secret_from_files "${VCLUSTER_OSAC_NAMESPACE}" "fulfillment-controller-credentials" \
+        "client-id=${WORK_DIR}/realm.controller-client-id" \
+        "client-secret=${WORK_DIR}/realm.controller-client-secret"
     vc_secret_from_files "${VCLUSTER_OSAC_NAMESPACE}" "${RUN}-osac-ui-backend-credentials" \
         "client-id=${WORK_DIR}/realm.ui-backend-client-id" \
         "client-secret=${WORK_DIR}/realm.ui-backend-client-secret"

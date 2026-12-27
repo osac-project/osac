@@ -1671,6 +1671,15 @@ class VclusterRunTests(VclusterScriptsTest):
             " aap-vcluster-token",
             f"kubectl --kubeconfig {vc} -n osac create secret generic"
             f" {self.run}-fulfillment-controller-credentials",
+            # The unprefixed twin: the AAP CSI-driver install role looks
+            # for fulfillment-controller-credentials by its standalone
+            # name (osac-infra's create-controller-credentials hook
+            # provisions it there); the vcluster flow must stage the
+            # same name inside the vcluster or the storage dispatch
+            # dies at "Secret ... not found" and tenant onboarding
+            # never reaches ClusterStorageReady (live-verified).
+            f"kubectl --kubeconfig {vc} -n osac create secret generic"
+            " fulfillment-controller-credentials",
             # The share release (<run>-share) and its secret mirror.
             f"helm upgrade --install {self.run}-share charts/osac"
             f" -n osac-kafka --kubeconfig {remote}",

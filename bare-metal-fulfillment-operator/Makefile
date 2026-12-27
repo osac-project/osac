@@ -64,8 +64,10 @@ vet: ## Run go vet against code.
 GO_TEST ?= go test $$(go list ./... | grep -v /test/integration) -coverprofile cover.out
 
 .PHONY: test
+# setup-envtest downloaded the binaries; -i only looks them up. Not a shell function, which would ignore a failure.
 test: manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" $(GO_TEST)
+	assets="$$($(ENVTEST) use -i $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	KUBEBUILDER_ASSETS="$$assets" $(GO_TEST)
 
 # Run integration tests against a pre-existing Kind cluster deployed via
 # the root Makefile's `make dev-env` + `make integration-test-bmf`.
@@ -215,10 +217,15 @@ $(CONTROLLER_GEN): $(LOCALBIN)
 .PHONY: setup-envtest
 setup-envtest: envtest ## Download the binaries required for ENVTEST in the local bin directory.
 	@echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION)..."
-	@$(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path || { \
-		echo "Error: Failed to set up envtest binaries for version $(ENVTEST_K8S_VERSION)."; \
-		exit 1; \
-	}
+	@for attempt in 1 2 3; do \
+		$(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path && exit 0; \
+		if [ "$$attempt" -lt 3 ]; then \
+			echo "Downloading the envtest binaries for Kubernetes $(ENVTEST_K8S_VERSION) failed (attempt $$attempt/3), retrying in 10s..." >&2; \
+			sleep 10; \
+		fi; \
+	done; \
+	echo "Error: could not download the envtest binaries (etcd, kube-apiserver) for Kubernetes $(ENVTEST_K8S_VERSION) after 3 attempts." >&2; \
+	exit 1
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.

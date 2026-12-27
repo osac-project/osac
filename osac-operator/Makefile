@@ -77,8 +77,10 @@ vet: ## Run go vet against code.
 GO_TEST ?= go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
 
 .PHONY: test
-test: manifests generate fmt vet envtest ## Run tests.
-	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" $(GO_TEST)
+# setup-envtest downloaded the binaries; -i only looks them up. Not a shell function, which would ignore a failure.
+test: manifests generate fmt vet setup-envtest ## Run tests.
+	assets="$$($(ENVTEST) use -i $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$$assets" $(GO_TEST)
 
 .PHONY: helm-lint
 helm-lint: ## Lint Helm charts.
@@ -252,6 +254,18 @@ include $(shell git rev-parse --show-toplevel)/osac-installer/scripts/dev-full/k
 controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.
 $(CONTROLLER_GEN): $(LOCALBIN)
 	$(call go-install-tool,$(CONTROLLER_GEN),sigs.k8s.io/controller-tools/cmd/controller-gen,$(CONTROLLER_TOOLS_VERSION))
+
+.PHONY: setup-envtest
+setup-envtest: envtest ## Download the binaries required for ENVTEST in the local bin directory.
+	@for attempt in 1 2 3; do \
+		$(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path && exit 0; \
+		if [ "$$attempt" -lt 3 ]; then \
+			echo "Downloading the envtest binaries for Kubernetes $(ENVTEST_K8S_VERSION) failed (attempt $$attempt/3), retrying in 10s..." >&2; \
+			sleep 10; \
+		fi; \
+	done; \
+	echo "Error: could not download the envtest binaries (etcd, kube-apiserver) for Kubernetes $(ENVTEST_K8S_VERSION) after 3 attempts." >&2; \
+	exit 1
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.

@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -30,13 +31,21 @@ const quotaWarningTypeName = "warning"
 // writeQuotaWarning writes one warning event to the notification outbox, in the
 // request's transaction. The event is addressed to the tenant's admins; a
 // tenant with none still records the event with no recipients so subscriptions
-// can match it.
+// can match it, and logs the state at Info so the warning without direct
+// recipients is visible without treating it as an error.
 func (e *quotaEnforcer) writeQuotaWarning(
 	ctx context.Context, tenant, project, dimension string, percent int32, usage, limit int64,
 ) error {
 	recipients, err := auth.TenantAdminUsernames(ctx, tenant)
 	if err != nil {
 		return err
+	}
+	if len(recipients) == 0 {
+		e.logger.InfoContext(ctx, "Quota warning recorded with no direct recipients: the tenant has no admins",
+			slog.String("tenant", tenant),
+			slog.String("project", project),
+			slog.String("dimension", dimension),
+		)
 	}
 	e.metrics.recordOutboxInsert()
 	return enqueueNotificationOutbox(ctx, tenant, notificationOutboxPayload{

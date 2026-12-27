@@ -122,6 +122,8 @@ jobs:
     permissions:
       contents: read  # checkout the execution image sources
       packages: write  # publish the CI-only image tag
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -133,7 +135,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the CaaS execution image
+        id: publish
         env:
           # Re-run this job on a main push to refresh upstream package inputs.
           CAAS_EE_REFRESH: ${{ github.run_attempt > 1 }}
         run: bash tests/integration/caas/scripts/build-ee-image.sh --publish "$PWD"
+
+  sign-caas-execution-image:
+    needs: publish-caas-execution-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # load the signing action from this commit
+      packages: write  # upload the signature to GHCR
+      id-token: write  # request the OIDC token for keyless signing
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign the CaaS execution image
+        uses: $/.github/actions/cosign-sign-image
+        with:
+          image: ghcr.io/osac-project/osac-aap@${{ needs.publish-caas-execution-image.outputs.digest }}

@@ -31,32 +31,36 @@ artifact_key() {
 }
 
 artifact_digest() {
-    docker buildx imagetools inspect --format '{{json .Manifest}}' "$1" | jq -er '.digest | strings'
+    local digest
+    digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$1" | jq -er '.digest | strings') &&
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+        printf '%s\n' "$digest"
 }
 
 if [[ "$image" == --publish ]]; then
     key=$(artifact_key)
     ref="$registry_image:ci-ee-amd64-$key"
-    if [[ "${CAAS_EE_REFRESH:-}" != true ]] && artifact_digest "$ref" >/dev/null 2>&1; then
+    if [[ "${CAAS_EE_REFRESH:-}" != true ]] && digest=$(artifact_digest "$ref" 2>/dev/null); then
         report "AWX execution image already published at $ref"
-        exit 0
+    else
+        git -C "$root" archive HEAD -- "${artifact_inputs[@]}" |
+            docker build --platform linux/amd64 --label "io.osac.caas.ee-inputs=$key" \
+                --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+                -t "$ref" -f osac-aap/Containerfile -
+        report "AWX execution image publisher build: $((SECONDS - started)) s"
+        started=$SECONDS
+        docker push "$ref"
+        digest=$(artifact_digest "$ref")
+        report "AWX execution image upload: $((SECONDS - started)) s ($registry_image@$digest)"
     fi
-
-    git -C "$root" archive HEAD -- "${artifact_inputs[@]}" |
-        docker build --platform linux/amd64 --label "io.osac.caas.ee-inputs=$key" \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            -t "$ref" -f osac-aap/Containerfile -
-    report "AWX execution image publisher build: $((SECONDS - started)) s"
-    started=$SECONDS
-    docker push "$ref"
-    digest=$(artifact_digest "$ref")
-    report "AWX execution image upload: $((SECONDS - started)) s ($registry_image@$digest)"
+    if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+        printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+    fi
     exit 0
 fi
 
 if [[ "$tool" == docker && "${CAAS_EE_USE_ARTIFACT:-}" == true ]] && key=$(artifact_key); then
     if digest=$(artifact_digest "$registry_image:ci-ee-amd64-$key" 2>/dev/null) &&
-        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] &&
         docker pull --platform linux/amd64 "$registry_image@$digest" &&
         label=$(docker image inspect --format '{{index .Config.Labels "io.osac.caas.ee-inputs"}}' "$registry_image@$digest") &&
         [[ "$label" == "$key" ]]; then

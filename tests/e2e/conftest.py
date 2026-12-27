@@ -205,8 +205,22 @@ def failure_snapshot_sources(private_grpc: GRPCClient, k8s_hub_client: K8sClient
         failure_snapshot.SOURCES.unregister(name)
 
 
-def _apply_manifest(manifest: str) -> None:
-    subprocess.run(["oc", "apply", "-f", "-"], input=manifest, text=True, capture_output=True, check=True, timeout=120)
+def _apply_manifest(manifest: str, *, attempts: int = 3) -> None:
+    """Apply a manifest that parallel workers apply at the same moment.
+
+    `oc apply` reads the object and then creates it, so when several workers find it missing, all but one fail
+    because it exists by then. Applying again finds the object.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            subprocess.run(
+                ["oc", "apply", "-f", "-"], input=manifest, text=True, capture_output=True, check=True, timeout=120
+            )
+            return
+        except subprocess.CalledProcessError as exc:
+            if attempt == attempts:
+                raise RuntimeError(f"oc apply failed {attempts} times: {exc.stderr.strip()}") from exc
+            time.sleep(2)
 
 
 def _set_quota_default(grpc: GRPCClient, dimension: str, *, value: int = QUOTA_DEFAULT_VALUE) -> str:

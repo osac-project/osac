@@ -13,6 +13,10 @@ import {
 import { ApiProvider } from '../../api/api-context';
 import { useListResource } from '../../api/use-resource';
 import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
+import {
+  type DiskImageListFilterableItem,
+  diskImageMatchesListFilter,
+} from '../../test-utils/disk-image-list-filter';
 
 const makeWrapper = (transport: ReturnType<typeof createMockConnectTransport>) => {
   const queryClient = new QueryClient({
@@ -125,5 +129,100 @@ describe('buildDiskImageListFilter', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(capturedFilter).toBe(composedFilter);
     expect(capturedFilter).not.toContain(DISK_IMAGE_NON_OBSOLETE_FILTER);
+  });
+});
+
+describe('diskImageMatchesListFilter', () => {
+  const item: DiskImageListFilterableItem = {
+    metadata: { name: 'fedora-41', tenant: 'shared' },
+    spec: {
+      guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+      architecture: [Architecture.AMD64, Architecture.ARM64],
+      lifecycle: DiskImageLifecycle.AVAILABLE,
+    },
+  };
+
+  it('matches when filter is undefined', () => {
+    expect(diskImageMatchesListFilter(item, undefined)).toBe(true);
+  });
+
+  it('matches search terms against name', () => {
+    expect(diskImageMatchesListFilter(item, buildDiskImageListFilter({ search: 'fedora' }))).toBe(
+      true,
+    );
+    expect(diskImageMatchesListFilter(item, buildDiskImageListFilter({ search: 'missing' }))).toBe(
+      false,
+    );
+  });
+
+  it('matches guest OS family and architecture clauses', () => {
+    expect(
+      diskImageMatchesListFilter(
+        item,
+        buildDiskImageListFilter({ guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX }),
+      ),
+    ).toBe(true);
+    expect(
+      diskImageMatchesListFilter(
+        item,
+        buildDiskImageListFilter({ guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS }),
+      ),
+    ).toBe(false);
+    expect(
+      diskImageMatchesListFilter(
+        item,
+        buildDiskImageListFilter({ architecture: [Architecture.S390X] }),
+      ),
+    ).toBe(false);
+    expect(
+      diskImageMatchesListFilter(
+        item,
+        buildDiskImageListFilter({ architecture: [Architecture.ARM64] }),
+      ),
+    ).toBe(true);
+  });
+
+  it('matches scope clauses', () => {
+    expect(diskImageMatchesListFilter(item, buildDiskImageListFilter({ scope: 'global' }))).toBe(
+      true,
+    );
+    expect(diskImageMatchesListFilter(item, buildDiskImageListFilter({ scope: 'tenant' }))).toBe(
+      false,
+    );
+    const tenantItem = { ...item, metadata: { ...item.metadata, tenant: 'tenant-1' } };
+    expect(
+      diskImageMatchesListFilter(tenantItem, buildDiskImageListFilter({ scope: 'tenant' })),
+    ).toBe(true);
+  });
+
+  it('applies the default obsolete exclusion', () => {
+    expect(diskImageMatchesListFilter(item, diskImageListRequestFilter({}))).toBe(true);
+    const obsoleteItem = {
+      ...item,
+      spec: { ...item.spec, lifecycle: DiskImageLifecycle.OBSOLETE },
+    };
+    expect(diskImageMatchesListFilter(obsoleteItem, diskImageListRequestFilter({}))).toBe(false);
+    expect(
+      diskImageMatchesListFilter(obsoleteItem, diskImageListRequestFilter({ showObsolete: true })),
+    ).toBe(true);
+  });
+
+  it('matches lifecycle selections', () => {
+    const deprecatedItem = {
+      ...item,
+      spec: { ...item.spec, lifecycle: DiskImageLifecycle.DEPRECATED },
+    };
+    expect(
+      diskImageMatchesListFilter(
+        deprecatedItem,
+        diskImageListRequestFilter({ lifecycle: [DiskImageLifecycle.DEPRECATED] }),
+      ),
+    ).toBe(true);
+    expect(
+      diskImageMatchesListFilter(
+        item,
+        diskImageListRequestFilter({ lifecycle: [DiskImageLifecycle.DEPRECATED] }),
+      ),
+    ).toBe(false);
   });
 });

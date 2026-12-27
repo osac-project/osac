@@ -63,7 +63,7 @@ prepare_crd() {
     cp "$source_path" "$tmp"
   else
     if ! curl --fail --silent --show-error --location \
-      --connect-timeout 10 --max-time 60 --retry 3 --retry-max-time 180 \
+      --connect-timeout 10 --max-time 60 --retry 10 --retry-max-time 180 \
       "$source" --output "$tmp"; then
       printf 'CRD download failed: %s\n' "$path" >&2
       exit 1

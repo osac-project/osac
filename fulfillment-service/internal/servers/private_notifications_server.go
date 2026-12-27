@@ -434,9 +434,14 @@ func (s *PrivateNotificationsServer) applyCreateDefaults(object *privatev1.Notif
 	}
 }
 
-// Update changes only allowed fields.
+// Update changes only allowed fields. With a filter it applies the masked change to every
+// notification the filter matches inside the caller's visibility, ignoring lock and reporting the
+// updated count.
 func (s *PrivateNotificationsServer) Update(ctx context.Context,
 	request *privatev1.NotificationsUpdateRequest) (response *privatev1.NotificationsUpdateResponse, err error) {
+	if request.GetFilter() != "" {
+		return s.bulkUpdate(ctx, request)
+	}
 	id := request.GetObject().GetId()
 	if id == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
@@ -483,6 +488,62 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 
 	err = s.generic.Update(ctx, request, &response)
 	return
+}
+
+// bulkUpdate applies the masked spec.state change to every notification the filter matches inside
+// the caller's visibility, in one update. Master announcements never match: like the
+// single-object path, they do not support update. lock is ignored: bulk mode has no single
+// version to compare. The response reports the number of updated rows.
+func (s *PrivateNotificationsServer) bulkUpdate(ctx context.Context,
+	request *privatev1.NotificationsUpdateRequest) (response *privatev1.NotificationsUpdateResponse, err error) {
+	mask := request.GetUpdateMask()
+	if len(mask.GetPaths()) == 0 {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"field 'update_mask' is mandatory when 'filter' is set")
+	}
+	for _, path := range mask.GetPaths() {
+		if normalizeFieldMaskPath(path) != "spec.state" {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "field '%s' is immutable", path)
+		}
+	}
+	state := request.GetObject().GetSpec().GetState()
+	if state == privatev1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.state' is required")
+	}
+	if _, defined := privatev1.NotificationState_value[state.String()]; !defined {
+		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.state' has an undefined value %d", state)
+	}
+
+	// The composition below wraps the caller's filter in parentheses; a
+	// syntactically broken expression could otherwise break out of them and
+	// change the meaning of the whole filter, so parse it first.
+	if err := validateCELSyntax(request.GetFilter()); err != nil {
+		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
+	}
+	filter := fmt.Sprintf("(%s) && !(%s)", request.GetFilter(), masterAnnouncementFilter())
+	bulkResponse, err := s.generic.dao.BulkUpdate().
+		SetFilter(filter).
+		SetFieldPath("spec.state").
+		SetValue(state.String()).
+		Do(ctx)
+	if err != nil {
+		return nil, ConvertDAOErrorToGRPC(err, "update", "")
+	}
+
+	response = &privatev1.NotificationsUpdateResponse{}
+	response.SetCount(bulkResponse.GetCount())
+	return
+}
+
+// masterAnnouncementFilter is the CEL predicate that matches master announcements: announcement
+// rows without a recipient. Bulk updates exclude them, the same rows the single-object update
+// refuses with 'announcements do not support update'.
+func masterAnnouncementFilter() string {
+	return fmt.Sprintf(
+		"this.spec.kind == %d && this.spec.recipient_id == \"\"",
+		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
+	)
 }
 
 // Delete deletes a notification by id. A master announcement takes every copy

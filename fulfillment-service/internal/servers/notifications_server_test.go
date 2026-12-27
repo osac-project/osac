@@ -21,6 +21,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -396,6 +397,214 @@ var _ = Describe("Notifications server", func() {
 				Order: new("metadata.creation_timestamp sideways"),
 			}.Build())
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		})
+
+		Describe("Bulk update", func() {
+			inboxWithType := func(recipient, typeValue, eventID string) *privatev1.Notification {
+				return privatev1.Notification_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "inbox-" + recipient + "-" + eventID,
+					}.Build(),
+					Spec: privatev1.NotificationSpec_builder{
+						Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+						Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:        typeValue,
+						Source:      "osac-fulfillment",
+						RecipientId: recipient,
+						Title:       "Resource ready",
+					}.Build(),
+				}.Build()
+			}
+
+			createInbox := func(recipient, typeValue, eventID string) *privatev1.Notification {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxWithType(recipient, typeValue, eventID),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return created.GetObject()
+			}
+
+			stateOf := func(context context.Context, id string) publicv1.NotificationState {
+				fetched, err := server.Get(context, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return fetched.GetObject().GetSpec().GetState()
+			}
+
+			// privateStateOf reads a row's state through the private API, for
+			// rows the caller of the public API must not see.
+			privateStateOf := func(id string) privatev1.NotificationState {
+				fetched, err := privateServer.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: id}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return fetched.GetObject().GetSpec().GetState()
+			}
+
+			bulkMarkRead := func(context context.Context, filter string) *publicv1.NotificationsUpdateResponse {
+				updated, err := server.Update(context, publicv1.NotificationsUpdateRequest_builder{
+					Object: publicv1.Notification_builder{
+						Spec: publicv1.NotificationSpec_builder{
+							State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+					Filter:     new(filter),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return updated
+			}
+
+			It("Marks only the caller's matching rows read and reports the count", func() {
+				const matchingType = "osac.notification.event.resource_created"
+				const otherType = "osac.notification.event.resource_ready"
+				own := createInbox(callerUser, matchingType, "bulk-mine-a")
+				ownOther := createInbox(callerUser, otherType, "bulk-mine-b")
+				stranger := createInbox("other-user", matchingType, "bulk-stranger")
+
+				updated := bulkMarkRead(ctx,
+					fmt.Sprintf("this.spec.type == %q", matchingType))
+				Expect(updated.GetCount()).To(Equal(int32(1)))
+				Expect(updated.GetObject()).To(BeNil())
+				Expect(stateOf(ctx, own.GetId())).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_READ))
+				Expect(stateOf(ctx, ownOther.GetId())).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_UNREAD))
+				Expect(privateStateOf(stranger.GetId())).To(Equal(
+					privatev1.NotificationState_NOTIFICATION_STATE_UNREAD))
+			})
+
+			It("Rejects an invalid filter", func() {
+				_, err := server.Update(ctx, publicv1.NotificationsUpdateRequest_builder{
+					Object: publicv1.Notification_builder{
+						Spec: publicv1.NotificationSpec_builder{
+							State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+					Filter:     new(`true) || (true`),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(ContainSubstring("invalid filter"))
+			})
+
+			It("Ignores lock in bulk mode", func() {
+				created := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-lock")
+
+				updated, err := server.Update(ctx, publicv1.NotificationsUpdateRequest_builder{
+					Object: publicv1.Notification_builder{
+						// A version no row carries; a locked single-object
+						// update would abort, bulk mode must not:
+						Metadata: publicv1.Metadata_builder{Version: 987}.Build(),
+						Spec: publicv1.NotificationSpec_builder{
+							State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+					Filter:     new(`this.spec.state == 1`),
+					Lock:       true,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated.GetCount()).To(Equal(int32(1)))
+				Expect(stateOf(ctx, created.GetId())).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_READ))
+			})
+
+			It("Keeps rows outside the caller's visibility untouched", func() {
+				createTenant("bulk-cross-tenant")
+				visible := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-visible")
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "inbox-user-1-bulk-cross",
+							Tenant: "bulk-cross-tenant",
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+							Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:        "osac.notification.event.resource_created",
+							Source:      "osac-fulfillment",
+							RecipientId: callerUser,
+							Title:       "Resource ready",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				hidden := created.GetObject()
+
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedVisibility, err := auth.NewVisibility().
+					AddVisibleTenants(testTenant).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(restrictedVisibility, nil).AnyTimes()
+				restrictedServer, err := NewNotificationsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				updated, err := restrictedServer.Update(ctx, publicv1.NotificationsUpdateRequest_builder{
+					Object: publicv1.Notification_builder{
+						Spec: publicv1.NotificationSpec_builder{
+							State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+					Filter:     new(`this.spec.recipient_id == "` + callerUser + `"`),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated.GetCount()).To(Equal(int32(1)))
+				Expect(stateOf(ctx, visible.GetId())).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_READ))
+				Expect(stateOf(ctx, hidden.GetId())).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_UNREAD))
+			})
+
+			It("Leaves master announcements untouched for tenant admins", func() {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: "bulk-admin-master"}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:    "Maintenance",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				master := created.GetObject()
+				own := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-admin-own")
+
+				updated := bulkMarkRead(tenantAdminContext(), `true`)
+				Expect(updated.GetCount()).To(Equal(int32(1)))
+				Expect(stateOf(tenantAdminContext(), own.GetId())).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_READ))
+				fetched, err := server.Get(tenantAdminContext(), publicv1.NotificationsGetRequest_builder{
+					Id: master.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(fetched.GetObject().GetSpec().GetState()).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED))
+			})
+
+			It("Keeps the single-object update returning the object without a count", func() {
+				created := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-single")
+
+				updated, err := server.Update(ctx, publicv1.NotificationsUpdateRequest_builder{
+					Object: publicv1.Notification_builder{
+						Id: created.GetId(),
+						Spec: publicv1.NotificationSpec_builder{
+							State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated.GetObject().GetId()).To(Equal(created.GetId()))
+				Expect(updated.GetCount()).To(Equal(int32(0)))
+			})
 		})
 
 		It("Rejects announcement Delete for tenant users", func() {

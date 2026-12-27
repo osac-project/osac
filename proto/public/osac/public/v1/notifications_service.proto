@@ -68,11 +68,21 @@ message NotificationsUpdateRequest {
   google.protobuf.FieldMask update_mask = 2;
 
   // Reject the update with ABORTED when metadata.version does not match the stored version.
+  // Ignored when `filter` is set: bulk mode has no single version to compare.
   bool lock = 3;
+
+  // CEL expression selecting which notifications to update. When set, the
+  // masked change applies to every notification matching the filter within
+  // the caller's visibility, and the response reports the updated count
+  // instead of an object.
+  optional string filter = 4;
 }
 
 message NotificationsUpdateResponse {
   Notification object = 1;
+
+  // Number of notifications updated when the request sets `filter`. Unset otherwise.
+  int32 count = 2;
 }
 
 message NotificationsDeleteRequest {
@@ -105,7 +115,8 @@ service Notifications {
     };
   }
 
-  // Updates an event-driven inbox item. Only spec.state is mutable.
+  // Updates an event-driven inbox item. Only spec.state is mutable. With a
+  // filter, the masked change applies to every matching notification.
   rpc Update(NotificationsUpdateRequest) returns (NotificationsUpdateResponse) {
     option (google.api.http) = {
       patch: "/api/fulfillment/v1/notifications/{object.id}"

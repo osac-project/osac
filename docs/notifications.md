@@ -32,6 +32,30 @@ Severity carries meaning, not urgency theater:
 An inbox row starts `state = UNREAD`. Reading sets `state = READ`. Dismissing
 deletes the row. Both act on the row's recipient only.
 
+## Bulk updates
+
+The UI marks a whole inbox read in one call: `Update` accepts an optional CEL
+`filter`. When it is set, the masked change — only `spec.state` is mutable —
+applies to every notification the filter matches inside the caller's
+visibility, in one SQL update. The response reports the number of updated
+rows in `count` and carries no object.
+
+```cel
+// Mark everything not opened yet:
+this.spec.state == 1
+```
+
+Bulk mode has no single object, so the optimistic-concurrency `lock` does not
+apply, and the update mask must name `spec.state`. The filter runs under the
+same visibility rules as List: a regular user updates only their own rows,
+including their announcement copies, and each admin class only the scope it
+manages. Master announcements never match — like the single-object update,
+they do not support update. Rows outside the caller's visibility are neither
+counted nor touched.
+
+Without a filter, `Update` behaves exactly as before: one object by `id`,
+`lock` honored, the updated object returned.
+
 ## Who gets what
 
 Producers decide recipients. Nobody configures their way into an inbox.
@@ -136,8 +160,8 @@ channels are future work; the name anticipates them.
 ## CEL filters and matching
 
 Filters are CEL boolean expressions over a Notification bound as `this`.
-Subscriptions match with cel-go; the API's List translates the same expression
-shapes to SQL.
+Subscriptions match with cel-go; the API's List and bulk Update translate the
+same expression shapes to SQL.
 
 Available fields include `this.spec.kind`, `this.spec.severity`,
 `this.spec.type`, `this.spec.title`, `this.spec.source`,

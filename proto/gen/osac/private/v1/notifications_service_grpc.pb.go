@@ -52,7 +52,8 @@ type NotificationsClient interface {
 	Get(ctx context.Context, in *NotificationsGetRequest, opts ...grpc.CallOption) (*NotificationsGetResponse, error)
 	// Creates a notification. Public callers create announcements; controllers create inbox rows.
 	Create(ctx context.Context, in *NotificationsCreateRequest, opts ...grpc.CallOption) (*NotificationsCreateResponse, error)
-	// Updates an event-driven inbox item. Only spec.state is mutable.
+	// Updates an event-driven inbox item. Only spec.state is mutable. With a
+	// filter, the masked change applies to every matching notification.
 	Update(ctx context.Context, in *NotificationsUpdateRequest, opts ...grpc.CallOption) (*NotificationsUpdateResponse, error)
 	// Deletes the caller's inbox item or an announcement per role rules.
 	Delete(ctx context.Context, in *NotificationsDeleteRequest, opts ...grpc.CallOption) (*NotificationsDeleteResponse, error)
@@ -140,7 +141,8 @@ type NotificationsServer interface {
 	Get(context.Context, *NotificationsGetRequest) (*NotificationsGetResponse, error)
 	// Creates a notification. Public callers create announcements; controllers create inbox rows.
 	Create(context.Context, *NotificationsCreateRequest) (*NotificationsCreateResponse, error)
-	// Updates an event-driven inbox item. Only spec.state is mutable.
+	// Updates an event-driven inbox item. Only spec.state is mutable. With a
+	// filter, the masked change applies to every matching notification.
 	Update(context.Context, *NotificationsUpdateRequest) (*NotificationsUpdateResponse, error)
 	// Deletes the caller's inbox item or an announcement per role rules.
 	Delete(context.Context, *NotificationsDeleteRequest) (*NotificationsDeleteResponse, error)

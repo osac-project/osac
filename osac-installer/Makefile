@@ -1423,10 +1423,15 @@ uninstall-osac: validate-ns ## Uninstall OSAC instance (PLATFORM= PROFILE= NS= r
 	fi; \
 	helm uninstall osac --namespace $(NS) --ignore-not-found; \
 	if [ "$$driver" = "gatewayapi" ]; then \
-		if command -v oc >/dev/null 2>&1; then \
+		if [ "$(PLATFORM)" = "kind" ]; then \
+			:; # kind+gatewayapi dials the Gateway Service directly; the \
+			   # installer creates no bridge slices, so there is nothing to remove. \
+		elif command -v oc >/dev/null 2>&1; then \
 			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		elif command -v kubectl >/dev/null 2>&1; then \
+			kubectl delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
 		else \
-			echo "ERROR: the release used the gatewayapi driver but oc is not available; remove the bridge EndpointSlices manually:" >&2; \
+			echo "ERROR: the release used the gatewayapi driver but neither oc nor kubectl is available; remove the bridge EndpointSlices manually:" >&2; \
 			echo "  oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway" >&2; \
 			exit 1; \
 		fi; \

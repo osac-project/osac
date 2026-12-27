@@ -1201,6 +1201,7 @@
   "Resource name": "Resource name",
   "Restart": "Restart",
   "Restart initiated for {{name}}": "Restart initiated for {{name}}",
+  "Restart isn’t available while the VM is stopped. Use Start to power it on.": "Restart isn’t available while the VM is stopped. Use Start to power it on.",
   "Restart required": "Restart required",
   "Resulting limit": "Resulting limit",
   "Retrieving {{provider}} billing accounts…": "Retrieving {{provider}} billing accounts…",

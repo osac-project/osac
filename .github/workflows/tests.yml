@@ -586,7 +586,7 @@ jobs:
           echo "=== Pod descriptions ==="
           kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
           # The bundled PostgreSQL writes its log to files in the pod, so no container log has it. DETAIL and STATEMENT
-          # lines can contain the stored data, so keep only the messages, without the values that some of them end with,
+          # lines can contain the stored data, so keep only the messages, without the values that some of them have,
           # and the lines of a deadlock report that have nothing but lock types and numbers.
           kubectl exec -i -n osac-infra deployment/postgres -c server -- sh > it-logs/postgres-errors.log 2>&1 <<'EOF' || true
           header='^[-0-9:. ]+[A-Z]+ \[[0-9]+\] '
@@ -594,7 +594,9 @@ jobs:
           grep -hE \
             -e "${header}(ERROR|FATAL|PANIC|LOG:  checkpoint complete|LOG:  database system)" \
             -e "(${header}DETAIL:  |^[[:space:]])Process [0-9]+ waits for [A-Za-z]+ on ${lock}; blocked by process [0-9]+\.\$" \
-            /var/lib/pgsql/data/userdata/log/*.log | sed -E 's/: ".*/: (value removed)/' | tail -n 2000
+            /var/lib/pgsql/data/userdata/log/*.log |
+            sed -E -e 's/: ".*/: (removed)/' -e 's/ at or near .*/ at or near (removed)/' \
+              -e 's/value ".*"/value (removed)/' -e 's/value ".*/value (removed)/' | tail -n 2000
           EOF
           # The suite's own cleanup exported the Kind cluster's logs next to its module. It doesn't run when the
           # installation fails before the suite starts.

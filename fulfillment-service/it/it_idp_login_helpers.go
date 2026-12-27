@@ -412,7 +412,9 @@ func waitForOIDCIssuer(ctx context.Context, client *http.Client, endpoint, expec
 	}
 }
 
-// waitForKCRollout polls until the named Deployment has fully rolled out all replicas.
+// waitForKCRollout polls until the named Deployment has fully rolled out all replicas and the pods that it replaced are
+// gone. During a rolling update the old pod still counts as ready, so the status alone looks complete before the new pod
+// starts serving, and requests that reach the old pod while it shuts down fail.
 func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) error {
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -427,9 +429,18 @@ func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) err
 		if dep.Status.ObservedGeneration >= dep.Generation &&
 			dep.Status.UpdatedReplicas == desired &&
 			dep.Status.ReadyReplicas == desired {
-			t.logger.InfoContext(ctx, "Keycloak rollout complete",
-				"namespace", namespace, "deployment", name)
-			return nil
+			// The status doesn't count pods that are terminating, so look at the pods themselves:
+			pods, err := t.kubeClientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+				LabelSelector: metav1.FormatLabelSelector(dep.Spec.Selector),
+			})
+			if err != nil {
+				return fmt.Errorf("list pods of deployment %s/%s during rollout wait: %w", namespace, name, err)
+			}
+			if len(pods.Items) == int(desired) {
+				t.logger.InfoContext(ctx, "Keycloak rollout complete",
+					"namespace", namespace, "deployment", name)
+				return nil
+			}
 		}
 		time.Sleep(5 * time.Second)
 	}

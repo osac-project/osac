@@ -98,6 +98,141 @@ global:
   # Enable quota enforcement. The quota APIs stay registered either way.
   quota:
     enabled: false
+  observability:
+    enabled: false
+    # ACM Multicluster Observability (MCO) is the only metrics backend. OSAC
+    # services are collected by User Workload Monitoring and forwarded to MCO
+    # Thanos by the MCOA user-workload collector; the admin gates query MCO over
+    # mTLS. There is no standalone store: enabling this switch turns on UWM
+    # collection, the scrape RBAC, the ServiceMonitors and the admin query
+    # gates only.
+    acm:
+      # HTTPS base URL of the MCO query endpoint, including the API prefix.
+      # Required when enabled; the admin gates forward the allowlisted query
+      # endpoints here.
+      queryURL: ""
+      # Name of a ConfigMap in osac-observability holding the MCO serving CA the
+      # admin gates verify the query endpoint against, and the ConfigMap data
+      # key holding the PEM bundle (default ca.crt). Required when enabled; the
+      # pre-install gate fails the install when either is missing.
+      queryCAConfigMap: ""
+      queryCAKey: ca.crt
+      # mTLS client certificate the admin gates present to MCO (the MCO
+      # read-only-metrics identity). Names an existing Secret in
+      # osac-observability and the data keys holding the certificate and key.
+      # The transport reloads the pair on every handshake, so a rotated Secret
+      # takes effect without a restart. Required when enabled.
+      clientCertSecret:
+        name: ""
+        certKey: tls.crt
+        keyKey: tls.key
+      # Name of the MultiClusterObservability CR the preflight gate reads.
+      # The gate requires capabilities.platform.metrics.default.enabled=true
+      # on that CR: MCO 5.0 defaults spoke collection from the legacy
+      # enableMetrics field inverted (enableMetrics=true silently disables
+      # MCOA), and the preflight refuses to install into the trap.
+      mcoCRName: observability
+      # Spoke platform collection through the MCOA platform collector. This
+      # is the non-UWM path: role ScrapeConfigs federate each managed
+      # cluster's platform Prometheus into MCO. The hub/applications path is
+      # Task 2's UWM collection; a family collected there must not appear
+      # here (the templates drop mcoa.forwardFamilies from every spoke
+      # profile to keep exactly one source per family).
+      collection:
+        # Trusted ClusterVersion UUIDs per platform role. Only virt, caas and
+        # bmaas are selectable; the schema rejects any other key, so tenant
+        # clusters are never targets. An empty role remains unbound and
+        # renders nothing.
+        clusterIDs: {}
+        # Platform metric families to federate from each role's clusters.
+        # Regexes joined with | into the federate match[]. An absent or empty
+        # role collects nothing; the POC selection below is explicit and does
+        # not imply that an empty list expands ACM's default collection.
+        # Hosted-control-plane families (hostedcluster_*,
+        # hosted_control_plane_*) are deliberately absent: hosted clusters
+        # have no verified label join, so the attribution recording rules
+        # cannot key them; they join this list only after a verified join
+        # source exists.
+        platformProfiles:
+          virt:
+            - kubevirt_vmi_.*
+            - kubelet_volume_stats_.*
+            - kube_persistentvolumeclaim_.*
+          caas:
+            - hypershift_.*
+          bmaas:
+            - metal3_.*
+            - baremetalhost_.*
+    services:
+      metricsAuth:
+        # Builds the admin query gate and the query-allowlist sidecar.
+        repository: ghcr.io/osac-project/osac-observability
+        # Placeholder; overwritten at release time.
+        tag: ""
+    collection:
+      # Scrape interval for every OSAC control-plane target. Prometheus duration.
+      osacControlPlane: "30s"
+      # kube_pod_* and container_* are kept only for these namespaces.
+      platformNamespaces: [osac, osac-csi, osac-observability]
+      # Metric families only a Cloud Provider Admin may read. Every forwarded
+      # series is stamped visibility=platform or visibility=provider from this
+      # list, and the infrastructure admin's query gate is restricted to
+      # platform. Regexes are matched against the metric name.
+      providerOnlyMetrics:
+        - osac_metering_.*
+    mcoa:
+      # The MCOA user-workload collector forwards only the families listed in
+      # the custom allowlist ConfigMap it reads. ACM merges the custom ConfigMap
+      # over its built-in defaults, so the entries below extend the forward set
+      # without dropping ACM's existing matches.
+      allowlistConfigMap: observability-metrics-custom-allowlist
+      allowlistNamespace: open-cluster-management-observability
+      allowlistKey: uwl_metrics_list.yaml
+      # OSAC families to forward to MCO: the components' own osac_ series, the
+      # event publisher's, the gRPC inbound_* interceptors, the console
+      # WebSocket and quota enforcement series, the generic DAO duration, the
+      # client_golang process_ series every /metrics endpoint serves, the
+      # controller runtime and client go_* series, and the owner-info
+      # attribution series the inventory exporter (Task 3) publishes.
+      #
+      # Entries render under the allowlist "matches" key, not "names". The
+      # MCOA operator wraps a "names" entry as an exact {__name__="<entry>"}
+      # selector, so a wildcard entry like "event_.*" matches nothing. A
+      # "matches" entry is passed through verbatim into --match={...}, so the
+      # __name__=~ selector below forwards every matching series.
+      forwardFamilies:
+        - __name__=~"osac_bcm_.*"
+        - __name__=~"osac_caas_.*"
+        - __name__=~"osac_fabric_.*"
+        - __name__=~"osac_fulfillment_.*"
+        - __name__=~"osac_metering_.*"
+        - __name__=~"osac_reference_.*"
+        - __name__=~"osac_(vm|volume|hosted_cluster)_owner_info"
+        - __name__=~"console_websocket_.*"
+        - __name__=~"db_operation_duration_seconds.*"
+        - __name__=~"event_.*"
+        - __name__=~"inbound_.*"
+        - __name__=~"go_.*"
+        - __name__=~"process_.*"
+        - __name__=~"quota_.*"
+        - __name__=~"rest_client_.*"
+        - __name__=~"controller_runtime_.*"
+        - __name__=~"workqueue_.*"
+    admin:
+      # OpenShift group allowed through thanos-query-admin-openshift.
+      openshiftGroup: osac-cloud-infrastructure-admins
+    keycloak:
+      realm: osac
+      keycloakAdminRole: cloud-provider-admin
+      tenantClientId: thanos-tenant
+      # Accepted bearer audiences: the clients OSAC users log in with
+      # (ui.auth.oidcClientId and the CLI client). The admin Routes serve API
+      # clients only; interactive access belongs to the OSAC UI.
+      adminAudience: "osac-ui,osac-cli"
+      # tpl is applied at render time -- {{ .Values.global.clusterDomain }}
+      # expands via global.clusterDomain. The admin gates verify tokens against
+      # this realm and the render fails when it is empty.
+      issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
   # --- Service Enablement ---
   # Controls which service tiers are active across all OSAC components.
   # When all are true (the default), OSAC operates as a full-stack cloud.

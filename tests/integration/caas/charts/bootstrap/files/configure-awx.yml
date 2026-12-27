@@ -203,11 +203,13 @@
       ansible.builtin.set_fact:
         controller_instance_groups: "{{ agentless_fixture_groups.stdout | from_json }}"
 
+    # AWX syncs a new project by itself. A retried Job finds the project unchanged and needs
+    # update_project to replace a failed sync.
     - name: Select production controller objects
       ansible.builtin.set_fact:
         controller_projects: >-
           {{ controller_projects | map('combine', {'scm_delete_on_update': true,
-             'timeout': project_sync_timeout, 'wait': true}) | list }}
+             'timeout': project_sync_timeout, 'wait': true, 'update_project': true}) | list }}
         controller_templates: "{{ controller_templates | selectattr('playbook', 'in', selected_playbooks) | list }}"
         controller_inventories: >-
           {{ controller_inventories | selectattr('name', 'in', selected_inventory_names) | list }}

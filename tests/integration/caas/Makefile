@@ -141,7 +141,7 @@ prepare: _namespace-check _prepare-check _kubeconfig-check
 	    exit 1; \
 	  fi; \
 	  echo 'AWX Git revision verified.'
-	$(MAKE) -j2 _prepare-platform _ee-image-build
+	$(MAKE) -j2 _prepare-platform _ee-image-build-with-retry
 	$(MAKE) _ee-image-load
 	$(MAKE) _deploy
 	$(MAKE) fixtures
@@ -221,6 +221,16 @@ destroy:
 # Internal preparation and deployment steps.
 .PHONY: _infrastructure _images _deploy
 .PHONY: _prepare-platform _go-images _ee-image-build _ee-image-load
+.PHONY: _ee-image-build-with-retry
+
+# The build downloads from quay.io, github.com and PyPI. A retry reuses the finished layers.
+_ee-image-build-with-retry:
+	@for attempt in 1 2 3; do \
+	  if $(MAKE) _ee-image-build; then exit 0; fi; \
+	  echo "AWX execution image build failed (attempt $$attempt/3); the error is above. It downloads from quay.io, github.com and PyPI." >&2; \
+	  if (( attempt < 3 )); then sleep $$((attempt * 15)); fi; \
+	done; \
+	exit 1
 
 # Create the cluster before building and loading Go images.
 _prepare-platform:

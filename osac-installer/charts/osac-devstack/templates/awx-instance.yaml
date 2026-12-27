@@ -11,6 +11,10 @@ spec:
   service_type: {{ .Values.awx.instance.serviceType }}
   postgres_storage_class: {{ .Values.awx.instance.postgresStorageClass }}
   projects_persistence: {{ .Values.awx.instance.projectsPersistence }}
+  # The operator default, docker.io/redis:7, hits Docker Hub's anonymous pull limit in CI.
+  # This is Docker's own copy of the same image in ECR Public.
+  redis_image: public.ecr.aws/docker/library/redis
+  redis_image_version: "7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669"
   postgres_resource_requirements:
     requests:
       cpu: {{ .Values.awx.instance.resources.postgres.requests.cpu | quote }}

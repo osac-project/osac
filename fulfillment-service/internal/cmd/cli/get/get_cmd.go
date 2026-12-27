@@ -228,6 +228,29 @@ func (c *runnerContext) getByKeys(ctx context.Context, keys []string) ([]proto.M
 	if err != nil {
 		return nil, err
 	}
+	// A protected Secret can be absent from a tenant's public List even when
+	// its ID is valid. Preserve explicit CEL filters and selected tenant/project
+	// scope, and keep private-session scoping based on its selected List results.
+	if len(listResults) == 0 &&
+		c.objectHelper.FullName() == "osac.public.v1.Secret" &&
+		c.args.filter == "" {
+		results := make([]proto.Message, 0, len(keys))
+		tenant := config.TenantFromContext(ctx)
+		project := config.ProjectFromContext(ctx)
+		for _, key := range keys {
+			result, err := c.objectHelper.Get(ctx, key)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get object: %w", err)
+			}
+			if (tenant != "" && c.objectHelper.GetTenant(result) != tenant) ||
+				(project != "" && c.objectHelper.GetProject(result) != project) {
+				continue
+			}
+			results = append(results, result)
+		}
+		return results, nil
+	}
+
 	results := make([]proto.Message, len(listResults))
 	for i, obj := range listResults {
 		id := c.objectHelper.GetId(obj)

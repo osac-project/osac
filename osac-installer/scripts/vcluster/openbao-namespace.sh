@@ -209,6 +209,21 @@ for child in ${children}; do
     echo "Deleting child namespace ${RUN}/${child}"
     bao namespace delete -namespace="${RUN}" "$child"
 done
+# Child deletions are SCHEDULED, not synchronous: OpenBao keeps listing
+# a child until its background deletion completes, and the parent delete
+# fails with "unable to delete namespace containing child namespaces"
+# while any child still lists (live-verified on labrun3). Bounded wait:
+# a stuck child must surface, not hang the delete.
+i=0
+while [ -n "$(bao namespace list -namespace="${RUN}" -format=json \
+        | sed -n 's/.*"\([^"]*\)\/".*/\1/p' | tr -d '[:space:]')" ]; do
+    i=$((i+1))
+    if [ "$i" -ge 60 ]; then
+        echo "Child namespaces of ${RUN} are still listed 60s after their delete" >&2
+        exit 1
+    fi
+    sleep 1
+done
 bao namespace delete "${RUN}"
 BAOEOF
     } | openbao_exec "${OPENBAO_BOOTSTRAP_FILE}" "${RUN}" >&2 \

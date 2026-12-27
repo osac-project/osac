@@ -479,8 +479,43 @@ case "$1" in
     state="${MOCK_BAO_STATE:?}"
     case "$2" in
       list)
-        if [[ -s "$state" ]]; then
-          sed 's|$|/|' "$state"
+        # Model OpenBao's two listing levels: a plain `namespace list`
+        # prints the top-level namespaces (entries without a slash);
+        # `namespace list -namespace=X` prints X's CHILDREN. With
+        # -format=json the output is a JSON array of quoted names with
+        # trailing slashes, exactly what the delete script parses.
+        ns=""
+        fmt=""
+        for a in "${@:3}"; do
+          case "$a" in
+            -namespace=*) ns="${a#-namespace=}" ;;
+            -format=json) fmt=json ;;
+          esac
+        done
+        if [[ -n "$ns" ]]; then
+          children="$(grep "^${ns}/" "$state" 2>/dev/null | sed "s|^${ns}/||")"
+          if [[ -n "$children" ]]; then
+            if [[ "$fmt" == json ]]; then
+              # Real OpenBao pretty-prints the array: one quoted name
+              # per line, which is exactly the shape the delete
+              # script's per-line sed extraction parses.
+              echo "["
+              while IFS= read -r c; do
+                [[ -n "$c" ]] || continue
+                echo "  \"${c}/\","
+              done <<<"$children"
+              echo "]"
+            else
+              sed 's|$|/|' <<<"$children"
+            fi
+            exit 0
+          fi
+          [[ "$fmt" == json ]] && { echo "[]"; exit 0; }
+          echo "No namespaces found" >&2
+          exit 2
+        fi
+        if grep -q '^[^/]*$' "$state" 2>/dev/null; then
+          grep '^[^/]*$' "$state" | sed 's|$|/|'
           exit 0
         fi
         echo "No namespaces found" >&2
@@ -488,8 +523,21 @@ case "$1" in
         ;;
       create) echo "$3" >>"$state" ;;
       delete)
+        ns=""
+        target=""
+        for a in "${@:3}"; do
+          case "$a" in
+            -namespace=*) ns="${a#-namespace=}" ;;
+            *) target="$a" ;;
+          esac
+        done
         tmp="${state}.tmp"
-        grep -vx "$3" "$state" >"$tmp" 2>/dev/null || true
+        if [[ -n "$ns" ]]; then
+          pattern="${ns}/${target}"
+        else
+          pattern="${target}"
+        fi
+        grep -vx "$pattern" "$state" >"$tmp" 2>/dev/null || true
         mv "$tmp" "$state"
         ;;
     esac
@@ -1240,6 +1288,37 @@ class OpenbaoNamespaceTests(VclusterScriptsTest):
         self.assertNotIn(self.run, self.bao_state.read_text())
         self.assertNotIn(self.BAO_ROOT_TOKEN,
                          self.commands_text() + result.stderr + result.stdout)
+
+    def test_delete_waits_for_children_to_vanish_before_the_parent_delete(self):
+        # OpenBao schedules child-namespace deletions asynchronously and
+        # refuses the parent delete while any child still lists (400
+        # "unable to delete namespace containing child namespaces",
+        # live-verified on labrun3). The in-pod script must delete the
+        # children, keep listing them until the answer is empty, and
+        # only then delete the parent.
+        self.bao_state.write_text(
+            f"{self.run}\n{self.run}/shared\n{self.run}/system\n")
+        result = self.run_script(OPENBAO, "delete", self.run)
+        self.assert_success(result)
+        commands = self.commands()
+        child_deletes = [i for i, c in enumerate(commands)
+                         if c.startswith(f"bao namespace delete -namespace={self.run} ")]
+        self.assertEqual(len(child_deletes), 2,
+                         f"both children must be deleted: {commands}")
+        parent_deletes = [i for i, c in enumerate(commands)
+                          if c == f"bao namespace delete {self.run}"]
+        self.assertEqual(len(parent_deletes), 1, commands)
+        # A children listing after the child deletes and before the
+        # parent delete: the bounded wait that makes the parent delete
+        # safe against the asynchronous child deletions.
+        child_lists = [i for i, c in enumerate(commands)
+                       if c == f"bao namespace list -namespace={self.run} -format=json"]
+        self.assertTrue(child_lists, commands)
+        self.assertLess(child_deletes[-1], child_lists[-1],
+                        "the wait must follow the child deletes")
+        self.assertLess(child_lists[-1], parent_deletes[0],
+                        "the parent delete must follow the wait")
+        self.assertNotIn(self.run, self.bao_state.read_text())
 
     def test_delete_absent_namespace_succeeds(self):
         result = self.run_script(OPENBAO, "delete", self.run)

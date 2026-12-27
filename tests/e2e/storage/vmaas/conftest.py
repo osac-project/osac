@@ -8,13 +8,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from tests.e2e.core.helpers import (
-    registered_ssh_key_secret,
-    wait_for_cr,
-    wait_for_deletion,
-    wait_for_provision,
-    wait_for_running,
-)
+from tests.e2e.core.helpers import registered_ssh_key_secret, wait_for_cr, wait_for_deletion, wait_for_running
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until
@@ -76,8 +70,10 @@ def _running_vm(request: pytest.FixtureRequest, *, role: str, tier: str) -> Iter
             stack.register_guest_snapshot(role, [snapshot], IDENTITY)
             cr = wait_for_cr(k8s=k8s, uuid=ci_id)
             snapshot["cr"] = cr
-            wait_for_provision(k8s=k8s, name=cr)
-            wait_for_running(k8s=k8s, name=cr)
+            # Importing the image onto a block volume took 12 to 16 minutes on the lab's
+            # nested array, so the default 15 minutes is not enough. There is no wait for
+            # Provisioned: it turns False again while the disk is imported.
+            wait_for_running(k8s=k8s, name=cr, retries=180)
             snapshot["vm_namespace"] = poll_until(
                 fn=lambda: k8s.get_compute_instance_vm_namespace(name=cr),
                 until=bool,

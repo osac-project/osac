@@ -130,12 +130,23 @@ var _ = Describe("Controller recovery", Serial, Label("area:core"), func() {
 func signalUsersWithoutKeycloakID(ctx context.Context) {
 	GinkgoHelper()
 	client := privatev1.NewUsersClient(tool.InternalView().AdminConn())
-	response, err := client.List(ctx, privatev1.UsersListRequest_builder{
-		Filter: new("!has(this.status.keycloak_user_id) && this.metadata.deletion_timestamp == null"),
-	}.Build())
-	Expect(err).ToNot(HaveOccurred())
-	for _, user := range response.GetItems() {
-		_, err := client.Signal(ctx, privatev1.UsersSignalRequest_builder{Id: user.GetId()}.Build())
+	// Collect all the pages first, because a signal can take a user out of the filter and shift the next page.
+	var ids []string
+	for {
+		response, err := client.List(ctx, privatev1.UsersListRequest_builder{
+			Offset: new(int32(len(ids))),
+			Filter: new("!has(this.status.keycloak_user_id) && this.metadata.deletion_timestamp == null"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		for _, user := range response.GetItems() {
+			ids = append(ids, user.GetId())
+		}
+		if len(response.GetItems()) == 0 || len(ids) >= int(response.GetTotal()) {
+			break
+		}
+	}
+	for _, id := range ids {
+		_, err := client.Signal(ctx, privatev1.UsersSignalRequest_builder{Id: id}.Build())
 		if status.Code(err) != codes.NotFound {
 			Expect(err).ToNot(HaveOccurred())
 		}

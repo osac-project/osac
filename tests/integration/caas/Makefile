@@ -151,7 +151,7 @@ prepare: _namespace-check _prepare-check _kubeconfig-check
 	  wait "$$ee" || failed+=' _ee-image-build'; \
 	  for target in $$failed; do \
 	    printf '\n=== %s failed. Its last lines: ===\n' "$$target"; \
-	    tail -n 60 "$(PREPARE_LOG_DIR)/$$target.log" | bash scripts/redact-log.sh; \
+	    tail -n 60 "$(PREPARE_LOG_DIR)/$$target.log" | bash charts/bootstrap/files/redact-log.sh; \
 	  done; \
 	  [[ -z "$$failed" ]]
 	$(MAKE) _ee-image-load
@@ -292,16 +292,17 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	    kubectl --namespace $(NS) --request-timeout=20s get events --field-selector=type=Warning --sort-by=.lastTimestamp | tail -n 30 || true; \
 	    kubectl --namespace $(NS) --request-timeout=20s logs deployment/awx-operator-controller-manager -c awx-manager --tail=2000 | \
 	      grep -E '^(TASK \[|fatal:|    "msg":)' | tail -n 30 || true; \
-	  } 2>&1 | bash scripts/redact-log.sh || true; \
+	  } 2>&1 | bash charts/bootstrap/files/redact-log.sh || true; \
 	  exit "$$status"; \
 	}
 	kubectl --namespace $(NS) rollout status deployment/awx-task --timeout=180s
 	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 21m || { \
 	  status=$$?; \
-	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
+	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true | \
+	    bash charts/bootstrap/files/redact-log.sh || true; \
 	  echo '=== Last lines of every AWX configuration attempt ==='; \
 	  kubectl --namespace $(NS) --request-timeout=20s logs -l job-name=caas-it-configure-awx --prefix --tail=120 | \
-	    bash scripts/redact-log.sh || true; \
+	    bash charts/bootstrap/files/redact-log.sh || true; \
 	  exit "$$status"; \
 	}
 	helm upgrade --install osac-providers charts/providers --namespace $(NS) \

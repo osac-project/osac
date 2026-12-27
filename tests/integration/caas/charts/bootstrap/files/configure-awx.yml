@@ -302,23 +302,32 @@
           failed_when: false
           no_log: true
 
-        # Print named fields only: job arguments, environment and extra vars can hold credentials.
-        - name: Show the failed project syncs
+        # Named fields and Git error lines only: other output can hold credentials, also over several lines.
+        - name: Redact the failed project syncs
           vars:
             sync: "{{ item.item }}"
-            sync_lines: >-
-              {{ ['status=' ~ sync.status ~ ' started=' ~ sync.started ~ ' elapsed=' ~ sync.elapsed ~ 's',
-                  'explanation: ' ~ sync.job_explanation | default('none', true)]
-                 + (item.content | default('no output, HTTP status ' ~ item.status | default('unknown'), true)).splitlines()[-40:] }}
-          ansible.builtin.debug:
-            msg: >-
-              {{ sync_lines
-                 | map('regex_replace', '://[^/@\s]+@', '://REDACTED@')
-                 | map('regex_replace', '(?i)((passw|secret|token|authorization|credential)[a-z_-]*["\x27 ]*[:=]).*', '\1 REDACTED')
-                 | map('truncate', 300, true) | list }}
+            newline: "\n"
+            error_lines: >-
+              {{ (item.content | default('', true)).splitlines()
+                 | select('search', '^TASK \[|fatal: |error: |ERROR\]|FAILED!|unable to |timed out|denied') | list }}
+          ansible.builtin.command:
+            argv: [bash, "{{ playbook_dir }}/redact-log.sh"]
+            stdin: |
+              status={{ sync.status }} started={{ sync.started }} elapsed={{ sync.elapsed }}s
+              explanation: {{ (sync.job_explanation | default('none', true)).splitlines() | join(' ') }}
+              {{ (error_lines[-20:] or ['no error lines in the output, HTTP status ' ~ item.status | default('unknown')]) | join(newline) }}
           loop: "{{ failed_project_outputs.results | default([]) }}"
+          register: redacted_project_syncs
+          changed_when: false
+          failed_when: false
+          no_log: true
+
+        - name: Show the failed project syncs
+          ansible.builtin.debug:
+            msg: "{{ item.stdout_lines if item.rc | default(1) == 0 else 'output withheld: the redaction failed' }}"
+          loop: "{{ redacted_project_syncs.results | default([]) }}"
           loop_control:
-            label: "project update {{ item.item.id }}"
+            label: "project update {{ item.item.item.id }}"
 
         - name: Fail the bootstrap attempt
           ansible.builtin.fail:

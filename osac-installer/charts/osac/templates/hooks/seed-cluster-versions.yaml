@@ -1,4 +1,4 @@
-{{- if .Values.clusterVersions.enabled }}
+{{- if and .Values.clusterVersions.enabled .Values.global.services.caas.enabled }}
 apiVersion: batch/v1
 kind: Job
 metadata:

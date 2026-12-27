@@ -13,10 +13,6 @@ on:  # yamllint disable-line rule:truthy
           - all
           - caas-source
           - caas-prebuilt
-      commit:
-        description: Optional commit SHA to use for a repeatable comparison
-        type: string
-        default: ""
   # 2x/day (every 12h). Offset 47 minutes past the hour, not on the hour --
   # GitHub Actions' shared cron scheduler queues everyone's on-the-hour
   # schedules together and can delay/drop them under load (see

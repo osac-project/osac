@@ -168,11 +168,7 @@ def run(*args: str, timeout: int = 300) -> str:
                 continue
             if lookup_failures < _LOOKUP_MAX_ATTEMPTS - 1 and _is_lookup_failure(args, exc):
                 lookup_failures += 1
-                logger.warning(
-                    "Host lookup failed (attempt %d/%d), retrying...",
-                    lookup_failures,
-                    _LOOKUP_MAX_ATTEMPTS,
-                )
+                logger.warning("Host lookup failed (attempt %d/%d), retrying...", lookup_failures, _LOOKUP_MAX_ATTEMPTS)
                 time.sleep(_LOOKUP_RETRY_DELAY_S)
                 continue
             raise CommandFailed(exc.returncode, args, exc.stdout, exc.stderr) from None

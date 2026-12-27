@@ -355,6 +355,11 @@ message ComputeInstanceStatus {
   // True while this VM still needs the target-cluster copy of
   // disk_image_pull_secret_id (cleared when PullSecretReady / equivalent).
   bool pull_secret_copy_needed = 18 [(cleanapi.field).private = true];
+
+  // Records that the create-time DiskImage pull-secret choice was retained. When
+  // true with an empty disk_image_pull_secret_id, the creator explicitly used no
+  // pull secret. False is reserved for older instances with no retained choice.
+  bool disk_image_pull_secret_selection_recorded = 19 [(cleanapi.field).private = true];
 }
 
 // Addresses for one guest-facing VM interface.

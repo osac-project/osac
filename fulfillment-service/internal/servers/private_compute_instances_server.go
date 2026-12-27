@@ -389,9 +389,12 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 }
 
 // retainDiskImagePullSecretSelection records the create-time DiskImage pull-secret
-// id on private ComputeInstance status. Later DiskImage edits must not rewrite it.
+// choice on private ComputeInstance status. Later DiskImage edits must not rewrite
+// it. The DiskImage validated and canonicalized the reference when it was written;
+// do not resolve it again here because a VM creator may use the DiskImage without
+// permission to discover its protected Secret.
 func (s *PrivateComputeInstancesServer) retainDiskImagePullSecretSelection(
-	ctx context.Context,
+	_ context.Context,
 	candidate *privatev1.ComputeInstance,
 	diskImage *privatev1.DiskImage,
 ) error {
@@ -401,6 +404,7 @@ func (s *PrivateComputeInstancesServer) retainDiskImagePullSecretSelection(
 	status := candidate.GetStatus()
 	status.SetDiskImagePullSecretId("")
 	status.SetPullSecretCopyNeeded(false)
+	status.SetDiskImagePullSecretSelectionRecorded(true)
 
 	if diskImage == nil || diskImage.GetSpec() == nil {
 		return nil
@@ -409,29 +413,6 @@ func (s *PrivateComputeInstancesServer) retainDiskImagePullSecretSelection(
 	id := ref.GetId()
 	if id == "" {
 		return nil
-	}
-
-	secretResponse, err := s.secretsDao.Get().SetId(id).Do(ctx)
-	if err != nil {
-		var notFoundErr *dao.ErrNotFound
-		if errors.As(err, &notFoundErr) {
-			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-				"disk image pull secret '%s' does not exist or has been deleted", id)
-		}
-		return err
-	}
-	secret := secretResponse.GetObject()
-	if secret == nil {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-			"disk image pull secret '%s' does not exist or has been deleted", id)
-	}
-	if err := validateResolvedSecretLifecycleAndType(
-		secret,
-		id,
-		"disk image pull secret",
-		privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
-	); err != nil {
-		return err
 	}
 
 	status.SetDiskImagePullSecretId(id)

@@ -700,6 +700,7 @@ var _ = Describe("Private compute instances server", func() {
 			created := createResponse.GetObject()
 			Expect(created.GetStatus().GetDiskImagePullSecretId()).To(Equal(secretA.GetObject().GetId()))
 			Expect(created.GetStatus().GetPullSecretCopyNeeded()).To(BeTrue())
+			Expect(created.GetStatus().GetDiskImagePullSecretSelectionRecorded()).To(BeTrue())
 
 			diskImageResp, err = server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -719,6 +720,7 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(getResponse.GetObject().GetStatus().GetDiskImagePullSecretId()).To(
 				Equal(secretA.GetObject().GetId()))
 			Expect(getResponse.GetObject().GetStatus().GetPullSecretCopyNeeded()).To(BeTrue())
+			Expect(getResponse.GetObject().GetStatus().GetDiskImagePullSecretSelectionRecorded()).To(BeTrue())
 		})
 
 		It("leaves pull-secret retained selection empty when DiskImage has none", func() {
@@ -744,6 +746,7 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetStatus().GetDiskImagePullSecretId()).To(BeEmpty())
 			Expect(response.GetObject().GetStatus().GetPullSecretCopyNeeded()).To(BeFalse())
+			Expect(response.GetObject().GetStatus().GetDiskImagePullSecretSelectionRecorded()).To(BeTrue())
 		})
 
 		It("Creates object with additional disks", func() {

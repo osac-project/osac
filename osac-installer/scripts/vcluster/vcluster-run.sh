@@ -277,6 +277,17 @@ build_aap_release_command() {
         --set "service.internalHostname=fulfillment-internal-api-${RUN}.${CLUSTER_DOMAIN}"
         --set "ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}"
         --set "aap.aap.instance.name=${AAP_INSTANCE}"
+        # The remote-cluster kubeconfig wiring install-osac passes to the
+        # osac release is inert there in vcluster mode (the AAP subchart
+        # is OFF in that release): THIS release renders the config-as-code
+        # Secret the bootstrap job reads, so the wiring must ride here.
+        # Without it the AAP instance groups run in-vcluster and every
+        # provisioning job's DataVolume discovery fails against the
+        # vcluster (no CDI). Only the Secret NAME rides here; install-osac
+        # stages the Secret itself before any provisioning job runs. The
+        # defaults mirror scripts/stage-remote-cluster-secret.sh.
+        --set-string "aap.configAsCode.remoteClusterKubeconfigSecretName=${REMOTE_KUBECONFIG_SECRET_NAME:-osac-remote-kubeconfig}"
+        --set-string "aap.configAsCode.remoteClusterKubeconfigSecretKey=${REMOTE_KUBECONFIG_SECRET_KEY:-kubeconfig}"
         --wait --wait-for-jobs --timeout 20m
     )
 }

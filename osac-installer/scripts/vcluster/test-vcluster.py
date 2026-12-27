@@ -1884,6 +1884,20 @@ class VclusterRunTests(VclusterScriptsTest):
         # the --set flags.
         self.assertEqual(aap[aap.rfind("-f "):].split()[1],
                          "values/vcluster-ci/aap.yaml")
+        # The aap release owns the config-as-code Secret, so IT must
+        # carry the remote-cluster kubeconfig wiring install-osac passes
+        # to the osac release: without it the AAP instance groups run
+        # in-vcluster, VM provisioning targets the vcluster, and every
+        # DataVolume discovery fails (the pod spec template renders the
+        # mount only when the secret name is set). The secret itself is
+        # staged later by install-osac; only the NAME rides here.
+        for flag in (
+            "--set-string aap.configAsCode.remoteClusterKubeconfigSecretName=osac-remote-kubeconfig",
+            "--set-string aap.configAsCode.remoteClusterKubeconfigSecretKey=kubeconfig",
+        ):
+            self.assertIn(flag, aap,
+                          "the aap release must wire the remote-cluster "
+                          f"kubeconfig secret into config-as-code: {aap}")
 
     def test_down_tears_down_in_load_bearing_order(self):
         self.out_dir.mkdir(exist_ok=True)

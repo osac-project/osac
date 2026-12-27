@@ -585,9 +585,17 @@ jobs:
           done
           echo "=== Pod descriptions ==="
           kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
-          # The suite's own cleanup exported the Kind cluster's logs next to its module.
+          # The bundled PostgreSQL writes its log to files in the pod, so no container log has it. Only the messages are
+          # kept: the DETAIL and STATEMENT lines can contain the stored data.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c \
+            "grep -hE ' (ERROR|FATAL|PANIC): |waits for [A-Za-z]+ on |LOG:  (checkpoint complete|database system)' \
+            /var/lib/pgsql/data/userdata/log/*.log | tail -n 2000" > it-logs/postgres-errors.log 2>&1 || true
+          # The suite's own cleanup exported the Kind cluster's logs next to its module. It doesn't run when the
+          # installation fails before the suite starts.
           if [ -d fulfillment-service/logs ]; then
             cp -r fulfillment-service/logs it-logs/suite-cluster-logs
+          else
+            kind export logs it-logs/suite-cluster-logs --name osac-dev || true
           fi
       - name: Merge JUnit reports
         if: inputs.kind == 'it-fulfillment-service' && always()

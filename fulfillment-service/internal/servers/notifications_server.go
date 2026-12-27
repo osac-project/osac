@@ -134,7 +134,7 @@ func (b *NotificationsServerBuilder) Build() (result *NotificationsServer, err e
 // List returns notifications visible under tenancy and recipient rules.
 func (s *NotificationsServer) List(ctx context.Context,
 	request *publicv1.NotificationsListRequest) (response *publicv1.NotificationsListResponse, err error) {
-	filter, err := s.listFilterForCaller(ctx, request.GetFilter())
+	filter, err := s.visibilityFilterForCaller(ctx, request.GetFilter())
 	if err != nil {
 		return nil, err
 	}
@@ -175,13 +175,13 @@ func (s *NotificationsServer) List(ctx context.Context,
 	return
 }
 
-// listFilterForCaller scopes List to the caller's own rows. Regular users see
-// only what is addressed to them, including their announcement copies; master
-// announcements are management records, so each admin class sees only the
-// scope it manages — platform admins the platform masters, tenant admins the
-// tenant masters, with tenancy isolation keeping tenant admins inside their
-// tenants.
-func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilter string) (string, error) {
+// visibilityFilterForCaller composes the caller's filter with the clause that scopes a request to
+// the caller's own rows. Regular users see only what is addressed to them, including their
+// announcement copies; master announcements are management records, so each admin class sees only
+// the scope it manages — platform admins the platform masters, tenant admins the tenant masters,
+// with tenancy isolation keeping tenant admins inside their tenants. List and bulk Update share
+// it, so a caller can bulk-update only what they could list.
+func (s *NotificationsServer) visibilityFilterForCaller(ctx context.Context, userFilter string) (string, error) {
 	if userFilter != "" {
 		if err := validateCELSyntax(userFilter); err != nil {
 			return "", grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
@@ -357,9 +357,13 @@ func (s *NotificationsServer) validatePublicCreate(ctx context.Context, object *
 	return nil
 }
 
-// Update changes only allowed fields on inbox items (delegates mask enforcement to private).
+// Update changes only allowed fields on inbox items, or applies the masked change to every
+// notification the filter matches (delegates mask enforcement to private).
 func (s *NotificationsServer) Update(ctx context.Context,
 	request *publicv1.NotificationsUpdateRequest) (response *publicv1.NotificationsUpdateResponse, err error) {
+	if request.GetFilter() != "" {
+		return s.bulkUpdate(ctx, request)
+	}
 	ctx = withPublicAPIView(ctx)
 	if err := validatePublicObjectMetadata(request.GetObject()); err != nil {
 		return nil, err
@@ -428,6 +432,49 @@ func (s *NotificationsServer) Update(ctx context.Context,
 
 	response = &publicv1.NotificationsUpdateResponse{}
 	response.SetObject(updatedPublic)
+	return
+}
+
+// bulkUpdate applies the masked change to every notification the filter matches inside the
+// caller's visibility, and reports the updated count. There is no single object to authorize or
+// return: the composed filter keeps the request inside the rows the caller could list, and the
+// private path reports how many rows changed.
+func (s *NotificationsServer) bulkUpdate(ctx context.Context,
+	request *publicv1.NotificationsUpdateRequest) (response *publicv1.NotificationsUpdateResponse, err error) {
+	if err = validatePublicObjectMetadata(request.GetObject()); err != nil {
+		return nil, err
+	}
+
+	privateNotification := &privatev1.Notification{}
+	if request.GetObject() != nil {
+		err = s.inMapper.Copy(ctx, request.GetObject(), privateNotification)
+		if err != nil {
+			s.logger.ErrorContext(
+				ctx,
+				"Failed to map public notification to private",
+				slog.Any("error", err),
+			)
+			err = publicInputMappingError(err, "failed to process notification")
+			return
+		}
+	}
+
+	filter, err := s.visibilityFilterForCaller(ctx, request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+
+	privateRequest := &privatev1.NotificationsUpdateRequest{}
+	privateRequest.SetObject(privateNotification)
+	privateRequest.SetUpdateMask(request.GetUpdateMask())
+	privateRequest.SetFilter(filter)
+	privateResponse, err := s.delegate.Update(ctx, privateRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	response = &publicv1.NotificationsUpdateResponse{}
+	response.SetCount(privateResponse.GetCount())
 	return
 }
 

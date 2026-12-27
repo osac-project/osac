@@ -18,8 +18,10 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
@@ -221,11 +223,15 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 				ObservedGeneration: pool.Generation, LastTransitionTime: metav1.NewTime(created.Add(5 * time.Minute)),
 			})
 		}
+		var diagnostics []string
+		observationCtx := ctrl.LoggerInto(ctx, funcr.New(func(_, args string) {
+			diagnostics = append(diagnostics, args)
+		}, funcr.Options{}))
 		record := func(objects ...client.Object) *osacv1alpha1.NodeRequestStatus {
 			reconciler.apiReader = fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(objects...).Build()
 			machines := reconciler.listNodePoolMachines(ctx, hcp.Namespace, hc.Spec.InfraID)[client.ObjectKeyFromObject(&pool).String()]
 			Expect(machines).To(HaveLen(2))
-			order.Status.NodeRequests[0].AppliedRelease = reconciler.observeAppliedNodePoolRelease(ctx, hcp.Namespace, &pool, machines, guestNodes)
+			order.Status.NodeRequests[0].AppliedRelease = reconciler.observeAppliedNodePoolRelease(observationCtx, hcp.Namespace, &pool, machines, guestNodes)
 			pools := []hypershiftv1beta1.NodePool{pool}
 			recordUpgradeObservations(order, hc, pools)
 			return &order.Status.NodeRequests[0]
@@ -252,6 +258,29 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 		status = record(newToken, first, second)
 		Expect(status.AppliedRelease.DigestFor(&pool)).To(Equal(digestB))
 		Expect(status.UpgradeObservation.State).To(Equal(osacv1alpha1.UpgradeObservationSucceeded))
+
+		for _, path := range [][]string{
+			{"spec", "bootstrap", "dataSecretName"},
+			{"status", "nodeRef", "name"},
+			{"spec", "providerID"},
+		} {
+			malformed := first.DeepCopy()
+			const rawValue = "synthetic-malformed-value"
+			Expect(unstructured.SetNestedField(malformed.Object, []any{rawValue}, path...)).To(Succeed())
+			diagnostics = nil
+			Expect(record(newToken, malformed, second).AppliedRelease).To(BeNil())
+			Expect(diagnostics).To(ConsistOf(And(
+				ContainSubstring(malformed.GetNamespace()),
+				ContainSubstring(malformed.GetName()),
+				ContainSubstring(strings.Join(path, ".")),
+				Not(ContainSubstring(rawValue)),
+			)))
+
+			unstructured.RemoveNestedField(malformed.Object, path...)
+			diagnostics = nil
+			Expect(record(newToken, malformed, second).AppliedRelease).To(BeNil())
+			Expect(diagnostics).To(BeEmpty())
+		}
 
 		// An interrupted in-place rollout can leave a guest on a different
 		// config even when the NodePool returns to its completed bootstrap hash.

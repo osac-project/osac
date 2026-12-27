@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/hypershift"
 	ckv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -149,11 +150,28 @@ func (r *ClusterOrderReconciler) observeAppliedNodePoolRelease(ctx context.Conte
 	if digest == "" {
 		return nil
 	}
+	log := ctrllog.FromContext(ctx)
 	seen := make(map[string]bool, len(machines))
 	for _, machine := range machines {
-		bootstrap, _, _ := unstructured.NestedString(machine.Object, "spec", "bootstrap", "dataSecretName")
-		nodeName, _, _ := unstructured.NestedString(machine.Object, "status", "nodeRef", "name")
-		providerID, _, _ := unstructured.NestedString(machine.Object, "spec", "providerID")
+		// Accessor errors can include the raw value. Report only the Machine and field.
+		bootstrap, _, err := unstructured.NestedString(machine.Object, "spec", "bootstrap", "dataSecretName")
+		if err != nil {
+			log.Info("Skipping worker release observation for malformed Machine field",
+				"machine", client.ObjectKeyFromObject(machine), "field", "spec.bootstrap.dataSecretName")
+			return nil
+		}
+		nodeName, _, err := unstructured.NestedString(machine.Object, "status", "nodeRef", "name")
+		if err != nil {
+			log.Info("Skipping worker release observation for malformed Machine field",
+				"machine", client.ObjectKeyFromObject(machine), "field", "status.nodeRef.name")
+			return nil
+		}
+		providerID, _, err := unstructured.NestedString(machine.Object, "spec", "providerID")
+		if err != nil {
+			log.Info("Skipping worker release observation for malformed Machine field",
+				"machine", client.ObjectKeyFromObject(machine), "field", "spec.providerID")
+			return nil
+		}
 		created := machine.GetCreationTimestamp()
 		// HyperShift can recreate a token at the same hash. A token created
 		// after any Machine cannot prove what that Machine bootstrapped with.

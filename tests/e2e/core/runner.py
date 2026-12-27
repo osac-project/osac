@@ -60,7 +60,11 @@ def _is_grpcurl_reflection_unavailable(args: Sequence[str], exc: subprocess.Call
 
 
 # A Go client (kubectl, oc, grpcurl, osac) that got no answer from the local resolver.
-_GO_LOOKUP_FAILED = re.compile(r"\blookup \S+ on 127\.0\.0\.1:53: .*(?:connection refused|i/o timeout)[\s\"'\\)}\]]*$")
+# The first lookup error must end the line, so that no other error on it is missed.
+_GO_LOOKUP_FAILED = re.compile(
+    r"^(?:(?!\blookup \S+ on ).)*\blookup \S+ on 127\.0\.0\.1:53: (?:(?:dial|read|write) udp \S+: )?(?:\w+: )?"
+    r"(?:connection refused|i/o timeout)[\s\"'\\)}\]]*$"
+)
 # kubectl ends with this line for a refused lookup too, so it proves nothing on its own.
 _KUBECTL_REFUSED_SUMMARY = re.compile(r"The connection to the server \S+ was refused - did you specify .*")
 

@@ -110,8 +110,8 @@ def test_run_raises_the_original_error_when_the_lookup_keeps_failing(
         ),
         pytest.param(
             ("oc", "get", "pods"),
-            (1, "", f"Unable to connect to the server: {_REFUSED}; permission denied\n"),
-            id="another-error-after-the-lookup",
+            (1, "", f"Unable to connect to the server: {_REFUSED}; permission denied; {_REFUSED}\n"),
+            id="another-error-on-the-same-line",
         ),
         pytest.param(
             ("grpcurl", "h:443", "osac.private.v1.Volumes/Create"),

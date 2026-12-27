@@ -1374,18 +1374,16 @@ jobs:
         else
           EXISTING_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
           if [[ "${EXISTING_DIGEST}" != "${DIGEST}" ]]; then
-            # A full retry rebuilds a different digest. Reuse the original
-            # attempt's digest only when the reusable workflow that runs this
-            # job signed it; any other value is a conflict that must not be
-            # overwritten. Keyless signatures identify the reusable workflow
-            # (the Fulcio SAN), not the caller's workflow_ref, so the identity
-            # is rebuilt from this workflow file and the run's ref.
+            # Full retries can rebuild a different digest from the same source.
+            # The certificate identifies the reusable workflow and records the
+            # triggering commit that prepare checked out before stamping charts.
             SIGNING_IDENTITY="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/osac-build-and-publish.yaml@${GITHUB_REF}"
             if ! cosign verify \
                 --certificate-identity "${SIGNING_IDENTITY}" \
                 --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                --certificate-github-workflow-sha "${GITHUB_SHA:?missing release source commit}" \
                 "${IMAGE_REPO}@${EXISTING_DIGEST}" >/dev/null 2>&1; then
-              echo "::error::${FINAL_REF} resolves to ${EXISTING_DIGEST}, which this reusable workflow did not sign (current build: ${DIGEST})" >&2
+              echo "::error::Cannot verify ${EXISTING_DIGEST} at ${FINAL_REF} for ${SIGNING_IDENTITY} and source commit ${GITHUB_SHA}" >&2
               exit 1
             fi
             echo "Reusing signed digest ${EXISTING_DIGEST} from the existing ${VERSION} tag" >> "$GITHUB_STEP_SUMMARY"

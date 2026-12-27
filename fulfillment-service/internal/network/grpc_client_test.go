@@ -110,6 +110,50 @@ var _ = Describe("gRPC client", func() {
 		Expect(response.Status).To(Equal(healthpb.HealthCheckResponse_SERVING))
 	})
 
+	It("Connects to localhost when the DNS server doesn't answer", func() {
+		// Replace the resolver used by the gRPC library with one whose DNS server never answers. The localhost name
+		// is still resolved, because that comes from the hosts file.
+		original := net.DefaultResolver
+		DeferCleanup(func() {
+			net.DefaultResolver = original
+		})
+		net.DefaultResolver = &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}
+
+		// Create and start a gRPC server with the health service:
+		listener, err := net.Listen("tcp", "localhost:0")
+		Expect(err).ToNot(HaveOccurred())
+		server := grpc.NewServer()
+		healthpb.RegisterHealthServer(server, health.NewServer())
+		go func() {
+			defer GinkgoRecover()
+			_ = server.Serve(listener)
+		}()
+		DeferCleanup(server.Stop)
+		_, port, err := net.SplitHostPort(listener.Addr().String())
+		Expect(err).ToNot(HaveOccurred())
+
+		// Create the client:
+		client, err := NewGrpcClient().
+			SetLogger(logger).
+			SetAddress(net.JoinHostPort("localhost", port)).
+			SetPlaintext(true).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(client.Close)
+
+		// The health probes of the service use this same timeout:
+		probeCtx, probeCancel := context.WithTimeout(ctx, time.Second)
+		defer probeCancel()
+		_, err = healthpb.NewHealthClient(client).Check(probeCtx, &healthpb.HealthCheckRequest{})
+		Expect(err).ToNot(HaveOccurred())
+	})
+
 	It("Can connect to a real gRPC server using TLS", func() {
 		// Create a test gRPC server with TLS and a random port
 		tcpListener, err := net.Listen("tcp", "127.0.0.1:0")

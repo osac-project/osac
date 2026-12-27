@@ -618,10 +618,11 @@ class GRPCClient:
         template: str,
         published: bool = True,
         fields: dict[str, Any] | None = None,
+        tenant: str | None = None,
         api: str = PUBLIC_API,
     ) -> str:
         obj: dict[str, Any] = {
-            "metadata": {"name": name},
+            "metadata": _metadata(name=name, tenant=tenant),
             "title": name,
             "template": {"name": template, "shared": True},
             "published": published,

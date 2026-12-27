@@ -18,7 +18,7 @@ import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-fil
 import { type Cluster, type ClusterVersion, ClusterVersions, Clusters } from '@osac/types';
 import { type CelFilter } from '@osac/ui-components/api/cel';
 import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
-import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
+import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/components/Cluster/cluster-versions';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';

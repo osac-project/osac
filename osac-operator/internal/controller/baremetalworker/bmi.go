@@ -73,6 +73,9 @@ func (c bareMetalWorkerClient) Delete(ctx context.Context, id string) error {
 
 func (c bareMetalWorkerClient) buildBMICreateRequest(params workerCreateParams) (*privatev1.BareMetalInstance, error) {
 	co, cluster, nodeSet := params.Order, params.Cluster, params.NodeRequest
+	if cluster == nil || cluster.GetMetadata().GetTenant() == "" {
+		return nil, fmt.Errorf("stored Cluster has no owner tenant")
+	}
 	labels := map[string]string{clusterOrderLabel: co.Name}
 	annotations := map[string]string{
 		ownerReferenceAnnotation: fmt.Sprintf("ClusterOrder/%s", co.Name),

@@ -17,7 +17,6 @@ import { type AddOnOperator, AddOnOperators, ClusterVersions } from '@osac/types
 
 import { cel } from '../../api/cel';
 import { useGetResource, useListResource } from '../../api/use-resource';
-import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../../api/v1/cluster-versions';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import AddOnOperatorPicker from '../AddOnOperator/AddOnOperatorPicker';
@@ -29,6 +28,7 @@ import {
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
 import { useOperatorSelectionMetadata } from '../AddOnOperator/useOperatorSelectionMetadata';
+import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../Cluster/cluster-versions';
 import DebounceSearchInput from '../Primitives/DebounceSearchInput';
 
 interface AddOnOperatorFieldProps {

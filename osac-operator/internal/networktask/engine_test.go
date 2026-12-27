@@ -1083,6 +1083,88 @@ func TestTargetDeletingCancelsRunningJob(t *testing.T) {
 	}
 }
 
+func TestSupersessionWaitsForTerminalJobsEvenAfterIntentChanges(t *testing.T) {
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	req := fabricReq(CreateSubnet)
+	original := h.run("s1", req).Entry
+	h.aap.finish(original.JobID, "running", "", "")
+	duplicateID := strconv.Itoa(h.aap.addJob(h.engine.label(h.get("s1"), req, original.Attempt), "running"))
+
+	req.Supersede = func(*aap.Job) bool { return true }
+	if out := h.run("s1", req); out.Entry.State != v1alpha1.NetworkJobStateRunning {
+		t.Fatalf("superseded job must remain running until AAP confirms completion: %+v", out.Entry)
+	}
+	if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != original.JobID {
+		t.Fatalf("expected cancellation of %s, got %v", original.JobID, h.aap.cancelled)
+	}
+
+	// Restart the engine and remove the supersession predicate, as when the
+	// desired strategy changes after cancellation has already been requested.
+	h.engine = New(h.client, h.client, h.aap, h.engine.cfg).WithClock(h.clock)
+	req.Supersede = nil
+	h.aap.finish(original.JobID, "failed", "", "")
+	if out := h.run("s1", req); out.Entry.State != v1alpha1.NetworkJobStateRunning || len(h.aap.launches) != 1 {
+		t.Fatalf("duplicate job must prevent a new launch: %+v, launches %d", out.Entry, len(h.aap.launches))
+	}
+	if len(h.aap.cancelled) != 2 || h.aap.cancelled[1] != duplicateID {
+		t.Fatalf("expected cancellation of duplicate %s, got %v", duplicateID, h.aap.cancelled)
+	}
+
+	h.aap.finish(duplicateID, "canceled", "", "")
+	if out := h.run("s1", req); out.Entry.State != v1alpha1.NetworkJobStateCancelled || out.Entry.LastFailure != nil {
+		t.Fatalf("superseded attempt must end without a provisioning failure: %+v", out.Entry)
+	}
+	if out := h.run("s1", req); out.Entry.Attempt != original.Attempt+1 || len(h.aap.launches) != 2 {
+		t.Fatalf("expected a single replacement attempt: %+v, launches %d", out.Entry, len(h.aap.launches))
+	}
+}
+
+func TestStopWaitsForLateVisibleAlwaysJob(t *testing.T) {
+	h := newHarness(t, computeInstanceObj("ci"))
+	req := computeInstanceReq()
+	h.aap.launchErr = errors.New("response lost")
+	start := h.runComputeInstance("ci", req)
+	if start.Entry.JobID != "" || start.Entry.Attempt != 1 {
+		t.Fatalf("expected an unresolved Always attempt: %+v", start.Entry)
+	}
+
+	req.HoldLaunch = true
+	req.Supersede = func(*aap.Job) bool { return true }
+	h.clock.Step(LostLaunchTimeout)
+	held := h.runComputeInstance("ci", req)
+	if held.Entry.State != v1alpha1.NetworkJobStateCancelled || held.Entry.JobID != "" {
+		t.Fatalf("expected an expired launch reservation: %+v", held.Entry)
+	}
+
+	oldLabel := h.engine.label(h.getComputeInstance("ci"), req, start.Entry.Attempt)
+	oldID := h.aap.addJobWithVars(oldLabel, "running", map[string]any{
+		"resource": map[string]any{"spec": map[string]any{"runStrategy": "Always"}},
+	})
+
+	req.HoldLaunch = false
+	req.Vars = map[string]any{
+		"resource": map[string]any{"spec": map[string]any{"runStrategy": "Halted"}},
+	}
+	h.aap.launchErr = nil
+	out := h.runComputeInstance("ci", req)
+	if out.Entry.Attempt != start.Entry.Attempt || len(h.aap.launches) != 1 {
+		t.Fatalf("replacement attempt %d launched while prior Always job %d was running", out.Entry.Attempt, oldID)
+	}
+	if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(oldID) {
+		t.Fatalf("expected cancellation of %d, got %v", oldID, h.aap.cancelled)
+	}
+
+	// AAP accepting cancellation does not mean the job has ended.
+	if out := h.runComputeInstance("ci", req); out.Entry.Attempt != start.Entry.Attempt || len(h.aap.launches) != 1 {
+		t.Fatalf("replacement launched before cancellation completed: %+v", out.Entry)
+	}
+	h.aap.finish(strconv.Itoa(oldID), "canceled", "", "")
+	out = h.runComputeInstance("ci", req)
+	if out.Entry.Attempt != start.Entry.Attempt+1 || len(h.aap.launches) != 2 {
+		t.Fatalf("expected one replacement after the old job ended: %+v, launches %d", out.Entry, len(h.aap.launches))
+	}
+}
+
 func TestNotStartedCancelSurvivesRestart(t *testing.T) {
 	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
 	h.run("s1", fabricReq(CreateSubnet))
@@ -1625,5 +1707,33 @@ func TestProvisionDeleteClearsCancelledReservationFailure(t *testing.T) {
 	done, _, err = h.engine.CancelForDelete(h.ctx, ci, req.Kind)
 	if err != nil || !done || h.getComputeInstance("ci").ResourceVersion != version {
 		t.Fatalf("unchanged deletion wrote status: done=%v err=%v", done, err)
+	}
+}
+
+func TestLaunchAddsTheHubOfAStandaloneKubernetesManager(t *testing.T) {
+	ref := &v1alpha1.NetworkManagerRef{Name: "k8s_only", AnsibleRole: "osac.templates.k8s_only", Cluster: "hub-a"}
+	req := Request{Task: CreateSubnet, Manager: v1alpha1.NetworkJobManagerKubernetes, ManagerRef: ref,
+		Kind: "Subnet", Vars: map[string]any{"resource": map[string]any{"id": "s1"}}}
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	h.run("s1", req)
+	vars := h.aap.last().ExtraVars["osac_job_vars"].(map[string]any)
+	cluster, ok := vars["cluster"].(map[string]any)
+	if !ok || cluster["id"] != "hub-a" {
+		t.Fatalf("cluster var %v", vars["cluster"])
+	}
+	if manager := vars["manager"].(map[string]any); manager["ansible_role"] != "osac.templates.k8s_only" {
+		t.Fatalf("manager var %v", manager)
+	}
+}
+
+func TestLaunchOmitsTheHubWithoutACluster(t *testing.T) {
+	ref := &v1alpha1.NetworkManagerRef{Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn"}
+	req := Request{Task: CreateSubnet, Manager: v1alpha1.NetworkJobManagerKubernetes, ManagerRef: ref,
+		Kind: "Subnet", Vars: map[string]any{"resource": map[string]any{"id": "s1"}}}
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	h.run("s1", req)
+	vars := h.aap.last().ExtraVars["osac_job_vars"].(map[string]any)
+	if _, ok := vars["cluster"]; ok {
+		t.Fatalf("unexpected cluster var %v", vars["cluster"])
 	}
 }

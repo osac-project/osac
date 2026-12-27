@@ -249,6 +249,9 @@ func roleMutationGrants(ctx context.Context, tenant string) (*authz.Grants, erro
 }
 
 func checkRoleMutationTenant(ctx context.Context, tenant string) error {
+	if tenant == auth.SystemTenant && auth.AllowsSystemRoleBindingMutation(ctx) {
+		return nil
+	}
 	if tenant == auth.SharedTenant || tenant == auth.SystemTenant ||
 		!auth.SubjectFromContext(ctx).Tenants.Contains(tenant) {
 		return grpcstatus.Error(grpccodes.PermissionDenied, "role mutation is not authorized in the target tenant")

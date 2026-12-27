@@ -1,0 +1,25 @@
+{{- if eq (.Values.global.networking.k8sManager | default "") "k8s_only" }}
+{{/*
+Registration of OSAC's standalone k8s_only Kubernetes Manager (network manager
+contract section 4.2). It is the only manager of the Kubernetes-only profile:
+no Fabric Manager registration is rendered for it. Its ansible_role uses the
+generic task contract, it declares fabric_manager_required: false so the
+operator resolves it without a Fabric Manager, and egress_guard_required: true
+so NetworkClass.status.egressGuardRequired is recorded. It pairs with no
+network_type. It is immutable; only metadata (Helm labels) changes on upgrade.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-network-k8s-manager-k8s-only
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+    osac.openshift.io/network-k8s-manager: "true"
+immutable: true
+data:
+  name: k8s_only
+  ansible_role: osac.templates.k8s_only
+  fabric_manager_required: "false"
+  egress_guard_required: "true"
+{{- end }}

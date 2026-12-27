@@ -22,12 +22,17 @@
   ansible.builtin.set_fact:
     _vast_view_policy_name: "osac-{{ tenant_name }}-{{ _vast_vp_protocol }}"
 
+# VAST squashes root by default. KubeVirt's virt-launcher runs qemu as a non-root
+# user and must chown the disk image before boot, which a squashed root cannot do
+# ("Failed to change ownership of HostDisk ... operation not permitted").
 - name: Create per-tenant view policy for {{ _vast_vp_protocol }}
   vastdata.vms.viewpolicies:
     vms: "{{ _vast_vms_conn }}"
     name: "{{ _vast_view_policy_name }}"
     flavor: NFS
     tenant_id: "{{ _vast_tenant_id }}"
+    nfs_no_squash: "{{ vast_storage_nfs_no_squash_clients }}"
+    nfs_root_squash: []
     state: present
   register: _vast_view_policy_result
   no_log: true

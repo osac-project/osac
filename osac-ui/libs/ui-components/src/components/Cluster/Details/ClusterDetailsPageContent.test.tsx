@@ -201,8 +201,9 @@ describe('ClusterDetailsPageContent', () => {
     expect(screen.getByText('Created')).toBeInTheDocument();
     expect(container.querySelector('time')).toHaveAttribute('datetime', '2025-01-01T00:00:00.000Z');
     expect(screen.getByText('4.17.0')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
-    expect(screen.getByText('Upgrade eligibility is unavailable.')).toBeInTheDocument();
+    const upgrade = screen.getByRole('button', { name: 'Upgrade cluster' });
+    expect(upgrade).toHaveAttribute('aria-disabled', 'true');
+    expect(upgrade).toHaveAccessibleDescription('Upgrade eligibility is unavailable.');
     const networking = screen.getByRole('grid', { name: 'Cluster network attachment' });
     expect(within(networking).getByRole('cell', { name: 'tenant-subnet' })).toBeInTheDocument();
     expect(within(networking).getByRole('cell', { name: 'tenant-security' })).toBeInTheDocument();

@@ -29,6 +29,7 @@ type Props = {
 export type MapInventory = {
   /** Absent until they have been read; a failed reload keeps the last ones. */
   clusters?: FleetCluster[];
+  clustersByName: ReadonlyMap<string, FleetCluster | undefined>;
   loaded: boolean;
   error?: Error;
   /** When the console last read them (ms since the epoch). */
@@ -103,7 +104,13 @@ export const GridPage: React.FC<Props> = ({ map, models, title = 'AI grid', load
         {!map.loaded
           ? loadingContent
           : map.clusters && (
-              <GridFleetView clusters={map.clusters} models={modelInventory} modelsError={modelsError} tiles={tiles} />
+              <GridFleetView
+                clusters={map.clusters}
+                clustersByName={map.clustersByName}
+                models={modelInventory}
+                modelsError={modelsError}
+                tiles={tiles}
+              />
             )}
       </Stack>
     </PageStateSection>

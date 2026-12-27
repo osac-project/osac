@@ -252,9 +252,9 @@ describe('buildClusterCreatePayload — locked catalog fields', () => {
     expect(buildClusterCreatePayload(values).spec).not.toHaveProperty('addOnOperators');
 
     values.spec.addOnOperators.locked = false;
-    expect(buildClusterCreatePayload(values).spec?.addOnOperators).toEqual([
-      { id: 'gpu', name: 'gpu', tenant: 'shared', project: 'platform' },
-    ]);
+    expect(buildClusterCreatePayload(values).spec?.addOnOperators).toEqual({
+      items: [{ id: 'gpu', name: 'gpu', tenant: 'shared', project: 'platform' }],
+    });
   });
 
   it('omits a locked version so the catalog policy can apply it', () => {

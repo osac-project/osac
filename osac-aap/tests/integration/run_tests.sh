@@ -32,9 +32,16 @@ export ANSIBLE_LOCALHOST_WARNING=False
 # rather than the system interpreter discovered by local-connection hosts.
 ANSIBLE_PYTHON_INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"
 run_ansible_playbook() {
-  uv run ansible-playbook \
-    -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" \
-    "$@"
+  case "$1" in
+    targets/compute_instance_create/tasks/baseline.yml|targets/compute_instance_create/tasks/overrides.yml|targets/compute_instance_create/tasks/volume_id_annotations.yml|targets/compute_instance_create/tasks/sysprep_secret_copy.yml|targets/compute_instance_with_gpu_create/tasks/baseline.yml)
+      "${ANSIBLE_PYTHON_INTERPRETER}" "${SCRIPT_DIR}/common/run_compute_instance_fixture.py" \
+        -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" "$@"
+      ;;
+    *)
+      uv run ansible-playbook \
+        -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" "$@"
+      ;;
+  esac
 }
 
 run_storage_provider_test() {

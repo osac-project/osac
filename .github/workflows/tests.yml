@@ -59,7 +59,7 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ""
       test_suites:
-        description: Optional space-separated CaaS suites to run
+        description: Optional space-separated CaaS suites (cluster, networking, shared, bmaas, vmaas)
         required: false
         type: string
         default: ""
@@ -204,6 +204,9 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      - name: Prepare CaaS CRDs
+        if: inputs.kind == 'caas-unit'
+        uses: $/.github/actions/prepare-caas-crds
       - uses: ./.github/actions/setup-go
         if: inputs.kind == 'caas-unit'
         with:
@@ -225,6 +228,9 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Prepare CaaS CRDs
+        if: inputs.kind == 'it-caas'
+        uses: $/.github/actions/prepare-caas-crds
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-caas'
         # Best effort: only the prepull step uses this checkout, and it warns
@@ -307,7 +313,7 @@ jobs:
         run: |
           make -C tests/integration/caas run \
             EXTRA_VALUES="${EXTRA_VALUES}" \
-            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking shared bmaas}" \
             GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()

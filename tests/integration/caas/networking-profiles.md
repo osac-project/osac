@@ -10,17 +10,17 @@ Kubernetes Manager; CaaS and BMaaS remain enabled for its smoke test.
 ```sh
 # Default environment: networking provisioning is disabled.
 make -C tests/integration/caas prepare
-make -C tests/integration/caas run
+make -C tests/integration/caas run TEST_SUITES="cluster networking shared bmaas"
 
 # Netris-enabled smoke environment.
 make -C tests/integration/caas destroy
 make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/netris.yaml
-make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TEST_SUITES=networking
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TEST_SUITES="networking bmaas"
 
 # AgentlessNet-enabled smoke environment.
 make -C tests/integration/caas destroy
 make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/agentless-net.yaml
-make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES=networking
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES="networking shared bmaas"
 ```
 
 Preparation generates one random test password per Kind cluster and stores it
@@ -31,15 +31,29 @@ Use a fresh Kind cluster when changing the networking configuration because the
 installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
 as part of the environment; `run` exercises the selected configuration through
 the networking Ginkgo suite. The default run also checks that disabled
-provisioning creates tenant defaults without AWX manager jobs.
+provisioning creates tenant defaults without AWX manager jobs. The standard
+runner accepts `cluster`, `networking`, `shared`, `bmaas`, and `vmaas`;
+`make run` passes the Ginkgo label filter to every selected package. Consumer
+cases use the installed NetworkClass to skip profiles they do not support.
 
 Pull-request CI invokes the existing `it-caas` workflow with Docker for the
 default regression and for each networking override. The two enabled runs
 select the `networking-smoke` spec. The suite checks manager dispatch, AWX job
-execution, fake provider state, and natural resource cleanup. A passing smoke
-run is not BMaaS, VMaaS, or managed-CaaS lifecycle evidence; those checks belong
-to the corresponding service designs. The complete service-by-manager matrix
-gate is tracked by [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
+execution, fake provider state, and natural resource cleanup. The Netris run
+also selects BMaaS consumer coverage; the AgentlessNet run selects shared and
+BMaaS consumer coverage. The Netris CI job selects `networking`, `bmaas`,
+`shared`, and `vmaas`, so VMaaS and cross-service coverage run on the supported
+Netris + `cudn_evpn` profile. Those specs wait up to two minutes for the tenant
+`caas-it-compute-tier` StorageClass mapping and fail with an actionable error
+if it is unavailable. The complete
+service-by-manager matrix gate is tracked by
+[OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
+
+### Consumer suites (OSAC-7924)
+
+Consumer coverage uses the same `make run` entrypoint as the cluster and
+networking suites. Scenario identifiers are attached to test reports for
+diagnostics; they do not control profile or suite selection.
 
 ## Fixture boundaries
 
@@ -52,6 +66,9 @@ gate is tracked by [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
   provider records by the API IDs of the tenant they create and delete.
 - The local CUDN and VTEP APIs and simulator provide the status boundary needed
   by the test. They do not run OVN traffic or prove VTEP dataplane allocation.
+- For VMaaS consumer coverage, the thin virt simulator synthesizes a Running
+  VMI with a tenant address from the Subnet overlay range. It does not provide
+  a KubeVirt control plane or model guest dataplane.
 - The external IP pool seeded during preparation is a prerequisite for tenant
   default networking. Its readiness is not lifecycle evidence.
 

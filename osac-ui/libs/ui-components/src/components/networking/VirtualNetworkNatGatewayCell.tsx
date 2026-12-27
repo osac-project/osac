@@ -1,6 +1,6 @@
 import { Content } from '@patternfly/react-core';
 
-import type { NatGatewayWithAddress } from '@osac/ui-components/api/v1/networking';
+import type { NatGatewayWithAddress } from '@osac/ui-components/components/networking/networking';
 
 interface VirtualNetworkNatGatewayCellProps {
   natGatewayWithAddress?: NatGatewayWithAddress;

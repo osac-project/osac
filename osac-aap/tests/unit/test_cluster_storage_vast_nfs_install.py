@@ -43,6 +43,10 @@ if MODULE == "k8s":
     done(result=p.get("definition") or {})
 
 kind = p.get("kind")
+if (kind, p.get("namespace"), name) == ("ClusterOrder", "osac", "order-1"):
+    done(resources=[{"metadata": {"uid": "uid-1"}}])
+if (kind, p.get("namespace"), name) == ("Tenant", "osac", "tenant-a"):
+    done(resources=[{"metadata": {"uid": "tenant-uid-1"}}])
 ready = {"desiredNumberScheduled": 1, "numberReady": 1, "numberAvailable": 1,
          "updatedNumberScheduled": 1, "observedGeneration": 1}
 if kind == "CSIDriver":
@@ -64,10 +68,16 @@ done(resources=[])
 NFS_TIER = {"name": "gold", "protocol": "nfs", "provider": "vast", "backend_id": "be-vast"}
 OTHER_TIER = {"name": "silver", "protocol": "block", "provider": "netapp", "backend_id": "be-netapp"}
 GUEST_VALUES = {"mode": "guestNode", "image": {"tag": "lab"}}
+CHARTS = {
+    "OSAC_CSI_DRIVER_CHART_REF": "oci://registry.example.com/osac-csi-driver-chart",
+    "OSAC_CSI_DRIVER_CHART_VERSION": "1.2.3",
+    "OSAC_CSI_BACKENDS_CHART_REF": "oci://registry.example.com/osac-csi-backends-chart",
+    "OSAC_CSI_BACKENDS_CHART_VERSION": "1.2.4",
+}
 
 
 def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(), helm_fails=(),
-                 unavailable=()):
+                 unavailable=(), charts=None):
     """Run the playbook for a ClusterOrder; return (rc, output, recorded calls)."""
     modules = tmp_path / "ansible_collections/kubernetes/core/plugins/modules"
     modules.mkdir(parents=True)
@@ -75,7 +85,9 @@ def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(),
         (modules / f"{module}.py").write_text(f'MODULE = "{module}"\n' + STUB)
     capture = tmp_path / "calls.jsonl"
     capture.touch()
-    extra = {"osac_job_vars": {
+    extra = {"osac_storage_tenant": {"metadata": {
+        "name": "tenant-a", "namespace": "osac", "uid": "tenant-uid-1",
+    }}, "osac_job_vars": {
         "resource": {
             "kind": "ClusterOrder",
             "metadata": {
@@ -87,7 +99,8 @@ def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(),
         "admin_kubeconfig": "apiVersion: v1\n",
         "storage_tier_definitions": tiers,
     }}
-    env = os.environ.copy()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OSAC_CSI_")}
+    env.update(CHARTS if charts is None else charts)
     env.update({
         "ANSIBLE_COLLECTIONS_PATH": f"{tmp_path}:{OSAC_AAP / 'collections'}:{OSAC_AAP / 'vendor'}",
         "OSAC_MODULE_CAPTURE": str(capture),
@@ -161,6 +174,30 @@ def test_waits_only_for_the_vast_nfs_controller(tmp_path):
 
     assert rc == 0, output
     assert storage_classes(calls) == ["osac-tenant-a-gold"]
+
+
+def test_installs_the_charts_named_by_the_environment(tmp_path):
+    rc, output, calls = run_playbook(tmp_path, [NFS_TIER])
+
+    assert rc == 0, output
+    charts = {c["params"]["release_name"] if c["params"].get("release_name") else c["params"]["name"]:
+              (c["params"]["chart_ref"], c["params"]["chart_version"])
+              for c in calls if c["module"] == "helm"}
+    assert charts == {
+        "osac-csi-backends": (CHARTS["OSAC_CSI_BACKENDS_CHART_REF"], "1.2.4"),
+        "osac-csi-node": (CHARTS["OSAC_CSI_DRIVER_CHART_REF"], "1.2.3"),
+    }
+
+
+@pytest.mark.parametrize("missing", ["OSAC_CSI_DRIVER_CHART_VERSION", "OSAC_CSI_BACKENDS_CHART_VERSION"])
+def test_fails_without_a_chart_version(tmp_path, missing):
+    charts = {k: v for k, v in CHARTS.items() if k != missing}
+    rc, output, calls = run_playbook(tmp_path, [NFS_TIER, OTHER_TIER], charts=charts)
+
+    assert rc != 0
+    assert missing in output
+    assert [c for c in calls if c["module"] == "helm"] == []
+    assert storage_classes(calls) == ["osac-tenant-a-silver"]
 
 
 def test_installs_nothing_without_a_vast_nfs_tier(tmp_path):

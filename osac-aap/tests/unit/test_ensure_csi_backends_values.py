@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
@@ -175,6 +176,12 @@ class TestEnsureCSIBackendsValues(unittest.TestCase):
             run_ensure_csi_backends(["vast"], vast_protocols={"nfs": {"enabled": True}}, prior_values=prior),
         )
         self.assertEqual(values["vast"]["config"], {"vmsHost": "vms.example"})
+
+    def test_vast_validate_certs_sets_verify_ssl_and_keeps_the_rest(self):
+        prior = {"vast": {"enabled": True, "config": {"vmsHost": "vms.example", "verifySsl": "true"}}}
+        with mock.patch.dict(os.environ, {"VAST_VALIDATE_CERTS": "false"}):
+            values = helm_values(run_ensure_csi_backends(["vast"], prior_values=prior))
+        self.assertEqual(values["vast"]["config"], {"vmsHost": "vms.example", "verifySsl": "false"})
 
     def test_disabled_request_still_enables_block(self):
         calls = run_ensure_csi_backends(["vast"], vast_protocols={"nfs": {"enabled": False}})

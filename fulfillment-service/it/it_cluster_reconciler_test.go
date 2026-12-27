@@ -223,9 +223,11 @@ var _ = Describe("Cluster reconciler", Label("area:caas"), func() {
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets:          nodeSets,
-					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
-					},
+					AddOnOperators: publicv1.AddOnOperatorReferenceList_builder{
+						Items: []*publicv1.AddOnOperatorReference{
+							publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
+						},
+					}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},
@@ -323,9 +325,11 @@ var _ = Describe("Cluster reconciler", Label("area:caas"), func() {
 				Spec: publicv1.ClusterSpec_builder{
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
-					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
-					},
+					AddOnOperators: publicv1.AddOnOperatorReferenceList_builder{
+						Items: []*publicv1.AddOnOperatorReference{
+							publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
+						},
+					}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},

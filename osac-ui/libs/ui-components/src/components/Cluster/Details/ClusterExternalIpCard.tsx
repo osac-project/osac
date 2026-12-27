@@ -28,9 +28,9 @@ import type { ExternalIPAttachment } from '@osac/types';
 
 import ClusterExternalIpAttachmentStatusLabel from './ClusterExternalIpAttachmentStatusLabel';
 import { useListResource } from '../../../api/use-resource';
-import { clusterAttachmentFilter } from '../../../api/v1/external-ip-data';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
+import { clusterAttachmentFilter } from '../../ExternalIp/external-ip-data';
 import QueryErrorState from '../../Resource/QueryErrorState';
 
 export interface ClusterEndpointAttachments {

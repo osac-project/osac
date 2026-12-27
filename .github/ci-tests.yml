@@ -94,26 +94,25 @@
 - id: Integration test (CaaS)
   group: integration
   kind: it-caas
-  timeout: 180  # Kind setup, local image builds and both integration suites
+  timeout: 240  # Kind setup, local image builds and selected integration suites
   artifact_suffix: -caas-default
+  test_suites: cluster networking shared bmaas
   filters: [integration-tests-caas]
 - id: Integration test (CaaS networking / Netris)
   group: integration
   kind: it-caas
-  timeout: 120
+  timeout: 240  # Networking, BMaaS, VMaaS, and cross-service consumer coverage.
   artifact_suffix: -caas-netris
   extra_values: values/networking/netris.yaml
-  test_suites: networking
-  ginkgo_label_filter: "caas-it && networking-smoke"
+  test_suites: networking bmaas shared vmaas
   filters: [integration-tests-caas]
 - id: Integration test (CaaS networking / AgentlessNet)
   group: integration
   kind: it-caas
-  timeout: 120
+  timeout: 240  # Networking smoke plus shared and BMaaS consumer coverage.
   artifact_suffix: -caas-agentless-net
   extra_values: values/networking/agentless-net.yaml
-  test_suites: networking
-  ginkgo_label_filter: "caas-it && networking-smoke"
+  test_suites: networking shared bmaas
   filters: [integration-tests-caas]
 - id: Integration test (fulfillment-service)
   group: integration

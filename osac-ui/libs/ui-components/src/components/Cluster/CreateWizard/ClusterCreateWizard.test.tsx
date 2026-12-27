@@ -317,8 +317,8 @@ describe('ClusterCreateWizard', () => {
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(onClusterCreate.mock.calls[0][0].object?.spec).toMatchObject({
       catalogItem: { id: lockedCatalogItem.id },
-      addOnOperators: [],
     });
+    expect(onClusterCreate.mock.calls[0][0].object?.spec).not.toHaveProperty('addOnOperators');
   });
 
   it('replaces editable defaults with the complete final choice on Review and Create', async () => {
@@ -345,8 +345,11 @@ describe('ClusterCreateWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(
-      (onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] })
-        .addOnOperators,
+      (
+        onClusterCreate.mock.calls[0][0].object?.spec as {
+          addOnOperators: { items: { id: string }[] };
+        }
+      ).addOnOperators.items,
     ).toMatchObject([{ id: 'alt', name: 'alt', tenant: 'shared', project: 'platform' }]);
   });
 
@@ -378,8 +381,10 @@ describe('ClusterCreateWizard', () => {
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(
       (
-        onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
-      ).addOnOperators.map((reference) => reference.id),
+        onClusterCreate.mock.calls[0][0].object?.spec as {
+          addOnOperators: { items: { id: string }[] };
+        }
+      ).addOnOperators.items.map((reference) => reference.id),
     ).toEqual(['metrics']);
   });
 
@@ -484,8 +489,10 @@ describe('ClusterCreateWizard', () => {
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(
       (
-        onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
-      ).addOnOperators.map((ref) => ref.id),
+        onClusterCreate.mock.calls[0][0].object?.spec as {
+          addOnOperators: { items: { id: string }[] };
+        }
+      ).addOnOperators.items.map((ref) => ref.id),
     ).toEqual(['metrics']);
   });
 
@@ -524,8 +531,10 @@ describe('ClusterCreateWizard', () => {
     await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
     expect(
       (
-        onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
-      ).addOnOperators.map((ref) => ref.id),
+        onClusterCreate.mock.calls[0][0].object?.spec as {
+          addOnOperators: { items: { id: string }[] };
+        }
+      ).addOnOperators.items.map((ref) => ref.id),
     ).toEqual(['operator-10']);
   });
 

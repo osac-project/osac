@@ -37,61 +37,11 @@ type ResourceStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// CUDN is the small typed API shape needed to watch OVN CUDNs and report status.
-type CUDN struct {
-	metav1.TypeMeta   `               json:",inline"`
-	metav1.ObjectMeta `               json:"metadata,omitzero"`
-	Spec              CUDNSpec       `json:"spec,omitzero"`
-	Status            ResourceStatus `json:"status,omitzero"`
-}
+// CUDN aliases the shared Kubernetes resource shape used by OVN and VM simulation.
+type CUDN = kube.CUDN
 
-// CUDNSpec describes the provider field needed to select EVPN resources.
-type CUDNSpec struct {
-	Network CUDNNetworkSpec `json:"network,omitzero"`
-}
-
-// CUDNNetworkSpec contains the selected transport for a user-defined network.
-type CUDNNetworkSpec struct {
-	Transport string `json:"transport,omitempty"`
-}
-
-// DeepCopyObject returns a detached CUDN copy for Kubernetes clients.
-func (object *CUDN) DeepCopyObject() runtime.Object {
-	if object == nil {
-		return nil
-	}
-
-	copy := *object
-	object.DeepCopyInto(&copy.ObjectMeta)
-	copy.Status.Conditions = append([]metav1.Condition(nil), object.Status.Conditions...)
-
-	return &copy
-}
-
-// CUDNList is the list shape registered for the CUDN API.
-type CUDNList struct {
-	metav1.TypeMeta `       json:",inline"`
-	metav1.ListMeta `       json:"metadata,omitzero"`
-	Items           []CUDN `json:"items"`
-}
-
-// DeepCopyObject returns a detached CUDN list for Kubernetes clients.
-func (list *CUDNList) DeepCopyObject() runtime.Object {
-	if list == nil {
-		return nil
-	}
-
-	copy := *list
-
-	copy.ListMeta = *list.DeepCopy()
-
-	copy.Items = make([]CUDN, len(list.Items))
-	for index := range list.Items {
-		copy.Items[index] = *list.Items[index].DeepCopyObject().(*CUDN)
-	}
-
-	return &copy
-}
+// CUDNList aliases the shared Kubernetes list shape used by OVN and VM simulation.
+type CUDNList = kube.CUDNList
 
 // VTEP is the small typed API shape needed to watch and accept the configured VTEP.
 type VTEP struct {

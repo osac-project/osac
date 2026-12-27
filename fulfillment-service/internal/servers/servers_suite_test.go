@@ -44,6 +44,28 @@ func jwtSubjectContext(ctx context.Context, subject *auth.Subject) context.Conte
 	return auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, subject), "jwt")
 }
 
+func queryChangeActors(ctx context.Context, table, operation, objectID string) [][]byte {
+	GinkgoHelper()
+	tx, err := database.TxFromContext(ctx)
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	rows, err := tx.Query(ctx, `
+		select actor from changes
+		where "table" = $1 and op = $2 and data->>'id' = $3
+		order by id
+	`, table, operation, objectID)
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	defer rows.Close()
+
+	var actors [][]byte
+	for rows.Next() {
+		var actor []byte
+		ExpectWithOffset(1, rows.Scan(&actor)).To(Succeed())
+		actors = append(actors, actor)
+	}
+	ExpectWithOffset(1, rows.Err()).ToNot(HaveOccurred())
+	return actors
+}
+
 var (
 	ctx         context.Context
 	ctrl        *gomock.Controller

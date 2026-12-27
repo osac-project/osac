@@ -104,10 +104,45 @@ func RequireClean(
 	connection grpc.ClientConnInterface,
 	tenantID string,
 ) {
+	abortIfDirty(ctx, environment, CheckCleanEnvironment(ctx, environment, inventory, executions, connection, tenantID))
+}
+
+// RequireCleanBMaaS audits the bare-metal workload without requiring CaaS APIs.
+func RequireCleanBMaaS(
+	ctx context.Context,
+	environment *harness.Environment,
+	inventory harness.Inventory,
+	executions *awx.Installation,
+	connection grpc.ClientConnInterface,
+	tenantID string,
+) {
+	abortIfDirty(ctx, environment,
+		CheckBareMetalCleanEnvironment(ctx, environment, inventory, executions, connection, tenantID))
+}
+
+func abortIfDirty(
+	ctx context.Context,
+	environment *harness.Environment,
+	checkErr error,
+) {
 	GinkgoHelper()
 	slog.DebugContext(ctx, "checking installation before reuse", "namespace", environment.Namespace)
 
-	if err := CheckCleanEnvironment(ctx, environment, inventory, executions, connection, tenantID); err != nil {
-		AbortSuite("test environment is not clean; stopping reuse: " + err.Error())
+	if checkErr != nil {
+		AbortSuite("test environment is not clean; stopping reuse: " + checkErr.Error())
 	}
+}
+
+// WaitForAutomationIdle lets queued provider work finish before a suite reuses the installation.
+func WaitForAutomationIdle(
+	ctx context.Context,
+	environment *harness.Environment,
+	executions *awx.Installation,
+) {
+	GinkgoHelper()
+
+	Eventually(func() error {
+		return checkAutomationIdle(ctx, executions, environment.Namespace)
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5*time.Minute).
+		Should(Succeed(), "provider automation must be idle before installation reuse")
 }

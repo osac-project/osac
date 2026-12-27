@@ -176,6 +176,41 @@ class NetworkClassStepTest(unittest.TestCase):
             ],
         )
 
+    def test_creates_the_kubernetes_only_class_and_refuses_a_pair_change(self):
+        # The Kubernetes-only profile: an empty fabric_manager with k8s_manager
+        # k8s_only, whose ExternalIP surface is the rendered protocol and port pairs.
+        self.input.update(
+            fabric_manager="",
+            k8s_manager="k8s_only",
+            external_ip_protocol_ports=[{"protocol": "TCP", "port": 22}],
+            services={"vmaas": True, "bmaas": False, "caas": False},
+        )
+        self.assertEqual(self.run_step(), "created")
+        body = self.api.requests[-1][2]
+        self.assertEqual(body["fabric_manager"], "")
+        self.assertEqual(body["k8s_manager"], "k8s_only")
+        self.assertEqual(
+            body["spec"]["external_ip_protocol_ports"],
+            [{"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 22}],
+        )
+
+        created = stored_class(fabric_manager="", k8s_manager="k8s_only")
+        created["spec"]["external_ip_protocol_ports"] = [
+            {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 22}
+        ]
+        self.api.network_classes = [created]
+        self.assertEqual(self.run_step(), "unchanged")
+
+        created["spec"]["external_ip_protocol_ports"] = [
+            {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 22},
+            {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_UDP", "port": 53},
+        ]
+        self.assert_fails(
+            "NetworkClass spec.external_ip_protocol_ports cannot change after installation; "
+            "see Replacing the NetworkClass"
+        )
+        self.assertNotIn("PATCH", self.api.methods())
+
     def test_unchanged_pairs_compare_through_the_enum_names(self):
         self.input["external_ip_protocol_ports"] = [{"protocol": "TCP", "port": 22}]
         nc = stored_class()

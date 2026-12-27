@@ -60,6 +60,46 @@ var _ = Describe("Public Secret reference validation errors", func() {
 			Equal(publicSecretReferenceNotFoundMessage),
 		)
 	})
+
+	It("delegates configured SSH-key reference subtrees to server validation", func() {
+		candidate := publicv1.ComputeInstanceCatalogItem_builder{
+			Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+				SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
+					Locked: publicv1.SecretReference_builder{Id: "protected-secret", Project: "system"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		lookupCalls := 0
+		lookup := func(context.Context, string, string, string, string) (*references.ResolvedRef, error) {
+			lookupCalls++
+			return nil, errSecretReferenceOutsideVisibility
+		}
+
+		_, err := reconcilePublicSecretReferences(
+			context.Background(), nil, candidate.ProtoReflect(), "tenant", "tenant", lookup, "fields.ssh_key",
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lookupCalls).To(BeZero())
+	})
+
+	It("matches only configured Secret-reference paths and their descendants", func() {
+		for _, testCase := range []struct {
+			path       string
+			paths      []string
+			wantServer bool
+		}{
+			{path: "fields.ssh_key", paths: []string{"fields.ssh_key"}, wantServer: true},
+			{path: "fields.ssh_key.locked", paths: []string{"fields.ssh_key"}, wantServer: true},
+			{path: "fields.ssh_key_extra", paths: []string{"fields.ssh_key"}},
+			{path: "fields.other", paths: []string{"fields.ssh_key"}},
+			{path: "fields.ssh_key", paths: []string{"", "fields.ssh_key"}, wantServer: true},
+			{path: "", paths: []string{"fields.ssh_key"}},
+			{path: "fields.ssh_key", paths: nil},
+		} {
+			Expect(isServerValidatedPublicSecretReferencePath(testCase.path, testCase.paths)).
+				To(Equal(testCase.wantServer), "path %q with registered paths %v", testCase.path, testCase.paths)
+		}
+	})
 })
 
 var _ = Describe("Public Secret reference schema", func() {

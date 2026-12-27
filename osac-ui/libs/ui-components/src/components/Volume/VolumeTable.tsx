@@ -6,6 +6,7 @@ import ResourceNameField from '@osac/ui-components/components/Resource/ResourceN
 
 import { VolumeAccessModeLabel } from './VolumeAccessModeLabel';
 import VolumeActionsMenu from './VolumeActionsMenu';
+import VolumeOwnerValue from './VolumeOwnerValue';
 import { VolumeStatusLabel } from './VolumeStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatSizeGib } from '../../utils/detailFormatters';
@@ -23,6 +24,7 @@ export const VolumeTable = ({ volumes }: VolumeTableProps) => {
       name: t('Name'),
       state: t('State'),
       project: t('Project'),
+      owner: t('Owner'),
       storageTier: t('Storage Tier'),
       size: t('Size'),
       accessMode: t('Access Mode'),
@@ -39,6 +41,7 @@ export const VolumeTable = ({ volumes }: VolumeTableProps) => {
           <Th>{columnLabels.name}</Th>
           <Th>{columnLabels.state}</Th>
           <Th>{columnLabels.project}</Th>
+          <Th>{columnLabels.owner}</Th>
           <Th>{columnLabels.storageTier}</Th>
           <Th>{columnLabels.size}</Th>
           <Th>{columnLabels.accessMode}</Th>
@@ -56,6 +59,9 @@ export const VolumeTable = ({ volumes }: VolumeTableProps) => {
               <VolumeStatusLabel state={volume.status?.state} />
             </Td>
             <Td dataLabel={columnLabels.project}>{volume.metadata?.project || t('Default')}</Td>
+            <Td dataLabel={columnLabels.owner}>
+              <VolumeOwnerValue owner={volume.spec?.owner} />
+            </Td>
             <Td dataLabel={columnLabels.storageTier}>{volume.spec?.storageTier ?? '—'}</Td>
             <Td dataLabel={columnLabels.size}>{formatSizeGib(volume.spec?.sizeGib)}</Td>
             <Td dataLabel={columnLabels.accessMode}>

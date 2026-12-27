@@ -32,6 +32,10 @@ spec:
         {{- end }}
     spec:
       enableServiceLinks: false
+      {{- with .Values.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -103,6 +107,10 @@ spec:
             value: {{ .Values.upgradeTimeouts.controlPlane | quote }}
           - name: OSAC_CLUSTER_UPGRADE_NODE_POOL_PER_NODE_TIMEOUT
             value: {{ .Values.upgradeTimeouts.nodePoolPerNode | quote }}
+          {{- if .Values.agentRegistration.timeout }}
+          - name: OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT
+            value: {{ .Values.agentRegistration.timeout | quote }}
+          {{- end }}
           {{- if .Values.fulfillment.serverAddress }}
           - name: OSAC_FULFILLMENT_SERVER_ADDRESS
             value: {{ .Values.fulfillment.serverAddress | quote }}
@@ -155,6 +163,10 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          - name: OSAC_FULFILLMENT_CREDENTIALS_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
           - name: OSAC_NETWORKING_NAMESPACE
             valueFrom:
               fieldRef:
@@ -175,6 +187,8 @@ spec:
             value: {{ include "osac-operator.controllerEnabled" (list . "clusterOrder" "caas") | quote }}
           - name: OSAC_CSI_INSTALL_ENABLED
             value: {{ .Values.csiInstall.enabled | default false | quote }}
+          - name: OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED
+            value: {{ .Values.vmaasCsiDriverInstall.enabled | default false | quote }}
           - name: OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER
             value: {{ .Values.global.fulfillmentTrust.enabled | default false | quote }}
           - name: OSAC_FULFILLMENT_TRUST_TENANT_NAMESPACE

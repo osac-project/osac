@@ -16,6 +16,7 @@ package natgateway
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -618,5 +621,241 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Equal(privatev1.NATGatewayState_NAT_GATEWAY_STATE_FAILED),
 		)
 		Expect(natGateway.GetStatus().GetMessage()).To(ContainSubstring("spec.virtualNetwork"))
+	})
+})
+
+// etcdTimeoutError is what the API server returns when etcd does not answer a request in time.
+func etcdTimeoutError() error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status:  metav1.StatusFailure,
+		Code:    http.StatusInternalServerError,
+		Message: "etcdserver: request timed out",
+	}}
+}
+
+var _ = Describe("Transient errors", func() {
+	const (
+		gatewayID    = "natgw-transient"
+		hubID        = "hub-1"
+		hubNamespace = "hub-ns"
+	)
+
+	var (
+		ctx    context.Context
+		ctrl   *gomock.Controller
+		scheme *runtime.Scheme
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		ctrl = gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		scheme = runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+	})
+
+	newNATGateway := func() *privatev1.NATGateway {
+		return privatev1.NATGateway_builder{
+			Id: gatewayID,
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "test-tenant",
+			}.Build(),
+			Spec: privatev1.NATGatewaySpec_builder{
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "vn-123"}.Build(),
+				ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: "eip-123"}.Build(),
+			}.Build(),
+			Status: privatev1.NATGatewayStatus_builder{
+				State: privatev1.NATGatewayState_NAT_GATEWAY_STATE_PENDING,
+			}.Build(),
+		}.Build()
+	}
+
+	It("retries a Create that timed out after committing, and adopts the object instead of creating another", func() {
+		failedCreates := 0
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(ctx context.Context, c clnt.WithWatch, obj clnt.Object, opts ...clnt.CreateOption) error {
+					if failedCreates > 0 {
+						return c.Create(ctx, obj, opts...)
+					}
+					failedCreates++
+					Expect(c.Create(ctx, obj, opts...)).To(Succeed())
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+
+		var saved []*privatev1.NATGatewaysUpdateRequest
+		natGatewaysClient := NewMockNATGatewaysClient(ctrl)
+		natGatewaysClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, req *privatev1.NATGatewaysUpdateRequest, _ ...grpc.CallOption) (*privatev1.NATGatewaysUpdateResponse, error) {
+				saved = append(saved, req)
+				return &privatev1.NATGatewaysUpdateResponse{Object: req.GetObject()}, nil
+			}).
+			AnyTimes()
+
+		f := &function{
+			logger:              logger,
+			natGatewaysClient:   natGatewaysClient,
+			networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			maskCalculator:      masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newNATGateway())
+		Expect(err).To(MatchError(ContainSubstring("etcdserver: request timed out")))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(saved).To(BeEmpty())
+
+		// The retry starts again from the stored object, which has no Hub yet.
+		natGateway := newNATGateway()
+		Expect(f.run(ctx, natGateway)).To(Succeed())
+		Expect(natGateway.GetStatus().GetHub()).To(Equal(hubID))
+		Expect(saved).To(HaveLen(1))
+		Expect(saved[0].GetUpdateMask().GetPaths()).To(ContainElement("status.hub"))
+		Expect(natGateway.GetStatus().GetState()).ToNot(Equal(privatev1.NATGatewayState_NAT_GATEWAY_STATE_FAILED))
+
+		objects := &osacv1alpha1.NATGatewayList{}
+		Expect(kubeClient.List(ctx, objects, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(objects.Items).To(HaveLen(1))
+	})
+
+	It("retries when listing the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		natGateway := newNATGateway()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			},
+			natGateway: natGateway,
+		}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(natGateway.GetStatus().GetState()).ToNot(Equal(privatev1.NATGatewayState_NAT_GATEWAY_STATE_FAILED))
+	})
+
+	It("retries when creating the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.CreateOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		natGateway := newNATGateway()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			},
+			natGateway: natGateway,
+		}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(natGateway.GetStatus().GetState()).ToNot(Equal(privatev1.NATGatewayState_NAT_GATEWAY_STATE_FAILED))
+	})
+
+	It("retries when patching the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(newNATGatewayCR(gatewayID, hubNamespace, "natgateway-existing", nil)).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(context.Context, clnt.WithWatch, clnt.Object, clnt.Patch, ...clnt.PatchOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		natGateway := newNATGateway()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			},
+			natGateway: natGateway,
+		}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(natGateway.GetStatus().GetState()).ToNot(Equal(privatev1.NATGatewayState_NAT_GATEWAY_STATE_FAILED))
+	})
+
+	It("retries when deleting the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(newNATGatewayCR(gatewayID, hubNamespace, "natgateway-existing", nil)).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(&controllers.HubEntry{Namespace: hubNamespace, Client: kubeClient}, nil)
+		t := newTaskForDelete(gatewayID, hubID, hubCache)
+
+		err := t.delete(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(t.natGateway)).To(BeTrue())
+	})
+
+	It("retries when the canonical hub is unavailable", func() {
+		client := NewMockNATGatewaysClient(ctrl)
+		client.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(&privatev1.NATGatewaysUpdateResponse{}, nil)
+		f := &function{
+			logger:              logger,
+			natGatewaysClient:   client,
+			networkingHubReader: &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
+			maskCalculator:      masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newNATGateway())
+		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when saving the status fails", func() {
+		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		client := NewMockNATGatewaysClient(ctrl)
+		client.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
+		f := &function{
+			logger:              logger,
+			natGatewaysClient:   client,
+			networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			maskCalculator:      masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newNATGateway())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when getting the recorded hub fails during deletion", func() {
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(nil, errors.New("failed to get kubeconfig secret"))
+		object := newNATGateway()
+		object.GetStatus().SetHub(hubID)
+		t := &task{r: &function{logger: logger, hubCache: hubCache}, natGateway: object}
+
+		err := t.delete(ctx)
+		Expect(err).To(MatchError("failed to get kubeconfig secret"))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(object)).To(BeTrue())
 	})
 })

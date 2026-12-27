@@ -112,6 +112,7 @@ type GenericServerBuilder[O dao.Object] struct {
 	allowedTenants    collections.Set[string]
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	secretRefPaths    []string
 }
 
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
@@ -143,6 +144,7 @@ type GenericServer[O dao.Object] struct {
 	validator         protovalidate.Validator
 	quota             *quotaEnforcer
 	filterDesc        protoreflect.MessageDescriptor
+	secretRefPaths    []string
 	secretLookup      references.ReferenceLookupFunc
 	secretBatchLookup secretReferenceBatchLookupFunc
 }
@@ -257,6 +259,14 @@ func (b *GenericServerBuilder[O]) SetFilterDesc(value protoreflect.MessageDescri
 	return b
 }
 
+// AddServerValidatedPublicSecretReferencePaths delegates new or changed references under these
+// protobuf field paths to the resource server's candidate validation. Empty and unchanged
+// references keep the generic guard's preservation and visibility behavior.
+func (b *GenericServerBuilder[O]) AddServerValidatedPublicSecretReferencePaths(paths ...string) *GenericServerBuilder[O] {
+	b.secretRefPaths = append(b.secretRefPaths, paths...)
+	return b
+}
+
 // Build uses the configuration stored in the builder to create and configure a new generic server.
 func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) {
 	// Check parameters:
@@ -325,6 +335,7 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		validator:         validator,
 		quota:             quota,
 		filterDesc:        b.filterDesc,
+		secretRefPaths:    append([]string(nil), b.secretRefPaths...),
 		secretLookup:      secretLookup,
 		secretBatchLookup: secretBatchLookup,
 	}
@@ -481,6 +492,11 @@ func (b *GenericServerBuilder[O]) findRequestAndResponse(service protoreflect.Se
 }
 
 func (s *GenericServer[O]) List(ctx context.Context, request any, response any) error {
+	return s.ListOrderedByID(ctx, request, response, false)
+}
+
+// ListOrderedByID lists objects in ID order and applies the requested direction.
+func (s *GenericServer[O]) ListOrderedByID(ctx context.Context, request any, response any, descending bool) error {
 	// Extract the request message:
 	type requestIface interface {
 		GetOffset() int32
@@ -502,7 +518,8 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 	// List the objects:
 	listRequest := s.dao.List().
 		SetFilter(filter).
-		SetOffset(requestMsg.GetOffset())
+		SetOffset(requestMsg.GetOffset()).
+		SetOrderByIDDescending(descending)
 	if requestMsg.HasLimit() {
 		listRequest.SetLimit(requestMsg.GetLimit())
 	}

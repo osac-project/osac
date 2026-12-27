@@ -183,23 +183,23 @@ var _ = It("uses the latest publication evidence for the registration deadline",
 	managementReady := networkReady.Add(5 * time.Minute)
 	apiPublished := networkReady.Add(10 * time.Minute)
 	worker := v1alpha1.WorkerStatus{}
-	deadline := registrationDeadline(worker, networkReady, managementReady, &apiPublished, true)
-	want := metav1.NewTime(apiPublished.Add(agentRegistrationTimeout))
+	deadline := registrationDeadline(worker, networkReady, managementReady, &apiPublished, true, DefaultAgentRegistrationTimeout)
+	want := metav1.NewTime(apiPublished.Add(DefaultAgentRegistrationTimeout))
 	Expect(deadline).NotTo(BeNil())
 	Expect(deadline.Equal(&want)).To(BeTrue())
 
 	// The provider-networking-disabled path uses provision completion and
 	// management publication; it does not require API DNS publication.
-	disabledDeadline := registrationDeadline(worker, networkReady, managementReady, nil, false)
-	disabledWant := metav1.NewTime(managementReady.Add(agentRegistrationTimeout))
+	disabledDeadline := registrationDeadline(worker, networkReady, managementReady, nil, false, DefaultAgentRegistrationTimeout)
+	disabledWant := metav1.NewTime(managementReady.Add(DefaultAgentRegistrationTimeout))
 	Expect(disabledDeadline).NotTo(BeNil())
 	Expect(disabledDeadline.Equal(&disabledWant)).To(BeTrue())
 
 	worker.RegistrationDeadline = deadline
 	for _, providerNetworking := range []bool{false, true} {
-		retained := registrationDeadline(worker, time.Time{}, managementReady, &apiPublished, providerNetworking)
+		retained := registrationDeadline(worker, time.Time{}, managementReady, &apiPublished, providerNetworking, DefaultAgentRegistrationTimeout)
 		Expect(retained.Equal(deadline)).To(BeTrue(), "missing prerequisites cleared the saved deadline")
-		retained = registrationDeadline(worker, networkReady, networkReady, &networkReady, providerNetworking)
+		retained = registrationDeadline(worker, networkReady, networkReady, &networkReady, providerNetworking, DefaultAgentRegistrationTimeout)
 		Expect(retained.Equal(deadline)).To(BeTrue(), "an earlier observation shortened the saved deadline")
 	}
 })

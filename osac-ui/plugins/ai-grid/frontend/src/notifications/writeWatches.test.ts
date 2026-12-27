@@ -15,6 +15,7 @@ import {
   watchChanges,
   watchCluster,
   watchReady,
+  watchSpoke,
   watchSubscriptionChanges,
   type ReadAnswer,
   type ReadObject,
@@ -976,6 +977,46 @@ describe('nextHistory', () => {
     const lastEmpty = await watchActive(subscription('create'), 0, reads(status('')), () => 0, history);
     expect(lastEmpty).toEqual({ status: NotificationResponseStatus.REPOLL });
   });
+});
+
+it('gives a location edit a fresh label deadline while keeping the provisioning deadline', async () => {
+  const target: WriteTarget = {
+    subject: 'cluster',
+    op: 'update',
+    id: 'reg-a',
+    name: 'site-a',
+    origin: 'fulfillment',
+    role: 'inference',
+    expected: { location: 'new' },
+  };
+  const since = SENT;
+  const editSince = since + CLUSTER_MS - 1;
+  const now = () => since + CLUSTER_MS;
+  const answer: ReadAnswer = {
+    version: 3,
+    cluster: { member: true, provisioning: 'Pending' },
+    spoke: { labels: { location: 'new' }, observed: { location: 'old' } },
+  };
+
+  expect(await watchSpoke(target, since, reads(answer), now, editSince)).toEqual({
+    status: NotificationResponseStatus.REPOLL,
+  });
+  expect(
+    await watchSpoke(
+      target,
+      since,
+      reads({
+        ...answer,
+        spoke: {
+          labels: { location: 'new' },
+          observed: { location: 'new' },
+          condition: { status: 'True', reason: '', message: '' },
+        },
+      }),
+      now,
+      editSince,
+    ),
+  ).toMatchObject({ status: NotificationResponseStatus.WARNING, message: /not reported provisioning complete/ });
 });
 
 describe('watchCluster', () => {

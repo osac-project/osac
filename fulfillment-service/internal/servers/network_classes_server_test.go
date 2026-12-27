@@ -139,8 +139,10 @@ var _ = Describe("Network classes server", func() {
 				Expect(err.Error()).To(ContainSubstring(message))
 			},
 			Entry("missing title", func(o *privatev1.NetworkClass) { o.SetTitle("") }, "title"),
-			Entry("missing fabric manager", func(o *privatev1.NetworkClass) { o.SetFabricManager("") },
-				"fabric_manager"),
+			Entry("missing both managers", func(o *privatev1.NetworkClass) {
+				o.SetFabricManager("")
+				o.ClearK8SManager()
+			}, "fabric_manager"),
 			Entry("empty Kubernetes manager", func(o *privatev1.NetworkClass) { o.SetK8SManager("") },
 				"k8s_manager"),
 			Entry("missing defaults", func(o *privatev1.NetworkClass) { o.GetSpec().ClearDefaults() },
@@ -218,6 +220,54 @@ var _ = Describe("Network classes server", func() {
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
 			}.Build()
 			Expect(validator.Validate(request)).To(Succeed())
+		})
+
+		It("stores the selected secondary Kubernetes Manager", func() {
+			object := installerObject()
+			object.SetSecondaryK8SManager("openperouter_evpn")
+			created, err := create(object)
+			Expect(err).ToNot(HaveOccurred())
+			response, err := server.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: created.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetK8SManager()).To(Equal(object.GetK8SManager()))
+			Expect(response.GetObject().GetSecondaryK8SManager()).To(Equal("openperouter_evpn"))
+		})
+
+		Describe("Kubernetes-only deployment", func() {
+			// standaloneObject is what the installer sends when global.networking.fabricManager
+			// is empty and global.networking.k8sManager selects the standalone manager.
+			standaloneObject := func() *privatev1.NetworkClass {
+				object := installerObject()
+				object.SetFabricManager("")
+				object.SetK8SManager("k8s_only")
+				object.GetSpec().SetEastWestCapabilities(nil)
+				return object
+			}
+
+			It("accepts an empty fabric_manager when a Kubernetes Manager is selected", func() {
+				object, err := create(standaloneObject())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(object.GetFabricManager()).To(BeEmpty())
+				Expect(object.GetK8SManager()).To(Equal("k8s_only"))
+				Expect(object.GetMetadata().GetName()).To(Equal("k8s-only"))
+				Expect(object.GetSpec().GetExternalIpProtocolPorts()).To(HaveLen(1))
+			})
+
+			It("rejects an empty fabric_manager without a Kubernetes Manager", func() {
+				object := standaloneObject()
+				object.ClearK8SManager()
+				_, err := create(object)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("fabric_manager"))
+			})
+
+			It("rejects an empty fabric_manager without an ExternalIP pair", func() {
+				object := standaloneObject()
+				object.GetSpec().SetExternalIpProtocolPorts(nil)
+				_, err := create(object)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("at least one pair"))
+			})
 		})
 
 		It("rejects a default range that overlaps an excluded range", func() {
@@ -319,6 +369,40 @@ var _ = Describe("Network classes server", func() {
 				}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("stores the secondary Kubernetes Manager the operator reports", func() {
+			managers := privatev1.NetworkManagers_builder{
+				Fabric:     privatev1.NetworkManager_builder{Name: "netris", AnsibleRole: "osac.templates.netris"}.Build(),
+				Kubernetes: privatev1.NetworkManager_builder{Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn"}.Build(),
+				SecondaryKubernetes: privatev1.NetworkManager_builder{
+					Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+				}.Build(),
+			}.Build()
+			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+				Object: privatev1.NetworkClass_builder{
+					Id:     object.GetId(),
+					Status: privatev1.NetworkClassStatus_builder{NetworkManagers: managers}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.network_managers"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			response, err := server.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: object.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(proto.Equal(response.GetObject().GetStatus().GetNetworkManagers(), managers)).To(BeTrue(),
+				"stored managers: %v", response.GetObject().GetStatus().GetNetworkManagers())
+		})
+
+		It("rejects a secondary_k8s_manager change", func() {
+			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+				Object: privatev1.NetworkClass_builder{
+					Id:                  object.GetId(),
+					SecondaryK8SManager: new("openperouter_evpn"),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"secondary_k8s_manager"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("spec is immutable"))
 		})
 	})
 

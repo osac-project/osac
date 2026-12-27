@@ -66,7 +66,7 @@ invalid or unavailable sources and prevents affected API requests. Perses uses
 its own configuration and relay.
 
 The development Models switch also enables the deploy wizard. It reads eligible
-cluster names from public Models and uses the provider's Clusters API for site
+cluster names from public Models and uses the configured cluster source for site
 and hardware context. Placement changes require unique cluster names. The
 wizard supports fixed replicas or KEDA scaling and
 sends the All rollout strategy for a new model. Editing sends a locked update
@@ -76,6 +76,24 @@ stays on the provider path until the merged MaaS service, placement explanations
 hardware, and policy behavior are
 verified. Fulfillment writes with an uncertain outcome stay recorded at their
 source for reconciliation. The console never replays them against the provider.
+
+Set `clusters: fulfillment` to use the OSAC inventory of registered MaaS spokes.
+The selection applies to Grid clusters, Overview, related cluster lookups, and
+cluster label edits. Use `clusters: provider` for first enrollment of
+unregistered ACM clusters. Fulfillment can re-enroll a registered spoke.
+Removal through Fulfillment remains unavailable pending backend-owner confirmation
+of the safeguards for the last ingress cluster and clusters serving models.
+
+Before enabling the Fulfillment source for operators, start with
+`writesPaused: [clusters]` in a lab. Record the deployed plugin, Fulfillment and
+operator revisions and the provider-admin role binding. Verify private
+WorkloadClusters List and Get through the authenticated OSAC proxy as a provider
+admin, and verify denial of List, Get and Update for an ordinary tenant.
+Compare registrations and observed fields with the provider inventory. On an
+approved lab registration, lift the pause for a controlled, version-locked
+label-only Update. Verify that the requested labels reconcile and that the
+cluster's provisioning report is visible after reload. Keep the provider
+source for deployments that require first enrollment or removal.
 
 To test public Tenant lookups in a development plugin, set `tenants: fulfillment`
 and provide `tenantOrganizationIds` as a one-to-one map from public OSAC tenant
@@ -106,8 +124,8 @@ For a controlled switch or rollback, set `writesPaused: [models]` (or the
 affected group) before changing sources. Verify the pause in open operator
 sessions. Check outstanding notifications and reconcile uncertain operations
 at their recorded origin. A pre-migration watch belongs to the provider. An
-unconfirmed operation holds writes to its resource group. Use **Recheck at
-provider** for read-only verification of a provider operation. If the console
+unconfirmed operation holds writes to its resource group. Use **Recheck at provider** or **Recheck at Fulfillment** to verify an operation
+through its original API. If the console
 cannot confirm it, keep the group explicitly paused in `writesPaused` and verify
 the final outcome using the original service's authoritative operation history.
 Check that processing has ended, including for an operation that never applied.
@@ -121,8 +139,10 @@ isolated test fixtures for Fulfillment creates. The pause applies to AI Grid
 plugin traffic.
 
 From `frontend/`, run `pnpm run generate:fulfillment` to regenerate the public
-Models, Subscriptions and Tenants bindings at `.fulfillment-api-version`.
-`pnpm run check:fulfillment` checks regeneration and compares the pinned
+Models, Subscriptions and Tenants bindings at `.fulfillment-api-version` and the
+private WorkloadClusters bindings at `.fulfillment-workload-clusters-version`.
+The private contract comes from [OSAC #3267](https://github.com/osac-project/osac/pull/3267).
+`pnpm run check:fulfillment` checks both generated contracts and compares the pinned public
 descriptor against `.fulfillment-api-compatibility-version`. The original
 baseline from [OSAC #2543](https://github.com/osac-project/osac/pull/2543)
 established `MODEL_PHASE_FAILED` at 3 and

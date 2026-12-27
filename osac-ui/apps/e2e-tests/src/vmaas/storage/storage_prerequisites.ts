@@ -27,6 +27,7 @@ interface OwnedResource {
 interface Journal {
   runToken: string;
   resources: OwnedResource[];
+  blocked?: 'private-api-forbidden';
 }
 
 const publicApi = '/api/fulfillment/osac.public.v1';
@@ -35,6 +36,11 @@ const privateApi = '/api/fulfillment/osac.private.v1';
 const settings = requireStoragePrerequisiteSettings;
 
 const journalPath = (directory: string) => path.join(directory, 'prerequisites.json');
+
+export class StoragePrerequisitesBlocked extends Error {}
+
+export const storageBlockedReason =
+  'Provider administrator cannot list private storage tiers or backends (HTTP 403).';
 
 const save = async (directory: string, journal: Journal, initial = false): Promise<void> => {
   const target = journalPath(directory);
@@ -99,14 +105,21 @@ export const createStoragePrerequisites = async (page: Page): Promise<void> => {
   if (template.length !== 1 || !template[0].id) {
     throw new Error('The VM provisioning template is unavailable or ambiguous.');
   }
-  const tiers = await connectPost<{ items?: Resource[] }>(page, `${privateApi}.StorageTiers/List`, {
-    limit: 100,
-  });
-  const backends = await connectPost<{ items?: Resource[] }>(
-    page,
-    `${privateApi}.StorageBackends/List`,
-    { limit: 100 },
-  );
+  const listStorage = async (service: 'StorageTiers' | 'StorageBackends') => {
+    const endpoint = `${privateApi}.${service}/List`;
+    try {
+      return await connectPost<{ items?: Resource[] }>(page, endpoint, { limit: 100 });
+    } catch (error) {
+      if (error instanceof Error && error.message === `${endpoint} returned HTTP 403`) {
+        journal.blocked = 'private-api-forbidden';
+        await save(config.runDir, journal);
+        throw new StoragePrerequisitesBlocked(storageBlockedReason);
+      }
+      throw error;
+    }
+  };
+  const tiers = await listStorage('StorageTiers');
+  const backends = await listStorage('StorageBackends');
   const tier = (tiers.items ?? []).filter((item) => item.metadata?.name === config.tier);
   const lvmsIds = new Set(
     (backends.items ?? []).filter((item) => item.spec?.provider === 'lvms').map((item) => item.id),
@@ -195,6 +208,23 @@ const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
       throw new Error('VM cleanup is incomplete; prerequisites retained.');
     }
   }
+};
+
+/** Check the run journal before skipping dependent tests or teardown. */
+export const storagePrerequisitesBlocked = async (): Promise<boolean> => {
+  const config = settings();
+  const journal = JSON.parse(await readFile(journalPath(config.runDir), 'utf8')) as Journal;
+  if (journal.runToken !== config.runToken || !Array.isArray(journal.resources)) {
+    throw new Error('Prerequisite journal belongs to another run; cleanup refused.');
+  }
+  if (journal.blocked !== 'private-api-forbidden') {
+    return false;
+  }
+  if (journal.resources.length !== 0) {
+    throw new Error('Blocked prerequisite journal contains resources; cleanup requires review.');
+  }
+  await verifyNoOwnedWorkloads(config.runDir);
+  return true;
 };
 
 export const deleteStoragePrerequisites = async (page: Page): Promise<void> => {

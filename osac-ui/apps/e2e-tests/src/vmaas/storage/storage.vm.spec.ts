@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
+import { storageBlockedReason, storagePrerequisitesBlocked } from './storage_prerequisites';
 import { StorageTenantFixture } from './storage_tenant_fixture';
 import { VmCreatePage } from '../../../../../libs/locators/vms';
 import {
@@ -42,6 +43,10 @@ interface VmOwnership {
 let ownership: VmOwnership[] = [];
 let secondContext: BrowserContext | undefined;
 let tenants: StorageTenantFixture[] = [];
+
+test.beforeEach(async () => {
+  test.skip(await storagePrerequisitesBlocked(), storageBlockedReason);
+});
 
 interface ComputeRecord {
   id?: string;

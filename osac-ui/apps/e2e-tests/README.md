@@ -416,15 +416,15 @@ creates uniquely named tenants, Keycloak users, SSH public-key Secrets and VMs.
 It requires a provider administrator and a Keycloak administrator for setup;
 Storage and isolation assertions use non-admin tenant users.
 
-| Variable                                                                      | Meaning                                                                                          |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `OSAC_UI_BASE_URL`                                                            | Deployed UI URL                                                                                  |
-| `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                                          |
-| `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                                   |
-| `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator for user setup                                                            |
-| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name; defaults to the extravars `storage_e2e.tier`                        |
-| `OSAC_STORAGE_E2E_RUN_DIR_BASE`                                               | Base directory for per-run journals; defaults to the container credentials mount                 |
-| `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate                    |
+| Variable                                                                      | Meaning                                                                          |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `OSAC_UI_BASE_URL`                                                            | Deployed UI URL                                                                  |
+| `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                          |
+| `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                   |
+| `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator for user setup                                            |
+| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name; defaults to the extravars `storage_e2e.tier`       |
+| `OSAC_STORAGE_E2E_RUN_DIR_BASE`                                               | Base directory for per-run journals; defaults to the container credentials mount |
+| `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate    |
 
 The full `--tag=vmaas_all` flow includes the happy, resize, and storage
 journeys and behaves like all other vmaas full flows: it uses the same
@@ -433,9 +433,10 @@ prerequisites (catalog, disk image, instance type), tenants, and per-run
 identifiers are created automatically in their Playwright dependency projects
 and cleaned up in reverse order. On a deployment whose provider administrator
 can write the private API (the bootstrap-admin rolebinding works, OSAC-9396),
-the storage cases run end to end; on a deployment where it cannot, they report
-as Not run / Blocked via `test.skip`. Recovery journals live in a fresh
-per-run subdirectory under `OSAC_STORAGE_E2E_RUN_DIR_BASE`, which defaults to
+the storage cases run end to end. A 403 while listing private storage tiers or
+backends before creating resources reports the storage cases as Not run / Blocked;
+other permission errors remain failures and use the recovery journal. Recovery
+journals live in a fresh per-run subdirectory under `OSAC_STORAGE_E2E_RUN_DIR_BASE`, which defaults to
 the container credentials mount (`OSAC_E2E_CREDENTIALS_DIR`) so journals
 survive container removal, and falls back to a temporary directory outside
 containers.

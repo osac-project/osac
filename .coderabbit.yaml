@@ -27,7 +27,7 @@ reviews:
           callback or worker teardown or cancellation, and non-atomic
           check-then-update operations.
         - When code or tests are added, moved or renamed, check whether the CI path
-          filters in .github/filters/ci-filters.yml need an update.
+          filters in .github/filters/ci-filters.yml and CODEOWNERS need an update.
         Explain the concrete failure mode and suggest a targeted stabilization
         for each reliability finding. Skip speculative reliability findings.
         Apply existing security and correctness guidance at its usual priority.

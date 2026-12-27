@@ -466,3 +466,30 @@ The full flow verifies that the default tenants are `Synced`, then creates a
 tenant and reads its break-glass credentials from the tenant details page.
 Teardown uses the recorded tenant identity to clean up a tenant created by this
 run if credential setup fails.
+
+## Browser guest consoles
+
+The `vm-browser-console` project verifies OSAC-8906 against a dedicated running
+Fedora guest with password login on both its graphical and serial consoles.
+Use a tenant-admin identity that can open the VM's consoles. Install Tesseract
+with English language data on the Playwright runner so the VNC check can read
+guest output from the canvas.
+
+Set these variables in addition to `OSAC_UI_BASE_URL`:
+
+| Variable                           | Value                                                         |
+| ---------------------------------- | ------------------------------------------------------------- |
+| `OSAC_CONSOLE_VM_NAME`             | Display name of the dedicated test VM                         |
+| `OSAC_CONSOLE_TENANT_USERNAME`     | Tenant-admin username                                         |
+| `OSAC_CONSOLE_TENANT_PASSWORD`     | Tenant-admin password supplied by the environment             |
+| `OSAC_CONSOLE_GUEST_USERNAME`      | Guest username configured by cloud-init                       |
+| `OSAC_CONSOLE_GUEST_PASSWORD_FILE` | Absolute path to a private file containing the guest password |
+
+From `osac-ui/`:
+
+```bash
+pnpm --filter @osac/playwright exec playwright test --project=vm-browser-console
+```
+
+The project uses the supplied VM and logs out of each guest console after
+checking the reconnected session.

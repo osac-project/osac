@@ -181,6 +181,12 @@ export default defineConfig({
       dependencies: ['setup'],
     },
     {
+      name: 'vm-browser-console',
+      testDir: vmaasDir,
+      testMatch: /console\.vm\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off', screenshot: 'off' },
+    },
+    {
       name: 'tenant',
       testDir: genericDir,
       testMatch: tenantTestMatch,

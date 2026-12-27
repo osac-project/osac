@@ -585,11 +585,17 @@ jobs:
           done
           echo "=== Pod descriptions ==="
           kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
-          # The bundled PostgreSQL writes its log to files in the pod, so no container log has it. Only the messages are
-          # kept: the DETAIL and STATEMENT lines can contain the stored data.
-          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c \
-            "grep -hE '^[-0-9:. ]+[A-Z]+ \[[0-9]+\] (ERROR|FATAL|PANIC|LOG:  checkpoint complete|LOG:  database system)|Process [0-9]+ waits for [A-Za-z]+ on [a-z]+ [0-9]+' \
-            /var/lib/pgsql/data/userdata/log/*.log | tail -n 2000" > it-logs/postgres-errors.log 2>&1 || true
+          # The bundled PostgreSQL writes its log to files in the pod, so no container log has it. DETAIL and STATEMENT
+          # lines can contain the stored data, so keep only the messages, without the values that some of them end with,
+          # and the lines of a deadlock report that have nothing but lock types and numbers.
+          kubectl exec -i -n osac-infra deployment/postgres -c server -- sh > it-logs/postgres-errors.log 2>&1 <<'EOF' || true
+          header='^[-0-9:. ]+[A-Z]+ \[[0-9]+\] '
+          lock='(tuple \([0-9]+,[0-9]+\) of |extension of )?(relation|transaction) [0-9]+( of database [0-9]+)?'
+          grep -hE \
+            -e "${header}(ERROR|FATAL|PANIC|LOG:  checkpoint complete|LOG:  database system)" \
+            -e "(${header}DETAIL:  |^[[:space:]])Process [0-9]+ waits for [A-Za-z]+ on ${lock}; blocked by process [0-9]+\.\$" \
+            /var/lib/pgsql/data/userdata/log/*.log | sed -E 's/: ".*/: (value removed)/' | tail -n 2000
+          EOF
           # The suite's own cleanup exported the Kind cluster's logs next to its module. It doesn't run when the
           # installation fails before the suite starts.
           if [ -d fulfillment-service/logs ]; then

@@ -54,9 +54,8 @@ idp:
       - key: client-secret
         param: client-secret
 
-# Non-empty so grpc-server's deployment template takes its `range` branch instead of its
-# `database.connection` empty-list branch (rendering the latter is a separate, pre-existing bug
-# unrelated to the required-value guards this file otherwise exists to satisfy).
+# Representative non-empty database Secret mapping for the normal render path.
+# OSAC-3495 fixes empty-list rendering; this fixture still exercises key-to-parameter projection.
 database:
   connection:
   - secret:

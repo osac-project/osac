@@ -65,7 +65,7 @@ spec:
           {{ end }}
           {{ end }}
           {{ else }}
-          []
+            []
           {{ end }}
       - name: kafka
         projected:
@@ -92,7 +92,7 @@ spec:
           {{ end }}
           {{ end }}
           {{ else }}
-          []
+            []
           {{ end }}
       containers:
       - name: event-publisher

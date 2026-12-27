@@ -100,9 +100,7 @@ if (!/^[a-f0-9]{32}$/.test(storageRunId)) {
 process.env.OSAC_STORAGE_E2E_RUN_ID = storageRunId;
 process.env.OSAC_STORAGE_E2E_RUN_TOKEN ??= randomUUID();
 process.env.OSAC_STORAGE_E2E_RUN_DIR = path.join(
-  process.env.OSAC_STORAGE_E2E_RUN_DIR_BASE ??
-    process.env.OSAC_E2E_CREDENTIALS_DIR ??
-    tmpdir(),
+  process.env.OSAC_STORAGE_E2E_RUN_DIR_BASE ?? process.env.OSAC_E2E_CREDENTIALS_DIR ?? tmpdir(),
   `osac-storage-${storageRunId}`,
 );
 process.env.OSAC_STORAGE_E2E_CATALOG ??= `storage-e2e-catalog-${storageRunId}`;
@@ -246,8 +244,12 @@ export default defineConfig({
       testDir: vmaasDir,
       testMatch: /storage-prerequisites\.create\.spec\.ts/,
       workers: 1,
+      // A failed setup can leave a journal or uncertain resources for teardown.
+      retries: 0,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
-      dependencies: allFullFlowsProjectRequested ? ['vmaas_full_happy_basic', 'vmaas-full-resize'] : [],
+      dependencies: allFullFlowsProjectRequested
+        ? ['vmaas_full_happy_basic', 'vmaas-full-resize']
+        : [],
       teardown: 'vmaas-storage-prerequisites-delete',
     },
     {

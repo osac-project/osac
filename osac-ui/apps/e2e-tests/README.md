@@ -410,21 +410,22 @@ pagination, and tenant isolation against a deployed UI and public API.
 Empty and registration-pending states are tracked separately under OSAC-9419;
 the delete disk-count warning is tracked under OSAC-9390.
 
-Run only on an authorized deployment with a ready LVMS tier, VM provisioning,
-catalog item, instance type, disk image, quota and capacity. Automatic setup
-creates uniquely named tenants, Keycloak users, SSH public-key Secrets and VMs.
+Run only on an authorized deployment with a ready LVMS tier, the `ocp-virt-vm`
+template, VM provisioning, quota and capacity. Automatic setup creates uniquely
+named catalog, instance type and disk image prerequisites, tenants, Keycloak
+users, SSH public-key Secrets and VMs.
 It requires a provider administrator and a Keycloak administrator for setup;
 Storage and isolation assertions use non-admin tenant users.
 
-| Variable                                                                      | Meaning                                                                          |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `OSAC_UI_BASE_URL`                                                            | Deployed UI URL                                                                  |
-| `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                          |
-| `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                   |
-| `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator for user setup                                            |
-| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name; defaults to the extravars `storage_e2e.tier`       |
-| `OSAC_STORAGE_E2E_RUN_DIR_BASE`                                               | Base directory for per-run journals; defaults to the container credentials mount |
-| `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate    |
+| Variable                                                                      | Meaning                                                                                  |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `OSAC_UI_BASE_URL`                                                            | Deployed UI URL                                                                          |
+| `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                                  |
+| `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                           |
+| `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator authenticating in `master` with access to administer `osac` users |
+| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name; defaults to the extravars `storage_e2e.tier`               |
+| `OSAC_STORAGE_E2E_RUN_DIR_BASE`                                               | Base directory for per-run journals; defaults to the container credentials mount         |
+| `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate            |
 
 The full `--tag=vmaas_all` flow includes the happy, resize, and storage
 journeys and behaves like all other vmaas full flows: it uses the same

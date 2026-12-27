@@ -4,6 +4,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { assertStorageAccessDenied } from './storage_denial';
 import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
 import { storageBlockedReason, storagePrerequisitesBlocked } from './storage_prerequisites';
 import { StorageTenantFixture } from './storage_tenant_fixture';
@@ -523,9 +524,7 @@ test('keeps registered VM storage isolated between tenants', async ({ page, brow
   );
   await secondPage.goto(`/vms/${encodeURIComponent(first.vmId)}`);
   const deniedVm = await vmResponse;
-  if (![403, 404].includes(deniedVm.status())) {
-    throw new Error(`Cross-tenant VM access returned unexpected HTTP ${deniedVm.status()}.`);
-  }
+  assertStorageAccessDenied(deniedVm.status(), await deniedVm.text(), forbidden);
   await expect(secondPage.getByRole('heading', { name: first.vmName })).toHaveCount(0);
   await expect(secondPage.getByRole('grid', { name: 'Virtual machine volumes' })).toHaveCount(0);
 

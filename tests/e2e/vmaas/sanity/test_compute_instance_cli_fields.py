@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import run, run_unchecked
-from tests.e2e.networking.vmaas.stack import poll_or_fail
+from tests.e2e.networking.vmaas import stack
 from tests.e2e.vmaas.conftest import DEFAULT_IT_MEMORY_GIB, DEFAULT_IT_VCPUS
 
 pytestmark = pytest.mark.sanity
@@ -195,21 +196,42 @@ def test_compute_instance_reads_osac_user_data_secret(
     )
 
     guest_path = (
-        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}"
-        f"/virtualmachineinstances/{ci_name}/guestosinfo"
+        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}/virtualmachineinstances/{ci_name}/guestosinfo"
     )
     guest_command = [*k8s_virt_client.base_args(), "get", "--raw", guest_path]
+    agent_condition = (
+        'jsonpath={range .status.conditions[?(@.type=="AgentConnected")]}'
+        '{.status}{" lastTransitionTime="}{.lastTransitionTime}{end}'
+    )
+    condition_command = [*k8s_virt_client.base_args(), "get", "vmi", ci_name, "-n", vm_namespace, "-o", agent_condition]
+    agent_history: list[str] = []
+    last_state: str | None = None
+
+    def guest_hostname() -> str:
+        nonlocal last_state
+        # Sample only the condition fields we need. A failed read is distinct from an absent condition.
+        try:
+            state = run(*condition_command, timeout=2) or "absent"
+        except Exception as exc:
+            state = f"read failed ({type(exc).__name__})"
+        if state != last_state:
+            agent_history.append(f"{datetime.now(UTC).isoformat()} AgentConnected: {state}")
+            last_state = state
+        return json.loads(run(*guest_command, timeout=10)).get("hostname", "")
 
     def snapshot_guest(directory: Path, window: failure_snapshot.Window) -> None:
+        failure_snapshot.write_text(directory, "guest-agent-history.txt", "\n".join(agent_history) + "\n")
         output, status = run_unchecked(*guest_command, timeout=10)
         failure_snapshot.write_text(directory, "guestosinfo.txt", f"exit status {status}\n{output}\n")
 
     snapshot_name = f"guest:{ci_name}"
     failure_snapshot.SOURCES.register(snapshot_name, snapshot_guest)
-    request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(snapshot_name))
-    poll_or_fail(
+    # Without an SSH key the helper adds only the KubeVirt source, alongside guestosinfo.
+    stack.register_guest_snapshot(snapshot_name, [{"cr": ci_name, "vm_namespace": vm_namespace}], identity_file=None)
+    request.addfinalizer(lambda: stack.unregister_guest_snapshot(snapshot_name))
+    stack.poll_or_fail(
         hint="cloud-init hostname",
-        fn=lambda: json.loads(run(*guest_command, timeout=10)).get("hostname", ""),
+        fn=guest_hostname,
         until=lambda observed: observed == hostname,
         description=f"guest agent reports the cloud-init hostname for {ci_name}",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,

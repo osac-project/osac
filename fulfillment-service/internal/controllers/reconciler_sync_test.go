@@ -340,6 +340,31 @@ var _ = Describe("Reconciler", func() {
 		Eventually(calls.Load, 5*time.Second).Should(Equal(int32(2)))
 	})
 
+	It("marks fallback snapshots when the fresh read fails", func() {
+		contexts := make(chan context.Context, 2)
+		service.get = func(*privatev1.TenantsGetRequest) (*privatev1.TenantsGetResponse, error) {
+			if service.getCalls.Load() == 1 {
+				return privatev1.TenantsGetResponse_builder{
+					Object: privatev1.Tenant_builder{Id: "t1"}.Build(),
+				}.Build(), nil
+			}
+			return nil, status.Error(codes.Unavailable, "refresh failed")
+		}
+		builder.SetSync(false).SetFunction(func(ctx context.Context, _ *privatev1.Tenant) error {
+			contexts <- ctx
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+		pushTenantEvent("t1")
+
+		var first, second context.Context
+		Eventually(contexts, 5*time.Second).Should(Receive(&first))
+		Eventually(contexts, 5*time.Second).Should(Receive(&second))
+		Expect(controllers.UsingFallbackSnapshot(first)).To(BeFalse())
+		Expect(controllers.UsingFallbackSnapshot(second)).To(BeTrue())
+	})
+
 	// replaysUnmutated checks a retry replays the object as read, even after in-place changes and a failed refresh.
 	replaysUnmutated := func(firstErr error) {
 		const controller = "fulfillment-controller"

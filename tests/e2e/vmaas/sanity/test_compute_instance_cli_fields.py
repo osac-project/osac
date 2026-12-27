@@ -195,8 +195,7 @@ def test_compute_instance_reads_osac_user_data_secret(
     )
 
     guest_path = (
-        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}"
-        f"/virtualmachineinstances/{ci_name}/guestosinfo"
+        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}/virtualmachineinstances/{ci_name}/guestosinfo"
     )
     guest_command = [*k8s_virt_client.base_args(), "get", "--raw", guest_path]
 
@@ -207,6 +206,11 @@ def test_compute_instance_reads_osac_user_data_secret(
     snapshot_name = f"guest:{ci_name}"
     failure_snapshot.SOURCES.register(snapshot_name, snapshot_guest)
     request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(snapshot_name))
+    vm_snapshot = f"kubevirt:{ci_name}"
+    failure_snapshot.SOURCES.register(
+        vm_snapshot, failure_snapshot.kubevirt_vm_source(k8s_virt_client, vm_namespace, ci_name)
+    )
+    request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(vm_snapshot))
     poll_or_fail(
         hint="cloud-init hostname",
         fn=lambda: json.loads(run(*guest_command, timeout=10)).get("hostname", ""),

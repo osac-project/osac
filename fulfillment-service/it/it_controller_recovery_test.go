@@ -87,6 +87,23 @@ var _ = Describe("Controller recovery", Serial, Label("area:core"), func() {
 			}
 		})
 
+		// An event that the controller has received but not processed when it stops isn't delivered again, and background
+		// sync, which would repair that, is disabled. Users are created by the first request of each account, so the
+		// previous specs may have left one that is still being reconciled.
+		By("Waiting for the controller to finish with the existing users")
+		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
+		Eventually(ctx, func(g Gomega) {
+			response, err := usersClient.List(ctx, privatev1.UsersListRequest_builder{
+				Filter: new("!has(this.status.keycloak_user_id) && this.metadata.deletion_timestamp == null"),
+			}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			var pending []string
+			for _, user := range response.GetItems() {
+				pending = append(pending, fmt.Sprintf("%s/%s", user.GetMetadata().GetTenant(), user.GetSpec().GetUsername()))
+			}
+			g.Expect(pending).To(BeEmpty(), "users without a Keycloak ID")
+		}, time.Minute, time.Second).Should(Succeed())
+
 		By("Scaling the controller to zero and waiting for all its pods to disappear")
 		scaleController(ctx, 0)
 

@@ -34,6 +34,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -298,6 +299,9 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 	// Fetch the Role by name or ID
 	role, err := t.getRoleByNameOrID(ctx, controllers.RefKeyStr(t.binding.GetSpec().GetRole()))
 	if err != nil {
+		if !isPermanent(err) {
+			return err
+		}
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch role: %v", err))
 		return nil
@@ -445,6 +449,9 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	// Fetch the Role by name or ID
 	role, err := t.getRoleByNameOrID(ctx, controllers.RefKeyStr(t.binding.GetSpec().GetRole()))
 	if err != nil {
+		if !isPermanent(err) {
+			return err
+		}
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch role: %v", err))
 		return nil
@@ -601,13 +608,16 @@ func (t *task) delete(ctx context.Context) error {
 				slog.String("role", role.GetMetadata().GetName()),
 				slog.Any("error", err),
 			)
-			reasons = append(reasons, fmt.Sprintf("user %s: %s", userID, describeError(err)))
+			if reason := describeError(err); !slices.Contains(reasons, reason) {
+				reasons = append(reasons, reason)
+			}
 			errs = append(errs, fmt.Errorf("user %s: %w", userID, err))
 		}
 	}
 	if len(errs) > 0 {
-		return t.deletionBlocked(ctx, "The role isn't removed yet from some users: "+strings.Join(reasons, ", "),
-			errors.Join(errs...))
+		reason := fmt.Sprintf("The role isn't removed yet from %d of %d user(s): %s",
+			len(errs), len(userIDs), strings.Join(reasons, ", "))
+		return t.deletionBlocked(ctx, reason, errors.Join(errs...))
 	}
 
 	t.removeFinalizer()
@@ -669,13 +679,18 @@ func (t *task) removeRoleFromUser(ctx context.Context, role *privatev1.Role, key
 // roleNeededByOtherBinding checks if a role binding that isn't being deleted gives the role to the Keycloak user. The
 // roles of Keycloak don't belong to a tenant, so it looks at the users of all the tenants with the same Keycloak ID.
 func (t *task) roleNeededByOtherBinding(ctx context.Context, role *privatev1.Role, idpUserID string) (bool, error) {
-	users, err := t.r.usersClient.List(ctx, privatev1.UsersListRequest_builder{
-		Filter: new(fmt.Sprintf("this.status.keycloak_user_id == %q", idpUserID)),
-	}.Build())
+	filter := fmt.Sprintf("this.status.keycloak_user_id == %q", idpUserID)
+	users, err := dao.DrainPages(ctx, func(ctx context.Context, limit, offset int32) ([]*privatev1.User, int32, error) {
+		page, err := t.r.usersClient.List(ctx, privatev1.UsersListRequest_builder{
+			Filter: &filter, Limit: &limit, Offset: &offset,
+		}.Build())
+		return page.GetItems(), page.GetTotal(), err
+	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list users: %w", err)
 	}
-	for _, user := range users.GetItems() {
+	for _, user := range users {
+		// One is enough, because the server applies the filter before the limit:
 		bindings, err := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{
 			Filter: new(fmt.Sprintf(
 				"this.metadata.deletion_timestamp == null && "+
@@ -696,7 +711,9 @@ func (t *task) roleNeededByOtherBinding(ctx context.Context, role *privatev1.Rol
 }
 
 // deletionBlocked saves in the status why the binding can't be deleted yet, and returns the error so that it is tried
-// again. The reason must not change between attempts, because each update produces an event that starts another one.
+// again. Tenants can read the status, so the reason must not have identifiers of users or the text of the errors; those
+// are in the log. It must not change between attempts either, because each update produces an event that starts another
+// one.
 func (t *task) deletionBlocked(ctx context.Context, reason string, cause error) error {
 	message := "Waiting to delete the role binding. " + reason
 	if t.binding.GetStatus().GetMessage() == message {

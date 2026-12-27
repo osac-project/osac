@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -146,13 +147,18 @@ func (m *mockUsersClient) List(
 	req *privatev1.UsersListRequest,
 	_ ...grpc.CallOption,
 ) (*privatev1.UsersListResponse, error) {
-	response := &privatev1.UsersListResponse{}
-	for _, user := range m.users {
+	var matches []*privatev1.User
+	for _, id := range slices.Sorted(maps.Keys(m.users)) {
+		user := m.users[id]
 		if req.GetFilter() == fmt.Sprintf("this.status.keycloak_user_id == %q", user.GetStatus().GetKeycloakUserId()) {
-			response.SetItems(append(response.GetItems(), user))
+			matches = append(matches, user)
 		}
 	}
-	return response, nil
+	start := min(int(req.GetOffset()), len(matches))
+	end := min(start+int(req.GetLimit()), len(matches))
+	return privatev1.UsersListResponse_builder{
+		Items: matches[start:end], Size: int32(end - start), Total: int32(len(matches)),
+	}.Build(), nil
 }
 
 // mockTenantsClient records Tenant lookup and signal calls without requiring a
@@ -1412,6 +1418,38 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 	})
 
+	DescribeTable("tries again when the role can't be read, instead of saving the FAILED state",
+		func(state privatev1.RoleBindingState, client *mockRolesClient) {
+			bindingsClient := &mockRoleBindingsClient{}
+			f := &function{
+				logger:             logger,
+				roleBindingsClient: bindingsClient,
+				rolesClient:        client,
+				maskCalculator:     masks.NewCalculator().Build(),
+			}
+			err := f.Run(ctx, privatev1.RoleBinding_builder{
+				Id:       "rb-role-unavailable",
+				Metadata: privatev1.Metadata_builder{Tenant: "test-org", Finalizers: []string{finalizers.Controller}}.Build(),
+				Spec: privatev1.RoleBindingSpec_builder{
+					Role:  privatev1.RoleReference_builder{Name: auth.TenantReaderRole}.Build(),
+					Users: userRefs("user-1"),
+				}.Build(),
+				Status: privatev1.RoleBindingStatus_builder{State: state}.Build(),
+			}.Build())
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(bindingsClient.updateCalled).To(BeFalse())
+		},
+		Entry("PENDING, getting by ID", privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING,
+			&mockRolesClient{getErr: grpcstatus.Error(grpccodes.Unavailable, "unavailable")}),
+		Entry("READY, getting by ID", privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
+			&mockRolesClient{getErr: grpcstatus.Error(grpccodes.Unavailable, "unavailable")}),
+		Entry("PENDING, listing by name", privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING,
+			&mockRolesClient{
+				getErr:  grpcstatus.Error(grpccodes.NotFound, "not found"),
+				listErr: grpcstatus.Error(grpccodes.Unavailable, "unavailable"),
+			}),
+	)
+
 	Describe("Role removal on deletion", func() {
 		const (
 			pending = privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING
@@ -1495,7 +1533,8 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				Expect(controllers.IsRequeueable(err)).To(BeTrue())
 				Expect(hasFinalizer(saved)).To(BeTrue())
 				Expect(saved.GetStatus().GetState()).To(Equal(ready))
-				Expect(saved.GetStatus().GetMessage()).To(ContainSubstring(message))
+				Expect(saved.GetStatus().GetMessage()).To(Equal(
+					"Waiting to delete the role binding. The role isn't removed yet from 1 of 2 user(s): " + message))
 				Expect(bindingsClient.updateReq.GetUpdateMask().GetPaths()).To(Equal([]string{"status.message"}))
 
 				// The event of that update must not produce another one:
@@ -1507,9 +1546,9 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(hasFinalizer(saved)).To(BeFalse())
 			},
-			Entry("connection closed", &apiclient.RequestError{Cause: errors.New("connection reset")}, "will be tried again"),
-			Entry("server error", &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}, "will be tried again"),
-			Entry("forbidden", &apiclient.APIError{StatusCode: http.StatusForbidden}, "answered with status 403"),
+			Entry("connection closed", &apiclient.RequestError{Cause: errors.New("Post \"https://keycloak.example.com\": reset")}, "the request failed and will be tried again"),
+			Entry("server error", &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}, "the request failed and will be tried again"),
+			Entry("forbidden", &apiclient.APIError{StatusCode: http.StatusForbidden, Body: "internal details"}, "the identity provider answered with status 403"),
 		)
 
 		DescribeTable("tries again when the fulfillment API fails",
@@ -1582,6 +1621,22 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			Entry("for the same user", "user-1"),
 			Entry("for the same Keycloak user in another tenant", "user-3"),
 		)
+
+		It("finds the other role binding when many users have the same Keycloak ID", func() {
+			const count = 250
+			for i := range count {
+				id := fmt.Sprintf("same-%03d", i)
+				usersClient.users[id] = privatev1.User_builder{
+					Id:     id,
+					Status: privatev1.UserStatus_builder{KeycloakUserId: "keycloak-user-1"}.Build(),
+				}.Build()
+			}
+			bindingsClient.live = map[string]*privatev1.RoleBinding{fmt.Sprintf("same-%03d", count-1): {}}
+
+			saved, err := run(makeBinding(ready, []string{"user-1"}, []string{"user-1"}))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(hasFinalizer(saved)).To(BeFalse())
+		})
 
 		It("doesn't block the deletion of a tenant whose users are already gone", func() {
 			usersClient.users = nil

@@ -3,12 +3,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
-import os
-import select
-import subprocess
-import threading
-from collections import deque
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +22,8 @@ from tests.e2e.core.helpers import (
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import managed_process, run, run_unchecked
-from tests.e2e.networking.vmaas import stack
+from tests.e2e.core.runner import run, run_unchecked
+from tests.e2e.networking.vmaas.stack import poll_or_fail
 from tests.e2e.vmaas.conftest import DEFAULT_IT_MEMORY_GIB, DEFAULT_IT_VCPUS
 
 pytestmark = pytest.mark.sanity
@@ -130,122 +124,6 @@ def test_compute_instance_cli_explicit_fields(
         cleanup()
 
 
-def _register_guest_diagnostics(
-    request: pytest.FixtureRequest, hub: K8sClient, virt: K8sClient, cr: dict[str, Any]
-) -> dict[str, str]:
-    """Observe startup independently of the test's waits, until pytest captures a failure or tears down."""
-    name = cr["metadata"]["name"]
-    reference = (cr.get("status") or {}).get("virtualMachineReference") or {}
-    vm = {"cr": name, "vm_namespace": reference.get("namespace", "")}
-    history: deque[str] = deque(maxlen=256)
-    stop = threading.Event()
-
-    def record(message: str) -> None:
-        history.append(f"{datetime.now(UTC).isoformat()} {message}")
-
-    def observe() -> None:
-        try:
-            while not vm["vm_namespace"] and not stop.is_set():
-                namespace = run(
-                    *hub.base_args(),
-                    "-n",
-                    cr["metadata"]["namespace"],
-                    "get",
-                    "computeinstance",
-                    name,
-                    "-o",
-                    "jsonpath={.status.virtualMachineReference.namespace}",
-                    timeout=5,
-                )
-                if namespace:
-                    vm["vm_namespace"] = namespace
-                else:
-                    stop.wait(2)
-            if stop.is_set():
-                return
-            # Watch a filtered list: the VMI may not exist yet. KubeVirt removes AgentConnected on disconnect.
-            fields = (
-                "go-template={{.type}} {{.object.metadata.uid}} "
-                '{{range .object.status.conditions}}{{if eq .type "AgentConnected"}}'
-                '{{.status}} lastProbeTime={{.lastProbeTime}}{{end}}{{end}}{{"\\n"}}'
-            )
-            record("Starting VMI watch")
-            with managed_process(
-                *virt.base_args(),
-                "get",
-                "vmi",
-                "-n",
-                vm["vm_namespace"],
-                "--field-selector",
-                f"metadata.name={name}",
-                "--watch",
-                "--output-watch-events",
-                "--request-timeout=40m",
-                "-o",
-                fields,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                terminate_timeout=2,
-            ) as proc:
-                assert proc.stdout is not None
-                pending = b""
-                previous = ""
-                while not stop.is_set():
-                    if not select.select([proc.stdout], [], [], 0.5)[0]:
-                        continue
-                    chunk = os.read(proc.stdout.fileno(), 8192)
-                    if not chunk:
-                        record(f"Watch ended early (exit {proc.wait(timeout=2)}); subsequent changes unknown")
-                        return
-                    *lines, pending = (pending + chunk).split(b"\n")
-                    for line in lines:
-                        event, uid, condition = line.decode().split(" ", 2)
-                        if event not in {"ADDED", "MODIFIED", "DELETED"}:
-                            record("Unexpected watch event; connection state unknown")
-                            continue
-                        state = f"VMI {uid} AgentConnected: {condition or 'absent'}"
-                        if event == "DELETED":
-                            state = f"VMI {uid} deleted"
-                        if state != previous:
-                            record(state)
-                            previous = state
-        except Exception as exc:
-            record(f"Observation failed ({type(exc).__name__})")
-
-    def snapshot_guest(directory: Path, window: failure_snapshot.Window) -> None:
-        failure_snapshot.write_text(directory, "guest-agent-history.txt", "\n".join(history.copy()) + "\n")
-        namespace = vm["vm_namespace"]
-        if not namespace:
-            failure_snapshot.record_error(directory, name, "VM namespace unavailable")
-            return
-        output, status = run_unchecked(*_guest_command(virt, namespace, name), timeout=10)
-        failure_snapshot.write_text(directory, "guestosinfo.txt", f"exit status {status}\n{output}\n")
-
-    key = f"guest:{name}"
-    failure_snapshot.SOURCES.register(key, snapshot_guest)
-    stack.register_guest_snapshot(key, [vm], identity_file=None, target_vm=name)
-    worker = threading.Thread(target=observe, daemon=True)
-
-    def cleanup() -> None:
-        stop.set()
-        if worker.is_alive():
-            worker.join(timeout=6)
-        stack.unregister_guest_snapshot(key)
-
-    request.addfinalizer(cleanup)
-    record("Waiting for VM namespace")
-    try:
-        worker.start()
-    except RuntimeError:
-        record("Could not start VMI watch thread")
-    return vm
-
-
-def _guest_command(virt: K8sClient, namespace: str, name: str) -> list[str]:
-    path = f"/apis/subresources.kubevirt.io/v1/namespaces/{namespace}/virtualmachineinstances/{name}/guestosinfo"
-    return [*virt.base_args(), "get", "--raw", path]
-
-
 def test_compute_instance_reads_osac_user_data_secret(
     request: pytest.FixtureRequest,
     cli: OsacCLI,
@@ -291,7 +169,6 @@ def test_compute_instance_reads_osac_user_data_secret(
     assert cr["spec"]["userDataFulfillmentSecretRef"] == {"id": secret_id}
     assert "userDataSecretRef" not in cr["spec"]
 
-    observed_vm = _register_guest_diagnostics(request, k8s_hub_client, k8s_virt_client, cr)
     wait_for_provision(k8s=k8s_hub_client, name=ci_name)
     wait_for_running(k8s=k8s_hub_client, name=ci_name)
     staging = run(
@@ -308,7 +185,6 @@ def test_compute_instance_reads_osac_user_data_secret(
     assert not staging.strip(), "Fulfillment created a management-cluster staging Secret"
 
     vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
-    observed_vm["vm_namespace"] = vm_namespace
     vm_secret_name = f"{ci_name}-user-data"
     vm_secret = k8s_virt_client.get_json(resource="secret", name=vm_secret_name, namespace=vm_namespace)
     assert vm_secret["data"]["userdata"] == encoded
@@ -318,8 +194,24 @@ def test_compute_instance_reads_osac_user_data_secret(
         for volume in vm["spec"]["template"]["spec"]["volumes"]
     )
 
-    guest_command = _guest_command(k8s_virt_client, vm_namespace, ci_name)
-    stack.poll_or_fail(
+    guest_path = (
+        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}/virtualmachineinstances/{ci_name}/guestosinfo"
+    )
+    guest_command = [*k8s_virt_client.base_args(), "get", "--raw", guest_path]
+
+    def snapshot_guest(directory: Path, window: failure_snapshot.Window) -> None:
+        output, status = run_unchecked(*guest_command, timeout=10)
+        failure_snapshot.write_text(directory, "guestosinfo.txt", f"exit status {status}\n{output}\n")
+
+    snapshot_name = f"guest:{ci_name}"
+    failure_snapshot.SOURCES.register(snapshot_name, snapshot_guest)
+    request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(snapshot_name))
+    vm_snapshot = f"kubevirt:{ci_name}"
+    failure_snapshot.SOURCES.register(
+        vm_snapshot, failure_snapshot.kubevirt_vm_source(k8s_virt_client, vm_namespace, ci_name)
+    )
+    request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(vm_snapshot))
+    poll_or_fail(
         hint="cloud-init hostname",
         fn=lambda: json.loads(run(*guest_command, timeout=10)).get("hostname", ""),
         until=lambda observed: observed == hostname,

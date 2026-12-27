@@ -224,9 +224,7 @@ def traffic_kind_for_guest(vm_namespace: str, vm_name: str, identity_file: str) 
     return refine
 
 
-def register_guest_snapshot(
-    name: str, instances: list[dict[str, str]], identity_file: str | None, *, target_vm: str | None = None
-) -> None:
+def register_guest_snapshot(name: str, instances: list[dict[str, str]], identity_file: str | None) -> None:
     """Register KubeVirt snapshots and guest snapshots when SSH credentials are available."""
 
     def runner_for(vm: dict[str, str]) -> Callable[[str, int], tuple[str, int]]:
@@ -246,7 +244,7 @@ def register_guest_snapshot(
         failure_snapshot.SOURCES.register(
             name, failure_snapshot.guest_source(guests), kinds=failure_snapshot.GUEST_KINDS
         )
-    failure_snapshot.SOURCES.register(f"{name}-kubevirt", kubevirt_source(instances, target_vm=target_vm))
+    failure_snapshot.SOURCES.register(f"{name}-kubevirt", kubevirt_source(instances))
 
 
 def unregister_guest_snapshot(name: str) -> None:
@@ -258,7 +256,7 @@ def unregister_guest_snapshot(name: str) -> None:
 KUBEVIRT_SOURCE_BUDGET_S = 40
 
 
-def kubevirt_source(instances: list[dict[str, str]], *, target_vm: str | None = None) -> failure_snapshot.SourceFn:
+def kubevirt_source(instances: list[dict[str, str]]) -> failure_snapshot.SourceFn:
     """VMs, VMIs, events and virt-launcher logs of each VM namespace on the VM cluster.
 
     The suite's teardown deletes these namespaces before the job collects logs, so a failure is the only moment
@@ -267,21 +265,12 @@ def kubevirt_source(instances: list[dict[str, str]], *, target_vm: str | None = 
 
     def source(directory: Path, window: failure_snapshot.Window) -> None:
         since = window.log_start.isoformat().replace("+00:00", "Z")
-        namespaces = sorted(
-            {
-                vm["vm_namespace"]
-                for vm in list(instances)
-                if vm.get("vm_namespace") and (target_vm is None or vm.get("cr") == target_vm)
-            }
-        )
+        namespaces = sorted({vm["vm_namespace"] for vm in list(instances) if vm.get("vm_namespace")})
         # Finish inside the snapshot budget: a source still running after it would write past the scrub.
         deadline = time.monotonic() + KUBEVIRT_SOURCE_BUDGET_S
         if window.deadline is not None:
             deadline = min(deadline, window.deadline)
         for namespace in namespaces:
-            if target_vm is not None:
-                _snapshot_vm(directory, namespace, target_vm, since, deadline)
-                continue
             reads = {
                 f"kubevirt-{namespace}-vms.json": ("get", "vm,vmi", "-n", namespace, "-o", "json"),
                 f"kubevirt-{namespace}-events.json": ("get", "events", "-n", namespace, "-o", "json"),
@@ -322,63 +311,6 @@ def kubevirt_source(instances: list[dict[str, str]], *, target_vm: str | None = 
                     )
 
     return source
-
-
-def _snapshot_vm(directory: Path, namespace: str, name: str, since: str, deadline: float) -> None:
-    """Capture one VM in a shared namespace. Keep each container's output even if another read fails."""
-
-    def read(label: str, *args: str) -> str | None:
-        remaining = int(deadline - time.monotonic())
-        if remaining < 1:
-            failure_snapshot.record_error(directory, label, "skipped: budget used up")
-            return None
-        try:
-            return run(*ssh_helper.vm_cluster_args(), "-n", namespace, *args, timeout=min(5, remaining))
-        except Exception as exc:
-            failure_snapshot.record_error(directory, label, f"{type(exc).__name__}: {exc}")
-            return None
-
-    prefix = f"kubevirt-{namespace}-{name}"
-    uid = None
-    for kind in ("vmi", "vm"):
-        raw = read(kind, "get", kind, name, "-o", "json")
-        if raw:
-            obj = json.loads(raw)
-            failure_snapshot.write_json(directory, f"{prefix}-{kind}.json", obj)
-            if kind == "vmi":
-                uid = obj["metadata"]["uid"]
-    events = read("events", "get", "events", "--field-selector", f"involvedObject.name={name}", "-o", "json")
-    if events:
-        failure_snapshot.write_json(directory, f"{prefix}-events.json", json.loads(events))
-    if not uid:
-        failure_snapshot.record_error(directory, name, "VMI UID unavailable; skipping launcher logs")
-        return
-    selector = f"kubevirt.io=virt-launcher,kubevirt.io/created-by={uid}"
-    pods = read("launcher pods", "get", "pods", "-l", selector, "-o", "json")
-    if not pods:
-        return
-    launchers = json.loads(pods)["items"]
-    if not launchers:
-        failure_snapshot.record_error(directory, name, "No launcher pods found for VMI UID")
-    for pod in launchers:
-        pod_name = pod["metadata"]["name"]
-        # KubeVirt can run guest-console-log as a restartable init container.
-        spec = pod["spec"]
-        containers = [*spec["containers"], *spec.get("initContainers", [])]
-        for container in sorted(containers, key=lambda c: c["name"] not in {"guest-console-log", "compute"}):
-            container_name = container["name"]
-            logs = read(
-                f"{pod_name}/{container_name}",
-                "logs",
-                pod_name,
-                "-c",
-                container_name,
-                "--timestamps",
-                f"--since-time={since}",
-                "--tail=2000",
-            )
-            if logs is not None:
-                failure_snapshot.write_text(directory, f"{pod_name}-{container_name}.txt", logs)
 
 
 def create_network(

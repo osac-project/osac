@@ -135,7 +135,7 @@ export const expectVmToBeRunning = async (
   return row;
 };
 
-// Refresh after the field appears, even if it still shows the unassigned placeholder.
+// Either side can show the assignment first. Keep the first verified CLI address.
 const expectExternalIp = async (
   value: Locator,
   tenantName: string,
@@ -144,8 +144,18 @@ const expectExternalIp = async (
   timeout: number,
 ): Promise<string | undefined> => {
   await expect(value).toBeVisible({ timeout });
-  const expected = await getVmExternalIp(tenantName, vm);
-  await expect(value).toHaveText(expected ?? placeholder, { timeout });
+  let expected = vm.externalIp;
+  await expect
+    .poll(
+      async () => {
+        expected ??= await getVmExternalIp(tenantName, vm);
+        const displayed = (await value.innerText({ timeout })).trim();
+        const target = expected ?? placeholder;
+        return displayed === target ? null : { displayed, expected: target };
+      },
+      { timeout, message: `External IP for '${vm.name}' should match the CLI` },
+    )
+    .toBeNull();
   return expected;
 };
 

@@ -119,6 +119,20 @@ test('checks CLI fields on the named VM row even when another VM matches', async
   await expect(checkRow({ ...vm, diskImage: 'other' })).rejects.toThrow(/Disk image/);
 });
 
+test('rechecks the CLI when the VM list shows the external IP first', async ({
+  page,
+}, testInfo) => {
+  process.env.OSAC_CLI_TEST_FIRST_READ = testInfo.outputPath('first-read');
+  await page.setContent(`<table><tbody><tr>
+    <td data-label="Instance type">small</td><td data-label="Disk image">fedora</td>
+    <td data-label="External IP">192.0.2.1</td>
+  </tr></tbody></table>`);
+  const row = page.getByRole('row');
+  await expect(expectCreatedVmInList(row, 'test-tenant', unassigned, 2000)).resolves.toBe(
+    vm.externalIp,
+  );
+});
+
 test('matches CLI configuration and addresses in their respective VM details fields', async ({
   page,
 }) => {

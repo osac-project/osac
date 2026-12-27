@@ -10,6 +10,11 @@ if [[ $# == 5 && "$*" == '--tenant test-tenant describe computeinstance test-vm'
   exit 0
 fi
 if [[ "$#" == 7 && "$1" == '--tenant' && "$2" == 'test-tenant' && "$3" == 'get' && "$4" == 'computeinstance' && "$5" == 'test-vm' && "$6" == '--output' && "$7" == 'json' ]]; then
+  if [[ -n "${OSAC_CLI_TEST_FIRST_READ:-}" && ! -e "$OSAC_CLI_TEST_FIRST_READ" ]]; then
+    touch "$OSAC_CLI_TEST_FIRST_READ"
+    printf '%s\n' '{"id":"vm-id","status":{}}'
+    exit 0
+  fi
   if [[ -n "${OSAC_CLI_TEST_COUNT_FILE:-}" ]]; then
     count=0
     [[ ! -f "$OSAC_CLI_TEST_COUNT_FILE" ]] || count=$(cat "$OSAC_CLI_TEST_COUNT_FILE")

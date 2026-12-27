@@ -48,6 +48,7 @@ pluggable backends:
 |----------------|------|---------|
 | `cudn_net` | ClusterUserDefinedNetwork (CUDN) on OpenShift | OVN-Kubernetes |
 | `cudn_evpn` | OSAC Kubernetes Manager for network type `evpn`: VirtualNetwork namespace, EVPN CUDN and SecurityGroup NetworkPolicies ([README](collections/ansible_collections/osac/templates/roles/cudn_evpn/README.md)) | OVN-Kubernetes EVPN |
+| `openperouter_evpn` | OSAC Kubernetes Manager for secondary VM interfaces on network type `evpn`; checks its input and the cluster only, not usable yet ([README](collections/ansible_collections/osac/templates/roles/openperouter_evpn/README.md)) | OpenPERouter, NMState, OVN-Kubernetes |
 | `netris` | Netris Controller API | Netris |
 | `agentless_net` | API-ID-keyed VirtualNetwork namespace plus Subnet VLAN, gateway, and per-VirtualNetwork DHCP | AgentlessNet |
 | `openstack` | OpenStack Neutron | Neutron |

@@ -167,6 +167,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/check-generated-code.yaml
 
+  check-go-modules:
+    name: Check Go modules
+    needs: plan
+    if: contains(needs.plan.outputs.changed, '|go-modules|')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-go-modules.yaml
+
   check-pull-request:
     name: Check fulfillment-service
     needs: plan
@@ -296,6 +304,7 @@ jobs:
       - dependency-review
       - ansible-lint
       - check-generated-code
+      - check-go-modules
       - check-pull-request
       - darwin-keychain-tests
       - helm-lint

@@ -12,9 +12,10 @@
 # as separate alternatives: four disjoint full patterns as separate entries
 # would require a single file to satisfy all of them, which no real file does.
 
-# CI wiring changes run all checks except proto-check, which needs its own match.
+# Changes to the CI wiring, or to setup and scripts that most jobs share, run all checks except proto-check, which needs
+# its own match.
 ci-config:
-  - '{.github/workflows/ci.yml,.github/filters/ci-filters.yml}'
+  - '{.github/workflows/ci.yml,.github/filters/ci-filters.yml,.github/actions/setup-go/**,.github/actions/setup-python/**,.github/actions/prepare-*/**,.github/scripts/quarantine_gate.py,.github/scripts/merge_junit.py}'
 
 # --- E2E suite classification (vmaas/caas/bmaas) ---------------------------
 # The *-clear filters attribute a change to one suite when the path says so
@@ -556,26 +557,41 @@ proto-check:
   - '{proto/**,fulfillment-service/dev/**,fulfillment-service/dev.py,fulfillment-service/cmd/buf-plugin-osac-lint/**,.github/workflows/check-generated-code.yaml}'
   - '!proto/**/*.md'
 
-# Gates check-pull-request.yaml.
+# Gates check-pull-request.yaml: lint and the released binaries, so also the modules that fulfillment-service imports.
 fulfillment-service-checks:
-  - '{fulfillment-service/**,.github/workflows/check-pull-request.yaml}'
+  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/api/**,proto/**,go.work,go.work.sum,.github/workflows/check-pull-request.yaml}'
+  - '!proto/**/*.md'
+  - '!bare-metal-fulfillment-operator/**/*.md'
+  - '!bare-metal-fulfillment-operator/docs/**'
   - '!fulfillment-service/LICENSE'
   - '!fulfillment-service/**/*.md'
   - '!fulfillment-service/docs/**'
 
-# Gates build-image.yaml.
+# Gates check-go-modules.yaml. A module reached through a local `replace` can make another module's go.mod outdated, and
+# builds that use go.work hide it (#3356 broke bare-metal-fulfillment-operator that way), so any change checks them all.
+go-modules:
+  - '{**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/check-go-modules.yaml}'
+
+# Gates build-image.yaml, which runs the operator's unit tests and builds its image. Besides the modules it imports, its
+# tests read the network-task contract, the AAP label names and the installer's hub-access role. Every go.mod counts:
+# the image is built in the go.work workspace.
 build-osac-operator:
-  - '{osac-operator/**,.github/workflows/build-image.yaml}'
+  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,tests/contract/network-task/**,osac-aap/group_vars/all/osac_common_labels.yaml,osac-installer/charts/osac/values.yaml,osac-installer/charts/osac/templates/hub-access.yaml,.github/workflows/build-image.yaml}'
+  - '!proto/**/*.md'
+  - '!bare-metal-fulfillment-operator/**/*.md'
+  - '!bare-metal-fulfillment-operator/docs/**'
   - '!osac-operator/LICENSE'
   - '!osac-operator/**/*.md'
   - '!osac-operator/docs/**'
 
-# Gates build-bmf-image.yaml. The workflow file itself is folded into the
-# brace-alternation entry: as a second bare positive entry it would make the
-# filter unsatisfiable under 'every' (no file is both under
-# bare-metal-fulfillment-operator/** and the workflow file).
+# Gates build-bmf-image.yaml, which runs the unit tests and builds the image. The operator imports osac-operator and proto,
+# and its tests load osac-operator's CRDs. All paths are in one brace alternation: as separate positive entries they would
+# make the filter unsatisfiable under 'every' (one file would have to match all of them).
 build-bare-metal-fulfillment-operator:
-  - '{bare-metal-fulfillment-operator/**,.github/workflows/build-bmf-image.yaml}'
+  - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/build-bmf-image.yaml}'
+  - '!proto/**/*.md'
+  - '!osac-operator/**/*.md'
+  - '!osac-operator/docs/**'
   - '!bare-metal-fulfillment-operator/LICENSE'
   - '!bare-metal-fulfillment-operator/**/*.md'
   - '!bare-metal-fulfillment-operator/docs/**'
@@ -600,20 +616,22 @@ darwin-keychain:
 # bare-metal-fulfillment-operator import each other's whole module (a
 # local-replace cycle). go.work/go.work.sum are in every Go component's
 # filter -- a workspace-level change can affect every member without
-# touching any single component's own directory. Missing an edge here
+# touching any single component's own directory. The unit legs also list every
+# go.mod: the workspace picks one version of a dependency for all its members.
+# Missing an edge here
 # would reproduce exactly the class of bug OSAC-4066 found in the separate
 # graphify ci-select effort: a real dependency silently absent from a
 # filter, causing a false skip.
 #
 # Unit test legs:
 unit-tests-fulfillment-service:
-  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/api/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/api/**,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-osac-metering:
-  - '{osac-metering/metering-service/**,osac-metering/schema/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-metering/metering-service/**,osac-metering/schema/**,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-osac-notifications:
-  - '{osac-notifications/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-notifications/**,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-osac-csi-driver:
-  - '{osac-csi-driver/**,osac-installer/charts/osac/values.yaml,osac-installer/charts/osac/values.schema.json,osac-operator/charts/operator/values.yaml,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-csi-driver/**,osac-installer/charts/osac/values.yaml,osac-installer/charts/osac/values.schema.json,osac-operator/charts/operator/values.yaml,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The generated metering contract and the release gate for published schema files. Kept apart
 # from `code` on purpose: a hand-edited file under osac-metering/docs/contract/ is Markdown and
 # matches no `code` filter, and the immutability scripts need the release tags, so the leg
@@ -621,9 +639,9 @@ unit-tests-osac-csi-driver:
 metering-contract:
   - '{osac-metering/docs/contract/**,osac-metering/schema/**,osac-metering/metering-service/**,osac-metering/charts/osac-metering/rules/**,osac-metering/charts/osac-metering/values.yaml,osac-metering/charts/osac-metering/templates/rules.yaml,osac-metering/charts/osac-metering/templates/kafka-topics.yaml,osac-metering/scripts/test-contract-schemas.sh,osac-metering/scripts/test-rules-unchanged.sh,osac-metering/Makefile,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-osac-metering-adapters:
-  - '{osac-metering/adapters/**,osac-metering/schema/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-metering/adapters/**,osac-metering/schema/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-osac-metering-schema:
-  - '{osac-metering/schema/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-metering/schema/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The selector policy tests read this repository's workflow callers and the
 # companion runner/decision implementations used by those callers.
 unit-tests-e2e-policy:
@@ -631,9 +649,9 @@ unit-tests-e2e-policy:
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:
-  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-vendor-csi-tls-render.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-operator/charts/operator/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-vendor-csi-tls-render.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/test-ingress-driver-offline.sh,osac-installer/scripts/test-mcp-keycloak-reconciliation.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-operator/charts/**,fulfillment-service/charts/**,bare-metal-fulfillment-operator/charts/**,osac-metering/charts/**,osac-ui/charts/**,osac-metering/scripts/test-readers-render.sh,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-caas-integration:
-  - '{tests/integration/caas/**,fulfillment-service/**,osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{tests/integration/caas/**,fulfillment-service/**,osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,**/go.mod,**/go.sum,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The conformance suite's own unit tests (tests/conformance/unit/**). They import the shared E2E core and networking
 # helpers (tests/e2e/core/** and tests/e2e/networking/**), so their changes need the suite too. The build metadata and
 # the container allowlist decide what goes into the suite image, so they are included as well.
@@ -654,21 +672,24 @@ integration-tests-caas:
   - '!**/LICENSE'
 
 # Integration test legs. osac-installer/** is included on the
-# first three: their jobs all run setup/tests via `make -C osac-installer
+# Go legs: their jobs all run setup/tests via `make -C osac-installer
 # install-infra`/`make -C osac-installer test`, so an osac-installer-only
 # change (Makefile, infra chart) can break them despite touching none of
 # their own directories. The fulfillment-service job also builds and runs
 # the current osac-operator image for its focused NetworkClass capability
 # integration spec, so changes anywhere under osac-operator/** must rerun
-# that job. osac-aap (pure Python/Ansible) has no Go/osac-installer coupling,
-# so it is narrowed to its own directory and the shared operator/AAP wire goldens
-# (tests/contract/network-task), which the operator and AAP legs both read.
+# that job. These legs also build the metering image and install the charts of
+# metering and fulfillment.
+# osac-aap (pure Python/Ansible) has no Go/osac-installer coupling, so it is
+# narrowed to its own directory, the shared operator/AAP wire goldens
+# (tests/contract/network-task), and the files of other components that its tests
+# load: the operator CRDs, the CSI driver charts and the Metal3 test CRD.
 # The umbrella installer smoke test covers the full stack; Fulfillment weight data only changes test grouping.
 integration-tests-osac-installer:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
 integration-tests-fulfillment-service:
-  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml,.github/scripts/plan_fulfillment_it.py,.github/scripts/fulfillment_it_weights.json}'
+  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,osac-metering/metering-service/**,osac-metering/schema/**,osac-metering/charts/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml,.github/scripts/plan_fulfillment_it.py,.github/scripts/fulfillment_it_weights.json}'
 # Real shipped-realm import and machine-client API authorization. Include client
 # consumer paths as the contracts expand; no deployed E2E approval gate.
 integration-tests-machine-client-realm-auth:
@@ -677,19 +698,19 @@ integration-tests-machine-client-realm-auth:
   - '!**/docs/**'
   - '!**/LICENSE'
 integration-tests-osac-operator:
-  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,osac-csi-driver/charts/csi-backends/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,osac-metering/metering-service/**,osac-metering/schema/**,osac-metering/charts/**,fulfillment-service/charts/**,osac-csi-driver/charts/csi-backends/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-maas:
   - '{fulfillment-service/internal/controllers/workloadcluster/**,fulfillment-service/internal/servers/private_workload_clusters_*,fulfillment-service/internal/database/migrations/*workload*cluster*,fulfillment-service/internal/database/migrations.sha256,fulfillment-service/internal/cmd/cli/**/workloadcluster/**,fulfillment-service/internal/rendering/tables/osac.private.v1.WorkloadCluster.yaml,fulfillment-service/Containerfile,fulfillment-service/go.mod,fulfillment-service/go.sum,osac-operator/api/v1alpha1/workloadcluster*,osac-operator/cmd/workloadcluster_cache*,osac-operator/internal/controller/maas_*,osac-operator/internal/controller/*workloadcluster*,osac-operator/charts/operator/templates/workloadcluster-role.yaml,osac-operator/charts/operator-crds/templates/osac.openshift.io_workloadclusters.yaml,osac-operator/config/crd/bases/osac.openshift.io_workloadclusters.yaml,osac-operator/test/integration/workloadcluster_crd_validation_test.go,osac-operator/Containerfile,osac-operator/go.mod,osac-operator/go.sum,osac-installer/**,proto/private/osac/private/v1/workload_cluster*.proto,proto/gen/osac/private/v1/workload_cluster*,go.work,go.work.sum,tests/e2e/core/**,tests/integration/maas/**,tests/workflow_policy/test_maas_integration_wiring.py,pyproject.toml,uv.lock,.github/workflows/tests.yml,.github/ci-tests.yml,.github/filters/ci-filters.yml,.github/actions/setup-go/**,.github/actions/setup-python/**}'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
 integration-tests-bare-metal-fulfillment-operator:
-  - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
+  - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,osac-metering/metering-service/**,osac-metering/schema/**,osac-metering/charts/**,fulfillment-service/charts/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-aap:
-  - '{osac-aap/**,tests/contract/network-task/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-aap/**,tests/contract/network-task/**,osac-operator/config/crd/bases/**,osac-csi-driver/charts/**,bare-metal-fulfillment-operator/test/crds/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The install preflight Kind test (a preflight-only copy of the osac chart, not the full stack).
 integration-tests-osac-installer-preflight:
-  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,osac-operator/charts/**,fulfillment-service/charts/**,bare-metal-fulfillment-operator/charts/**,osac-metering/charts/**,osac-ui/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 
 # --- Gateway API ingress-driver suite gating (used by .github/e2e-policy.yml) ---
 # The ingress driver's own surfaces: the gateway-api and ingress-proxy chart

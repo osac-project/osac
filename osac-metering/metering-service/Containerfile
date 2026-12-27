@@ -39,16 +39,17 @@ COPY --chown=1001:0 osac-metering/metering-service/go.mod osac-metering/metering
 # i.e. a hermetic Konflux build. Absent entirely for local/non-hermetic
 # builds, where go mod download falls back to the real network as before.
 # Share module downloads and checksum database state across component builds.
+WORKDIR /opt/app-root/src/osac-metering/metering-service
 RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
-    cd osac-metering/metering-service && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; GODEBUG=http2client=0 go mod download; }
+    [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; GODEBUG=http2client=0 go mod download
 
-COPY --chown=1001:0 proto/ proto/
-COPY --chown=1001:0 osac-metering/schema/ osac-metering/schema/
-COPY --chown=1001:0 osac-metering/metering-service/ osac-metering/metering-service/
+COPY --chown=1001:0 proto/ /opt/app-root/src/proto/
+COPY --chown=1001:0 osac-metering/schema/ /opt/app-root/src/osac-metering/schema/
+COPY --chown=1001:0 osac-metering/metering-service/ ./
 
 RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
     --mount=type=cache,id=osac-go-build,target=/opt/app-root/src/.cache/go-build,uid=1001,gid=0 \
-    cd osac-metering/metering-service && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -o /opt/app-root/src/bin/metering-service ./cmd/metering-service; }
+    [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -o /opt/app-root/src/bin/metering-service ./cmd/metering-service
 
 FROM registry.access.redhat.com/ubi10-minimal:10.2-1793642335
 # Stamped to the real release version on osac-build-and-publish.yaml's

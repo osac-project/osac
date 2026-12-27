@@ -19,7 +19,6 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 INSTALLER_DIR=$(cd -- "${SCRIPT_DIR}/.." && pwd)
 OSAC_CHART_DIR="${INSTALLER_DIR}/charts/osac"
 INFRA_CHART_DIR="${INSTALLER_DIR}/charts/osac-infra"
-DEVSTACK_CHART_DIR="${INSTALLER_DIR}/charts/osac-devstack"
 HELM_BIN=${HELM_BIN:-helm}
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"' EXIT
@@ -790,7 +789,7 @@ fi
 echo "checking kubeconfig-empty-fallback (an empty KUBECONFIG uses the kind file)"
 probe_makefile="${TMP_DIR}/print-kubeconfig.mk"
 printf 'print-kubeconfig:\n\t@echo $(KUBECONFIG)\n' >"${probe_makefile}"
-if ! KUBECONFIG= make -C "${SANDBOX}" --no-print-directory \
+if ! KUBECONFIG='' make -C "${SANDBOX}" --no-print-directory \
     -f Makefile -f "${probe_makefile}" \
     print-kubeconfig PLATFORM=kind PROFILE=dev NS=osac \
     >"${TMP_DIR}/kubeconfig-empty.out" 2>"${TMP_DIR}/kubeconfig-empty.err"; then
@@ -802,7 +801,7 @@ grep -q -- '-kind\.kubeconfig$' "${TMP_DIR}/kubeconfig-empty.out" \
 # The non-kind default is the caller's own home kubeconfig, so an OpenShift
 # caller who exported an empty KUBECONFIG still reaches the cluster oc and
 # helm would use on their own.
-if ! KUBECONFIG= make -C "${SANDBOX}" --no-print-directory \
+if ! KUBECONFIG='' make -C "${SANDBOX}" --no-print-directory \
     -f Makefile -f "${probe_makefile}" \
     print-kubeconfig PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
     >"${TMP_DIR}/kubeconfig-empty-openshift.out" \

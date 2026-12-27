@@ -11,7 +11,7 @@
 # See osac-ui/apps/e2e-tests/container/README.md for running it.
 
 # UBI 9 with Node.js; add dnf and git for the shared preparation script.
-FROM registry.access.redhat.com/ubi9/nodejs-22-minimal:latest
+FROM registry.access.redhat.com/ubi9/nodejs-22-minimal@sha256:3e217273d6b7233367050523e5ef41c418ccd887c7d9fe4d5e521eac6e8df941
 
 ARG TARGETARCH=amd64
 ARG OC_VERSION=4.22.22
@@ -23,6 +23,8 @@ ARG PNPM_RELEASE=10.34.5
 # The build runs as root: the prepare script installs packages with dnf.
 USER 0
 
+# Resolve the preparation tools from the UBI repositories.
+# hadolint ignore=DL3041
 RUN microdnf install -y dnf git && microdnf clean all
 
 # Installed system-wide so any run-time user finds it; the prepare script
@@ -46,19 +48,21 @@ RUN bash osac-ui/apps/e2e-tests/run_scripts/prepare-setup-for-ui-run.sh \
     && dnf clean all
 
 # oc: run-ui-e2e.sh reads the osac-ui and fulfillment-api routes with it.
-RUN set -euo pipefail; \
+WORKDIR /tmp
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eu; \
     case "${TARGETARCH}" in \
       amd64|arm64) arch="${TARGETARCH}" ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     base="https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/${OC_VERSION}"; \
     file="openshift-client-linux-${arch}-rhel9-${OC_VERSION}.tar.gz"; \
-    cd /tmp; \
     curl --retry 5 --retry-delay 2 -fsSLO "${base}/${file}"; \
     curl --retry 5 --retry-delay 2 -fsSL "${base}/sha256sum.txt" \
       | grep -E "  ${file}\$" | sha256sum -c -; \
     tar -xzf "${file}" --no-same-owner -C /usr/local/bin oc; \
     rm -f "${file}"
+WORKDIR /work
 
 COPY osac-ui/apps/e2e-tests/container/entrypoint.sh /usr/local/bin/osac-ui-e2e
 

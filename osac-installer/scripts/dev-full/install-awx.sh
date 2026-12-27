@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 MANIFESTS="${SCRIPT_DIR}/manifests"
 NS="${1:-${NS:-osac}}"
 AWX_PORT="${AWX_PORT:-8052}"
@@ -83,8 +83,8 @@ install_awx() {
   kubectl apply -f "${MANIFESTS}/awx-instance.yaml"
 
   log "Waiting for AWX pods (this takes ~10 minutes)..."
-  local i task_ready
-  for i in $(seq 1 60); do
+  local _attempt task_ready
+  for _attempt in $(seq 1 60); do
     task_ready=$(kubectl -n awx get pods -l app.kubernetes.io/name=awx-task --no-headers 2>/dev/null | grep -c "4/4" || true)
     [[ "$task_ready" -ge 1 ]] && break
     sleep 10
@@ -200,8 +200,8 @@ print(json.dumps({
   fi
 
   # Wait for project sync.
-  local i proj_status="unknown"
-  for i in $(seq 1 20); do
+  local _attempt proj_status="unknown"
+  for _attempt in $(seq 1 20); do
     proj_status=$(curl -s -H "Authorization: Bearer ${awx_token}" "${api}/projects/${project_id}/" | \
       python3 -c "import json,sys; print(json.load(sys.stdin).get('status','unknown'))" 2>/dev/null || echo unknown)
     [[ "$proj_status" == "successful" || "$proj_status" == "failed" ]] && break

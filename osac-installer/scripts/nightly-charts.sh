@@ -43,6 +43,8 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
 # overrides for mono-repo components (operator/aap/bmf/metering),
 # on top of the umbrella chart's own values.yaml. Not every file overrides
 # every component -- see stamp_ci_overlay_if_present.
+# Sourced by osac-build-and-publish.yaml.
+# shellcheck disable=SC2034
 readonly NIGHTLY_CI_OVERLAY_VALUES=(
     osac-installer/values/dev/instance.yaml
     osac-installer/values/vmaas-ci/instance.yaml

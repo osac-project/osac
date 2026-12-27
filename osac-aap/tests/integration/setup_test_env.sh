@@ -281,7 +281,7 @@ PURECSIEOF
 
   # Wait for mock server to be ready
   SERVER_READY=0
-  for i in $(seq 1 10); do
+  for _attempt in $(seq 1 10); do
     if curl -sk --max-time 2 https://127.0.0.1:18443/api > /dev/null 2>&1; then
       echo "Mock VMS server ready on port 18443 (PID: ${MOCK_VMS_PID})"
       SERVER_READY=1
@@ -306,7 +306,7 @@ PURECSIEOF
   echo "${MOCK_VMS_PID_B}" > "${SCRIPT_DIR}/.mock_vms_pid_b"
 
   SERVER_READY_B=0
-  for i in $(seq 1 10); do
+  for _attempt in $(seq 1 10); do
     # Check that port 18445 is owned by our mock process and responds successfully
     PORT_OWNER=$(lsof -ti :18445 2>/dev/null || true)
     if [ "${PORT_OWNER}" = "${MOCK_VMS_PID_B}" ] && \
@@ -330,7 +330,7 @@ PURECSIEOF
   echo "${MOCK_FLASHBLADE_PID}" > "${SCRIPT_DIR}/.mock_flashblade_pid"
 
   SERVER_READY_FB=0
-  for i in $(seq 1 10); do
+  for _attempt in $(seq 1 10); do
     # Check that port 18444 is owned by our mock process and responds successfully
     PORT_OWNER=$(lsof -ti:18444 2>/dev/null || true)
     if [ "${PORT_OWNER}" = "${MOCK_FLASHBLADE_PID}" ] && \
@@ -479,7 +479,7 @@ ENVEOF
 
     echo "Waiting for local OCI registry to be ready..."
     CSI_DRIVER_TEST_REGISTRY_READY="false"
-    for i in $(seq 1 10); do
+    for _attempt in $(seq 1 10); do
       if curl -sf "https://${CSI_DRIVER_TEST_REGISTRY_HOST}:${CSI_DRIVER_TEST_REGISTRY_PORT}/v2/" > /dev/null 2>&1; then
         echo "Local OCI registry ready on ${CSI_DRIVER_TEST_REGISTRY_HOST}:${CSI_DRIVER_TEST_REGISTRY_PORT}"
         CSI_DRIVER_TEST_REGISTRY_READY="true"

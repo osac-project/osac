@@ -1,0 +1,14 @@
+self-hosted-runner:
+  labels:
+    - osac-ci
+    - graphify-builder
+
+paths:
+  .github/workflows/check-pull-request.yaml:
+    ignore:
+      # Keep GitHub's job-level read-only cache restriction.
+      - '^unexpected key "cache-mode" for "job" section\.'
+  .github/workflows/tests.yml:
+    ignore:
+      # These actions resolve from the workflow's own repository and commit.
+      - '^specifying action "\$/.github/actions/(prepare-caas-crds|prepare-helm-infra|prepare-helm-devstack)" in invalid format because ref is missing\.'

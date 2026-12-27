@@ -25,7 +25,7 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-cd "$ROOT"
+cd "$ROOT" || exit
 
 # The scenarios run the real install gate, whose chart-dependency file
 # targets must already be satisfied: the stub helm fails closed on the

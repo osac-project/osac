@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 KIND_PROFILE="${KIND_PROFILE:-dev-full}"
 # shellcheck source=./kind-runtime.sh
 source "${SCRIPT_DIR}/kind-runtime.sh"

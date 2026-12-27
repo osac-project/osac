@@ -7,7 +7,10 @@ import { ExternalIPState } from '@osac/types';
 
 import AttachExternalIpModal from './AttachExternalIpModal';
 import type { MockTransportOverrides } from '../../test-utils/createMockConnectTransport';
-import { getResourceSelectCombobox } from '../../test-utils/resourceSelect';
+import {
+  expectResourceSelectEnabled,
+  getResourceSelectCombobox,
+} from '../../test-utils/resourceSelect';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 const eligibleIp = {
@@ -55,7 +58,10 @@ const renderModal = ({
   );
 
 const openExternalIpPicker = async (user: ReturnType<typeof renderModal>['user']) => {
-  const toggle = await screen.findByLabelText(/^External IP/);
+  // The toggle is disabled until the list loads; a click before that is
+  // silently swallowed and the options never appear.
+  await waitFor(() => expectResourceSelectEnabled(/^External IP/));
+  const toggle = screen.getByLabelText(/^External IP/);
   await user.click(toggle);
 };
 

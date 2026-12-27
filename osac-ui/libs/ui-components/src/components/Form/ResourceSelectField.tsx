@@ -119,6 +119,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
       setTypeaheadKey((key) => key + 1);
     }
   }
+  const [validationRequest, setValidationRequest] = useState(0);
   const showValidationErrors = useShowFieldValidationErrors();
   const error = getVisibleFieldError(meta, showValidationErrors);
   // Both hooks run unconditionally; only the selected one fetches. fetchAll
@@ -151,6 +152,17 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   const effectivePlaceholder = isLoading ? loadingPlaceholder : placeholder;
   const validated = error ? 'error' : 'default';
 
+  // Formik's validateForm validates the last-render values snapshot. Calling
+  // it directly after setValue can race React's commit and validate the
+  // pre-selection values, sticking a stale "required" error over a value that
+  // was just selected automatically. Request the post-selection validation
+  // through state so it runs from an effect against committed values.
+  useEffect(() => {
+    if (validationRequest === 0) {
+      return;
+    }
+    void validateForm();
+  }, [validateForm, validationRequest]);
   const createLabel = createOption?.label;
 
   const typeaheadOptions = useMemo<TypeaheadSelectOption[]>(() => {
@@ -200,9 +212,9 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
       await helpers.setValue(resourceValue, false);
       void helpers.setTouched(true, false);
       await onSelectResource?.(resourceValue, item);
-      await validateForm();
+      setValidationRequest((tick) => tick + 1);
     },
-    [helpers, onSelectResource, validateForm],
+    [helpers, onSelectResource],
   );
 
   useEffect(() => {

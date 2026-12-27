@@ -2,8 +2,9 @@ import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Formik, useFormikContext } from 'formik';
+import { Formik, type FormikTouched, useFormikContext } from 'formik';
 import { describe, expect, it } from 'vitest';
+import * as yup from 'yup';
 
 import {
   SecurityGroupSchema,
@@ -17,11 +18,14 @@ import {
 import type { NetworkAttachmentFormFields } from './networkAttachments';
 import NetworkFields from './NetworkFields';
 import { type ProvisioningFieldValue, provisioningFieldValue } from './provisioningFieldValue';
+import { tIdentity } from '../../../test-utils/i18n';
 import {
   expectResourceSelectDisabled,
   getResourceSelectCombobox,
 } from '../../../test-utils/resourceSelect';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
+import { buildNetworkAttachmentSchemas } from '../../../validation/network-attachment';
+import { FieldValidationProvider } from '../../Form/FieldValidationContext';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 
 interface TestFormValues {
@@ -44,6 +48,30 @@ const emptyTestValues = (useDefaultNetwork = true): TestFormValues => ({
     autoExternalIpAttachment: provisioningFieldValue(false),
   },
 });
+
+const networkAttachmentTestSchema = () => {
+  const na = buildNetworkAttachmentSchemas(tIdentity);
+  const lockedField = (valueSchema: yup.AnySchema) =>
+    yup.object({ value: valueSchema, locked: yup.boolean() });
+  return yup.object({
+    spec: yup.object({
+      networkAttachment: lockedField(
+        yup.object({
+          useDefaultNetwork: yup.boolean().required(),
+          virtualNetwork: na.optionalResourceSelect.when('useDefaultNetwork', {
+            is: false,
+            then: () => na.requiredVirtualNetwork,
+          }),
+          subnet: na.optionalResourceSelect.when('useDefaultNetwork', {
+            is: false,
+            then: () => na.requiredSubnet,
+          }),
+          securityGroups: na.securityGroupsSchema,
+        }),
+      ),
+    }),
+  });
+};
 
 const renderFields = (initialValues?: TestFormValues, isDisabled = false) =>
   renderWithProviders(
@@ -254,7 +282,96 @@ describe('NetworkAttachmentFields', () => {
     await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue(''));
   });
 
-  it('clears the selected virtual network when the project changes', async () => {
+  it('does not keep the subnet error after the new network auto-selects its sole subnet', async () => {
+    const user = userEvent.setup();
+    const initialValues = emptyTestValues(false);
+    initialValues.spec.networkAttachment.value.virtualNetwork = { id: 'vn-1', name: 'vn-prod' };
+
+    renderWithProviders(
+      <Formik
+        initialValues={initialValues}
+        validationSchema={networkAttachmentTestSchema()}
+        onSubmit={() => undefined}
+      >
+        <NetworkFields
+          networkAttachmentName="spec.networkAttachment"
+          externalIpAttachmentName="spec.autoExternalIpAttachment"
+        />
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-1',
+              metadata: { name: 'vn-prod' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+            create(VirtualNetworkSchema, {
+              id: 'vn-2',
+              metadata: { name: 'vn-dev' },
+              spec: { ipv4Cidr: '10.1.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          subnets: [
+            create(SubnetSchema, {
+              id: 'subnet-1',
+              metadata: { name: 'subnet-a' },
+              spec: { virtualNetwork: { id: 'vn-1', name: 'vn-prod' }, ipv4Cidr: '10.0.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+            create(SubnetSchema, {
+              id: 'subnet-2',
+              metadata: { name: 'subnet-c' },
+              spec: { virtualNetwork: { id: 'vn-2', name: 'vn-dev' }, ipv4Cidr: '10.1.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-1',
+              metadata: { name: 'sg-web', project: '' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-2',
+              metadata: { name: 'sg-dev', project: '' },
+              spec: { virtualNetwork: { id: 'vn-2' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-2b',
+              metadata: { name: 'sg-dev-db', project: '' },
+              spec: { virtualNetwork: { id: 'vn-2' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+      },
+    );
+
+    // The sole subnet of vn-1 auto-selects and marks the field touched.
+    await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue('subnet-a'));
+
+    await user.click(screen.getByLabelText(/^Virtual network/));
+    await user.click(await screen.findByRole('option', { name: 'vn-dev' }));
+
+    // vn-2's sole subnet auto-selects; the transient required error must not stick.
+    await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue('subnet-c'));
+    await waitFor(() => expect(screen.queryByText('Subnet is required')).not.toBeInTheDocument());
+
+    // Switch back: vn-1's subnet list is cached now, so its auto-select runs
+    // concurrently with the virtual-network chain's own clear-and-validate.
+    await user.click(screen.getByLabelText(/^Virtual network/));
+    await user.click(await screen.findByRole('option', { name: 'vn-prod' }));
+
+    await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue('subnet-a'));
+    await waitFor(() => expect(screen.queryByText('Subnet is required')).not.toBeInTheDocument());
+  });
+
+  it('clears the attachment chain on project change and defers required errors to submit', async () => {
     const initialValues = emptyTestValues(false);
     initialValues.metadata.project = 'project-a';
     initialValues.spec.networkAttachment.value = {
@@ -263,6 +380,15 @@ describe('NetworkAttachmentFields', () => {
       subnet: { id: 'subnet-1', name: 'subnet-a' },
       securityGroups: [{ id: 'sg-1', name: 'sg-web' }],
     };
+    // The chain was picked through the pickers, so its fields are touched.
+    // Formik stores booleans at full field paths even for object values.
+    const initialTouched = {
+      spec: {
+        networkAttachment: {
+          value: { virtualNetwork: true, subnet: true, securityGroups: true },
+        },
+      },
+    } as unknown as FormikTouched<TestFormValues>;
     const ChangeProjectButton = () => {
       const { setFieldValue } = useFormikContext<TestFormValues>();
       return (
@@ -271,16 +397,39 @@ describe('NetworkAttachmentFields', () => {
         </button>
       );
     };
+    const SubmitButton = () => {
+      const { submitForm } = useFormikContext<TestFormValues>();
+      return (
+        <button type="button" onClick={() => void submitForm()}>
+          Submit
+        </button>
+      );
+    };
+    const NetworkAttachmentTouched = () => {
+      const { touched } = useFormikContext<TestFormValues>();
+      return (
+        <output aria-label="network attachment touched">
+          {JSON.stringify(touched.spec?.networkAttachment?.value ?? {})}
+        </output>
+      );
+    };
     const { user } = renderWithProviders(
-      <Formik initialValues={initialValues} onSubmit={() => undefined}>
-        <>
+      <Formik
+        initialValues={initialValues}
+        initialTouched={initialTouched}
+        validationSchema={networkAttachmentTestSchema()}
+        onSubmit={() => undefined}
+      >
+        <FieldValidationProvider showErrors>
           <NetworkFields
             networkAttachmentName="spec.networkAttachment"
             externalIpAttachmentName="spec.autoExternalIpAttachment"
           />
           <NetworkAttachmentValues />
+          <NetworkAttachmentTouched />
           <ChangeProjectButton />
-        </>
+          <SubmitButton />
+        </FieldValidationProvider>
       </Formik>,
       {
         apiFixtures: {
@@ -328,6 +477,28 @@ describe('NetworkAttachmentFields', () => {
       expect(value.securityGroups).toEqual([]);
     });
     await waitFor(() => expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue(''));
+
+    // The clear resets the chain to its untouched state and triggers no
+    // validation, so no required errors appear before the user moves on.
+    await waitFor(() => {
+      const touchedState = JSON.parse(
+        screen.getByLabelText('network attachment touched').textContent ?? '{}',
+      ) as Record<string, unknown>;
+      expect(touchedState).toEqual({
+        virtualNetwork: false,
+        subnet: false,
+        securityGroups: false,
+      });
+    });
+    expect(screen.queryByText('Virtual network is required')).not.toBeInTheDocument();
+    expect(screen.queryByText('Subnet is required')).not.toBeInTheDocument();
+    expect(screen.queryByText('At least one security group is required')).not.toBeInTheDocument();
+
+    // Moving on (the wizard's Next) validates the form and reveals them.
+    await user.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByText('Virtual network is required')).toBeInTheDocument();
+    expect(screen.getByText('Subnet is required')).toBeInTheDocument();
+    expect(screen.getByText('At least one security group is required')).toBeInTheDocument();
   });
 
   it('hides pickers when switching back to tenant default', async () => {

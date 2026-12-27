@@ -20,6 +20,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,27 +84,11 @@ var _ = Describe("Controller recovery", Serial, Label("area:core"), func() {
 		// Restore it before deleting the tenant because deletion needs reconciliation.
 		DeferCleanup(func(ctx context.Context) {
 			scaleController(ctx, originalReplicas)
+			signalUsersWithoutKeycloakID(ctx)
 			if id != "" {
 				deleteTenant(ctx, tenantsClient, projectsClient, id, name)
 			}
 		})
-
-		// An event that the controller has received but not processed when it stops isn't delivered again, and background
-		// sync, which would repair that, is disabled. Users are created by the first request of each account, so the
-		// previous specs may have left one that is still being reconciled.
-		By("Waiting for the controller to finish with the existing users")
-		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
-		Eventually(ctx, func(g Gomega) {
-			response, err := usersClient.List(ctx, privatev1.UsersListRequest_builder{
-				Filter: new("!has(this.status.keycloak_user_id) && this.metadata.deletion_timestamp == null"),
-			}.Build())
-			g.Expect(err).ToNot(HaveOccurred())
-			var pending []string
-			for _, user := range response.GetItems() {
-				pending = append(pending, fmt.Sprintf("%s/%s", user.GetMetadata().GetTenant(), user.GetSpec().GetUsername()))
-			}
-			g.Expect(pending).To(BeEmpty(), "users without a Keycloak ID")
-		}, time.Minute, time.Second).Should(Succeed())
 
 		By("Scaling the controller to zero and waiting for all its pods to disappear")
 		scaleController(ctx, 0)
@@ -133,3 +119,24 @@ var _ = Describe("Controller recovery", Serial, Label("area:core"), func() {
 		waitForTenantSynced(ctx, tenantsClient, id)
 	})
 })
+
+// signalUsersWithoutKeycloakID makes the controller look again at the users that have no Keycloak ID. Specs that stop the
+// controller must call it when the controller is running again.
+//
+// An event that the controller has received but not processed when it stops isn't delivered again, and background sync,
+// which would repair that, is disabled. The first request of an account creates its user, so a previous spec may have
+// left one that was still being reconciled. Users of Kubernetes service accounts never get an ID, so don't wait for it.
+func signalUsersWithoutKeycloakID(ctx context.Context) {
+	GinkgoHelper()
+	client := privatev1.NewUsersClient(tool.InternalView().AdminConn())
+	response, err := client.List(ctx, privatev1.UsersListRequest_builder{
+		Filter: new("!has(this.status.keycloak_user_id) && this.metadata.deletion_timestamp == null"),
+	}.Build())
+	Expect(err).ToNot(HaveOccurred())
+	for _, user := range response.GetItems() {
+		_, err := client.Signal(ctx, privatev1.UsersSignalRequest_builder{Id: user.GetId()}.Build())
+		if status.Code(err) != codes.NotFound {
+			Expect(err).ToNot(HaveOccurred())
+		}
+	}
+}

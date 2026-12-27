@@ -16,6 +16,7 @@ package secret
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 
@@ -63,8 +64,16 @@ var _ = Describe("Describe Secret", func() {
 
 				Expect(formatSecret(s)).To(MatchRegexp(expectedPattern))
 			},
+			Entry("unspecified", publicv1.SecretType_SECRET_TYPE_UNSPECIFIED, `Type:\s+Unspecified`),
+			Entry("pull secret", publicv1.SecretType_SECRET_TYPE_PULL_SECRET, `Type:\s+Pull Secret`),
 			Entry("kubeconfig", publicv1.SecretType_SECRET_TYPE_KUBECONFIG, `Type:\s+Kubeconfig`),
+			Entry("user data", publicv1.SecretType_SECRET_TYPE_USER_DATA, `Type:\s+User Data`),
 			Entry("Windows user data", publicv1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, `Type:\s+Windows User Data`),
+			Entry("opaque", publicv1.SecretType_SECRET_TYPE_OPAQUE, `Type:\s+Opaque`),
+			Entry("value", publicv1.SecretType_SECRET_TYPE_VALUE, `Type:\s+Value`),
+			Entry("SSH public key", publicv1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, `Type:\s+SSH Public Key`),
+			Entry("service account credential", publicv1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, `Type:\s+Service Account Credential`),
+			Entry("breakglass credential", publicv1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL, `Type:\s+Breakglass Credential`),
 		)
 
 		It("should display all metadata fields when set", func() {
@@ -208,10 +217,15 @@ type publicSecretDescribeServer struct {
 	publicv1.UnimplementedSecretsServer
 	listRequest *publicv1.SecretsListRequest
 	getRequest  *publicv1.SecretsGetRequest
+	listErr     error
+	getErr      error
 }
 
 func (s *publicSecretDescribeServer) List(_ context.Context, request *publicv1.SecretsListRequest) (*publicv1.SecretsListResponse, error) {
 	s.listRequest = request
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	item := publicv1.Secret_builder{
 		Id: "public-secret-id",
 		Metadata: publicv1.Metadata_builder{
@@ -227,6 +241,9 @@ func (s *publicSecretDescribeServer) List(_ context.Context, request *publicv1.S
 
 func (s *publicSecretDescribeServer) Get(_ context.Context, request *publicv1.SecretsGetRequest) (*publicv1.SecretsGetResponse, error) {
 	s.getRequest = request
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	item := publicv1.Secret_builder{
 		Id: "public-secret-id",
 		Metadata: publicv1.Metadata_builder{
@@ -307,5 +324,41 @@ var _ = Describe("Describe secret command execution", func() {
 		Expect(secrets.listRequest.GetFilter()).To(ContainSubstring("this.metadata.project == \"system\""))
 		Expect(secrets.getRequest.GetId()).To(Equal("public-secret-id"))
 		Expect(stdout.String()).NotTo(ContainSubstring("public-synthetic-value"))
+	})
+
+	It("returns public List failures to the caller", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &publicSecretDescribeServer{listErr: errors.New("list unavailable")}
+		publicv1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		var stdout bytes.Buffer
+		cmd := Cmd()
+		cmd.SetContext(describeSecretTestContext(server, &stdout, false))
+		cmd.SetArgs([]string{"public"})
+		err := cmd.Execute()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed to describe secret"))
+		Expect(err.Error()).To(ContainSubstring("list unavailable"))
+		Expect(secrets.getRequest).To(BeNil())
+	})
+
+	It("returns public Get failures to the caller", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &publicSecretDescribeServer{getErr: errors.New("Get unavailable")}
+		publicv1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		var stdout bytes.Buffer
+		cmd := Cmd()
+		cmd.SetContext(describeSecretTestContext(server, &stdout, false))
+		cmd.SetArgs([]string{"public"})
+		err := cmd.Execute()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed to get secret details"))
+		Expect(err.Error()).To(ContainSubstring("Get unavailable"))
+		Expect(stdout.String()).To(BeEmpty())
 	})
 })

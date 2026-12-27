@@ -16,6 +16,7 @@ package secret
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -280,11 +281,15 @@ var _ = Describe("Command registration", func() {
 
 type privateSecretCreateServer struct {
 	privatev1.UnimplementedSecretsServer
-	request *privatev1.SecretsCreateRequest
+	request   *privatev1.SecretsCreateRequest
+	createErr error
 }
 
 func (s *privateSecretCreateServer) Create(_ context.Context, request *privatev1.SecretsCreateRequest) (*privatev1.SecretsCreateResponse, error) {
 	s.request = request
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
 	secret := privatev1.Secret_builder{
 		Id:       "private-secret-id",
 		Metadata: request.GetObject().GetMetadata(),
@@ -296,11 +301,15 @@ func (s *privateSecretCreateServer) Create(_ context.Context, request *privatev1
 
 type publicSecretCreateServer struct {
 	publicv1.UnimplementedSecretsServer
-	request *publicv1.SecretsCreateRequest
+	request   *publicv1.SecretsCreateRequest
+	createErr error
 }
 
 func (s *publicSecretCreateServer) Create(_ context.Context, request *publicv1.SecretsCreateRequest) (*publicv1.SecretsCreateResponse, error) {
 	s.request = request
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
 	secret := publicv1.Secret_builder{
 		Id:       "public-secret-id",
 		Metadata: request.GetObject().GetMetadata(),
@@ -337,6 +346,8 @@ func secretCreateTestContext(server *testing.Server, stdout io.Writer, private b
 
 func runSecretCreate(server *testing.Server, stdout io.Writer, private bool, args ...string) error {
 	cmd := Cmd()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
 	cmd.SetContext(secretCreateTestContext(server, stdout, private))
 	cmd.SetArgs(args)
 	return cmd.Execute()
@@ -375,6 +386,24 @@ var _ = Describe("Create secret command execution", func() {
 		Expect(stdout.String()).To(Equal("Created secret 'registry-credential' (ID: private-secret-id).\n"))
 	})
 
+	It("returns private Create failures to the caller", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &privateSecretCreateServer{createErr: errors.New("storage unavailable")}
+		privatev1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		stdout := &bytes.Buffer{}
+		err := runSecretCreate(server, stdout, true,
+			"--name", "registry-credential",
+			"--from-file", "password="+secretCreateInputFile(),
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed to create secret"))
+		Expect(err.Error()).To(ContainSubstring("storage unavailable"))
+		Expect(stdout.String()).To(BeEmpty())
+	})
+
 	It("keeps public creation on the public Secrets API", func() {
 		server := testing.NewServer()
 		DeferCleanup(server.Stop)
@@ -395,5 +424,23 @@ var _ = Describe("Create secret command execution", func() {
 		Expect(created.GetMetadata().GetProject()).To(Equal("system"))
 		Expect(created.GetData()).To(Equal(map[string][]byte{"password": []byte("synthetic-secret-value")}))
 		Expect(stdout.String()).To(Equal("Created secret 'public-credential' (ID: public-secret-id).\n"))
+	})
+
+	It("returns public Create failures to the caller", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &publicSecretCreateServer{createErr: errors.New("storage unavailable")}
+		publicv1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		stdout := &bytes.Buffer{}
+		err := runSecretCreate(server, stdout, false,
+			"--name", "public-credential",
+			"--from-file", "password="+secretCreateInputFile(),
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed to create secret"))
+		Expect(err.Error()).To(ContainSubstring("storage unavailable"))
+		Expect(stdout.String()).To(BeEmpty())
 	})
 })

@@ -361,7 +361,7 @@ var _ = Describe("UserProvisioner", func() {
 			Expect(err).ToNot(HaveOccurred())
 			DeferCleanup(func(ctx SpecContext) { Expect(container.Stop(ctx)).To(Succeed()) })
 			Expect(container.Start(ctx)).To(Succeed())
-		}, NodeTimeout(2*time.Minute))
+		}, NodeTimeout(3*time.Minute))
 
 		BeforeEach(func(ctx SpecContext) {
 			db, err := container.NewInstance().Build()

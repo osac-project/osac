@@ -180,15 +180,8 @@ func (b *ContainerBuilder) selectTool() (result string, err error) {
 // Start starts the database server inside a container and waits until it is ready to accept connections. Cleaning when
 // something fails, or when the container is no longer needed, is the responsibility of the caller.
 func (c *Container) Start(ctx context.Context) error {
-	// Make sure that the image is available locally, so that the time needed to pull it doesn't count against the
-	// startup limits below:
-	err := c.ensureImage(ctx, time.Minute, 3*time.Second)
-	if err != nil {
-		return err
-	}
-
 	// Create the configuration file:
-	err = c.createConfigFile(ctx)
+	err := c.createConfigFile(ctx)
 	if err != nil {
 		return err
 	}
@@ -221,8 +214,9 @@ func (c *Container) Start(ctx context.Context) error {
 	}()
 
 	// Find out the port number assigned to the database server. Because the container runs in the foreground, the
-	// port mapping may not be available immediately, so we retry with exponential backoff.
-	err = c.waitForPort(ctx, 30*time.Second, 3*time.Second)
+	// port mapping may not be available immediately, so we retry with exponential backoff. The time includes pulling
+	// the image when it isn't available locally. A container that exits stops the wait at once.
+	err = c.waitForPort(ctx, 2*time.Minute, 3*time.Second)
 	if err != nil {
 		return err
 	}
@@ -242,9 +236,9 @@ func (c *Container) Start(ctx context.Context) error {
 		defer attemptCancel()
 		return c.connectAdmin(attemptCtx)
 	}
-	err = retryStage(connectCtx, "failed to connect to database container", connectAdminBo, connectAdminOp)
+	err = backoff.Retry(connectAdminOp, backoff.WithContext(connectAdminBo, connectCtx))
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to connect to database container: %w", err)
 	}
 
 	// Create the shared user that will own all databases:
@@ -316,36 +310,6 @@ func (c *Container) Start(ctx context.Context) error {
 	return nil
 }
 
-// ensureImage pulls the database server image if it isn't already available locally. Each attempt to pull it is limited
-// to the given timeout, because a stalled download usually succeeds when it is started again.
-func (c *Container) ensureImage(ctx context.Context, attemptTimeout, retryInterval time.Duration) error {
-	inspectCtx, inspectCancel := context.WithTimeout(ctx, attemptTimeout)
-	defer inspectCancel()
-	inspectCmd := exec.CommandContext(inspectCtx, c.tool, "image", "inspect", containerImage)
-	inspectCmd.WaitDelay = time.Second
-	if inspectCmd.Run() == nil {
-		return nil
-	}
-
-	pullOp := func() error {
-		attemptCtx, attemptCancel := context.WithTimeout(ctx, attemptTimeout)
-		defer attemptCancel()
-		var stderr bytes.Buffer
-		pullCmd := exec.CommandContext(attemptCtx, c.tool, "pull", "--quiet", containerImage)
-		pullCmd.Stdout = c.outWriter
-		pullCmd.Stderr = io.MultiWriter(c.errWriter, &stderr)
-		pullCmd.WaitDelay = time.Second
-		err := pullCmd.Run()
-		if err != nil {
-			// A command killed by its context only reports the signal, so add the reason:
-			return fmt.Errorf("%w: %s", errors.Join(attemptCtx.Err(), err), strings.TrimSpace(stderr.String()))
-		}
-		return nil
-	}
-	pullBo := backoff.WithMaxRetries(backoff.NewConstantBackOff(retryInterval), 2)
-	return retryStage(ctx, fmt.Sprintf("failed to pull database container image '%s'", containerImage), pullBo, pullOp)
-}
-
 func (c *Container) waitForPort(ctx context.Context, timeout, attemptTimeout time.Duration) error {
 	portCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -365,30 +329,11 @@ func (c *Container) waitForPort(ctx context.Context, timeout, attemptTimeout tim
 		}
 		return err
 	}
-	return retryStage(portCtx, "failed to find database container port", findPortBo, findPortOp)
-}
-
-// retryStage retries the operation until it succeeds or the context ends. The error says which stage failed, for how
-// long it was tried, and the last failure, because the retry function only returns the context error on a timeout.
-func retryStage(ctx context.Context, failure string, bo backoff.BackOff, op backoff.Operation) error {
-	start := time.Now()
-	var lastErr error
-	err := backoff.Retry(func() error {
-		opErr := op()
-		// An attempt interrupted by the end of the context says less than the one before it:
-		if opErr != nil && (lastErr == nil || ctx.Err() == nil) {
-			lastErr = opErr
-		}
-		return opErr
-	}, backoff.WithContext(bo, ctx))
-	if err == nil {
-		return nil
+	err := backoff.Retry(findPortOp, backoff.WithContext(findPortBo, portCtx))
+	if err != nil {
+		return fmt.Errorf("failed to find database container port: %w", err)
 	}
-	elapsed := time.Since(start).Round(time.Millisecond)
-	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-		return fmt.Errorf("%s after %s: %w, last attempt: %w", failure, elapsed, err, lastErr)
-	}
-	return fmt.Errorf("%s after %s: %w", failure, elapsed, err)
+	return nil
 }
 
 func (c *Container) checkRunExit() error {

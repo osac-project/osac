@@ -50,7 +50,7 @@ var _ = BeforeSuite(func() {
 	container, err := database.NewContainer().SetLogger(logger).Build()
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(container.Stop)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	Expect(container.Start(ctx)).To(Succeed())
 	db, err := container.NewInstance().Build()

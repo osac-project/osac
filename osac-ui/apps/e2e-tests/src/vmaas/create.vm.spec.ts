@@ -2,7 +2,10 @@ import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
 import { VmCreatePage } from '../../../../libs/locators/vms';
-import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
+import {
+  expectComputeInstanceCatalogItem,
+  expectComputeInstanceCreation,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -16,9 +19,12 @@ import {
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
+  expectCreatedVmDetails,
+  expectCreatedVmInList,
   expectVmDetailsPage,
   expectVmDetailsToBeRunning,
   expectVmToBeRunning,
+  getVmDetailsId,
   openVmDetailsPage,
   openVmsPage,
   waitForVmToBeRunning,
@@ -28,6 +34,7 @@ import {
   instanceTypeTestData,
   storageTierTestData,
   tenantNameOrSkip,
+  vmHappyFlow,
   vmTestName,
 } from '../shared/test_data';
 
@@ -166,14 +173,34 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     waitForVmToBeRunning(page, vmName),
   );
 
+  const vm = vmHappyFlow
+    ? await testStep(
+        'catalog-launch',
+        'Verify VM configuration, status and IPs through the CLI',
+        () =>
+          expectComputeInstanceCreation(tenantName, {
+            id: getVmDetailsId(page),
+            name: vmName,
+            instanceType: instanceTypeTestData.name,
+            diskImage: catalogTestData.fields.diskImage.name,
+          }),
+      )
+    : undefined;
+
   await testStep('catalog-launch', `Verify the VM "${vmName}" appears in the VM list`, async () => {
     await openVmsPage(page);
-    await expectVmToBeRunning(page, vmName, 60_000);
+    const row = await expectVmToBeRunning(page, vmName, 60_000);
+    if (vm) {
+      vm.externalIp = await expectCreatedVmInList(row, tenantName, vm);
+    }
   });
 
   await testStep('catalog-launch', `Verify the VM "${vmName}" details page`, async () => {
     await openVmDetailsPage(page, vmName);
-    await expectVmDetailsPage(page, vmName);
     await expectVmDetailsToBeRunning(page);
+    if (vm) {
+      expect(getVmDetailsId(page)).toBe(vm.id);
+      await expectCreatedVmDetails(page, tenantName, vm);
+    }
   });
 });

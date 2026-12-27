@@ -358,6 +358,7 @@ const catalogDiskImageName =
 
 export const tenantName: string | undefined = tenantTestName;
 export const tenantPassword: string | undefined = rawTenantPassword;
+export const vmHappyFlow = process.env.OSAC_VM_HAPPY_FLOW === '1';
 
 export const tenantNameOrSkip = (): string | undefined => {
   if (tenantName !== undefined) {

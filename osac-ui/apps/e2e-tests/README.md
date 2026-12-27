@@ -466,3 +466,9 @@ The full flow verifies that the default tenants are `Synced`, then creates a
 tenant and reads its break-glass credentials from the tenant details page.
 Teardown uses the recorded tenant identity to clean up a tenant created by this
 run if credential setup fails.
+
+### VM happy flow
+
+`vmaas_full_happy_basic` (included in `vmaas_all`) compares the UI-created VM
+with the CLI on the list and details pages. It checks the internal IPv4 on
+details and any assigned external IPv4 on both pages.

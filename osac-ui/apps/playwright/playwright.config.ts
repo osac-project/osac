@@ -10,6 +10,7 @@ import {
   readVmaasFullFlowRunState,
   writeVmaasFullFlowRunState,
 } from '../e2e-tests/src/shared/run_state';
+import { requestsVmHappyFlow } from '../e2e-tests/src/shared/vm_projects';
 
 const baseURL = process.env.OSAC_UI_BASE_URL;
 if (!baseURL) {
@@ -39,12 +40,7 @@ if (flowMode !== 'create' && flowMode !== 'delete' && flowMode !== 'full') {
   throw new Error('OSAC_VM_FLOW_MODE must be create, delete, or full.');
 }
 
-const allFullFlowsProjectRequested = process.argv.some((argument) =>
-  argument.includes('vmaas-all-full-flows'),
-);
-const fullHappyFlowProjectRequested = process.argv.some(
-  (argument) => argument.includes('vmaas_full_happy_basic') || allFullFlowsProjectRequested,
-);
+const fullHappyFlowProjectRequested = requestsVmHappyFlow(process.argv);
 const fullFlowProjectRequested = process.argv.some(
   (argument) =>
     argument.includes('vmaas-full-flow') ||
@@ -52,6 +48,11 @@ const fullFlowProjectRequested = process.argv.some(
     argument.includes('vm-flow'),
 );
 const fullFlowDeletionRequested = flowMode === 'delete' && fullFlowProjectRequested;
+
+// Tenant setup and VM creation run in separate workers shared with other flows.
+if (process.argv.some((arg) => arg === '--project' || arg.startsWith('--project='))) {
+  process.env.OSAC_VM_HAPPY_FLOW = flowMode === 'full' && fullHappyFlowProjectRequested ? '1' : '0';
+}
 
 const hasExplicitRunState =
   Boolean(process.env.OSAC_CATALOG_TEST_RUN_ID) &&

@@ -112,50 +112,47 @@ jobs:
         with:
           image: ghcr.io/osac-project/osac-aap@${{ needs.build-execution-environment.outputs.digest }}
 
-  publish-caas-execution-image:
+  publish-caas-execution-cache:
     if: github.event_name == 'push' && github.repository == 'osac-project/osac' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
-      group: publish-caas-execution-image
+      group: publish-caas-execution-cache
       cancel-in-progress: false
     permissions:
       contents: read  # checkout the execution image sources
-      packages: write  # publish the CI-only image tag
-    outputs:
-      digest: ${{ steps.publish.outputs.digest }}
+      packages: write  # export the BuildKit cache to GHCR
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4
+      - name: Check out the UBI mirror helper
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish the CaaS execution image
-        id: publish
+          repository: osac-project/osac-test-infra
+          ref: bad49c4235eea5f14a9b5cfa58b48c2d25a36d87
+          path: osac-test-infra
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/scripts/ubi-mirror.sh
+            .github/ubi-mirror-repos.txt
+      # Use the same UBI base as the CaaS cache reader.
+      - name: Preload the UBI base from the CI mirror
         env:
-          # Re-run this job on a main push to refresh upstream package inputs.
-          CAAS_EE_REFRESH: ${{ github.run_attempt > 1 }}
-        run: bash tests/integration/caas/scripts/build-ee-image.sh --publish "$PWD"
-
-  sign-caas-execution-image:
-    needs: publish-caas-execution-image
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read  # load the signing action from this commit
-      packages: write  # upload the signature to GHCR
-      id-token: write  # request the OIDC token for keyless signing
-    steps:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull osac-aap/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
       - name: Log in to GHCR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Sign the CaaS execution image
-        uses: $/.github/actions/cosign-sign-image
-        with:
-          image: ghcr.io/osac-project/osac-aap@${{ needs.publish-caas-execution-image.outputs.digest }}
+      - name: Export the CaaS execution image build cache
+        env:
+          # Re-run this job on a main push to rebuild upstream package layers.
+          CAAS_EE_REFRESH: ${{ github.run_attempt > 1 }}
+        run: make -C tests/integration/caas _ee-cache-publish

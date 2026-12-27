@@ -1,7 +1,7 @@
 name: Integration Tests
 
 # Pull requests and the merge queue select integration suites in ci.yml (see .github/ci-tests.yml and tests.yml).
-# This workflow runs every integration suite by default, with manual modes for the CaaS image pilot.
+# This workflow runs every integration suite by default, with manual modes for the CaaS image cache pilot.
 on:  # yamllint disable-line rule:truthy
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:  # yamllint disable-line rule:truthy
         options:
           - all
           - caas-source
-          - caas-prebuilt
+          - caas-registry-cache
   # 2x/day (every 12h). Offset 47 minutes past the hour, not on the hour --
   # GitHub Actions' shared cron scheduler queues everyone's on-the-hour
   # schedules together and can delay/drop them under load (see
@@ -89,4 +89,4 @@ jobs:
       extra_values: ${{ matrix.extra_values || '' }}
       test_suites: ${{ matrix.test_suites || '' }}
       ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}
-      use_prebuilt_ee: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'caas-prebuilt' }}
+      use_ee_registry_cache: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'caas-registry-cache' }}

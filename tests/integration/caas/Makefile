@@ -55,6 +55,9 @@ include $(INSTALLER_DIR)/scripts/kind-images.mk
 
 SIMULATOR_IMAGE := localhost/osac-caas-simulator:it
 EE_IMAGE := localhost/osac-aap:it
+EE_BUILD_CONTEXT := -f "$(ROOT_DIR)/osac-aap/Containerfile" "$(ROOT_DIR)"
+EE_REGISTRY_CACHE ?= ghcr.io/osac-project/osac-aap:caas-ee-cache-amd64
+EE_CACHE_FROM := --cache-from "type=registry,ref=$(EE_REGISTRY_CACHE)"
 ifeq ($(origin KIND_CONFIG),undefined)
 BASE_KIND_CONFIG := $(INSTALLER_DIR)/kind-config-dev-caas.yaml
 else
@@ -220,7 +223,7 @@ destroy:
 
 # Internal preparation and deployment steps.
 .PHONY: _infrastructure _images _deploy
-.PHONY: _prepare-platform _go-images _ee-image-build _ee-image-load
+.PHONY: _prepare-platform _go-images _ee-image-build _ee-image-load _ee-cache-publish
 
 # Create the cluster before building and loading Go images.
 _prepare-platform:
@@ -251,7 +254,16 @@ _go-images:
 	$(MAKE) _simulator-image-load
 
 _ee-image-build:
-	bash scripts/build-ee-image.sh "$(EE_IMAGE)" "$(ROOT_DIR)"
+ifeq ($(CONTAINER_TOOL):$(CAAS_EE_USE_REGISTRY_CACHE),docker:true)
+	docker buildx build --platform linux/amd64 --load --progress=plain $(EE_CACHE_FROM) -t "$(EE_IMAGE)" $(EE_BUILD_CONTEXT)
+else
+	$(call kind-container-build,-t "$(EE_IMAGE)" $(EE_BUILD_CONTEXT))
+endif
+
+_ee-cache-publish:
+	docker buildx build --platform linux/amd64 --output type=cacheonly --progress=plain \
+	  $(if $(filter true,$(CAAS_EE_REFRESH)),--no-cache,$(EE_CACHE_FROM)) \
+	  --cache-to "type=registry,ref=$(EE_REGISTRY_CACHE),mode=max" $(EE_BUILD_CONTEXT)
 
 _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))

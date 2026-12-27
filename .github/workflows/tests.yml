@@ -68,8 +68,8 @@ on:  # yamllint disable-line rule:truthy
         required: false
         type: string
         default: ""
-      use_prebuilt_ee:
-        description: Pull the matching published CaaS execution image when available
+      use_ee_registry_cache:
+        description: Import the CaaS execution image build cache from GHCR
         type: boolean
         default: false
       timeout:
@@ -291,7 +291,7 @@ jobs:
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           EXTRA_VALUES: ${{ inputs.extra_values }}
-          CAAS_EE_USE_ARTIFACT: ${{ inputs.use_prebuilt_ee && runner.arch == 'X64' }}
+          CAAS_EE_USE_REGISTRY_CACHE: ${{ inputs.use_ee_registry_cache && runner.arch == 'X64' }}
         run: |
           started=$SECONDS
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null

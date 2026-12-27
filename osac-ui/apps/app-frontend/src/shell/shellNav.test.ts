@@ -138,6 +138,12 @@ describe('navRowsForRole', () => {
           label: 'External IPs',
           path: '/networking/external-ips',
         },
+        {
+          kind: 'link',
+          id: 'nat-gateways',
+          label: 'NAT gateways',
+          path: '/networking/nat-gateways',
+        },
       ]);
     }
 

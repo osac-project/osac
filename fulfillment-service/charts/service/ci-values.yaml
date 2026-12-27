@@ -55,7 +55,6 @@ idp:
         param: client-secret
 
 # Representative non-empty database Secret mapping for the normal render path.
-# OSAC-3495 fixes empty-list rendering; this fixture still exercises key-to-parameter projection.
 database:
   connection:
   - secret:

@@ -539,7 +539,7 @@ helm-osac-operator:
 helm-bare-metal-fulfillment-operator:
   - '{bare-metal-fulfillment-operator/api/**,bare-metal-fulfillment-operator/charts/**,bare-metal-fulfillment-operator/config/crd/bases/**,bare-metal-fulfillment-operator/hack/sync-helm-crds.py,bare-metal-fulfillment-operator/Makefile,.github/workflows/helm-lint.yaml}'
 helm-fulfillment-service:
-  - '{fulfillment-service/charts/**,.github/workflows/helm-lint.yaml}'
+  - '{fulfillment-service/charts/**,fulfillment-service/scripts/test-connection-sources.py,.github/workflows/helm-lint.yaml}'
 helm-osac-aap:
   - '{osac-aap/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-csi-driver:

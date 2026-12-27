@@ -36,6 +36,8 @@ pytestmark = pytest.mark.sanity
 
 CSI_NAMESPACE = "osac-csi"
 CSI_DRIVER_NAME = "csi.osac.openshift.io"
+# How osac-test-infra's E2E workflow names the component images it builds.
+CI_BUILT_IMAGE_PREFIX = "localhost/component-"
 
 # The truthy spellings of Go's strconv.ParseBool; anything else (including
 # every falsy spelling and unparseable text) falls back to false, exactly
@@ -205,6 +207,40 @@ def csi_install_tenant(k8s_hub_client: K8sClient) -> Iterator[str]:
             raise tenant_error
 
 
+def _assert_driver_image(k8s: K8sClient, images: dict[str, str]) -> None:
+    """The driver pods run the image this install was given.
+
+    Without this, an image override lost on the way to AAP or Helm would leave
+    the suite passing on the fallback image.
+    """
+    # The image the storage jobs were told to install. Unset means the chart's own.
+    config = k8s.get_json(resource="configmap", name="storage-operations-ig").get("data", {})
+    repository = config.get("OSAC_CSI_DRIVER_IMAGE_REPOSITORY")
+    tag = config.get("OSAC_CSI_DRIVER_IMAGE_TAG")
+    for workload, image in images.items():
+        if repository:
+            assert image.rpartition(":")[0] == repository, f"csi-driver {workload} runs {image}, not {repository}"
+        if tag:
+            assert image.rpartition(":")[2] == tag, f"csi-driver {workload} runs {image}, not tag {tag}"
+
+    # A run that builds the component images names them all
+    # localhost/component-<n>-pr:<run id>, so when the operator runs one, the
+    # csi-driver must run one from the same run.
+    operators = k8s.list_json(resource="deployment", namespace=k8s.namespace)["items"]
+    built_tags = {
+        container["image"].rpartition(":")[2]
+        for operator in operators
+        if operator["metadata"].get("labels", {}).get("control-plane") == "controller-manager"
+        for container in operator["spec"]["template"]["spec"]["containers"]
+        if container["image"].startswith(CI_BUILT_IMAGE_PREFIX)
+    }
+    for workload, image in images.items():
+        if built_tags:
+            assert image.startswith(CI_BUILT_IMAGE_PREFIX) and image.rpartition(":")[2] in built_tags, (
+                f"csi-driver {workload} runs {image}, not the image this run built (tag {sorted(built_tags)})"
+            )
+
+
 def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient, csi_install_tenant: str) -> None:
     """Onboarding a tenant with storage tiers deploys the OSAC CSI driver.
 
@@ -357,10 +393,14 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
         delay=10,
     )
 
+    deployment = k8s_hub_client.get_json(resource="deployment", name="csi-driver-controller", namespace=CSI_NAMESPACE)
+    daemonset = k8s_hub_client.get_json(resource="daemonset", name="csi-driver-node", namespace=CSI_NAMESPACE)
+    controller = driver_container(deployment["spec"]["template"]["spec"])
+    node = driver_container(daemonset["spec"]["template"]["spec"])
+    _assert_driver_image(k8s_hub_client, {"controller": controller["image"], "node": node["image"]})
+
     # The hub driver must talk to the real fulfillment service, never the
     # in-memory volume stub, and must mount the copied credential Secret.
-    deployment = k8s_hub_client.get_json(resource="deployment", name="csi-driver-controller", namespace=CSI_NAMESPACE)
-    controller = driver_container(deployment["spec"]["template"]["spec"])
     # The failure messages report only the missing or forbidden flag: the
     # raw args carry the fulfillment endpoint and issuer URL, which have no
     # place in logs.

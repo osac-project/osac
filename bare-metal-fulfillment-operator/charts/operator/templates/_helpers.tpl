@@ -40,6 +40,37 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Whether the metrics ServiceMonitor and its scraper identity render. The
+umbrella chart drives this through global.observability; there is no
+standalone override because the scraper Secret and CA ConfigMap are
+installer-created observability resources. Identical helpers exist in sibling
+charts because Helm subcharts cannot call each other's templates.
+*/}}
+{{- define "bare-metal-fulfillment-operator.serviceMonitorEnabled" -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- if $globalObservability.enabled -}}true{{- end -}}
+{{- end }}
+
+{{/*
+Scrape interval: serviceMonitor.interval, else the control-plane collection
+interval. Failing here keeps a missing interval from rendering an invalid
+ServiceMonitor.
+*/}}
+{{- define "bare-metal-fulfillment-operator.serviceMonitorInterval" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $collection := $globalObservability.collection | default dict -}}
+{{- $interval := $serviceMonitor.interval | default "" | toString -}}
+{{- if not $interval -}}
+{{- $interval = $collection.osacControlPlane | default "" | toString -}}
+{{- end -}}
+{{- if not $interval -}}
+{{- fail "serviceMonitor.interval or global.observability.collection.osacControlPlane must be set" -}}
+{{- end -}}
+{{- $interval -}}
+{{- end }}
+
+{{/*
 Service account name
 */}}
 {{- define "bare-metal-fulfillment-operator.serviceAccountName" -}}
@@ -79,3 +110,32 @@ uses the chart's own nonempty default URL and never reaches here. */ -}}
 {{- printf "https://fulfillment-internal-api:8001" -}}
 {{- end -}}
 {{- end -}}
+Emit the metricRelabelings that stamp every scraped sample with a visibility
+label: default platform, overridden to provider for the provider-class families.
+The list comes from the umbrella's global.observability.collection.
+providerOnlyMetrics so this stamp and the admin gate's platform scope stay in
+sync. When no provider family is configured only the platform default is
+emitted.
+
+Keep this in sync with the identical helper in the sibling charts. A subchart
+cannot call a parent or sibling template, so the resolution is duplicated.
+*/}}
+{{- define "bare-metal-fulfillment-operator.visibilityMetricRelabelings" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $collection := $globalObservability.collection | default dict -}}
+{{- $providerMetrics := $serviceMonitor.providerOnlyMetrics | default $collection.providerOnlyMetrics | default (list) -}}
+- targetLabel: visibility
+  replacement: platform
+# Only the inventory exporter may publish the owner-info families: an
+# application scrape that emits them is untrusted and dropped at scrape time.
+- sourceLabels: [__name__]
+  action: drop
+  regex: osac_(vm|volume|hosted_cluster)_owner_info
+{{- if $providerMetrics }}
+- sourceLabels: [__name__]
+  regex: {{ printf "(%s)" (join "|" $providerMetrics) | quote }}
+  targetLabel: visibility
+  replacement: provider
+{{- end }}
+{{- end }}

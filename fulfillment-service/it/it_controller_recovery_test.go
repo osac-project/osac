@@ -84,7 +84,8 @@ var _ = Describe("Controller recovery", Serial, Label("area:core"), func() {
 		// Restore it before deleting the tenant because deletion needs reconciliation.
 		DeferCleanup(func(ctx context.Context) {
 			scaleController(ctx, originalReplicas)
-			signalUsersWithoutKeycloakID(ctx)
+			// Deferred so that a failure here doesn't keep the objects below from being deleted.
+			defer signalUsersWithoutKeycloakID(ctx)
 			if id != "" {
 				deleteTenant(ctx, tenantsClient, projectsClient, id, name)
 			}

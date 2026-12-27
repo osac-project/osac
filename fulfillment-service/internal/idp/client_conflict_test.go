@@ -269,6 +269,59 @@ var _ = Describe("Client conflict handling", func() {
 		)
 	})
 
+	Describe("Realm roles of a user", func() {
+		const mappings = "/admin/realms/osac/users/user-456/role-mappings/realm"
+
+		// serve prepares the responses for the role and for the mapping of the role.
+		serve := func(roleStatus int, roleBody string, mappingStatus int, mappingBody string) {
+			respond := func(status int, body string) http.HandlerFunc {
+				return func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(body))
+				}
+			}
+			mux.HandleFunc("GET /admin/realms/osac/roles/my-role", respond(roleStatus, roleBody))
+			mux.HandleFunc("POST "+mappings, respond(mappingStatus, mappingBody))
+			mux.HandleFunc("DELETE "+mappings, respond(mappingStatus, mappingBody))
+		}
+		const foundRole = `{"id":"role-1","name":"my-role"}`
+		roles := []*Role{{Name: "my-role"}}
+
+		DescribeTable("recognizes the answers of Keycloak for something that doesn't exist",
+			func(roleStatus int, roleBody string, mappingStatus int, mappingBody string) {
+				serve(roleStatus, roleBody, mappingStatus, mappingBody)
+				Expect(client.RemoveTenantRolesFromUser(ctx, "test-tenant", "user-456", roles)).To(Succeed())
+				err := client.AssignTenantRolesToUser(ctx, "test-tenant", "user-456", roles)
+				var notFound *ErrNotFound
+				Expect(errors.As(err, &notFound)).To(BeTrue(), "assignment error: %v", err)
+			},
+			Entry("user", http.StatusOK, foundRole, http.StatusNotFound, `{"error":"User not found"}`),
+			Entry("role of the mapping", http.StatusOK, foundRole, http.StatusNotFound, `{"error":"Role not found"}`),
+			Entry("role", http.StatusNotFound, `{"error":"Could not find role"}`, http.StatusNoContent, ""),
+			Entry("realm", http.StatusNotFound, `{"error":"Realm not found."}`, http.StatusNoContent, ""),
+		)
+
+		DescribeTable("returns the other errors",
+			func(status int, body string) {
+				serve(http.StatusOK, foundRole, status, body)
+				for _, err := range []error{
+					client.RemoveTenantRolesFromUser(ctx, "test-tenant", "user-456", roles),
+					client.AssignTenantRolesToUser(ctx, "test-tenant", "user-456", roles),
+				} {
+					var apiErr *apiclient.APIError
+					Expect(errors.As(err, &apiErr)).To(BeTrue(), "error: %v", err)
+					Expect(apiErr.StatusCode).To(Equal(status))
+					var notFound *ErrNotFound
+					Expect(errors.As(err, &notFound)).To(BeFalse())
+				}
+			},
+			Entry("unknown route", http.StatusNotFound, `{"error":"HTTP 404 Not Found"}`),
+			Entry("proxy without a route", http.StatusNotFound, "no healthy upstream"),
+			Entry("forbidden", http.StatusForbidden, `{"error":"User not found"}`),
+		)
+	})
+
 	Describe("AddUserToOrganization", func() {
 		It("succeeds on 409 conflict (user already a member)", func() {
 			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {

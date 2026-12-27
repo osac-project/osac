@@ -157,7 +157,7 @@ var _ = Describe("Private role bindings server", func() {
 					Name: "system-admin-binding", Tenant: auth.SystemTenant,
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Id: auth.CloudProviderAdminRoleID}.Build(),
+					Role:  privatev1.RoleReference_builder{Id: auth.CloudProviderAdminRoleID, Tenant: auth.SharedTenant}.Build(),
 					Users: []*privatev1.UserReference{{Id: "system-admin-target"}},
 				}.Build(),
 			}.Build()

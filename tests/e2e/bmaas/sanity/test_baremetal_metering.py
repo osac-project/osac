@@ -22,6 +22,7 @@ from tests.e2e.core.helpers import (
     wait_for_bmi_deletion,
     wait_for_bmi_grpc_removal,
     wait_for_bmi_running,
+    wait_for_fulfillment_transition,
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import (
@@ -119,30 +120,35 @@ def test_baremetal_instance_bills_allocation_and_consumption(
             f"starts at {consumption_start}: the host reservation must bill first"
         )
     finally:
-        deletion_recorded = _delete_bmi(
+        deletion_recorded, billing_stop = _delete_bmi(
             jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, uuid=bmi_id, cr_name=bmi_cr_name
         )
 
     assert deletion_recorded is not None, "the instance's CR was never deleted, so no deletion timestamp was recorded"
+    assert billing_stop is not None, "the instance's DELETING transition was not read, so consumption has no stop"
+
+    # Each meter is anchored on its own stop. Consumption stops when the instance
+    # leaves RUNNING, at fulfillment's DELETING transition, which the controller
+    # sets before it deletes the CR, so the CR stamp is later and not its stop.
+    # Allocation keeps billing until the host is released, after the CR deletion
+    # request, so it is bounded by the CR stamp only from below.
+    anchors = {"allocation": deletion_recorded, "consumption": billing_stop}
 
     # The billing end is the meter's own last interval end across both meters,
-    # anchored on the recorded deletion: a round skips its tick while the fold
-    # lags the event topic, so the final partial pieces can land several round
-    # intervals after the deletion, and reading the end before they land
-    # anchors on an intermediate round, making the pieces read as billing past
-    # the anchor.
-    # Allocation may keep billing until the host is released, after the CR
-    # deletion request; consumption must still end at the recorded deletion.
-    billing_end = metering.wait_for_billing_end(bmi_id, deletion=deletion_recorded, late_meters={"allocation"})
+    # anchored on each meter's stop: a round skips its tick while the fold lags
+    # the event topic, so the final partial pieces can land several round
+    # intervals after the stop, and reading the end before they land anchors on
+    # an intermediate round, making the pieces read as billing past the anchor.
+    billing_end = metering.wait_for_billing_end(bmi_id, deletion=anchors, late_meters={"allocation"})
 
-    # Each meter ends at or after the recorded deletion: its final partial
-    # interval is billed, not dropped, and its typed heartbeats collapse into
-    # contiguous net intervals billing exactly one second per second.
+    # Each meter ends at or after its stop: its final partial interval is
+    # billed, not dropped, and its typed heartbeats collapse into contiguous net
+    # intervals billing exactly one second per second.
     for meter in ("allocation", "consumption"):
         assert_exact_contiguous_life(
             metering.typed_heartbeats(bmi_id, meter=meter, dimension="instance_type"),
             multiplier=Decimal(1),
-            deletion=deletion_recorded,
+            deletion=anchors[meter],
             label=f"typed {meter} heartbeats of {bmi_id}",
         )
 
@@ -151,13 +157,18 @@ def test_baremetal_instance_bills_allocation_and_consumption(
     metering.assert_no_events(HEARTBEAT_TYPE, bmi_id, since=billing_end.isoformat(), within=180)
 
 
-def _delete_bmi(cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, cr_name: str | None) -> datetime | None:
-    """Delete the instance and return the deletion time the API server recorded.
+def _delete_bmi(
+    cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, cr_name: str | None
+) -> tuple[datetime | None, datetime | None]:
+    """Delete the instance and return the deletion time the API server recorded and the DELETING transition.
 
-    None when the instance never had a CR to watch: the cleanup path after a
-    failed setup.
+    The DELETING transition is the consumption meter's stop. It is read right
+    after the CR deletion is recorded, while the fulfillment record still exists:
+    the record is archived only after the teardown finishes. Both are None when
+    the instance never had a CR to watch: the cleanup path after a failed setup.
     """
     deletion_recorded: datetime | None = None
+    billing_stop: datetime | None = None
     if cr_name is None:
         with contextlib.suppress(Exception):
             cli.delete_baremetal_instance(uuid=uuid)
@@ -169,8 +180,15 @@ def _delete_bmi(cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, cr
             delete=lambda: cli.delete_baremetal_instance(uuid=uuid),
             resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
         )
+        billing_stop = wait_for_fulfillment_transition(
+            read=lambda: grpc.get_baremetal_instance(bmi_id=uuid),
+            state="BARE_METAL_INSTANCE_STATE_DELETING",
+            resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+            resource_id=uuid,
+            description=f"BareMetalInstance {uuid} DELETING state in fulfillment",
+        )
         with contextlib.suppress(Exception):
             wait_for_bmi_deletion(k8s=k8s, name=cr_name)
     with contextlib.suppress(Exception):
         wait_for_bmi_grpc_removal(grpc=grpc, uuid=uuid)
-    return deletion_recorded
+    return deletion_recorded, billing_stop

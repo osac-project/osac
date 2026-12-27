@@ -2,6 +2,7 @@
 export const assertStorageAccessDenied = (
   status: number,
   body: string,
+  requestedVmId: string,
   foreignIdentifiers: string[],
 ): void => {
   let parsed: unknown;
@@ -20,8 +21,19 @@ export const assertStorageAccessDenied = (
       (status === 403 && parsed.code === 'permission_denied') ||
       (status === 404 && parsed.code === 'not_found')
     ) ||
-    foreignIdentifiers.some((identifier) => !identifier || body.includes(identifier))
+    !requestedVmId ||
+    !foreignIdentifiers.includes(requestedVmId)
   ) {
+    throw new Error(`Cross-tenant VM access was not safely denied (HTTP ${status}).`);
+  }
+
+  const fields: Record<string, unknown> = { ...parsed };
+  // A not-found message may echo the ID supplied by the requesting tenant.
+  if (status === 404 && fields.message === `object with identifier '${requestedVmId}' not found`) {
+    delete fields.message;
+  }
+  const remaining = JSON.stringify(fields);
+  if (foreignIdentifiers.some((identifier) => !identifier || remaining.includes(identifier))) {
     throw new Error(`Cross-tenant VM access was not safely denied (HTTP ${status}).`);
   }
 };

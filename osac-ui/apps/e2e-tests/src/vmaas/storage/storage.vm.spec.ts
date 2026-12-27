@@ -525,7 +525,7 @@ test('keeps registered VM storage isolated between tenants', async ({ page, brow
   );
   await secondPage.goto(`/vms/${encodeURIComponent(first.vmId)}`);
   const deniedVm = await vmResponse;
-  assertStorageAccessDenied(deniedVm.status(), await deniedVm.text(), forbidden);
+  assertStorageAccessDenied(deniedVm.status(), await deniedVm.text(), first.vmId, forbidden);
   await expect(secondPage.getByRole('heading', { name: first.vmName })).toHaveCount(0);
   await expect(secondPage.getByRole('grid', { name: 'Virtual machine volumes' })).toHaveCount(0);
 

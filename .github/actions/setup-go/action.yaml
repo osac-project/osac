@@ -30,24 +30,28 @@ runs:
       # Every module of a workspace downloads the same ~1 GB, so that alone
       # fills the repository cache. The steps below save the modules once.
       cache: false
-  - id: workspace
+  - id: env
     shell: bash
     working-directory: ${{ inputs.working-directory }}
     run: |
       workspace=$(go env GOWORK)
-      echo "file=${workspace#"${GITHUB_WORKSPACE}/"}" >> "$GITHUB_OUTPUT"
+      {
+        echo "workspace=${workspace#"${GITHUB_WORKSPACE}/"}"
+        echo "modules=$(go env GOMODCACHE)"
+        echo "build=$(go env GOCACHE)"
+      } >> "$GITHUB_OUTPUT"
   # Pull requests and the merge queue only read caches (cache-mode in ci.yml);
   # runs on main save them. Main starts from an empty directory when a go.sum
   # changes, so old versions do not pile up. Other refs start from main's last
   # cache and download only the difference.
   - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
     with:
-      path: ~/go/pkg/mod
-      key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ steps.workspace.outputs.file }}-${{ hashFiles('**/go.sum', '!osac-test-infra/**') }}
-      restore-keys: ${{ github.ref != 'refs/heads/main' && format('go-mod-{0}-{1}-{2}-', runner.os, runner.arch, steps.workspace.outputs.file) || '' }}
+      path: ${{ steps.env.outputs.modules }}
+      key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.workspace }}-${{ hashFiles('**/go.sum', '!osac-test-infra/**') }}
+      restore-keys: ${{ github.ref != 'refs/heads/main' && format('go-mod-{0}-{1}-{2}-', runner.os, runner.arch, steps.env.outputs.workspace) || '' }}
   - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
     with:
-      path: ~/.cache/go-build
+      path: ${{ steps.env.outputs.build }}
       key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/go.sum', inputs.working-directory)) }}
       restore-keys: ${{ github.ref != 'refs/heads/main' && format('go-build-{0}-{1}-{2}-{3}-', runner.os, runner.arch, steps.go.outputs.go-version, inputs.working-directory) || '' }}
   - name: Download Go modules

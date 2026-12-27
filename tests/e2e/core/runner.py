@@ -37,6 +37,11 @@ _PROGRESS_LOG_INTERVAL_S = 30
 _TRANSIENT_GRPC_MAX_ATTEMPTS: int = 3
 _TRANSIENT_GRPC_RETRY_DELAY_S: float = 2.0
 
+# The lab host's resolver restarts when another job on the host adds or removes a cluster.
+_LOOKUP_MAX_ATTEMPTS: int = 5
+_LOOKUP_RETRY_DELAY_S: float = 1.0
+_CURL_COULD_NOT_RESOLVE_HOST: int = 6
+
 
 # grpcurl's InvokeRPC resolves the service descriptor before dispatching the method.
 _GRPCURL_REFLECTION_UNAVAILABLE = re.compile(
@@ -52,6 +57,24 @@ def _is_grpcurl_reflection_unavailable(args: Sequence[str], exc: subprocess.Call
         return False
     diagnostic = _GRPCURL_REFLECTION_UNAVAILABLE.fullmatch(exc.stderr or "")
     return diagnostic is not None and diagnostic["method"] == args[-1]
+
+
+# A Go client (kubectl, oc, grpcurl, osac) that got no answer from the local resolver.
+_GO_LOOKUP_FAILED = re.compile(r"\blookup \S+ on 127\.0\.0\.1:53: .*(?:connection refused|i/o timeout)")
+# kubectl ends with this line for a refused lookup too, so it proves nothing on its own.
+_KUBECTL_REFUSED_SUMMARY = re.compile(r"The connection to the server \S+ was refused - did you specify .*")
+
+
+def _is_lookup_failure(args: Sequence[str], exc: subprocess.CalledProcessError) -> bool:
+    """Whether the command failed to resolve its host, so it never sent a request and is safe to repeat."""
+    stdout = _text(exc.stdout).strip()
+    if args[0].rsplit("/", 1)[-1] == "curl":
+        # -w '%{http_code}' prints 000 without a response. Another code means a server answered first.
+        return exc.returncode == _CURL_COULD_NOT_RESOLVE_HOST and stdout in ("", "000")
+    lines = [line for line in _text(exc.stderr).splitlines() if line.strip()]
+    lookups = [line for line in lines if _GO_LOOKUP_FAILED.search(line)]
+    others = [line for line in lines if line not in lookups]
+    return not stdout and bool(lookups) and all(_KUBECTL_REFUSED_SUMMARY.fullmatch(line) for line in others)
 
 
 @contextmanager
@@ -116,13 +139,17 @@ class CommandTimedOut(subprocess.TimeoutExpired):
 
 
 def run(*args: str, timeout: int = 300) -> str:
-    """Run a checked command, retrying a grpcurl descriptor lookup failure due to an upstream outage."""
+    """Run a checked command.
+
+    Two failures that happen before the request is sent are retried: a failed
+    host lookup, and a grpcurl descriptor lookup during an upstream outage.
+    """
     # pytest's long traceback prints each frame's arguments,
     # and these hold the Authorization header and payload.
     __tracebackhide__ = True
     # The raw subprocess exceptions carry the unsanitized command
     # line, so they are never chained.
-    for attempt in range(_TRANSIENT_GRPC_MAX_ATTEMPTS):
+    for attempt in range(max(_TRANSIENT_GRPC_MAX_ATTEMPTS, _LOOKUP_MAX_ATTEMPTS)):
         try:
             result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=True)
             return result.stdout.strip()
@@ -134,6 +161,15 @@ def run(*args: str, timeout: int = 300) -> str:
                     _TRANSIENT_GRPC_MAX_ATTEMPTS,
                 )
                 time.sleep(_TRANSIENT_GRPC_RETRY_DELAY_S)
+                continue
+            if attempt < _LOOKUP_MAX_ATTEMPTS - 1 and _is_lookup_failure(args, exc):
+                logger.warning(
+                    "%s could not resolve its host (attempt %d/%d), retrying...",
+                    args[0].rsplit("/", 1)[-1],
+                    attempt + 1,
+                    _LOOKUP_MAX_ATTEMPTS,
+                )
+                time.sleep(_LOOKUP_RETRY_DELAY_S)
                 continue
             raise CommandFailed(exc.returncode, args, exc.stdout, exc.stderr) from None
         except subprocess.TimeoutExpired as exc:

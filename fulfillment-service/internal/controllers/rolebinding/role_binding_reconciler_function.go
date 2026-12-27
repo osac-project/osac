@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -311,7 +312,11 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 			return err
 		}
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
-		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch role: %v", err))
+		t.binding.GetStatus().SetMessage("Failed to fetch role: it doesn't exist or can't be identified")
+		t.r.logger.ErrorContext(ctx, "Failed to fetch role",
+			slog.String("role_binding_id", t.binding.GetId()),
+			slog.Any("error", err),
+		)
 		return nil
 	}
 
@@ -332,7 +337,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 	var retryErr error
 
 	// Remove roles from users that were removed from the binding
-	var removalErrors []string
+	var removalErrors []error
 	for _, userRef := range usersToRemove {
 		userID := userRef.GetId()
 		// Fetch the user to get their Keycloak ID
@@ -340,7 +345,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 			Id: userID,
 		}.Build())
 		if err != nil {
-			removalErrors = append(removalErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			removalErrors = append(removalErrors, err)
 			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role removal",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -368,7 +373,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 
 		if err != nil {
-			removalErrors = append(removalErrors, fmt.Sprintf("user %s: %v", userID, err))
+			removalErrors = append(removalErrors, err)
 			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to remove role from user",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -388,7 +393,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 	}
 
 	// Assign roles to users that were added to the binding
-	var assignmentErrors []string
+	var assignmentErrors []error
 	for _, userRef := range usersToAdd {
 		userID := userRef.GetId()
 		// Fetch the user to get their Keycloak ID
@@ -396,7 +401,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 			Id: userID,
 		}.Build())
 		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			assignmentErrors = append(assignmentErrors, err)
 			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -424,7 +429,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 
 		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userID, err))
+			assignmentErrors = append(assignmentErrors, err)
 			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to assign role to user",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -445,10 +450,10 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
 		var errorMsg string
 		if len(assignmentErrors) > 0 {
-			errorMsg += fmt.Sprintf("Failed to assign role to some users: %v. ", assignmentErrors)
+			errorMsg += "Failed to assign role to " + describeErrors(assignmentErrors, len(usersToAdd)) + ". "
 		}
 		if len(removalErrors) > 0 {
-			errorMsg += fmt.Sprintf("Failed to remove role from some users: %v", removalErrors)
+			errorMsg += "Failed to remove role from " + describeErrors(removalErrors, len(usersToRemove))
 		}
 		t.binding.GetStatus().SetMessage(errorMsg)
 	} else {
@@ -479,7 +484,11 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 			return err
 		}
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
-		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch role: %v", err))
+		t.binding.GetStatus().SetMessage("Failed to fetch role: it doesn't exist or can't be identified")
+		t.r.logger.ErrorContext(ctx, "Failed to fetch role",
+			slog.String("role_binding_id", t.binding.GetId()),
+			slog.Any("error", err),
+		)
 		return nil
 	}
 
@@ -498,7 +507,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	var retryErr error
 
 	// Assign the roles to each user in the binding
-	var assignmentErrors []string
+	var assignmentErrors []error
 	for _, userRef := range t.binding.GetSpec().GetUsers() {
 		userID := userRef.GetId()
 		// Fetch the user to get their Keycloak ID
@@ -506,7 +515,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 			Id: userID,
 		}.Build())
 		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			assignmentErrors = append(assignmentErrors, err)
 			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -536,7 +545,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 		}
 
 		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userID, err))
+			assignmentErrors = append(assignmentErrors, err)
 			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to assign role to user",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -555,7 +564,8 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	// Update status based on assignment results
 	if len(assignmentErrors) > 0 {
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
-		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to assign role to some users: %v", assignmentErrors))
+		t.binding.GetStatus().SetMessage(
+			"Failed to assign role to " + describeErrors(assignmentErrors, len(t.binding.GetSpec().GetUsers())))
 	} else {
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Role %s assigned to %d user(s)", roleName, len(t.binding.GetSpec().GetUsers())))
@@ -675,6 +685,29 @@ func (t *task) delete(ctx context.Context) error {
 
 	t.removeFinalizer()
 	return nil
+}
+
+// describeErrors returns how many users have an error, and why. Tenants can read the status, so it doesn't have
+// identifiers of users or the text of the errors; those are in the log.
+func describeErrors(errs []error, total int) string {
+	var reasons []string
+	for _, err := range errs {
+		if reason := describeError(err); !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
+	}
+	return fmt.Sprintf("%d of %d user(s): %s", len(errs), total, strings.Join(reasons, ", "))
+}
+
+// describeError returns a short description of an error that is the same each time that the error happens.
+func describeError(err error) string {
+	if !isPermanent(err) {
+		return "the request failed and will be tried again"
+	}
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
+		return fmt.Sprintf("the identity provider answered with status %d", apiErr.StatusCode)
+	}
+	return fmt.Sprintf("the request was rejected with code %s", grpcstatus.Code(err))
 }
 
 func (t *task) setDefaults() {

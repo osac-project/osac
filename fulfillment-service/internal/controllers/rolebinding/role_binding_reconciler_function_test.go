@@ -1594,19 +1594,49 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 		It("saves a permanent error once and doesn't retry it", func() {
 			idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-1", gomock.Any()).
-				Return(&apiclient.APIError{StatusCode: http.StatusNotFound, Body: "no such user"}).
+				Return(&apiclient.APIError{StatusCode: http.StatusNotFound}).
 				Times(2)
 
 			Expect(f.Run(ctx, makeBinding(failed, []string{"user-1"}, nil))).To(Succeed())
 			saved := bindingsClient.updateReq.GetObject()
 			Expect(saved.GetStatus().GetState()).To(Equal(failed))
-			Expect(saved.GetStatus().GetMessage()).To(ContainSubstring("no such user"))
+			Expect(saved.GetStatus().GetMessage()).To(ContainSubstring("status 404"))
 
 			// The event of that update must not produce another one:
 			bindingsClient.updateCalled = false
 			Expect(f.Run(ctx, saved)).To(Succeed())
 			Expect(bindingsClient.updateCalled).To(BeFalse())
 		})
+
+		// The text of this error has an address, the body of a response and the identifier of a user:
+		detailed := fmt.Errorf("Post \"https://keycloak.example.com/users/keycloak-user-1\": %w",
+			&apiclient.APIError{StatusCode: http.StatusForbidden, Body: `{"error":"internal details of user-1"}`})
+
+		DescribeTable("saves only fixed texts, numbers and status codes in the status",
+			func(state privatev1.RoleBindingState, desired, synced []string, setup func(), message string) {
+				setup()
+				Expect(f.Run(ctx, makeBinding(state, desired, synced))).To(Succeed())
+				status := bindingsClient.updateReq.GetObject().GetStatus()
+				Expect(status.GetState()).To(Equal(failed))
+				Expect(status.GetMessage()).To(Equal(message))
+			},
+			Entry("assigning to a new binding", pending, []string{"user-1", "user-2"}, nil, func() {
+				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-1", gomock.Any()).Return(detailed)
+				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).Return(nil)
+			}, "Failed to assign role to 1 of 2 user(s): the identity provider answered with status 403"),
+			Entry("changing the users", ready, []string{"user-1"}, []string{"user-2"}, func() {
+				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-1", gomock.Any()).Return(detailed)
+				idpClient.EXPECT().RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).Return(detailed)
+			}, "Failed to assign role to 1 of 1 user(s): the identity provider answered with status 403. "+
+				"Failed to remove role from 1 of 1 user(s): the identity provider answered with status 403"),
+			Entry("getting the users", pending, []string{"user-1", "user-2"}, nil, func() {
+				usersClient.getErr = grpcstatus.Error(grpccodes.NotFound, "object with identifier 'user-1' not found")
+			}, "Failed to assign role to 2 of 2 user(s): the request was rejected with code NotFound"),
+			Entry("getting the role", pending, []string{"user-1"}, nil, func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.NotFound, "internal details")
+				rolesClient.listResponse = &privatev1.RolesListResponse{}
+			}, "Failed to fetch role: it doesn't exist or can't be identified"),
+		)
 
 		It("recovers a FAILED binding without leaving the role to removed users", func() {
 			idpClient.EXPECT().RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).Return(nil)

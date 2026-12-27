@@ -1,20 +1,33 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { create } from '@bufbuild/protobuf';
-import { Content } from '@patternfly/react-core';
+import { Page } from '@patternfly/react-core';
 import type { Meta, StoryObj } from '@storybook/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import {
+  Architecture,
   Capabilities,
   ComputeInstanceSchema,
   ComputeInstanceState,
+  DiskImageLifecycle,
+  DiskImageSchema,
+  GuestOSFamily,
+  InstanceTypeSchema,
+  InstanceTypeState,
   ServiceTier,
 } from '@osac/types';
+import { TenantSchema } from '@osac/types/private';
 
 import { ApiProvider } from '../../api/api-context';
 import { SessionProvider } from '../../hooks/use-session';
 import { VmListPage } from '../../pages/tenant/VmListPage';
-import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
+import type { UserRole } from '../../shellTypes';
+import {
+  type MockApiFixtures,
+  createMockConnectTransport,
+} from '../../test-utils/createMockConnectTransport';
+import DiskImageListPage from '../DiskImage/DiskImageListPage';
 import ToastProvider from '../Toast/ToastProvider';
 
 const timestamp = (iso: string) => ({
@@ -71,8 +84,106 @@ const vms = [
   }),
 ];
 
-const VmListStory = () => {
-  const [transport] = useState(() => createMockConnectTransport({ computeInstances: vms }));
+const instanceTypes = [
+  create(InstanceTypeSchema, {
+    id: 'standard-2',
+    metadata: { name: 'standard-2' },
+    spec: { vcpus: 2, memoryGib: 4, state: InstanceTypeState.ACTIVE },
+  }),
+  create(InstanceTypeSchema, {
+    id: 'standard-4',
+    metadata: { name: 'standard-4' },
+    spec: { vcpus: 4, memoryGib: 8, state: InstanceTypeState.ACTIVE },
+  }),
+];
+
+const diskImages = [
+  create(DiskImageSchema, { id: 'fedora-41', metadata: { name: 'fedora-41' } }),
+  create(DiskImageSchema, { id: 'rhel-9.5', metadata: { name: 'rhel-9.5' } }),
+  create(DiskImageSchema, {
+    id: 'windows-server-2025',
+    metadata: { name: 'windows-server-2025' },
+  }),
+];
+
+const adminDiskImages = [
+  create(DiskImageSchema, {
+    id: 'fedora-41',
+    metadata: {
+      name: 'fedora-41',
+      tenant: 'shared',
+      creationTimestamp: timestamp('2026-11-20T08:15:00Z'),
+    },
+    spec: {
+      sourceRef: 'quay.io/osac/fedora-41:latest',
+      guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+      architecture: [Architecture.AMD64, Architecture.ARM64],
+      lifecycle: DiskImageLifecycle.AVAILABLE,
+    },
+  }),
+  create(DiskImageSchema, {
+    id: 'rhel-9.5',
+    metadata: {
+      name: 'rhel-9.5',
+      tenant: 'tenant-1',
+      creationTimestamp: timestamp('2026-12-02T11:30:00Z'),
+    },
+    spec: {
+      sourceRef: 'quay.io/osac/rhel-9.5:latest',
+      guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+      architecture: [Architecture.AMD64, Architecture.S390X],
+      lifecycle: DiskImageLifecycle.AVAILABLE,
+    },
+  }),
+  create(DiskImageSchema, {
+    id: 'windows-server-2025',
+    metadata: {
+      name: 'windows-server-2025',
+      tenant: 'shared',
+      creationTimestamp: timestamp('2026-10-14T16:45:00Z'),
+    },
+    spec: {
+      sourceRef: 'quay.io/osac/windows-server-2025:latest',
+      guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS,
+      architecture: [Architecture.AMD64],
+      lifecycle: DiskImageLifecycle.DEPRECATED,
+    },
+  }),
+  create(DiskImageSchema, {
+    id: 'centos-stream-9',
+    metadata: {
+      name: 'centos-stream-9',
+      tenant: 'shared',
+      creationTimestamp: timestamp('2026-08-03T09:00:00Z'),
+    },
+    spec: {
+      sourceRef: 'quay.io/osac/centos-stream-9:latest',
+      guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+      architecture: [Architecture.AMD64],
+      lifecycle: DiskImageLifecycle.OBSOLETE,
+    },
+  }),
+];
+
+const adminTenants = [
+  create(TenantSchema, {
+    id: 'tenant-1',
+    metadata: { name: 'Acme Corp' },
+    spec: { domains: ['acme.example.com'] },
+  }),
+];
+
+interface StoryProvidersProps {
+  fixtures: MockApiFixtures;
+  role: UserRole;
+  username: string;
+  tenantId: string;
+  children: ReactNode;
+}
+
+/** Story harness: mocked API, session, toasts and the PatternFly Page frame. */
+const StoryProviders = ({ fixtures, role, username, tenantId, children }: StoryProvidersProps) => {
+  const [transport] = useState(() => createMockConnectTransport(fixtures));
   const [queryClient] = useState(() => {
     const client = new QueryClient({
       defaultOptions: {
@@ -88,15 +199,9 @@ const VmListStory = () => {
   return (
     <ApiProvider transport={transport}>
       <QueryClientProvider client={queryClient}>
-        <SessionProvider role="tenant-user" username="tenant-user" tenantId="tenant-1">
+        <SessionProvider role={role} username={username} tenantId={tenantId}>
           <ToastProvider>
-            <div className="pf-v6-u-p-lg pf-v6-u-pb-0">
-              <Content component="p">
-                <strong>VM is the reference.</strong> The VM list page is the reference
-                implementation for tenant-scoped list pages and their card/table pattern.
-              </Content>
-            </div>
-            <VmListPage />
+            <Page sidebar={null}>{children}</Page>
           </ToastProvider>
         </SessionProvider>
       </QueryClientProvider>
@@ -104,18 +209,112 @@ const VmListStory = () => {
   );
 };
 
+const VmListStory = () => (
+  <StoryProviders
+    role="tenant-user"
+    username="tenant-user"
+    tenantId="tenant-1"
+    fixtures={{ computeInstances: vms, instanceTypes, diskImages }}
+  >
+    <VmListPage />
+  </StoryProviders>
+);
+
+const DiskImageListStory = () => (
+  <StoryProviders
+    role="admin"
+    username="admin"
+    tenantId="shared"
+    fixtures={{ diskImages: adminDiskImages, tenants: adminTenants }}
+  >
+    <DiskImageListPage />
+  </StoryProviders>
+);
+
 const meta = {
   title: 'ListPage',
+  tags: ['autodocs'],
   parameters: {
-    layout: 'fullscreen',
+    layout: 'padded',
+    docs: {
+      description: {
+        component: `**Golden-pattern list pages.** Every list page follows the
+same shape. The **tenant user** manages their own resources; the VM list page
+is the reference for tenant-scoped lists. The **cloud provider admin**
+(admin role) manages platform infrastructure for all tenants; the disk images
+list page is the reference for admin-scoped lists with a resource lifecycle.
+
+The stories render the pages inside a PatternFly \`Page\` wrapper, which the
+application shell normally provides.
+
+Shared reference behavior:
+
+- **Two views:** the toolbar view switcher toggles the same list between card
+  and table view.
+- **Card header:** the resource-type icon sits on the left; the status label
+  and the actions menu sit on the right.
+- **Name:** links to the resource details page in both views.
+- **Actions menu:** actions follow the resource state; destructive actions are
+  styled red and open a confirmation modal.
+- **Table view:** the owning scope and Created are the last data columns,
+  before the actions menu column.`,
+      },
+    },
   },
-  render: () => <VmListStory />,
 } satisfies Meta;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Tenant user view of the real VM list page, backed by mocked API data. */
 export const TenantUser: Story = {
   name: 'Tenant user',
+  render: () => <VmListStory />,
+  parameters: {
+    docs: {
+      description: {
+        story: `**The tenant user** (tenant-user role) manages their own
+virtual machines. The VM list page is the tenant-scoped reference, rendered
+against mocked VM data.
+
+- **Card footer:** Project and Created rows.
+- **Actions menu:** leads with View details; Delete is styled red and opens a
+  confirmation modal.
+- **Table view:** Name, Status, Instance type, Disk image, External IP,
+  Project, Created, then the actions menu column.
+- **Filters:** search by name or ID, power state, instance type and disk image
+  all narrow the list.`,
+      },
+    },
+  },
+};
+
+export const CloudProviderAdmin: Story = {
+  name: 'Cloud provider admin',
+  render: () => <DiskImageListStory />,
+  parameters: {
+    docs: {
+      description: {
+        story: `**The cloud provider admin** (admin role) manages platform
+infrastructure for all tenants. The disk images list page
+(\`/admin/infrastructure/disk-images\`) is the admin-scoped reference,
+rendered against mocked disk image data.
+
+- **Lifecycle statuses:** Available, Deprecated and Obsolete, shown as the card
+  status label and in the Lifecycle column.
+- **Actions menu is lifecycle-driven:**
+  - Available: Deprecate, Obsolete
+  - Deprecated: Obsolete, Reactivate
+  - Obsolete: Deprecate, Reactivate, Delete (red, with confirmation)
+- **Show obsolete:** obsolete images are hidden until the toolbar checkbox is
+  checked.
+- **Card body:** Guest OS family, Architecture and Scope; the footer carries
+  Created.
+- **Table view:** Name, Lifecycle, Guest OS family, Architecture, Scope,
+  Created, then the actions menu column.
+- **Scope:** Global for shared images, the tenant name otherwise.
+- **Filters:** guest OS family, architecture, lifecycle, scope and search all
+  narrow the list.`,
+      },
+    },
+  },
 };

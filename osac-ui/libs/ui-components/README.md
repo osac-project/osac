@@ -33,3 +33,7 @@ pnpm --filter @osac/ui-components run storybook
 
 The preview provides i18n (English), a router context and PatternFly CSS, so
 stories of components using `useTranslation` or `Link` need no extra setup.
+
+The `ListPage` story documents the golden pattern for list pages: the VM list
+page is the tenant-scoped reference (`Tenant user`), and the disk images list
+page is the admin-scoped reference (`Cloud provider admin`).

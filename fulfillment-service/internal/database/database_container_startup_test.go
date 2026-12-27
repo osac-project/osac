@@ -18,6 +18,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +53,7 @@ func TestContainerEnsureImage(t *testing.T) {
 		inspect       string
 		pull          string
 		callerTimeout time.Duration
+		retryInterval time.Duration
 		pulls         int
 		errText       string
 		errIs         error
@@ -85,6 +87,16 @@ func TestContainerEnsureImage(t *testing.T) {
 			pulls:         1,
 			errIs:         context.DeadlineExceeded,
 		},
+		{
+			name:          "caller deadline stops the wait between pulls",
+			inspect:       "exit 1",
+			pull:          "echo registry unavailable >&2; exit 1",
+			callerTimeout: 500 * time.Millisecond,
+			retryInterval: 20 * time.Second,
+			pulls:         1,
+			errText:       "registry unavailable",
+			errIs:         context.DeadlineExceeded,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			stateDir := t.TempDir()
@@ -108,7 +120,7 @@ esac
 				attemptTimeout = 20 * time.Second
 			}
 			start := time.Now()
-			err := container.ensureImage(ctx, attemptTimeout, 10*time.Millisecond)
+			err := container.ensureImage(ctx, attemptTimeout, max(test.retryInterval, 10*time.Millisecond))
 			if elapsed := time.Since(start); elapsed > 10*time.Second {
 				t.Errorf("image preparation was not bounded: %s", elapsed)
 			}
@@ -145,6 +157,11 @@ func TestContainerPortDiscoveryDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected port discovery deadline, got %v", err)
 	}
+	for _, text := range []string{"failed to find database container port after ", "last attempt: failed to query container port"} {
+		if !strings.Contains(err.Error(), text) {
+			t.Fatalf("expected error to contain %q, got %v", text, err)
+		}
+	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("port discovery exceeded its deadline by too much: %s", elapsed)
 	}
@@ -154,6 +171,49 @@ func TestContainerPortDiscoveryDeadline(t *testing.T) {
 	}
 	if len(attempts) < 2 {
 		t.Fatalf("expected retry after a blocked port command, got %d attempts", len(attempts))
+	}
+}
+
+func TestContainerConnectDeadline(t *testing.T) {
+	t.Setenv("FAKE_CONTAINER_STATE", t.TempDir())
+	// Reserve a port and close it, so that connections to it are refused:
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	container := testContainer(t, testContainerTool(t, `case "$1" in
+run)
+  echo "$$" > "$FAKE_CONTAINER_STATE/pid"
+  exec sleep 30
+  ;;
+kill) kill "$(cat "$FAKE_CONTAINER_STATE/pid")" ;;
+port) echo `+address+` ;;
+esac
+`))
+	t.Cleanup(func() {
+		if err := container.Stop(context.Background()); err != nil {
+			t.Errorf("failed to clean up container: %v", err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err = container.Start(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected connection deadline, got %v", err)
+	}
+	for _, text := range []string{"failed to connect to database container after ", "last attempt: ", "connection refused"} {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("expected error to contain %q, got %v", text, err)
+		}
+	}
+	for _, secret := range []string{container.adminPassword, "postgres://"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error discloses the connection URL or password")
+		}
 	}
 }
 

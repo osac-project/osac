@@ -242,7 +242,7 @@ func (c *Container) Start(ctx context.Context) error {
 		defer attemptCancel()
 		return c.connectAdmin(attemptCtx)
 	}
-	err = backoff.Retry(connectAdminOp, backoff.WithContext(connectAdminBo, connectCtx))
+	err = retryStage(connectCtx, "failed to connect to database container", connectAdminBo, connectAdminOp)
 	if err != nil {
 		return err
 	}
@@ -327,7 +327,6 @@ func (c *Container) ensureImage(ctx context.Context, attemptTimeout, retryInterv
 		return nil
 	}
 
-	var pullErr error
 	pullOp := func() error {
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, attemptTimeout)
 		defer attemptCancel()
@@ -336,18 +335,15 @@ func (c *Container) ensureImage(ctx context.Context, attemptTimeout, retryInterv
 		pullCmd.Stdout = c.outWriter
 		pullCmd.Stderr = io.MultiWriter(c.errWriter, &stderr)
 		pullCmd.WaitDelay = time.Second
-		pullErr = pullCmd.Run()
-		if pullErr != nil {
+		err := pullCmd.Run()
+		if err != nil {
 			// A command killed by its context only reports the signal, so add the reason:
-			pullErr = fmt.Errorf("%w: %s", errors.Join(attemptCtx.Err(), pullErr), strings.TrimSpace(stderr.String()))
+			return fmt.Errorf("%w: %s", errors.Join(attemptCtx.Err(), err), strings.TrimSpace(stderr.String()))
 		}
-		return pullErr
+		return nil
 	}
 	pullBo := backoff.WithMaxRetries(backoff.NewConstantBackOff(retryInterval), 2)
-	if backoff.Retry(pullOp, backoff.WithContext(pullBo, ctx)) != nil {
-		return fmt.Errorf("failed to pull database container image '%s': %w", containerImage, pullErr)
-	}
-	return nil
+	return retryStage(ctx, fmt.Sprintf("failed to pull database container image '%s'", containerImage), pullBo, pullOp)
 }
 
 func (c *Container) waitForPort(ctx context.Context, timeout, attemptTimeout time.Duration) error {
@@ -369,7 +365,30 @@ func (c *Container) waitForPort(ctx context.Context, timeout, attemptTimeout tim
 		}
 		return err
 	}
-	return backoff.Retry(findPortOp, backoff.WithContext(findPortBo, portCtx))
+	return retryStage(portCtx, "failed to find database container port", findPortBo, findPortOp)
+}
+
+// retryStage retries the operation until it succeeds or the context ends. The error says which stage failed, for how
+// long it was tried, and the last failure, because the retry function only returns the context error on a timeout.
+func retryStage(ctx context.Context, failure string, bo backoff.BackOff, op backoff.Operation) error {
+	start := time.Now()
+	var lastErr error
+	err := backoff.Retry(func() error {
+		opErr := op()
+		// An attempt interrupted by the end of the context says less than the one before it:
+		if opErr != nil && (lastErr == nil || ctx.Err() == nil) {
+			lastErr = opErr
+		}
+		return opErr
+	}, backoff.WithContext(bo, ctx))
+	if err == nil {
+		return nil
+	}
+	elapsed := time.Since(start).Round(time.Millisecond)
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return fmt.Errorf("%s after %s: %w, last attempt: %w", failure, elapsed, err, lastErr)
+	}
+	return fmt.Errorf("%s after %s: %w", failure, elapsed, err)
 }
 
 func (c *Container) checkRunExit() error {

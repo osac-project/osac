@@ -1318,8 +1318,8 @@ jobs:
   # to the resolved OSAC version after every test box passes. The build job
   # already signed the immutable digest. Promotion creates the release-version
   # tag if absent. A retry rebuilds a different digest, so an existing tag is
-  # reused when this exact release workflow signed its digest; the tag is
-  # never moved, and a digest signed by anything else is a conflict.
+  # reused when this reusable workflow signed its digest; the tag is never
+  # moved, and a digest signed by anything else is a conflict.
   # -------------------------------------------------------------------
   promote-conformance-image:
     name: Promote conformance image
@@ -1375,13 +1375,17 @@ jobs:
           EXISTING_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
           if [[ "${EXISTING_DIGEST}" != "${DIGEST}" ]]; then
             # A full retry rebuilds a different digest. Reuse the original
-            # attempt's digest only when this exact release workflow signed
-            # it; any other value is a conflict that must not be overwritten.
+            # attempt's digest only when the reusable workflow that runs this
+            # job signed it; any other value is a conflict that must not be
+            # overwritten. Keyless signatures identify the reusable workflow
+            # (the Fulcio SAN), not the caller's workflow_ref, so the identity
+            # is rebuilt from this workflow file and the run's ref.
+            SIGNING_IDENTITY="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/osac-build-and-publish.yaml@${GITHUB_REF}"
             if ! cosign verify \
-                --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
+                --certificate-identity "${SIGNING_IDENTITY}" \
                 --certificate-oidc-issuer https://token.actions.githubusercontent.com \
                 "${IMAGE_REPO}@${EXISTING_DIGEST}" >/dev/null 2>&1; then
-              echo "::error::${FINAL_REF} resolves to ${EXISTING_DIGEST}, which this release workflow did not sign (current build: ${DIGEST})" >&2
+              echo "::error::${FINAL_REF} resolves to ${EXISTING_DIGEST}, which this reusable workflow did not sign (current build: ${DIGEST})" >&2
               exit 1
             fi
             echo "Reusing signed digest ${EXISTING_DIGEST} from the existing ${VERSION} tag" >> "$GITHUB_STEP_SUMMARY"

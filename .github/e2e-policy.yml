@@ -131,4 +131,5 @@ jobs:
     check: "E2E / VMaaS Netris VAST Full Install"
     suite: vmaas-netris-vast
     workflow: e2e-pr-vmaas-netris-vast.yml
+    filters: [vast-storage]  # no effect while the suite is manual only
     manual_only: true

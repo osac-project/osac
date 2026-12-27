@@ -21,6 +21,12 @@ csi_driver_install_chart_ref: >-
      | default(csi_driver_install_chart_registry ~ '/csi-driver', true) }}
 csi_driver_install_chart_version: "{{ lookup('env', 'OSAC_CSI_DRIVER_CHART_VERSION') }}"
 
+# TLS verification of the VAST VMS by the node plugins, from the same variable the
+# vast_storage role and the csi-backends release use. The chart verifies by
+# default, so a self-signed VMS would provision and then fail on the node. Empty
+# (unset) leaves the chart default, or the value already in the release.
+csi_driver_install_vast_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') }}"
+
 csi_driver_install_namespace: "osac-csi"
 csi_driver_install_backends_namespace: "osac-csi-backends"
 

@@ -111,3 +111,29 @@ jobs:
         uses: ./.github/actions/cosign-sign-image
         with:
           image: ghcr.io/osac-project/osac-aap@${{ needs.build-execution-environment.outputs.digest }}
+
+  publish-caas-execution-image:
+    if: github.event_name == 'push' && github.repository == 'osac-project/osac' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: publish-caas-execution-image
+      cancel-in-progress: false
+    permissions:
+      contents: read  # checkout the execution image sources
+      packages: write  # publish the CI-only image tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the CaaS execution image
+        env:
+          # Re-run this job on a main push to refresh upstream package inputs.
+          CAAS_EE_REFRESH: ${{ github.run_attempt > 1 }}
+        run: bash tests/integration/caas/scripts/build-ee-image.sh --publish "$PWD"

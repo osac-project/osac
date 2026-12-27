@@ -68,6 +68,10 @@ on:  # yamllint disable-line rule:truthy
         required: false
         type: string
         default: ""
+      use_prebuilt_ee:
+        description: Pull the matching published CaaS execution image when available
+        type: boolean
+        default: false
       timeout:
         description: Minutes before the job is cancelled
         required: false
@@ -287,12 +291,15 @@ jobs:
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           EXTRA_VALUES: ${{ inputs.extra_values }}
+          CAAS_EE_USE_ARTIFACT: ${{ inputs.use_prebuilt_ee && runner.arch == 'X64' }}
         run: |
+          started=$SECONDS
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
             PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
             EXTRA_VALUES="${EXTRA_VALUES}"
+          printf '\nCaaS environment preparation: %s s\n' "$((SECONDS - started))" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Run CaaS integration tests
         if: inputs.kind == 'it-caas'

@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/notifications_service.proto.
  */
 export const file_osac_public_v1_notifications_service: GenFile = /*@__PURE__*/
-  fileDesc("Cipvc2FjL3B1YmxpYy92MS9ub3RpZmljYXRpb25zX3NlcnZpY2UucHJvdG8SDm9zYWMucHVibGljLnYxIpYBChhOb3RpZmljYXRpb25zTGlzdFJlcXVlc3QSEwoGb2Zmc2V0GAEgASgFSACIAQESEgoFbGltaXQYAiABKAVIAYgBARITCgZmaWx0ZXIYAyABKAlIAogBARISCgVvcmRlchgEIAEoCUgDiAEBQgkKB19vZmZzZXRCCAoGX2xpbWl0QgkKB19maWx0ZXJCCAoGX29yZGVyImUKGU5vdGlmaWNhdGlvbnNMaXN0UmVzcG9uc2USDAoEc2l6ZRgBIAEoBRINCgV0b3RhbBgCIAEoBRIrCgVpdGVtcxgDIAMoCzIcLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbiIlChdOb3RpZmljYXRpb25zR2V0UmVxdWVzdBIKCgJpZBgBIAEoCSJIChhOb3RpZmljYXRpb25zR2V0UmVzcG9uc2USLAoGb2JqZWN0GAEgASgLMhwub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uIlIKGk5vdGlmaWNhdGlvbnNDcmVhdGVSZXF1ZXN0EjQKBm9iamVjdBgBIAEoCzIcLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbkIGukgDyAEBIksKG05vdGlmaWNhdGlvbnNDcmVhdGVSZXNwb25zZRIsCgZvYmplY3QYASABKAsyHC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb24iiQEKGk5vdGlmaWNhdGlvbnNVcGRhdGVSZXF1ZXN0EiwKBm9iamVjdBgBIAEoCzIcLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbhIvCgt1cGRhdGVfbWFzaxgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE1hc2sSDAoEbG9jaxgDIAEoCCJLChtOb3RpZmljYXRpb25zVXBkYXRlUmVzcG9uc2USLAoGb2JqZWN0GAEgASgLMhwub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uIigKGk5vdGlmaWNhdGlvbnNEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIh0KG05vdGlmaWNhdGlvbnNEZWxldGVSZXNwb25zZTKJBgoNTm90aWZpY2F0aW9ucxKGAQoETGlzdBIoLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNMaXN0UmVxdWVzdBopLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNMaXN0UmVzcG9uc2UiKYLT5JMCIxIhL2FwaS9mdWxmaWxsbWVudC92MS9ub3RpZmljYXRpb25zEpABCgNHZXQSJy5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25zR2V0UmVxdWVzdBooLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNHZXRSZXNwb25zZSI2gtPkkwIwYgZvYmplY3QSJi9hcGkvZnVsZmlsbG1lbnQvdjEvbm90aWZpY2F0aW9ucy97aWR9EpwBCgZDcmVhdGUSKi5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25zQ3JlYXRlUmVxdWVzdBorLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNDcmVhdGVSZXNwb25zZSI5gtPkkwIzOgZvYmplY3RiBm9iamVjdCIhL2FwaS9mdWxmaWxsbWVudC92MS9ub3RpZmljYXRpb25zEqgBCgZVcGRhdGUSKi5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25zVXBkYXRlUmVxdWVzdBorLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNVcGRhdGVSZXNwb25zZSJFgtPkkwI/OgZvYmplY3RiBm9iamVjdDItL2FwaS9mdWxmaWxsbWVudC92MS9ub3RpZmljYXRpb25zL3tvYmplY3QuaWR9EpEBCgZEZWxldGUSKi5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb25zRGVsZXRlUmVxdWVzdBorLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNEZWxldGVSZXNwb25zZSIugtPkkwIoKiYvYXBpL2Z1bGZpbGxtZW50L3YxL25vdGlmaWNhdGlvbnMve2lkfWIGcHJvdG8z", [file_buf_validate_validate, file_google_api_annotations, file_google_protobuf_field_mask, file_osac_public_v1_notification_type]);
+  fileDesc("Cipvc2FjL3B1YmxpYy92MS9ub3RpZmljYXRpb25zX3NlcnZpY2UucHJvdG8SDm9zYWMucHVibGljLnYxIpYBChhOb3RpZmljYXRpb25zTGlzdFJlcXVlc3QSEwoGb2Zmc2V0GAEgASgFSACIAQESEgoFbGltaXQYAiABKAVIAYgBARITCgZmaWx0ZXIYAyABKAlIAogBARISCgVvcmRlchgEIAEoCUgDiAEBQgkKB19vZmZzZXRCCAoGX2xpbWl0QgkKB19maWx0ZXJCCAoGX29yZGVyImUKGU5vdGlmaWNhdGlvbnNMaXN0UmVzcG9uc2USDAoEc2l6ZRgBIAEoBRINCgV0b3RhbBgCIAEoBRIrCgVpdGVtcxgDIAMoCzIcLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbiIlChdOb3RpZmljYXRpb25zR2V0UmVxdWVzdBIKCgJpZBgBIAEoCSJIChhOb3RpZmljYXRpb25zR2V0UmVzcG9uc2USLAoGb2JqZWN0GAEgASgLMhwub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uIlIKGk5vdGlmaWNhdGlvbnNDcmVhdGVSZXF1ZXN0EjQKBm9iamVjdBgBIAEoCzIcLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbkIGukgDyAEBIksKG05vdGlmaWNhdGlvbnNDcmVhdGVSZXNwb25zZRIsCgZvYmplY3QYASABKAsyHC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb24iqQEKGk5vdGlmaWNhdGlvbnNVcGRhdGVSZXF1ZXN0EiwKBm9iamVjdBgBIAEoCzIcLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbhIvCgt1cGRhdGVfbWFzaxgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE1hc2sSDAoEbG9jaxgDIAEoCBITCgZmaWx0ZXIYBCABKAlIAIgBAUIJCgdfZmlsdGVyIloKG05vdGlmaWNhdGlvbnNVcGRhdGVSZXNwb25zZRIsCgZvYmplY3QYASABKAsyHC5vc2FjLnB1YmxpYy52MS5Ob3RpZmljYXRpb24SDQoFY291bnQYAiABKAUiKAoaTm90aWZpY2F0aW9uc0RlbGV0ZVJlcXVlc3QSCgoCaWQYASABKAkiHQobTm90aWZpY2F0aW9uc0RlbGV0ZVJlc3BvbnNlMokGCg1Ob3RpZmljYXRpb25zEoYBCgRMaXN0Eigub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uc0xpc3RSZXF1ZXN0Gikub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uc0xpc3RSZXNwb25zZSIpgtPkkwIjEiEvYXBpL2Z1bGZpbGxtZW50L3YxL25vdGlmaWNhdGlvbnMSkAEKA0dldBInLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNHZXRSZXF1ZXN0Gigub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uc0dldFJlc3BvbnNlIjaC0+STAjBiBm9iamVjdBImL2FwaS9mdWxmaWxsbWVudC92MS9ub3RpZmljYXRpb25zL3tpZH0SnAEKBkNyZWF0ZRIqLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNDcmVhdGVSZXF1ZXN0Gisub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uc0NyZWF0ZVJlc3BvbnNlIjmC0+STAjM6Bm9iamVjdGIGb2JqZWN0IiEvYXBpL2Z1bGZpbGxtZW50L3YxL25vdGlmaWNhdGlvbnMSqAEKBlVwZGF0ZRIqLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNVcGRhdGVSZXF1ZXN0Gisub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uc1VwZGF0ZVJlc3BvbnNlIkWC0+STAj86Bm9iamVjdGIGb2JqZWN0Mi0vYXBpL2Z1bGZpbGxtZW50L3YxL25vdGlmaWNhdGlvbnMve29iamVjdC5pZH0SkQEKBkRlbGV0ZRIqLm9zYWMucHVibGljLnYxLk5vdGlmaWNhdGlvbnNEZWxldGVSZXF1ZXN0Gisub3NhYy5wdWJsaWMudjEuTm90aWZpY2F0aW9uc0RlbGV0ZVJlc3BvbnNlIi6C0+STAigqJi9hcGkvZnVsZmlsbG1lbnQvdjEvbm90aWZpY2F0aW9ucy97aWR9YgZwcm90bzM", [file_buf_validate_validate, file_google_api_annotations, file_google_protobuf_field_mask, file_osac_public_v1_notification_type]);
 
 /**
  * @generated from message osac.public.v1.NotificationsListRequest
@@ -57,7 +57,9 @@ export type NotificationsListRequest = Message<"osac.public.v1.NotificationsList
   filter?: string | undefined;
 
   /**
-   * Ordering of results.
+   * Ordering of results. Supported fields are `id` and
+   * `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+   * The default is `metadata.creation_timestamp desc`.
    *
    * @generated from field: optional string order = 4;
    */
@@ -188,10 +190,21 @@ export type NotificationsUpdateRequest = Message<"osac.public.v1.NotificationsUp
 
   /**
    * Reject the update with ABORTED when metadata.version does not match the stored version.
+   * Ignored when `filter` is set: bulk mode has no single version to compare.
    *
    * @generated from field: bool lock = 3;
    */
   lock: boolean;
+
+  /**
+   * CEL expression selecting which notifications to update. When set, the
+   * masked change applies to every notification matching the filter within
+   * the caller's visibility, and the response reports the updated count
+   * instead of an object.
+   *
+   * @generated from field: optional string filter = 4;
+   */
+  filter?: string | undefined;
 };
 
 /**
@@ -209,6 +222,13 @@ export type NotificationsUpdateResponse = Message<"osac.public.v1.NotificationsU
    * @generated from field: osac.public.v1.Notification object = 1;
    */
   object?: Notification | undefined;
+
+  /**
+   * Number of notifications updated when the request sets `filter`. Unset otherwise.
+   *
+   * @generated from field: int32 count = 2;
+   */
+  count: number;
 };
 
 /**
@@ -285,7 +305,8 @@ export const Notifications: GenService<{
     output: typeof NotificationsCreateResponseSchema;
   },
   /**
-   * Updates an event-driven inbox item. Only spec.state is mutable.
+   * Updates an event-driven inbox item. Only spec.state is mutable. With a
+   * filter, the masked change applies to every matching notification.
    *
    * @generated from rpc osac.public.v1.Notifications.Update
    */

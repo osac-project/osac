@@ -52,6 +52,10 @@ export type NotificationSubscriptionDeliveriesListRequest = Message<"osac.privat
   filter?: string | undefined;
 
   /**
+   * Ordering of results. Supported fields are `id`,
+   * `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+   * optional `asc` or `desc` direction. The default is `id asc`.
+   *
    * @generated from field: optional string order = 4;
    */
   order?: string | undefined;

@@ -50,13 +50,14 @@ def _wait_for_first_boot_banner(
     request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(instance))
     url = _ws_url(fulfillment_address)
     with closing(_ws_connect(url, _create_ticket(grpc, instance)["ticket"])) as console:
-        next_enter = time.monotonic()
-        deadline = next_enter + 300
+        next_redisplay = time.monotonic()
+        deadline = next_redisplay + 300
         while (remaining := deadline - time.monotonic()) > 0:
-            # Redisplay /etc/issue if it was printed before we connected.
-            if time.monotonic() >= next_enter:
-                console.send_binary(b"\r")
-                next_enter = time.monotonic() + 15
+            # Redisplay /etc/issue if it was printed before we connected. agetty prints
+            # it only once, so Enter is not enough: Ctrl-D ends agetty and systemd restarts it.
+            if time.monotonic() >= next_redisplay:
+                console.send_binary(b"\x04")
+                next_redisplay = time.monotonic() + 15
             chunk = _ws_recv(console, min(5, remaining))
             if chunk == "" or not console.connected:
                 break

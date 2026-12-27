@@ -31,7 +31,21 @@ ARG TARGETARCH
 ARG CONSOLE_VERSION=dev
 WORKDIR /opt/app-root/src/bff
 COPY --chown=1001:0 bff/go.mod bff/go.sum ./
-RUN go mod download
+RUN \
+  set -e; \
+  attempt=1; \
+  while [ "$attempt" -le 3 ]; do \
+    if go mod download; then \
+      break; \
+    fi; \
+    if [ "$attempt" -eq 3 ]; then \
+      echo "go mod download failed after 3 attempts" >&2; \
+      exit 1; \
+    fi; \
+    echo "go mod download attempt ${attempt}/3 failed, retrying in 10s..." >&2; \
+    sleep 10; \
+    attempt=$((attempt + 1)); \
+  done
 COPY --chown=1001:0 bff/ ./
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -ldflags "-s -w -X github.com/ai-grid-cloud/ai-grid-provider-console/bff/internal/api.Version=${CONSOLE_VERSION}" -o /tmp/out/bff ./cmd

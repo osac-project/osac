@@ -7,7 +7,21 @@ COPY --chown=1001:0 osac-operator/go.mod osac-operator/go.sum osac-operator/
 COPY --chown=1001:0 osac-operator/api/go.mod osac-operator/api/go.sum osac-operator/api/
 COPY --chown=1001:0 tests/integration/caas/go.mod tests/integration/caas/go.sum tests/integration/caas/go.work tests/integration/caas/
 RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
-    cd tests/integration/caas && GODEBUG=http2client=0 go mod download
+  set -e; \
+  cd tests/integration/caas; \
+  attempt=1; \
+  while [ "$attempt" -le 3 ]; do \
+    if GODEBUG=http2client=0 go mod download; then \
+      break; \
+    fi; \
+    if [ "$attempt" -eq 3 ]; then \
+      echo "go mod download failed after 3 attempts" >&2; \
+      exit 1; \
+    fi; \
+    echo "go mod download attempt ${attempt}/3 failed, retrying in 10s..." >&2; \
+    sleep 10; \
+    attempt=$((attempt + 1)); \
+  done
 
 COPY --chown=1001:0 tests/integration/caas/ tests/integration/caas/
 WORKDIR /opt/app-root/src/tests/integration/caas

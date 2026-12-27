@@ -82,77 +82,72 @@ test('records the created tenant before a credentials page failure', async ({ br
   }
 });
 
-for (const layout of ['separate', 'inline'] as const) {
-  test(`reads tenant credentials from the ${layout} layout`, async ({ browser }) => {
-    const tenantName = `tenant-${layout}`;
-    const creationTimestamp = '2026-01-01T12:00:00Z';
-    const credentialsDir = await mkdtemp(join(tmpdir(), 'osac-tenant-helper-'));
-    const previousDir = process.env.OSAC_E2E_CREDENTIALS_DIR;
-    process.env.OSAC_E2E_CREDENTIALS_DIR = credentialsDir;
-    const server = createServer((_request, response) => {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ object: { id: tenantName, metadata: { creationTimestamp } } }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    const context = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` });
-    const page = await context.newPage();
-    const credentials = `<button onclick="this.textContent = this.textContent === 'Reveal values' ? 'Hide values' : 'Reveal values'">Reveal values</button>
+test('reads tenant credentials from the credentials page', async ({ browser }) => {
+  const tenantName = 'tenant-separate';
+  const creationTimestamp = '2026-01-01T12:00:00Z';
+  const credentialsDir = await mkdtemp(join(tmpdir(), 'osac-tenant-helper-'));
+  const previousDir = process.env.OSAC_E2E_CREDENTIALS_DIR;
+  process.env.OSAC_E2E_CREDENTIALS_DIR = credentialsDir;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ object: { id: tenantName, metadata: { creationTimestamp } } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const context = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` });
+  const page = await context.newPage();
+  const credentials = `<button onclick="this.textContent = this.textContent === 'Reveal values' ? 'Hide values' : 'Reveal values'">Reveal values</button>
       <label>Username<input value="${tenantName}-osac-break-glass"></label>
       <label>Password<input value="test-password"></label>`;
-    await page.route('**/tenant-create', (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body: `<label>Tenant name<input></label><label>External billing ID<input></label>
+  await page.route('**/tenant-create', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<label>Tenant name<input></label><label>External billing ID<input></label>
           <button>Next</button><button id="register">Register tenant</button>
           <script>document.getElementById('register').onclick = () =>
             fetch('/api/fulfillment/osac.private.v1.Tenants/Create', { method: 'POST' });</script>`,
-      }),
-    );
-    await page.route('**/api/fulfillment/osac.private.v1.Tenants/Create', (route) =>
-      route.fulfill({ json: { object: { id: tenantName, metadata: { creationTimestamp } } } }),
-    );
-    await page.route('**/admin/tenants', (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body: `<h1>Tenants</h1><button id="list-view" aria-pressed="true">List</button>
+    }),
+  );
+  await page.route('**/api/fulfillment/osac.private.v1.Tenants/Create', (route) =>
+    route.fulfill({ json: { object: { id: tenantName, metadata: { creationTimestamp } } } }),
+  );
+  await page.route('**/admin/tenants', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<h1>Tenants</h1><button id="list-view" aria-pressed="true">List</button>
           <table role="grid" aria-label="Tenants"><tbody><tr>
           <td data-label="Tenant">${tenantName}</td><td data-label="Status">Synced</td>
           </tr></tbody></table>`,
-      }),
+    }),
+  );
+  await page.route(`**/admin/tenants/${tenantName}`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<div id="credentials"></div><script>
+          setTimeout(() => { document.getElementById('credentials').innerHTML = '<a href="/admin/tenants/${tenantName}/credentials">Credentials</a>'; }, 5_500);
+        </script>`,
+    }),
+  );
+  await page.route(`**/admin/tenants/${tenantName}/credentials`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: credentials }),
+  );
+  try {
+    await page.goto('/tenant-create');
+    await createTenant(page, tenantName, async () => {});
+    await expect(readTenantCredentials(tenantCredentialsFilePath(tenantName))).resolves.toEqual({
+      username: `${tenantName}-osac-break-glass`,
+      password: 'test-password',
+    });
+  } finally {
+    await context.close();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
     );
-    await page.route(`**/admin/tenants/${tenantName}`, (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body:
-          layout === 'inline'
-            ? `<div id="credentials"></div><script>
-                setTimeout(() => { document.getElementById('credentials').innerHTML = ${JSON.stringify(credentials)}; }, 5_500);
-              </script>`
-            : `<a href="/admin/tenants/${tenantName}/credentials">Credentials</a>`,
-      }),
-    );
-    await page.route(`**/admin/tenants/${tenantName}/credentials`, (route) =>
-      route.fulfill({ contentType: 'text/html', body: credentials }),
-    );
-    try {
-      await page.goto('/tenant-create');
-      await createTenant(page, tenantName, async () => {});
-      await expect(readTenantCredentials(tenantCredentialsFilePath(tenantName))).resolves.toEqual({
-        username: `${tenantName}-osac-break-glass`,
-        password: 'test-password',
-      });
-    } finally {
-      await context.close();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-      if (previousDir === undefined) {
-        delete process.env.OSAC_E2E_CREDENTIALS_DIR;
-      } else {
-        process.env.OSAC_E2E_CREDENTIALS_DIR = previousDir;
-      }
-      await rm(credentialsDir, { recursive: true, force: true });
+    if (previousDir === undefined) {
+      delete process.env.OSAC_E2E_CREDENTIALS_DIR;
+    } else {
+      process.env.OSAC_E2E_CREDENTIALS_DIR = previousDir;
     }
-  });
-}
+    await rm(credentialsDir, { recursive: true, force: true });
+  }
+});

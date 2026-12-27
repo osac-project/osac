@@ -269,9 +269,60 @@
             Inventory sync: timeout={{ inventory_sync_timeout }}s,
             collector={{ controller_configuration_inventory_source_update_async_retries }}x{{ controller_configuration_inventory_source_update_async_delay }}s.
 
-    - name: Apply the shared configuration role
-      ansible.builtin.include_role:
-        name: "{{ production_role }}"
+    - name: Apply the shared configuration role and explain failed project syncs
+      block:
+        - name: Apply the shared configuration role
+          ansible.builtin.include_role:
+            name: "{{ production_role }}"
+      rescue:
+        # The role reports only "Project update failed"; the Git error is in AWX.
+        - name: Find the latest failed project syncs
+          ansible.builtin.uri:
+            url: "{{ aap_hostname }}/api/v2/project_updates/?failed=true&order_by=-id&page_size=2"
+            url_username: "{{ aap_username }}"
+            url_password: "{{ aap_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ aap_validate_certs }}"
+            timeout: 20
+          register: failed_project_syncs
+          failed_when: false
+          no_log: true
+
+        - name: Read the output of the failed project syncs
+          ansible.builtin.uri:
+            url: "{{ aap_hostname }}/api/v2/project_updates/{{ item.id }}/stdout/?format=txt"
+            url_username: "{{ aap_username }}"
+            url_password: "{{ aap_password }}"
+            force_basic_auth: true
+            validate_certs: "{{ aap_validate_certs }}"
+            return_content: true
+            timeout: 20
+          loop: "{{ (failed_project_syncs.json | default({})).results | default([]) }}"
+          register: failed_project_outputs
+          failed_when: false
+          no_log: true
+
+        # Print named fields only: job arguments, environment and extra vars can hold credentials.
+        - name: Show the failed project syncs
+          vars:
+            sync: "{{ item.item }}"
+            sync_lines: >-
+              {{ ['status=' ~ sync.status ~ ' started=' ~ sync.started ~ ' elapsed=' ~ sync.elapsed ~ 's',
+                  'explanation: ' ~ sync.job_explanation | default('none', true)]
+                 + (item.content | default('no output, HTTP status ' ~ item.status | default('unknown'), true)).splitlines()[-40:] }}
+          ansible.builtin.debug:
+            msg: >-
+              {{ sync_lines
+                 | map('regex_replace', '://[^/@\s]+@', '://REDACTED@')
+                 | map('regex_replace', '(?i)((passw|secret|token|authorization|credential)[a-z_-]*["\x27 ]*[:=]).*', '\1 REDACTED')
+                 | map('truncate', 300, true) | list }}
+          loop: "{{ failed_project_outputs.results | default([]) }}"
+          loop_control:
+            label: "project update {{ item.item.id }}"
+
+        - name: Fail the bootstrap attempt
+          ansible.builtin.fail:
+            msg: "The shared configuration role failed at: {{ ansible_failed_task.name | default('unknown task') }}"
 
     - name: Read the completed project
       ansible.builtin.set_fact:

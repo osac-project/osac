@@ -62,6 +62,7 @@ BASE_KIND_CONFIG := $(value KIND_CONFIG)
 endif
 AGENTLESS_FIXTURE_ROOT := $(CURDIR)/.tmp/$(KIND_CLUSTER_NAME)/agentless-net
 AGENTLESS_FIXTURE_NODE_PATH := /osac-agentless-fixture
+PREPARE_LOG_DIR := $(CURDIR)/.tmp/$(KIND_CLUSTER_NAME)
 export AGENTLESS_FIXTURE_NODE_PATH
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
@@ -141,7 +142,18 @@ prepare: _namespace-check _prepare-check _kubeconfig-check
 	    exit 1; \
 	  fi; \
 	  echo 'AWX Git revision verified.'
-	$(MAKE) -j2 _prepare-platform _ee-image-build
+# Run both in parallel. The other one's output buries a failure, so repeat its last lines at the end.
+	@mkdir -p "$(PREPARE_LOG_DIR)"; \
+	  { $(MAKE) _prepare-platform 2>&1 | tee "$(PREPARE_LOG_DIR)/_prepare-platform.log"; } & platform=$$!; \
+	  { $(MAKE) _ee-image-build 2>&1 | tee "$(PREPARE_LOG_DIR)/_ee-image-build.log"; } & ee=$$!; \
+	  failed=; \
+	  wait "$$platform" || failed+=' _prepare-platform'; \
+	  wait "$$ee" || failed+=' _ee-image-build'; \
+	  for target in $$failed; do \
+	    printf '\n=== %s failed. Its last lines: ===\n' "$$target"; \
+	    tail -n 60 "$(PREPARE_LOG_DIR)/$$target.log" | bash scripts/redact-log.sh; \
+	  done; \
+	  [[ -z "$$failed" ]]
 	$(MAKE) _ee-image-load
 	$(MAKE) _deploy
 	$(MAKE) fixtures
@@ -271,11 +283,25 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	  kubectl --namespace $(NS) rollout restart "deployment/$$deployment"; \
 	  kubectl --namespace $(NS) rollout status "deployment/$$deployment" --timeout=180s; \
 	done
-	kubectl --namespace $(NS) wait awx/awx --for=condition=Successful --timeout=900s
+	kubectl --namespace $(NS) wait awx/awx --for=condition=Successful --timeout=900s || { \
+	  status=$$?; \
+	  { \
+	    echo '=== AWX conditions, pods, warnings and last operator tasks ==='; \
+	    kubectl --namespace $(NS) --request-timeout=20s get awx/awx -o json | jq -c '.status.conditions[]?' || true; \
+	    kubectl --namespace $(NS) --request-timeout=20s get pods || true; \
+	    kubectl --namespace $(NS) --request-timeout=20s get events --field-selector=type=Warning --sort-by=.lastTimestamp | tail -n 30 || true; \
+	    kubectl --namespace $(NS) --request-timeout=20s logs deployment/awx-operator-controller-manager -c awx-manager --tail=2000 | \
+	      grep -E '^(TASK \[|fatal:|    "msg":)' | tail -n 30 || true; \
+	  } 2>&1 | bash scripts/redact-log.sh || true; \
+	  exit "$$status"; \
+	}
 	kubectl --namespace $(NS) rollout status deployment/awx-task --timeout=180s
 	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 21m || { \
 	  status=$$?; \
 	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
+	  echo '=== Last lines of every AWX configuration attempt ==='; \
+	  kubectl --namespace $(NS) --request-timeout=20s logs -l job-name=caas-it-configure-awx --prefix --tail=120 | \
+	    bash scripts/redact-log.sh || true; \
 	  exit "$$status"; \
 	}
 	helm upgrade --install osac-providers charts/providers --namespace $(NS) \

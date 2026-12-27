@@ -333,6 +333,13 @@ jobs:
             kubectl get deployments -n osac
             echo "=== Events ==="
             kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+            # Infrastructure charts install into other namespaces.
+            echo "=== All namespaces: pods not running, warnings, certificates ==="
+            {
+              kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded || true
+              kubectl get events -A --field-selector=type=Warning --sort-by='.lastTimestamp' | tail -60 || true
+              kubectl get certificates,certificaterequests -A -o wide || true
+            } 2>&1 | bash tests/integration/caas/scripts/redact-log.sh
           } 2>&1 | tee it-logs/diagnostics.txt
           echo "=== Collecting pod logs to files ==="
           for pod in $(kubectl get pods -n osac -o jsonpath='{.items[*].metadata.name}'); do

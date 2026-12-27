@@ -127,7 +127,7 @@ var _ = Describe("Tenant domain validation (protovalidate)", Label("area:core"),
 	It("Rejects domain longer than 253 characters", func() {
 		// Create a domain > 253 chars
 		longDomain := ""
-		for i := 0; i < 30; i++ {
+		for range 30 {
 			longDomain += "verylonglabel."
 		}
 		longDomain += "com" // Total > 253
@@ -214,7 +214,7 @@ var _ = Describe("Tenant domain validation (protovalidate)", Label("area:core"),
 
 	It("Rejects domain with label longer than 63 characters", func() {
 		longLabel := ""
-		for i := 0; i < 64; i++ {
+		for range 64 {
 			longLabel += "a"
 		}
 		invalidDomain := longLabel + ".com"

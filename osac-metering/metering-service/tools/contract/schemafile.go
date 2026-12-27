@@ -12,6 +12,7 @@ package contract
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/osac-project/osac/proto/metering"
@@ -150,9 +151,7 @@ func fieldJSONSchema(field schema.Field) map[string]any {
 	case field.Type == schema.FieldTypeObject && field.Values != "":
 		result["additionalProperties"] = map[string]any{"type": string(field.Values)}
 	case field.Type == schema.FieldTypeObject:
-		for key, value := range objectJSONSchema(field.Fields) {
-			result[key] = value
-		}
+		maps.Copy(result, objectJSONSchema(field.Fields))
 	}
 	if field.Format != "" {
 		result["format"] = field.Format

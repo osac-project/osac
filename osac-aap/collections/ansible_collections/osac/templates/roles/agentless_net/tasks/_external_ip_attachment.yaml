@@ -61,10 +61,15 @@
       ansible.builtin.fail:
         msg: AgentlessNet received an unsupported ExternalIPAttachment routing domain.
 
-    - name: Stop before enabling AgentlessNet provider_management attachments
-      when: _agentless_net_attachment_routing_domain == 'provider_management'
-      ansible.builtin.fail:
-        msg: AgentlessNet provider_management ExternalIPAttachment is not enabled.
+    - name: Select the AgentlessNet ExternalIPAttachment state action
+      ansible.builtin.set_fact:
+        _agentless_net_attachment_state_action: >-
+          {{ {'ensure_external_ip_attachment': 'ensure_management_external_ip_attachment',
+              'delete_external_ip_attachment': 'delete_management_external_ip_attachment'}
+             .get(agentless_net_attachment_action, agentless_net_attachment_action)
+             if _agentless_net_attachment_routing_domain == 'provider_management'
+             else agentless_net_attachment_action }}
+      no_log: true
 
     - name: Classify provider failures as retryable
       ansible.builtin.set_fact:
@@ -77,7 +82,7 @@
 
     - name: Apply the DNAT consumer by API ID
       osac.templates.agentless_net_state:
-        action: "{{ agentless_net_attachment_action }}"
+        action: "{{ _agentless_net_attachment_state_action }}"
         state_file: "{{ agentless_net_network_state_file }}"
         uid: "{{ osac_job_vars.resource.id }}"
         fulfillment_id: "{{ osac_job_vars.resource.id }}"
@@ -86,6 +91,7 @@
           external_ip: "{{ osac_job_vars.external_ip }}"
           destination: "{{ osac_job_vars.destination }}"
         external_interface: "{{ agentless_net_external_interface }}"
+        host_name: "{{ groups['agentless_net_vn_network_node'][0] }}"
       delegate_to: "{{ groups['agentless_net_vn_network_node'][0] }}"
       become: true
       no_log: true
@@ -93,7 +99,7 @@
 
     - name: Remove the DNAT consumer by API ID
       osac.templates.agentless_net_state:
-        action: "{{ agentless_net_attachment_action }}"
+        action: "{{ _agentless_net_attachment_state_action }}"
         state_file: "{{ agentless_net_network_state_file }}"
         uid: "{{ osac_job_vars.resource.id }}"
         fulfillment_id: "{{ osac_job_vars.resource.id }}"

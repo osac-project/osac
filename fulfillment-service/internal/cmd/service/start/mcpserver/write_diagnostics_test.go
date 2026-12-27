@@ -315,7 +315,7 @@ func callWriteDiagnosticsProject(
 
 func decodeWriteDiagnostics(logs *bytes.Buffer) []capturedWriteDiagnostic {
 	var diagnostics []capturedWriteDiagnostic
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
 		if line == "" {
 			continue
 		}

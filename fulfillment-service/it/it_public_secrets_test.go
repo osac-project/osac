@@ -31,7 +31,10 @@ import (
 )
 
 var _ = Describe("Public secrets", Ordered, Label("secrets", "vault", "area:core"), func() {
-	It("preserves shared metadata and platform-global Secret visibility", func(ctx context.Context) {
+	// OSAC-8472: skipped until the OpenBao JWT login race is fixed upstream
+	// (openbao/openbao#4703). The Dec 15 CI campaign hit 4/100 failures
+	// across this and the VAST storage spec, two each.
+	XIt("preserves shared metadata and platform-global Secret visibility", func(ctx context.Context) {
 		admin := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
 		provider := publicv1.NewSecretsClient(tool.InternalView().AdminConn())
 		tokenSource, err := tool.makeKeycloakTokenSource(ctx, "adam", usersPassword)

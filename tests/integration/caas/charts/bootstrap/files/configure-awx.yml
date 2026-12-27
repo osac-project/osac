@@ -11,17 +11,19 @@
       {{ [
            'osac-aap/playbook_osac_create_bare_metal_instance.yml',
            'osac-aap/playbook_osac_delete_bare_metal_instance.yml',
+           'osac-aap/playbook_osac_create_compute_instance.yml',
+           'osac-aap/playbook_osac_delete_compute_instance.yml',
            'osac-aap/playbook_osac_create_hosted_cluster.yml',
            'osac-aap/playbook_osac_delete_hosted_cluster.yml'
          ] + (['osac-aap/playbook_osac_network_task.yml'] if networking_enabled | bool else []) }}
     selected_groups: >-
-      {{ ['bare-metal-fulfillment', 'cluster-fulfillment']
+      {{ ['bare-metal-fulfillment', 'compute-instance-operations', 'cluster-fulfillment']
          + (['networking-operations'] if networking_enabled | bool else []) }}
     selected_inventory_names: "{{ selected_groups | map('regex_replace', '^', aap_prefix + '-') | list }}"
     selected_group_names: "{{ selected_inventory_names | map('regex_replace', '$', '-ig') | list }}"
     project_sync_timeout: 300
     inventory_sync_timeout: 180
-    # Collect the terminal module result after its deadline, within the 900-second hook.
+    # Collect the terminal module result after its deadline, within the 1200-second hook.
     controller_configuration_projects_async_delay: 5
     controller_configuration_projects_async_retries: "{{ project_sync_timeout // 5 + 6 }}"
     controller_configuration_inventory_source_update_async_delay: 5
@@ -166,6 +168,8 @@
       vars:
         caas_group_limits:
           - name: "{{ aap_prefix }}-bare-metal-fulfillment-ig"
+            max_concurrent_jobs: 4
+          - name: "{{ aap_prefix }}-compute-instance-operations-ig"
             max_concurrent_jobs: 4
           - name: "{{ aap_prefix }}-cluster-fulfillment-ig"
             max_concurrent_jobs: 2

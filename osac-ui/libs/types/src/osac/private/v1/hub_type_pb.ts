@@ -18,6 +18,7 @@
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_cleanapi_cleanapi } from "../../../cleanapi/cleanapi_pb";
+import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
@@ -29,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/hub_type.proto.
  */
 export const file_osac_private_v1_hub_type: GenFile = /*@__PURE__*/
-  fileDesc("Ch5vc2FjL3ByaXZhdGUvdjEvaHViX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKYAQoDSHViEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEiYKBHNwZWMYAyABKAsyGC5vc2FjLnByaXZhdGUudjEuSHViU3BlYxIwCgZzdGF0dXMYBCABKAsyGi5vc2FjLnByaXZhdGUudjEuSHViU3RhdHVzQgTiQQEDInIKB0h1YlNwZWMSEgoKa3ViZWNvbmZpZxgDIAEoDBIRCgluYW1lc3BhY2UYBCABKAkSQAoRa3ViZWNvbmZpZ19zZWNyZXQYBSABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2UiCwoJSHViU3RhdHVzQgaKtRgCCAFiBnByb3RvMw", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type]);
+  fileDesc("Ch5vc2FjL3ByaXZhdGUvdjEvaHViX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKYAQoDSHViEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEiYKBHNwZWMYAyABKAsyGC5vc2FjLnByaXZhdGUudjEuSHViU3BlYxIwCgZzdGF0dXMYBCABKAsyGi5vc2FjLnByaXZhdGUudjEuSHViU3RhdHVzQgTiQQEDInIKB0h1YlNwZWMSEgoKa3ViZWNvbmZpZxgDIAEoDBIRCgluYW1lc3BhY2UYBCABKAkSQAoRa3ViZWNvbmZpZ19zZWNyZXQYBSABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2UiCwoJSHViU3RhdHVzIosBChFIdWJMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJOly6SFkaVwocaHViX2xvY2FsX3JlZmVyZW5jZV9pZGVudGl0eRIVc3BlY2lmeSBhbiBJRCBvciBuYW1lGiB0aGlzLmlkICE9ICcnIHx8IHRoaXMubmFtZSAhPSAnJ0IGirUYAggBYgZwcm90bzM", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type]);
 
 /**
  * Contains the details of a hub.
@@ -127,4 +128,28 @@ export type HubStatus = Message<"osac.private.v1.HubStatus"> & {
  */
 export const HubStatusSchema: GenMessage<HubStatus> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_hub_type, 2);
+
+/**
+ * Local reference to a Hub. If both fields are supplied, they must identify the same Hub.
+ *
+ * @generated from message osac.private.v1.HubLocalReference
+ */
+export type HubLocalReference = Message<"osac.private.v1.HubLocalReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message osac.private.v1.HubLocalReference.
+ * Use `create(HubLocalReferenceSchema)` to create a new message.
+ */
+export const HubLocalReferenceSchema: GenMessage<HubLocalReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_hub_type, 3);
 

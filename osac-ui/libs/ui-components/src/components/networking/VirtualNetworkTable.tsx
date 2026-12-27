@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { VirtualNetwork } from '@osac/types';
-import type { NatGatewayWithAddress } from '@osac/ui-components/api/v1/networking';
+import type { NatGatewayWithAddress } from '@osac/ui-components/components/networking/networking';
 import VirtualNetworkActionsMenu from '@osac/ui-components/components/networking/VirtualNetworkActionsMenu';
 import VirtualNetworkLoadedField from '@osac/ui-components/components/networking/VirtualNetworkLoadedField';
 

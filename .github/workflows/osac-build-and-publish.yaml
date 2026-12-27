@@ -531,6 +531,19 @@ jobs:
           fi
         done
 
+        # AAP's storage and CSI install jobs deploy the csi-driver and
+        # csi-backends charts this run publishes (or the already-published
+        # ones of a pinned osac-csi-driver). Stamped with osac-csi-driver's
+        # final version, which promote-and-publish pushes to GHCR after E2E.
+        CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
+        if [[ -n "${CSI_VERSION}" ]]; then
+          stamp_csi_chart_refs "${UMBRELLA_VALUES}" \
+            "oci://ghcr.io/osac-project/charts/csi-driver" \
+            "oci://ghcr.io/osac-project/charts/csi-backends" "${CSI_VERSION}"
+        else
+          echo "::warning::Skipping CSI chart refs — no resolved osac-csi-driver version"
+        fi
+
         # AAP's config-as-code sync pulls osac-aap's own Ansible automation
         # (provisioning/restart/hardware-inventory playbooks, etc.) from
         # aap.configAsCode.projectGitBranch/projectGitUri -- a floating git
@@ -981,7 +994,6 @@ jobs:
     with:
       test-suite: bmaas
       ci-observe: true
-      test-filter: 'not TestBmaasNetworking and not TestCrossTenantBmaasNetworking'
       installer-repo: ${{ github.repository }}
       installer-ref: ${{ needs.prepare.outputs.temp-branch }}
       test-infra-repository: osac-project/osac-test-infra
@@ -1430,10 +1442,15 @@ jobs:
         source osac-installer/scripts/nightly-charts.sh
         append_chart_source chart-sources.txt osac "${VERSION}"
 
+    - uses: ./.github/actions/setup-python
+    - name: Install skopeo
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
     - name: Generate images.txt
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
-        BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
       run: |
         set -euo pipefail
         # grep's own no-match exit code (1) must not poison the pipeline under
@@ -1456,13 +1473,46 @@ jobs:
           exit 1
         fi
 
+        echo "--- generated image references ---"
+        cat images.txt
+
+    # Resolves tags from the live registries after all pushes; see
+    # pin_image_digests for why this is release-time and serial.
+    - name: Pin images to digests
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+        IMAGES: images.txt
+      run: |
+        set -euo pipefail
+        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py --pin-digests
+
+    - name: Add image inventory header
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+        BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
+      run: |
+        set -euo pipefail
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
-        echo "# osac: source=v${BASE_VERSION} (${GITHUB_SHA:0:7}), chart=oci://${REGISTRY}/${CHARTS_REPO}/osac:${VERSION}" >> images.txt
+        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
+          --print-image-header >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
 
+    # Fail before the tag job if the generated inventory does not match the
+    # chart version. The release job repeats this validation when it runs.
+    - name: Validate images.txt
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+        IMAGES: images.txt
+      run: |
+        set -euo pipefail
+        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py --validate-images
+
+    # Uploaded as a 14-day workflow artifact. In release mode,
+    # create-umbrella-release also attaches it durably to the GitHub Release;
+    # nightly mode intentionally keeps only the workflow artifact.
     - name: Upload artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
@@ -1923,6 +1973,7 @@ jobs:
     - name: Create or update umbrella chart release
       env:
         PACKAGE: umbrella-artifacts/osac-installer/osac-${{ env.VERSION }}.tgz
+        IMAGES: umbrella-artifacts/images.txt
       run: |
         set -euo pipefail
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py
@@ -3672,6 +3723,29 @@ jobs:
               yq -i '.metering.image.repository = strenv(TARGET_REPO) | .metering.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           esac
+        done
+
+        # The csi-driver and csi-backends charts AAP's storage and CSI install
+        # jobs deploy (csiCharts in osac-aap's chart, aap.csiCharts in the
+        # umbrella): the staged charts, at osac-csi-driver's version. The
+        # osac-charts-stage/prod ReleasePlanAdmissions publish the
+        # osac-csi-{driver,backends}-chart components as rhce-csi-*-chart.
+        # osac-promote-to-prod.yaml turns registry.stage.redhat.io into
+        # registry.redhat.io in both files.
+        CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
+        if [[ -z "${CSI_VERSION}" ]]; then
+          echo "::error::No resolved version for osac-csi-driver -- refusing to stamp the CSI chart refs" >&2
+          exit 1
+        fi
+        STAGE_CHARTS="oci://registry.stage.redhat.io/cloud-extensions"
+        echo "Stamping CSI chart refs -> ${STAGE_CHARTS}/rhce-csi-{driver,backends}-chart:${CSI_VERSION}"
+        for CSI_VALUES in "osac-aap/charts/aap/values.yaml:.csiCharts" "${UMBRELLA_VALUES}:.aap.csiCharts"; do
+          DRIVER_REF="${STAGE_CHARTS}/rhce-csi-driver-chart" BACKENDS_REF="${STAGE_CHARTS}/rhce-csi-backends-chart" \
+          CHART_VERSION="${CSI_VERSION}" yq -i "
+            ${CSI_VALUES#*:}.driver.ref = strenv(DRIVER_REF) |
+            ${CSI_VALUES#*:}.driver.version = strenv(CHART_VERSION) |
+            ${CSI_VALUES#*:}.backends.ref = strenv(BACKENDS_REF) |
+            ${CSI_VALUES#*:}.backends.version = strenv(CHART_VERSION)" "${CSI_VALUES%%:*}"
         done
 
     - name: Commit and push chart image ref stamps

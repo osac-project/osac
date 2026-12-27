@@ -1,3 +1,17 @@
+# Values the umbrella chart (osac-installer) propagates into every subchart.
+# When this chart is installed standalone, these defaults apply instead.
+global:
+  # Ingress driver for the deployment (envoy or gatewayapi). In gatewayapi
+  # mode the UI proxy dials the CIO-managed Gateway's Service directly
+  # instead of the release-namespace fulfillment Services.
+  ingressDriver: ""
+  # Gateway identity for the gatewayapi driver; empty gatewayName defaults
+  # to osac-gateway-<release-namespace> in the template below.
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+
 # This defines the hostname for the OpenShift Route. When not set, the hostname is automatically assigned by OpenShift.
 externalHostname:
 
@@ -9,7 +23,11 @@ route:
 api:
   fulfillment:
     # The UI proxy requires access to both public and private RPCs.
-    url: https://fulfillment-internal-api:8001
+    # Empty derives the URL from the ingress driver (see the
+    # osac-ui.fulfillmentApiUrl template): the CIO-managed Gateway's Service
+    # in gatewayapi mode, the fulfillment-internal-api Service otherwise.
+    # An explicit value overrides both modes.
+    url: ""
     # Certificate configuration for Fulfillment API
     certs:
       # This defines the trusted CA certificates bundle. It must be the name of a configmap in the release namespace

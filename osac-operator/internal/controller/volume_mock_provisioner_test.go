@@ -48,6 +48,12 @@ type MockVendorProvisioner struct {
 	// DeleteErr, when non-nil, is returned by DeleteVolume instead of
 	// succeeding.
 	DeleteErr error
+
+	// ValidateErr, when non-nil, is returned by ValidateTenantConfig so tests
+	// can fail the controller's preflight before it records a create-intent
+	// checkpoint. validateCount records how often the preflight ran.
+	ValidateErr   error
+	validateCount atomic.Int64
 }
 
 // NewMockVendorProvisioner creates a mock provisioner that succeeds by default.
@@ -80,6 +86,19 @@ func (m *MockVendorProvisioner) CreateVolume(_ context.Context, req VendorCreate
 		VendorVolumeID: fmt.Sprintf("mock-%d", n),
 		Protocol:       "Block",
 	}, nil
+}
+
+// ValidateTenantConfig records the call and returns ValidateErr (nil by
+// default), implementing vendorTenantConfigValidator so tests exercise the
+// controller's pre-checkpoint preflight.
+func (m *MockVendorProvisioner) ValidateTenantConfig(_ context.Context, _ string) error {
+	m.validateCount.Add(1)
+	return m.ValidateErr
+}
+
+// ValidateCallCount returns the number of times ValidateTenantConfig was called.
+func (m *MockVendorProvisioner) ValidateCallCount() int64 {
+	return m.validateCount.Load()
 }
 
 // DeleteVolume records the call and returns DeleteErr (nil by default).

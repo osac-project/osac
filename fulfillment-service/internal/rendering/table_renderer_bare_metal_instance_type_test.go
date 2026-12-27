@@ -84,8 +84,8 @@ var _ = Describe("Bare metal instance type table rendering", func() {
 			Expect(index).To(BeNumerically(">=", 0))
 			Expect(values[index]).To(Equal(expected))
 		},
-		Entry("declared true is supported", context.Background(), proto.Bool(true), "supported"),
-		Entry("declared false is not supported", context.Background(), proto.Bool(false), "not supported"),
+		Entry("declared true is supported", context.Background(), new(true), "supported"),
+		Entry("declared false is not supported", context.Background(), new(false), "not supported"),
 		Entry("absent is undeclared and unsupported", context.Background(), nil, "undeclared (unsupported)"),
 	)
 })

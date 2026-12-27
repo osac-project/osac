@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -211,9 +212,9 @@ func BeatLines(beats []SentBeat) []string {
 
 // Join renders lines for a failure message.
 func Join(lines []string) string {
-	out := ""
+	var out strings.Builder
 	for _, line := range lines {
-		out += line + "\n"
+		out.WriteString(line + "\n")
 	}
-	return out
+	return out.String()
 }

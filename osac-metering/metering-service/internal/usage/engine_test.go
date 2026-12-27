@@ -183,11 +183,24 @@ func TestComputeInstanceBillsOnlyRunning(t *testing.T) {
 		fact("ComputeInstance", "vm-7", "status.instance_type", at(0), "small"),
 		fact("ComputeInstance", "vm-7", "metadata.project", at(0), "web"),
 	}
-	expectPieces(t, calculator, facts, at(70*time.Second), []string{
+	want := []string{
 		"ComputeInstance compute 10:00:10.000000..10:01:10.000000 rate=1000000 micro=60000000 " +
 			"pending=false dims={\"deployment\":\"us-east\",\"instance_type\":\"small\"," +
 			"\"meter_type\":\"second\",\"project\":\"web\",\"tenant\":\"acme\"}",
-	})
+	}
+	until := at(70 * time.Second)
+	expectPieces(t, calculator, facts, until, want)
+
+	// The same running VM, when owned by a cluster, waits for its owner's READY.
+	facts = append(facts, fact("ComputeInstance", "vm-7", "status.cluster", base, "c-1"))
+	kind, id, ok := calculator.OwnerOf("ComputeInstance", facts)
+	if !ok || kind != "Cluster" || id != "c-1" {
+		t.Fatalf("unexpected VM owner: %s %s (found=%v)", kind, id, ok)
+	}
+	root := clusterRoot(id, created(kind, id, base), state(kind, id, base, "PROGRESSING"))
+	expectWorkerPieces(t, calculator, facts, root, until, nil)
+	root.Facts = append(root.Facts, state(kind, id, at(time.Minute), "READY"))
+	expectWorkerPieces(t, calculator, facts, root, until, want)
 }
 
 func TestComputeInstanceStopsAtNonRunningStates(t *testing.T) {
@@ -552,6 +565,7 @@ func TestRuleActivationDoesNotCountPreviouslyNonBillableTime(t *testing.T) {
   meter: compute
   unit: second
   billable_when:
+    turns_billable_once_from: self
     states: [RUNNING, PAUSED]
   dimensions: [instance_type]
 `))
@@ -615,6 +629,7 @@ func TestBillableRunCrossingRevisionBoundaryBillsItsFullSum(t *testing.T) {
   meter: compute
   unit: second
   billable_when:
+    turns_billable_once_from: self
     states: [RUNNING, PAUSED]
   dimensions: [instance_type]
 `))
@@ -665,6 +680,7 @@ func TestBillingFieldChangesSplitTheMeter(t *testing.T) {
   meter: compute
   unit: second
   billable_when:
+    turns_billable_once_from: self
     states: [RUNNING]
 `)
 		facts := []database.Fact{
@@ -707,6 +723,7 @@ func TestBillingFieldChangesSplitTheMeter(t *testing.T) {
   meter: compute
   unit: second
   billable_when:
+    turns_billable_once_from: self
     states: [RUNNING]
   dimensions: [instance_type]
 `)
@@ -730,6 +747,7 @@ func TestBillingFieldChangesSplitTheMeter(t *testing.T) {
   meter: weighted
   unit: second
   billable_when:
+    turns_billable_once_from: self
     states: [RUNNING]
   multiplier: instance_type
 `)
@@ -906,6 +924,7 @@ func TestRevisionChangeSplitsUsage(t *testing.T) {
   meter: compute
   unit: second
   billable_when:
+    turns_billable_once_from: self
     states: [RUNNING, PAUSED]
   dimensions: [instance_type]
 `

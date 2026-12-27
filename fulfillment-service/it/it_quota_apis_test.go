@@ -23,7 +23,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -206,7 +205,7 @@ var _ = Describe("Quota APIs", Label("area:metering"), func() {
 				Object: publicv1.QuotaLimitRequest_builder{
 					Spec: publicv1.QuotaLimitRequestSpec_builder{
 						Dimension:      dimension,
-						RequestedValue: proto.Int64(value),
+						RequestedValue: new(value),
 					}.Build(),
 				}.Build(),
 			}.Build())

@@ -51,7 +51,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: pure-tenant-config-ps-esc-be-pure
+            name: pure-tenant-config-ps-esc
             namespace: osac-system
             labels:
               osac.openshift.io/tenant: ps-esc
@@ -312,5 +312,5 @@
         - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default}
         - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast}
         - {api: v1, kind: Secret, name: pure-csi-secret-be-pure, namespace: osac-system}
-        - {api: v1, kind: Secret, name: pure-tenant-config-ps-esc-be-pure, namespace: osac-system}
+        - {api: v1, kind: Secret, name: pure-tenant-config-ps-esc, namespace: osac-system}
       failed_when: false

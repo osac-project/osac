@@ -6,6 +6,11 @@
 #
 # It runs from the default branch with the app secret for any pull request, a fork's included, and checks out nothing of
 # the pull request. Only a pull request of a member of the organization gets a comment.
+#
+# It also looks, when a pull request is queued (`enqueued`), for a merge conflict with the entries ahead of it in the
+# merge queue, which GitHub finds late (osac #2887 waited about seven hours): `queue-conflict: remove` takes the pull
+# request out of the queue, turns its auto-merge off and says which pull request it conflicts with, in a new comment and
+# in the status block; `report` only says what it found in the job summary. See .github/CI.md.
 name: E2E comment
 
 on:  # zizmor: ignore[dangerous-triggers] -- runs from the default branch and checks out nothing of the pull request
@@ -16,7 +21,9 @@ permissions: {}
 
 jobs:
   comment:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-comment.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-comment.yml@17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1  # v1.3.24
     permissions: {}
+    with:
+      queue-conflict: remove
     secrets:
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}

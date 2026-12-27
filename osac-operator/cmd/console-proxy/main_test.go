@@ -11,7 +11,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -71,11 +70,9 @@ var _ = Describe("buildConfigResolver", func() {
 		secretKey := "workload-config"
 		testFixtureToken := "test-token"
 		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "osac-dev",
-				Name:      "remote-kubeconfig",
-				Labels:    map[string]string{consoleproxy.RemoteKubeconfigLabel: "true"},
-			},
+			Namespace: "osac-dev",
+			Name:      "remote-kubeconfig",
+			Labels:    map[string]string{consoleproxy.RemoteKubeconfigLabel: "true"},
 			Data: map[string][]byte{
 				secretKey: []byte(fmt.Sprintf(`apiVersion: v1
 kind: Config

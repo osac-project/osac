@@ -24,7 +24,7 @@ columns:
   value: "this.spec.cluster_types.map(t, t == 1 ? 'MaaS Hub' : (t == 2 ? 'MaaS Spoke' : (t == 3 ? 'VMaaS' : (t == 4 ? 'CLaaS' : 'Unknown')))).join(', ')"
 
 - header: ROLE
-  value: "has(this.spec.maas_spoke_config)? (this.spec.maas_spoke_config.role == 1 ? 'Inference' : (this.spec.maas_spoke_config.role == 2 ? 'Ingress' : (this.spec.maas_spoke_config.role == 3 ? 'Combined' : 'Unknown'))): '-'"
+  value: "has(this.spec.maas_spoke_config) && has(this.spec.maas_spoke_config.managed_cluster) && has(this.spec.maas_spoke_config.managed_cluster.labels) && 'ai-grid/role' in this.spec.maas_spoke_config.managed_cluster.labels? this.spec.maas_spoke_config.managed_cluster.labels['ai-grid/role']: '-'"
 
 - header: AVAILABLE
   value: "this.status.conditions.filter(c, c.type == 'Available').map(c, c.status).join(', ')"

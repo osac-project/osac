@@ -303,7 +303,7 @@ func TestOperatorRestartFailureDiagnosticsOSAC7223(t *testing.T) {
 // operatorRestartTestPod provides a ready baseline manager with explicit process identity.
 func operatorRestartTestPod() corev1.Pod {
 	return corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "operator-pod", UID: "operator-uid"},
+		Name: "operator-pod", UID: "operator-uid",
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
 			ContainerStatuses: []corev1.ContainerStatus{{

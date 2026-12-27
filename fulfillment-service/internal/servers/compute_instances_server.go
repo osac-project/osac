@@ -115,10 +115,7 @@ func (b *ComputeInstancesServerBuilder) Build() (result *ComputeInstancesServer,
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.ComputeInstance, *publicv1.ComputeInstance]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.ComputeInstance, *publicv1.ComputeInstance](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -149,6 +146,7 @@ func (b *ComputeInstancesServerBuilder) Build() (result *ComputeInstancesServer,
 
 func (s *ComputeInstancesServer) List(ctx context.Context,
 	request *publicv1.ComputeInstancesListRequest) (response *publicv1.ComputeInstancesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.ComputeInstancesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -165,6 +163,10 @@ func (s *ComputeInstancesServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instances")
+	}
 	publicItems := make([]*publicv1.ComputeInstance, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ComputeInstance{}
@@ -221,6 +223,7 @@ func (s *ComputeInstancesServer) Get(ctx context.Context,
 
 func (s *ComputeInstancesServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstancesCreateRequest) (response *publicv1.ComputeInstancesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public compute instance to private format:
 	publicComputeInstance := request.GetObject()
 	if publicComputeInstance == nil {

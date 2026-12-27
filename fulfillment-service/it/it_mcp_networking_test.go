@@ -22,7 +22,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/mcpserver"
@@ -212,7 +211,7 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 		expectMCPSafeError(err, "authorization", "PermissionDenied", "not authorized")
 		externalIPs := privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
 		externalIPResponse, listErr := externalIPs.List(ctx, privatev1.ExternalIPsListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", unauthorizedExternalIPName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", unauthorizedExternalIPName)),
 		}.Build())
 		Expect(listErr).ToNot(HaveOccurred())
 		Expect(externalIPResponse.GetItems()).To(BeEmpty())
@@ -427,7 +426,7 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 		Expect(err.Error()).To(ContainSubstring(`"category":"invalid_request"`))
 		Expect(err.Error()).To(ContainSubstring("canonical IPv4 CIDR"))
 		invalidNetworks, err := virtualNetworks.List(ctx, privatev1.VirtualNetworksListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", invalidName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", invalidName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(invalidNetworks.GetItems()).To(BeEmpty())
@@ -626,7 +625,7 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 		Expect(err.Error()).To(ContainSubstring(`"category":"not_found"`))
 		Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("VirtualNetwork %s is missing", virtualNetworkID)))
 		otherSubnets, err := subnets.List(ctx, privatev1.SubnetsListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", otherSubnetName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", otherSubnetName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(otherSubnets.GetItems()).To(BeEmpty())
@@ -753,7 +752,7 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 		Expect(err.Error()).To(ContainSubstring("more than 100 rules in total"))
 
 		securityGroupList, err := securityGroups.List(ctx, privatev1.SecurityGroupsListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", securityGroupName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", securityGroupName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(securityGroupList.GetItems()).To(BeEmpty())
@@ -920,7 +919,7 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 			err, "not_found", "NotFound", "ExternalIP mcp-missing-eip is missing",
 		)
 		attachments, err := networking.attachments.List(ctx, privatev1.ExternalIPAttachmentsListRequest_builder{
-			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", attachmentName)),
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", attachmentName)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(attachments.GetItems()).To(BeEmpty())

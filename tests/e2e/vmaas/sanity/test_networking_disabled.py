@@ -14,6 +14,7 @@ from tests.e2e.core.helpers import (
     assert_no_network_jobs,
     grpc_error_message,
     security_group_cr_has_ingress_rule,
+    security_group_ready_condition_reason,
     wait_for_external_ip_pool_cr,
     wait_for_external_ip_pool_deletion,
     wait_for_external_ip_pool_ready,
@@ -86,18 +87,32 @@ def _assert_tcp_rule_stored(*, grpc: GRPCClient, sg_id: str) -> None:
     assert status.get("state") == "SECURITY_GROUP_STATE_READY", (
         f"SecurityGroup {sg_id} must stay READY after a stored rule update, got {status.get('state')!r}"
     )
-    assert status.get("message", "") != "Updating", (
-        f"SecurityGroup {sg_id} must not report an update it never sent, got {status.get('message')!r}"
+
+    def _ready_reason() -> str:
+        current = grpc.get_security_group(sg_id=sg_id).get("object", {})
+        return security_group_ready_condition_reason(current.get("status", {}))
+
+    reason = poll_until(
+        fn=_ready_reason,
+        until=bool,
+        retries=60,
+        delay=5,
+        description=f"SecurityGroup {sg_id} READY condition",
+        resource_kind=WaitResourceKind.SECURITY_GROUP,
+        resource_id=sg_id,
+    )
+    assert reason == _DISABLED_REASON, (
+        f"SecurityGroup {sg_id} must report READY with reason {_DISABLED_REASON}, got {reason!r}"
     )
 
 
 def _wait_for_stored_security_group_rule(*, k8s: K8sClient, name: str) -> None:
     """Wait until the operator's CR carries the stored rule.
 
-    A disabled-mode update sets no "Updating" status and the operator leaves the
-    status untouched, so the CR spec is the only observable signal that the
-    update was processed. Without it the readiness and job checks would re-read
-    the pre-update state.
+    A disabled-mode update sets no "Updating" condition reason and the operator
+    leaves the status untouched, so the CR spec is the only observable signal
+    that the update was processed. Without it the readiness and job checks would
+    re-read the pre-update state.
     """
 
     def _has_rule() -> bool:
@@ -204,7 +219,7 @@ def test_network_resources_are_ready_without_provider_work(
         _assert_ready_without_provider_work(k8s=k8s_hub_client, resource=_SECURITY_GROUP_RESOURCE, name=sg_cr_name)
 
         # A rule update is stored and starts no job, and the group stays READY
-        # without the "Updating" message an enabled deployment reports.
+        # without the "Updating" condition reason an enabled deployment reports.
         grpc.update_security_group_rules(sg_id=sg_id, ingress=[_TCP_22_RULE], egress=[])
         _wait_for_stored_security_group_rule(k8s=k8s_hub_client, name=sg_cr_name)
         _assert_tcp_rule_stored(grpc=grpc, sg_id=sg_id)

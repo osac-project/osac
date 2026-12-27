@@ -530,7 +530,7 @@
               - not _saved.present
               - _saved.tombstoned
 
-        - name: Set a valid provider management attach input
+        - name: Set a management attach input for a deleted attachment
           ansible.builtin.set_fact:
             agentless_net_contract_job_vars:
               manager: "{{ agentless_net_contract_manager }}"
@@ -542,33 +542,355 @@
                 address: 192.0.2.20
                 routing_domain:
                   type: provider_management
-            sft_label: provider-management-attach-not-enabled
+            sft_label: provider-management-attach-deleted-id
             agentless_net_contract_expect: final
 
-        - name: Confirm valid provider management attach is not yet enabled
+        - name: Confirm a management attach cannot resurrect a deleted attachment
           ansible.builtin.include_tasks: run_playbook.yaml
           vars:
-            sft_message: AgentlessNet provider_management ExternalIPAttachment is not enabled.
+            sft_message_search: AgentlessNet network task failed
 
-        - name: Set a valid provider management detach input
+        - name: Build a fresh management attachment resource
+          ansible.builtin.set_fact:
+            agentless_net_contract_management_eia:
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: ExternalIPAttachment
+              id: "a0000000-0000-4000-8000-00000000000a"
+              metadata:
+                name: agentless-contract-management-access
+                namespace: agentless-net-contract
+                uid: "b0000000-0000-4000-8000-00000000000a"
+                generation: 1
+
+        - name: Set the management attach task input
           ansible.builtin.set_fact:
             agentless_net_contract_job_vars:
               manager: "{{ agentless_net_contract_manager }}"
-              task: detach_external_ip
+              task: attach_external_ip
               tenant: "{{ agentless_net_contract_tenant }}"
-              resource: "{{ agentless_net_contract_eia }}"
+              resource: "{{ agentless_net_contract_management_eia }}"
               external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
               destination:
                 address: 192.0.2.20
                 routing_domain:
                   type: provider_management
-            sft_label: provider-management-detach-not-enabled
-            agentless_net_contract_expect: final
+            sft_label: provider-management-attach
+            agentless_net_contract_expect: success
 
-        - name: Confirm valid provider management detach is not yet enabled
+        - name: Attach a management destination through the generic playbook
+          ansible.builtin.include_tasks: run_playbook.yaml
+
+        - name: Inspect saved management attachment state
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_state
+          changed_when: false
+
+        - name: Verify the resolved management path was saved
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - _saved.present
+              - _saved.phase == 'ready'
+              - _saved.entry.uid == agentless_net_contract_management_eia.id
+              - _saved.entry.external_ip_uid == agentless_net_contract_eip_id
+              - _saved.entry.provider.host_name == 'localhost'
+              - _saved.entry.provider.host_interface == 'mgmt0'
+              - _saved.entry.provider.external_interface == 'eth0'
+              - _saved.entry.provider.tenant_interfaces == []
+              - not _saved.tombstoned
+          no_log: true
+
+        - name: Set the management detach task input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars | combine({'task': 'detach_external_ip'}) }}
+            sft_label: provider-management-detach
+            agentless_net_contract_expect: success
+
+        - name: Detach a management destination through the generic playbook
+          ansible.builtin.include_tasks: run_playbook.yaml
+
+        - name: Confirm management detachment removed provider state
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_detached_state
+          changed_when: false
+
+        - name: Verify management detachment leaves its tombstone
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_detached_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - not _saved.present
+              - _saved.tombstoned
+          no_log: true
+
+        - name: Build a second management attachment resource
+          ansible.builtin.set_fact:
+            agentless_net_contract_management_eia:
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: ExternalIPAttachment
+              id: "a0000000-0000-4000-8000-00000000000b"
+              metadata:
+                name: agentless-contract-management-retry
+                namespace: agentless-net-contract
+                uid: "b0000000-0000-4000-8000-00000000000b"
+                generation: 1
+
+        - name: Set the partial-failure management attach input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: attach_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_management_eia }}"
+              external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
+              destination:
+                address: 192.0.2.20
+                routing_domain:
+                  type: provider_management
+            sft_label: provider-management-attach-partial-failure
+            agentless_net_contract_expect: retryable
+
+        - name: Run a management attach whose reconcile fails once
           ansible.builtin.include_tasks: run_playbook.yaml
           vars:
-            sft_message: AgentlessNet provider_management ExternalIPAttachment is not enabled.
+            agentless_net_contract_mgmt_fail_once: reconcile
+            agentless_net_contract_mgmt_fail_marker: >-
+              {{ agentless_net_contract_tempdir.path }}/agentless-net-contract/mgmt-reconcile-failed
+
+        - name: Inspect the partially attached management state
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_partial_state
+          changed_when: false
+
+        - name: Verify a failed reconcile retains the address claim
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_partial_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - _saved.present
+              - _saved.phase == 'provisioning'
+              - _saved.entry.external_ip_uid == agentless_net_contract_eip_id
+
+        - name: Set the management attach retry label
+          ansible.builtin.set_fact:
+            sft_label: provider-management-attach-retry
+            agentless_net_contract_expect: success
+
+        - name: Retry the management attach to convergence
+          ansible.builtin.include_tasks: run_playbook.yaml
+
+        - name: Set the management detach label after the retry
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars | combine({'task': 'detach_external_ip'}) }}
+            sft_label: provider-management-detach-after-failure
+            agentless_net_contract_expect: success
+
+        - name: Detach the retried management attachment
+          ansible.builtin.include_tasks: run_playbook.yaml
+
+        - name: Build a third management attachment resource
+          ansible.builtin.set_fact:
+            agentless_net_contract_management_eia:
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: ExternalIPAttachment
+              id: "a0000000-0000-4000-8000-00000000000c"
+              metadata:
+                name: agentless-contract-management-cleanup
+                namespace: agentless-net-contract
+                uid: "b0000000-0000-4000-8000-00000000000c"
+                generation: 1
+
+        - name: Set the third management attach task input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: attach_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_management_eia }}"
+              external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
+              destination:
+                address: 192.0.2.20
+                routing_domain:
+                  type: provider_management
+            sft_label: provider-management-attach-before-cleanup-failure
+            agentless_net_contract_expect: success
+
+        - name: Attach the third management destination
+          ansible.builtin.include_tasks: run_playbook.yaml
+
+        - name: Set the cleanup-failure management detach input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars | combine({'task': 'detach_external_ip'}) }}
+            sft_label: provider-management-detach-cleanup-failure
+            agentless_net_contract_expect: retryable
+
+        - name: Run a management detach whose cleanup fails once
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            agentless_net_contract_mgmt_fail_once: delete
+            agentless_net_contract_mgmt_fail_marker: >-
+              {{ agentless_net_contract_tempdir.path }}/agentless-net-contract/mgmt-delete-failed
+
+        - name: Inspect the failed management cleanup state
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_cleanup_state
+          changed_when: false
+
+        - name: Verify failed cleanup retains the deleting row and claim
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_cleanup_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - _saved.present
+              - _saved.phase == 'deleting'
+              - _saved.tombstoned
+
+        - name: Set the blocked ExternalIP release task input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: delete_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_external_ip }}"
+              external_ip_pool: "{{ agentless_net_contract_pool_snapshot }}"
+            sft_label: external-ip-release-blocked-by-management-attachment
+            agentless_net_contract_expect: final
+
+        - name: Confirm ExternalIP release stays blocked during cleanup
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message_search: AgentlessNet network task failed
+
+        - name: Set the management detach retry input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: detach_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_management_eia }}"
+              external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
+              destination:
+                address: 192.0.2.20
+                routing_domain:
+                  type: provider_management
+            sft_label: provider-management-detach-retry
+            agentless_net_contract_expect: success
+
+        - name: Retry the management detach to convergence
+          ansible.builtin.include_tasks: run_playbook.yaml
+
+        - name: Confirm the retried cleanup removed provider state
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_finished_state
+          changed_when: false
+
+        - name: Verify the management attachment is deleted
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_finished_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - not _saved.present
+              - _saved.tombstoned
+          no_log: true
+
+        - name: Build a fourth management attachment resource
+          ansible.builtin.set_fact:
+            agentless_net_contract_management_preflight_eia:
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: ExternalIPAttachment
+              id: "a0000000-0000-4000-8000-00000000000d"
+              metadata:
+                name: agentless-contract-management-preflight
+                namespace: agentless-net-contract
+                uid: "b0000000-0000-4000-8000-00000000000d"
+                generation: 1
+
+        - name: Set the preflight-failure management attach input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: attach_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_management_preflight_eia }}"
+              external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
+              destination:
+                address: 192.0.2.20
+                routing_domain:
+                  type: provider_management
+            sft_label: provider-management-attach-preflight-failure
+            agentless_net_contract_expect: retryable
+
+        - name: Run a management attach whose preflight fails once
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            agentless_net_contract_mgmt_fail_once: preflight
+            agentless_net_contract_mgmt_fail_marker: >-
+              {{ agentless_net_contract_tempdir.path }}/agentless-net-contract/mgmt-preflight-failed
+
+        - name: Inspect the state after the failed preflight
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_preflight_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_preflight_state
+          changed_when: false
+
+        - name: Verify the failed preflight reserved nothing
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_preflight_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - not _saved.present
+              - not _saved.tombstoned
 
         - name: Set a management input carrying a tenant reference
           ansible.builtin.set_fact:

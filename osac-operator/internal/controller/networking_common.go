@@ -79,6 +79,7 @@ const networkingWaitInterval = 10 * time.Second
 const (
 	msgWaitingForNetworkClass = "waiting for the NetworkClass to be READY"
 	msgWaitingForSlot         = "waiting for another Subnet task of the VirtualNetwork to finish"
+	msgWaitingForPhysicalSlot = "waiting for another physical attachment task of the Fabric Manager to finish"
 	msgWaitingForEndpoint     = "waiting for the target endpoint address"
 	msgWaitingForVMAddress    = "waiting for the VM address"
 	msgWaitingForL3VNI        = "waiting for the VirtualNetwork's l3_vni"
@@ -302,8 +303,12 @@ func readyNetworkClass(
 	var ready []*v1alpha1.NetworkClass
 	for i := range list.Items {
 		nc := &list.Items[i]
+		// A standalone NetworkClass records only its Kubernetes Manager, so either
+		// manager reference satisfies the requirement that the managers resolved.
+		managers := nc.Status.NetworkManagers
+		resolved := managers != nil && (managers.Fabric != nil || managers.Kubernetes != nil)
 		if nc.DeletionTimestamp == nil && meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady) &&
-			(!provisioningEnabled || (nc.Status.NetworkManagers != nil && nc.Status.NetworkManagers.Fabric != nil)) {
+			(!provisioningEnabled || resolved) {
 			ready = append(ready, nc)
 		}
 	}
@@ -314,12 +319,14 @@ func readyNetworkClass(
 }
 
 // copyManagers records the managers (and, under a VirtualNetwork, the network
-// type) of a parent on a child once, at create (contract §4.1).
+// type) of a parent on a child once, at create (contract §4.1). Only the
+// NetworkClass records the secondary Kubernetes Manager.
 func copyManagers(obj networkResource, managers *v1alpha1.NetworkManagers, fabricOnly bool) {
 	if obj.GetNetworkManagers() != nil || managers == nil {
 		return
 	}
 	copied := managers.DeepCopy()
+	copied.SecondaryKubernetes = nil
 	if fabricOnly {
 		copied.Kubernetes = nil
 	}
@@ -389,6 +396,13 @@ func taskRequest(obj networkResource, kind, task string, manager v1alpha1.Networ
 func hasKubernetes(obj networkResource) bool {
 	m := obj.GetNetworkManagers()
 	return m != nil && m.Kubernetes != nil
+}
+
+// hasFabric reports whether a Fabric Manager is recorded. A standalone
+// NetworkClass records none, so the resource dispatches only Kubernetes tasks.
+func hasFabric(obj networkResource) bool {
+	m := obj.GetNetworkManagers()
+	return m != nil && m.Fabric != nil
 }
 
 // runTasks runs the requests in order and stops at the first one that has

@@ -26,7 +26,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // registerTenantNamespaceSpecs reuses the enclosing two-cluster suite's setup.
@@ -227,8 +226,8 @@ func registerTenantNamespaceSpecs(env func() (string, map[string]string)) {
 				osacTenantUIDLabel:  "previous-tenant-uid",
 			}
 			namespace := &corev1.Namespace{
-				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-				ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+				APIVersion: "v1", Kind: "Namespace",
+				Name: name, Labels: labels,
 			}
 			manifest, err := json.Marshal(namespace)
 			Expect(err).NotTo(HaveOccurred())

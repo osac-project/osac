@@ -2,10 +2,10 @@ import { Stack, StackItem, Title } from '@patternfly/react-core';
 
 import { type ClusterVersion, ClusterVersions } from '@osac/types';
 
-import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../../../api/v1/cluster-versions';
 import { useTranslation } from '../../../hooks/useTranslation';
 import CatalogField from '../../CatalogItem/CatalogField';
 import CatalogFieldPolicyDescription from '../../CatalogItem/CatalogFieldPolicyDescription';
+import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '../../Cluster/cluster-versions';
 import ClusterNodeSetsArrayField from '../../Cluster/CreateWizard/fields/ClusterNodeSetsArrayField';
 import { isDeprecatedVersion, versionDisplayName } from '../../Cluster/CreateWizard/versionUtils';
 import OsacForm from '../../Form/OsacForm';

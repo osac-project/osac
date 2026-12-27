@@ -166,6 +166,7 @@ func r08CallCases(err error) []struct {
 			&fakeDiskImagesClient{err: err, object: &privatev1.DiskImage{}},
 			&fakeBMICatalogItemsClient{err: err, object: &privatev1.BareMetalInstanceCatalogItem{}},
 			&fakeBMITypesClient{err: err, object: &privatev1.BareMetalInstanceType{}},
+			&fakeComputeClient{err: err, object: &privatev1.ComputeInstance{}},
 		)
 	}
 	ctx := context.Background()
@@ -175,6 +176,10 @@ func r08CallCases(err error) []struct {
 	}{
 		{"Create", func() error {
 			_, err := newClient().CreateBareMetalInstance(ctx, &privatev1.BareMetalInstance{})
+			return err
+		}},
+		{"CreateComputeInstance", func() error {
+			_, err := newClient().CreateComputeInstance(ctx, &privatev1.ComputeInstance{})
 			return err
 		}},
 		{"Delete", func() error { return newClient().DeleteBareMetalInstance(ctx, "id") }},
@@ -232,7 +237,8 @@ var _ = It("preserves failure evidence across an unrelated successful call", fun
 	c := NewFulfillmentClient(bmi, &fakeCVClient{object: &privatev1.ClusterVersion{}}, clusters,
 		&fakeDiskImagesClient{object: &privatev1.DiskImage{}},
 		&fakeBMICatalogItemsClient{object: &privatev1.BareMetalInstanceCatalogItem{}},
-		&fakeBMITypesClient{object: &privatev1.BareMetalInstanceType{}})
+		&fakeBMITypesClient{object: &privatev1.BareMetalInstanceType{}},
+		&fakeComputeClient{object: &privatev1.ComputeInstance{}})
 	ctx := context.Background()
 	if _, err := c.GetBareMetalInstance(ctx, "id"); !errors.Is(err, ErrFulfillmentServiceUnavailable) {
 		Fail(fmt.Sprintf("first failure not classified: %v", err))

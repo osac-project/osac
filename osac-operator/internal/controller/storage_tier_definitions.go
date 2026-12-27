@@ -520,8 +520,8 @@ func missingTierNames(defined []provisioning.TierDefinition, resolved []v1alpha1
 // defined by the Tier API with no matching entry in resolved or ambiguousTiers, and
 // appends a human-readable summary of those tiers to condMsg. defined is the Tier
 // API's source of truth for which tiers should exist; resolved and ambiguousTiers
-// come from StorageClass label resolution (getTenantStorageClasses /
-// getCSPStorageClasses) and reflect what has actually been provisioned in the
+// come from StorageClass resolution (getTenantStorageClasses, getCSPStorageClasses
+// or getCaaSStorageClasses) and reflect what has actually been provisioned in the
 // cluster. This function's job is to catch the gap between the two. Returns condMsg
 // unchanged when there are no missing tiers (including when defined is empty
 // because TiersClient is nil).

@@ -23,6 +23,7 @@ import (
 
 // recordObservedClusterVersions stores live versions on ClusterOrder status.
 // Missing or ambiguous observations leave the last known values unchanged.
+// A selected NodePool's reported version is independent of its replica count.
 func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster, hcp *hypershiftv1beta1.HostedControlPlane,
 	pools []hypershiftv1beta1.NodePool) {
@@ -40,7 +41,7 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 	statusByNodeSet := make(map[string]*ckv1alpha1.NodeRequestStatus, len(order.Status.NodeRequests))
 	for i := range order.Status.NodeRequests {
 		status := &order.Status.NodeRequests[i]
-		if requested[status.NodeSet] && status.NumberOfNodes > 0 {
+		if requested[status.NodeSet] {
 			statusByNodeSet[status.NodeSet] = status
 		}
 	}
@@ -61,9 +62,7 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 			ambiguous[name] = true
 		}
 		seen[name] = true
-		if pool.Status.Replicas > 0 {
-			selected[name] = pool.Status.Version
-		}
+		selected[name] = pool.Status.Version
 	}
 	for name, version := range selected {
 		if !ambiguous[name] && version != "" {
@@ -105,7 +104,7 @@ func syncClusterOrderObservedVersions(order *ckv1alpha1.ClusterOrder, remote *pr
 		requested[request.NodeSet] = true
 	}
 	for _, request := range order.Status.NodeRequests {
-		if request.ObservedVersion == "" || request.NumberOfNodes <= 0 ||
+		if request.ObservedVersion == "" ||
 			!requested[request.NodeSet] ||
 			remote.GetSpec().GetNodeSets()[request.NodeSet] == nil {
 			continue

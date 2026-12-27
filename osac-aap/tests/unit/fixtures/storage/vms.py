@@ -10,5 +10,7 @@ module = AnsibleModule(argument_spec={
     "create_dir": {"type": "bool"}, "policy_id": {"type": "str"},
     "protocols": {"type": "list", "elements": "str"},
     "force_remove": {"type": "bool"},
+    "nfs_no_squash": {"type": "list", "elements": "str"},
+    "nfs_root_squash": {"type": "list", "elements": "str"},
 })
 module.exit_json(changed=False, viewpolicies={"id": 1})

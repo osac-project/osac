@@ -3,10 +3,10 @@ import { useField } from 'formik';
 import { type Subnet, Subnets } from '@osac/types';
 
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
-import { virtualNetworkFilterForSubnetList } from '../../../api/v1/networking';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { type ResourceListItem, ResourceSelectField } from '../../Form/ResourceSelectField';
 import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
+import { virtualNetworkFilterForSubnetList } from '../../networking/networking';
 
 interface SubnetFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;

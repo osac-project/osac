@@ -197,10 +197,10 @@ func (b *LoggerBuilder) parseFieldItem(item string) (name string, value any) {
 		name = pidLogFieldName
 		value = pidLogFieldValue
 	default:
-		equals := strings.Index(item, "=")
-		if equals != -1 {
-			name = item[0:equals]
-			value = item[equals+1:]
+		before, after, ok := strings.Cut(item, "=")
+		if ok {
+			name = before
+			value = after
 		} else {
 			name = item
 			value = ""

@@ -21,7 +21,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -76,8 +75,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	// Find the bare metal instance type:
 	matched, err := lookup.Find(ref, "bare metal instance type", func(filter string, limit int32) ([]*publicv1.BareMetalInstanceType, error) {
 		resp, err := client.List(ctx, publicv1.BareMetalInstanceTypesListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe bare metal instance type: %w", err)

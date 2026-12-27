@@ -1,0 +1,18 @@
+{
+  "organizations": [
+    { "id": "provider-001", "ownerRef": "synthetic-owner-A" },
+    { "id": "provider-002", "ownerRef": "synthetic-owner-B" }
+  ],
+  "tenants": [
+    { "id": "osac-701", "ownerRef": "synthetic-owner-A" },
+    { "id": "osac-702", "ownerRef": "synthetic-owner-B" }
+  ],
+  "subscriptions": [
+    { "id": "subscription-001", "organizationId": "provider-001" },
+    { "id": "subscription-002", "organizationId": "provider-002" }
+  ],
+  "mappings": [
+    { "organizationId": "provider-001", "tenantId": "osac-701" },
+    { "organizationId": "provider-002", "tenantId": "osac-702" }
+  ]
+}

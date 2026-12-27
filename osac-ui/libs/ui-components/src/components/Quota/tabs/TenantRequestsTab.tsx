@@ -16,7 +16,7 @@ const TenantRequestsTab = () => {
     <Stack hasGutter>
       <StackItem>
         <Button variant="secondary" onClick={() => setRequestOpen(true)}>
-          {t('Request quota increase')}
+          {t('Request quota change')}
         </Button>
       </StackItem>
       <StackItem>

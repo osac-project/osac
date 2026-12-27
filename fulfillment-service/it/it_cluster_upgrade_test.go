@@ -16,6 +16,8 @@ package it
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -417,6 +419,51 @@ var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 		}
 		return nil
 	}
+
+	It("edits a cluster version reference atomically through the CLI", Label("cli"), func() {
+		home, err := tool.NewCLIHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(os.RemoveAll(home)).To(Succeed()) })
+		_, stderr, code := tool.LoginCLI(ctx, home, userUsername, usersPassword)
+		Expect(code).To(Equal(0), stderr)
+
+		editor := filepath.Join(home, "editor.py")
+		editorScript := "#!/usr/bin/env python3\n" +
+			"import json, os, sys\n" +
+			"with open(sys.argv[1], encoding='utf-8') as f:\n" +
+			"    cluster = json.load(f)\n" +
+			"mode = os.environ['OSAC_EDIT_MODE']\n" +
+			"if mode == 'version':\n" +
+			"    cluster['spec']['version'] = {'name': os.environ['OSAC_EDIT_VERSION'], 'shared': True}\n" +
+			"elif mode == 'label':\n" +
+			"    cluster.setdefault('metadata', {}).setdefault('labels', {})['it-edit-mask'] = 'changed'\n" +
+			"else:\n" +
+			"    raise SystemExit('unknown edit mode')\n" +
+			"with open(sys.argv[1], 'w', encoding='utf-8') as f:\n" +
+			"    json.dump(cluster, f)\n"
+		Expect(os.WriteFile(editor, []byte(editorScript), 0700)).To(Succeed())
+
+		cluster := createCluster(twoNodeSets())
+		_ = waitForClusterOrder(cluster)
+		openUpgradeAdmissibility(ctx, cluster)
+
+		_, stderr, code = tool.RunCLIWithEnv(ctx, home,
+			[]string{"EDITOR=" + editor, "OSAC_EDIT_MODE=version", "OSAC_EDIT_VERSION=" + targetVersionName},
+			"edit", "-o", "json", "cluster", cluster.GetId())
+		Expect(code).To(Equal(0), stderr)
+		updated, err := clustersClient.Get(ctx, publicv1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated.GetObject().GetSpec().GetVersion().GetName()).To(Equal(targetVersionName))
+
+		_, stderr, code = tool.RunCLIWithEnv(ctx, home,
+			[]string{"EDITOR=" + editor, "OSAC_EDIT_MODE=label"},
+			"edit", "-o", "json", "cluster", cluster.GetId())
+		Expect(code).To(Equal(0), stderr)
+		updated, err = clustersClient.Get(ctx, publicv1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("it-edit-mask", "changed"))
+		Expect(updated.GetObject().GetSpec().GetVersion().GetName()).To(Equal(targetVersionName))
+	})
 
 	It("creates one aggregate attempt and suppresses node-set projection while the control plane is pending", func() {
 		cluster := createCluster(twoNodeSets())

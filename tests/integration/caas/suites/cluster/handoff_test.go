@@ -65,7 +65,7 @@ func (s *clusterFixture) awaitWorkerHandoffWithAllocationTimeout(ctx context.Con
 		g.Expect(order.Status.Workers).To(HaveLen(int(s.requestedWorkers)))
 
 		for _, worker := range order.Status.Workers {
-			g.Expect(worker.BareMetalInstance.ID).NotTo(BeEmpty())
+			g.Expect(worker.Instance.ID).NotTo(BeEmpty())
 		}
 	}).WithContext(allocation).Should(Succeed(), "OSAC must allocate the requested workers")
 	By("observing real worker provisioning and registering the allocated hosts")

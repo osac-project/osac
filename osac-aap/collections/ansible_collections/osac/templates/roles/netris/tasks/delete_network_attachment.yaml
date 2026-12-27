@@ -7,9 +7,10 @@
 # V-Net. A host, VPC or V-Net that is already gone is a success. Nothing is
 # published.
 #
-# Known gap: port changes read and write the whole ports list of a V-Net with
-# no lock, so concurrent attachment jobs on the same V-Net can lose a port
-# change; serialization belongs to the controller.
+# Port changes read and write the whole ports list of a V-Net, and the wait for
+# an active V-Net sees the changes of every job. The role takes no lock: the
+# operator runs one physical attachment job at a time per Fabric Manager. A
+# provider request that ends after its job was cancelled is not covered.
 - name: Delete the NetworkAttachment from Netris
   block:
     - name: Check the interface of the attachment

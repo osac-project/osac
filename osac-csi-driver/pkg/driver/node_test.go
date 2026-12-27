@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -31,6 +32,8 @@ type fakeNodePlugin struct {
 	publishVolumeID   string
 	unpublishVolumeID string
 	statsVolumeID     string
+	stagePubContext   map[string]string
+	publishPubContext map[string]string
 	unstageCalls      int
 	publishCalls      int
 	unpublishCalls    int
@@ -46,6 +49,7 @@ type fakeNodePlugin struct {
 func (f *fakeNodePlugin) NodeStageVolume(_ context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
 	f.stageCalled = true
 	f.stageVolumeID = req.GetVolumeId()
+	f.stagePubContext = req.GetPublishContext()
 	if f.stageErr != nil {
 		return nil, f.stageErr
 	}
@@ -66,6 +70,7 @@ func (f *fakeNodePlugin) NodePublishVolume(_ context.Context, req *csi.NodePubli
 	f.publishCalled = true
 	f.publishCalls++
 	f.publishVolumeID = req.GetVolumeId()
+	f.publishPubContext = req.GetPublishContext()
 	if f.publishErr != nil {
 		return nil, f.publishErr
 	}
@@ -1381,9 +1386,7 @@ func TestNodePublishSavesRouteOnlyWhenChanged(t *testing.T) {
 func TestNodePublishChecksVIPReachability(t *testing.T) {
 	nfsContext := func(extra map[string]string) map[string]string {
 		m := map[string]string{"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n"}
-		for k, v := range extra {
-			m[k] = v
-		}
+		maps.Copy(m, extra)
 		return m
 	}
 	publish := func(ns *NodeServer, volumeContext map[string]string) error {
@@ -1514,9 +1517,7 @@ func TestNodePublishChecksVIPReachability(t *testing.T) {
 func TestNodePublishChecksPublishContextHost(t *testing.T) {
 	nfsContext := func(extra map[string]string) map[string]string {
 		m := map[string]string{"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n"}
-		for k, v := range extra {
-			m[k] = v
-		}
+		maps.Copy(m, extra)
 		return m
 	}
 
@@ -1704,9 +1705,7 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 			withReachabilityChecker(checker.check), withMounter(&fakeMounter{mounted: true}))
 
 		prefixed := map[string]string{"vip_pool_fqdn_random_prefix": "true"}
-		for k, v := range nfsContext {
-			prefixed[k] = v
-		}
+		maps.Copy(prefixed, nfsContext)
 		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
 			VolumeId: "vol-n", TargetPath: "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount",
 			VolumeCapability: blockCap(), VolumeContext: prefixed,

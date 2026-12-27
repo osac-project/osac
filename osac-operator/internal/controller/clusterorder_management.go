@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
@@ -49,6 +50,7 @@ const (
 	managementPublicationProbeFailed = "ManagementPublicationProbeFailed"
 	managementPublicationVIPChanged  = "ManagementPublicationVIPChanged"
 	managementEndpointTimeout        = 10 * time.Second
+	caCertKey                        = "ca.crt"
 
 	routeGroup    = "route.openshift.io"
 	routeVersion  = "v1"
@@ -63,6 +65,10 @@ const (
 	hcpRootCASecretName           = "root-ca"
 	hcpIgnitionServerCASecretName = "ignition-server-ca-cert"
 	hcpKonnectivityServingCAName  = "konnectivity-cluster-serving-signer"
+	// HyperShift <= v0.1.82 signs the Konnectivity port-8091 serving
+	// certificate with the shared konnectivity-signer CA instead of the
+	// dedicated cluster-serving signer introduced in v0.1.83.
+	hcpKonnectivityLegacyServingCAName = "konnectivity-signer"
 )
 
 // managementRouteIdentities lists the stable HyperShift Route names for the
@@ -531,49 +537,74 @@ func (r *ClusterOrderReconciler) managementRouteRootCAs(
 	case routev1.TLSTerminationEdge, routev1.TLSTerminationReencrypt:
 		return r.ManagementRootCAs, managementPublicationCheck{ready: true}, nil
 	case routev1.TLSTerminationPassthrough:
-		secretName, caKey, ok := managementRouteServingCA(endpoint.service)
+		candidates, ok := managementRouteServingCAs(endpoint.service)
 		if !ok {
 			return nil, managementFailed(fmt.Sprintf(
 				"no serving CA is defined for passthrough Route service %s", endpoint.service)), nil
 		}
-		key := client.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: secretName}
-		secret := &corev1.Secret{}
-		if err := r.Get(ctx, key, secret); err != nil {
-			if errors.IsNotFound(err) {
-				return nil, managementPending(fmt.Sprintf(
-					"Waiting for HostedControlPlane serving CA Secret %s", key)), nil
+		missing := make([]string, 0, len(candidates))
+		for i, candidate := range candidates {
+			key := client.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: candidate.secretName}
+			secret := &corev1.Secret{}
+			if err := r.Get(ctx, key, secret); err != nil {
+				if errors.IsNotFound(err) {
+					missing = append(missing, key.String())
+					continue
+				}
+				return nil, managementPublicationCheck{}, fmt.Errorf("get HostedControlPlane serving CA Secret %s: %w", key, err)
 			}
-			return nil, managementPublicationCheck{}, fmt.Errorf("get HostedControlPlane serving CA Secret %s: %w", key, err)
+			caBundle := secret.Data[candidate.caKey]
+			if len(caBundle) == 0 {
+				return nil, managementFailed(fmt.Sprintf(
+					"HostedControlPlane serving CA Secret %s has no %s", key, candidate.caKey)), nil
+			}
+			rootCAs := x509.NewCertPool()
+			if !rootCAs.AppendCertsFromPEM(caBundle) {
+				return nil, managementFailed(fmt.Sprintf(
+					"HostedControlPlane serving CA Secret %s has invalid %s", key, candidate.caKey)), nil
+			}
+			if i > 0 {
+				ctrllog.FromContext(ctx).V(1).Info("using legacy HostedControlPlane serving CA",
+					"service", endpoint.service, "secret", key.String())
+			}
+			return rootCAs, managementPublicationCheck{ready: true}, nil
 		}
-		caBundle := secret.Data[caKey]
-		if len(caBundle) == 0 {
-			return nil, managementFailed(fmt.Sprintf("HostedControlPlane serving CA Secret %s has no %s", key, caKey)), nil
-		}
-		rootCAs := x509.NewCertPool()
-		if !rootCAs.AppendCertsFromPEM(caBundle) {
-			return nil, managementFailed(fmt.Sprintf("HostedControlPlane serving CA Secret %s has invalid %s", key, caKey)), nil
-		}
-		return rootCAs, managementPublicationCheck{ready: true}, nil
+		return nil, managementPending(fmt.Sprintf(
+			"Waiting for HostedControlPlane serving CA Secret %s", strings.Join(missing, " or "))), nil
 	default:
 		return nil, managementFailed(fmt.Sprintf(
 			"Route service %s has unsupported TLS termination %q", endpoint.service, endpoint.termination)), nil
 	}
 }
 
-func managementRouteServingCA(service hypershiftv1beta1.ServiceType) (string, string, bool) {
+type managementServingCA struct {
+	secretName string
+	caKey      string
+}
+
+// managementRouteServingCAs returns the serving CA candidates in preference
+// order. Konnectivity has a legacy fallback because HyperShift v0.1.83 moved
+// the port-8091 serving certificate from the shared konnectivity-signer CA to
+// the dedicated konnectivity-cluster-serving-signer CA. The fallback is only
+// used when the preferred Secret does not exist; a malformed preferred Secret
+// is a hard failure so a real trust problem is not masked.
+func managementRouteServingCAs(service hypershiftv1beta1.ServiceType) ([]managementServingCA, bool) {
 	switch service {
 	case hypershiftv1beta1.OAuthServer:
 		// HyperShift signs the OAuth serving certificate with the HCP root-ca Secret.
-		return hcpRootCASecretName, "ca.crt", true
+		return []managementServingCA{{secretName: hcpRootCASecretName, caKey: caCertKey}}, true
 	case hypershiftv1beta1.Ignition:
 		// HyperShift signs the Ignition Route certificate with its dedicated CA.
 		// The TLS Secret stores that CA certificate in tls.crt.
-		return hcpIgnitionServerCASecretName, corev1.TLSCertKey, true
+		return []managementServingCA{{secretName: hcpIgnitionServerCASecretName, caKey: corev1.TLSCertKey}}, true
 	case hypershiftv1beta1.Konnectivity:
 		// The Route targets the cluster-facing port 8091 certificate.
-		return hcpKonnectivityServingCAName, "ca.crt", true
+		return []managementServingCA{
+			{secretName: hcpKonnectivityServingCAName, caKey: caCertKey},
+			{secretName: hcpKonnectivityLegacyServingCAName, caKey: caCertKey},
+		}, true
 	default:
-		return "", "", false
+		return nil, false
 	}
 }
 

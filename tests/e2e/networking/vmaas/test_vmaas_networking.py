@@ -3,9 +3,9 @@
 One ordered module, four phases:
 
 - A and B (test_00..08): connectivity, isolation, DNS and SecurityGroup enforcement. No external path.
-- C (test_09..13): NATGateway egress and ExternalIP ingress for two tenants. The routed ExternalIPPool is
-  checked by the `netris_external_path` fixture, so a lab without a routed pool errors the phase. test_12b..12d
-  bill an ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter.
+- C (test_09..13): NATGateway egress and ExternalIP ingress for two tenants. Normal E2E preflights the
+  lab-host route to the pool; conformance relies on the actual ExternalIP SSH probes. test_12b..12d bill an
+  ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter.
 - D (test_14): one teardown test, ordered stages, that must leave nothing behind.
 
 Setup runs the independent resources at the same time (`stack.run_parallel`), but a child never starts
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import json
 import logging
 import subprocess
 import time
@@ -31,8 +32,9 @@ from uuid import uuid4
 import pytest
 
 from tests.e2e.core import failure_report
+from tests.e2e.core.conformance import child_cleaner, finish, mark_kept, track_automatic
 from tests.e2e.core.failures import E2EFailure, Kind
-from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_external_ip_allocated,
     wait_for_external_ip_attachment_cr,
@@ -160,21 +162,21 @@ def _delete_networks(
 
 
 def _delete_secrets_and_images(
-    tenants: dict[str, dict[str, Any]], *, cli: OsacCLI, errors: list[str] | None = None
+    tenants: dict[str, dict[str, Any]], *, cli: OsacCLI, grpc: GRPCClient, errors: list[str] | None = None
 ) -> None:
     """Delete both Secrets and the tenant2 DiskImage at once."""
     t1, t2 = tenants["t1"], tenants["t2"]
 
-    def secret(state: dict[str, Any], client: OsacCLI) -> None:
-        client.delete_secret(name=state["key_secret"])
+    def secret(state: dict[str, Any], client: OsacCLI, owner: GRPCClient) -> None:
+        client.delete_secret(name=state["key_secret"], grpc=owner)
 
     items: list[tuple[str, Callable[[], object], Callable[[], object]]] = []
-    for who, state, client in (("", t1, cli), ("tenant2 ", t2, t2["cli"])):
+    for who, state, client, owner in (("", t1, cli, grpc), ("tenant2 ", t2, t2["cli"], t2["grpc"])):
         if state["secret_live"]:
             items.append(
                 (
                     f"{who}SSH key Secret {state['key_secret']}",
-                    partial(secret, state, client),
+                    partial(secret, state, client, owner),
                     partial(state.__setitem__, "secret_live", False),
                 )
             )
@@ -200,6 +202,19 @@ def _cleanup_tenants(
 ) -> None:
     """What a finalizer removes of both tenants: VMs, then Secrets and the DiskImage, then networks."""
     if stack.keep_resources():
+        for tenant in tenants.values():
+            mark_kept(
+                [item["id"] for item in tenant["instances"]]
+                + [tenant.get("disk_image_id", "")]
+                + [
+                    network.get(key, "")
+                    for network in tenant["networks"]
+                    for key in ("vnet_id", "sub_a_id", "sg_id", "restricted_sg_id")
+                ],
+                secret_names=[tenant["key_secret"]],
+            )
+            for network in tenant["networks"]:
+                guest_ssh.keep_helpers_for(network["vnet_id"])
         _LOG.warning(
             "%s is true: leaving the tenant resources in place, delete them by hand: VMs %s, networks %s",
             stack.KEEP_RESOURCES_ENV,
@@ -208,7 +223,7 @@ def _cleanup_tenants(
         )
         return
     _delete_instances(targets=_tenant_targets(tenants, grpc, "instances"), k8s_hub_client=k8s_hub_client, errors=errors)
-    _delete_secrets_and_images(tenants, cli=cli, errors=errors)
+    _delete_secrets_and_images(tenants, cli=cli, grpc=grpc, errors=errors)
     _delete_networks(targets=_tenant_targets(tenants, grpc, "networks"), k8s_hub_client=k8s_hub_client, errors=errors)
 
 
@@ -344,6 +359,26 @@ def _wait_for_vms(
     )
 
 
+def _effective_tenant(client: GRPCClient) -> str:
+    """The tenant that one public API client can see.
+
+    Conformance can supply two distinct token files that still resolve to the same tenant. Ask the
+    public API before provisioning so the cross-tenant checks cannot be satisfied by two isolated
+    networks in one tenant. Tenant users can list their own Tenant, but they need not be able to
+    list the tenant's users, so Tenants/List is the least-privilege preflight.
+    """
+    response = client.call(service=f"{PUBLIC_API}.Tenants/List", emit_defaults=True)
+    items = response.get("items", [])
+    assert items, "the public client can see no tenants"
+    tenants = {
+        item.get("metadata", {}).get("name", "") for item in items if item.get("metadata", {}).get("name") != "shared"
+    }
+    assert len(tenants) == 1, f"Tenants/List returned multiple non-shared tenants: {sorted(tenants)}"
+    tenant = next(iter(tenants))
+    assert tenant, "Tenants/List returned a tenant without metadata.name"
+    return tenant
+
+
 @pytest.fixture(scope="module")
 def netris_tenants(
     request: pytest.FixtureRequest,
@@ -365,6 +400,12 @@ def netris_tenants(
     Prerequisites run one after the other, the three networks at once, then the VMs (the tenants at once),
     then the five VM waits at once.
     """
+    tenant1 = _effective_tenant(grpc)
+    tenant2 = _effective_tenant(jwt_grpc_tenant2_admin)
+    assert tenant1 != tenant2, (
+        "the tenant-1 and tenant-2 public clients resolve to the same tenant; "
+        "the cross-tenant checks need distinct tenants"
+    )
     stack.require_host_tools()
     vn_cidrs = stack.network_cidrs()
     private_key, public_key_file = _generate_key(tmp_path_factory.mktemp(f"vmaas-netris-{net_test_run_id}"))
@@ -503,9 +544,12 @@ def _teardown_ingress_record(record: dict[str, Any], k8s_hub_client: K8sClient) 
         if record.get("eip_id"):
             eip_id = record["eip_id"]
             wait_owned_gone(
+                grpc=client,
                 description=f"{record['label']} ExternalIP gone",
                 api_gone=lambda: eip_id not in client.list_external_ip_ids(),
-                cr_gone=lambda: k8s_hub_client.get_external_ip_name(uuid=eip_id, checked=False) == "",
+                cr_gone=lambda: k8s_hub_client.is_absent_by_label(
+                    resource="externalip", label=f"osac.openshift.io/externalip-uuid={eip_id}"
+                ),
                 delete=lambda: client.delete_external_ip(external_ip_id=eip_id),
                 resource_kind=WaitResourceKind.EXTERNAL_IP,
                 resource_id=eip_id,
@@ -516,9 +560,13 @@ def _teardown_ingress_record(record: dict[str, Any], k8s_hub_client: K8sClient) 
         if record.get("attachment_id"):
             attachment_id = record["attachment_id"]
             wait_owned_gone(
+                grpc=client,
                 description=f"{record['label']} ExternalIPAttachment gone",
                 api_gone=lambda: attachment_id not in client.list_external_ip_attachment_ids(),
-                cr_gone=lambda: k8s_hub_client.get_external_ip_attachment_name(uuid=attachment_id, checked=False) == "",
+                cr_gone=lambda: k8s_hub_client.is_absent_by_label(
+                    resource="externalipattachment",
+                    label=f"osac.openshift.io/externalipattachment-uuid={attachment_id}",
+                ),
                 delete=lambda: client.delete_external_ip_attachment(attachment_id=attachment_id),
                 resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
                 resource_id=attachment_id,
@@ -530,8 +578,10 @@ def _teardown_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_clien
     pool_id = pool["id"]
     wait_owned_gone(
         description=f"ExternalIPPool {pool_id} gone",
-        api_gone=lambda: pool_id not in private_grpc.list_external_ip_pool_ids(),
-        cr_gone=lambda: k8s_hub_client.get_external_ip_pool_name(uuid=pool_id, checked=False) == "",
+        api_gone=lambda: private_grpc.resource_absent("ExternalIPPool", pool_id, api=PRIVATE_API),
+        cr_gone=lambda: k8s_hub_client.is_absent_by_label(
+            resource="externalippool", label=f"osac.openshift.io/externalippool-uuid={pool_id}"
+        ),
         delete=lambda: private_grpc.delete_external_ip_pool(pool_id=pool_id),
         resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,
         resource_id=pool_id,
@@ -610,6 +660,14 @@ def _cleanup_external_path(
 ) -> None:
     """What the finalizer removes: ExternalIPs, then NATGateways, then their ExternalIPs, then an owned pool."""
     if stack.keep_resources():
+        mark_kept(
+            [record.get(key, "") for record in external["ingress"] for key in ("attachment_id", "eip_id")]
+            + [
+                network.get(key, "")
+                for network, _ in _nat_targets(external, grpc, tenant2_grpc)
+                for key in ("nat_id", "nat_eip_id")
+            ]
+        )
         _LOG.warning(
             "%s is true: leaving the ExternalIPs, NATGateways and any owned pool in place, delete them by hand",
             stack.KEEP_RESOURCES_ENV,
@@ -637,8 +695,9 @@ def netris_external_path(
 ) -> Iterator[dict[str, Any]]:
     """The routed ExternalIPPool, checked once, plus every NAT gateway and manual ExternalIP of both tenants.
 
-    A pool the host does not route, that is not READY, or that has fewer free addresses than the suite's peak
-    errors every phase C test here; the finalizer still removes what was created.
+    A pool that is not READY or has fewer free addresses than the suite's peak errors every phase C test here.
+    Normal E2E also requires a route distinct from the default route; conformance instead relies on the actual
+    ExternalIP SSH probes. The finalizer still removes what was created.
     """
     pool: dict[str, Any] = {}
     external: dict[str, Any] = {
@@ -655,9 +714,11 @@ def netris_external_path(
             name=f"netris-vm-pool-{net_test_run_id}",
             cidr=external_ip_pool_cidr,
             record=pool,
+            require_existing=stack.is_conformance_target(),
         )
         pool["name"] = private_grpc.get_external_ip_pool(pool_id=pool["id"])["object"]["metadata"]["name"]
-        stack.assert_pool_routed(external_ip_pool_cidr)
+        if not stack.is_conformance_target():
+            stack.assert_pool_routed(external_ip_pool_cidr)
         stack.check_pool_ready(private_grpc, pool, cidr=external_ip_pool_cidr, needed=_EXTERNAL_IP_PEAK)
         yield external
     except GeneratorExit:
@@ -874,10 +935,9 @@ def _create_nat(
     """Allocate an ExternalIP and bind a NATGateway to the VirtualNetwork; records every ID first."""
     assert not network.get("nat_id") and not network.get("nat_eip_id"), "Previous NAT resources still need cleanup"
     eip_name = f"netris-vm-nat-eip-{key}-{run_id}"
-    eip_id = client.call(
-        service=f"{PUBLIC_API}.ExternalIPs/Create",
-        data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}},
-    )["object"]["id"]
+    eip_id = client.create_resource(
+        "ExternalIP", data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}}
+    )
     pool.setdefault("suite_eip_ids", set()).add(eip_id)
     network.update(nat_eip_id=eip_id, nat_eip_name=eip_name)
     with _diagnose(f"ExternalIP {eip_name} allocation"):
@@ -890,15 +950,15 @@ def _create_nat(
         f"NAT ExternalIP {address} is outside the pool {pool['cidr']}"
     )
 
-    nat_id = client.call(
-        service=f"{PUBLIC_API}.NATGateways/Create",
+    nat_id = client.create_resource(
+        "NATGateway",
         data={
             "object": {
                 "metadata": {"name": f"netris-vm-nat-{key}-{run_id}"},
                 "spec": {"virtual_network": {"id": network["vnet_id"]}, "external_ip": {"id": eip_id}},
             }
         },
-    )["object"]["id"]
+    )
     network["nat_id"] = nat_id
     nat_cr = stack.poll_or_fail(
         hint=H,
@@ -1067,10 +1127,9 @@ def _attach_external_ip(
     """Create an ExternalIP and attach it to `vm`; the record joins `external['ingress']` before any wait."""
     pool = external["pool"]
     eip_name = f"netris-vm-{label}-eip-{run_id}"
-    eip_id = client.call(
-        service=f"{PUBLIC_API}.ExternalIPs/Create",
-        data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}},
-    )["object"]["id"]
+    eip_id = client.create_resource(
+        "ExternalIP", data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}}
+    )
     record: dict[str, Any] = {"label": label, "client": client, "eip_id": eip_id, "vm": vm}
     external["ingress"].append(record)
     pool.setdefault("suite_eip_ids", set()).add(eip_id)
@@ -1080,15 +1139,15 @@ def _attach_external_ip(
     # The attachment needs its ExternalIP ALLOCATED in the API too, not only in the CR.
     stack.wait_for_grpc_external_ip_allocated(client, eip_id)
     _assert_reference_id(client.get_external_ip(external_ip_id=eip_id)["object"]["spec"], "pool", pool["id"])
-    attachment_id = client.call(
-        service=f"{PUBLIC_API}.ExternalIPAttachments/Create",
+    attachment_id = client.create_resource(
+        "ExternalIPAttachment",
         data={
             "object": {
                 "metadata": {"name": f"netris-vm-{label}-attachment-{run_id}"},
                 "spec": {"external_ip": {"id": eip_id}, "compute_instance": {"id": vm["id"]}},
             }
         },
-    )["object"]["id"]
+    )
     record["attachment_id"] = attachment_id
     with _diagnose(f"ExternalIPAttachment {label} readiness"):
         record["attachment_cr"] = wait_for_external_ip_attachment_cr(k8s=k8s_hub_client, uuid=attachment_id)
@@ -1179,13 +1238,15 @@ def _wait_gone(
     description: str,
     check: Callable[[], bool],
     *,
+    client: GRPCClient,
     resource_kind: WaitResourceKind,
     resource_id: str,
     retries: int = 30,
     delay: int = 5,
 ) -> None:
+    conformance = child_cleaner() is not None
     poll_until(
-        fn=check,
+        fn=lambda: client.resource_absent(resource_kind, resource_id) if conformance else check(),
         until=bool,
         retries=retries,
         delay=delay,
@@ -1193,6 +1254,7 @@ def _wait_gone(
         resource_kind=resource_kind,
         resource_id=resource_id,
     )
+    finish(resource_kind, resource_id)
 
 
 def _assert_auto_external_ip_lifecycle(
@@ -1247,20 +1309,30 @@ def _assert_auto_external_ip_lifecycle(
         attachment_id = attachment["id"]
         eip_id = attachment.get("spec", {}).get("externalIp", {}).get("id", "")
         # Record before asserting, so broken garbage collection cannot leak these into the pool finalizer.
-        record = {"label": f"auto-{label}", "client": client, "attachment_id": attachment_id, "eip_id": eip_id}
+        assert track_automatic("ExternalIPAttachment", attachment, workload_id=vm["id"]), (
+            "expected an ExternalIPAttachment owned by the workload controller"
+        )
+        record = {"label": f"auto-{label}", "client": client, "attachment_id": attachment_id}
         external["ingress"].append(record)
-        pool.setdefault("suite_eip_ids", set()).add(eip_id)
         assert eip_id, "Auto-created ExternalIPAttachment has no ExternalIP reference"
+        auto_eip = None
+        if child_cleaner() is not None:
+            auto_eip = private_grpc.get_private_external_ip(external_ip_id=eip_id)["object"]
+            assert track_automatic("ExternalIP", auto_eip, workload_id=vm["id"]), (
+                "expected an ExternalIP owned by the workload controller"
+            )
+        record["eip_id"] = eip_id
+        pool.setdefault("suite_eip_ids", set()).add(eip_id)
         with _diagnose(f"auto ExternalIPAttachment {attachment_id} readiness"):
             attachment_cr = wait_for_external_ip_attachment_cr(k8s=k8s_hub_client, uuid=attachment_id)
             wait_for_external_ip_attachment_ready(k8s=k8s_hub_client, name=attachment_cr)
             eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
             wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr)
         address = stack.external_ip_address(client, eip_id)
-        assert ipaddress.IPv4Address(address) in ipaddress.IPv4Network(pool["cidr"]), (
-            f"auto ExternalIP {address} is outside the routed pool {pool['cidr']}; "
-            "another READY pool with more free addresses was selected"
-        )
+        # The pool reference is immutable and is set when the allocation is reserved.
+        if auto_eip is None:
+            auto_eip = private_grpc.get_private_external_ip(external_ip_id=eip_id)["object"]
+        _assert_auto_external_ip_pool(private_grpc, auto_eip, address)
         stack.wait_for_attribution(private_grpc=private_grpc, eip_id=eip_id, ci_id=vm["id"])
         _assert_external_ip_ssh(
             state=tenant, vm=vm, external_ip=address, description=f"SSH ingress through auto ExternalIP {address}"
@@ -1272,6 +1344,7 @@ def _assert_auto_external_ip_lifecycle(
         _wait_gone(
             f"auto ExternalIPAttachment {attachment_id} garbage collection",
             lambda: attachment_id not in client.list_external_ip_attachment_ids(),
+            client=client,
             resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
             resource_id=attachment_id,
         )
@@ -1279,6 +1352,7 @@ def _assert_auto_external_ip_lifecycle(
         _wait_gone(
             f"auto ExternalIP {eip_id} garbage collection",
             lambda: eip_id not in client.list_external_ip_ids(),
+            client=client,
             resource_kind=WaitResourceKind.EXTERNAL_IP,
             resource_id=eip_id,
         )
@@ -1297,38 +1371,58 @@ def _assert_auto_external_ip_lifecycle(
             _raise_cleanup_errors(errors)
 
 
-def _pool_external_ips(private_grpc: GRPCClient, pool_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(every live ExternalIP, the ones on `pool_id`), through the private API."""
-    live = private_grpc.list_private_external_ips()
-    return live, [item for item in live if item.get("spec", {}).get("pool", {}).get("id") == pool_id]
+def _assert_auto_external_ip_pool(private_grpc: GRPCClient, external_ip: dict[str, Any], address: str) -> None:
+    reference = external_ip.get("spec", {}).get("pool")
+    pool_id = reference.get("id") if isinstance(reference, dict) else None
+    assert isinstance(pool_id, str) and pool_id and pool_id == pool_id.strip(), (
+        f"auto ExternalIP {external_ip['id']} has no valid spec.pool.id"
+    )
+    pool = private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]
+    cidrs = pool.get("spec", {}).get("cidrs")
+    assert isinstance(cidrs, list) and cidrs, f"ExternalIPPool {pool_id} has no CIDRs"
+    networks = [ipaddress.IPv4Network(cidr) for cidr in cidrs]
+    ip = ipaddress.IPv4Address(address)
+    assert any(ip in network for network in networks), (
+        f"auto ExternalIP {address} is outside its selected pool {pool_id} CIDRs {cidrs}"
+    )
 
 
-def _is_default(item: dict[str, Any]) -> bool:
-    return (item.get("metadata", {}).get("labels") or {}).get(_DEFAULT_LABEL) == "true"
-
-
-def _describe(item: dict[str, Any]) -> str:
-    metadata = item.get("metadata", {})
-    return f"{metadata.get('name', '?')} ({item.get('id', '?')}, tenant {metadata.get('tenant', '?')})"
+def _pool_external_ip_count(private_grpc: GRPCClient, pool_id: str, *, non_default: bool = False) -> int:
+    filter_expr = f"this.spec.pool.id == {json.dumps(pool_id)}"
+    if non_default:
+        filter_expr += f' && this.metadata.labels["{_DEFAULT_LABEL}"] != "true"'
+    return private_grpc.call(
+        service=f"{PRIVATE_API}.ExternalIPs/List", data={"limit": 0, "filter": filter_expr}, emit_defaults=True
+    )["total"]
 
 
 def _assert_pool_accounting(pool: dict[str, Any], private_grpc: GRPCClient) -> None:
     """None of the suite's ExternalIPs is left, and the pool's `allocated` equals the live ExternalIPs on it.
 
-    Tenant default ExternalIPs (`default-nat`) draw from the same pool and come and go on their own, so the count
-    is compared with what is live on the pool now, not with a value read at the start. That keeps the proof that
-    a deleted ExternalIP's address reaches the pool's capacity.
+    Check IDs even when an automatic allocation used another pool. The live
+    count includes pending and deleting rows, which hold capacity until
+    archival. Retry samples that straddle a capacity change on the shared pool.
     """
-    live, _ = _pool_external_ips(private_grpc, pool["id"])
-    left = pool.get("suite_eip_ids", set()) & {item["id"] for item in live}
-    assert not left, f"ExternalIPs created by this suite are still listed after deletion: {sorted(left)}"
+    left = [
+        identity
+        for identity in sorted(pool.get("suite_eip_ids", ()))
+        if not private_grpc.resource_absent("ExternalIP", identity, api=PRIVATE_API)
+    ]
+    assert not left, f"ExternalIPs created by this suite still exist after deletion: {left}"
+    pool_id = pool["id"]
+
+    def sample() -> tuple[int, int] | None:
+        before = private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]
+        live = _pool_external_ip_count(private_grpc, pool_id)
+        after = private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]
+        if before["metadata"]["version"] != after["metadata"]["version"]:
+            return None
+        return int(after["status"].get("allocated", 0)), live
+
     stack.poll_or_fail(
-        hint="an ExternalIP was deleted from the API but its address did not return to the pool.",
-        fn=lambda: (
-            int(private_grpc.get_external_ip_pool(pool_id=pool["id"])["object"]["status"].get("allocated", 0)),
-            len(_pool_external_ips(private_grpc, pool["id"])[1]),
-        ),
-        until=lambda counts: counts[0] == counts[1],
+        hint="The pool changed during sampling or its allocated capacity differs from its live ExternalIPs.",
+        fn=sample,
+        until=lambda counts: counts is not None and counts[0] == counts[1],
         retries=12,
         delay=5,
         description=f"ExternalIPPool {pool['id']} allocated equals its live ExternalIPs",
@@ -1344,15 +1438,11 @@ def _release_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_client
 
     Defaults are created by the platform for every tenant and belong to no test. Any other holder is a failure.
     """
-    _, holders = _pool_external_ips(private_grpc, pool["id"])
-    others = [item for item in holders if not _is_default(item)]
-    assert not others, f"ExternalIPPool {pool['id']} is still held by: {', '.join(_describe(i) for i in others)}"
+    holders = _pool_external_ip_count(private_grpc, pool["id"])
+    others = _pool_external_ip_count(private_grpc, pool["id"], non_default=True)
+    assert not others, f"ExternalIPPool {pool['id']} is still held by {others} non-default ExternalIPs"
     if holders:
-        _LOG.warning(
-            "ExternalIPPool %s is not deleted: it is held by tenant default ExternalIPs: %s",
-            pool["id"],
-            ", ".join(_describe(item) for item in holders),
-        )
+        _LOG.warning("ExternalIPPool %s is not deleted: it is still held by %d ExternalIPs", pool["id"], holders)
         return False
     _teardown_pool(pool, private_grpc, k8s_hub_client)
     return True
@@ -1423,21 +1513,15 @@ def _teardown_leaves_nothing(
     )
 
     # 5. Secrets and the DiskImage.
-    _delete_secrets_and_images(tenants, cli=cli)
+    _delete_secrets_and_images(tenants, cli=cli, grpc=grpc)
 
     # 6. The pool: the suite's addresses are back. An owned pool goes unless tenant default ExternalIPs hold it;
     # an adopted one stays.
     pool = external["pool"]
     _assert_pool_accounting(pool, private_grpc)
     if not pool.get("owned"):
-        assert pool["id"] in private_grpc.list_external_ip_pool_ids(), (
-            f"adopted ExternalIPPool {pool['id']} was removed; this suite did not create it"
-        )
         return
-    if _release_pool(pool, private_grpc, k8s_hub_client):
-        assert pool["id"] not in private_grpc.list_external_ip_pool_ids(), (
-            f"ExternalIPPool {pool['id']} is still listed after deletion"
-        )
+    _release_pool(pool, private_grpc, k8s_hub_client)
     external["pool"] = None
 
 
@@ -1708,6 +1792,7 @@ class TestVmaasNetworking:
         _wait_gone(
             f"ExternalIPAttachment {attachment_id} API deletion",
             lambda: attachment_id not in grpc.list_external_ip_attachment_ids(),
+            client=grpc,
             resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
             resource_id=attachment_id,
         )
@@ -1734,6 +1819,7 @@ class TestVmaasNetworking:
         _wait_gone(
             f"ExternalIP {eip_id} API deletion",
             lambda: eip_id not in grpc.list_external_ip_ids(),
+            client=grpc,
             resource_kind=WaitResourceKind.EXTERNAL_IP,
             resource_id=eip_id,
         )

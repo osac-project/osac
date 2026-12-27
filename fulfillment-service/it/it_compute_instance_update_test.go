@@ -218,7 +218,7 @@ var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaa
 				privatev1.ComputeInstanceCondition_builder{
 					Type:   privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 					Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-					Reason: proto.String("RetryScheduled"), Message: proto.String("A provisioning attempt failed; another attempt is scheduled."),
+					Reason: new("RetryScheduled"), Message: new("A provisioning attempt failed; another attempt is scheduled."),
 				}.Build(),
 			})
 			_, updateErr := privateClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{

@@ -1,0 +1,148 @@
+---
+# Serialize setup and backend teardown for one tenant+backend.
+#
+# A Realm claim Lease alone does not order the two operations: teardown can
+# delete the hub Secret and then the claim while setup is still between its
+# claim and its hub-Secret write, and setup would then publish an allocation
+# for a Realm another tenant can already claim. Both operations therefore take
+# this tenant+backend lock for their whole run. A conflicting operation fails
+# fast with instructions instead of interleaving with it.
+#
+# The field manager is unique per run so a second run conflicts even though the
+# Lease name is stable. A lock older than
+# pure_storage_operation_lock_stale_seconds is treated as abandoned and taken
+# over, so a crashed run does not block the tenant forever.
+#
+# Requires: tenant_name, _pure_backend_id, pure_storage_config_namespace,
+#           pure_storage_operation_lease_prefix,
+#           pure_storage_operation_lock_stale_seconds
+# Sets:     _pure_operation_lease_name, _pure_operation_run_id,
+#           _pure_operation_lock_held
+
+- name: Derive the tenant/backend operation lock identity
+  ansible.builtin.set_fact:
+    _pure_operation_lease_name: >-
+      {{ (pure_storage_operation_lease_prefix
+         ~ ((tenant_name ~ '/' ~ _pure_backend_id) | hash('sha256'))[:16] | lower)
+         | regex_replace('[^a-z0-9.-]', '-')
+         | regex_replace('^[.-]+', '') | regex_replace('[.-]+$', '') }}
+    _pure_operation_run_id: "{{ lookup('password', '/dev/null length=16 chars=hexdigits') }}"
+    _pure_operation_field_manager: >-
+      osac-pure-operation-{{ ((tenant_name ~ '/' ~ _pure_backend_id) | hash('sha256'))[:16] | lower }}-{{ lookup('password', '/dev/null length=16 chars=hexdigits') }}
+
+- name: Try to acquire the tenant/backend operation lock
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    server_side_apply:
+      field_manager: "{{ _pure_operation_field_manager }}"
+      force_conflicts: false
+    definition:
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      metadata:
+        name: "{{ _pure_operation_lease_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/pure-storage-operation: "true"
+          osac.openshift.io/tenant: "{{ tenant_name }}"
+          osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+      spec:
+        holderIdentity: "{{ tenant_name }}/{{ _pure_backend_id }}/{{ _pure_operation_run_id }}"
+  register: _pure_operation_lock_attempt
+  ignore_errors: true  # noqa: ignore-errors
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: "{{ none }}"
+
+- name: Read the operation lock that blocked this run
+  when: _pure_operation_lock_attempt.failed | default(false)
+  kubernetes.core.k8s_info:
+    api_version: coordination.k8s.io/v1
+    kind: Lease
+    name: "{{ _pure_operation_lease_name }}"
+    namespace: "{{ pure_storage_config_namespace }}"
+  register: _pure_operation_lock_existing
+  module_defaults:
+    kubernetes.core.k8s_info:
+      kubeconfig: "{{ none }}"
+
+- name: Decide whether the blocking operation lock is stale
+  when: _pure_operation_lock_attempt.failed | default(false)
+  ansible.builtin.set_fact:
+    _pure_operation_lock_stale: >-
+      {{ (_pure_operation_lock_existing.resources | default([]) | length > 0) and
+         (((now(utc=true)
+            - (_pure_operation_lock_existing.resources[0].metadata.creationTimestamp | to_datetime('%Y-%m-%dT%H:%M:%SZ'))).total_seconds()
+          | int) > (pure_storage_operation_lock_stale_seconds | int)) }}
+
+- name: Remove a stale operation lock
+  when: _pure_operation_lock_stale | default(false)
+  kubernetes.core.k8s:
+    state: absent
+    api_version: coordination.k8s.io/v1
+    kind: Lease
+    name: "{{ _pure_operation_lease_name }}"
+    namespace: "{{ pure_storage_config_namespace }}"
+    delete_options:
+      preconditions:
+        uid: "{{ _pure_operation_lock_existing.resources[0].metadata.uid }}"
+        resourceVersion: "{{ _pure_operation_lock_existing.resources[0].metadata.resourceVersion }}"
+  register: _pure_operation_lock_stale_delete
+  ignore_errors: true  # noqa: ignore-errors
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: "{{ none }}"
+
+- name: Retry the operation lock after removing a stale holder
+  when:
+    - _pure_operation_lock_stale | default(false)
+    - not (_pure_operation_lock_stale_delete.failed | default(false))
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    server_side_apply:
+      field_manager: "{{ _pure_operation_field_manager }}"
+      force_conflicts: false
+    definition:
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      metadata:
+        name: "{{ _pure_operation_lease_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/pure-storage-operation: "true"
+          osac.openshift.io/tenant: "{{ tenant_name }}"
+          osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+      spec:
+        holderIdentity: "{{ tenant_name }}/{{ _pure_backend_id }}/{{ _pure_operation_run_id }}"
+  register: _pure_operation_lock_retry
+  ignore_errors: true  # noqa: ignore-errors
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: "{{ none }}"
+
+# Only claim the lock when this run's own apply succeeded, or when it removed the
+# exact stale instance it observed and then re-applied. If the observed
+# instance changed under a precondition failure, another run already replaced
+# it, so this run must not proceed as the holder.
+- name: Record whether this run holds the operation lock
+  ansible.builtin.set_fact:
+    _pure_operation_lock_held: >-
+      {{ (not (_pure_operation_lock_attempt.failed | default(false)))
+         or ((_pure_operation_lock_stale | default(false))
+             and not (_pure_operation_lock_stale_delete.failed | default(true))
+             and not (_pure_operation_lock_retry.failed | default(true))) }}
+
+- name: Fail when another operation still holds the tenant/backend lock
+  when: not (_pure_operation_lock_held | default(false) | bool)
+  ansible.builtin.fail:
+    msg: >-
+      Another Pure Storage operation is in progress for tenant '{{ tenant_name }}'
+      on backend '{{ _pure_backend_id }}' (lock Lease
+      '{{ _pure_operation_lease_name }}'). Wait for it to finish and re-run.
+      If no operation is running, inspect the lock and delete it by hand:
+      kubectl -n {{ pure_storage_config_namespace }} get lease
+      {{ _pure_operation_lease_name }} -o yaml.

@@ -21,7 +21,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -102,7 +101,7 @@ func listAllVolumes(ctx context.Context, client publicv1.VolumesClient, filter *
 	for {
 		resp, err := client.List(ctx, publicv1.VolumesListRequest_builder{
 			Filter: filter,
-			Offset: proto.Int32(offset),
+			Offset: new(offset),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list volumes: %w", err)

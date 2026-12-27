@@ -32,9 +32,16 @@ export ANSIBLE_LOCALHOST_WARNING=False
 # rather than the system interpreter discovered by local-connection hosts.
 ANSIBLE_PYTHON_INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"
 run_ansible_playbook() {
-  uv run ansible-playbook \
-    -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" \
-    "$@"
+  case "$1" in
+    targets/compute_instance_create/tasks/baseline.yml|targets/compute_instance_create/tasks/overrides.yml|targets/compute_instance_create/tasks/volume_id_annotations.yml|targets/compute_instance_create/tasks/sysprep_secret_copy.yml|targets/compute_instance_with_gpu_create/tasks/baseline.yml)
+      "${ANSIBLE_PYTHON_INTERPRETER}" "${SCRIPT_DIR}/common/run_compute_instance_fixture.py" \
+        -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" "$@"
+      ;;
+    *)
+      uv run ansible-playbook \
+        -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" "$@"
+      ;;
+  esac
 }
 
 run_storage_provider_test() {
@@ -395,6 +402,7 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
     "pure_storage_setup"
     "pure_storage_ensure_sc"
     "pure_storage_multi_tenant"
+    "pure_storage_controller_lifecycle"
     # Playbook-level wiring tests for osac.service.csi_driver_install (stub the
     # real Helm install via csi_driver_install_override, run the real
     # storage_provider dispatch after it) -- share this gate/mock server since

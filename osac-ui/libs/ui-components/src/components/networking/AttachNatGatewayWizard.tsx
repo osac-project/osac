@@ -24,12 +24,12 @@ import type {
   AttachNatGatewayFormValues,
   AttachNatGatewayVirtualNetwork,
 } from './AttachNatGatewayWizard.types';
+import { unallocatedExternalIpFilter } from './networking';
 import {
   useCreateResource,
   useInvalidateServiceQueries,
   useListResource,
 } from '../../api/use-resource';
-import { unallocatedExternalIpFilter } from '../../api/v1/networking';
 import { useTranslation } from '../../hooks/useTranslation';
 import { resourceNameSchema } from '../../validation/resource-name';
 import { FieldValidationProvider } from '../Form/FieldValidationContext';

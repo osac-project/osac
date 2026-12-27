@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +53,8 @@ type netFakeAAP struct {
 	// skipListings hides a job from the next N ListJobsByLabel calls, to
 	// simulate AAP label visibility lagging the launch.
 	skipListings map[int]int
+	// readFailures forces the next N job reads to fail for a job ID.
+	readFailures map[int]int
 	// onLaunch, when set, runs after a launch is recorded and before it is
 	// returned to the engine.
 	onLaunch func(netLaunch)
@@ -69,7 +72,7 @@ type netLaunch struct {
 func newNetFakeAAP() *netFakeAAP {
 	return &netFakeAAP{
 		nextID: 1000, jobs: map[int]*aap.Job{}, jobLabel: map[int]string{},
-		labels: map[string]int{}, skipListings: map[int]int{},
+		labels: map[string]int{}, skipListings: map[int]int{}, readFailures: map[int]int{},
 	}
 }
 
@@ -131,6 +134,10 @@ func (f *netFakeAAP) GetJob(_ context.Context, id string) (*aap.Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n, _ := strconv.Atoi(id)
+	if f.readFailures[n] > 0 {
+		f.readFailures[n]--
+		return nil, errors.New("simulated transient AAP job read error")
+	}
 	job, ok := f.jobs[n]
 	if !ok {
 		return nil, &aap.NotFoundError{Resource: "job " + id}
@@ -251,12 +258,13 @@ func (f *netFakeAAP) cancelledJobs() []int {
 // netHarness is one networking namespace with an engine on the fake AAP.
 type netHarness struct {
 	ns     string
+	tenant string
 	aap    *netFakeAAP
 	engine *networktask.Engine
 }
 
 func newNetHarness(enabled bool) *netHarness {
-	h := &netHarness{ns: crdTestName("net"), aap: newNetFakeAAP()}
+	h := &netHarness{ns: crdTestName("net"), tenant: "tenant-a", aap: newNetFakeAAP()}
 	Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: h.ns}})).To(Succeed())
 	h.engine = networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
 		TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: enabled,
@@ -282,7 +290,7 @@ func (h *netHarness) meta(kind, id string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{
 		Name: crdTestName(strings.ToLower(kind)) + "-" + id, Namespace: h.ns,
 		Labels:      map[string]string{networktask.IDLabel(kind): id},
-		Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"},
+		Annotations: map[string]string{networktask.TenantAnnotation: h.tenant},
 	}
 }
 

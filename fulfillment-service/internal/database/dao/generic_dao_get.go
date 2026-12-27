@@ -188,8 +188,6 @@ func (r *GetResponse[O]) GetObject() O {
 // Get creates and returns a new get request.
 func (d *GenericDAO[O]) Get() *GetRequest[O] {
 	return &GetRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

@@ -53,7 +53,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-sametd-be-a
+        name: vast-tenant-backend-config-test-sametd-be-a
         namespace: osac-system
       register: _sametd_a_secret
 
@@ -170,7 +170,64 @@
         fail_msg: "Backend A's manager cannot create views after backend B teardown — managers may be shared"
         success_msg: "Backend A's manager can still create views — managers are correctly backend-scoped"
 
-- name: Same-endpoint teardown - Cleanup
+    # The operator alias (vast-tenant-config-<tenant>) is what the vendor Volume
+    # provisioner reads, and it holds the last backend that ran setup. Tearing B
+    # down must hand it over to A, not remove it: A still provisions volumes.
+    - name: Read the operator alias Secret after backend B teardown
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: vast-tenant-config-test-sametd
+        namespace: osac-system
+      register: _sametd_alias
+      no_log: true
+
+    - name: Assert the alias now belongs to backend A
+      ansible.builtin.assert:
+        that:
+          - _sametd_alias.resources | length > 0
+          - >-
+            _sametd_alias.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] == 'be-a'
+        fail_msg: "The operator alias was not handed over to backend A after backend B teardown"
+        success_msg: "The operator alias was handed over to backend A"
+
+    - name: Assert the alias carries backend A's endpoint
+      ansible.builtin.assert:
+        that:
+          - _sametd_alias.resources[0].data.vast_endpoint | b64decode == '127.0.0.1:18443'
+        fail_msg: "The handed-over alias does not carry a usable endpoint"
+        success_msg: "The handed-over alias carries backend A's endpoint"
+
+- name: Same-endpoint teardown - Setup backend B again, so B owns the alias
+  hosts: localhost
+  gather_facts: false
+  vars:
+    tenant_name: test-sametd
+    tenant_namespace: osac-system
+    tenant_uid: "test-uid-sametd"
+    vast_storage_validate_certs: false
+    vast_storage_config_namespace: osac-system
+    storage_provider_backend_connections:
+      be-b:
+        endpoint: "127.0.0.1:18443"
+        username: admin
+        password: "{{ lookup('env', 'MOCK_VAST_PASSWORD') | default('mock-admin-password', true) }}"
+    storage_provider_tiers:
+      - name: nfs-tier-b
+        backend_id: be-b
+        protocol: nfs
+        provider: vast
+  environment:
+    VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
+    OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
+  tasks:
+    - name: Setup backend B
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+
+- name: Same-endpoint teardown - Teardown backend A, which created the VIP pool
   hosts: localhost
   gather_facts: false
   vars:
@@ -193,9 +250,55 @@
     VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
     OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
   tasks:
-    - name: Teardown backend A to clean up
+    - name: Teardown backend A
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+
+    - name: Read backend B's hub Secret after backend A teardown
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: vast-tenant-backend-config-test-sametd-be-b
+        namespace: osac-system
+      register: _sametd_b_secret
+      no_log: true
+
+    - name: Assert backend B now owns the VIP pool
+      ansible.builtin.assert:
+        that:
+          - _sametd_b_secret.resources | length == 1
+          - _sametd_b_secret.resources[0].data.vip_pool_owned | b64decode == 'true'
+        fail_msg: "VIP pool ownership was not handed to backend B, so the pool would never be reclaimed"
+        success_msg: "VIP pool ownership was handed to backend B"
+
+- name: Same-endpoint teardown - Cleanup
+  hosts: localhost
+  gather_facts: false
+  vars:
+    tenant_name: test-sametd
+    tenant_namespace: osac-system
+    tenant_uid: "test-uid-sametd"
+    vast_storage_validate_certs: false
+    vast_storage_config_namespace: osac-system
+    storage_provider_backend_connections:
+      be-b:
+        endpoint: "127.0.0.1:18443"
+        username: admin
+        password: "{{ lookup('env', 'MOCK_VAST_PASSWORD') | default('mock-admin-password', true) }}"
+    storage_provider_tiers:
+      - name: nfs-tier-b
+        backend_id: be-b
+        protocol: nfs
+        provider: vast
+  environment:
+    VAST_VIP_POOL_SUPERNET: "10.0.0.0/24"
+    OSAC_STORAGE_CONFIG_NAMESPACE: "osac-system"
+  tasks:
+    - name: Teardown backend B to clean up
       block:
-        - name: Teardown backend A
+        - name: Teardown backend B
           ansible.builtin.include_role:
             name: osac.service.storage_provider
           vars:
@@ -203,7 +306,7 @@
       rescue:
         - name: Teardown failed in cleanup (ignored)
           ansible.builtin.debug:
-            msg: "Backend A teardown failed but continuing"
+            msg: "Backend B teardown failed but continuing"
 
     - name: Delete any remaining test Secrets
       kubernetes.core.k8s:

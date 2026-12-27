@@ -13,6 +13,7 @@ package it
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -85,16 +86,14 @@ var _ = Describe("FabricDomain tenant API component integration", Label("network
 			Expect(tool.KubeClient().Create(setupCtx, &corev1.Namespace{ObjectMeta: identityMetadata})).To(Succeed())
 			DeferCleanup(func(cleanupCtx context.Context) {
 				deleteErr := tool.KubeClient().Delete(cleanupCtx, &corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{Name: fixture.tenantID},
+					Name: fixture.tenantID,
 				})
 				Expect(client.IgnoreNotFound(deleteErr)).To(Succeed())
 			})
 			Expect(tool.KubeClient().Create(setupCtx, &corev1.ServiceAccount{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        fixture.serviceAccount,
-					Namespace:   fixture.tenantID,
-					Annotations: identityMetadata.Annotations,
-				},
+				Name:        fixture.serviceAccount,
+				Namespace:   fixture.tenantID,
+				Annotations: identityMetadata.Annotations,
 			})).To(Succeed())
 		}
 
@@ -103,14 +102,14 @@ var _ = Describe("FabricDomain tenant API component integration", Label("network
 		networkClassID = response.GetObject().GetId()
 
 		DeferCleanup(func(cleanupCtx context.Context) {
-			for i := len(createdVirtualNetIDs) - 1; i >= 0; i-- {
-				deleteAndWaitForVirtualNetwork(cleanupCtx, virtualNetworks, createdVirtualNetIDs[i])
+			for _, createdVirtualNetID := range slices.Backward(createdVirtualNetIDs) {
+				deleteAndWaitForVirtualNetwork(cleanupCtx, virtualNetworks, createdVirtualNetID)
 			}
 		})
 
 		DeferCleanup(func(cleanupCtx context.Context) {
-			for i := len(createdDomainIDs) - 1; i >= 0; i-- {
-				deleteAndWaitForFabricDomain(cleanupCtx, adminDomains, createdDomainIDs[i])
+			for _, createdDomainID := range slices.Backward(createdDomainIDs) {
+				deleteAndWaitForFabricDomain(cleanupCtx, adminDomains, createdDomainID)
 			}
 		})
 	})

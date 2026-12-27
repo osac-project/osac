@@ -122,8 +122,8 @@ func scaleCluster(
 ) error {
 	cluster, err := lookup.FindScoped(ctx, clusterRef, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
 		resp, err := client.List(ctx, publicv1.ClustersListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list clusters: %w", err)

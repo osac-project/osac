@@ -18,7 +18,11 @@ AGENTLESS_NET_HOST_INTERFACE_PREFIX = "osacvn"
 MAX_RULE_DELETIONS = 64
 
 
-def run_command(command: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+def run_command(
+    command: list[str],
+    check: bool = True,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
             command,
@@ -26,6 +30,7 @@ def run_command(command: list[str], check: bool = True) -> subprocess.CompletedP
             text=True,
             check=False,
             timeout=COMMAND_TIMEOUT_SECONDS,
+            input=input_text,
         )
     except subprocess.TimeoutExpired as error:
         raise NetworkCommandError(
@@ -181,16 +186,26 @@ def remove_repeated_rule(
     error_message: str,
     error_type: type[Exception] = NetworkCommandError,
 ) -> bool:
-    """Delete duplicate firewall rules with a shared safety bound."""
+    """Delete duplicate firewall rules with a shared safety bound.
+
+    A probe exits with status 1 only when the rule is absent. Any other
+    nonzero status means the absence could not be confirmed, so cleanup
+    fails and the caller keeps its claim instead of dropping saved state
+    while an owned rule may remain.
+    """
     removed = False
     deletions = 0
-    while runner(check_rule, check=False).returncode == 0:
+    while True:
+        probe = runner(check_rule, check=False)
+        if probe.returncode == 1:
+            return removed
+        if probe.returncode != 0:
+            raise error_type("could not confirm firewall rule absence")
         if deletions >= MAX_RULE_DELETIONS:
             raise error_type(error_message)
         runner(delete_rule)
         deletions += 1
         removed = True
-    return removed
 
 
 def parse_json_object_list(output: str, *, description: str) -> list[dict[str, Any]]:
@@ -505,6 +520,36 @@ def delete_uplink(namespace: str, host_interface: str) -> bool:
     return changed
 
 
+def move_chain_hook(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    insertion: int,
+    *,
+    namespace: str | None = None,
+) -> None:
+    """Move an existing parent-chain jump in one no-flush transaction.
+
+    The delete and the insert run as one ``iptables-restore --noflush``
+    transaction, so a rejected transaction leaves the live hook in place
+    instead of removing it. ``insertion`` is 1-based, matching
+    ``iptables -I``.
+    """
+    command = ["iptables-restore", "--noflush", "-w"]
+    if namespace is not None:
+        command = ["ip", "netns", "exec", namespace, *command]
+    runner(
+        command,
+        input_text=(
+            f"*{table}\n"
+            f"-D {parent_chain} -j {chain}\n"
+            f"-I {parent_chain} {insertion} -j {chain}\n"
+            "COMMIT\n"
+        ),
+    )
+
+
 def ensure_shared_chain(
     runner: Callable[..., Any],
     table: str,
@@ -548,9 +593,15 @@ def ensure_shared_chain(
     elif parent_rules.index(hook) != insertion - 1:
         remaining = [rule for rule in parent_rules if rule != hook]
         insertion = insertion_index(remaining)
-        runner([*prefix, "-D", parent_chain, *hook])
+        move_chain_hook(
+            runner,
+            table,
+            parent_chain,
+            chain,
+            insertion,
+            namespace=namespace,
+        )
         changed = True
-        runner([*prefix, "-I", parent_chain, str(insertion), *hook])
 
     chain_rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
     returns = [index for index, rule in enumerate(chain_rules) if rule == ["-j", "RETURN"]]

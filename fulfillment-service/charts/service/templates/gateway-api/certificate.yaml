@@ -42,6 +42,8 @@ spec:
   - fulfillment-internal-api.{{ .Release.Namespace }}.svc.cluster.local
   - {{ include "fulfillment-api.hostname" . | quote }}
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
+  - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
+  - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-api.gatewayServiceHost" .)) | quote }}
   secretName: {{ include "fulfillment-api.gatewaySecretName" . }}
   privateKey:
     rotationPolicy: Always

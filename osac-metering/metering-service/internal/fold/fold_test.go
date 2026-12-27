@@ -92,7 +92,7 @@ func vmEvent(
 					DiskImage: &privatev1.DiskImageReference{
 						Id: "img-1", Name: "rhel-9",
 					},
-					BootDisk: &privatev1.ComputeInstanceDisk{SizeGib: int32Ptr(30)},
+					BootDisk: &privatev1.ComputeInstanceDisk{SizeGib: new(int32(30))},
 				},
 				Status: &privatev1.ComputeInstanceStatus{
 					State:                      computeState(state),
@@ -194,8 +194,6 @@ func volumeState(state string) privatev1.VolumeState {
 func externalIPState(state string) privatev1.ExternalIPState {
 	return privatev1.ExternalIPState(privatev1.ExternalIPState_value["EXTERNAL_IP_STATE_"+state])
 }
-
-func int32Ptr(v int32) *int32 { return &v }
 
 func produce(t *testing.T, tenant string, events []*privatev1.Event) int {
 	t.Helper()

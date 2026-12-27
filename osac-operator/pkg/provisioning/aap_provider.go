@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -41,6 +42,12 @@ type AAPProvider struct {
 	templatePrefix       string
 	fulfillmentEndpoint  string
 	fulfillmentIssuerURL string
+	// fulfillmentCredentialsNamespace is the platform namespace holding the
+	// shared fulfillment credential Secret. The CSI driver install role
+	// reads the Secret from there; the playbooks pass it through to the
+	// role so non-default platform namespaces work. Empty uses the role's
+	// own default ("osac").
+	fulfillmentCredentialsNamespace string
 	// scheme resolves the apiVersion and kind of a resource whose TypeMeta is
 	// empty. A nil scheme resolves the operator's own resource kinds.
 	scheme *runtime.Scheme
@@ -217,8 +224,7 @@ func (p *AAPProvider) isReadyForDeprovision(ctx context.Context, resource client
 
 	status, err := p.GetProvisionStatus(ctx, resource, latestProvisionJob.JobID)
 	if err != nil {
-		var notFoundErr *aap.NotFoundError
-		if errors.As(err, &notFoundErr) {
+		if _, ok := errors.AsType[*aap.NotFoundError](err); ok {
 			log.Info("AAP job not found (purged), treating as terminal", "jobID", latestProvisionJob.JobID)
 			return true, nil, nil
 		}
@@ -236,16 +242,14 @@ func (p *AAPProvider) isReadyForDeprovision(ctx context.Context, resource client
 	// Job still running - cancel it
 	log.Info("provision job is running, attempting to cancel", "jobID", latestProvisionJob.JobID, "state", status.State)
 	if err := p.cancelProvisionJob(ctx, latestProvisionJob.JobID); err != nil {
-		var methodNotAllowedErr *aap.MethodNotAllowedError
-		if !errors.As(err, &methodNotAllowedErr) {
+		if _, ok := errors.AsType[*aap.MethodNotAllowedError](err); !ok {
 			return false, &status, fmt.Errorf("failed to cancel provision job: %w", err)
 		}
 		// The job may have completed after the status read above. Confirm its
 		// current state before allowing cleanup to overlap a still-running job.
 		status, err = p.GetProvisionStatus(ctx, resource, latestProvisionJob.JobID)
 		if err != nil {
-			var notFoundErr *aap.NotFoundError
-			if errors.As(err, &notFoundErr) {
+			if _, ok := errors.AsType[*aap.NotFoundError](err); ok {
 				log.Info("AAP job disappeared after cancel returned 405, ready to deprovision", "jobID", latestProvisionJob.JobID)
 				return true, nil, nil
 			}
@@ -274,8 +278,7 @@ func (p *AAPProvider) cancelProvisionJob(ctx context.Context, jobID string) erro
 	err := p.client.CancelJob(ctx, jobID)
 	if err != nil {
 		// Check if error is "Method not allowed" (405) - indicates job already terminal
-		var methodNotAllowedErr *aap.MethodNotAllowedError
-		if errors.As(err, &methodNotAllowedErr) {
+		if _, ok := errors.AsType[*aap.MethodNotAllowedError](err); ok {
 			// Propagate 405 so the caller can proceed immediately instead of waiting another poll.
 			return err
 		}
@@ -353,12 +356,8 @@ func mergeExtraVars(extraVars, inheritedExtraVars map[string]any) map[string]any
 	}
 
 	merged := make(map[string]any)
-	for key, value := range extraVars {
-		merged[key] = value
-	}
-	for key, value := range inheritedExtraVars {
-		merged[key] = value
-	}
+	maps.Copy(merged, extraVars)
+	maps.Copy(merged, inheritedExtraVars)
 	return merged
 }
 
@@ -382,6 +381,9 @@ func (p *AAPProvider) extractExtraVars(ctx context.Context, resource client.Obje
 	jobVars := extraVars["osac_job_vars"].(map[string]any)
 	jobVars["fulfillment_endpoint"] = p.fulfillmentEndpoint
 	jobVars["fulfillment_issuer_url"] = p.fulfillmentIssuerURL
+	if p.fulfillmentCredentialsNamespace != "" {
+		jobVars["fulfillment_credentials_namespace"] = p.fulfillmentCredentialsNamespace
+	}
 	return extraVars, nil
 }
 
@@ -402,8 +404,7 @@ func (p *AAPProvider) GetDeprovisionStatus(ctx context.Context, resource client.
 		return status, nil
 	}
 
-	var notFoundErr *aap.NotFoundError
-	if errors.As(err, &notFoundErr) {
+	if _, ok := errors.AsType[*aap.NotFoundError](err); ok {
 		// Any HTTP 404 on the lookup returns this error: AAP purges terminal
 		// jobs, but a missing route returns the same result. Report the
 		// lookup failure without claiming the job is gone.

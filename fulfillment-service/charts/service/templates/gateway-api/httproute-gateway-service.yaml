@@ -1,0 +1,91 @@
+{{/*
+Copyright (c) 2025 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+the License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+*/}}
+
+{{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- /*
+OSAC-9197: one route for the Gateway's own Service hostname.
+
+Internal callers (controller, REST gateway, MCP server, UI proxy) dial the
+CIO-managed Gateway's Service at <gatewayName>-<className>.<namespace>.svc:443.
+The Gateway needs a listener and a matching route for that hostname to accept
+and route those connections. This is the ONLY route for that hostname — the
+public and private HTTPRoutes above do not carry it, so there is no ambiguity
+about which rules apply.
+
+The rule set mirrors the internal route (both public and private methods),
+because the callers using this path are trusted in-cluster services that
+need both APIs. Authorization is enforced by the fulfillment service, not
+by the route — the same methods carry the same auth requirements regardless
+of which hostname the request arrives on.
+*/ -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: fulfillment-gateway-service
+spec:
+  parentRefs:
+  - name: {{ include "fulfillment-api.gatewayName" . }}
+    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
+    sectionName: ext-gw-svc
+  hostnames:
+  - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
+  rules:
+  # console websocket -> console-proxy (long-lived, uncapped)
+  - matches:
+    - path: { type: Exact, value: /api/fulfillment/v1/console_sessions/connect }
+    backendRefs:
+    - name: fulfillment-console-proxy
+      port: 8090
+    timeouts:
+      request: 0s
+  # REST -> rest-gateway (both public and private paths)
+  - matches:
+    - path: { type: PathPrefix, value: /api }
+    backendRefs:
+    - name: fulfillment-rest-gateway
+      port: 8000
+    timeouts:
+      request: {{ .Values.ingress.gatewayapi.restRequestTimeout | quote }}
+      backendRequest: {{ .Values.ingress.gatewayapi.restRequestTimeout | quote }}
+  # gRPC streams -> grpc-server (long-lived, uncapped)
+  - matches:
+    - path: { type: Exact, value: /osac.public.v1.Events/Watch }
+    backendRefs:
+    - name: fulfillment-grpc-server
+      port: 8000
+    timeouts:
+      request: 0s
+  - matches:
+    - path: { type: Exact, value: /osac.private.v1.Events/Watch }
+    backendRefs:
+    - name: fulfillment-grpc-server
+      port: 8000
+    timeouts:
+      request: 0s
+  - matches:
+    - path: { type: Exact, value: /osac.public.v1.ConsoleProxy/Connect }
+    backendRefs:
+    - name: fulfillment-console-proxy
+      port: 8000
+    timeouts:
+      request: 0s
+  # gRPC unary catch-all (all services) -> grpc-server
+  - matches:
+    - path: { type: PathPrefix, value: / }
+    backendRefs:
+    - name: fulfillment-grpc-server
+      port: 8000
+    timeouts:
+      request: {{ .Values.ingress.gatewayapi.grpcUnaryRequestTimeout | quote }}
+{{- end }}

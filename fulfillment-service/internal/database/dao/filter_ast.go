@@ -14,6 +14,8 @@ specific language governing permissions and limitations under the License.
 package dao
 
 import (
+	"slices"
+
 	"github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/operators"
 
@@ -65,12 +67,7 @@ func callContainsReservedMetadataReference(call ast.CallExpr) bool {
 }
 
 func containsReservedMetadataReferenceInExprs(exprs []ast.Expr) bool {
-	for _, expr := range exprs {
-		if ContainsReservedMetadataReference(expr) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(exprs, ContainsReservedMetadataReference)
 }
 
 func mapContainsReservedMetadataReference(expression ast.MapExpr) bool {

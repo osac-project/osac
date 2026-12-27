@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -402,19 +403,20 @@ var _ = Describe("UserProvisioner", func() {
 				claims["groups"] = []any{"admins"}
 			}
 			ctx = auth.ContextWithToken(ctx, &jwt.Token{Claims: claims})
-			ctx = auth.ContextWithSubject(ctx, &auth.Subject{
+			ctx = auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
 				User: username, Tenant: auth.SystemTenant, Tenants: auth.AllTenants,
-			})
+			}), "jwt")
 			return provisioner.Provision(ctx, username, auth.SystemTenant, claims)
 		}
 
 		assertBinding := func(ctx context.Context) {
 			GinkgoHelper()
-			var userID, storedKeycloakID string
+			var userID string
+			var bindingCreated bool
 			Expect(observer.QueryRow(ctx, `
-				select id, data #>> '{status,keycloak_user_id}'
-				from users where name = $1 and tenant = 'system'`, username).Scan(&userID, &storedKeycloakID)).To(Succeed())
-			Expect(storedKeycloakID).To(Equal(keycloakID))
+				select id, coalesce((data #>> '{status,cloud_provider_admin_binding_created}')::boolean, false)
+				from users where name = $1 and tenant = 'system'`, username).Scan(&userID, &bindingCreated)).To(Succeed())
+			Expect(bindingCreated).To(BeTrue())
 
 			var roleID, roleTenant, boundUserID string
 			Expect(observer.QueryRow(ctx, `
@@ -436,6 +438,35 @@ var _ = Describe("UserProvisioner", func() {
 			Expect(userCount).To(Equal(users))
 			Expect(bindingCount).To(Equal(bindings))
 		}
+
+		It("creates the User and RoleBinding on the first admin RPC", func(ctx SpecContext) {
+			interceptor, err := auth.NewGrpcJitProvisioningInterceptor().
+				SetLogger(logger).
+				SetProvisioner(provisioner).
+				SetBootstrapAdminIssuer(broker).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			requestCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+				"preferred_username": username, "iss": broker, "sub": keycloakID,
+				"aud": auth.Audience, "groups": []any{"admins"},
+			}})
+			handlerCalled := false
+			handler := func(ctx context.Context, _ any) (any, error) {
+				handlerCalled = true
+				_, subjectPresent := auth.SubjectFromContextOK(ctx)
+				Expect(subjectPresent).To(BeFalse())
+				Expect(auth.AuthenticationMethodFromContext(ctx)).To(BeEmpty())
+				return nil, nil
+			}
+			Expect(manager.Run(requestCtx, func(txCtx context.Context) error {
+				_, err := interceptor.BootstrapUnaryServer(txCtx, nil, &grpc.UnaryServerInfo{}, handler)
+				return err
+			})).To(Succeed())
+			Expect(handlerCalled).To(BeTrue())
+			assertCounts(ctx, 1, 1)
+			assertBinding(ctx)
+		})
 
 		It("commits one User and binding across concurrent provisioning calls and a repeat", func(ctx SpecContext) {
 			run := func() error { return manager.Run(ctx, provision, true) }
@@ -479,10 +510,68 @@ var _ = Describe("UserProvisioner", func() {
 			assertBinding(ctx)
 		})
 
-		It("creates no binding when a provisioned User later joins the bootstrap group", func(ctx SpecContext) {
+		It("backfills the binding and restores bootstrap admin authorization", func(ctx SpecContext) {
 			Expect(manager.Run(ctx, provision, false)).To(Succeed())
 			assertCounts(ctx, 1, 0)
+
+			var decision *auth.AuthzDecision
+			Expect(manager.Run(ctx, func(txCtx context.Context) error {
+				if err := provision(txCtx, true); err != nil {
+					return err
+				}
+				permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
+				if err != nil {
+					return err
+				}
+				evaluator, err := auth.NewEvaluator().
+					SetUserRoleBindings(broker, database.LoadUserRoleBindings).
+					SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
+					Build()
+				if err != nil {
+					return err
+				}
+				identity := &auth.AuthContext{
+					AuthMethod:   "jwt",
+					Issuer:       broker,
+					Username:     username,
+					TokenSubject: keycloakID,
+					Organization: []any{auth.SystemTenant},
+				}
+				subject, err := evaluator.ResolveSubject(txCtx, identity, privatev1.Tenants_List_FullMethodName)
+				if err != nil {
+					return err
+				}
+				decision, err = evaluator.Evaluate(auth.ContextWithSubject(txCtx, subject), identity, privatev1.Tenants_List_FullMethodName)
+				return err
+			})).To(Succeed())
+			Expect(decision).ToNot(BeNil())
+			Expect(decision.Allowed).To(BeTrue())
+			Expect(decision.PlatformScoped).To(BeTrue())
+			assertCounts(ctx, 1, 1)
+			assertBinding(ctx)
+
+			_, err := observer.Exec(ctx, `delete from role_bindings where name like 'bootstrap-admin-%'`)
+			Expect(err).ToNot(HaveOccurred())
 			Expect(manager.Run(ctx, provision, true)).To(Succeed())
+			assertCounts(ctx, 1, 0)
+		})
+
+		It("rejects a bootstrap User with a conflicting Keycloak ID", func(ctx SpecContext) {
+			Expect(manager.Run(ctx, provision, false)).To(Succeed())
+			_, err := observer.Exec(ctx, `update users
+				set data = jsonb_set(data, '{status}', jsonb_build_object('keycloak_user_id', 'different-keycloak-id'), true)
+				where name = $1 and tenant = 'system'`, username)
+			Expect(err).ToNot(HaveOccurred())
+			var storedID string
+			Expect(observer.QueryRow(ctx, `select data #>> '{status,keycloak_user_id}'
+				from users where name = $1 and tenant = 'system'`, username).Scan(&storedID)).To(Succeed())
+			Expect(storedID).To(Equal("different-keycloak-id"))
+
+			var provisionErr error
+			Expect(manager.Run(ctx, func(txCtx context.Context) {
+				provisionErr = provision(txCtx, true)
+			})).To(Succeed())
+			Expect(status.Code(provisionErr)).To(Equal(codes.PermissionDenied))
 			assertCounts(ctx, 1, 0)
 		})
 	})

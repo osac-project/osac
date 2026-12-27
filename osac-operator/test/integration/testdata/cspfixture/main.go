@@ -88,6 +88,8 @@ type FixtureStats struct {
 	BackendsGetCalls    int32    `json:"backendsGetCalls"`
 	SecretsGetCalls     int32    `json:"secretsGetCalls"`
 	SecretsRequestedIDs []string `json:"secretsRequestedIds"`
+	CSICreateCalls      int      `json:"csiCreateCalls"`
+	CSIDeleteCalls      int      `json:"csiDeleteCalls"`
 	AAPLaunchCalls      int32    `json:"aapLaunchCalls"`
 	AAPRequests         []string `json:"aapRequests"`
 }
@@ -101,6 +103,7 @@ type fixtureServer struct {
 	expectedBearer     string
 
 	networkingProvisioningEnabled bool
+	nfsCSI                        bool
 
 	mu    sync.RWMutex
 	state FixtureState
@@ -259,6 +262,11 @@ func (a *secretsAdapter) Get(
 	a.srv.stats.SecretsRequestedIDs = append(a.srv.stats.SecretsRequestedIDs, req.GetId())
 	a.srv.mu.Unlock()
 
+	if a.srv.nfsCSI && req.GetId() == nfsPreparationName {
+		secret := nfsPreparation()
+		secret.SetData(map[string][]byte{"config.yaml": []byte(nfsPreparationBundle)})
+		return privatev1.SecretsGetResponse_builder{Object: secret}.Build(), nil
+	}
 	return nil, status.Errorf(codes.NotFound, "secret %q not found", req.GetId())
 }
 
@@ -328,6 +336,9 @@ func (s *fixtureServer) unaryAuthInterceptor(
 	handler grpc.UnaryHandler,
 ) (any, error) {
 	if strings.HasPrefix(info.FullMethod, "/grpc.health.v1.Health/") {
+		return handler(ctx, req)
+	}
+	if s.nfsCSI && strings.HasPrefix(info.FullMethod, "/csi.v1.Controller/") {
 		return handler(ctx, req)
 	}
 	md, ok := metadata.FromIncomingContext(ctx)
@@ -424,6 +435,8 @@ func (s *fixtureServer) adminAndAAPHandler() http.Handler {
 			BackendsGetCalls:    s.stats.BackendsGetCalls,
 			SecretsGetCalls:     s.stats.SecretsGetCalls,
 			SecretsRequestedIDs: append([]string(nil), s.stats.SecretsRequestedIDs...),
+			CSICreateCalls:      s.stats.CSICreateCalls,
+			CSIDeleteCalls:      s.stats.CSIDeleteCalls,
 			AAPLaunchCalls:      s.stats.AAPLaunchCalls,
 			AAPRequests:         append([]string(nil), s.stats.AAPRequests...),
 		}
@@ -493,6 +506,9 @@ func (s *fixtureServer) registerGRPCServices(server *grpc.Server) {
 	privatev1.RegisterNetworkClassesServer(server, &networkClassesAdapter{})
 	privatev1.RegisterInstallationSettingsServer(server, &installationSettingsAdapter{srv: s})
 	healthpb.RegisterHealthServer(server, health.NewServer())
+	if s.nfsCSI {
+		registerNFSCSI(server, s)
+	}
 }
 
 func main() {
@@ -517,6 +533,7 @@ func main() {
 	flag.StringVar(&httpAddr, "http-addr", ":8080", "Listen address for HTTP AAP double and admin server")
 	flag.BoolVar(&networkingProvisioningEnabled, "networking-provisioning-enabled", true,
 		"Installed operator networking provisioning mode")
+	enableNFSCSI := flag.Bool("nfs-csi", false, "Serve the synthetic NFS preparation and record CSI requests")
 	flag.StringVar(
 		&issuerURL,
 		"issuer-url",
@@ -550,6 +567,10 @@ func main() {
 		expectedBearer:     accessMarker,
 
 		networkingProvisioningEnabled: networkingProvisioningEnabled,
+		nfsCSI:                        *enableNFSCSI,
+	}
+	if srv.nfsCSI {
+		srv.state = nfsCatalog()
 	}
 
 	grpcTLSConfig := &tls.Config{

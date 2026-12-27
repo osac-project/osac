@@ -209,11 +209,10 @@ func (s *PrivateBareMetalInstanceTypesServer) Update(ctx context.Context,
 
 func (s *PrivateBareMetalInstanceTypesServer) Delete(ctx context.Context,
 	request *privatev1.BareMetalInstanceTypesDeleteRequest) (response *privatev1.BareMetalInstanceTypesDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.BareMetalInstanceTypesDeleteResponse{Object: object}
 	return
 }
 

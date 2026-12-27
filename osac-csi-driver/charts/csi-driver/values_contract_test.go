@@ -60,7 +60,7 @@ func TestDefaultVendorControllersMakeVastNFSAttachNoop(t *testing.T) {
 	raw, _ := valueObject(t, values, "controller")["vendorControllers"].(string)
 
 	routes := map[string]string{}
-	for _, pair := range strings.Split(raw, ",") {
+	for pair := range strings.SplitSeq(raw, ",") {
 		key, endpoint, _ := strings.Cut(pair, "=")
 		routes[key] = endpoint
 	}

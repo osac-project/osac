@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -61,7 +62,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 	}
 
 	// Check visibility:
-	ok, err := r.addVisibilityFilter(ctx)
+	ok, err := r.addVisibilityFilter(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		return
 	}
@@ -234,6 +235,12 @@ func (r *DeleteRequest[O]) translateError(ctx context.Context, tenant string, er
 					tenant,
 				),
 			}
+		case "subscription_models_model_id_fkey":
+			// A subscription added a reference to the model while it was
+			// being deleted.
+			return &ErrInUse{
+				Reason: "model cannot be deleted because a subscription references it",
+			}
 		default:
 			return err
 		}
@@ -265,8 +272,6 @@ func (r *DeleteResponse[O]) GetObject() O {
 // Delete creates and returns a new delete request.
 func (d *GenericDAO[O]) Delete() *DeleteRequest[O] {
 	return &DeleteRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

@@ -25,13 +25,13 @@ ordered path through this guide — and treat the rest as reference.
 **What was validated.** The container recipes in Appendix A and the
 external services themselves were exercised end-to-end on a lab deployment
 (single-node OpenShift hub plus a podman services host, October 2026,
-installer chart pin `fc7a09f`; PostgreSQL 18, Keycloak 26.6.4, OpenBao
+installer chart pin `fc7a09f`; PostgreSQL 18, Keycloak 26.8.4, OpenBao
 2.6.2, Kafka 4.2.0) — but as part of moving a live bundled deployment to
 those external services. The clean-install values-first flow this guide
 teaches uses the same chart interface and the same services, yet was
 **not** separately exercised end-to-end: prove it on a scratch install
-before relying on it in production. Two chart and service interface
-changes postdate that pin: `metering.enabled` was removed upstream —
+before relying on it in production. Two chart and service interface changes
+postdate that pin: `metering.enabled` was removed upstream —
 metering is now always deployed (§6.2) — and the Kafka pipeline moved
 from shared metering topics to per-tenant ones created by the services
 themselves (§6.1, A.5 step 9); this guide now describes the current
@@ -1885,7 +1885,7 @@ podman run -d --name keycloak-external \
   -e KC_HOSTNAME=https://<kc-host>:8443 \
   -e KC_HOSTNAME_STRICT=false \
   -e KC_HTTP_ENABLED=false \
-  quay.io/keycloak/keycloak:26.6.4 start
+  quay.io/keycloak/keycloak:26.8.4 start
 
 podman generate systemd --name keycloak-external --restart-policy=always \
   > /etc/systemd/system/container-keycloak-external.service

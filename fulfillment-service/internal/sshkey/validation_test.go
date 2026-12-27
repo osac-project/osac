@@ -36,8 +36,7 @@ func TestValidateOpenSSHPublicKey(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			err := ValidateOpenSSHPublicKey(test.key)
 			if test.wantErr {
-				var validationErr *ValidationError
-				if !errors.As(err, &validationErr) {
+				if _, ok := errors.AsType[*ValidationError](err); !ok {
 					t.Fatalf("expected ValidationError, got %v", err)
 				}
 				return
@@ -83,8 +82,7 @@ func TestValidateSSHKeySecretData(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			err := ValidateSSHKeySecretData(test.secretType, test.data)
 			if test.wantErr {
-				var validationErr *ValidationError
-				if !errors.As(err, &validationErr) {
+				if _, ok := errors.AsType[*ValidationError](err); !ok {
 					t.Fatalf("expected ValidationError, got %v", err)
 				}
 				return

@@ -1,8 +1,11 @@
 import { Alert, AlertGroup } from '@patternfly/react-core';
 
-import type { BillingAssignmentAlert } from './billingAssignment';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
+
+export type BillingAssignmentAlert =
+  | { variant: 'warning'; title: string; message: string }
+  | { variant: 'danger'; error: unknown };
 
 interface BillingAssignmentErrorAlertProps {
   alert: BillingAssignmentAlert;

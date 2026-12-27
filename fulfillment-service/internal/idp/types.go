@@ -80,6 +80,9 @@ type IdentityProvider struct {
 	// Enabled indicates whether this IdP is active
 	Enabled bool
 
+	// GroupsClaim names the upstream OIDC claim to map. An empty value disables the import.
+	GroupsClaim string
+
 	// Config contains provider-specific configuration settings.
 	// Secrets are automatically filtered by the IdP system and never returned in GET responses.
 	// Example keys:
@@ -154,7 +157,16 @@ type keycloakIdentityProvider struct {
 	InternalID  string            `json:"internalId,omitempty"`
 	ProviderID  string            `json:"providerId"`
 	Enabled     bool              `json:"enabled"`
+	TrustEmail  bool              `json:"trustEmail,omitempty"`
 	Config      map[string]string `json:"config,omitempty"` // Provider-specific configuration
+}
+
+type keycloakIdentityProviderMapper struct {
+	ID                     string            `json:"id,omitempty"`
+	Name                   string            `json:"name"`
+	IdentityProviderAlias  string            `json:"identityProviderAlias"`
+	IdentityProviderMapper string            `json:"identityProviderMapper"`
+	Config                 map[string]string `json:"config"`
 }
 
 // Conversion functions between Go-idiomatic types and Keycloak JSON types.
@@ -323,6 +335,7 @@ func toKeycloakIdentityProvider(idpProvider *IdentityProvider) *keycloakIdentity
 		DisplayName: idpProvider.DisplayName,
 		ProviderID:  idpProvider.Type,
 		Enabled:     idpProvider.Enabled,
+		TrustEmail:  true,
 		Config:      config,
 	}
 }

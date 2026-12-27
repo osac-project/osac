@@ -31,8 +31,16 @@ import (
 )
 
 var _ = Describe("System project visibility", func() {
+	type systemProjectSecretCase struct {
+		name       string
+		secretType privatev1.SecretType
+		initial    map[string][]byte
+		updated    map[string][]byte
+		immutable  bool
+	}
 	var (
 		admin                                       context.Context
+		controller                                  context.Context
 		projects                                    *ProjectsServer
 		secrets                                     *SecretsServer
 		privateSecrets                              *PrivateSecretsServer
@@ -41,16 +49,16 @@ var _ = Describe("System project visibility", func() {
 		hiddenProject, hiddenSecret, ordinarySecret string
 	)
 	tenantActor := func(tenant string, isAdmin, managed bool) context.Context {
-		actor := auth.ContextWithSubject(ctx, &auth.Subject{
+		subject := &auth.Subject{
 			User: "tenant-caller", Tenant: tenant, Tenants: collections.NewSet(tenant), ManagedServiceAccount: managed,
-		})
+		}
 		claims := jwt.MapClaims{"organization": map[string]any{
 			tenant: map[string]any{"groups": []any{"/work/system:viewers", "/system/system:managers"}},
 		}}
 		if isAdmin {
-			claims["realm_access"] = map[string]any{"roles": []any{"tenant-admin"}}
+			subject.TenantAdminTenants = []string{tenant}
 		}
-		return auth.ContextWithToken(actor, &jwt.Token{Claims: claims})
+		return auth.ContextWithToken(auth.ContextWithSubject(ctx, subject), &jwt.Token{Claims: claims})
 	}
 	createSecret := func(actor context.Context, tenant, project, name string, typ privatev1.SecretType) (*privatev1.SecretsCreateResponse, error) {
 		return privateSecrets.Create(actor, privatev1.SecretsCreateRequest_builder{
@@ -67,7 +75,7 @@ var _ = Describe("System project visibility", func() {
 		tenants, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
 		Expect(err).NotTo(HaveOccurred())
 		admin = auth.ContextWithSubject(ctx, &auth.Subject{User: "provider", Tenants: auth.AllTenants})
-		controller := auth.ContextWithSubject(ctx, &auth.Subject{
+		controller = auth.ContextWithSubject(ctx, &auth.Subject{
 			User: "service-account-osac-controller", Tenants: auth.AllTenants,
 		})
 		controller = auth.ContextWithAuthenticationMethod(controller, "jwt")
@@ -161,6 +169,18 @@ var _ = Describe("System project visibility", func() {
 		Entry("other tenant", "another-tenant", true, false, int32(0)),
 	)
 
+	It("does not let a tenant admin's type exception reveal tenant system-project Secrets", func() {
+		actor := tenantActor(testTenant, true, false)
+		filter := "this.metadata.tenant == '" + testTenant +
+			"' && this.metadata.project == 'system' && this.metadata.name == 'same-name'"
+		page, err := privateSecrets.List(actor, privatev1.SecretsListRequest_builder{
+			Filter: &filter,
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(BeZero())
+		Expect(page.GetItems()).To(BeEmpty())
+	})
+
 	It("rejects grants and contained creates before persistence", func() {
 		_, err := memberships.Create(admin, privatev1.ProjectMembershipsCreateRequest_builder{
 			Object: privatev1.ProjectMembership_builder{
@@ -173,6 +193,241 @@ var _ = Describe("System project visibility", func() {
 		_, err = createSecret(tenantActor(testTenant, true, false), "", "system", "forbidden", privatev1.SecretType_SECRET_TYPE_OPAQUE)
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		Expect(store.storeCount()).To(Equal(stores))
+	})
+
+	It("lists tenant system-project Secrets as metadata for platform admins", func() {
+		const name = "system-project-managed-secret"
+		By("creating a Secret in the tenant system project")
+		created, err := createSecret(admin, testTenant, "system", name, privatev1.SecretType_SECRET_TYPE_OPAQUE)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("listing the Secret without returning its data")
+		filter := "this.metadata.tenant == '" + testTenant + "' && this.metadata.project == 'system' && this.metadata.name == '" + name + "'"
+		page, err := privateSecrets.List(admin, privatev1.SecretsListRequest_builder{
+			Filter: new(filter),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(Equal(int32(1)))
+		Expect(page.GetItems()).To(HaveLen(1))
+		Expect(page.GetItems()[0].GetId()).To(Equal(created.GetObject().GetId()))
+		Expect(page.GetItems()[0].GetData()).To(BeEmpty())
+	})
+
+	DescribeTable("supports tenant system-project Secret management by Secret type",
+		func(tc systemProjectSecretCase) {
+			secretName := "system-type-" + tc.name
+
+			By("creating the Secret")
+			created, err := privateSecrets.Create(admin, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: testTenant, Project: "system", Name: secretName}.Build(),
+					Type:     tc.secretType,
+					Data:     tc.initial,
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred(), tc.name)
+
+			By("confirming List returns metadata only")
+			typeFilter := "this.metadata.tenant == '" + testTenant + "' && this.metadata.project == 'system' && this.metadata.name == '" + secretName + "'"
+			typePage, err := privateSecrets.List(admin, privatev1.SecretsListRequest_builder{
+				Filter: new(typeFilter),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred(), tc.name)
+			Expect(typePage.GetTotal()).To(Equal(int32(1)), tc.name)
+			Expect(typePage.GetItems()).To(HaveLen(1), tc.name)
+			Expect(typePage.GetItems()[0].GetData()).To(BeEmpty(), tc.name)
+
+			By("reading the Secret data")
+			read, err := privateSecrets.Get(admin, privatev1.SecretsGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred(), tc.name)
+			Expect(read.GetObject().GetData()).To(Equal(tc.initial), tc.name)
+
+			By("updating the Secret data")
+			_, updateErr := privateSecrets.Update(admin, privatev1.SecretsUpdateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Id:   created.GetObject().GetId(),
+					Data: tc.updated,
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+			}.Build())
+			if tc.immutable {
+				Expect(status.Code(updateErr)).To(Equal(codes.InvalidArgument), tc.name)
+			} else {
+				Expect(updateErr).NotTo(HaveOccurred(), tc.name)
+			}
+
+			By("checking the stored Secret data")
+			read, err = privateSecrets.Get(admin, privatev1.SecretsGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred(), tc.name)
+			if tc.immutable {
+				Expect(read.GetObject().GetData()).To(Equal(tc.initial), tc.name)
+			} else {
+				Expect(read.GetObject().GetData()).To(Equal(tc.updated), tc.name)
+			}
+
+			By("deleting the Secret")
+			_, err = privateSecrets.Delete(admin, privatev1.SecretsDeleteRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred(), tc.name)
+		},
+		Entry("opaque", systemProjectSecretCase{
+			name: "opaque", secretType: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			initial: map[string][]byte{"value": []byte("before")}, updated: map[string][]byte{"value": []byte("after")},
+		}),
+		Entry("pull-secret", systemProjectSecretCase{
+			name: "pull-secret", secretType: privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
+			initial: map[string][]byte{".dockerconfigjson": []byte("before")}, updated: map[string][]byte{".dockerconfigjson": []byte("after")},
+		}),
+		Entry("kubeconfig", systemProjectSecretCase{
+			name: "kubeconfig", secretType: privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+			initial: map[string][]byte{"kubeconfig": []byte("before")}, updated: map[string][]byte{"kubeconfig": []byte("after")},
+		}),
+		Entry("user-data", systemProjectSecretCase{
+			name: "user-data", secretType: privatev1.SecretType_SECRET_TYPE_USER_DATA,
+			initial: map[string][]byte{"userdata": []byte("before")}, updated: map[string][]byte{"userdata": []byte("after")},
+			immutable: true,
+		}),
+		Entry("value", systemProjectSecretCase{
+			name: "value", secretType: privatev1.SecretType_SECRET_TYPE_VALUE,
+			initial: map[string][]byte{"value": []byte("before")}, updated: map[string][]byte{"value": []byte("after")},
+		}),
+		Entry("ssh-public-key", systemProjectSecretCase{
+			name: "ssh-public-key", secretType: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			initial: map[string][]byte{"public_key": []byte(testSSHPublicKey)}, updated: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+		}),
+		Entry("service-account-credential", systemProjectSecretCase{
+			name: "service-account-credential", secretType: privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL,
+			initial: map[string][]byte{"client_secret": []byte("before")}, updated: map[string][]byte{"client_secret": []byte("after")},
+		}),
+		Entry("breakglass-credential", systemProjectSecretCase{
+			name: "breakglass-credential", secretType: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+			initial: map[string][]byte{"password": []byte("before")}, updated: map[string][]byte{"password": []byte("after")},
+		}),
+		Entry("windows-user-data", systemProjectSecretCase{
+			name: "windows-user-data", secretType: privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+			initial:   map[string][]byte{"userdata": []byte("<root>before</root>")},
+			updated:   map[string][]byte{"userdata": []byte("<root>after</root>")},
+			immutable: true,
+		}),
+	)
+
+	DescribeTable("hides tenant system-project Secrets from tenant users",
+		func(isAdmin, managed bool) {
+			actor := tenantActor(testTenant, isAdmin, managed)
+			fetchesBeforeUnauthorizedAccess := store.fetchCount()
+			ownerScopeFilter := "this.metadata.tenant == '" + testTenant + "' && this.metadata.project == 'system'"
+			protectedFilter := ownerScopeFilter + " && this.metadata.name == 'same-name'"
+
+			By("hiding the protected Secret from filtered List results")
+			page, err := privateSecrets.List(actor, privatev1.SecretsListRequest_builder{
+				Filter: new(protectedFilter),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetTotal()).To(BeZero())
+			Expect(page.GetItems()).To(BeEmpty())
+
+			By("keeping the same-name Secret in the ordinary project visible")
+			ordinaryFilter := "this.metadata.tenant == '" + testTenant + "' && this.metadata.name == 'same-name'"
+			ordinaryPage, err := privateSecrets.List(actor, privatev1.SecretsListRequest_builder{
+				Filter: new(ordinaryFilter),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ordinaryPage.GetTotal()).To(Equal(int32(1)))
+			Expect(ordinaryPage.GetItems()).To(HaveLen(1))
+			Expect(ordinaryPage.GetItems()[0].GetId()).To(Equal(ordinarySecret))
+
+			By("hiding direct Get, Update, and Delete operations")
+			_, err = privateSecrets.Get(actor, privatev1.SecretsGetRequest_builder{
+				Id: hiddenSecret,
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			_, err = privateSecrets.Update(actor, privatev1.SecretsUpdateRequest_builder{
+				Object:     privatev1.Secret_builder{Id: hiddenSecret}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			_, err = privateSecrets.Delete(actor, privatev1.SecretsDeleteRequest_builder{
+				Id: hiddenSecret,
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			By("rejecting creation before persisting data")
+			stores := store.storeCount()
+			_, err = createSecret(actor, testTenant, "system", "unauthorized-system-secret",
+				privatev1.SecretType_SECRET_TYPE_OPAQUE)
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			Expect(store.storeCount()).To(Equal(stores))
+			Expect(store.fetchCount()).To(Equal(fetchesBeforeUnauthorizedAccess))
+		},
+		Entry("tenant admin", true, false),
+		Entry("tenant member with project groups", false, false),
+	)
+
+	It("hides tenant system-project Secrets from other tenants before reading data", func() {
+		otherOwner := tenantActor("another-tenant", true, false)
+		filter := "this.metadata.tenant == '" + testTenant + "' && this.metadata.project == 'system' && this.metadata.name == 'same-name'"
+
+		By("hiding the owner tenant's system-project Secret from List")
+		page, err := privateSecrets.List(otherOwner, privatev1.SecretsListRequest_builder{
+			Filter: new(filter),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(BeZero())
+		Expect(page.GetItems()).To(BeEmpty())
+
+		By("hiding direct reads before fetching Secret data")
+		fetchesBeforeGet := store.fetchCount()
+		_, err = privateSecrets.Get(otherOwner, privatev1.SecretsGetRequest_builder{
+			Id: hiddenSecret,
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		Expect(store.fetchCount()).To(Equal(fetchesBeforeGet))
+	})
+
+	It("allows the controller to manage tenant system-project Secrets", func() {
+		By("creating a Secret")
+		created, err := createSecret(controller, testTenant, "system", "controller-system-secret",
+			privatev1.SecretType_SECRET_TYPE_OPAQUE)
+		Expect(err).NotTo(HaveOccurred())
+		controllerFilter := "this.metadata.tenant == '" + testTenant + "' && this.metadata.project == 'system' && this.metadata.name == 'controller-system-secret'"
+
+		By("listing metadata without returning Secret data")
+		page, err := privateSecrets.List(controller, privatev1.SecretsListRequest_builder{
+			Filter: new(controllerFilter),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(Equal(int32(1)))
+		Expect(page.GetItems()).To(HaveLen(1))
+		Expect(page.GetItems()[0].GetData()).To(BeEmpty())
+
+		By("reading and updating Secret data")
+		read, err := privateSecrets.Get(controller, privatev1.SecretsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read.GetObject().GetData()).To(HaveKeyWithValue("client_secret", []byte("fixture-value")))
+
+		_, err = privateSecrets.Update(controller, privatev1.SecretsUpdateRequest_builder{
+			Object: privatev1.Secret_builder{
+				Id:   created.GetObject().GetId(),
+				Data: map[string][]byte{"client_secret": []byte("updated-value")},
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+
+		By("deleting the Secret")
+		_, err = privateSecrets.Delete(controller, privatev1.SecretsDeleteRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("preserves ordinary credential access, global provider access and per-project uniqueness", func() {

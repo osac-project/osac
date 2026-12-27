@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
@@ -72,7 +73,7 @@ module.fail_json(
 """ % json.dumps(HELM_ERROR)
 
 
-def run_install_driver(tmp_path, helm_fails):
+def run_install_driver(tmp_path, helm_fails, chart_version="1.2.3"):
     modules = tmp_path / "ansible_collections/kubernetes/core/plugins/modules"
     modules.mkdir(parents=True)
     (modules / "k8s.py").write_text(K8S_STUB)
@@ -102,6 +103,7 @@ def run_install_driver(tmp_path, helm_fails):
                             "vars": {
                                 "_remote_kubeconfig": str(kubeconfig),
                                 "tenant_name": "tenant-helm",
+                                "osac_csi_driver_chart_version": chart_version,
                                 "osac_csi_driver_extra_values": {
                                     "note": EXTRA_VALUE,
                                     "longer": LONGER_VALUE,
@@ -165,6 +167,15 @@ def test_helm_success_does_not_fail_the_install(tmp_path):
 
     assert returncode == 0, errors(output)
     assert leaks(output) == 0
+
+
+@pytest.mark.parametrize("chart_version", ["", "   "])
+def test_install_fails_without_a_chart_version(tmp_path, chart_version):
+    returncode, output = run_install_driver(tmp_path, helm_fails=False, chart_version=chart_version)
+
+    assert returncode != 0
+    assert "OSAC_CSI_DRIVER_CHART_VERSION" in output
+    assert "Deploy OSAC CSI driver via Helm" not in output
 
 
 def test_helm_task_never_counts_as_failed():

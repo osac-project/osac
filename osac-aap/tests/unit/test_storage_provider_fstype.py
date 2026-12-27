@@ -28,10 +28,14 @@ def test_every_discovered_dispatch_emits_declared_protocols(tmp_path, case):
     classes = created_classes(calls)
     assert len(classes) == len(case.protocols)
     contract = CONTRACTS[case.role]
+    tier_parameter = contract.get("tier_parameter")
     tier_label = contract.get("tier_label", "osac.openshift.io/storage-tier")
     for protocol in case.protocols:
-        emitted = next(entry for entry in classes
-                       if entry["metadata"]["labels"][tier_label] == protocol)
+        emitted = next(
+            entry for entry in classes
+            if (entry["parameters"][tier_parameter] if tier_parameter
+                else entry["metadata"]["labels"][tier_label]) == protocol
+        )
         assert emitted["provisioner"] == contract.get(f"{protocol}_provisioner", contract["provisioner"])
         if protocol == "block" and "driver_chart" not in contract:
             assert emitted["parameters"][FSTYPE] == "ext4"
@@ -376,15 +380,13 @@ def file_policy_driver():
 
 
 def file_policy_class(case, protocol):
-    parameters = {"osac.tier": protocol, "tenant": "fstype-test"} if case == LOCAL else {
-        "tier": protocol, "tenant": "fstype-test",
-        "osac.openshift.io/tenant": "fstype-test", "osac.openshift.io/storage-tier": protocol,
-    }
-    labels = {"app.kubernetes.io/managed-by": "osac-aap",
-              "osac.openshift.io/tenant": "fstype-test", "osac.openshift.io/storage-tier": protocol}
-    if case != LOCAL:
-        labels.update({"osac.openshift.io/managed-by": "osac-csi-driver",
-                       "osac.openshift.io/storage-protocol": protocol})
+    if case == LOCAL:
+        parameters = {"osac.tier": protocol, "tenant": "fstype-test"}
+        labels = {"app.kubernetes.io/managed-by": "osac-aap",
+                  "osac.openshift.io/tenant": "fstype-test", "osac.openshift.io/storage-tier": protocol}
+    else:
+        parameters = {"osac.tier": protocol}
+        labels = {"osac.openshift.io/managed-by": "osac-csi-driver"}
     definition = {
         "apiVersion": "storage.k8s.io/v1", "kind": "StorageClass",
         "metadata": {"name": f"osac-fstype-test-{protocol}", "labels": labels},
@@ -407,14 +409,16 @@ def test_file_policy_routes_preserve_baseline_reapplication(tmp_path, case, file
     assert created_classes(calls) == expected
     objects = [entry for entry in json.loads((tmp_path / "create/objects.json").read_text())
                if entry["kind"] == "StorageClass"]
+    managed_by_label = "app.kubernetes.io/managed-by" if case == LOCAL else "osac.openshift.io/managed-by"
     for entry in objects:
-        entry["metadata"]["labels"]["app.kubernetes.io/managed-by"] = "stale"
+        entry["metadata"]["labels"][managed_by_label] = "stale"
     result, calls = run_provider(tmp_path / "reapply", case, existing=objects, overrides=variables)
     assert_success(result)
-    assert created_classes(calls) == expected
     assert not [call for call in calls if call.get("state") == "absent"]
-    if case != LOCAL:
-        assert not [call for call in calls if call["module"] == "k8s_info" and call["kind"] == "StorageClass"]
+    if case == LOCAL:
+        assert created_classes(calls) == expected
+    else:
+        assert created_classes(calls) == []
 
 
 @pytest.mark.parametrize("field", ["osac.tier", FSTYPE])

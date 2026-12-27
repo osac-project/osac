@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,13 +28,7 @@ func TestBuildAuthorizeURL_IncludesOrganizationScope(t *testing.T) {
 
 	wantScopes := []string{"openid", "organization"}
 	for _, s := range wantScopes {
-		found := false
-		for _, got := range splitScopes(scope) {
-			if got == s {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(splitScopes(scope), s)
 		if !found {
 			t.Errorf("scope %q not found in authorize URL scope=%q", s, scope)
 		}

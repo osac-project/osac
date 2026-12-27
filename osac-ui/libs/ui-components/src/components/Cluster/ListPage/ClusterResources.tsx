@@ -8,12 +8,12 @@ import {
   Label,
 } from '@patternfly/react-core';
 
-import { type Cluster, type ClusterVersion } from '@osac/types';
+import { type Cluster, ClusterUpgradeState, type ClusterVersion } from '@osac/types';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import { GuestOsIcon } from '../../shared/GuestOsIcon';
 import ClusterVersionLifecycleLabel from '../ClusterVersionLifecycleLabel';
-import { getActiveClusterUpgradeTarget } from './clusterDisplay';
+import { getActiveClusterUpgrade } from './clusterDisplay';
 
 interface ClusterResourcesProps {
   cluster: Cluster;
@@ -24,7 +24,9 @@ const ClusterResources = ({ cluster, clusterVersion }: ClusterResourcesProps) =>
   const { t } = useTranslation();
   const observedVersion = cluster.status?.observedVersion;
   const versionLabel = observedVersion ? `OpenShift ${observedVersion}` : '—';
-  const activeTarget = getActiveClusterUpgradeTarget(cluster);
+  const activeUpgrade = getActiveClusterUpgrade(cluster);
+  const targetVersion = activeUpgrade?.targetVersion;
+  const upgradeTimedOut = activeUpgrade?.state === ClusterUpgradeState.TIMED_OUT;
 
   const specNodeSets = cluster.spec?.nodeSets;
   const statusNodeSets = cluster.status?.nodeSets ?? {};
@@ -62,11 +64,17 @@ const ClusterResources = ({ cluster, clusterVersion }: ClusterResourcesProps) =>
             ) : null}
             <FlexItem>
               {versionLabel}
-              {observedVersion && activeTarget ? ` → ${activeTarget}` : null}
+              {targetVersion && targetVersion !== observedVersion ? ` → ${targetVersion}` : null}
             </FlexItem>
-            {observedVersion && activeTarget ? (
+            {activeUpgrade ? (
               <FlexItem>
-                <Label color="blue">{t('Upgrade in progress')}</Label>
+                {upgradeTimedOut ? (
+                  <Label status="warning" isCompact>
+                    {t('Upgrade timed out')}
+                  </Label>
+                ) : (
+                  <Label color="blue">{t('Upgrade in progress')}</Label>
+                )}
               </FlexItem>
             ) : clusterVersion ? (
               <FlexItem>

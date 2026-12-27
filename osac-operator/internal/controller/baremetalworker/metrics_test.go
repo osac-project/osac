@@ -37,11 +37,9 @@ func histogramSampleCount(vec *prometheus.HistogramVec, tenant, instanceType str
 
 func coWithWorkers(name, tenant string, workers ...v1alpha1.WorkerStatus) v1alpha1.ClusterOrder {
 	return v1alpha1.ClusterOrder{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Annotations: map[string]string{tenantAnnotationKey: tenant},
-		},
-		Status: v1alpha1.ClusterOrderStatus{Workers: workers},
+		Name:        name,
+		Annotations: map[string]string{tenantAnnotationKey: tenant},
+		Status:      v1alpha1.ClusterOrderStatus{Workers: workers},
 	}
 }
 
@@ -57,12 +55,12 @@ func coWithIntent(name, tenant string, requests []v1alpha1.NodeRequest, workers 
 // what makes it eligible for the current/ready gauges.
 func backedWorker(nodeSet, instanceType, name, id, phase string) v1alpha1.WorkerStatus {
 	return v1alpha1.WorkerStatus{
-		NodeSet:           nodeSet,
-		InstanceType:      instanceType,
-		Name:              name,
-		Kind:              workerKindBMI,
-		BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: name, ID: id},
-		Phase:             phase,
+		NodeSet:      nodeSet,
+		InstanceType: instanceType,
+		Name:         name,
+		Kind:         v1alpha1.WorkerKindBareMetalInstance,
+		Instance:     v1alpha1.WorkerInstanceReference{Name: name, ID: id},
+		Phase:        phase,
 	}
 }
 
@@ -165,7 +163,7 @@ osac_caas_worker_ready{instance_type="bm.gpu",tenant="tenant-i",worker_type="bar
 				[]v1alpha1.NodeRequest{nodeRequest("bm.large", 1)},
 				backedWorker("bm.large", "bm.large", "ready-0", "id-r0", workerPhaseReady),
 				backedWorker("bm.large", "bm.large", "retiring-0", "id-x0", workerPhaseUnbinding),
-				v1alpha1.WorkerStatus{NodeSet: "bm.large", InstanceType: "bm.large", Name: "pending-0", Kind: workerKindBMI, Phase: workerPhaseProvisioning},
+				v1alpha1.WorkerStatus{NodeSet: "bm.large", InstanceType: "bm.large", Name: "pending-0", Kind: v1alpha1.WorkerKindBareMetalInstance, Phase: workerPhaseProvisioning},
 			),
 		})
 		Expect(testutil.ToFloat64(workerReady.WithLabelValues("tenant-c", workerTypeBareMetal, "bm.large"))).To(Equal(float64(1)))

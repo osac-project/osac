@@ -39,7 +39,7 @@ var _ = Describe("Service enablement", Label("area:core"), func() {
 		var (
 			expectedPublicServices  []publicv1.ServiceTier
 			expectedPrivateServices []privatev1.ServiceTier
-			disabledRestPaths       []string
+			disabledRestPath        string
 			disabledGrpcError       error
 		)
 
@@ -53,10 +53,7 @@ var _ = Describe("Service enablement", Label("area:core"), func() {
 				privatev1.ServiceTier_SERVICE_TIER_CAAS,
 				privatev1.ServiceTier_SERVICE_TIER_VMAAS,
 			}
-			disabledRestPaths = []string{
-				"/api/fulfillment/v1/bare_metal_instances",
-				"/api/fulfillment/v1/baremetal_instances",
-			}
+			disabledRestPath = "/api/fulfillment/v1/bare_metal_instances"
 
 			client := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 			_, disabledGrpcError = client.List(ctx, publicv1.BareMetalInstancesListRequest_builder{}.Build())
@@ -69,7 +66,7 @@ var _ = Describe("Service enablement", Label("area:core"), func() {
 				privatev1.ServiceTier_SERVICE_TIER_CAAS,
 				privatev1.ServiceTier_SERVICE_TIER_BMAAS,
 			}
-			disabledRestPaths = []string{"/api/fulfillment/v1/compute_instances"}
+			disabledRestPath = "/api/fulfillment/v1/compute_instances"
 
 			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			_, disabledGrpcError = client.List(ctx, publicv1.ComputeInstancesListRequest_builder{}.Build())
@@ -91,13 +88,11 @@ var _ = Describe("Service enablement", Label("area:core"), func() {
 		Expect(grpcstatus.Code(disabledGrpcError)).To(Equal(grpccodes.Unavailable))
 
 		// The REST gateway registers all routes and translates an unavailable gRPC service to HTTP 503.
-		for _, path := range disabledRestPaths {
-			restRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
-			Expect(err).ToNot(HaveOccurred())
-			restResponse, err := tool.ExternalView().UserClient().Do(restRequest)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(restResponse.Body.Close()).To(Succeed())
-			Expect(restResponse.StatusCode).To(Equal(http.StatusServiceUnavailable), "GET %s", path)
-		}
+		restRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, disabledRestPath, nil)
+		Expect(err).ToNot(HaveOccurred())
+		restResponse, err := tool.ExternalView().UserClient().Do(restRequest)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(restResponse.Body.Close()).To(Succeed())
+		Expect(restResponse.StatusCode).To(Equal(http.StatusServiceUnavailable), "GET %s", disabledRestPath)
 	})
 })

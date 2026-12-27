@@ -17,14 +17,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -231,7 +232,7 @@ var _ = Describe("Update with FAILED state", func() {
 			Return(nil, status.Error(codes.NotFound, "project ID not found"))
 		mockProjectsClient.EXPECT().
 			List(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...interface{}) (*privatev1.ProjectsListResponse, error) {
+			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...any) (*privatev1.ProjectsListResponse, error) {
 				Expect(request.GetFilter()).To(Equal(`this.metadata.name == "legacy-project" && this.metadata.tenant == "tenant-a"`))
 				return &privatev1.ProjectsListResponse{}, nil
 			})
@@ -277,7 +278,7 @@ var _ = Describe("Update with FAILED state", func() {
 			Return(nil, status.Error(codes.NotFound, "project ID not found"))
 		mockProjectsClient.EXPECT().
 			List(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...interface{}) (*privatev1.ProjectsListResponse, error) {
+			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...any) (*privatev1.ProjectsListResponse, error) {
 				Expect(request.GetFilter()).To(Equal(`this.metadata.name == "legacy-project" && this.metadata.tenant == "tenant-a"`))
 				var items []*privatev1.Project
 				for _, project := range allProjects {
@@ -333,7 +334,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous error"),
+				Message: new("previous error"),
 				Users:   userRefs("existing-user"),
 			}.Build(),
 		}.Build()
@@ -392,7 +393,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous error"),
+				Message: new("previous error"),
 			}.Build(),
 		}.Build()
 
@@ -437,7 +438,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous transient error"),
+				Message: new("previous transient error"),
 			}.Build(),
 		}.Build()
 
@@ -483,7 +484,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous error"),
+				Message: new("previous error"),
 			}.Build(),
 		}.Build()
 
@@ -516,7 +517,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous error"),
+				Message: new("previous error"),
 			}.Build(),
 		}.Build()
 
@@ -552,7 +553,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous error"),
+				Message: new("previous error"),
 			}.Build(),
 		}.Build()
 
@@ -599,7 +600,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("previous error"),
+				Message: new("previous error"),
 			}.Build(),
 		}.Build()
 
@@ -658,7 +659,7 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 			Status: privatev1.ProjectMembershipStatus_builder{
 				State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-				Message: proto.String("Failed to sync user changes: add user user-a: failed to fetch user"),
+				Message: new("Failed to sync user changes: add user user-a: failed to fetch user"),
 				Users:   userRefs("user-a"),
 			}.Build(),
 		}.Build()
@@ -752,7 +753,7 @@ var _ = Describe("Partial success tracking", func() {
 			// user-a succeeds
 			mockUsersClient.EXPECT().
 				Get(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, req *privatev1.UsersGetRequest, _ ...interface{}) (*privatev1.UsersGetResponse, error) {
+				DoAndReturn(func(_ context.Context, req *privatev1.UsersGetRequest, _ ...any) (*privatev1.UsersGetResponse, error) {
 					if req.GetId() == "user-a" {
 						return &privatev1.UsersGetResponse{Object: userA}, nil
 					}
@@ -820,7 +821,7 @@ var _ = Describe("Partial success tracking", func() {
 			// user-b succeeds, user-c fails
 			mockUsersClient.EXPECT().
 				Get(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, req *privatev1.UsersGetRequest, _ ...interface{}) (*privatev1.UsersGetResponse, error) {
+				DoAndReturn(func(_ context.Context, req *privatev1.UsersGetRequest, _ ...any) (*privatev1.UsersGetResponse, error) {
 					if req.GetId() == "user-b" {
 						return &privatev1.UsersGetResponse{Object: userB}, nil
 					}
@@ -886,7 +887,7 @@ var _ = Describe("Partial success tracking", func() {
 			// user-b removal succeeds, user-c removal fails
 			mockUsersClient.EXPECT().
 				Get(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, req *privatev1.UsersGetRequest, _ ...interface{}) (*privatev1.UsersGetResponse, error) {
+				DoAndReturn(func(_ context.Context, req *privatev1.UsersGetRequest, _ ...any) (*privatev1.UsersGetResponse, error) {
 					if req.GetId() == "user-b" {
 						return &privatev1.UsersGetResponse{Object: userB}, nil
 					}
@@ -939,7 +940,7 @@ var _ = Describe("Partial success tracking", func() {
 				}.Build(),
 				Status: privatev1.ProjectMembershipStatus_builder{
 					State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-					Message: proto.String("Failed to sync 1 user(s): user user-b: failed to fetch user"),
+					Message: new("Failed to sync 1 user(s): user user-b: failed to fetch user"),
 					Users:   userRefs("user-a"),
 				}.Build(),
 			}.Build()
@@ -993,7 +994,7 @@ var _ = Describe("Partial success tracking", func() {
 				}.Build(),
 				Status: privatev1.ProjectMembershipStatus_builder{
 					State:   privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
-					Message: proto.String("Failed to sync 1 user(s): user user-b: failed to fetch user"),
+					Message: new("Failed to sync 1 user(s): user user-b: failed to fetch user"),
 					Users:   userRefs("user-a"),
 				}.Build(),
 			}.Build()
@@ -1318,7 +1319,7 @@ var _ = Describe("Project Group Path Building", func() {
 			}.Build()
 
 			// Mock calls up to max depth
-			for i := 0; i < MaxProjectHierarchyDepth; i++ {
+			for range MaxProjectHierarchyDepth {
 				mockProjectsClient.EXPECT().
 					Get(gomock.Any(), gomock.Any()).
 					Return(&privatev1.ProjectsGetResponse{Object: deepProject}, nil)
@@ -1692,7 +1693,7 @@ var _ = Describe("Deletion Cleanup", func() {
 			Return(nil, status.Error(codes.NotFound, "project ID not found"))
 		mockProjectsClient.EXPECT().
 			List(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...interface{}) (*privatev1.ProjectsListResponse, error) {
+			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...any) (*privatev1.ProjectsListResponse, error) {
 				Expect(request.GetFilter()).To(Equal(`this.metadata.name == "legacy-project" && this.metadata.tenant == "tenant-a"`))
 				var items []*privatev1.Project
 				for _, project := range allProjects {
@@ -1714,6 +1715,79 @@ var _ = Describe("Deletion Cleanup", func() {
 
 		task := &task{r: functionObj, membership: membership}
 		Expect(task.cleanupProjectMembership(ctx)).To(Succeed())
+	})
+
+	It("should reconcile and delete a named project membership in its own tenant", func() {
+		project := privatev1.Project_builder{
+			Id: "acme-project-id",
+			Metadata: privatev1.Metadata_builder{
+				Name:   "team-east",
+				Tenant: "acme",
+			}.Build(),
+		}.Build()
+		otherProject := privatev1.Project_builder{
+			Id: "other-project-id",
+			Metadata: privatev1.Metadata_builder{
+				Name:   "team-east",
+				Tenant: "other",
+			}.Build(),
+		}.Build()
+		membership := privatev1.ProjectMembership_builder{
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.ProjectMembershipFinalizer},
+				Project:    "team-east",
+				Tenant:     "acme",
+			}.Build(),
+			Spec: privatev1.ProjectMembershipSpec_builder{
+				Users: userRefs("user-id"),
+				Role:  privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_VIEWER,
+			}.Build(),
+			Status: privatev1.ProjectMembershipStatus_builder{
+				State: privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
+			}.Build(),
+		}.Build()
+		user := privatev1.User_builder{
+			Status: privatev1.UserStatus_builder{KeycloakUserId: "keycloak-user-id"}.Build(),
+		}.Build()
+
+		mockProjectsClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(nil, status.Error(codes.NotFound, "not a project ID")).Times(3)
+		mockProjectsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...grpc.CallOption) (*privatev1.ProjectsListResponse, error) {
+				projects := []*privatev1.Project{project, otherProject}
+				if strings.Contains(request.GetFilter(), `this.metadata.tenant == "acme"`) {
+					projects = projects[:1]
+				}
+				return privatev1.ProjectsListResponse_builder{Items: projects}.Build(), nil
+			}).Times(3)
+		mockIdpClient.EXPECT().
+			GetGroupIDByPath(gomock.Any(), "acme", "/team-east/system:viewers").
+			Return("group-id", nil).Times(2)
+		mockUsersClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.UsersGetResponse_builder{Object: user}.Build(), nil).Times(2)
+		mockIdpClient.EXPECT().
+			AddUserToGroup(gomock.Any(), "acme", "keycloak-user-id", "group-id").
+			Return(nil)
+		mockIdpClient.EXPECT().
+			RemoveUserFromGroup(gomock.Any(), "acme", "keycloak-user-id", "group-id").
+			Return(nil)
+		mockProjectsClient.EXPECT().
+			Signal(gomock.Any(), gomock.Cond(func(request *privatev1.ProjectsSignalRequest) bool {
+				return request.GetId() == project.GetId()
+			})).
+			Return(privatev1.ProjectsSignalResponse_builder{}.Build(), nil)
+
+		task := &task{r: functionObj, membership: membership}
+
+		Expect(task.update(ctx)).To(Succeed())
+		Expect(membership.GetStatus().GetState()).To(Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_READY))
+		Expect(membership.GetStatus().GetUsers()).To(Equal(userRefs("user-id")))
+
+		Expect(task.delete(ctx)).To(Succeed())
+		Expect(membership.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.ProjectMembershipFinalizer))
 	})
 
 	It("should remove users from authorization group on deletion", func() {

@@ -146,6 +146,7 @@ spec:
         - --kafka-properties-file=/etc/fulfillment-event-publisher/kafka
         - --kafka-topic-retention={{ .Values.eventPublisher.topicRetention | default "-1s" }}
         - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
+        - --kafka-notification-topic-prefix={{ .Values.global.notificationTopicPrefix | default "osac.notifications." }}
         - --ca-file=/etc/ca-bundle/bundle.pem
         {{- if $billingProvider }}
         - --billing-provider={{ $billingProvider.key }}

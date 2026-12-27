@@ -14,6 +14,8 @@ language governing permissions and limitations under the License.
 package create
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
@@ -33,6 +35,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/role"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/rolebinding"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/subnet"
@@ -44,6 +48,40 @@ import (
 )
 
 var _ = Describe("Create command", func() {
+	DescribeTable("file decoding preserves user_data_source presence",
+		func(input string, sourcePresent bool) {
+			runner := &runnerContext{}
+			objects, err := runner.decodeObjects(strings.NewReader(input))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(objects).To(HaveLen(1))
+			instance, ok := objects[0].(*publicv1.ComputeInstance)
+			Expect(ok).To(BeTrue())
+			Expect(instance.GetSpec().HasUserDataSource()).To(Equal(sourcePresent))
+			if sourcePresent {
+				source := instance.GetSpec().GetUserDataSource()
+				Expect(source.HasInline()).To(BeFalse())
+				Expect(source.GetSecret()).To(BeNil())
+			}
+		},
+		Entry("YAML explicit opt-out", `
+'@type': type.googleapis.com/osac.public.v1.ComputeInstance
+spec:
+  user_data_source: {}
+`, true),
+		Entry("YAML omitted source", `
+'@type': type.googleapis.com/osac.public.v1.ComputeInstance
+spec: {}
+`, false),
+		Entry("JSON explicit opt-out", `{
+  "@type": "type.googleapis.com/osac.public.v1.ComputeInstance",
+  "spec": {"user_data_source": {}}
+}`, true),
+		Entry("JSON omitted source", `{
+  "@type": "type.googleapis.com/osac.public.v1.ComputeInstance",
+  "spec": {}
+}`, false),
+	)
+
 	DescribeTable("Subcommand aliases",
 		func(cmdFunc func() *cobra.Command, protoMsg proto.Message) {
 			cmd := cmdFunc()
@@ -63,6 +101,8 @@ var _ = Describe("Create command", func() {
 		Entry("hub", hub.Cmd, (*privatev1.Hub)(nil)),
 		Entry("identityprovider", identityprovider.Cmd, (*publicv1.IdentityProvider)(nil)),
 		Entry("natgateway", natgateway.Cmd, (*publicv1.NATGateway)(nil)),
+		Entry("role", role.Cmd, (*publicv1.Role)(nil)),
+		Entry("rolebinding", rolebinding.Cmd, (*publicv1.RoleBinding)(nil)),
 		Entry("virtualnetwork", virtualnetwork.Cmd, (*publicv1.VirtualNetwork)(nil)),
 		Entry("workloadcluster", workloadcluster.Cmd, (*privatev1.WorkloadCluster)(nil)),
 		Entry("subnet", subnet.Cmd, (*publicv1.Subnet)(nil)),
@@ -95,6 +135,8 @@ var _ = Describe("Create command", func() {
 				"hub",
 				"identityprovider",
 				"natgateway",
+				"role",
+				"rolebinding",
 				"virtualnetwork",
 				"subnet",
 				"secret",

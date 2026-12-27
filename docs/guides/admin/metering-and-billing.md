@@ -342,10 +342,13 @@ next read starts a new one.
 ## Provider rate cards and the catalog
 
 `CatalogPricingInputs.List` reports the dimensions and values your catalog items
-offer. `ProviderRateCardItems.List` reports the provider's rate-card rows and,
-for each one, the dimension it prices. Compare the two to find billable
-dimensions the provider does not price, and provider rows that price nothing in
-your catalog.
+offer. `ProviderRateCardItems.List` reports supported rows from current provider
+rate cards and, for each one, the dimension it prices. Omit `service` to include
+all provider services, and omit `currency_code` to include all currencies. The
+returned rows carry both the provider service name and currency, so clients can
+derive a currency selector from the rows without a separate currency request.
+Compare the two lists to find billable dimensions the provider does not price,
+and provider rows that price nothing in your catalog.
 
 The dimension names are the pairing key, and they must match exactly: a row's
 `dimension` and its conditions use the same names your catalog uses, such as
@@ -363,3 +366,12 @@ several conditions on one repeated field, such as `additional_disk_size_gib` and
 `additional_storage_tier`, must have all of them on the same disk, and likewise
 on the same node set. An item whose policy lets a tenant add any disk or node set
 matches anyway, because every such combination is requestable.
+
+Rows from provider services without an OSAC catalog mapping are still returned
+with empty `catalog_item_matches`. Provider dimension names that differ from
+OSAC's vocabulary are also returned for comparison; names alone do not determine
+catalog matches, which are computed from the row's service and conditions. Rows
+that cannot be represented by the API's current
+provider-neutral rate shape (for example, tiered or flat-rate rows, or rows with
+an unknown priceable-attribute ID) remain omitted and are counted in the
+`osac_fulfillment_billing_rate_card_items_unsupported_total` metric.

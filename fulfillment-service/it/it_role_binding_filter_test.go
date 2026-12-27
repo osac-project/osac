@@ -43,10 +43,10 @@ var _ = Describe("RoleBinding subject filters", Label("area:core"), func() {
 		privateBindings := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
 		users := privatev1.NewUsersClient(tool.InternalView().AdminConn())
 		username := "filter-" + uuid.New()[24:]
-		userID, keycloakID := createRoleBindingTestUser(ctx, users, username,
+		userID, _ := createRoleBindingTestUser(ctx, users, username,
 			privatev1.Metadata_builder{Name: username, Tenant: usersGroup}.Build())
 		Expect(tool.ensureUserInOrg(ctx, username, usersGroup)).To(Succeed())
-		assignKeycloakRealmRole(ctx, keycloakID, getOrCreateKeycloakTenantAdminRole(ctx))
+		createReaderRoleBinding(ctx, userID, usersGroup, "tenant-admin")
 		identity, err := metadataIdentityForExistingUser(ctx, username, usersPassword, usersGroup)
 		Expect(err).ToNot(HaveOccurred())
 		bindings := publicv1.NewRoleBindingsClient(identity.Conn)

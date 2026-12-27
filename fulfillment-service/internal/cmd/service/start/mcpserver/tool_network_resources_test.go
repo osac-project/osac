@@ -270,8 +270,8 @@ var _ = Describe("handleCreateNetworkResource", func() {
 			VirtualNetworkID: "virtual-network-1",
 			IngressRules: []NetworkSecurityRuleInput{{
 				Protocol: "tcp",
-				PortFrom: int32Pointer(22),
-				PortTo:   int32Pointer(22),
+				PortFrom: new(int32(22)),
+				PortTo:   new(int32(22)),
 				IPv4Cidr: "192.168.0.0/24",
 			}},
 			EgressRules: []NetworkSecurityRuleInput{{
@@ -437,10 +437,10 @@ var _ = Describe("handleCreateNetworkResource", func() {
 		Entry("unsupported protocol", NetworkSecurityRuleInput{Protocol: "sctp", IPv4Cidr: "0.0.0.0/0"}),
 		Entry("missing TCP ports", NetworkSecurityRuleInput{Protocol: "tcp", IPv4Cidr: "0.0.0.0/0"}),
 		Entry("ports on ICMP", NetworkSecurityRuleInput{
-			Protocol: "icmp", PortFrom: int32Pointer(1), PortTo: int32Pointer(1), IPv4Cidr: "0.0.0.0/0",
+			Protocol: "icmp", PortFrom: new(int32(1)), PortTo: new(int32(1)), IPv4Cidr: "0.0.0.0/0",
 		}),
 		Entry("invalid port range", NetworkSecurityRuleInput{
-			Protocol: "tcp", PortFrom: int32Pointer(100), PortTo: int32Pointer(22), IPv4Cidr: "0.0.0.0/0",
+			Protocol: "tcp", PortFrom: new(int32(100)), PortTo: new(int32(22)), IPv4Cidr: "0.0.0.0/0",
 		}),
 		Entry("invalid rule CIDR", NetworkSecurityRuleInput{Protocol: "all", IPv4Cidr: "2001:db8::/32"}),
 	)

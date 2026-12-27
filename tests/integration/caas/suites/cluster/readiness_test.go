@@ -38,7 +38,7 @@ func (s *clusterFixture) checkWorkerIdentities(ctx context.Context, g Gomega, or
 	for _, worker := range order.Status.Workers {
 		saved := s.workers[worker.Name]
 		g.Expect(saved).NotTo(BeNil(), "original worker slot must remain present")
-		g.Expect(worker.BareMetalInstance.ID).
+		g.Expect(worker.Instance.ID).
 			To(Equal(saved.instance.GetLabels()["osac.openshift.io/baremetalinstance-uuid"]))
 	}
 

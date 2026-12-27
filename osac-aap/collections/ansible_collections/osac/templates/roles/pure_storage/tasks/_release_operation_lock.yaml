@@ -1,0 +1,51 @@
+---
+# Release the tenant/backend operation lock, but only while this run still
+# holds it: a lock taken over as stale must not be deleted by the run it
+# replaced.
+#
+# Requires: _pure_operation_lock_held, _pure_operation_lease_name,
+#           _pure_operation_run_id, tenant_name, _pure_backend_id,
+#           pure_storage_config_namespace
+# Clears:   _pure_operation_lock_held
+
+- name: Read the operation lock before releasing it
+  when: _pure_operation_lock_held | default(false) | bool
+  kubernetes.core.k8s_info:
+    api_version: coordination.k8s.io/v1
+    kind: Lease
+    name: "{{ _pure_operation_lease_name }}"
+    namespace: "{{ pure_storage_config_namespace }}"
+  register: _pure_operation_lock_release_check
+  module_defaults:
+    kubernetes.core.k8s_info:
+      kubeconfig: "{{ none }}"
+
+- name: Release the operation lock this run holds
+  when:
+    - _pure_operation_lock_held | default(false) | bool
+    - _pure_operation_lock_release_check.resources | default([]) | length > 0
+    - >-
+      (_pure_operation_lock_release_check.resources[0].spec.holderIdentity | default('')
+       == (tenant_name ~ '/' ~ _pure_backend_id ~ '/' ~ _pure_operation_run_id))
+  kubernetes.core.k8s:
+    state: absent
+    api_version: coordination.k8s.io/v1
+    kind: Lease
+    name: "{{ _pure_operation_lease_name }}"
+    namespace: "{{ pure_storage_config_namespace }}"
+    delete_options:
+      preconditions:
+        uid: "{{ _pure_operation_lock_release_check.resources[0].metadata.uid }}"
+        resourceVersion: "{{ _pure_operation_lock_release_check.resources[0].metadata.resourceVersion }}"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: "{{ none }}"
+  ignore_errors: true  # noqa: ignore-errors
+
+- name: Forget the operation lock state
+  ansible.builtin.set_fact:
+    _pure_operation_lock_held: false
+    _pure_operation_lock_attempt: {}
+    _pure_operation_lock_existing: {}
+    _pure_operation_lock_release_check: {}
+    _pure_operation_lock_stale: false

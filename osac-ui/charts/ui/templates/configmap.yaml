@@ -7,7 +7,7 @@ metadata:
     {{- include "osac.standardLabels" . | nindent 4 }}
 data:
   LOG_LEVEL: {{ .Values.log.level | quote }}
-  FULFILLMENT_API_URL: {{ .Values.api.fulfillment.url | quote }}
+  FULFILLMENT_API_URL: {{ include "osac-ui.fulfillmentApiUrl" . | quote }}
   FULFILLMENT_TLS_CA_FILE: "/etc/osac-ui/tls/api/bundle.pem"
   OIDC_TLS_CA_FILE: "/etc/osac-ui/tls/auth/bundle.pem"
   OIDC_CLIENT_ID: {{ .Values.auth.oidcClientId | quote }}

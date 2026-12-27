@@ -600,8 +600,7 @@ func (r *request[O]) recordOpDuration(op opType, start time.Time, err error) {
 	if r.dao.opDurationMetric != nil {
 		code := ""
 		if err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 				code = pgErr.Code
 			}
 		}

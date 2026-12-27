@@ -1,6 +1,8 @@
 {{- if eq (.Values.global.networking.fabricManager | default "") "agentless_net" }}
 {{/* AgentlessNet is a provider-owned Fabric Manager, registered in the same
-format as Netris under the network manager contract. */}}
+format as Netris under the network manager contract. It is immutable: a release
+that changes the data needs the ConfigMap deleted before the upgrade, and the
+upgrade recreates it; see the install guide. */}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,5 +15,5 @@ immutable: true
 data:
   name: agentless_net
   ansible_role: osac.templates.agentless_net
-  capabilities: security_group_icmp
+  capabilities: security_group_icmp,security_group_physical_noop
 {{- end }}

@@ -29,11 +29,11 @@ import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import { diskImageListRequestFilter } from './disk-image';
 import DiskImageCard from './DiskImageCard';
 import DiskImageTable from './DiskImageTable';
 import { diskImageFieldIds } from './fieldIds';
 import { useListResource } from '../../api/use-resource';
-import { diskImageListRequestFilter } from '../../api/v1/disk-image';
 import { SEARCH_PARAM, useArrayPageFilter, usePageFilter } from '../../hooks/use-page-filter';
 import ListPage from '../Page/ListPage';
 import ListPageBody from '../Page/ListPageBody';

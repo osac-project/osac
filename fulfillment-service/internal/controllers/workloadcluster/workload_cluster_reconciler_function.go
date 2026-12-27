@@ -28,8 +28,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -160,13 +160,11 @@ func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace s
 	err := client.Get(ctx, key, cr)
 	if apierrors.IsNotFound(err) {
 		cr = &osacv1alpha1.WorkloadCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        registration.GetId(),
-				Namespace:   namespace,
-				Labels:      workloadClusterLabels(registration),
-				Annotations: workloadClusterAnnotations(registration),
-			},
-			Spec: workloadClusterSpec(registration.GetSpec()),
+			Name:        registration.GetId(),
+			Namespace:   namespace,
+			Labels:      workloadClusterLabels(registration),
+			Annotations: workloadClusterAnnotations(registration),
+			Spec:        workloadClusterSpec(registration.GetSpec(), workloadClusterProjectionName(registration)),
 		}
 		if err := client.Create(ctx, cr); err != nil {
 			return fmt.Errorf("create WorkloadCluster CR: %w", err)
@@ -177,7 +175,7 @@ func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace s
 		updated := cr.DeepCopy()
 		updated.Labels = workloadClusterLabels(registration)
 		updated.Annotations = workloadClusterAnnotations(registration)
-		updated.Spec = workloadClusterSpec(registration.GetSpec())
+		updated.Spec = workloadClusterSpec(registration.GetSpec(), workloadClusterProjectionName(registration))
 		objectChanged := !maps.Equal(cr.Labels, updated.Labels) || !maps.Equal(cr.Annotations, updated.Annotations) ||
 			!reflect.DeepEqual(cr.Spec, updated.Spec)
 		if objectChanged {
@@ -189,6 +187,13 @@ func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace s
 	// Status is observed and written by the Hub operator, then fed back to
 	// Fulfillment. Projecting the stored status here would race that writer.
 	return nil
+}
+
+func workloadClusterProjectionName(registration *privatev1.WorkloadCluster) string {
+	if name := registration.GetMetadata().GetName(); name != "" {
+		return name
+	}
+	return registration.GetId()
 }
 
 func workloadClusterLabels(registration *privatev1.WorkloadCluster) map[string]string {
@@ -205,9 +210,7 @@ func workloadClusterAnnotations(registration *privatev1.WorkloadCluster) map[str
 	if result == nil {
 		result = map[string]string{}
 	}
-	for key, value := range controllers.AutomaticCRAnnotations(registration.GetMetadata()) {
-		result[key] = value
-	}
+	maps.Copy(result, controllers.AutomaticCRAnnotations(registration.GetMetadata()))
 	delete(result, labelFeedbackRequestAnnotation)
 	if registration.GetSpec().HasMaasSpokeConfig() {
 		for _, condition := range registration.GetStatus().GetConditions() {
@@ -222,7 +225,7 @@ func workloadClusterAnnotations(registration *privatev1.WorkloadCluster) map[str
 	return result
 }
 
-func workloadClusterSpec(spec *privatev1.WorkloadClusterSpec) osacv1alpha1.WorkloadClusterSpec {
+func workloadClusterSpec(spec *privatev1.WorkloadClusterSpec, registrationName string) osacv1alpha1.WorkloadClusterSpec {
 	result := osacv1alpha1.WorkloadClusterSpec{SourceHub: spec.GetSourceHub().GetId()}
 	if spec.GetSecret() != nil {
 		result.Secret = spec.GetSecret().GetId()
@@ -240,22 +243,28 @@ func workloadClusterSpec(spec *privatev1.WorkloadClusterSpec) osacv1alpha1.Workl
 		}
 	}
 	if config := spec.GetMaasHubConfig(); config != nil {
-		result.MaasHubConfig = &osacv1alpha1.MaasHubConfig{Namespace: config.GetNamespace()}
+		result.MaasHubConfig = &osacv1alpha1.MaasHubConfig{}
 	}
 	if config := spec.GetMaasSpokeConfig(); config != nil {
-		role := osacv1alpha1.AIGridRoleInference
-		switch config.GetRole() {
-		case privatev1.AIGridRole_AI_GRID_ROLE_INGRESS:
-			role = osacv1alpha1.AIGridRoleIngress
-		case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
-			role = osacv1alpha1.AIGridRoleCombined
-		}
 		result.MaasSpokeConfig = &osacv1alpha1.MaasSpokeConfig{
-			Role: role, ManagedClusterName: config.GetManagedClusterName(), AutoDiscovered: config.GetAutoDiscovered(),
-			ManagedClusterLabels: maps.Clone(config.GetManagedClusterLabels()),
+			AutoDiscovered: config.GetAutoDiscovered(),
 		}
 		if config.GetMaasHub() != nil {
 			result.MaasSpokeConfig.MaasHub = config.GetMaasHub().GetId()
+		}
+		if managed := config.GetManagedCluster(); managed != nil {
+			name := managed.GetName()
+			if name == "" {
+				// Match the operator's fallback target and the database's uniqueness key.
+				name = registrationName
+			}
+			result.MaasSpokeConfig.ManagedCluster = &osacv1alpha1.MaasManagedClusterConfig{
+				Name: name, Labels: maps.Clone(managed.GetLabels()),
+				Annotations: maps.Clone(managed.GetAnnotations()),
+			}
+			if managed.HasHubAcceptsClient() {
+				result.MaasSpokeConfig.ManagedCluster.HubAcceptsClient = ptr.To(managed.GetHubAcceptsClient())
+			}
 		}
 	}
 	return result

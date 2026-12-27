@@ -96,12 +96,12 @@ var _ = Describe("Whoami command execution", func() {
 			"exp":      time.Now().Add(1 * time.Hour).Unix(),
 		}
 		if organization != "" {
-			claims["organization"] = map[string]interface{}{
-				organization: map[string]interface{}{},
+			claims["organization"] = map[string]any{
+				organization: map[string]any{},
 			}
 		}
 		if len(roles) > 0 {
-			claims["realm_access"] = map[string]interface{}{
+			claims["realm_access"] = map[string]any{
 				"roles": roles,
 			}
 		}

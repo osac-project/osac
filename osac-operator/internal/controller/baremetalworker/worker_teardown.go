@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -56,13 +57,18 @@ func (r *Reconciler) handleClusterDeletion(ctx context.Context, co *v1alpha1.Clu
 	if !controllerutil.ContainsFinalizer(co, bmWorkerFinalizer) {
 		return ctrl.Result{}, nil
 	}
+	if co.Spec.SupportsAutomaticCaaSEndpoints && !apimeta.IsStatusConditionTrue(co.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) {
+		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
+	}
 	log := ctrllog.FromContext(ctx)
 	log.Info("handling cluster deletion", "clusterOrder", co.Name)
 
 	workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
 	changed := false
+	// Mark every saved worker for teardown before cleanup removes an Agent or instance.
 	for i := range workers {
-		if workers[i].Kind != workerKindBMI || workers[i].Phase == workerPhaseUnbinding || workers[i].Phase == workerPhaseDeleting {
+		if workers[i].Phase == workerPhaseUnbinding || workers[i].Phase == workerPhaseDeleting {
 			continue
 		}
 		workers[i].Phase = workerPhaseUnbinding
@@ -80,9 +86,9 @@ func (r *Reconciler) handleClusterDeletion(ctx context.Context, co *v1alpha1.Clu
 		return workerBoundaryRequeue(), nil
 	}
 
-	// CAP-Agent must unbind the Agent and release its Machine pre-terminate hook
-	// before BMaaS tears down the host. Agents that never registered proceed to
-	// Deleting immediately; bound Agents are deleted only after unbinding.
+	// CAP-Agent detaches bound Agents and releases their Machine pre-terminate
+	// hooks before provider deletion. Workers with no associated Agent can
+	// proceed to instance deletion.
 	workers = r.reconcileTeardownWorkers(ctx, co, workers)
 
 	if !workerSlicesEqual(co.Status.Workers, workers) {
@@ -155,7 +161,7 @@ func (r *Reconciler) reconcileTeardownWorkers(ctx context.Context, co *v1alpha1.
 			kept = append(kept, w)
 			continue
 		}
-		r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerDeleted, "ConfirmDeletion", "worker %s removed after Agent and BMI %s deletion confirmed", w.Name, w.BareMetalInstance.ID)
+		r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerDeleted, "ConfirmDeletion", "worker %s removed after Agent and instance %s deletion confirmed", w.Name, w.Instance.ID)
 	}
 	return kept
 }

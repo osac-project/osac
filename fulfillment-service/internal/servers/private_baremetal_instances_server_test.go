@@ -1243,7 +1243,7 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("creates with a registered SSH key and persists only its canonical reference", func() {
+		DescribeTable("creates with a registered SSH key and persists only its canonical reference", func(explicitNone bool) {
 			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
 				Metadata: privatev1.Metadata_builder{
 					Name:   fmt.Sprintf("bmaas-ssh-key-%s", uuid.NewString()[:8]),
@@ -1254,13 +1254,18 @@ var _ = Describe("Private bare metal instances server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
+			var source *privatev1.UserDataSource
+			if explicitNone {
+				source = &privatev1.UserDataSource{}
+			}
 			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						CatalogItem: privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
-						DiskImage:   privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
-						SshKey:      privatev1.SecretReference_builder{Name: secret.GetObject().GetMetadata().GetName()}.Build(),
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						SshKey:         privatev1.SecretReference_builder{Name: secret.GetObject().GetMetadata().GetName()}.Build(),
+						UserDataSource: source,
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1272,7 +1277,11 @@ var _ = Describe("Private bare metal instances server", func() {
 			encoded, err := protojson.Marshal(response.GetObject())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(encoded)).NotTo(ContainSubstring(testSSHPublicKey))
-		})
+			Expect(proto.Equal(response.GetObject().GetSpec().GetUserDataSource(), source)).To(BeTrue())
+		},
+			Entry("omitted user data", false),
+			Entry("explicitly empty user data", true),
+		)
 
 		It("fetches Vault-backed registered SSH keys before persistence", func() {
 			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
@@ -1492,14 +1501,16 @@ var _ = Describe("Private bare metal instances server", func() {
 			Entry("empty public key", privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, nil),
 		)
 
-		It("Rejects create when neither ssh_public_key nor user_data is provided", func() {
+		DescribeTable("rejects create without an authentication method", func(source *privatev1.UserDataSource) {
 			_, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 					}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						CatalogItem: privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						UserDataSource: source,
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1507,8 +1518,15 @@ var _ = Describe("Private bare metal instances server", func() {
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(status.Message()).To(ContainSubstring("at least one authentication method"))
-		})
+			Expect(status.Message()).To(And(
+				ContainSubstring("spec.ssh_key"),
+				ContainSubstring("spec.user_data_source.inline"),
+				ContainSubstring("spec.user_data_source.secret"),
+			))
+		},
+			Entry("omitted user data", nil),
+			Entry("explicitly empty user data", &privatev1.UserDataSource{}),
+		)
 
 		It("Rejects PATCH that changes catalog_item", func() {
 			createResponse, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
@@ -2513,7 +2531,11 @@ var _ = Describe("Private bare metal instances server", func() {
 		})
 
 		It("leaves automatic attachment creation to the ready BareMetalInstance reconciler and cleans up an unattached ExternalIP", func() {
-			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "baremetal-auto-ip-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			response, err := server.Create(actorContext, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-%s", uuid.NewString()[:8])}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
@@ -2537,6 +2559,17 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(eipList.GetItems()[0].GetSpec().GetPool().GetTenant()).To(Equal(auth.SharedTenant))
 			Expect(eipList.GetItems()[0].GetMetadata().GetAnnotations()[ownerReferenceAnnotation]).To(Equal(bmiID))
 			Expect(eipList.GetItems()[0].GetMetadata().GetAnnotations()["osac.openshift.io/tenant"]).To(Equal(testTenant))
+			eip := eipList.GetItems()[0]
+			eipActors := queryChangeActors(ctx, "external_ips", "INSERT", eip.GetId())
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(MatchJSON(
+				`{"service_account":{"name":"baremetal-auto-ip-actor","tenant":"test-tenant"}}`,
+			))
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", eip.GetSpec().GetPool().GetId())
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(MatchJSON(
+				`{"service_account":{"name":"baremetal-auto-ip-actor","tenant":"test-tenant"}}`,
+			))
 
 			eiaDao, err := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -2549,6 +2582,72 @@ var _ = Describe("Private bare metal instances server", func() {
 			eipList, err = eipDao.List().SetFilter(filter).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(eipList.GetItems()).To(BeEmpty())
+		})
+
+		It("attributes automatic attachment cleanup to the BareMetalInstance delete actor", func() {
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "baremetal-eip-cleanup-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			response, err := server.Create(actorContext, privatev1.BareMetalInstancesCreateRequest_builder{
+				Object: privatev1.BareMetalInstance_builder{
+					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("cleanup-%s", uuid.NewString()[:8])}.Build(),
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						DiskImage:                privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						CatalogItem:              privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						UserDataSource:           privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						AutoExternalIpAttachment: proto.Bool(true),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			bmiID := response.GetObject().GetId()
+
+			eips, err := server.externalIPDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, bmiID,
+			)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(HaveLen(1))
+			eip := eips.GetItems()[0]
+
+			attachment, err := server.externalIPAttachmentDao.Create().SetObject(privatev1.ExternalIPAttachment_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:    fmt.Sprintf("cleanup-%s", uuid.NewString()[:8]),
+					Tenant:  testTenant,
+					Creator: systemCreator,
+					Labels: map[string]string{
+						autoCreatedLabel:     "true",
+						autoCreatedForLabel:  bmiID,
+						autoCreatedKindLabel: "bare_metal_instance",
+					},
+					Annotations: map[string]string{
+						ownerReferenceAnnotation: bmiID,
+						tenantAnnotation:         testTenant,
+					},
+				}.Build(),
+				Spec: privatev1.ExternalIPAttachmentSpec_builder{
+					ExternalIp:        privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+					BaremetalInstance: privatev1.BareMetalInstanceLocalReference_builder{Id: bmiID}.Build(),
+				}.Build(),
+				Status: privatev1.ExternalIPAttachmentStatus_builder{
+					State: privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_PENDING,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Delete(actorContext, privatev1.BareMetalInstancesDeleteRequest_builder{Id: bmiID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			expectedActor := `{"service_account":{"name":"baremetal-eip-cleanup-actor","tenant":"test-tenant"}}`
+			attachmentActors := queryChangeActors(ctx, "external_ip_attachments", "UPDATE", attachment.GetObject().GetId())
+			Expect(attachmentActors).ToNot(BeEmpty())
+			for _, actor := range attachmentActors {
+				Expect(actor).To(MatchJSON(expectedActor))
+			}
+			externalIPActors := queryChangeActors(ctx, "external_ips", "UPDATE", eip.GetId())
+			Expect(externalIPActors).ToNot(BeEmpty())
+			for _, actor := range externalIPActors {
+				Expect(actor).To(MatchJSON(expectedActor))
+			}
 		})
 
 		It("Rejects PATCH that changes auto_external_ip_attachment", func() {

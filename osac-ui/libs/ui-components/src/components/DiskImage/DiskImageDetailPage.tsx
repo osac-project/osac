@@ -114,6 +114,7 @@ const DiskImageDetailActions = ({ diskImage, onDeleted }: DiskImageDetailActions
 const sourceTypeLabels = (t: TFunction): Record<SourceType, string> => ({
   [SourceType.UNSPECIFIED]: t('Unspecified'),
   [SourceType.REGISTRY]: t('Registry'),
+  [SourceType.HTTP_URL]: t('HTTP URL'),
 });
 
 const DiskImageDetailPage = () => {

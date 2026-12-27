@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -70,8 +69,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	matched, err := lookup.FindScoped(ctx, ref, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
 		resp, err := client.List(ctx, publicv1.DiskImagesListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe disk image: %w", err)

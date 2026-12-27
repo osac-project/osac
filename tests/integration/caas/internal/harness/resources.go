@@ -15,6 +15,7 @@ import (
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 )
 
@@ -31,7 +32,7 @@ func apiScheme() (*runtime.Scheme, error) {
 	for _, add := range []func(*runtime.Scheme) error{
 		corev1.AddToScheme, metal3v1.AddToScheme, assistedv1.AddToScheme, installv1.AddToScheme,
 		agentv1.AddToScheme, hivev1.AddToScheme, hypershiftv1.AddToScheme, capiv1.AddToScheme,
-		bmfv1.AddToScheme, osacv1.AddToScheme, routev1.AddToScheme,
+		bmfv1.AddToScheme, osacv1.AddToScheme, routev1.AddToScheme, kubevirtv1.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {
 			return nil, err

@@ -37,7 +37,7 @@ var allowedMCPWriteDiagnosticKeys = map[string]struct{}{
 
 func decodeMCPWriteDiagnostics(logs *bytes.Buffer) []mcpWriteDiagnostic {
 	var diagnostics []mcpWriteDiagnostic
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
 		if line == "" {
 			continue
 		}
@@ -140,7 +140,7 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 
 		updatedProject, err := callMCPTool[mcpserver.ProjectOutput](ctx, session, "update_project", mcpserver.UpdateProjectInput{
 			ID:    createdProject.ID,
-			Title: projectStringPointer("Updated private model-context title"),
+			Title: new("Updated private model-context title"),
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updatedProject.RequestID).ToNot(BeEmpty())
@@ -288,7 +288,7 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 		Expect(initialProject.GetObject().GetMetadata().GetCreator()).To(Equal(creatorID))
 
 		secondWriterUsername := sshKeyProjectOwnerUsername
-		grantMCPDiscoveryTenantAdmin(ctx, secondWriterUsername)
+		grantMCPDiscoveryTenantAdmin(ctx, secondWriterUsername, usersGroup)
 		secondWriterTokenSource, err := tool.makeKeycloakTokenSource(
 			ctx, secondWriterUsername, usersPassword,
 		)
@@ -303,7 +303,7 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 		secondWriterUpdate, err := callMCPTool[mcpserver.ProjectOutput](
 			ctx, secondWriterSession, "update_project", mcpserver.UpdateProjectInput{
 				ID:    createdProject.ID,
-				Title: projectStringPointer("Second writer updated title"),
+				Title: new("Second writer updated title"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -327,7 +327,7 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 		replacementUpdate, err := callMCPTool[mcpserver.ProjectOutput](
 			ctx, replacementSession, "update_project", mcpserver.UpdateProjectInput{
 				ID:    createdProject.ID,
-				Title: projectStringPointer("Replacement instance updated title"),
+				Title: new("Replacement instance updated title"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -407,7 +407,7 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 		)
 		_, err = callMCPTool[mcpserver.ProjectOutput](ctx, benSession, "update_project", mcpserver.UpdateProjectInput{
 			ID:    createdProject.ID,
-			Title: projectStringPointer("Rejected cross-tenant title"),
+			Title: new("Rejected cross-tenant title"),
 		})
 		deniedRequestID := mcpWriteErrorRequestID(err, "authorization", "PermissionDenied")
 

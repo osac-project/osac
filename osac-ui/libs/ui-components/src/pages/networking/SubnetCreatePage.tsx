@@ -23,12 +23,6 @@ import {
   useListAllResources,
   useListResource,
 } from '@osac/ui-components/api/use-resource';
-import {
-  VIRTUAL_NETWORK_READY_LIST_FILTER,
-  resourceDisplayName,
-  tenantDefaultSubnetFilter,
-  virtualNetworkScopeFilter,
-} from '@osac/ui-components/api/v1/networking';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
 import {
   FieldValidationProvider,
@@ -41,6 +35,12 @@ import {
   type ResourceSelectValue,
   emptyResourceSelectValue,
 } from '@osac/ui-components/components/Form/ResourceSelectField';
+import {
+  VIRTUAL_NETWORK_READY_LIST_FILTER,
+  resourceDisplayName,
+  tenantDefaultSubnetFilter,
+  virtualNetworkScopeFilter,
+} from '@osac/ui-components/components/networking/networking';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';

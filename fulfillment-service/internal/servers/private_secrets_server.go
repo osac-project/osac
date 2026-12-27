@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -232,7 +233,19 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 	}
 
 	prepareCandidate := func(candidateCtx context.Context, _ *privatev1.Secret, candidate *privatev1.Secret) error {
-		if candidate.GetMetadata().GetTenant() != auth.SharedTenant ||
+		metadata := candidate.GetMetadata()
+		if err := checkProtectedSecretTenant(candidateCtx, metadata); err != nil {
+			return err
+		}
+		if authErr := s.authorizeProtectedSecret(candidateCtx, candidate, true); authErr != nil {
+			return authErr
+		}
+		if requiresVaultSecretBackend(metadata.GetTenant(), metadata.GetProject()) &&
+			candidate.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_VAULT {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"Secrets in tenant %q project %q must use the Vault backend", metadata.GetTenant(), metadata.GetProject())
+		}
+		if metadata.GetTenant() != auth.SharedTenant ||
 			candidate.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
 			return nil
 		}
@@ -250,11 +263,6 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 		created := response.GetObject()
 		if authErr := s.authorizePlatformSecretManagement(opCtx, created); authErr != nil {
 			return authErr
-		}
-		if tenant := created.GetMetadata().GetTenant(); tenant == auth.SharedTenant || tenant == auth.SystemTenant {
-			if created.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_VAULT {
-				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s Secrets must use the Vault backend", tenant)
-			}
 		}
 		if !persistInVault || isDryRun(opCtx) {
 			return nil
@@ -274,6 +282,11 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 		response = nil
 	}
 	return
+}
+
+func requiresVaultSecretBackend(tenant, project string) bool {
+	return tenant == auth.SharedTenant || tenant == auth.SystemTenant ||
+		auth.IsInReservedSystemProjectScope(tenant, project)
 }
 
 func (s *PrivateSecretsServer) Update(ctx context.Context,
@@ -300,18 +313,19 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 		return
 	}
 
+	genericRequest := request
 	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		if err = validateSecretDataMask(request.GetUpdateMask()); err != nil {
 			return
 		}
-	}
-
-	genericRequest := request
-	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		genericRequest = vaultSecretUpdateRequest(request)
 	}
 
 	update := func(opCtx context.Context) error {
+		if err := checkProtectedSecretTenant(opCtx, existingSecret.GetMetadata()); err != nil {
+			return err
+		}
+
 		var (
 			storeInVault bool
 			mergedData   map[string][]byte
@@ -442,11 +456,10 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 		return
 	}
 
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.SecretsDeleteResponse{Object: object}
 
 	if obj != nil && obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		tenant := obj.GetMetadata().GetTenant()
@@ -495,11 +508,15 @@ func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bo
 	return assignable.Universal(), nil
 }
 
-func (s *PrivateSecretsServer) canReadProtectedSecrets(ctx context.Context) (bool, error) {
+func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (bool, error) {
 	if auth.IsAAPSecretReader(ctx) {
 		return false, nil
 	}
-	if auth.IsTenantAdmin(ctx) || auth.IsControllerServiceAccount(ctx) {
+	return s.canManageTenantSystemSecrets(ctx)
+}
+
+func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context) (bool, error) {
+	if auth.IsControllerServiceAccount(ctx) {
 		return true, nil
 	}
 	return s.canManagePlatformSecrets(ctx)
@@ -510,11 +527,12 @@ func (s *PrivateSecretsServer) canReadProtectedSecrets(ctx context.Context) (boo
 // because callers can request a protected object directly by ID.
 func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	request *privatev1.SecretsListRequest) (*privatev1.SecretsListRequest, error) {
-	allowed, err := s.canReadProtectedSecrets(ctx)
+	canManageTenantSystem, err := s.canManageTenantSystemSecrets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if allowed {
+	canReadAllCredentials := canManageTenantSystem && !auth.IsAAPSecretReader(ctx)
+	if canReadAllCredentials {
 		return request, nil
 	}
 
@@ -525,9 +543,33 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	}
 
 	request = proto.Clone(request).(*privatev1.SecretsListRequest)
-	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
-		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
-	)
+	filters := make([]string, 0, 2)
+	if !canReadAllCredentials {
+		protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
+			privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL,
+			privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+		)
+		subject, present := auth.SubjectFromContextOK(ctx)
+		if present {
+			var tenants []string
+			for _, tenant := range subject.TenantAdminTenants {
+				if tenant != auth.SystemTenant && tenant != auth.SharedTenant && subject.Tenants.Contains(tenant) {
+					tenants = append(tenants, fmt.Sprintf("%q", tenant))
+				}
+			}
+			if len(tenants) > 0 {
+				protectedFilter = fmt.Sprintf("(%s) || this.metadata.tenant in [%s]",
+					protectedFilter, strings.Join(tenants, ", "))
+			}
+		}
+		filters = append(filters, fmt.Sprintf("(%s)", protectedFilter))
+	}
+	if !canManageTenantSystem {
+		filters = append(filters, fmt.Sprintf("(this.metadata.tenant == '%s' || this.metadata.tenant == '%s' || (this.metadata.project != '%s' && !this.metadata.project.startsWith('%s.')))",
+			auth.SharedTenant, auth.SystemTenant, auth.SystemProjectName, auth.SystemProjectName,
+		))
+	}
+	protectedFilter := strings.Join(filters, " && ")
 	if filter := request.GetFilter(); filter != "" {
 		protectedFilter = fmt.Sprintf("(%s) && (%s)", filter, protectedFilter)
 	}
@@ -537,12 +579,28 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 
 func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 	secret *privatev1.Secret, mutate bool) error {
+	if secret != nil && auth.IsInReservedSystemProjectScope(
+		secret.GetMetadata().GetTenant(), secret.GetMetadata().GetProject(),
+	) {
+		allowed, err := s.canManageTenantSystemSecrets(ctx)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return grpcstatus.Error(grpccodes.PermissionDenied,
+				"tenant system-project Secrets can only be read or managed by platform administrators and controllers")
+		}
+	}
+
 	if !isProtectedSecret(secret) {
 		return nil
 	}
 
 	if !mutate {
-		allowed, err := s.canReadProtectedSecrets(ctx)
+		if !auth.IsAAPSecretReader(ctx) && auth.IsTenantAdmin(ctx, secret.GetMetadata().GetTenant()) {
+			return nil
+		}
+		allowed, err := s.canReadAllProtectedSecrets(ctx)
 		if err != nil {
 			return err
 		}
@@ -552,11 +610,7 @@ func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 		return grpcstatus.Error(grpccodes.PermissionDenied,
 			"protected Secrets can only be read by tenant admins and managed by platform administrators or controllers")
 	}
-	if auth.IsControllerServiceAccount(ctx) {
-		return nil
-	}
-
-	allowed, err := s.canManagePlatformSecrets(ctx)
+	allowed, err := s.canManageTenantSystemSecrets(ctx)
 	if err != nil {
 		return err
 	}
@@ -572,6 +626,31 @@ func isProtectedSecret(secret *privatev1.Secret) bool {
 		return false
 	}
 	return secret.GetType() == privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL || secret.GetType() == privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL
+}
+
+func checkProtectedSecretTenant(ctx context.Context, metadata *privatev1.Metadata) error {
+	tenant := metadata.GetTenant()
+	if !auth.IsInReservedSystemProjectScope(tenant, metadata.GetProject()) {
+		return nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	var deleting bool
+	err = tx.QueryRow(ctx, `select deletion_timestamp <> 'epoch' from tenants where id = $1`, tenant).Scan(&deleting)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' no longer exists", tenant)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return grpcstatus.FromContextError(err).Err()
+	case err != nil:
+		return grpcstatus.Errorf(grpccodes.Internal, "failed to check deletion status of tenant '%s'", tenant)
+	case deleting:
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' is being deleted", tenant)
+	default:
+		return nil
+	}
 }
 
 func (s *PrivateSecretsServer) withSavepoint(ctx context.Context, operation func(context.Context) error) error {

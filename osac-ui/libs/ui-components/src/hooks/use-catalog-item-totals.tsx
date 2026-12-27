@@ -5,7 +5,7 @@ import {
   ServiceTier,
 } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { buildCatalogListFilter } from '@osac/ui-components/api/v1/catalog-item-list-filter';
+import { buildCatalogListFilter } from '@osac/ui-components/components/catalog/catalog-item-list-filter';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 
 export const useCatalogItemTotals = (): {

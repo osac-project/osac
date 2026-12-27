@@ -70,6 +70,82 @@ var _ = Describe("Client conflict handling", func() {
 		server.Close()
 	})
 
+	Describe("CreateIdentityProvider", func() {
+		It("Keeps the provider linked when creating its groups mapper fails", func() {
+			// The tenant can find this provider only while it is linked to its organization.
+			var (
+				linked           atomic.Bool
+				membershipUpdate atomic.Bool
+			)
+			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, _ *http.Request) {
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`[{"id":"org-123","name":"tenant-1"}]`))
+				Expect(err).ToNot(HaveOccurred())
+			})
+			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/identity-providers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				linked.Store(true)
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux.HandleFunc("PUT /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, r *http.Request,
+			) {
+				defer GinkgoRecover()
+				var settings map[string]any
+				Expect(json.NewDecoder(r.Body).Decode(&settings)).To(Succeed())
+				Expect(settings).To(Equal(map[string]any{
+					"autoMembership": true,
+					"membershipType": "MANAGED",
+				}))
+				membershipUpdate.Store(true)
+				w.WriteHeader(http.StatusNoContent)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				if !linked.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`{"alias":"tenant-1-oidc","providerId":"oidc"}`))
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			// Fail the mapper request; a rollback would remove the provider from the organization.
+			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances/tenant-1-oidc/mappers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			mux.HandleFunc("DELETE /admin/realms/osac/identity-provider/instances/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				linked.Store(false)
+				w.WriteHeader(http.StatusNoContent)
+			})
+
+			// The caller receives the mapper error but can still verify ownership on retry.
+			_, err := client.CreateIdentityProvider(ctx, "tenant-1", &IdentityProvider{
+				Alias:       "tenant-1-oidc",
+				Type:        "oidc",
+				GroupsClaim: "groups",
+			})
+			var apiErr *apiclient.APIError
+			Expect(errors.As(err, &apiErr)).To(BeTrue())
+			Expect(apiErr.StatusCode).To(Equal(http.StatusServiceUnavailable))
+			Expect(membershipUpdate.Load()).To(BeTrue())
+
+			provider, err := client.GetIdentityProvider(ctx, "tenant-1", "tenant-1-oidc")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(provider.Alias).To(Equal("tenant-1-oidc"))
+		})
+	})
+
 	Describe("CreateTenant", func() {
 		It("returns the existing tenant on 409 conflict", func() {
 			mux.HandleFunc("POST /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {
@@ -263,10 +339,28 @@ var _ = Describe("Client conflict handling", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to add user to organization group"))
 		})
+
+		It("reports a missing user when organization membership returns 404", func() {
+			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				w.Header().Set("Content-Type", "application/json")
+				Expect(json.NewEncoder(w).Encode([]keycloakOrganization{
+					{ID: "org-123", Name: "shared"},
+				})).To(Succeed())
+			})
+			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/members", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+			})
+
+			err := client.AddUserToGroup(ctx, "shared", "user-789", "group-456")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("User does not exist"))
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+		})
 	})
 
 	Describe("RemoveUserFromGroup", func() {
-		DescribeTable("classifies only Keycloak's exact missing-user response as NotFound",
+		DescribeTable("classifies Keycloak's exact member-removal responses",
 			func(responseStatus int, responseBody string, expectedCode codes.Code) {
 				mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {
 					defer GinkgoRecover()
@@ -294,6 +388,8 @@ var _ = Describe("Client conflict handling", func() {
 				Expect(status.Code(err)).To(Equal(expectedCode))
 			},
 			Entry("successful removal", http.StatusNoContent, "", codes.OK),
+			Entry("already absent from group", http.StatusBadRequest, `{"errorMessage":"User not a member"}`, codes.OK),
+			Entry("unrelated bad request", http.StatusBadRequest, `{"errorMessage":"Group does not exist"}`, codes.Unknown),
 			Entry("missing user", http.StatusNotFound, `{"errorMessage":"User does not exist"}`, codes.NotFound),
 			Entry("generic route 404", http.StatusNotFound, `{"error":"HTTP 404 Not Found"}`, codes.Unknown),
 			Entry("empty 404", http.StatusNotFound, "", codes.Unknown),

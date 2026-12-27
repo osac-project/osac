@@ -164,7 +164,7 @@ func updateWorkerGauges(orders []v1alpha1.ClusterOrder) {
 		plan := planWorkerSlots(co)
 		for j := range plan.selected {
 			w := &plan.selected[j]
-			if w.Phase != workerPhaseReady || w.BareMetalInstance.ID == "" {
+			if w.Phase != workerPhaseReady || w.Instance.ID == "" {
 				continue
 			}
 			at(key{tenant: tenant, instanceType: w.InstanceType}).ready++

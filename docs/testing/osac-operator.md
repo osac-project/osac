@@ -26,11 +26,22 @@ The CI job runs the installer's Kind target with the operator suite
 
 ## Coverage boundaries
 
-The Kind operator leg disables provider networking and Fulfillment: it proves
-CRD/admission/RBAC and controller wiring, not a deployed Fulfillment endpoint,
-AAP job or provider. Manager registration enables networking only to inspect
-registrations, not to run provider tasks. Inspect the deployed suite before a
-focused run.
+The standard Kind operator install disables provider networking and Fulfillment.
+It exercises CRDs, admission, RBAC and controller wiring. The manager
+registration phase enables networking to inspect registrations.
+
+The installer's Kind operator suite (`SUITE=operator`) also runs two VAST NFS
+TLS checks.
+
+- The [Service transport test](../../osac-operator/test/integration/vendor_csi_tls_test.go)
+  uses real HAProxy and VAST CSI to verify TLS with a CSI Identity request,
+  reject TLS 1.2 and plaintext, and check serving certificate reload.
+- The [installed operator test](../../osac-operator/test/integration/vendor_csi_operator_test.go)
+  uses the operator chart's projected CA, synthetic Fulfillment responses and
+  a direct TLS connection to a recording CSI server. It checks that create
+  and delete wait for trust and resume after the CA is available.
+
+Real-array provisioning is tracked in [OSAC-7842](https://redhat.atlassian.net/browse/OSAC-7842).
 
 ComputeInstance Envtest coverage feeds a retryable missing-namespace error from
 an in-memory AAP to the controller, then checks backoff and the next attempt.
@@ -43,6 +54,16 @@ NetworkAttachment apply, delete and query_dhcp_lease inputs are bound with the
 same fixtures as osac-aap; the DHCP lease result is parsed against the input
 MAC and Subnet IPAM. NetworkAttachment overlay delete/detach, other
 delete/detach tasks, SecurityGroup and FabricDomain shapes remain unbound.
+
+Physical NetworkAttachment tasks run one at a time per Fabric Manager. Unit
+tests cover the Lease (a restart, an abandoned Lease, a stalled holder),
+Envtest the controller and two engines that contend for the Lease through the
+real API server, and the Kind `SUITE=bmf` phase two applies with an operator
+restart while a job runs. AAP and Fabric outcomes are simulated in all of them.
+Unresolved: deletes on the deployed operator, two leader-electing replicas (no
+follow-up yet), and concurrent port moves on a live Fabric Manager
+([OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843),
+[OSAC-7604](https://redhat.atlassian.net/browse/OSAC-7604)).
 
 ExternalIP Envtest specs verify that allocation sends the stable Fulfillment API
 ID separately from Kubernetes `metadata.uid`, and that a failed release retains

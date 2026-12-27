@@ -33,14 +33,14 @@ var _ = It("recovers a failed reservation's identity before retrying", func() {
 	fc := &teardownReadClient{workerReadClient: base}
 	r.fulfillment = fc
 	w := &co.Status.Workers[0]
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	base.listed = []*privatev1.BareMetalInstance{fc.returned}
 	w.Phase = workerPhaseFailed
-	w.BareMetalInstance.ID = ""
+	w.Instance.ID = ""
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	Expect(r.handleFailedWorkers(context.Background(), co)).To(Succeed())
 	got := co.Status.Workers[0] // Status().Update can replace the slice; do not assert through its old pointer.
-	Expect(got.BareMetalInstance.ID).To(Equal(fc.returned.GetId()), "failed reservation bypassed recovery: %+v deletes=%d", got, fc.deletes)
+	Expect(got.Instance.ID).To(Equal(fc.returned.GetId()), "failed reservation bypassed recovery: %+v deletes=%d", got, fc.deletes)
 	Expect(got.NextRetryTime).To(BeNil(), "failed reservation bypassed recovery: %+v deletes=%d", got, fc.deletes)
 	Expect(got.AttemptCount).To(Equal(int32(0)), "failed reservation bypassed recovery: %+v deletes=%d", got, fc.deletes)
 	Expect(fc.deletes).To(Equal(0), "failed reservation bypassed recovery: %+v deletes=%d", got, fc.deletes)
@@ -53,11 +53,11 @@ var _ = It("keeps the old BMI ID until authoritative absence is confirmed", func
 	co.Status.Workers[0].Phase = workerPhaseFailed
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	w := co.Status.Workers[0]
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	for range 2 {
 		Expect(r.handleFailedWorkers(context.Background(), co)).To(Succeed())
 		got := co.Status.Workers[0]
-		Expect(got.BareMetalInstance.ID).To(Equal(w.BareMetalInstance.ID), "released retry identity before absence: %+v", got)
+		Expect(got.Instance.ID).To(Equal(w.Instance.ID), "released retry identity before absence: %+v", got)
 		Expect(got.AttemptCount).To(Equal(int32(0)), "released retry identity before absence: %+v", got)
 		Expect(got.NextRetryTime).To(BeNil(), "released retry identity before absence: %+v", got)
 	}
@@ -65,7 +65,7 @@ var _ = It("keeps the old BMI ID until authoritative absence is confirmed", func
 	base.getErr = status.Error(codes.NotFound, "confirmed archived")
 	Expect(r.handleFailedWorkers(context.Background(), co)).To(Succeed())
 	got := co.Status.Workers[0]
-	Expect(got.BareMetalInstance.ID).To(Equal(""), "retry checkpoint: %+v", got)
+	Expect(got.Instance.ID).To(Equal(""), "retry checkpoint: %+v", got)
 	Expect(got.AttemptCount).To(Equal(int32(1)), "retry checkpoint: %+v", got)
 	Expect(got.NextRetryTime).NotTo(BeNil(), "retry checkpoint: %+v", got)
 	Expect(got.ReadySince).To(BeNil(), "retry checkpoint: %+v", got)

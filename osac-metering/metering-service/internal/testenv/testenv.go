@@ -308,7 +308,7 @@ func VMEventOf(
 				Spec: &privatev1.ComputeInstanceSpec{
 					Template:  &privatev1.ComputeInstanceTemplateReference{Id: "1", Name: "tpl-1"},
 					DiskImage: &privatev1.DiskImageReference{Id: "img-1", Name: "rhel-9"},
-					BootDisk:  &privatev1.ComputeInstanceDisk{SizeGib: int32Ptr(30)},
+					BootDisk:  &privatev1.ComputeInstanceDisk{SizeGib: new(int32(30))},
 				},
 				Status: &privatev1.ComputeInstanceStatus{
 					State:                      computeState(state),
@@ -326,8 +326,6 @@ func computeState(state string) privatev1.ComputeInstanceState {
 		privatev1.ComputeInstanceState_value["COMPUTE_INSTANCE_STATE_"+state],
 	)
 }
-
-func int32Ptr(v int32) *int32 { return &v }
 
 // VolumeEvent builds a volume snapshot event with the given state, state change time, storage
 // tier, and provisioned size. The protocol and vendor volume ID are set from creation, like a

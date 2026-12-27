@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignmentReason,
   TenantBillingAssignmentSchema,
 } from '@osac/types/private';
 
@@ -25,6 +26,7 @@ const assignment = (
     effectiveTo?: boolean;
     state?: TenantBillingAssignmentConnectionState;
     message?: string;
+    reason?: TenantBillingAssignmentReason;
   } = {},
 ) =>
   create(TenantBillingAssignmentSchema, {
@@ -36,6 +38,7 @@ const assignment = (
       effectiveFromTimestamp: assignedFrom,
       effectiveToTimestamp: overrides.effectiveTo ? assignedTo : undefined,
       message: overrides.message ?? '',
+      reason: overrides.reason ?? TenantBillingAssignmentReason.UNSPECIFIED,
     },
   });
 
@@ -73,22 +76,26 @@ describe('isCurrentAssignment', () => {
 });
 
 describe('hasPendingRemediation', () => {
-  it('requires a PENDING assignment whose message starts with the stable reason prefix', () => {
-    const pending = TenantBillingAssignmentConnectionState.PENDING;
-    const prefix = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED:';
+  it('uses the typed remediation reason and ignores the message', () => {
     expect(
       hasPendingRemediation(
-        assignment('a', 't', 'acc', { state: pending, message: `${prefix} x` }),
+        assignment('a', 't', 'acc', {
+          state: TenantBillingAssignmentConnectionState.PENDING,
+          reason: TenantBillingAssignmentReason.MANUAL_PROVIDER_REMEDIATION,
+        }),
       ),
     ).toBe(true);
     expect(
-      hasPendingRemediation(assignment('a', 't', 'acc', { state: pending, message: 'other' })),
+      hasPendingRemediation(
+        assignment('a', 't', 'acc', { reason: TenantBillingAssignmentReason.UNSPECIFIED }),
+      ),
     ).toBe(false);
     expect(
       hasPendingRemediation(
         assignment('a', 't', 'acc', {
-          state: TenantBillingAssignmentConnectionState.CONNECTED,
-          message: `${prefix} x`,
+          state: TenantBillingAssignmentConnectionState.PENDING,
+          reason: TenantBillingAssignmentReason.UNSPECIFIED,
+          message: 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED: x',
         }),
       ),
     ).toBe(false);

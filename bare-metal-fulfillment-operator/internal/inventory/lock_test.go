@@ -76,7 +76,7 @@ func TestTryLock(t *testing.T) {
 		hostID := "test-host-5"
 
 		// Acquire and release multiple times
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			if !TryLock(hostID) {
 				t.Fatalf("TryLock iteration %d should succeed", i)
 			}

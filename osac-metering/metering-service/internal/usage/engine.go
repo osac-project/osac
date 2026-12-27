@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/netip"
+	"slices"
 	"sort"
 	"time"
 
@@ -275,8 +276,8 @@ func (c *Calculator) Since(
 // starting there. It searches back through the revisions that define the meter, so a meter a
 // later revision dropped still resolves to the revision that billed it.
 func (c *Calculator) MeterAt(resourceType, meter string, at time.Time) (rules.Meter, string, bool) {
-	for index := len(c.revisions) - 1; index >= 0; index-- {
-		revision := c.revisions[index]
+	for _, revision := range slices.Backward(c.revisions) {
+
 		if revision.EffectiveAt.After(at) {
 			continue
 		}
@@ -593,10 +594,8 @@ func (c *Calculator) gateOpen(
 		if !clamp.IsZero() && !entry.since.Before(clamp) {
 			break
 		}
-		for _, state := range list {
-			if entry.value == state {
-				return true
-			}
+		if slices.Contains(list, entry.value) {
+			return true
 		}
 	}
 	return false

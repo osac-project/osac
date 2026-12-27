@@ -16,6 +16,8 @@ syntax = "proto3";
 package osac.public.v1;
 
 import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "osac/public/v1/condition_status_type.proto";
 import "osac/public/v1/metadata_type.proto";
 import "osac/public/v1/security_rule_type.proto";
 import "osac/public/v1/virtual_network_type.proto";
@@ -110,6 +112,56 @@ message SecurityGroupStatus {
   // For READY state, this is typically empty or contains confirmation like "Security group active, rules
   // enforced".
   optional string message = 2;
+
+  // Conditions describing the current state of the security group.
+  //
+  // The READY condition mirrors the Ready condition of the security group's Kubernetes object. Its
+  // reason distinguishes an idle READY group (`Succeeded`) from one whose rules are being updated
+  // (`Updating`). The condition is absent while a rule update is pending and the operator has not
+  // reported the new state yet.
+  repeated SecurityGroupCondition conditions = 4;
+}
+
+// Represents a condition of a SecurityGroup.
+message SecurityGroupCondition {
+  // Indicates the type of condition.
+  SecurityGroupConditionType type = 1;
+
+  // Indicates the status of the condition.
+  ConditionStatus status = 2;
+
+  // This time is the last time that the condition status changed.
+  google.protobuf.Timestamp last_transition_time = 3;
+
+  // Contains the reason of the condition in a format suitable for use by programs.
+  //
+  // The possible values will be documented in the object that contains the condition.
+  optional string reason = 4;
+
+  // Contains a text giving more details of the condition.
+  //
+  // This will usually be progress reports, or error messages, and are intended for use by humans, to
+  // debug problems.
+  optional string message = 5;
+}
+
+// Types of conditions used to describe the state of a SecurityGroup.
+enum SecurityGroupConditionType {
+  // Unspecified indicates that the condition is unknown.
+  //
+  // This will never appear in the `status.conditions` field of a security group.
+  SECURITY_GROUP_CONDITION_TYPE_UNSPECIFIED = 0;
+
+  // Indicates the readiness of the security group.
+  //
+  // When `status` is `TRUE`, the group is usable. Possible `reason` values:
+  // - `Succeeded`: Every job configured for the group finished, including documented no-ops. This
+  //   does not guarantee that every layer enforces the rules.
+  // - `Updating`: A rule update is running on a READY group; the state stays READY.
+  // - `ProvisioningDisabled`: Provider networking is disabled and no task ran.
+  //
+  // When `status` is `FALSE`, the group is being created (`Progressing`) or failed (`Failed`).
+  SECURITY_GROUP_CONDITION_TYPE_READY = 1;
 }
 
 // Lifecycle states for SecurityGroup resources.

@@ -1,8 +1,16 @@
 ---
 # VAST-specific defaults — all use vast_storage_ prefix.
 
-# K8s Secret on hub cluster that stores per-tenant VAST config
+# K8s Secret on hub cluster that stores per-tenant VAST config.
+#
+# Two names, deliberately from two different prefixes so they can never collide:
+# the per-backend Secret <backend prefix><tenant>-<backend-id> and the alias
+# <config prefix><tenant> that the operator's volume provisioner looks up. Tenant
+# names and backend ids are both DNS labels, so a single prefix would let tenant
+# "a-b" with backend "c" land on tenant "a" backend "b-c" — one tenant's setup
+# overwriting another tenant's credentials.
 vast_storage_tenant_config_secret_prefix: "vast-tenant-config-"
+vast_storage_tenant_backend_config_secret_prefix: "vast-tenant-backend-config-"
 
 # Namespace for hub-cluster config secrets. Resolution order:
 #   1. OSAC_STORAGE_CONFIG_NAMESPACE env var — explicit override via the storage-operations-ig
@@ -14,6 +22,14 @@ vast_storage_tenant_config_secret_prefix: "vast-tenant-config-"
 vast_storage_config_namespace: >-
   {{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE')
      | default(lookup('file', '/var/run/secrets/kubernetes.io/serviceaccount/namespace', errors='ignore'), true) }}
+
+# Clients allowed to write without NFS root squash. KubeVirt's node-side mount
+# needs it (qemu chowns the disk image as a non-root user, which a squashed root
+# cannot do). "*" is the compatible default; narrow it to the addresses the hub
+# nodes use on the VAST data network (VAST_NFS_NO_SQUASH_CLIENTS) so a client
+# that can merely route to a tenant VIP cannot write as root there.
+vast_storage_nfs_no_squash_clients: >-
+  {{ (lookup('env', 'VAST_NFS_NO_SQUASH_CLIENTS') | default('*', true)).split(',') }}
 
 # TLS certificate validation for VAST VMS API calls.
 vast_storage_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') | default('true', true) | bool }}"

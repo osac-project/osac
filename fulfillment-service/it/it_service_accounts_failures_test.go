@@ -259,9 +259,10 @@ var _ = Describe("Service-account infrastructure failure boundaries", Serial, La
 		jwtValidator, err := auth.NewJwtValidator().SetLogger(capture).SetJwksCache(keys).
 			SetExpirationLeeway(5 * time.Second).Build()
 		Expect(err).ToNot(HaveOccurred())
-		authenticate, err := auth.NewGrpcAuthnInterceptor().SetLogger(capture).SetJwtValidator(jwtValidator).Build()
-		Expect(err).ToNot(HaveOccurred())
 		evaluator, err := auth.NewEvaluator().Build()
+		Expect(err).ToNot(HaveOccurred())
+		authenticate, err := auth.NewGrpcAuthnInterceptor().SetLogger(capture).SetJwtValidator(jwtValidator).
+			SetSubjectResolver(evaluator).Build()
 		Expect(err).ToNot(HaveOccurred())
 		authorize, err := auth.NewGrpcAuthzInterceptor().SetLogger(capture).SetEvaluator(evaluator).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -273,9 +274,7 @@ var _ = Describe("Service-account infrastructure failure boundaries", Serial, La
 		connection, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(connection.Close)
-		admin, err := tool.makeKeycloakTokenSource(ctx, adminUsername, adminsPassword)
-		Expect(err).ToNot(HaveOccurred())
-		token, err := admin.Token(ctx)
+		token, err := tokenSource.Token(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		// Keycloak and the local JWT validator can sample opposite sides of a one-second
 		// boundary when the token's issued-at claim is checked.

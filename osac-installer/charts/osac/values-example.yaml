@@ -65,8 +65,8 @@ operator:
     # Production: pin to a specific SHA or release tag.
     # Development: use "latest".
     tag: latest
-    # "Always" recommended for development; "IfNotPresent" for production.
-    pullPolicy: Always
+    # "IfNotPresent" is the default; set "Always" for mutable development tags.
+    pullPolicy: IfNotPresent
 
   replicaCount: 1
 
@@ -138,13 +138,20 @@ operator:
     networking: true
 
   # Provider-route-to-endpoint map for the operator Volume controller. The
-  # csi-backends chart runs one VAST controller per protocol. With
+  # csi-backends chart runs one VAST controller per protocol. Enable its NFS
+  # controller before configuring the verified TLS route. With
   # csiInstall.enabled, vast/nfs defaults to the route below. Node-local LVMS
   # uses "none".
   # vendorControllers:
   #   vast: vast-csi-controller.osac-csi-backends.svc:50051
   #   "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051
   vendorControllers: {}
+  # Use only when supplying a CA bundle instead of OpenShift injection.
+  # vendorCSI:
+  #   tls:
+  #     caBundle:
+  #       configMap: vast-nfs-serving-ca
+  #       key: ca.crt
 
   # Secret containing operator configuration overrides. Mounted as
   # environment variables. Created by create-api-token Helm hook.
@@ -184,7 +191,7 @@ service:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
       tag: latest
-      pullPolicy: Always
+      pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
       tag: v1.33.0

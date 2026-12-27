@@ -474,6 +474,43 @@ var _ = Describe("Private storage tiers server", func() {
 			Expect(got.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(backendID))
 		})
 
+		It("preserves NFS tier registration for CSP-managed and credentialed VAST backends", func() {
+			const cspManagedID = "csp-managed-vast"
+			_, err := server.storageBackendsDAO.Create().SetObject(privatev1.StorageBackend_builder{
+				Id:       cspManagedID,
+				Metadata: privatev1.Metadata_builder{Name: cspManagedID, Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.StorageBackendSpec_builder{
+					Provider:   "vast",
+					CspManaged: true,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			created, err := server.Create(ctx, privatev1.StorageTiersCreateRequest_builder{
+				Object: privatev1.StorageTier_builder{
+					Metadata: privatev1.Metadata_builder{Name: "csp-managed-nfs"}.Build(),
+					Spec: privatev1.StorageTierSpec_builder{
+						Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS,
+						Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: cspManagedID}.Build()},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			updated, err := server.Update(ctx, privatev1.StorageTiersUpdateRequest_builder{
+				Object: privatev1.StorageTier_builder{
+					Id: created.GetObject().GetId(),
+					Spec: privatev1.StorageTierSpec_builder{
+						Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: backendID}.Build()},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.backends"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updated.GetObject().GetSpec().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS))
+			Expect(updated.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(backendID))
+		})
+
 		It("Delete removes the object", func() {
 			created := createStorageTier()
 

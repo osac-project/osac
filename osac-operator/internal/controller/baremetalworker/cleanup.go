@@ -14,25 +14,31 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 var errReplacementAgentPending = errors.New("replacement Agent association pending")
 var errConflictingAgentPending = errors.New("conflicting Agent association pending")
 
-// cleanupWorker retains the incarnation until both its old Agent and BMI are
-// authoritatively absent. A successful Delete is pending, never completion.
-// Failed callers keep their disposition; retiring callers advance to Deleting.
+// cleanupWorker verifies instance ownership and the associated Agent, waits for
+// owner-driven Agent detach, and deletes the Agent before requesting instance
+// deletion through Fulfillment. It returns true for a cancellable Reserved entry
+// or after both resources are confirmed absent. The caller saves changes to w
+// in ClusterOrder.status.workers before the next cleanup call.
 func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrder, w *v1alpha1.WorkerStatus) (bool, error) {
+	instanceClient, err := r.instanceClientFor(w.Kind)
+	if err != nil {
+		return false, err
+	}
 	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
 		return false, err
 	}
-	// A reservation has not authorized a BMI Create. Confirm the slot is still
-	// the one this observation selected before releasing it.
-	if w.BareMetalInstance.ID == "" && w.BMICreateState == v1alpha1.WorkerBMICreateStateReserved {
+	// Reserved allows cancellation before Create or after a confirmed Create
+	// rejection. Recheck the saved kind and complete instance reference before
+	// releasing this worker entry.
+	if w.Instance.ID == "" && w.CreateState == v1alpha1.WorkerCreateStateReserved {
 		recorded := workerByName(co.Status.Workers, w.Name)
-		if recorded == nil || recorded.BMICreateState != v1alpha1.WorkerBMICreateStateReserved ||
-			recorded.BareMetalInstance != w.BareMetalInstance || w.BareMetalInstance.Name == "" {
+		if recorded == nil || recorded.CreateState != v1alpha1.WorkerCreateStateReserved ||
+			recorded.Kind != w.Kind || recorded.Instance != w.Instance || w.Instance.Name == "" {
 			return false, errWorkerObservationChanged
 		}
 		return true, nil
@@ -41,14 +47,14 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if err != nil {
 		return false, err
 	}
-	if w.BareMetalInstance.ID == "" {
-		return false, r.recoverCleanupBMI(ctx, co, tenant, w)
+	if w.Instance.ID == "" {
+		return false, r.recoverCleanupInstance(ctx, instanceClient, co, tenant, w)
 	}
-	state, err := r.readCleanupBMI(ctx, co, tenant, *w)
+	state, err := r.readCleanupInstance(ctx, instanceClient, co, tenant, w.Instance)
 	if err != nil {
 		return false, err
 	}
-	agent, adopted, err := r.cleanupAgent(ctx, co, *w, state.bmi)
+	agent, adopted, err := r.cleanupAgent(ctx, co, *w, state.instance)
 	if err != nil {
 		return false, err
 	}
@@ -69,109 +75,82 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 				return false, fmt.Errorf("cleanup Agent %s has no UID for durable association", agent.GetName())
 			}
 			w.Agent = &v1alpha1.WorkerAgentReference{Name: agent.GetName(), UID: uid}
-			// Persist the exact Agent identity before detach or delete side effects.
+			// Return so the caller saves the Agent name and UID before deletion.
 			return false, nil
 		}
 		return false, r.requestCleanupAgent(ctx, co, w, agent)
 	}
+	// The Agent is absent. Retain the instance ID until Get confirms instance
+	// removal, including while provider deletion is still in progress.
 	if w.Phase == workerPhaseUnbinding {
 		w.Phase = workerPhaseDeleting
 	}
 	if state.absent {
 		return true, nil
 	}
-	if bmiDeleting(state.bmi) {
+	if state.instance.IsDeleting() {
 		return false, nil
 	}
-	return false, r.fulfillment.DeleteBareMetalInstance(ctx, w.BareMetalInstance.ID)
+	return false, instanceClient.Delete(ctx, w.Instance.ID)
 }
 
 // ID-less reservations may hide an accepted Create with a lost response. Even
 // empty List is not proof of absence. Recover the exact owned name and persist
 // its ID at a separate boundary before making any external mutation.
-func (r *Reconciler) recoverCleanupBMI(ctx context.Context, co *v1alpha1.ClusterOrder, tenant string, w *v1alpha1.WorkerStatus) error {
-	if w.BareMetalInstance.Name == "" {
-		return fmt.Errorf("worker %s has no recorded BMI name", w.Name)
+func (r *Reconciler) recoverCleanupInstance(ctx context.Context, instanceClient workerInstanceClient, co *v1alpha1.ClusterOrder, tenant string, w *v1alpha1.WorkerStatus) error {
+	if w.Instance.Name == "" {
+		return fmt.Errorf("worker %s has no recorded instance name", w.Name)
 	}
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
-	bmis, err := r.fulfillment.ListBareMetalInstances(ctx, filter)
+	instances, err := instanceClient.List(ctx, filter)
 	if err != nil {
 		return err
 	}
-	bmi, err := indexWorkerBMIs(bmis).exactOwnedName(co, tenant, w.BareMetalInstance.Name)
+	instance, err := indexWorkerInstances(instanceClient, instances).exactOwnedName(co, tenant, w.Instance.Name)
 	if err != nil {
 		return r.rejectWorkerIdentity(co, err.Error())
 	}
-	if bmi == nil {
-		return fmt.Errorf("%w: worker %s BMI reservation absence is unconfirmed", errWorkerRecoveryPending, w.Name)
+	if instance == nil {
+		return fmt.Errorf("%w: worker %s instance reservation absence is unconfirmed", errWorkerRecoveryPending, w.Name)
 	}
-	candidate := *w
-	candidate.BareMetalInstance.ID = bmi.GetId()
-	state, err := r.readCleanupBMI(ctx, co, tenant, candidate)
+	candidate := w.Instance
+	candidate.ID = instance.GetId()
+	state, err := r.readCleanupInstance(ctx, instanceClient, co, tenant, candidate)
 	if err != nil {
 		return err
 	}
 	if state.absent {
-		return fmt.Errorf("%w: worker %s BMI vanished during name recovery", errWorkerRecoveryPending, w.Name)
+		return fmt.Errorf("%w: worker %s instance vanished during name recovery", errWorkerRecoveryPending, w.Name)
 	}
-	w.BareMetalInstance.ID = candidate.BareMetalInstance.ID
+	w.Instance.ID = candidate.ID
 	return nil
 }
 
-// Read the complete namespace through the uncached reader: selector/cache
-// omission cannot authorize infrastructure deletion. Association is strict and
-// includes unlabelled, not-yet-bound Agents matching the recorded BMI NICs.
-// adopted reports a recorded identity that is confirmed gone and replaced by a
-// same-name, detached Agent, which must be recorded before it is acted on.
-func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance) (*unstructured.Unstructured, bool, error) {
+// cleanupAgent reads Agents in the ClusterOrder namespace through the uncached
+// Kubernetes client and returns one matching Agent. Conflicting or ambiguous
+// associations are errors. When adopted is true, the caller must save the
+// replacement Agent's name and UID before deleting it.
+func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, instance workerInstance) (*unstructured.Unstructured, bool, error) {
 	agents := &unstructured.UnstructuredList{}
 	agents.SetGroupVersionKind(agentGVK.GroupVersion().WithKind("AgentList"))
 	if err := r.apiReader.List(ctx, agents, client.InNamespace(co.Namespace)); err != nil {
 		return nil, false, fmt.Errorf("observing cleanup Agents: %w", err)
 	}
+	var macs []string
+	if instance != nil {
+		macs = instance.MACAddresses()
+	}
 	var matched *unstructured.Unstructured
 	var matchErr error
+	// Check every Agent so a second match or conflicting association blocks cleanup.
 	for i := range agents.Items {
 		agent := &agents.Items[i]
-		replacementIdentity := w.Agent != nil && agent.GetName() == w.Agent.Name && string(agent.GetUID()) != w.Agent.UID
-		if w.Agent != nil && agent.GetName() != w.Agent.Name {
-			if err := verifyForeignCleanupAgent(agent, co, w, bmi, replacementIdentity); err != nil {
-				return nil, false, err
-			}
-			continue
-		}
-		if w.Agent != nil && !replacementIdentity {
-			if err := verifyAgentCleanupBinding(agent, co, &w); err != nil {
-				return nil, false, err
-			}
-			if matched, matchErr = recordCleanupMatch(matched, agent, w.Name); matchErr != nil {
-				return nil, false, matchErr
-			}
-			continue
-		}
-		associated := agent.GetLabels()[workerNameLabel] == w.Name
-		if !associated && cleanupAgentInScope(agent, co) {
-			if err := validateCleanupInventory(agent); err != nil {
-				if replacementIdentity {
-					return nil, false, fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
-				}
-				return nil, false, err
-			}
-		}
-		if !associated && !macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
-			continue
-		}
-		if replacementIdentity {
-			if err := verifyReplacementCleanupTarget(agent, co, w.Name); err != nil {
-				return nil, false, err
-			}
-			if matched, matchErr = recordCleanupMatch(matched, agent, w.Name); matchErr != nil {
-				return nil, false, matchErr
-			}
-			continue
-		}
-		if err := verifyAgentCleanupBinding(agent, co, &w); err != nil {
+		associated, err := cleanupAgentMatches(agent, co, w, macs)
+		if err != nil {
 			return nil, false, err
+		}
+		if !associated {
+			continue
 		}
 		if matched, matchErr = recordCleanupMatch(matched, agent, w.Name); matchErr != nil {
 			return nil, false, matchErr
@@ -188,25 +167,6 @@ func verifyAgentCleanupBinding(agent *unstructured.Unstructured, co *v1alpha1.Cl
 	}
 	if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
 		return fmt.Errorf("agent %s belongs to another tenant", agent.GetName())
-	}
-	return nil
-}
-
-// verifyForeignCleanupAgent rejects an Agent that carries this worker's name
-// or BMI NICs without being the recorded identity: deleting it would act on
-// infrastructure this worker does not own.
-func verifyForeignCleanupAgent(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance, replacementIdentity bool) error {
-	if cleanupAgentInScope(agent, co) {
-		if err := validateCleanupInventory(agent); err != nil {
-			if replacementIdentity {
-				return fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
-			}
-			return err
-		}
-	}
-	if agent.GetLabels()[workerNameLabel] == w.Name || macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
-		return fmt.Errorf("%w: a different Agent %s is associated with worker %s; cleanup is not authorized",
-			errConflictingAgentPending, agent.GetName(), w.Name)
 	}
 	return nil
 }
@@ -240,6 +200,52 @@ func verifyReplacementCleanupTarget(agent *unstructured.Unstructured, co *v1alph
 	return nil
 }
 
+// cleanupAgentMatches matches an Agent against the worker's saved Agent
+// reference, worker-name label or instance MAC addresses. It rejects a
+// different matching Agent when the worker already has an Agent reference.
+// Missing MACs leave cleanup pending for Agents whose association is unknown.
+// It checks binding and tenant; a same-name replacement must be detached and unbound.
+func cleanupAgentMatches(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, macs []string) (bool, error) {
+	sameName := w.Agent != nil && agent.GetName() == w.Agent.Name
+	if sameName && string(agent.GetUID()) == w.Agent.UID {
+		return true, verifyAgentCleanupBinding(agent, co, &w)
+	}
+	labels := agent.GetLabels()
+	labelled := labels[workerNameLabel] == w.Name
+	differentName := w.Agent != nil && !sameName
+	var inventoryErr error
+	// Require inventory from Agents labelled for this ClusterOrder or its
+	// InfraEnv when MAC matching is needed. A different-name Agent also needs
+	// this check because it may conflict with the saved Agent reference.
+	if cleanupAgentInScope(agent, co) && (differentName || !labelled) {
+		inventoryErr = validateCleanupInventory(agent)
+	}
+	if inventoryErr != nil {
+		if sameName {
+			return false, fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
+		}
+		return false, inventoryErr
+	}
+	if !labelled && !macsIntersect(extractAgentMACs(agent), macs) {
+		otherWorker := labels[workerNameLabel] != ""
+		otherOrder := !cleanupAgentInScope(agent, co) &&
+			(labels[clusterOrderLabel] != "" || labels[infraEnvAgentLabel] != "")
+		if len(macs) == 0 && (sameName || (!otherWorker && !otherOrder)) {
+			return false, fmt.Errorf("%w: worker %s cannot exclude Agent %s without instance MACs",
+				errWorkerRecoveryPending, w.Name, agent.GetName())
+		}
+		return false, nil
+	}
+	if differentName {
+		return false, fmt.Errorf("%w: a different Agent %s is associated with worker %s; cleanup is not authorized",
+			errConflictingAgentPending, agent.GetName(), w.Name)
+	}
+	if sameName {
+		return true, verifyReplacementCleanupTarget(agent, co, w.Name)
+	}
+	return true, verifyAgentCleanupBinding(agent, co, &w)
+}
+
 // Scoped inventory that cannot be interpreted is unknown association, never
 // evidence that no old Agent exists. Do not reuse the best-effort projection
 // parser's silent omission rules for a destructive decision.
@@ -251,8 +257,9 @@ func validateCleanupInventory(agent *unstructured.Unstructured) error {
 	if !found || len(interfaces) == 0 {
 		return fmt.Errorf("%w: cleanup Agent %s has no inventory interfaces", errWorkerRecoveryPending, agent.GetName())
 	}
+	// Require a MAC on every reported interface before excluding this Agent.
 	for _, raw := range interfaces {
-		iface, ok := raw.(map[string]interface{})
+		iface, ok := raw.(map[string]any)
 		if !ok {
 			return fmt.Errorf("cleanup Agent %s has a malformed inventory interface", agent.GetName())
 		}
@@ -291,7 +298,8 @@ func (r *Reconciler) requestCleanupAgent(ctx context.Context, co *v1alpha1.Clust
 	if uid == "" {
 		return fmt.Errorf("agent %s has no UID for safe deletion", agent.GetName())
 	}
-	// Also protect detach/binding changes between observation and deletion.
+	// Require the observed resource version as well as the UID so deletion
+	// uses the same detach and binding state that cleanup checked.
 	rv := agent.GetResourceVersion()
 	return r.Delete(ctx, agent, client.Preconditions{UID: &uid, ResourceVersion: &rv})
 }

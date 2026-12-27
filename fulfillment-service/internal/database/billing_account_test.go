@@ -25,7 +25,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -128,8 +127,8 @@ var _ = Describe("Canonical billing database contracts", Ordered, ContinueOnFail
 	Describe("raw account tokens", func() {
 		BeforeEach(func() {
 			for id, token := range map[string]*string{
-				"token-null": nil, "token-empty": proto.String(""), "token-space": proto.String(" \t "),
-				"token-plain": proto.String("ext-1"), "token-padded": proto.String(" ext-1 "),
+				"token-null": nil, "token-empty": new(""), "token-space": new(" \t "),
+				"token-plain": new("ext-1"), "token-padded": new(" ext-1 "),
 			} {
 				_, err := f.accounts.Create().SetObject(billingAccountFixture(id, token)).Do(f.ctx)
 				Expect(err).NotTo(HaveOccurred())

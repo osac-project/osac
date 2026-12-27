@@ -250,7 +250,10 @@ type task struct {
 	defaultNetworkErr      error
 }
 
-const defaultRetryTimeout = 60 * time.Second
+const (
+	defaultRetryTimeout                = 60 * time.Second
+	vaultNamespaceCleanupRetryInterval = 5 * time.Second
+)
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.
@@ -1252,13 +1255,16 @@ func (t *task) deleteVaultNamespace(ctx context.Context) error {
 
 	tenantName := t.tenant.GetMetadata().GetName()
 	err := t.r.vaultLifecycle.DeleteTenantNamespace(ctx, tenantName)
+	if errors.Is(err, vault.ErrNamespaceCleanupPending) {
+		return controllers.RequeueAtInterval(err, vaultNamespaceCleanupRetryInterval)
+	}
 	if err != nil {
 		t.r.logger.ErrorContext(ctx, "Failed to delete vault namespace for tenant",
 			slog.String("tenant_id", t.tenant.GetId()),
 			slog.String("tenant_name", tenantName),
 			slog.Any("error", err),
 		)
-		return fmt.Errorf("failed to delete vault namespace: %w", err)
+		return controllers.RequeueAtInterval(fmt.Errorf("failed to delete vault namespace: %w", err), defaultRetryTimeout)
 	}
 
 	t.r.logger.DebugContext(ctx, "Vault namespace deleted for tenant",

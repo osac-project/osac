@@ -22,12 +22,14 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/api/equality"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -40,6 +42,10 @@ import (
 )
 
 const objectPrefix = "fabricdomain-"
+
+// retryDelay is the initial delay before retrying a reconciliation that failed with a transient error. The
+// reconciler doubles it after each failed retry, up to one minute.
+const retryDelay = time.Second
 
 // FunctionBuilder configures the fulfillment-to-hub FabricDomain reconciler.
 type FunctionBuilder struct {
@@ -132,6 +138,9 @@ func (r *function) run(ctx context.Context, domain *privatev1.FabricDomain) erro
 	_, err = r.fabricDomainsClient.Update(ctx, privatev1.FabricDomainsUpdateRequest_builder{
 		Object: domain, UpdateMask: mask, Lock: true,
 	}.Build())
+	if err != nil && !controllers.IsConflict(err) {
+		err = controllers.RequeueAfter(err, retryDelay)
+	}
 	return err
 }
 
@@ -160,12 +169,10 @@ func (t *task) update(ctx context.Context) error {
 	}
 	if object == nil {
 		object = &osacv1alpha1.FabricDomain{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: t.hubNamespace, GenerateName: objectPrefix,
-				Labels:      map[string]string{labels.FabricDomainUuid: t.fabricDomain.GetId()},
-				Annotations: t.desiredAnnotations(),
-			},
-			Spec: spec,
+			Namespace: t.hubNamespace, GenerateName: objectPrefix,
+			Labels:      map[string]string{labels.FabricDomainUuid: t.fabricDomain.GetId()},
+			Annotations: t.desiredAnnotations(),
+			Spec:        spec,
 		}
 		err = t.hubClient.Create(ctx, object)
 	} else {
@@ -184,7 +191,7 @@ func (t *task) update(ctx context.Context) error {
 		}
 		err = t.hubClient.Patch(ctx, updated, clnt.MergeFrom(object))
 	}
-	return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+	return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 }
 
 func (t *task) selectHub(ctx context.Context) error {
@@ -194,7 +201,10 @@ func (t *task) selectHub(ctx context.Context) error {
 	}
 	response, err := t.r.virtualNetworksClient.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: vnID}.Build())
 	if err != nil {
-		return err
+		if grpcstatus.Code(err) == grpccodes.NotFound {
+			return err
+		}
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	vn := response.GetObject()
 	if vn == nil || vn.GetMetadata().HasDeletionTimestamp() {
@@ -220,7 +230,7 @@ func (t *task) selectHub(ctx context.Context) error {
 func (t *task) getHub(ctx context.Context, hubID string) error {
 	entry, err := t.r.hubCache.Get(ctx, hubID)
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	if entry == nil || entry.Client == nil || entry.Namespace == "" {
 		return errors.New("hub has no usable client or namespace")
@@ -257,7 +267,7 @@ func (t *task) delete(ctx context.Context) error {
 		return nil
 	}
 	if object.DeletionTimestamp.IsZero() {
-		return t.hubClient.Delete(ctx, object)
+		return controllers.RequeueAfter(t.hubClient.Delete(ctx, object), retryDelay)
 	}
 	// The operator must finish provider cleanup and feedback before the API record is archived.
 	return nil
@@ -272,7 +282,7 @@ func (t *task) initHub(ctx context.Context) (bool, error) {
 	}
 	hubs, err := controllers.ListAllHubs(ctx, t.r.hubsClient)
 	if err != nil {
-		return false, err
+		return false, controllers.RequeueAfter(err, retryDelay)
 	}
 	var found string
 	for _, hub := range hubs {
@@ -308,7 +318,7 @@ func (t *task) getKubeObject(ctx context.Context) (*osacv1alpha1.FabricDomain, e
 	list := &osacv1alpha1.FabricDomainList{}
 	if err := t.hubClient.List(ctx, list, clnt.InNamespace(t.hubNamespace),
 		clnt.MatchingLabels{labels.FabricDomainUuid: t.fabricDomain.GetId()}); err != nil {
-		return nil, err
+		return nil, controllers.RequeueAfter(err, retryDelay)
 	}
 	if len(list.Items) > 1 {
 		return nil, fmt.Errorf("expected at most one fabric domain with identifier %q but found %d",

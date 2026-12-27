@@ -453,16 +453,9 @@ var _ = Describe("Tenant deletion", Label("area:core"), func() {
 		})
 
 		By("Creating a tenant-admin connection for project creation")
-		tenant, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{
-			Id: id,
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		tenantAdminRole := getOrCreateKeycloakTenantAdminRole(ctx)
-		assignKeycloakRealmRole(
-			ctx,
-			tenant.GetObject().GetStatus().GetBreakGlassUserId(),
-			tenantAdminRole,
-		)
+		Expect(tool.ensureUserRole(ctx, tool.InternalView().AdminConn(),
+			name, name+"-osac-break-glass", "tenant-admin")).To(Succeed())
+
 		_, tokenSource := loginAsBreakGlass(ctx, tenantsClient, name, id)
 		publicConn, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)
 		Expect(err).ToNot(HaveOccurred())

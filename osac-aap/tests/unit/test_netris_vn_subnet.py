@@ -7,6 +7,7 @@ Ansible process against the stateful Netris double in netris_fake.py.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -18,6 +19,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from netris_fake import Netris  # noqa: E402
 from test_netris_role import GOOD_ENV, MANAGER, SUBNET, VN, nc  # noqa: E402
+
+from provisioning_guard_fixture import mock_guard_read  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
@@ -208,7 +211,6 @@ def netris():
 
 def run(tmp_path: Path, server: Netris, job: dict) -> tuple[int, dict]:
     extra = tmp_path / "extravars.json"
-    extra.write_text(json.dumps({"osac_job_vars": job}))
     environ = {k: v for k, v in os.environ.items() if not k.startswith("NETRIS_")}
     environ.update(GOOD_ENV)
     environ.pop("KUBECONFIG", None)
@@ -223,6 +225,10 @@ def run(tmp_path: Path, server: Netris, job: dict) -> tuple[int, dict]:
         "ANSIBLE_PYTHON_INTERPRETER": sys.executable,
         "OSAC_LAUNCH_EXTRA_VARS_PATH": str(extra),
     })
+    job = mock_guard_read(tmp_path, copy.deepcopy(job), environ)
+    if job["task"].startswith(("delete_", "detach_", "release_")):
+        environ["OSAC_TEST_SKIP_GUARD_READ"] = "1"
+    extra.write_text(json.dumps({"osac_job_vars": job}))
     proc = subprocess.run(
         [str(ANSIBLE_PLAYBOOK), "-i", "localhost,", "-c", "local", "playbook_osac_network_task.yml", "-e", f"@{extra}"],
         cwd=ROOT, env=environ, capture_output=True, text=True, timeout=300,

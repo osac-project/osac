@@ -15,6 +15,7 @@ package services
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/spf13/pflag"
 )
@@ -60,10 +61,8 @@ func RegisterFlags(flags *pflag.FlagSet) *Flags {
 // field is false, for callers that build Flags programmatically.
 func (f *Flags) EnableAllIfNoneSet(flags *pflag.FlagSet) {
 	if flags != nil {
-		for _, name := range serviceFlagNames {
-			if flags.Changed(name) {
-				return
-			}
+		if slices.ContainsFunc(serviceFlagNames, flags.Changed) {
+			return
 		}
 	}
 	if !f.CaaS && !f.VMaaS && !f.BMaaS && !f.MaaS {

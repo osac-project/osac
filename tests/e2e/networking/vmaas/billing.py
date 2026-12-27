@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
+from tests.e2e.core.conformance import child_cleaner, finish
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_external_ip_allocated,
@@ -46,7 +47,7 @@ from tests.e2e.core.metering import (
 )
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
-from tests.e2e.networking.teardown import teardown_external_ip, teardown_external_ip_attachment
+from tests.e2e.networking.teardown import teardown_external_ip, teardown_external_ip_attachment, teardown_nat
 from tests.e2e.networking.vmaas import stack
 
 _LOG = logging.getLogger(__name__)
@@ -69,17 +70,17 @@ def external_ip_bills_allocation_through_deletion(
     pool_name: str = private_grpc.get_external_ip_pool(pool_id=pool["id"])["object"]["metadata"]["name"]
     eip_name = f"billing-eip-{uuid4().hex[:8]}"
 
-    eip_response: dict[str, Any] = grpc.call(
-        service=f"{PUBLIC_API}.ExternalIPs/Create",
-        data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}},
+    eip_id = grpc.create_resource(
+        "ExternalIP", data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}}
     )
-    eip_id: str = eip_response["object"]["id"]
     pool.setdefault("suite_eip_ids", set()).add(eip_id)
     # Resolve the CR before any delete can remove it: the deletion assertions
     # below need its recorded deletion timestamp.
-    eip_cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
+    eip_cr_name: str | None = None
+    deletion_recorded: datetime | None = None
     release_observed: datetime | None = None
     try:
+        eip_cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr_name)
 
         heartbeat = metering.heartbeat_with_dimensions(
@@ -114,7 +115,10 @@ def external_ip_bills_allocation_through_deletion(
         )
         assert_contiguous_exact_seconds(events, "ExternalIP")
     finally:
-        deletion_recorded = _delete_external_ip(grpc, k8s_hub_client, external_ip_id=eip_id, cr_name=eip_cr_name)
+        if eip_cr_name is not None:
+            deletion_recorded = _delete_external_ip(grpc, k8s_hub_client, external_ip_id=eip_id, cr_name=eip_cr_name)
+        elif child_cleaner() is not None:
+            teardown_external_ip(grpc, k8s_hub_client, eip_id, "billing")
         release_observed = datetime.now(UTC)
 
     assert deletion_recorded is not None, (
@@ -294,7 +298,11 @@ def external_ip_attach_detach_reattach(
     grpc.delete_external_ip(external_ip_id=ip_id)
     wait_for_external_ip_deletion(k8s=k8s_hub_client, name=ip_cr_name)
     poll_until(
-        fn=lambda: ip_id not in grpc.list_external_ip_ids(),
+        fn=lambda: (
+            grpc.resource_absent("ExternalIP", ip_id)
+            if child_cleaner() is not None
+            else ip_id not in grpc.list_external_ip_ids()
+        ),
         until=lambda v: v is True,
         retries=30,
         delay=5,
@@ -302,6 +310,7 @@ def external_ip_attach_detach_reattach(
         resource_kind=WaitResourceKind.EXTERNAL_IP,
         resource_id=ip_id,
     )
+    finish("ExternalIP", ip_id)
 
 
 def nat_gateway_bills_allocation(
@@ -319,17 +328,15 @@ def nat_gateway_bills_allocation(
     tag = uuid4().hex[:8]
     eip_name = f"billing-nat-eip-{tag}"
 
-    eip_response: dict[str, Any] = grpc.call(
-        service=f"{PUBLIC_API}.ExternalIPs/Create",
-        data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}},
+    eip_id = grpc.create_resource(
+        "ExternalIP", data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}}
     )
-    eip_id: str = eip_response["object"]["id"]
     pool.setdefault("suite_eip_ids", set()).add(eip_id)
-    eip_cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
     nat_id: str | None = None
     nat_cr_name: str | None = None
     release_observed: datetime | None = None
     try:
+        eip_cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr_name)
         # The server accepts the NATGateway only once the API, not only the CR, says ALLOCATED.
         stack.wait_for_grpc_external_ip_allocated(grpc, eip_id)
@@ -394,19 +401,21 @@ def nat_gateway_bills_allocation(
         )
         assert_contiguous_exact_seconds(events, "NATGateway")
     finally:
-        deletion_recorded = (
-            _delete_nat_gateway(grpc, k8s_hub_client, nat_id=nat_id, cr_name=nat_cr_name)
-            if nat_id is not None
-            else None
-        )
-        if nat_id is not None:
-            release_observed = datetime.now(UTC)
         try:
-            teardown_external_ip(grpc, k8s_hub_client, eip_id, "billing NAT")
-        except Exception as exc:
-            # Raising here would hide the failure of the test body; the pool accounting of the teardown test
-            # still fails on a leaked address.
-            _LOG.warning("billing NAT ExternalIP %s cleanup failed: %s", eip_id, exc)
+            deletion_recorded = (
+                _delete_nat_gateway(grpc, k8s_hub_client, nat_id=nat_id, cr_name=nat_cr_name)
+                if nat_id is not None
+                else None
+            )
+            if nat_id is not None:
+                release_observed = datetime.now(UTC)
+        finally:
+            try:
+                teardown_external_ip(grpc, k8s_hub_client, eip_id, "billing NAT")
+            except Exception as exc:
+                # Preserve the test failure. The conformance journal retains
+                # the allocation until both its API record and CR are gone.
+                _LOG.warning("billing NAT ExternalIP %s cleanup failed: %s", eip_id, exc)
 
     if nat_id is not None:
         assert deletion_recorded is not None, (
@@ -450,8 +459,11 @@ def _delete_external_ip(grpc: GRPCClient, k8s: K8sClient, *, external_ip_id: str
         delete=lambda: grpc.delete_external_ip(external_ip_id=external_ip_id),
         resource_kind=WaitResourceKind.EXTERNAL_IP,
     )
-    with contextlib.suppress(Exception):
-        wait_for_external_ip_deletion(k8s=k8s, name=cr_name)
+    if child_cleaner() is not None:
+        teardown_external_ip(grpc, k8s, external_ip_id, "billing")
+    else:
+        with contextlib.suppress(Exception):
+            wait_for_external_ip_deletion(k8s=k8s, name=cr_name)
     return deletion_recorded
 
 
@@ -474,6 +486,9 @@ def _delete_nat_gateway(grpc: GRPCClient, k8s: K8sClient, *, nat_id: str, cr_nam
         )
         with contextlib.suppress(Exception):
             wait_for_nat_gateway_deletion(k8s=k8s, name=cr_name)
+    if child_cleaner() is not None:
+        teardown_nat(grpc, k8s, {"nat_id": nat_id})
+        return deletion_recorded
     with contextlib.suppress(Exception):
         poll_until(
             fn=lambda: (

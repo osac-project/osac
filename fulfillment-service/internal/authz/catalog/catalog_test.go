@@ -23,7 +23,6 @@ import (
 	. "github.com/onsi/gomega"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -37,28 +36,28 @@ import (
 // per entry of the given map, with one request and response message per method.
 func stubFile(name string, packageName string, services map[string][]string) *descriptorpb.FileDescriptorProto {
 	file := &descriptorpb.FileDescriptorProto{
-		Name:    proto.String(name),
-		Package: proto.String(packageName),
-		Syntax:  proto.String("proto3"),
+		Name:    new(name),
+		Package: new(packageName),
+		Syntax:  new("proto3"),
 	}
 	for _, serviceName := range slices.Sorted(maps.Keys(services)) {
 		service := &descriptorpb.ServiceDescriptorProto{
-			Name: proto.String(serviceName),
+			Name: new(serviceName),
 		}
 		for _, methodName := range services[serviceName] {
 			requestName := serviceName + methodName + "Request"
 			responseName := serviceName + methodName + "Response"
 			file.MessageType = append(
 				file.MessageType,
-				&descriptorpb.DescriptorProto{Name: proto.String(requestName)},
-				&descriptorpb.DescriptorProto{Name: proto.String(responseName)},
+				&descriptorpb.DescriptorProto{Name: new(requestName)},
+				&descriptorpb.DescriptorProto{Name: new(responseName)},
 			)
 			service.Method = append(
 				service.Method,
 				&descriptorpb.MethodDescriptorProto{
-					Name:       proto.String(methodName),
-					InputType:  proto.String("." + packageName + "." + requestName),
-					OutputType: proto.String("." + packageName + "." + responseName),
+					Name:       new(methodName),
+					InputType:  new("." + packageName + "." + requestName),
+					OutputType: new("." + packageName + "." + responseName),
 				},
 			)
 		}

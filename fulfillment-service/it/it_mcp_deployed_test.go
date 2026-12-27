@@ -179,9 +179,9 @@ var _ = Describe("deployed MCP server", Label("area:ai-sdlc"), func() {
 		}
 		shortLived["clientId"] = testClientName
 		shortLived["name"] = "MCP expired-token integration test"
-		attributes, ok := shortLived["attributes"].(map[string]interface{})
+		attributes, ok := shortLived["attributes"].(map[string]any)
 		if !ok {
-			attributes = make(map[string]interface{})
+			attributes = make(map[string]any)
 			shortLived["attributes"] = attributes
 		}
 		attributes["access.token.lifespan"] = "1"

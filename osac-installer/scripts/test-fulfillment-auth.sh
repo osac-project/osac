@@ -59,6 +59,7 @@ case "$*" in
     ;;
   *"port-forward"*)
     printf '%s\n' "$$" >> "${PORT_FORWARD_PIDS_FILE}"
+    echo "Forwarding from 127.0.0.1:18000 -> 8000"
     exec /bin/sleep 300
     ;;
   *"create token admin"*)
@@ -275,6 +276,7 @@ printf '%s\n' "$*" >> "${CALLER_KUBECTL_ARGS_FILE}"
 case "$*" in
   *"port-forward"*)
     printf '%s\n' "$$" >> "${PORT_FORWARD_PIDS_FILE}"
+    echo "Forwarding from 127.0.0.1:18000 -> 8000"
     exec /bin/sleep 300
     ;;
   *"get configmap -l osac.openshift.io/fulfillment-auth-config=true -o name"*)
@@ -332,6 +334,9 @@ set -euo pipefail
 printf '%s\n' "$@" >> "${CALLER_CURL_ARGS_FILE}"
 args="$*"
 while (($#)); do
+  if [[ "$1" == "--data" ]]; then
+    body="$2"
+  fi
   if [[ "$1" == "--header" || "$1" == "-H" ]]; then
     shift
     if [[ "${1:-}" == @* ]]; then
@@ -348,6 +353,13 @@ elif [[ "${args}" == *"/protocol/openid-connect/token"* ]]; then
   printf '{"access_token":"%s","token_type":"Bearer"}\n' "${CALLER_ACCESS_TOKEN}"
 elif [[ "${CALLER_API_CURL_FAIL:-false}" == true && "${args}" == *"/api/private/v1/"* ]]; then
   exit 22
+elif [[ "${args}" == *"/api/private/v1/users"* && "${args}" == *"--write-out"* ]]; then
+  jq -e '.metadata.tenant == "tenant1" and .spec.username == "tenant1_admin" and .status.keycloak_user_id == "mock-user"' <<< "${body}" >/dev/null
+  jq '. + {id:"fixture-user"}' <<< "${body}"
+  printf '\n201'
+elif [[ "${args}" == *"/api/private/v1/role_bindings"* && "${args}" == *"--write-out"* ]]; then
+  jq -e '.metadata.tenant == "tenant1" and .spec.role == {name:"tenant-admin",tenant:"shared"} and .spec.users == [{id:"fixture-user"}]' <<< "${body}" >/dev/null
+  printf '%s\n201' "${body}"
 elif [[ "${args}" == *"-w %{http_code}"* ]]; then
   printf '201'
 elif [[ "${args}" == *"/realms/master/.well-known/openid-configuration"* ]]; then

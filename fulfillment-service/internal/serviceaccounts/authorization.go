@@ -38,6 +38,7 @@ var ErrRoleBindingSubjectNotActive = errors.New("service account is not active a
 // for one provisioned service account.
 type AuthorizationIdentity struct {
 	ID       string
+	Name     string
 	Tenant   string
 	ClientID string
 	Roles    []BoundRole
@@ -79,10 +80,10 @@ func ResolveAuthorization(ctx context.Context, clientID, tenantClaim string) (*A
 		return identity, nil
 	}
 
-	var id, tenant string
+	var id, name, tenant string
 	var annotationsJSON, dataJSON []byte
 	err = tx.QueryRow(ctx, `
-		select sa.id, sa.tenant, sa.annotations, sa.data
+		select sa.id, sa.name, sa.tenant, sa.annotations, sa.data
 		from service_accounts sa
 		join active_service_accounts active on active.id = sa.id
 		join secrets credential
@@ -95,7 +96,7 @@ func ResolveAuthorization(ctx context.Context, clientID, tenantClaim string) (*A
 		  and credential.tenant = sa.tenant
 		  and credential.annotations ->> 'osac.openshift.io/tenant' = sa.tenant
 		  and credential.annotations ->> 'osac.openshift.io/owner-reference' = sa.id
-	`, accountID, tenantClaim).Scan(&id, &tenant, &annotationsJSON, &dataJSON)
+	`, accountID, tenantClaim).Scan(&id, &name, &tenant, &annotationsJSON, &dataJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -139,6 +140,7 @@ func ResolveAuthorization(ctx context.Context, clientID, tenantClaim string) (*A
 
 	return &AuthorizationIdentity{
 		ID:       id,
+		Name:     name,
 		Tenant:   tenant,
 		ClientID: clientID,
 		Roles:    roles,

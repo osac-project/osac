@@ -53,6 +53,14 @@ spec:
       - name: tls
         secret:
           secretName: fulfillment-controller-tls
+      {{- if .Values.aiGrid.git.token.secretName }}
+      - name: ai-grid-git-token
+        secret:
+          secretName: {{ .Values.aiGrid.git.token.secretName | quote }}
+          items:
+          - key: {{ .Values.aiGrid.git.token.secretKey | quote }}
+            path: token
+      {{- end }}
       - name: credentials
         projected:
           sources:
@@ -131,6 +139,19 @@ spec:
       - name: controller
         image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
+        env:
+        {{- if .Values.aiGrid.git.url }}
+        - name: AI_GRID_GIT_URL
+          value: {{ .Values.aiGrid.git.url | quote }}
+        {{- end }}
+        - name: AI_GRID_GIT_BRANCH
+          value: {{ .Values.aiGrid.git.branch | quote }}
+        - name: AI_GRID_GIT_READ_MAX_AGE
+          value: {{ .Values.aiGrid.git.readMaxAge | quote }}
+        {{- if .Values.aiGrid.git.token.secretName }}
+        - name: AI_GRID_GIT_TOKEN_FILE
+          value: /etc/fulfillment-controller/ai-grid-git/token
+        {{- end }}
         volumeMounts:
         - name: cas
           mountPath: /etc/fulfillment-controller/tls/cas
@@ -141,6 +162,11 @@ spec:
         {{- end }}
         - name: tls
           mountPath: /etc/fulfillment-controller/tls
+        {{- if .Values.aiGrid.git.token.secretName }}
+        - name: ai-grid-git-token
+          mountPath: /etc/fulfillment-controller/ai-grid-git
+          readOnly: true
+        {{- end }}
         - name: credentials
           mountPath: /etc/fulfillment-controller/credentials
           readOnly: true
@@ -178,7 +204,11 @@ spec:
         - --idp-url={{ $idpUrl }}
         - --idp-client-id-file=/etc/fulfillment-controller/idp/client-id
         - --idp-client-secret-file=/etc/fulfillment-controller/idp/client-secret
+        {{- if eq .Values.ingress.driver "gatewayapi" }}
+        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
+        {{- end }}
         - --grpc-keep-alive=5m
         - --grpc-listener-address=0.0.0.0:8000
         - --grpc-listener-tls-crt=/etc/fulfillment-controller/tls/tls.crt

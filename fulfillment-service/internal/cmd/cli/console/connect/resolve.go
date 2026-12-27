@@ -18,7 +18,6 @@ import (
 	"fmt"
 
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -29,8 +28,8 @@ func ResolveInstance(ctx context.Context, conn *grpc.ClientConn, key string) (st
 	client := publicv1.NewComputeInstancesClient(conn)
 	ci, err := lookup.FindScoped(ctx, key, "compute instance", func(filter string, limit int32) ([]*publicv1.ComputeInstance, error) {
 		resp, err := client.List(ctx, publicv1.ComputeInstancesListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to look up compute instance: %w", err)

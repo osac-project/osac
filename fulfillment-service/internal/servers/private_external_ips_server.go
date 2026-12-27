@@ -112,7 +112,8 @@ func (b *PrivateExternalIPsServerBuilder) Build() (result *PrivateExternalIPsSer
 	externalIPPoolDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPPoolDao, err := externalIPPoolDaoBuilder.Build()
 	if err != nil {
 		return
@@ -383,6 +384,9 @@ func (s *PrivateExternalIPsServer) validatePoolReference(ctx context.Context, po
 }
 
 func (s *PrivateExternalIPsServer) updatePoolCapacity(ctx context.Context, poolID string, delta int64) error {
+	// The pool was validated as the allocation target and is locked; the capacity write is server-side
+	// bookkeeping of a validated reference, not a user-directed write of the shared pool.
+	ctx = auth.ContextForValidatedReference(ctx)
 	poolResponse, err := s.externalIPPoolDao.Get().
 		SetId(poolID).
 		SetLock(true).

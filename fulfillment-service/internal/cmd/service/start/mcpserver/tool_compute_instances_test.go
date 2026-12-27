@@ -333,7 +333,7 @@ var _ = Describe("handleCreateComputeInstance", func() {
 			Name: "demo-vm", CatalogItem: " ",
 		}, "catalog_item is required"),
 		Entry("a non-positive boot disk size", CreateComputeInstanceInput{
-			Name: "demo-vm", CatalogItem: "catalog-item-1", BootDisk: &ComputeInstanceBootDiskInput{SizeGiB: int32Pointer(0)},
+			Name: "demo-vm", CatalogItem: "catalog-item-1", BootDisk: &ComputeInstanceBootDiskInput{SizeGiB: new(int32(0))},
 		}, "boot_disk.size_gib must be greater than zero"),
 		Entry("more than one attachment", CreateComputeInstanceInput{
 			Name: "demo-vm", CatalogItem: "catalog-item-1", NetworkAttachments: []ComputeInstanceNetworkAttachmentInput{
@@ -726,10 +726,6 @@ var _ = Describe("handleCreateComputeInstance", func() {
 		Expect(err.Error()).ToNot(ContainSubstring("private authorization details"))
 	})
 })
-
-func int32Pointer(value int32) *int32 {
-	return &value
-}
 
 // currentComputeInstance builds a catalog-backed instance at the given version.
 func currentComputeInstance(version int32) *publicv1.ComputeInstance {

@@ -35,7 +35,7 @@ func ExtractSecurityGroupListSuffix(s string) (prefix string, groups []string, o
 		if i := strings.Index(lower, marker); i >= 0 {
 			prefix = strings.TrimSpace(strings.TrimSuffix(s[:i], ","))
 			rest := strings.TrimSpace(s[i+len(marker):])
-			for _, id := range strings.Split(rest, ",") {
+			for id := range strings.SplitSeq(rest, ",") {
 				id = strings.TrimSpace(id)
 				if id != "" {
 					groups = append(groups, id)
@@ -83,7 +83,7 @@ func ParseNetworkAttachmentFlag(value string, allowInterface bool) (result Netwo
 	if allowInterface {
 		keys = "subnet, interface"
 	}
-	for _, fragment := range strings.Split(prefix, ",") {
+	for fragment := range strings.SplitSeq(prefix, ",") {
 		fragment = strings.TrimSpace(fragment)
 		if fragment == "" {
 			continue

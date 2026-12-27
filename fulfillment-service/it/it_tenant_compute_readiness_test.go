@@ -82,7 +82,7 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 		expectComputeCondition(privatev1.ConditionStatus_CONDITION_STATUS_TRUE, "InfrastructureReady", 25*time.Second)
 
 		By("Creating an ambiguous observation to establish a non-ready baseline")
-		duplicate := &osacv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
+		duplicate := &osacv1alpha1.Tenant{
 			Name:      name + "-duplicate",
 			Namespace: hubNamespace,
 			Labels: map[string]string{
@@ -92,8 +92,7 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 			Annotations: map[string]string{
 				"osac.openshift.io/tenant":          name,
 				"osac.openshift.io/owner-reference": id,
-			},
-		}}
+			}}
 		Expect(tool.KubeClient().Create(ctx, duplicate)).To(Succeed())
 		DeferCleanup(func(cleanupCtx context.Context) {
 			_ = tool.KubeClient().Delete(cleanupCtx, duplicate)

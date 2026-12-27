@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,9 +188,7 @@ func (b *ToolBuilder) Build() (result Tool, err error) {
 		if err != nil {
 			return
 		}
-		for key, value := range overlay {
-			properties[key] = value
-		}
+		maps.Copy(properties, overlay)
 	}
 
 	err = validateProperties(properties, b.insecure)
@@ -337,7 +336,7 @@ func splitAndTrim(s, sep string) []string {
 
 func parsePropertiesList(value string) (properties map[string]string, err error) {
 	properties = map[string]string{}
-	for _, pair := range strings.Split(value, ",") {
+	for pair := range strings.SplitSeq(value, ",") {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue

@@ -22,6 +22,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 )
 
 var _ = Describe("Subject inside context", func() {
@@ -39,13 +41,13 @@ var _ = Describe("Subject inside context", func() {
 		}).To(PanicWith("failed to get subject from context"))
 	})
 
-	It("SubjectPresent reports absence without panicking", func() {
-		subject, ok := SubjectPresent(context.Background())
+	It("SubjectFromContextOK reports absence without panicking", func() {
+		subject, ok := SubjectFromContextOK(context.Background())
 		Expect(ok).To(BeFalse())
 		Expect(subject).To(BeNil())
 
 		want := &Subject{User: "u"}
-		got, ok := SubjectPresent(ContextWithSubject(context.Background(), want))
+		got, ok := SubjectFromContextOK(ContextWithSubject(context.Background(), want))
 		Expect(ok).To(BeTrue())
 		Expect(got).To(BeIdenticalTo(want))
 	})
@@ -111,28 +113,30 @@ var _ = Describe("Subject inside context", func() {
 	})
 
 	Describe("tenant admin detection", func() {
-		It("recognizes the tenant-admin realm role", func() {
+		It("recognizes the tenant stamped by authorization", func() {
+			ctx := ContextWithSubject(context.Background(), &Subject{TenantAdminTenants: []string{"a"}})
+			Expect(IsTenantAdmin(ctx, "a")).To(BeTrue())
+			Expect(IsTenantAdmin(ctx, "b")).To(BeFalse())
+		})
+
+		It("ignores tenant-admin realm claims", func() {
 			token := &jwt.Token{Claims: jwt.MapClaims{
 				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
 			}}
-			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token))).To(BeTrue())
+			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token), "a")).To(BeFalse())
 		})
+	})
+})
 
-		It("ignores tenant-admin realm claims on managed service accounts", func() {
-			token := &jwt.Token{Claims: jwt.MapClaims{
-				"azp": "osac-sa-tenant-a-d3c4e3db-95b8-481d-8b5c-963da477da12", "osac_tenant": "tenant-a",
-				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
-			}}
-			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token))).To(BeFalse())
-		})
+var _ = Describe("Authorized system-project references", func() {
+	It("does not change the caller's system-project hiding policy", func() {
+		ctx := ContextWithSubject(context.Background(), &Subject{Tenants: collections.NewSet("tenant-a")})
+		Expect(HideSystemProjects(ctx)).To(BeTrue())
 
-		It("does not grant tenant-admin access to another role or missing token", func() {
-			token := &jwt.Token{Claims: jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"is_client"}},
-			}}
-			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token))).To(BeFalse())
-			Expect(IsTenantAdmin(context.Background())).To(BeFalse())
-		})
+		Expect(HideSystemProjects(ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "apps"))).
+			To(BeTrue())
+		Expect(HideSystemProjects(ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "system"))).
+			To(BeTrue())
 	})
 })
 

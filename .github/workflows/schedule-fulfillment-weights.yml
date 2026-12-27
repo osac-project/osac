@@ -1,0 +1,18 @@
+name: Schedule Fulfillment IT weights
+
+on:
+  schedule:
+    - cron: '0 7 * * 0'
+
+permissions: {}
+
+jobs:
+  update:
+    if: github.repository == 'osac-project/osac'
+    uses: ./.github/workflows/update-fulfillment-weights.yml  # zizmor: ignore[self-repository] -- scheduler runs in its own repository
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    secrets:
+      OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}

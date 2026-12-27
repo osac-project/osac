@@ -98,11 +98,13 @@
 - name: Provision CSI Secret and StorageClasses
   block:
     # ── Read Realm credentials from hub Secret ──
+    # setup records the allocation in the tenant-only Secret; the
+    # backend-qualified name is only a pre-rename artifact.
     - name: Read hub Secret for Realm allocation
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
         namespace: "{{ pure_storage_config_namespace }}"
       module_defaults:
         kubernetes.core.k8s_info:
@@ -113,7 +115,7 @@
     - name: Fail when hub Secret is missing
       ansible.builtin.fail:
         msg: >-
-          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}'
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
           not found in {{ pure_storage_config_namespace }}. Run setup first.
       when: _pure_hub_secret.resources | length == 0
 

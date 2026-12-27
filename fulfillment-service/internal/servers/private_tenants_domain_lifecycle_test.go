@@ -43,7 +43,7 @@ var _ = Describe("Billed tenant domain lifecycle", func() {
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
 		// Tenant Delete records the accepted deletion actor, so the request context needs a subject.
-		ctx = auth.ContextWithSubject(
+		ctx = jwtSubjectContext(
 			database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user", Tenants: auth.AllTenants},
 		)

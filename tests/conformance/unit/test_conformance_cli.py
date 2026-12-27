@@ -95,7 +95,7 @@ def test_relative_config_is_resolved_before_the_child_runs(tmp_path: Path, monke
                 "osacRelease": "1.4.0",
                 "target": {
                     "kubeconfig": str(tmp_path / "hub"),
-                    "apiURL": "http://target.example.test",
+                    "apiURL": "https://target.example.test",
                     "tokenFile": str(tmp_path / "token"),
                 },
             },
@@ -132,7 +132,7 @@ def test_both_commands_resolve_the_suite_image_release(tmp_path: Path, monkeypat
                 "osacRelease": "1.4.0",
                 "target": {
                     "kubeconfig": str(tmp_path / "hub"),
-                    "apiURL": "http://target.example.test",
+                    "apiURL": "https://target.example.test",
                     "tokenFile": str(tmp_path / "token"),
                 },
             },
@@ -344,7 +344,7 @@ def test_a_conflicting_image_release_override_exits_2(
                 "osacRelease": "1.4.0",
                 "target": {
                     "kubeconfig": str(tmp_path / "hub"),
-                    "apiURL": "http://target.example.test",
+                    "apiURL": "https://target.example.test",
                     "tokenFile": str(tmp_path / "token"),
                 },
             },

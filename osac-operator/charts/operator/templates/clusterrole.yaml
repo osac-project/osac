@@ -5,6 +5,20 @@ metadata:
   labels:
     {{- include "osac-operator.labels" . | nindent 4 }}
 rules:
+{{- /* Ownership attribution reads the target OpenShift ClusterVersion to
+       resolve the hosting cluster ID; the read is scoped to the one object
+       and granted only when observability is enabled (ACM is the only mode). */ -}}
+{{- $obs := (.Values.global | default dict).observability | default dict }}
+{{- if $obs.enabled }}
+- apiGroups:
+  - config.openshift.io
+  resourceNames:
+  - version
+  resources:
+  - clusterversions
+  verbs:
+  - get
+{{- end }}
 - apiGroups:
   - ""
   resources:

@@ -1,0 +1,28 @@
+{{- if .Values.global.observability.enabled }}
+{{- $obs := .Values.global.observability }}
+{{- $collection := $obs.acm.collection }}
+{{- $profiles := $collection.platformProfiles | default dict }}
+{{- $hasProfiles := false }}
+{{- range $role, $families := $profiles }}
+  {{- if $families }}
+    {{- $hasProfiles = true }}
+  {{- end }}
+{{- end }}
+{{- if $hasProfiles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: multicluster-observability-addon-manager-coo-authz
+  labels:
+    {{- include "osac.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: multicluster-observability-addon-manager-coo-authz
+subjects:
+  - kind: ServiceAccount
+    name: multicluster-observability-addon-manager
+    namespace: open-cluster-management-observability
+{{- end }}
+{{- end }}

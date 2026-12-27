@@ -1,0 +1,37 @@
+{{- if .Values.global.observability.enabled }}
+{{- $obs := .Values.global.observability }}
+# COO 1.5+ enforces a ValidatingAdmissionPolicy (authorize-cr-writes) on
+# monitoring.rhobs CRs: a writer must hold permissions in the
+# authorization.observability.openshift.io API group. Released MCOA builds
+# (5.0.2 and earlier) predate that policy and their addon-manager
+# ClusterRole lacks the grant, so PrometheusAgent creation for spoke
+# collectors is denied with no addon-side signal beyond Reconciler log
+# errors. Upstream carries the fix (stolostron/multicluster-observability-
+# addon commit a27a7a2, backports pending for 2.16/2.17/5.0/5.1) in no
+# released tag yet. This role matches the upstream backport exactly and is
+# therefore a forward-compatible stopgap: once a released MCOA ships the
+# grant itself, the duplicate role is inert.
+#
+# The placement annotation below is the MCOA-supported bridge: the addon's
+# resourcecreator reads observability.open-cluster-management.io/placements
+# on user-defined ScrapeConfigs and appends their configs to the
+# ClusterManagementAddOn installStrategy under the referenced placement.
+# Without it, OSAC ScrapeConfigs are orphaned from every spoke rollout.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: multicluster-observability-addon-manager-coo-authz
+  labels:
+    {{- include "osac.labels" $ | nindent 4 }}
+rules:
+  - apiGroups:
+      - authorization.observability.openshift.io
+    resources:
+      - prometheusagents
+      - prometheusagents/crossnamespace
+    verbs:
+      - create
+      - update
+      - delete
+{{- end }}

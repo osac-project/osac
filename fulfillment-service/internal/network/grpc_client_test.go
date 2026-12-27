@@ -132,7 +132,9 @@ var _ = Describe("gRPC client", func() {
 		healthpb.RegisterHealthServer(server, health.NewServer())
 		go func() {
 			defer GinkgoRecover()
-			_ = server.Serve(listener)
+			// Stopping the server before it starts to serve is part of the normal cleanup:
+			serveErr := server.Serve(listener)
+			Expect(serveErr).To(Or(Not(HaveOccurred()), MatchError(grpc.ErrServerStopped)))
 		}()
 		DeferCleanup(server.Stop)
 		_, port, err := net.SplitHostPort(listener.Addr().String())

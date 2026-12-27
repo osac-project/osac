@@ -7,10 +7,10 @@ bills with no project dimension (and a heartbeat that names one anyway fails
 validation), and a setup wait that times out cannot leak the resource the
 journey already created.
 
-Run without a deployed cluster; ``--noconftest`` skips the session fixtures
-that reach the cluster:
+Run without a deployed cluster; the conftest beside this file neutralizes the
+suite's session fixtures that reach one:
 
-    uv run pytest --noconftest -o addopts='' tests/e2e/core/test_metering.py
+    uv run pytest tests/e2e/core
 """
 
 from __future__ import annotations
@@ -615,6 +615,58 @@ def test_restart_billing_poll_propagates_other_read_errors(
         _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
 
     assert read_times == [0, 0, 0, 0, 2, 4]
+
+
+def test_restart_heartbeat_poll_recovers_after_disconnected_read(
+    monkeypatch: pytest.MonkeyPatch,
+    restart_heartbeats: tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]],
+) -> None:
+    """OSAC-9562: the wait for the first heartbeat billed after the restart survives a disconnect.
+
+    This is the poll before the billed-interval check that OSAC-8932 covered,
+    and it reads the adapter the same way, so a disconnect there must cost one
+    attempt rather than the test.
+    """
+    requested, running_again, initial, resumed = restart_heartbeats
+    uncorrected = [*resumed, _heartbeat("overrun", requested, running_again, "30.000000", project=None)]
+    gap_start = requested + timedelta(seconds=10)
+    corrected = [*uncorrected, _heartbeat("correction", gap_start, running_again, "-20.000000", project=None)]
+    collector, read_times = _script_event_reads(monkeypatch, initial, initial, None, None, None, uncorrected, corrected)
+
+    _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
+
+    # The three failed reads are one exhausted fetch, so the poll pays one
+    # delay and reads again at 16s; the interval check then reads at once.
+    assert read_times == [0, 0, 0, 2, 4, 16, 16]
+
+
+def test_restart_heartbeat_poll_fails_if_reads_keep_disconnecting(
+    monkeypatch: pytest.MonkeyPatch,
+    restart_heartbeats: tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]],
+) -> None:
+    requested, running_again, initial, _ = restart_heartbeats
+    collector, read_times = _script_event_reads(monkeypatch, initial, initial, *([None] * (30 * 3)))
+
+    with pytest.raises(StuckState, match=r"heartbeat of vm-7 billed after the restart.*RemoteDisconnected") as error:
+        _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
+
+    assert isinstance(error.value.__cause__, RemoteDisconnected)
+    assert len(read_times) == 2 + 30 * 3
+    assert error.value.elapsed_s == 30 * 6 + 29 * 10
+
+
+def test_restart_heartbeat_poll_propagates_other_read_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    restart_heartbeats: tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]],
+) -> None:
+    requested, running_again, initial, _ = restart_heartbeats
+    denied = [PermissionError("forbidden read") for _ in range(3)]
+    collector, read_times = _script_event_reads(monkeypatch, initial, initial, *denied)
+
+    with pytest.raises(PermissionError, match="forbidden read"):
+        _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
+
+    assert read_times == [0, 0, 0, 2, 4]
 
 
 def test_heartbeat_with_dimensions_recovers_after_disconnected_read(monkeypatch: pytest.MonkeyPatch) -> None:

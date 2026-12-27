@@ -37,6 +37,10 @@ def template_command(profile: str) -> list[str]:
         "service.externalHostname=fulfillment.example.com",
         "--set",
         "service.internalHostname=fulfillment-internal.example.com",
+        "--set",
+        "aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=example.com",
+        "--set",
+        "aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=example.com",
     ]
 
 

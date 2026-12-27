@@ -1,5 +1,6 @@
-import { type Locator, type Page, expect } from '@playwright/test';
-import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { type APIResponse, type Locator, type Page, type Response, expect } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +18,14 @@ import {
 } from '../../locators/tenants';
 
 const defaultTenantNames = ['shared', 'system'] as const;
+const tenantApiPath = '/api/fulfillment/osac.private.v1.Tenants';
+
+export interface TenantIdentity {
+  id: string;
+  creationTimestamp: string;
+}
+
+type TenantRecord = TenantIdentity;
 
 export interface TenantCredentials {
   username: string;
@@ -27,7 +36,10 @@ const safeTenantName = (tenantName: string): string =>
   tenantName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'tenant';
 
 const tenantCredentialsDirectoryPath = (tenantName: string): string =>
-  join(tmpdir(), `osac-${safeTenantName(tenantName)}-break-glass`);
+  join(
+    process.env.OSAC_E2E_CREDENTIALS_DIR || tmpdir(),
+    `osac-${safeTenantName(tenantName)}-break-glass`,
+  );
 
 /** Return the temporary credential-file path for a tenant. */
 export const tenantCredentialsFilePath = (tenantName: string): string =>
@@ -45,22 +57,13 @@ const credentialFromFile = (contents: string, label: string): string => {
   return value;
 };
 
-// Filesystem errors include the credentials file path, which contains the
-// tenant name (possibly also the replacement password), and testStep logs
-// error messages verbatim. Rethrow them without the path.
+// Filesystem errors can include credential file paths; testStep logs errors
+// verbatim. Rethrow them without the path.
 const readCredentialsFile = async (credentialsFile: string): Promise<string> => {
   try {
     return await readFile(credentialsFile, 'utf8');
   } catch {
     throw new Error('Could not read the tenant credentials file.');
-  }
-};
-
-const writeCredentialsFile = async (credentialsFile: string, contents: string): Promise<void> => {
-  try {
-    await writeFile(credentialsFile, contents, { encoding: 'utf8', mode: 0o600 });
-  } catch {
-    throw new Error('Could not write the tenant credentials file.');
   }
 };
 
@@ -76,35 +79,51 @@ export const readTenantCredentials = async (
   };
 };
 
-/** Replace a temporary tenant password after the first successful login. */
-export const updateTenantCredentialsPassword = async (
+/** Use a configured password or generate an unpredictable replacement. */
+export const tenantReplacementPassword = (password?: string): string =>
+  password?.trim() || `Aa1!${randomBytes(24).toString('base64url')}`;
+
+/** Stage the replacement before login, retaining it if submission or promotion fails. */
+export const loginWithStagedTenantPassword = async (
   credentialsFile: string,
-  password?: string,
+  password: string,
+  login: () => Promise<boolean>,
 ): Promise<void> => {
-  logProgress('tenant-credentials', 'Updating the generated tenant credentials.');
   const contents = await readCredentialsFile(credentialsFile);
-  const tenantName = credentialFromFile(contents, 'Tenant');
-  const replacementPassword = password?.trim() || tenantName;
-  logProgress(
-    'tenant-credentials',
-    password?.trim()
-      ? 'Using the configured replacement password.'
-      : 'Using the tenant name as the replacement password.',
-  );
-  const updatedContents = contents.replace(
-    /^Password: .*$/m,
-    () => `Password: ${replacementPassword}`,
-  );
-  if (updatedContents === contents) {
+  if (!password.trim()) {
+    throw new Error('Tenant replacement password is empty.');
+  }
+  if (/[\r\n\u2028\u2029]/.test(password)) {
+    throw new Error('Tenant replacement password must be a single line.');
+  }
+  if (!/^Password: .*$/m.test(contents)) {
     throw new Error('Tenant credentials file is missing Password.');
   }
-  await writeCredentialsFile(credentialsFile, updatedContents);
+  const updatedContents = contents.replace(/^Password: .*$/m, () => `Password: ${password}`);
+  const stagedFile = `${credentialsFile}.pending`;
+  try {
+    await writeFile(stagedFile, updatedContents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch {
+    throw new Error('Could not stage the tenant replacement credentials.');
+  }
+
+  const passwordUpdated = await login();
+  try {
+    if (passwordUpdated) {
+      await rename(stagedFile, credentialsFile);
+    } else {
+      await rm(stagedFile);
+    }
+  } catch {
+    throw new Error('Could not finish updating the tenant credentials.');
+  }
 };
 
 /** Remove the saved credentials for a tenant, if present. */
 export const removeTenantCredentials = async (tenantName: string): Promise<void> => {
   logProgress('tenant-credentials', `Removing credentials for tenant "${tenantName}".`);
   await rm(tenantCredentialsFilePath(tenantName), { force: true });
+  await rm(`${tenantCredentialsFilePath(tenantName)}.pending`, { force: true });
   try {
     await rmdir(tenantCredentialsDirectoryPath(tenantName));
   } catch (error) {
@@ -181,42 +200,94 @@ export const expectTenantNotToExist = async (page: Page, tenantName: string): Pr
 };
 
 /** Fill and submit the tenant creation form. */
-export const createTenant = async (
-  page: Page,
-  tenantName: string,
-  domainName = '',
-): Promise<string> => {
+const submitTenantForm = async (page: Page, tenantName: string, domainName = ''): Promise<void> => {
   // Enter the required tenant name.
   await page.getByLabel(...TenantsCreatePage.name).fill(tenantName);
 
+  // The primary email domain is optional, so it is only filled when supplied.
   if (domainName) {
-    // Add the optional domain field and enter the supplied domain.
-    await page.getByRole(...TenantsCreatePage.addDomain).click();
-    const domain = page.getByLabel(...TenantsCreatePage.domain);
-    await expect(domain).toBeVisible();
-    await domain.fill(domainName);
+    await page.getByLabel(...TenantsCreatePage.primaryDomain).fill(domainName);
   }
 
-  // Submit the tenant creation form.
-  await page.getByRole(...TenantsCreatePage.create).click();
+  // Walk the General and Billing steps to the review step.
+  await page.getByRole(...TenantsCreatePage.next).click();
+  await expect(page.getByLabel(...TenantsCreatePage.externalBillingId)).toBeVisible();
+  await page.getByRole(...TenantsCreatePage.next).click();
 
-  // Verify that the break-glass credentials dialog is displayed.
-  const credentialsDialog = page.getByRole(...TenantsCredentialsPage.breakGlassDialog);
-  await expect(credentialsDialog).toBeVisible();
-  await expect(
-    credentialsDialog.getByText(...TenantsCredentialsPage.breakGlassWarning),
-  ).toBeVisible();
+  // Submit the tenant creation wizard.
+  await page.getByRole(...TenantsCreatePage.register).click();
+};
 
-  // Verify that both generated credentials are present and non-empty.
-  const copyableInputs = credentialsDialog.getByRole(...TenantsCredentialsPage.copyableInput);
-  await expect(copyableInputs).toHaveCount(2);
+const readTenantRecord = async (
+  response: APIResponse | Response,
+  tenantName: string,
+): Promise<TenantRecord> => {
+  if (!response.ok()) {
+    throw new Error(`Tenant API request failed (HTTP ${response.status()}).`);
+  }
 
-  const username = copyableInputs.nth(0);
-  const password = copyableInputs.nth(1);
-  await expect(username).toHaveValue(/.+/);
-  await expect(password).toHaveValue(/.+/);
+  try {
+    const { object } = (await response.json()) as {
+      object?: {
+        id?: string;
+        metadata?: { creationTimestamp?: string };
+      };
+    };
+    const creationTimestamp = object?.metadata?.creationTimestamp;
+    if (
+      object?.id === tenantName &&
+      typeof creationTimestamp === 'string' &&
+      Number.isFinite(Date.parse(creationTimestamp))
+    ) {
+      return {
+        id: object.id,
+        creationTimestamp,
+      };
+    }
+  } catch {
+    // An older deployment can return inline credentials. Keep the response out of errors.
+  }
+  throw new Error('The Tenant API did not return the expected tenant identity.');
+};
 
-  // Save the generated credentials in a tenant-specific temporary file.
+/** Capture the identity acknowledged by the UI's successful Create request. */
+export const submitTenantAndReadIdentity = async (
+  page: Page,
+  tenantName: string,
+  domainName = '',
+): Promise<TenantIdentity> => {
+  const createUrl = new URL(`${tenantApiPath}/Create`, page.url()).href;
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (result) => result.url() === createUrl && result.request().method() === 'POST',
+    ),
+    submitTenantForm(page, tenantName, domainName),
+  ]);
+  const { id, creationTimestamp } = await readTenantRecord(response, tenantName);
+  return { id, creationTimestamp };
+};
+
+/** Read tenant identity through the authenticated OSAC browser session. */
+export const getTenantFromBrowser = async (
+  page: Page,
+  tenantName: string,
+): Promise<TenantRecord | undefined> => {
+  const response = await page.request.post(new URL(`${tenantApiPath}/Get`, page.url()).href, {
+    data: { id: tenantName },
+    headers: { 'Connect-Protocol-Version': '1' },
+  });
+  try {
+    return response.status() === 404 ? undefined : await readTenantRecord(response, tenantName);
+  } finally {
+    await response.dispose();
+  }
+};
+
+/** Save credentials in a tenant-specific file for later Playwright projects. */
+export const saveTenantCredentials = async (
+  tenantName: string,
+  { username, password }: TenantCredentials,
+): Promise<void> => {
   const credentialsFile = tenantCredentialsFilePath(tenantName);
   const credentialsDirectory = tenantCredentialsDirectoryPath(tenantName);
   logProgress(
@@ -228,24 +299,50 @@ export const createTenant = async (
   try {
     await writeFile(
       credentialsFile,
-      [
-        `Tenant: ${tenantName}`,
-        `Username: ${await username.inputValue()}`,
-        `Password: ${await password.inputValue()}`,
-        '',
-      ].join('\n'),
+      [`Tenant: ${tenantName}`, `Username: ${username}`, `Password: ${password}`, ''].join('\n'),
       { encoding: 'utf8', flag: 'wx', mode: 0o600 },
     );
   } catch (error) {
     await rm(credentialsDirectory, { force: true, recursive: true });
     throw error;
   }
+};
 
-  // Close the credentials dialog and return to the Tenants main page.
-  await page.getByRole(...TenantsCredentialsPage.savedCredentials).click();
+/** Create a tenant and save credentials from its details page. */
+export const createTenant = async (
+  page: Page,
+  tenantName: string,
+  onCreated: (tenant: TenantIdentity) => Promise<void>,
+  domainName = '',
+): Promise<void> => {
+  const tenant = await submitTenantAndReadIdentity(page, tenantName, domainName);
+  await onCreated(tenant);
+
+  await page.goto('/admin/tenants');
+  await expectTenantToBeSynced(page, tenantName, '', 120_000);
+  const current = await getTenantFromBrowser(page, tenantName);
+  if (!current || current.creationTimestamp !== tenant.creationTimestamp) {
+    throw new Error('The tenant in the browser does not match the tenant created by this run.');
+  }
+
+  await page.goto(`/admin/tenants/${encodeURIComponent(tenantName)}/breakglass-credentials`);
+  await page.getByRole(...TenantsCredentialsPage.revealValues).click();
+  let username: string;
+  let password: string;
+  try {
+    username = await page.getByRole(...TenantsCredentialsPage.username).inputValue();
+    password = await page.getByRole(...TenantsCredentialsPage.password).inputValue();
+  } finally {
+    await page.getByRole(...TenantsCredentialsPage.hideValues).click();
+  }
+  // Avoid assertion errors that could include the displayed credentials.
+  if (username !== `${tenantName}-osac-break-glass` || !password || password === '********') {
+    throw new Error('The UI did not display usable tenant credentials.');
+  }
+  await saveTenantCredentials(tenantName, { username, password });
+
+  await page.goto('/admin/tenants');
   await expect(page.getByRole(...TenantsMainPage.pageTitle)).toBeVisible();
-
-  return credentialsFile;
 };
 
 /** Verify that a tenant is synchronized and, when supplied, has the expected domain. */
@@ -253,9 +350,12 @@ export const expectTenantToBeSynced = async (
   page: Page,
   tenantName: string,
   domainName = '',
+  timeout = 15_000,
 ): Promise<void> => {
   const tenantRow = await expectTenantToExist(page, tenantName);
-  await expect(tenantRow.locator(...TenantsMainPage.tenantStatusCell)).toHaveText('Synced');
+  await expect(tenantRow.locator(...TenantsMainPage.tenantStatusCell)).toHaveText('Synced', {
+    timeout,
+  });
   if (domainName) {
     await expect(tenantRow.locator(...TenantsMainPage.tenantPrimaryDomainCell)).toHaveText(
       exactText(domainName),

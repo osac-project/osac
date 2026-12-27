@@ -14,12 +14,17 @@ language governing permissions and limitations under the License.
 package idp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 )
+
+const testBreakGlassPassword = "***REDACTED_SECRET_ASSIGNMENT***"
 
 // mockClient is a mock Keycloak client for testing.
 type mockClient struct {
@@ -29,7 +34,6 @@ type mockClient struct {
 	deletedUsers        []string                      // Track deleted user IDs
 	userRoleAssignments map[string]map[string][]*Role // userID -> clientID -> roles
 	failUserCreation    bool                          // Trigger user creation failure
-	failRoleAssignment  bool                          // Trigger role assignment failure
 	failTenantDeletion  bool                          // Trigger tenant deletion failure
 	failTenantGet       bool                          // Trigger tenant get failure
 	failTenantUpdate    bool                          // Trigger tenant update failure
@@ -211,9 +215,6 @@ func (m *mockClient) GetUserClientRoles(ctx context.Context, tenantName, userID,
 }
 
 func (m *mockClient) AssignTenantAdminPermissions(ctx context.Context, tenantName, userID string) error {
-	if m.failRoleAssignment {
-		return fmt.Errorf("simulated role assignment failure")
-	}
 	// Simulate assigning full admin roles (matching keycloakRealmManagementRoles)
 	roles := []*Role{
 		{ID: "1", Name: "manage-realm", ClientRole: true},
@@ -230,22 +231,6 @@ func (m *mockClient) AssignTenantAdminPermissions(ctx context.Context, tenantNam
 		{ID: "12", Name: "view-events", ClientRole: true},
 	}
 	return m.AssignClientRolesToUser(ctx, tenantName, userID, "realm-management", roles)
-}
-
-func (m *mockClient) AssignIdpManagerPermissions(ctx context.Context, userID string) error {
-	if m.failRoleAssignment {
-		return fmt.Errorf("simulated role assignment failure")
-	}
-	// Simulate assigning limited IdP manager roles (matching keycloakIdpManagerRoles)
-	roles := []*Role{
-		{ID: "2", Name: "manage-users", ClientRole: true},
-		{ID: "8", Name: "view-users", ClientRole: true},
-		{ID: "4", Name: "manage-identity-providers", ClientRole: true},
-		{ID: "10", Name: "view-identity-providers", ClientRole: true},
-		{ID: "7", Name: "view-realm", ClientRole: true},
-	}
-	// Use empty tenant name since it's no longer a parameter
-	return m.AssignClientRolesToUser(ctx, "", userID, "realm-management", roles)
 }
 
 // Identity Provider stub methods
@@ -314,11 +299,18 @@ var _ = Describe("TenantManager", func() {
 
 	Describe("CreateTenant", func() {
 		It("creates a tenant with break-glass account", func() {
+			var logBuffer bytes.Buffer
+			capture, err := logging.NewLogger().SetWriter(&logBuffer).SetLevel("debug").Build()
+			Expect(err).ToNot(HaveOccurred())
+			manager, err = NewTenantManager().SetLogger(capture).SetClient(mock).Build()
+			Expect(err).ToNot(HaveOccurred())
+
 			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(true),
-				BreakGlassPassword: "breakglass123",
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
 			credentials, err := manager.CreateTenant(ctx, config)
@@ -342,19 +334,23 @@ var _ = Describe("TenantManager", func() {
 			Expect(credentials.UserID).To(Equal(breakGlassUser.ID))
 			Expect(credentials.Username).To(Equal("test-tenant-osac-break-glass"))
 			Expect(credentials.Email).To(Equal("break-glass@test-tenant.osac.local"))
-			Expect(credentials.Password).To(Equal("breakglass123"))
+			Expect(credentials.Password).To(Equal(testBreakGlassPassword))
 
 			// Verify password is temporary
 			Expect(breakGlassUser.Credentials).To(HaveLen(1))
 			Expect(breakGlassUser.Credentials[0].Temporary).To(BeTrue())
+
+			// Verify password is not logged
+			Expect(logBuffer.String()).ToNot(ContainSubstring(testBreakGlassPassword))
 		})
 
 		It("creates a disabled tenant when Enabled is false", func() {
 			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(false),
-				BreakGlassPassword: "breakglass123",
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(false),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
 			credentials, err := manager.CreateTenant(ctx, config)
@@ -366,12 +362,26 @@ var _ = Describe("TenantManager", func() {
 			Expect(mock.createdTenant.Enabled).To(BeFalse())
 		})
 
-		It("assigns IdP manager roles to break-glass account", func() {
+		It("skips the break-glass account when disabled", func() {
 			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(true),
-				BreakGlassPassword: "breakglass123",
+				Name:                    "shared",
+				CreateBreakGlassAccount: false,
+			}
+
+			credentials, err := manager.CreateTenant(ctx, config)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(credentials).To(BeNil())
+			Expect(mock.createdTenant.Name).To(Equal("shared"))
+			Expect(mock.createdUsers).To(BeEmpty())
+		})
+
+		It("leaves break-glass permissions to RoleBinding reconciliation", func() {
+			config := &TenantConfig{
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
 			credentials, err := manager.CreateTenant(ctx, config)
@@ -387,39 +397,32 @@ var _ = Describe("TenantManager", func() {
 			breakGlassUserID := mock.createdUsers[0].ID
 			Expect(credentials.UserID).To(Equal(breakGlassUserID))
 
-			// Verify IdP manager roles were assigned
-			Expect(mock.userRoleAssignments).ToNot(BeNil())
-			Expect(mock.userRoleAssignments[breakGlassUserID]).ToNot(BeNil())
+			Expect(mock.userRoleAssignments).To(BeNil())
+		})
 
-			// Check for realm-management client role assignments (limited set)
-			breakGlassRoles := mock.userRoleAssignments[breakGlassUserID]["realm-management"]
-			Expect(breakGlassRoles).ToNot(BeEmpty())
-
-			// Verify specific IdP manager roles were assigned
-			roleNames := make([]string, len(breakGlassRoles))
-			for i, role := range breakGlassRoles {
-				roleNames[i] = role.Name
+		It("leaves the system break-glass permissions to RoleBinding reconciliation", func() {
+			config := &TenantConfig{
+				Name:                    "system",
+				DisplayName:             "System",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
-			// Should contain all 5 IdP manager roles
-			Expect(roleNames).To(ContainElement("manage-users"))
-			Expect(roleNames).To(ContainElement("view-users"))
-			Expect(roleNames).To(ContainElement("manage-identity-providers"))
-			Expect(roleNames).To(ContainElement("view-identity-providers"))
-			Expect(roleNames).To(ContainElement("view-realm"))
-			// Should NOT contain full admin roles like manage-realm or manage-clients
-			Expect(roleNames).ToNot(ContainElement("manage-realm"))
-			Expect(roleNames).ToNot(ContainElement("manage-clients"))
+			_, err := manager.CreateTenant(ctx, config)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mock.userRoleAssignments).To(BeNil())
 		})
 
 		It("uses custom break-glass username and email when provided", func() {
 			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(true),
-				BreakGlassUsername: "custom-break-glass",
-				BreakGlassEmail:    "custom@example.com",
-				BreakGlassPassword: "breakglass123",
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassUsername:      "custom-break-glass",
+				BreakGlassEmail:         "custom@example.com",
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
 			credentials, err := manager.CreateTenant(ctx, config)
@@ -432,15 +435,16 @@ var _ = Describe("TenantManager", func() {
 
 			Expect(credentials.Username).To(Equal("custom-break-glass"))
 			Expect(credentials.Email).To(Equal("custom@example.com"))
-			Expect(credentials.Password).To(Equal("breakglass123"))
+			Expect(credentials.Password).To(Equal(testBreakGlassPassword))
 			Expect(credentials.UserID).To(Equal(breakGlassUser.ID))
 		})
 
 		It("generates a password when not provided", func() {
 			config := &TenantConfig{
-				Name:        "test-tenant",
-				DisplayName: "Test Tenant",
-				Enabled:     new(true),
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
 			}
 
 			credentials, err := manager.CreateTenant(ctx, config)
@@ -463,10 +467,11 @@ var _ = Describe("TenantManager", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(true),
-				BreakGlassPassword: "breakglass123",
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
 			credentials, err := failingManager.CreateTenant(ctx, config)
@@ -475,40 +480,6 @@ var _ = Describe("TenantManager", func() {
 			Expect(credentials).To(BeNil())
 
 			// Verify tenant was created then deleted (rollback)
-			Expect(failingMock.createdTenant).ToNot(BeNil())
-			Expect(failingMock.deletedTenant).To(Equal("test-tenant"))
-		})
-
-		It("rolls back tenant on role assignment failure", func() {
-			// Create a mock that fails on role assignment
-			failingMock := &mockClient{
-				failRoleAssignment: true,
-			}
-
-			failingManager, err := NewTenantManager().
-				SetLogger(logger).
-				SetClient(failingMock).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-
-			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(true),
-				BreakGlassPassword: "breakglass123",
-			}
-
-			credentials, err := failingManager.CreateTenant(ctx, config)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("failed to assign IdP manager permissions"))
-			Expect(credentials).To(BeNil())
-
-			// Verify user was created
-			Expect(failingMock.createdUsers).To(HaveLen(1))
-
-			// Verify tenant was created then deleted (rollback)
-			// Deleting the tenant from the IdP cascade-deletes all users, so we don't
-			// need to explicitly delete the user
 			Expect(failingMock.createdTenant).ToNot(BeNil())
 			Expect(failingMock.deletedTenant).To(Equal("test-tenant"))
 		})
@@ -530,10 +501,11 @@ var _ = Describe("TenantManager", func() {
 			cancel()
 
 			config := &TenantConfig{
-				Name:               "test-tenant",
-				DisplayName:        "Test Tenant",
-				Enabled:            new(true),
-				BreakGlassPassword: "breakglass123",
+				Name:                    "test-tenant",
+				DisplayName:             "Test Tenant",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
 			}
 
 			credentials, err := failingManager.CreateTenant(cancelledCtx, config)
@@ -554,7 +526,7 @@ var _ = Describe("TenantManager", func() {
 				Name:               "test-tenant",
 				Enabled:            new(true),
 				Domains:            []string{"a.example.com", "b.example.com"},
-				BreakGlassPassword: "breakglass123",
+				BreakGlassPassword: testBreakGlassPassword,
 			}
 			_, err := manager.CreateTenant(ctx, config)
 			Expect(err).ToNot(HaveOccurred())
@@ -573,7 +545,7 @@ var _ = Describe("TenantManager", func() {
 				Name:               "test-tenant",
 				Enabled:            new(true),
 				Domains:            []string{"example.com"},
-				BreakGlassPassword: "breakglass123",
+				BreakGlassPassword: testBreakGlassPassword,
 			}
 			_, err := manager.CreateTenant(ctx, config)
 			Expect(err).ToNot(HaveOccurred())
@@ -588,7 +560,7 @@ var _ = Describe("TenantManager", func() {
 				Name:               "test-tenant",
 				Enabled:            new(true),
 				Domains:            []string{"example.com"},
-				BreakGlassPassword: "breakglass123",
+				BreakGlassPassword: testBreakGlassPassword,
 			}
 			_, err := manager.CreateTenant(ctx, config)
 			Expect(err).ToNot(HaveOccurred())
@@ -604,7 +576,7 @@ var _ = Describe("TenantManager", func() {
 				Name:               "test-tenant",
 				Enabled:            new(true),
 				Domains:            []string{"example.com"},
-				BreakGlassPassword: "breakglass123",
+				BreakGlassPassword: testBreakGlassPassword,
 			}
 			_, err := manager.CreateTenant(ctx, config)
 			Expect(err).ToNot(HaveOccurred())

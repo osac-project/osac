@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -27,7 +28,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Private bare metal instance types", func() {
+var _ = Describe("Private bare metal instance types", Label("area:bmaas"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.BareMetalInstanceTypesClient
@@ -218,8 +219,8 @@ var _ = Describe("Private bare metal instance types", func() {
 							privatev1.BareMetalAcceleratorSpec_builder{
 								Type:     "GPU",
 								Model:    "A100",
-								Vendor:   stringPtr("NVIDIA"),
-								MemoryGb: int32Ptr(40),
+								Vendor:   new("NVIDIA"),
+								MemoryGb: new(int32(40)),
 							}.Build(),
 						},
 						NetworkPorts: []*privatev1.BareMetalNetworkPortSpec{
@@ -853,12 +854,3 @@ var _ = Describe("Private bare metal instance types", func() {
 		Expect(status.Code()).To(Equal(grpccodes.NotFound))
 	})
 })
-
-// Helper functions for optional fields
-func stringPtr(s string) *string {
-	return &s
-}
-
-func int32Ptr(i int32) *int32 {
-	return &i
-}

@@ -1,0 +1,131 @@
+---
+- name: Run the ClusterOrder BIND operation
+  vars:
+    _bind_task: "{{ _cluster_endpoints_dns_operations[osac_job_vars.task] }}"
+    _bind_request: "{{ osac_job_vars.dns_endpoint | default(none) }}"
+    _bind_cluster: "{{ osac_job_vars.hosted_cluster_name | default(none) }}"
+    _bind_base: "{{ osac_job_vars.hosted_cluster_base_domain | default(none) }}"
+    _bind_zone: "{{ lookup('ansible.builtin.env', 'DNS_ZONE') | default(_bind_base, true) }}"
+    _bind_domain_supported: "{{ _bind_base in (external_access_supported_base_domains | default([])) }}"
+    _bind_outcome:
+      kind: "{{ _bind_task.kind }}"
+      operation: "{{ _bind_task.operation }}"
+      generation: "{{ _bind_request.generation }}"
+      attempt_id: "{{ _bind_request.attempt_id }}"
+    _bind_statuses:
+      initialize: active
+      activate_replacement: active
+      publish: published
+      revoke_and_remove: cleanup_verified
+    _bind_pre_write: >-
+      {{ _bind_task.operation == 'initialize'
+         and ansible_failed_result.assertion | default('') == '_bind_domain_supported'
+         and ansible_failed_result.evaluated_to | default(none) is sameas false }}
+    _bind_invalid_input: >-
+      {{ ansible_failed_task.name | default('') == 'Check the persisted BIND endpoint launch data' }}
+    _bind_error: >-
+      {{ 'ClusterOrder BIND DNS initialization rejected before DNS writes. Check EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS.'
+         if _bind_pre_write else
+         ('ClusterOrder BIND DNS rejected the persisted launch data. Check the endpoint identity, generation and address.'
+          if _bind_invalid_input else
+          'ClusterOrder BIND DNS operation failed. Check the launch data and DNS settings.') }}
+  block:
+    - name: Check the persisted BIND endpoint launch data
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - _bind_request is mapping
+          - >-
+            (_bind_request.keys() | difference(
+              ['kind', 'operation', 'generation', 'predecessor_generation', 'attempt_id']
+            ) | length) == 0
+          - _bind_request.kind | default(none) == _bind_task.kind
+          - _bind_request.operation | default(none) == _bind_task.operation
+          - _bind_request.generation | default(none) is integer
+          - 1 <= _bind_request.generation <= 9223372036854775807
+          - _bind_task.operation != 'initialize' or _bind_request.generation == 1
+          - _bind_task.operation != 'activate_replacement' or _bind_request.predecessor_generation is defined
+          - >-
+            _bind_request.predecessor_generation is not defined or
+            (_bind_task.operation in ['activate_replacement', 'revoke_and_remove']
+             and _bind_request.predecessor_generation is integer
+             and 1 <= _bind_request.predecessor_generation == _bind_request.generation - 1)
+          - _bind_request.attempt_id | default(none) is string
+          - _bind_request.attempt_id is ansible.builtin.regex(_bind_uuid, match_type='fullmatch')
+          - _bind_cluster is string and _bind_cluster is ansible.builtin.regex(_bind_label, match_type='fullmatch')
+          - _bind_base is string and _bind_base is ansible.builtin.regex(_bind_domain, match_type='fullmatch')
+          - >-
+            (_bind_cluster | length) + (_bind_base | regex_replace('[.]$', '') | length)
+            + (('_osac-publish-' ~ _bind_task.kind) | length) + 2 <= 253
+          - _bind_task.operation == 'publish' or (osac_job_vars.external_ip | default({}) == {})
+          - >-
+            _bind_task.operation != 'publish'
+            or (osac_job_vars.external_ip.address | default(none)) is dns.rfc2136.ipv4_literal
+        quiet: true
+      vars:
+        _bind_uuid: '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+        _bind_label: '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+        _bind_domain: "{{ _bind_label ~ '(?:[.]' ~ _bind_label ~ ')*[.]?' }}"
+      no_log: true
+
+    - name: Require a supported HostedCluster base domain before BIND writes
+      ansible.builtin.assert:
+        that: _bind_domain_supported
+        fail_msg: ClusterOrder BIND DNS requires a base domain listed in EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS.
+        quiet: true
+
+    - name: Run the verified RFC 2136 endpoint operation
+      ansible.builtin.include_role:
+        name: dns.rfc2136.dns
+        tasks_from: "{{ _bind_task.operation }}"
+      vars:
+        dns_endpoint_kind: "{{ _bind_task.kind }}"
+        dns_cluster_name: "{{ _bind_cluster }}"
+        dns_base_domain: "{{ _bind_base }}"
+        dns_generation: "{{ _bind_request.generation }}"
+        dns_predecessor_generation: "{{ _bind_request.predecessor_generation | default(none) }}"
+        dns_zone: "{{ _bind_zone }}"
+        dns_address: "{{ osac_job_vars.external_ip.address | default(none) if _bind_task.operation == 'publish' else none }}"
+        dns_ttl: "{{ external_access_dns_ttl | default(1800) if _bind_task.operation == 'publish' else none }}"
+      no_log: true
+
+    - name: Require verified RFC 2136 execution
+      ansible.builtin.assert:
+        that: _dns_rfc2136_result.operation_verified | default(false) is sameas true
+        quiet: true
+        fail_msg: ClusterOrder BIND DNS operation was not verified.
+
+    - name: Check published ClusterOrder DNS records
+      ansible.builtin.include_tasks: wait_public_dns.yaml
+      vars:
+        _cluster_endpoint_dns_zone: "{{ _bind_zone }}"
+        _cluster_endpoint_wait_address: "{{ osac_job_vars.external_ip.address }}"
+        _cluster_endpoint_wait_records: >-
+          {{ (['api', 'api-int'] if _bind_task.kind == 'api' else ['default-router.apps'])
+             | map('regex_replace', '$', '.' ~ _bind_cluster ~ '.' ~ _bind_base) | list }}
+      when: _bind_task.operation == 'publish'
+      no_log: true
+
+    - name: Report the verified ClusterOrder DNS result
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_result:
+            dns_endpoint: "{{ _bind_outcome | combine({'status': _bind_statuses[_bind_task.operation]}) }}"
+  rescue:
+    - name: Report the ClusterOrder BIND DNS failure
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data: >-
+          {{ {'osac_error': {'message': _bind_error,
+                             'retryable': not (_bind_pre_write or _bind_invalid_input)}}
+             | combine(
+               {'osac_dns_rejection': _bind_outcome | combine({'status': 'pre_write_rejected'})}
+               if _bind_pre_write else {}
+             ) }}
+
+    - name: Stop the unsuccessful ClusterOrder BIND DNS job
+      ansible.builtin.fail:
+        msg: "{{ _bind_error }}"

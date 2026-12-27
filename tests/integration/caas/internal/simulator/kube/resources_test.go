@@ -16,12 +16,12 @@ var _ = Describe("Native controller ownership", func() {
 		func(
 			change func(*corev1.Secret, *corev1.ConfigMap), want bool,
 		) {
-			parent := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "parent", UID: "original"}}
+			parent := &corev1.ConfigMap{Namespace: "hub", Name: "parent", UID: "original"}
 			kind := corev1.SchemeGroupVersion.WithKind("ConfigMap")
 
-			child := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			child := &corev1.Secret{
 				Namespace: "hub", Name: "output", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(parent, kind)},
-			}}
+			}
 			if change != nil {
 				change(child, parent)
 			}
@@ -64,7 +64,7 @@ var _ = Describe("Native controller ownership", func() {
 			Controller: new(true),
 		}
 		source := metav1.OwnerReference{APIVersion: "v1", Kind: "Secret", Name: "source", UID: "source"}
-		child := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{source, controller}}}
+		child := &corev1.Secret{OwnerReferences: []metav1.OwnerReference{source, controller}}
 		Expect(Owner(child, "ConfigMap")).To(Equal(&controller))
 		Expect(Owner(child, "Secret")).To(BeNil())
 		Expect(OwnerReference(child, "Secret")).To(Equal(&source))

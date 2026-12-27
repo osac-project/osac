@@ -41,7 +41,7 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 					NodeSet:            "compute",
 					Name:               "bm-cluster-a-worker-0",
 					Kind:               "BareMetalInstance",
-					BareMetalInstance:  v1alpha1.BareMetalInstanceReference{Name: "bm-cluster-a-worker-0", ID: "uuid-0"},
+					Instance:           v1alpha1.WorkerInstanceReference{Name: "bm-cluster-a-worker-0", ID: "uuid-0"},
 					Phase:              "Failed",
 					AttemptCount:       2,
 					CreationTimestamp:  now,
@@ -139,6 +139,31 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 			Expect(*got.Status.CurrentWorkers).To(Equal(int32(1)))
 			Expect(*got.Status.ReadyWorkers).To(Equal(int32(1)))
 			Expect(got.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing))
+		})
+
+		It("patchStatusWithRetry removes WorkerSecurityGroupsUnfiltered when it no longer applies", func() {
+			key = types.NamespacedName{Name: "ws-unfiltered-remove", Namespace: "default"}
+			Expect(k8sClient.Create(ctx, newClusterOrder(key.Name))).To(Succeed())
+
+			co := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, key, co)).To(Succeed())
+			co.Status.Conditions = []metav1.Condition{{
+				Type:               string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+				Status:             metav1.ConditionTrue,
+				Reason:             "ProviderPhysicalSecurityGroupNoop",
+				Message:            "The provider does not filter worker-port SecurityGroups.",
+				LastTransitionTime: metav1.Now(),
+			}}
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+
+			r := &ClusterOrderReconciler{Client: k8sClient, apiReader: k8sClient, Scheme: k8sClient.Scheme()}
+			_, err := r.patchStatusWithRetry(ctx, key, v1alpha1.ClusterOrderStatus{})
+			Expect(err).NotTo(HaveOccurred())
+
+			got := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+			Expect(apimeta.FindStatusCondition(got.Status.Conditions,
+				string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered))).To(BeNil())
 		})
 
 		It("patchStatusWithRetry keeps a stale Ready phase progressing while workers are pending", func() {

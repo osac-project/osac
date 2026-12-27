@@ -116,6 +116,20 @@ func TestValidateFulfillmentFlags(t *testing.T) {
 	})
 }
 
+func TestValidateFlagsNodeOnly(t *testing.T) {
+	t.Run("node-only needs no fulfillment endpoint or stub", func(t *testing.T) {
+		if err := validateFlags(true, "", "", false, "", "", "", false); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("without node-only the endpoint or stub is still required", func(t *testing.T) {
+		if err := validateFlags(false, "", "", false, "", "", "", false); err == nil {
+			t.Fatal("expected error without an endpoint or --allow-stub")
+		}
+	})
+}
+
 func TestBuildTokenURL(t *testing.T) {
 	t.Run("without trailing slash", func(t *testing.T) {
 		got, err := buildTokenURL("https://keycloak.example.com/realms/myrealm")
@@ -680,6 +694,24 @@ func TestParseBackendMap(t *testing.T) {
 		_, err := parseBackendMap("invalid-no-equals")
 		if err == nil {
 			t.Fatal("expected error for invalid pair")
+		}
+	})
+
+	t.Run("protocol suffix is normalized with deterministic last-write-wins", func(t *testing.T) {
+		m, err := parseBackendMap("vast/NFS=/a.sock,vast/nfs=/b.sock")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(m) != 1 || m["vast/nfs"] != "/b.sock" {
+			t.Fatalf("got %v, want map[vast/nfs:/b.sock]", m)
+		}
+
+		m, err = parseBackendMap("vast/nfs=/b.sock,vast/NFS=/a.sock")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(m) != 1 || m["vast/nfs"] != "/a.sock" {
+			t.Fatalf("got %v, want map[vast/nfs:/a.sock]", m)
 		}
 	})
 }

@@ -113,9 +113,10 @@ fields:
       default_value:
         items:
           workers:
-            baremetal_instance_type:
-              name: fc430
-              tenant: shared
+            bare_metal:
+              instance_type:
+                name: fc430
+                tenant: shared
             size: 1
   network:
     pod_cidr:
@@ -287,7 +288,7 @@ fields; in YAML, write them as nested mappings.
 | `version` | `--version` | ClusterVersion reference for the OpenShift release |
 | `network.pod_cidr` | `--pod-cidr` | Pod network CIDR (system default: `10.128.0.0/14`) |
 | `network.service_cidr` | `--service-cidr` | Service network CIDR (system default: `172.30.0.0/16`) |
-| `node_sets` | — | Policy for the complete node-set map, including sizes and BareMetalInstanceType references |
+| `node_sets` | — | Policy for the complete node-set map |
 | `network_attachment` | — | Subnet and security-group attachment |
 | `auto_external_ip_attachment` | — | Whether to provision external IP attachments automatically |
 | `add_on_operators` | `--add-on-operator` | Policy for the complete list of published add-on operators |
@@ -297,8 +298,16 @@ Templates that declare the `supports_automatic_caas_endpoints` capability
 external access. Fulfillment stores `auto_external_ip_attachment: true` for
 these templates. A request or catalog policy that explicitly sets the field
 to `false` is rejected with `InvalidArgument`; do not lock it to `false` in a
-catalog item. Automatic ExternalIPs are created only when provider networking
-is enabled. CI and NICo template behavior is unchanged.
+catalog item. Automatic ExternalIPs are created when provider networking is enabled,
+regardless of worker kind. VM-backed clusters always consume pool capacity for two addresses,
+which remain unattached while cluster provisioning is unsupported. When quota enforcement is
+enabled, those two addresses also count against the tenant's quota. CI and NICo
+template behavior is unchanged. When provider networking is enabled, CaaS
+worker validation requires the automatic Cluster SecurityGroup only for
+templates that declare this capability; otherwise it matches the Cluster's
+explicit network-attachment groups. When provider networking is disabled, a
+CaaS worker must not set any network attachment or SecurityGroup; the create is
+rejected if one is supplied.
 
 **ComputeInstanceCatalogItem** policies:
 
@@ -307,13 +316,30 @@ is enabled. CI and NICo template behavior is unchanged.
 | `ssh_key` | Optional immutable reference to an SSH public key Secret |
 | `instance_type` | InstanceType reference defining CPU cores, memory, and optional GPUs |
 | `run_strategy` | VM run strategy (`COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS`, `COMPUTE_INSTANCE_RUN_STRATEGY_HALTED`) |
-| `user_data_source` | Inline cloud-init/ignition content or a user data Secret reference |
+| `user_data_source` | Inline user data or a user data Secret reference |
 | `disk_image` | DiskImage reference |
 | `boot_disk.size_gib` | Boot disk size in GiB |
 | `boot_disk.storage_tier` | StorageTier reference for the boot disk |
 | `additional_disks` | Policy for the complete list of additional disk configurations |
 | `network_attachments` | Policy for the complete list of network attachments |
 | `auto_external_ip_attachment` | Whether to provision an external IP attachment automatically |
+
+When saving a ComputeInstanceCatalogItem, the configured `boot_disk.size_gib`
+must meet the configured `disk_image` minimum boot-volume size, if the image
+declares one. Both locked values and editable defaults count, including on
+partial updates that retain one or both policies. An editable field without a
+default leaves that value unconfigured. You can unpublish an item without
+changing its configuration even if its boot disk is undersized. Publishing it
+again checks the size. To correct an undersized configuration, increase the
+configured size or choose a compatible image.
+
+When creating a VM from a catalog item, omit `user_data_source` to inherit the catalog value,
+or send `spec.user_data_source: {}` in the API request or an `osac create -f` input file to
+request no user data. The empty message overrides an editable inline or Secret default;
+a locked field rejects the override. Inherited and caller-provided data are validated
+against the final disk image. The empty message is preserved in responses. On Update,
+`{}` can replace inline data; an existing Secret reference remains immutable. A catalog
+can use `locked: {}` to require no user data, or `editable: {default_value: {}}` to default to none.
 
 **BareMetalInstanceCatalogItem** policies:
 
@@ -382,19 +408,17 @@ resource behavior applies, including compute default-network selection.
 A catalog cannot set an empty locked or default network-attachment list. The `items` wrapper is
 only for policies; resource lists do not use it.
 
-Cluster `node_sets` policies apply to the complete map, also under `items`. A locked map rejects an
-explicit user map; a nonempty user map replaces an editable default in full. Every node set must
-have a positive size and a resolvable BareMetalInstanceType reference. Catalog node-set hardware references and the effective Cluster map are both resolved from
-**shared** BareMetalInstanceTypes after applying policies; a tenant-owned catalog item does not
-make a tenant-only hardware type selectable for CaaS. Tenant-scoped hardware types remain valid
-for non-CaaS BMIs, and CaaS tenant/shared precedence is not defined. A concrete catalog network-attachment policy also requires a fabric
-port on every catalog-selected BareMetalInstanceType. For a request-supplied network attachment,
-fulfillment checks the effective types for fabric ports during cluster creation.
+Cluster `node_sets` policies govern the complete map under `items`. An omitted or empty caller map
+uses the catalog's locked value or editable default. A nonempty caller map is rejected by a locked
+policy and replaces an editable default in full; entries are never merged. Without a caller map or
+catalog value, creation fails because templates do not supply node sets.
 
-When the user omits the map or supplies an empty one, the catalog's locked map or editable default
-is used. Without a catalog value, creation fails: cluster templates never supply node sets.
+Each map must satisfy the [cluster worker requirements](../../docs/architecture/cluster-fulfillment.md#fulfillment-service---cluster-api).
+Bare-metal selections use shared BareMetalInstanceTypes. A concrete catalog network-attachment
+policy requires a fabric port on every catalog-selected bare-metal type; request-supplied attachments
+are checked against the effective map during cluster creation.
 
-Cluster add-on operator policies use the same complete-list semantics:
+Cluster add-on operator policies govern the complete list:
 
 ```yaml
 fields:
@@ -405,11 +429,30 @@ fields:
           tenant: shared
 ```
 
-The referenced operators must be published platform operators. A locked list is applied when the
-cluster is created and rejects a user-supplied list. An editable default is used when the user omits
-`--add-on-operator`; a nonempty user list replaces the default rather than merging with it. Operator
-dependencies are resolved automatically. Installation progress is available in the cluster's
-`status.add_on_operators` field.
+The referenced operators must be published platform operators. When the caller omits the
+selection, Create uses the locked list or editable default. An explicit selection replaces the
+editable default in full. A locked policy rejects any explicit selection, including an empty list.
+
+To select no operators, send `"add_on_operators": {"items": []}` in the cluster's `spec`. An explicit
+empty selection stays empty with an editable or unset policy. A nonempty `items` list is the complete
+selection. Repeated CLI `--add-on-operator` flags populate `items`. Without those flags, the CLI omits
+the selection so the catalog can supply it.
+
+The REST Create URL still accepts the cluster object directly. Clients that sent an array at
+`spec.add_on_operators` must send the object with `items` instead. This is an intentional API shape
+change. The protobuf wrapper uses field 18 and the former repeated field's tag 12 is reserved.
+
+Goose migration `20261223093825_wrap_cluster_add_on_operators` wraps existing selections in live
+and archived clusters and in pending cluster events. The
+[Goose cutover](../internal/database/README.md) requires a fresh database and rejects a legacy
+`public.schema_migrations` table. On an existing Goose database, stop Fulfillment processes running
+the previous selection format and take a database backup before applying this migration. Older
+readers expect arrays, and older writers can reintroduce arrays after the backfill. Reverting the
+Fulfillment binary leaves wrapped selections in storage. Returning to the old format requires
+restoring the pre-migration database.
+
+Operator dependencies are resolved automatically. Installation progress is available in the
+cluster's `status.add_on_operators` field.
 
 ### Template parameter policies
 
@@ -571,11 +614,6 @@ osac create cluster --template sandbox \
 osac create computeinstance --template osac.templates.ocp_virt_vm
 ```
 
-For Cluster creation (including direct-template creation), select a shared BareMetalInstanceType
-by name. The shared `fc430` reference above belongs to the catalog policy, not the template.
-The private CaaS worker BMI path uses the fixed shared `osac.templates.bm_host_provisioning`
-template directly, not an unrestricted `system` passthrough catalog item.
-
 The bare metal CLI subcommand requires `--catalog-item`. To create directly from a template, use
 the API or `osac create -f` with `spec.template`.
 
@@ -665,10 +703,10 @@ the catalog, before deleting a dependency. Other resources may still prevent the
 | Create compute instance catalog item | `POST` | `/api/fulfillment/v1/compute_instance_catalog_items` |
 | Update compute instance catalog item | `PATCH` | `/api/fulfillment/v1/compute_instance_catalog_items/{id}` |
 | Delete compute instance catalog item | `DELETE` | `/api/fulfillment/v1/compute_instance_catalog_items/{id}` |
-| List bare metal instance catalog items | `GET` | `/api/fulfillment/v1/baremetal_instance_catalog_items` |
-| Get bare metal instance catalog item | `GET` | `/api/fulfillment/v1/baremetal_instance_catalog_items/{id}` |
-| Create bare metal instance catalog item | `POST` | `/api/fulfillment/v1/baremetal_instance_catalog_items` |
-| Update bare metal instance catalog item | `PATCH` | `/api/fulfillment/v1/baremetal_instance_catalog_items/{id}` |
-| Delete bare metal instance catalog item | `DELETE` | `/api/fulfillment/v1/baremetal_instance_catalog_items/{id}` |
+| List bare metal instance catalog items | `GET` | `/api/fulfillment/v1/bare_metal_instance_catalog_items` |
+| Get bare metal instance catalog item | `GET` | `/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}` |
+| Create bare metal instance catalog item | `POST` | `/api/fulfillment/v1/bare_metal_instance_catalog_items` |
+| Update bare metal instance catalog item | `PATCH` | `/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}` |
+| Delete bare metal instance catalog item | `DELETE` | `/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}` |
 
 See [Filter expressions](FILTER.md) for filtering and ordering list results.

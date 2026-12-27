@@ -22,6 +22,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -89,6 +90,9 @@ func UpdatePoolCapacity(
 	poolID string,
 	delta int64,
 ) error {
+	// The pool was selected and locked for the allocation; the capacity write is server-side bookkeeping of a
+	// validated reference, not a user-directed write of the shared pool.
+	ctx = auth.ContextForValidatedReference(ctx)
 	getResponse, err := poolDao.Get().
 		SetId(poolID).
 		SetLock(true).
@@ -148,7 +152,10 @@ func createAutomaticExternalIPs(ctx context.Context, logger *slog.Logger, settin
 			Metadata: privatev1.Metadata_builder{
 				Name:   name,
 				Tenant: tenant,
-				Labels: labels,
+				// The address counts in the owner's project, so a project's external-IP
+				// limit binds it:
+				Project: owner.GetProject(),
+				Labels:  labels,
 				Annotations: map[string]string{
 					tenantAnnotation:         tenant,
 					ownerReferenceAnnotation: ownerID,

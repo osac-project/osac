@@ -59,7 +59,6 @@ import (
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/helpers"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/inventory"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/management"
-	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/profile"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/secretapi"
 	opv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -80,11 +79,7 @@ const (
 	// Controller level configuration
 	envInventoryConfigPath  = "OSAC_INVENTORY_CONFIG_PATH"
 	envManagementConfigPath = "OSAC_MANAGEMENT_CONFIG_PATH"
-	envProfileConfigPath    = "OSAC_PROFILE_CONFIG_PATH"
-	envMaxJobHistory        = "OSAC_MAX_JOB_HISTORY"
 
-	envHostReadyPollInterval        = "OSAC_HOST_READY_POLL_INTERVAL"
-	envHostDeletionPollInterval     = "OSAC_HOST_DELETION_POLL_INTERVAL"
 	envNoFreeHostsPollInterval      = "OSAC_NO_FREE_HOSTS_POLL_INTERVAL"
 	envTryLockFailPollInterval      = "OSAC_TRY_LOCK_FAIL_POLL_INTERVAL"
 	envManagementRecheckInterval    = "OSAC_MANAGEMENT_RECHECK_INTERVAL"
@@ -93,7 +88,6 @@ const (
 
 	envAAPURL                       = "OSAC_AAP_URL"
 	envAAPToken                     = "OSAC_AAP_TOKEN"
-	envAAPStatusPollInterval        = "OSAC_AAP_STATUS_POLL_INTERVAL"
 	envAAPInsecureSkipVerify        = "OSAC_AAP_INSECURE_SKIP_VERIFY"
 	envAAPTemplatePrefix            = "OSAC_AAP_TEMPLATE_PREFIX"
 	envEnableNetworkingProvisioning = "OSAC_ENABLE_NETWORKING_PROVISIONING"
@@ -263,11 +257,6 @@ func main() {
 		RetryPeriod:            ptr.To(5 * time.Second),
 		Cache: cache.Options{
 			ByObject: map[client.Object]cache.ByObject{
-				&osacv1alpha1.BareMetalPool{}: {
-					Namespaces: map[string]cache.Config{
-						bareMetalFulfillmentNamespace: {},
-					},
-				},
 				&osacv1alpha1.BareMetalInstance{}: {
 					Namespaces: map[string]cache.Config{
 						bareMetalFulfillmentNamespace: {},
@@ -317,11 +306,6 @@ func main() {
 		setupLog.Info("AAP not configured, provisioning workflows disabled")
 	}
 
-	if err := setupBareMetalPoolController(mgr, provisioningProvider); err != nil {
-		setupLog.Error(err, "unable to setup controller", "controller", "BareMetalPool")
-		os.Exit(1)
-	}
-
 	if err := setupBareMetalInstanceController(
 		ctx, mgr, provisioningProvider, networkingProvisioningEnabled,
 	); err != nil {
@@ -360,68 +344,6 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
-}
-
-// setupBareMetalPoolController registers the BareMetalPool controller.
-func setupBareMetalPoolController(mgr ctrl.Manager, provisioningProvider provisioning.ProvisioningProvider) error {
-	// Load profile configuration
-	profileConfigPath := helpers.GetEnvWithDefault(
-		envProfileConfigPath,
-		"/etc/osac/profile/profile.yaml",
-	)
-
-	profileData, err := os.ReadFile(profileConfigPath)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			setupLog.Error(err, "unable to read profile config file")
-			return err
-		}
-		setupLog.Info("No profile config file found, starting without profiles", "path", profileConfigPath)
-	} else {
-		var profiles []*profile.Profile
-		if err := yaml.Unmarshal(profileData, &profiles); err != nil {
-			setupLog.Error(err, "unable to parse profile config")
-			return err
-		}
-		if err := profile.LoadProfiles(profiles); err != nil {
-			setupLog.Error(err, "unable to load profile config")
-			return err
-		}
-	}
-
-	hostReadyPollIntervalDuration := helpers.GetEnvWithDefault(
-		envHostReadyPollInterval,
-		controller.DefaultHostReadyPollIntervalDuration,
-	)
-
-	hostDeletionPollIntervalDuration := helpers.GetEnvWithDefault(
-		envHostDeletionPollInterval,
-		controller.DefaultHostDeletionPollIntervalDuration,
-	)
-
-	provisionJobPollIntervalDuration := helpers.GetEnvWithDefault(
-		envAAPStatusPollInterval,
-		controller.DefaultAAPStatusPollIntervalDuration,
-	)
-
-	maxJobHistory := helpers.GetEnvWithDefault(
-		envMaxJobHistory,
-		controller.DefaultMaxJobHistory,
-	)
-
-	if err := controller.NewBareMetalPoolReconciler(
-		mgr.GetClient(),
-		mgr.GetScheme(),
-		provisioningProvider,
-		hostReadyPollIntervalDuration,
-		hostDeletionPollIntervalDuration,
-		provisionJobPollIntervalDuration,
-		maxJobHistory,
-	).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("unable to create controller: %w", err)
-	}
-
-	return nil
 }
 
 // setupBareMetalInstanceController registers the BareMetalInstance controller.

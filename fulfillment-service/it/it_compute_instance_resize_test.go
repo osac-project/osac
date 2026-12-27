@@ -13,6 +13,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -22,7 +23,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("ComputeInstance InstanceType resize", func() {
+var _ = Describe("ComputeInstance InstanceType resize", Label("area:vmaas"), func() {
 	var (
 		ctx                            context.Context
 		fixtureClients                 computeInstanceFixtureClients
@@ -233,14 +234,14 @@ var _ = Describe("ComputeInstance InstanceType resize", func() {
 				Id:       computeInstanceId,
 				Metadata: publicv1.Metadata_builder{Name: computeInstanceId}.Build(),
 				Spec: publicv1.ComputeInstanceSpec_builder{
-					Template:     publicv1.ComputeInstanceTemplateReference_builder{Id: computeInstanceTemplateId}.Build(),
-					InstanceType: publicv1.InstanceTypeReference_builder{Name: instanceTypeId}.Build(),
+					Template:     publicv1.ComputeInstanceTemplateReference_builder{Id: computeInstanceTemplateId, Tenant: "shared"}.Build(),
+					InstanceType: publicv1.InstanceTypeReference_builder{Name: instanceTypeId, Tenant: "shared"}.Build(),
 					RunStrategy:  publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
 					BootDisk: publicv1.ComputeInstanceDisk_builder{
 						SizeGib:     proto.Int32(20),
 						StorageTier: publicv1.StorageTierReference_builder{Id: storageTierId}.Build(),
 					}.Build(),
-					DiskImage: &publicv1.DiskImageReference{Id: diskImageId},
+					DiskImage: &publicv1.DiskImageReference{Id: diskImageId, Tenant: "shared"},
 					NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
 						publicv1.ComputeNetworkAttachment_builder{
 							Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -259,7 +260,7 @@ var _ = Describe("ComputeInstance InstanceType resize", func() {
 			Object: publicv1.ComputeInstance_builder{
 				Id: computeInstanceId,
 				Spec: publicv1.ComputeInstanceSpec_builder{
-					InstanceType: publicv1.InstanceTypeReference_builder{Name: resizeInstanceTypeId}.Build(),
+					InstanceType: publicv1.InstanceTypeReference_builder{Name: resizeInstanceTypeId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.instance_type"}},

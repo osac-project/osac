@@ -1,0 +1,942 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package models
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	apierrors "k8s.io/apimachinery/pkg/api/validation"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"sigs.k8s.io/yaml"
+
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+)
+
+const (
+	DefaultSubscriptionNamespace    = "models-as-a-service"
+	SubscriptionGitFinalizer        = "maas.osac.io/subscription-git"
+	DisplayNameAnnotation           = "openshift.io/display-name"
+	DescriptionAnnotation           = "openshift.io/description"
+	RetainAPIKeysOnDeleteAnnotation = "maas.opendatahub.io/retain-api-keys-on-delete"
+	subscriptionsGitDir             = "catalog/subscriptions"
+	subscriptionVersionAnnotation   = "ai-grid/version"
+	subscriptionLabelKey            = "ai-grid/subscription"
+	subscriptionManagedByLabel      = "app.kubernetes.io/managed-by"
+	subscriptionManagedByValue      = "ai-grid-provider-backend"
+	maasSubscriptionKind            = "MaaSSubscription"
+	maasAuthPolicyKind              = "MaaSAuthPolicy"
+	maasModelRefKind                = "MaaSModelRef"
+	subscriptionPolicySuffix        = "-policy"
+	subscriptionMaxIDLength         = 63 - len(subscriptionPolicySuffix)
+)
+
+type subscriptionDoc struct {
+	object *publicv1.Subscription
+	policy *publicv1.AuthPolicy
+}
+
+func subscriptionGitPath(id string) string { return path.Join(subscriptionsGitDir, id+".yaml") }
+
+// SubscriptionID returns the ID of a Subscription, falling back to metadata.name.
+func SubscriptionID(object *publicv1.Subscription) string {
+	if object == nil {
+		return ""
+	}
+	if object.GetId() != "" {
+		return object.GetId()
+	}
+	if object.GetMetadata() != nil {
+		return object.GetMetadata().GetName()
+	}
+	return ""
+}
+
+func subscriptionPolicyName(id string) string { return id + subscriptionPolicySuffix }
+
+// ValidateSubscriptionID checks that id is a valid Subscription ID.
+func ValidateSubscriptionID(id string) error {
+	if id == "" {
+		return status.Error(codes.InvalidArgument, "id is required")
+	}
+	if !validModelID(id) {
+		return status.Errorf(codes.InvalidArgument, "id %q is not a valid RFC 1123 DNS label", id)
+	}
+	if len(id) > subscriptionMaxIDLength {
+		return status.Errorf(codes.InvalidArgument, "id %q is too long; leave room for the -policy suffix", id)
+	}
+	return nil
+}
+
+// projectedMetadataKeyPrefixes and projectedMetadataKeys name the label and
+// annotation keys that the Git projector or Argo CD interpret on the projected
+// MaaSSubscription. Callers may not set them; other DNS-qualified keys follow
+// the shared metadata rules.
+var (
+	projectedMetadataKeyPrefixes = []string{"ai-grid/", "argocd.argoproj.io/"}
+	projectedMetadataKeys        = map[string]struct{}{
+		"app.kubernetes.io/instance":    {},
+		"app.kubernetes.io/managed-by":  {},
+		RetainAPIKeysOnDeleteAnnotation: {},
+	}
+)
+
+func validateProjectedMetadataKey(field, key string) error {
+	_, reserved := projectedMetadataKeys[key]
+	for _, prefix := range projectedMetadataKeyPrefixes {
+		reserved = reserved || strings.HasPrefix(key, prefix)
+	}
+	if reserved {
+		return status.Errorf(codes.InvalidArgument, "%s key %q is managed by the AI Grid catalog and cannot be set", field, key)
+	}
+	return nil
+}
+
+// ValidateSubscriptionMetadata rejects labels and annotations that the catalog manages or Kubernetes rejects.
+func ValidateSubscriptionMetadata(meta *publicv1.Metadata) error {
+	for key := range meta.GetLabels() {
+		if err := validateProjectedMetadataKey("metadata.labels", key); err != nil {
+			return err
+		}
+	}
+	for key := range meta.GetAnnotations() {
+		if err := validateProjectedMetadataKey("metadata.annotations", key); err != nil {
+			return err
+		}
+	}
+	for key, value := range meta.GetLabels() {
+		if errs := validation.IsQualifiedName(key); len(errs) > 0 {
+			return status.Errorf(codes.InvalidArgument, "metadata.labels key %q: %s", key, strings.Join(errs, "; "))
+		}
+		if errs := validation.IsValidLabelValue(value); len(errs) > 0 {
+			return status.Errorf(codes.InvalidArgument, "metadata.labels[%s] value %q: %s", key, value, strings.Join(errs, "; "))
+		}
+	}
+	if errs := apierrors.ValidateAnnotations(meta.GetAnnotations(), field.NewPath("metadata", "annotations")); len(errs) > 0 {
+		return status.Errorf(codes.InvalidArgument, "%v", errs.ToAggregate())
+	}
+	return nil
+}
+
+// systemGroupAllowlist lists cluster-scoped OpenShift OAuth groups that may be
+// granted Subscription access without tenant org qualification. Bare names
+// keep Authorino policies matching kubeadmin / cluster-admin tokens. Any other
+// system:* group is rejected: tenants must not be able to grant themselves
+// arbitrary cluster identities.
+var systemGroupAllowlist = map[string]struct{}{
+	"system:cluster-admins": {},
+	"system:masters":        {},
+}
+
+// QualifiedSubscriptionGroups returns the owner groups qualified with the Subscription Tenant.
+func QualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, error) {
+	org := spec.GetOrganization().GetId()
+	return qualifiedSubscriptionGroupsForOrganization(spec, org, org)
+}
+
+// qualifiedSubscriptionGroupsForOrganization translates owner groups from
+// their OSAC tenant scope to the organization identifier MaaS uses for caller
+// group qualification. Accepting either scope also makes projection
+// idempotent when the stored subscription already contains qualified groups.
+func qualifiedSubscriptionGroupsForOrganization(spec *publicv1.SubscriptionSpec, organizationID, sourceOrganizationID string) ([]string, error) {
+	return qualifyOwnerGroups(spec.GetOwner().GetGroups(), organizationID, sourceOrganizationID)
+}
+
+// ValidateSubscriptionOwnerGroups checks that owner groups can be projected for
+// a Tenant.
+func ValidateSubscriptionOwnerGroups(groups []string, organizationID string) error {
+	_, err := qualifyOwnerGroups(groups, organizationID, organizationID)
+	return err
+}
+
+func qualifyOwnerGroups(groups []string, organizationID, sourceOrganizationID string) ([]string, error) {
+	if len(groups) == 0 {
+		return []string{}, nil
+	}
+	if organizationID == "" || sourceOrganizationID == "" {
+		return nil, status.Error(codes.InvalidArgument, "organization id is required to qualify subscription groups")
+	}
+	out := make([]string, 0, len(groups))
+	seen := make(map[string]struct{}, len(groups))
+	for i, group := range groups {
+		name := strings.TrimSpace(group)
+		if prefix, rest, qualified := strings.Cut(name, "/"); qualified {
+			if prefix != sourceOrganizationID && prefix != organizationID {
+				return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q belongs to another Tenant; send the bare group name", i, group)
+			}
+			name = strings.TrimSpace(rest)
+		}
+		if name == "" || strings.Contains(name, "/") {
+			return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q is not a valid group name", i, group)
+		}
+		// Allowlisted OpenShift OAuth groups (e.g. system:cluster-admins) stay
+		// unprefixed so the rh-ai portal Authorino policies match kubeadmin /
+		// cluster-admins tokens; every other group is qualified with the org.
+		qualifiedName := organizationID + "/" + name
+		if strings.HasPrefix(name, "system:") {
+			if _, ok := systemGroupAllowlist[name]; !ok {
+				return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q is not an allowed system group", i, group)
+			}
+			qualifiedName = name
+		}
+		if _, ok := seen[qualifiedName]; ok {
+			continue
+		}
+		seen[qualifiedName] = struct{}{}
+		out = append(out, qualifiedName)
+	}
+	return out, nil
+}
+
+// SubscriptionUpdatePaths parses and validates the supported Subscription update paths.
+func SubscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subscription) (SubscriptionPaths, error) {
+	if mask == nil || len(mask.GetPaths()) == 0 {
+		labels, annotations := len(object.GetMetadata().GetLabels()) > 0, len(object.GetMetadata().GetAnnotations()) > 0
+		return SubscriptionPaths{
+			labels: labels, allLabels: labels, annotations: annotations, allAnnotations: annotations,
+			wholeSpec: object.GetSpec() != nil,
+		}, nil
+	}
+	var paths SubscriptionPaths
+	for _, raw := range mask.GetPaths() {
+		p := strings.TrimPrefix(raw, "object.")
+		switch {
+		case p == "id":
+		case p == "metadata":
+			paths.labels, paths.annotations = true, true
+			paths.allLabels, paths.allAnnotations = true, true
+		case p == "metadata.labels":
+			paths.labels, paths.allLabels = true, true
+		case strings.HasPrefix(p, "metadata.labels."):
+			key := strings.TrimPrefix(p, "metadata.labels.")
+			if key == "" {
+				return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q has no label key", raw)
+			}
+			paths.labels = true
+			paths.labelKeys = append(paths.labelKeys, key)
+		case p == "metadata.annotations":
+			paths.annotations, paths.allAnnotations = true, true
+		case strings.HasPrefix(p, "metadata.annotations."):
+			key := strings.TrimPrefix(p, "metadata.annotations.")
+			if key == "" {
+				return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q has no annotation key", raw)
+			}
+			paths.annotations = true
+			paths.annotationKeys = append(paths.annotationKeys, key)
+		case p == "spec":
+			paths.wholeSpec = true
+		case p == "spec.owner":
+			paths.owner = true
+		case strings.HasPrefix(p, "spec.owner."):
+			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use spec.owner", raw)
+		case p == "spec.model_refs":
+			paths.modelRefs = true
+		case strings.HasPrefix(p, "spec.model_refs."):
+			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use spec.model_refs", raw)
+		case p == "spec.priority":
+			paths.priority = true
+		case p == "spec.organization":
+			paths.organization = true
+		case strings.HasPrefix(p, "spec.organization."):
+			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use spec.organization", raw)
+		case p == "spec.inference_priority":
+			paths.inferencePriority = true
+		case p == "spec.guardrails":
+			paths.guardrails = true
+		case strings.HasPrefix(p, "spec.guardrails."):
+			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use spec.guardrails", raw)
+		default:
+			return paths, status.Errorf(codes.InvalidArgument, "unsupported update_mask path %q", raw)
+		}
+	}
+	return paths, nil
+}
+
+// SubscriptionPaths describes the Subscription fields selected by an Update mask.
+type SubscriptionPaths struct {
+	labels, annotations, wholeSpec, owner, modelRefs, priority, organization, inferencePriority, guardrails bool
+	// allLabels and allAnnotations select the whole map. Otherwise only the
+	// keys named by metadata.labels.KEY or metadata.annotations.KEY change.
+	allLabels, allAnnotations bool
+	labelKeys, annotationKeys []string
+}
+
+// mergeStringMapKeys replaces the whole map, or sets and removes only the
+// selected keys and keeps the others.
+func mergeStringMapKeys(stored, incoming map[string]string, whole bool, keys []string) map[string]string {
+	if whole {
+		return cloneStringMap(incoming)
+	}
+	out := cloneStringMap(stored)
+	for _, key := range keys {
+		if value, ok := incoming[key]; ok {
+			out[key] = value
+		} else {
+			delete(out, key)
+		}
+	}
+	return out
+}
+
+func modelDeploymentManifestPath(id string) string {
+	return path.Join("catalog/models", id, "deployment", "deployment.yaml")
+}
+
+func (p SubscriptionPaths) Labels() bool            { return p.labels }
+func (p SubscriptionPaths) Annotations() bool       { return p.annotations }
+func (p SubscriptionPaths) WholeSpec() bool         { return p.wholeSpec }
+func (p SubscriptionPaths) Owner() bool             { return p.owner }
+func (p SubscriptionPaths) ModelRefs() bool         { return p.modelRefs }
+func (p SubscriptionPaths) Priority() bool          { return p.priority }
+func (p SubscriptionPaths) Organization() bool      { return p.organization }
+func (p SubscriptionPaths) InferencePriority() bool { return p.inferencePriority }
+func (p SubscriptionPaths) Guardrails() bool        { return p.guardrails }
+
+// AnySpec reports whether the mask selects any spec field.
+func (p SubscriptionPaths) AnySpec() bool {
+	return p.wholeSpec || p.owner || p.modelRefs || p.priority || p.organization || p.inferencePriority || p.guardrails
+}
+
+// MergeSubscription applies the selected update paths to a copy of the stored Subscription.
+func MergeSubscription(stored, incoming *publicv1.Subscription, paths SubscriptionPaths) *publicv1.Subscription {
+	out := proto.Clone(stored).(*publicv1.Subscription)
+	if paths.labels || paths.annotations {
+		if out.GetMetadata() == nil {
+			out.Metadata = &publicv1.Metadata{}
+		}
+		if paths.labels {
+			out.GetMetadata().Labels = mergeStringMapKeys(
+				out.GetMetadata().GetLabels(), incoming.GetMetadata().GetLabels(), paths.allLabels, paths.labelKeys,
+			)
+		}
+		if paths.annotations {
+			out.GetMetadata().Annotations = mergeStringMapKeys(
+				out.GetMetadata().GetAnnotations(), incoming.GetMetadata().GetAnnotations(), paths.allAnnotations, paths.annotationKeys,
+			)
+		}
+	}
+	if !paths.AnySpec() {
+		return out
+	}
+	if paths.wholeSpec {
+		if incoming.GetSpec() == nil {
+			out.Spec = &publicv1.SubscriptionSpec{}
+		} else {
+			out.Spec = proto.Clone(incoming.GetSpec()).(*publicv1.SubscriptionSpec)
+		}
+		return out
+	}
+	if out.GetSpec() == nil {
+		out.Spec = &publicv1.SubscriptionSpec{}
+	}
+	in := incoming.GetSpec()
+	if paths.owner {
+		if in.GetOwner() == nil {
+			out.GetSpec().Owner = nil
+		} else {
+			out.GetSpec().Owner = proto.Clone(in.GetOwner()).(*publicv1.SubscriptionOwner)
+		}
+	}
+	if paths.modelRefs {
+		out.GetSpec().ModelRefs = cloneModelRefs(in.GetModelRefs())
+	}
+	if paths.priority {
+		out.GetSpec().Priority = in.GetPriority()
+	}
+	if paths.organization {
+		if in.GetOrganization() == nil {
+			out.GetSpec().Organization = nil
+		} else {
+			out.GetSpec().Organization = proto.Clone(in.GetOrganization()).(*publicv1.SubscriptionOrganization)
+		}
+	}
+	if paths.inferencePriority {
+		// An omitted spec clears the optional field.
+		if in == nil {
+			out.GetSpec().InferencePriority = nil
+		} else {
+			out.GetSpec().InferencePriority = in.InferencePriority
+		}
+	}
+	if paths.guardrails {
+		out.GetSpec().Guardrails = cloneGuardrails(in.GetGuardrails())
+	}
+	return out
+}
+
+func cloneModelRefs(in []*publicv1.SubscriptionModelRef) []*publicv1.SubscriptionModelRef {
+	out := make([]*publicv1.SubscriptionModelRef, 0, len(in))
+	for _, item := range in {
+		if item != nil {
+			out = append(out, proto.Clone(item).(*publicv1.SubscriptionModelRef))
+		}
+	}
+	return out
+}
+func cloneGuardrails(in []*publicv1.GuardrailAttachment) []*publicv1.GuardrailAttachment {
+	out := make([]*publicv1.GuardrailAttachment, 0, len(in))
+	for _, item := range in {
+		if item != nil {
+			out = append(out, proto.Clone(item).(*publicv1.GuardrailAttachment))
+		}
+	}
+	return out
+}
+
+func subscriptionGitError(op, id string, err error) error {
+	if status.Code(err) != codes.Unknown {
+		return err
+	}
+	switch {
+	case errors.Is(err, gitops.ErrNotConfigured):
+		return status.Error(codes.FailedPrecondition, "AI Grid subscription catalog is not configured; set AI_GRID_GIT_URL")
+	case errors.Is(err, gitops.ErrNotReady):
+		return status.Error(codes.Unavailable, "AI Grid subscription catalog is not ready")
+	case errors.Is(err, gitops.ErrConflict):
+		return status.Errorf(codes.Aborted, "Subscription %q changed concurrently; reload and retry", id)
+	default:
+		return status.Errorf(codes.Unavailable, "AI Grid subscription catalog %s failed for Subscription %q: %v", op, id, err)
+	}
+}
+
+// ValidateSubscriptionOrganizationImmutable rejects a change of spec.organization.id.
+func ValidateSubscriptionOrganizationImmutable(current, next *publicv1.SubscriptionSpec) error {
+	oldID, newID := current.GetOrganization().GetId(), next.GetOrganization().GetId()
+	if oldID != "" && oldID != newID {
+		return status.Error(codes.InvalidArgument, "spec.organization.id is immutable")
+	}
+	return nil
+}
+
+type subscriptionGitStore struct {
+	writer    gitops.Writer
+	namespace string
+}
+
+func (s *subscriptionGitStore) ensureSubscriptionModelsExist(head gitops.Snapshot, operation string, object *publicv1.Subscription) ([]string, error) {
+	var read []string
+	for _, ref := range object.GetSpec().GetModelRefs() {
+		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
+			continue
+		}
+		file := modelDeploymentManifestPath(ref.GetName())
+		if _, err := head.Read(file); errors.Is(err, gitops.ErrNotFound) {
+			return nil, status.Errorf(codes.FailedPrecondition, "spec.model_refs: Model %q does not exist", ref.GetName())
+		} else if err != nil {
+			return nil, subscriptionGitError(operation, SubscriptionID(object), err)
+		}
+		read = append(read, file)
+	}
+	return read, nil
+}
+
+func renderSubscriptionDoc(object *publicv1.Subscription, namespace string) ([]byte, error) {
+	organizationID := object.GetSpec().GetOrganization().GetId()
+	return renderSubscriptionDocForOrganizations(object, namespace, organizationID, organizationID)
+}
+
+// renderSubscriptionDocForOrganizations renders only desired state. It leaves
+// out metadata.version: status writes increment it, and a version in the
+// manifest would turn every status write into a new catalog revision.
+func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namespace string, associationOrganizationID, groupOrganizationID string) ([]byte, error) {
+	qualified := proto.Clone(object).(*publicv1.Subscription)
+	groups, err := qualifiedSubscriptionGroupsForOrganization(
+		qualified.GetSpec(), groupOrganizationID, qualified.GetSpec().GetOrganization().GetId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	qualified.GetSpec().GetOwner().Groups = groups
+	qualified.GetSpec().GetOrganization().SetId(associationOrganizationID)
+	for _, ref := range qualified.GetSpec().GetModelRefs() {
+		if ref.GetNamespace() == "" {
+			ref.Namespace = namespace
+		}
+	}
+	subscription := subscriptionToUnstructured(qualified, namespace)
+	// Never request retain-api-keys-on-delete, even when a stored record
+	// carries it: pruning a removed subscription must revoke the grants that
+	// only it made.
+	annotations := subscription.GetAnnotations()
+	delete(annotations, RetainAPIKeysOnDeleteAnnotation)
+	delete(annotations, subscriptionVersionAnnotation)
+	if len(annotations) == 0 {
+		annotations = nil
+	}
+	subscription.SetAnnotations(annotations)
+	policy, err := authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := marshalSubscriptionYAML(subscription, policy)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "render Subscription %q: %v", SubscriptionID(object), err)
+	}
+	return data, nil
+}
+
+func parseSubscriptionDoc(id string, data []byte) (*subscriptionDoc, error) {
+	return parseSubscriptionDocForOrganization(id, data, "")
+}
+
+func parseSubscriptionDocForOrganization(id string, data []byte, groupOrganizationID string) (*subscriptionDoc, error) {
+	objects, err := unmarshalSubscriptionYAML(data)
+	if err != nil {
+		return nil, err
+	}
+	doc := &subscriptionDoc{}
+	for _, object := range objects {
+		switch object.GetKind() {
+		case maasSubscriptionKind:
+			doc.object = subscriptionFromUnstructured(object)
+		case maasAuthPolicyKind:
+			doc.policy = authPolicyFromUnstructured(object)
+		}
+	}
+	if doc.object == nil || doc.object.GetId() != id {
+		return nil, fmt.Errorf("no MaaSSubscription %q in the file", id)
+	}
+	meta := doc.object.GetMetadata()
+	// Manifests written before the version was left out still carry it.
+	delete(meta.Annotations, subscriptionVersionAnnotation)
+	delete(meta.Annotations, RetainAPIKeysOnDeleteAnnotation)
+	if len(meta.Annotations) == 0 {
+		meta.Annotations = nil
+	}
+	if groupOrganizationID == "" {
+		groupOrganizationID = doc.object.GetSpec().GetOrganization().GetId()
+	}
+	prefix := groupOrganizationID + "/"
+	for i, group := range doc.object.GetSpec().GetOwner().GetGroups() {
+		doc.object.GetSpec().GetOwner().Groups[i] = strings.TrimPrefix(group, prefix)
+	}
+	return doc, nil
+}
+
+func subscriptionOrganizationIDFromManifest(data []byte) (string, error) {
+	objects, err := unmarshalSubscriptionYAML(data)
+	if err != nil {
+		return "", err
+	}
+	for _, object := range objects {
+		if object.GetKind() != maasSubscriptionKind {
+			continue
+		}
+		organizationID, found, err := unstructured.NestedString(object.Object, "spec", "organization", "id")
+		if err != nil {
+			return "", fmt.Errorf("read existing MaaSSubscription organization id: %w", err)
+		}
+		if found {
+			return organizationID, nil
+		}
+		return "", nil
+	}
+	return "", errors.New("manifest does not contain a MaaSSubscription")
+}
+
+func subscriptionToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {
+	id := SubscriptionID(sub)
+	meta := map[string]any{"name": id, "namespace": namespace}
+	if len(sub.GetMetadata().GetLabels()) > 0 {
+		meta["labels"] = stringMapToInterfaceMap(sub.GetMetadata().GetLabels())
+	}
+	if len(sub.GetMetadata().GetAnnotations()) > 0 {
+		meta["annotations"] = stringMapToInterfaceMap(sub.GetMetadata().GetAnnotations())
+	}
+	spec := subscriptionSpecToMap(sub.GetSpec())
+	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "maas.opendatahub.io/v1alpha1", "kind": maasSubscriptionKind, "metadata": meta, "spec": spec}}
+}
+
+func subscriptionSpecToMap(spec *publicv1.SubscriptionSpec) map[string]any {
+	out := map[string]any{"owner": map[string]any{"groups": []any{}, "users": []any{}}, "modelRefs": []any{}, "priority": int64(0)}
+	if spec == nil {
+		return out
+	}
+	groups := make([]any, 0, len(spec.GetOwner().GetGroups()))
+	for _, group := range spec.GetOwner().GetGroups() {
+		groups = append(groups, map[string]any{"name": group})
+	}
+	users := make([]any, 0, len(spec.GetOwner().GetUsers()))
+	for _, user := range spec.GetOwner().GetUsers() {
+		users = append(users, user)
+	}
+	out["owner"] = map[string]any{"groups": groups, "users": users}
+	refs := make([]any, 0, len(spec.GetModelRefs()))
+	for _, ref := range spec.GetModelRefs() {
+		if ref == nil {
+			continue
+		}
+		entry := map[string]any{"name": ref.GetName(), "namespace": ref.GetNamespace()}
+		if ref.GetUnlimited() {
+			entry["unlimited"] = true
+		} else if len(ref.GetTokenRateLimits()) > 0 {
+			limits := make([]any, 0, len(ref.GetTokenRateLimits()))
+			for _, lim := range ref.GetTokenRateLimits() {
+				if lim != nil {
+					limits = append(limits, map[string]any{"limit": lim.GetLimit(), "window": lim.GetWindow()})
+				}
+			}
+			entry["tokenRateLimits"] = limits
+		}
+		if guardrails := guardrailsToMap(ref.GetGuardrails()); len(guardrails) > 0 {
+			entry["guardrails"] = guardrails
+		}
+		refs = append(refs, entry)
+	}
+	out["modelRefs"], out["priority"] = refs, int64(spec.GetPriority())
+	if org := spec.GetOrganization(); org != nil {
+		out["organization"] = map[string]any{"id": org.GetId()}
+	}
+	if spec.InferencePriority != nil {
+		out["inferencePriority"] = int64(spec.GetInferencePriority())
+	}
+	if guardrails := guardrailsToMap(spec.GetGuardrails()); len(guardrails) > 0 {
+		out["guardrails"] = guardrails
+	}
+	return out
+}
+
+func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) (*unstructured.Unstructured, error) {
+	groups, err := qualifiedSubscriptionGroupsForOrganization(
+		sub.GetSpec(), groupOrganizationID, sub.GetSpec().GetOrganization().GetId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	id := SubscriptionID(sub)
+	labels := map[string]any{"app.kubernetes.io/managed-by": subscriptionManagedByValue, subscriptionLabelKey: id}
+	meta := map[string]any{"name": subscriptionPolicyName(id), "namespace": namespace, "labels": labels}
+	annotations := map[string]any{}
+	for _, key := range []string{DisplayNameAnnotation, DescriptionAnnotation} {
+		if value, ok := sub.GetMetadata().GetAnnotations()[key]; ok {
+			annotations[key] = value
+		}
+	}
+	if len(annotations) > 0 {
+		meta["annotations"] = annotations
+	}
+	modelRefs := make([]any, 0, len(sub.GetSpec().GetModelRefs()))
+	for _, ref := range sub.GetSpec().GetModelRefs() {
+		modelRefs = append(modelRefs, map[string]any{"name": ref.GetName(), "namespace": ref.GetNamespace()})
+	}
+	groupObjects := make([]any, 0, len(groups))
+	for _, group := range groups {
+		groupObjects = append(groupObjects, map[string]any{"name": group})
+	}
+	users := make([]any, 0, len(sub.GetSpec().GetOwner().GetUsers()))
+	for _, user := range sub.GetSpec().GetOwner().GetUsers() {
+		users = append(users, user)
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "maas.opendatahub.io/v1alpha1", "kind": maasAuthPolicyKind, "metadata": meta,
+		"spec": map[string]any{"modelRefs": modelRefs, "subjects": map[string]any{"groups": groupObjects, "users": users}},
+	}}, nil
+}
+
+func guardrailsToMap(items []*publicv1.GuardrailAttachment) []any {
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		if item == nil || item.GetRefName() == "" {
+			continue
+		}
+		entry := map[string]any{"ref": map[string]any{"name": item.GetRefName()}}
+		if len(item.GetChecks()) > 0 {
+			checks := make([]any, 0, len(item.GetChecks()))
+			for _, check := range item.GetChecks() {
+				checks = append(checks, check)
+			}
+			entry["checks"] = checks
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func subscriptionFromUnstructured(item *unstructured.Unstructured) *publicv1.Subscription {
+	name := item.GetName()
+	meta := &publicv1.Metadata{Name: name, Labels: item.GetLabels(), Annotations: item.GetAnnotations()}
+	if created := item.GetCreationTimestamp(); !created.IsZero() {
+		meta.CreationTimestamp = timestamppb.New(created.Time)
+	}
+	if deleted := item.GetDeletionTimestamp(); deleted != nil && !deleted.IsZero() {
+		meta.DeletionTimestamp = timestamppb.New(deleted.Time)
+	}
+	spec := &publicv1.SubscriptionSpec{Priority: unstructuredInt32(item.Object, "spec", "priority"), Owner: ownerFromSubscriptionMap(item.Object)}
+	if refs, found, _ := unstructured.NestedSlice(item.Object, "spec", "modelRefs"); found {
+		for _, raw := range refs {
+			if ref, ok := raw.(map[string]any); ok {
+				spec.ModelRefs = append(spec.ModelRefs, modelRefFromSubscriptionMap(ref))
+			}
+		}
+	}
+	if id, found, _ := unstructured.NestedString(item.Object, "spec", "organization", "id"); found {
+		spec.Organization = &publicv1.SubscriptionOrganization{Id: id}
+	}
+	if value, found, _ := unstructured.NestedFieldNoCopy(item.Object, "spec", "inferencePriority"); found {
+		if v, ok := int32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value")); ok {
+			spec.InferencePriority = &v
+		}
+	}
+	if guardrails, found, _ := unstructured.NestedSlice(item.Object, "spec", "guardrails"); found {
+		spec.Guardrails = guardrailsFromMap(guardrails)
+	}
+	statusValue := &publicv1.SubscriptionStatus{}
+	if phase, found, _ := unstructured.NestedString(item.Object, "status", "phase"); found {
+		statusValue.Phase = subscriptionStateFromString(phase)
+	}
+	if conditions, found, _ := unstructured.NestedSlice(item.Object, "status", "conditions"); found {
+		statusValue.Conditions = subscriptionConditionsFromMap(conditions)
+	}
+	if refs, found, _ := unstructured.NestedSlice(item.Object, "status", "modelRefStatuses"); found {
+		for _, raw := range refs {
+			if m, ok := raw.(map[string]any); ok {
+				statusValue.ModelRefStatuses = append(statusValue.ModelRefStatuses, resourceRefStatusFromMap(m))
+			}
+		}
+	}
+	if refs, found, _ := unstructured.NestedSlice(item.Object, "status", "tokenRateLimitStatuses"); found {
+		for _, raw := range refs {
+			if m, ok := raw.(map[string]any); ok {
+				nested, _, _ := unstructured.NestedMap(m, "ref")
+				statusValue.TokenRateLimitStatuses = append(statusValue.TokenRateLimitStatuses, &publicv1.TokenRateLimitStatus{Ref: resourceRefStatusFromMap(nested), Model: subscriptionString(m, "model")})
+			}
+		}
+	}
+	return &publicv1.Subscription{Id: name, Metadata: meta, Spec: spec, Status: statusValue}
+}
+
+func authPolicyFromUnstructured(item *unstructured.Unstructured) *publicv1.AuthPolicy {
+	name := item.GetName()
+	meta := &publicv1.Metadata{Name: name, Labels: item.GetLabels(), Annotations: item.GetAnnotations()}
+	if created := item.GetCreationTimestamp(); !created.IsZero() {
+		meta.CreationTimestamp = timestamppb.New(created.Time)
+	}
+	policy := &publicv1.AuthPolicy{Id: name, Metadata: meta}
+	groups, _, _ := unstructured.NestedSlice(item.Object, "spec", "subjects", "groups")
+	for _, raw := range groups {
+		if m, ok := raw.(map[string]any); ok && subscriptionString(m, "name") != "" {
+			policy.SubjectGroups = append(policy.SubjectGroups, subscriptionString(m, "name"))
+		}
+	}
+	users, _, _ := unstructured.NestedStringSlice(item.Object, "spec", "subjects", "users")
+	policy.SubjectUsers = append(policy.SubjectUsers, users...)
+	refs, _, _ := unstructured.NestedSlice(item.Object, "spec", "modelRefs")
+	for _, raw := range refs {
+		if m, ok := raw.(map[string]any); ok {
+			policy.ModelRefs = append(policy.ModelRefs, &publicv1.AuthPolicyModelRef{Name: subscriptionString(m, "name"), Namespace: subscriptionString(m, "namespace")})
+		}
+	}
+	if phase, found, _ := unstructured.NestedString(item.Object, "status", "phase"); found {
+		policy.Phase = authPolicyPhaseFromString(phase)
+	}
+	if conditions, found, _ := unstructured.NestedSlice(item.Object, "status", "conditions"); found {
+		policy.Conditions = subscriptionConditionsFromMap(conditions)
+	}
+	return policy
+}
+
+// canonicalStatusValue returns the canonical spelling of a status value read
+// from MaaS, matching case-insensitively, or the value as is when it is not
+// one of the known values.
+func canonicalStatusValue(value string, known ...string) string {
+	for _, candidate := range known {
+		if strings.EqualFold(value, candidate) {
+			return candidate
+		}
+	}
+	return value
+}
+
+func subscriptionStateFromString(value string) string {
+	return canonicalStatusValue(value, SubscriptionPhasePending, SubscriptionPhaseActive, SubscriptionPhaseDegraded)
+}
+
+func authPolicyPhaseFromString(value string) string {
+	return canonicalStatusValue(value, SubscriptionPhasePending, SubscriptionPhaseActive, SubscriptionPhaseDegraded)
+}
+
+func subscriptionConditionTypeFromString(value string) string {
+	if strings.EqualFold(value, "spec_priority_duplicate") {
+		return SubscriptionConditionSpecPriorityDuplicate
+	}
+	return canonicalStatusValue(value, SubscriptionConditionReady, SubscriptionConditionMirrored, SubscriptionConditionSpecPriorityDuplicate)
+}
+
+func ownerFromSubscriptionMap(object map[string]any) *publicv1.SubscriptionOwner {
+	owner := &publicv1.SubscriptionOwner{}
+	groups, _, _ := unstructured.NestedSlice(object, "spec", "owner", "groups")
+	for _, raw := range groups {
+		switch value := raw.(type) {
+		case map[string]any:
+			if name := subscriptionString(value, "name"); name != "" {
+				owner.Groups = append(owner.Groups, name)
+			}
+		case string:
+			if value != "" {
+				owner.Groups = append(owner.Groups, value)
+			}
+		}
+	}
+	users, _, _ := unstructured.NestedStringSlice(object, "spec", "owner", "users")
+	owner.Users = append(owner.Users, users...)
+	return owner
+}
+
+func modelRefFromSubscriptionMap(raw map[string]any) *publicv1.SubscriptionModelRef {
+	ref := &publicv1.SubscriptionModelRef{Name: subscriptionString(raw, "name"), Namespace: subscriptionString(raw, "namespace"), Unlimited: unstructuredBool(raw, "unlimited")}
+	limits, _, _ := unstructured.NestedSlice(raw, "tokenRateLimits")
+	for _, item := range limits {
+		if m, ok := item.(map[string]any); ok {
+			ref.TokenRateLimits = append(ref.TokenRateLimits, &publicv1.TokenRateLimit{Limit: unstructuredInt64(m, "limit"), Window: subscriptionString(m, "window")})
+		}
+	}
+	if guards, found, _ := unstructured.NestedSlice(raw, "guardrails"); found {
+		ref.Guardrails = guardrailsFromMap(guards)
+	}
+	return ref
+}
+
+func guardrailsFromMap(raw []any) []*publicv1.GuardrailAttachment {
+	out := make([]*publicv1.GuardrailAttachment, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _, _ := unstructured.NestedString(m, "ref", "name")
+		checks, _, _ := unstructured.NestedStringSlice(m, "checks")
+		if name != "" {
+			out = append(out, &publicv1.GuardrailAttachment{RefName: name, Checks: checks})
+		}
+	}
+	return out
+}
+
+func subscriptionConditionsFromMap(raw []any) []*publicv1.SubscriptionCondition {
+	out := make([]*publicv1.SubscriptionCondition, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		c := &publicv1.SubscriptionCondition{Type: subscriptionConditionTypeFromString(subscriptionString(m, "type")), Reason: optionalSubscriptionString(m, "reason"), Message: optionalSubscriptionString(m, "message"), ObservedGeneration: unstructuredInt64(m, "observedGeneration")}
+		if state := subscriptionString(m, "status"); state == "True" {
+			c.Status = publicv1.ConditionStatus_CONDITION_STATUS_TRUE
+		} else if state == "False" {
+			c.Status = publicv1.ConditionStatus_CONDITION_STATUS_FALSE
+		}
+		if timestamp := subscriptionString(m, "lastTransitionTime"); timestamp != "" {
+			if parsed, err := time.Parse(time.RFC3339, timestamp); err == nil {
+				c.LastTransitionTime = timestamppb.New(parsed)
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func resourceRefStatusFromMap(m map[string]any) *publicv1.ResourceRefStatus {
+	return &publicv1.ResourceRefStatus{Name: subscriptionString(m, "name"), Namespace: subscriptionString(m, "namespace"), Ready: unstructuredBool(m, "ready"), Reason: subscriptionString(m, "reason"), Message: subscriptionString(m, "message")}
+}
+
+func stringMapToInterfaceMap(in map[string]string) map[string]any {
+	out := make(map[string]any, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
+}
+func subscriptionString(m map[string]any, key string) string {
+	value, _ := m[key].(string)
+	return value
+}
+func optionalSubscriptionString(m map[string]any, key string) *string {
+	value := subscriptionString(m, key)
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+func unstructuredBool(m map[string]any, key string) bool { value, _ := m[key].(bool); return value }
+func unstructuredInt64(m map[string]any, key string) int64 {
+	switch value := m[key].(type) {
+	case int:
+		return int64(value)
+	case int32:
+		return int64(value)
+	case int64:
+		return value
+	case float32:
+		return int64(value)
+	case float64:
+		return int64(value)
+	default:
+		return 0
+	}
+}
+func unstructuredInt32(object map[string]any, path ...string) int32 {
+	value, found, _ := unstructured.NestedFieldNoCopy(object, path...)
+	if !found {
+		return 0
+	}
+	converted, ok := int32FromInt64(unstructuredInt64(map[string]any{"value": value}, "value"))
+	if !ok {
+		return 0
+	}
+	return converted
+}
+
+func marshalSubscriptionYAML(objects ...*unstructured.Unstructured) ([]byte, error) {
+	var out bytes.Buffer
+	for i, object := range objects {
+		data, err := yaml.Marshal(object.Object)
+		if err != nil {
+			return nil, fmt.Errorf("marshal %s: %w", object.GetKind(), err)
+		}
+		if i > 0 {
+			out.WriteString("---\n")
+		}
+		out.Write(data)
+	}
+	return out.Bytes(), nil
+}
+
+func unmarshalSubscriptionYAML(data []byte) ([]*unstructured.Unstructured, error) {
+	var objects []*unstructured.Unstructured
+	for _, part := range bytes.Split(data, []byte("\n---\n")) {
+		raw := map[string]any{}
+		if err := yaml.Unmarshal(part, &raw); err != nil {
+			return nil, err
+		}
+		if len(raw) > 0 {
+			objects = append(objects, &unstructured.Unstructured{Object: raw})
+		}
+	}
+	return objects, nil
+}

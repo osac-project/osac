@@ -8,7 +8,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import ResourceLink from '../../Resource/ResourceLink';
 import { SubtleContent } from '../../SubtleContent/SubtleContent';
 
-import './VmNetworkingSection.css';
+import './VmDetailsTable.css';
 
 interface VmNetworkingSectionProps {
   vm: ComputeInstance;
@@ -30,8 +30,8 @@ const VmNetworkingSection = ({ vm }: VmNetworkingSectionProps) => {
           <Table
             aria-label={t('Networking')}
             variant="compact"
-            borders
-            className="osac-vm-networking-table"
+            borders={false}
+            className="osac-vm-detail-table"
           >
             <Thead>
               <Tr>

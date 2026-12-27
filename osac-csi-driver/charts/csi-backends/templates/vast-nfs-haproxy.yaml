@@ -1,0 +1,34 @@
+{{- $nfs := (.Values.vast.protocols | default dict).nfs | default dict }}
+{{- if and .Values.vast.enabled $nfs.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vast-csi-controller-nfs-haproxy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "csi-backends.labels" . | nindent 4 }}
+    app.kubernetes.io/name: vast-csi-controller-nfs
+data:
+  haproxy.cfg: |
+    global
+      log stdout format raw local0
+      nbthread 1
+      tune.bufsize 32768
+      stats socket /run/haproxy/cert.sock mode 600 level admin
+      lua-load /etc/haproxy/config/rotate-cert.lua
+
+    defaults
+      mode tcp
+      timeout connect 5s
+      timeout client 3m
+      timeout server 3m
+
+    crt-store
+      load crt /etc/haproxy/tls/tls.crt key /etc/haproxy/tls/tls.key alias csi
+
+    listen csi
+      bind :8443 ssl crt @/csi ssl-min-ver TLSv1.3 alpn h2
+      server csi 127.0.0.1:50052
+  rotate-cert.lua: |
+    {{- .Files.Get "files/rotate-cert.lua" | nindent 4 }}
+{{- end }}

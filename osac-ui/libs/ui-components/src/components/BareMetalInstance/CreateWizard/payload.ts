@@ -30,10 +30,10 @@ export const buildBareMetalInstanceCreatePayload = (
       ...(!values.spec.sshKey.locked && sshKey && { sshKey: { name: sshKey } }),
       ...(userDataSource && { userDataSource }),
       ...(!values.spec.instanceType.locked &&
-        values.spec.instanceType.value && {
+        values.spec.instanceType.value.name && {
           instanceType: {
-            name: values.spec.instanceType.value,
-            shared: true,
+            name: values.spec.instanceType.value.name,
+            tenant: 'shared',
           },
         }),
       ...(!values.spec.diskImage.locked && {

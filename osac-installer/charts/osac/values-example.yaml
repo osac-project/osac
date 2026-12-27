@@ -17,6 +17,9 @@
 # =============================================================================
 
 global:
+  # Enable quota enforcement. The quota APIs stay registered either way.
+  quota:
+    enabled: false
   # Networking settings; see docs/network-backend.md.
   networking:
     # Fixed at installation.
@@ -28,6 +31,12 @@ global:
     fabricManager: ""
     # cudn_evpn, required with VMaaS.
     k8sManager: cudn_evpn
+    # [AgentlessNet only; REQUIRED with provisioningEnabled] Provider-owned
+    # pool the VirtualNetwork transit /31 links are allocated from. /19 or
+    # shorter; it must not overlap the tenant address plan or the excluded
+    # infrastructure ranges.
+    agentlessNet:
+      transitPoolCidr: ""
     networkClass:
       defaults:
         virtualNetworkIPv4CIDR: 10.200.0.0/16
@@ -56,8 +65,8 @@ operator:
     # Production: pin to a specific SHA or release tag.
     # Development: use "latest".
     tag: latest
-    # "Always" recommended for development; "IfNotPresent" for production.
-    pullPolicy: Always
+    # "IfNotPresent" is the default; set "Always" for mutable development tags.
+    pullPolicy: IfNotPresent
 
   replicaCount: 1
 
@@ -128,9 +137,21 @@ operator:
     tenant: true
     networking: true
 
-  # Provider-to-endpoint map for the operator Volume controller. Node-local
-  # LVMS provisioning uses "none" because it has no vendor gRPC endpoint.
+  # Provider-route-to-endpoint map for the operator Volume controller. The
+  # csi-backends chart runs one VAST controller per protocol. Enable its NFS
+  # controller before configuring the verified TLS route. With
+  # csiInstall.enabled, vast/nfs defaults to the route below. Node-local LVMS
+  # uses "none".
+  # vendorControllers:
+  #   vast: vast-csi-controller.osac-csi-backends.svc:50051
+  #   "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051
   vendorControllers: {}
+  # Use only when supplying a CA bundle instead of OpenShift injection.
+  # vendorCSI:
+  #   tls:
+  #     caBundle:
+  #       configMap: vast-nfs-serving-ca
+  #       key: ca.crt
 
   # Secret containing operator configuration overrides. Mounted as
   # environment variables. Created by create-api-token Helm hook.
@@ -170,7 +191,7 @@ service:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
       tag: latest
-      pullPolicy: Always
+      pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
       tag: v1.33.0
@@ -352,6 +373,10 @@ aap:
         DNS_ZONE: ""
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: ""
+        # Provider-reserved IPv4 range (first-last) for guest ingress VIPs.
+        # Required by the CI CaaS template (osac.templates.ocp_ci_small),
+        # for example 10.10.0.240-10.10.0.243.
+        CI_GUEST_INGRESS_IP_RANGE: ""
         EXTERNAL_ACCESS_API_INTERNAL_NETWORK: ""
         HOSTED_CLUSTER_BASE_DOMAIN: ""
         HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY: ""
@@ -446,8 +471,6 @@ bmf:
     tokenValue: ""
     # [OPTIONAL] PEM CA certificate stored in a dedicated Secret and mounted read-only.
     caCert: ""
-    # HTTP endpoints are disabled unless this explicit opt-in is true.
-    clientAllowInsecureHTTP: false
 
 # ---------------------
 # BMF Secret API client

@@ -1,0 +1,79 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "osac/private/v1/metadata_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// PlacementCluster is a cluster that models can be deployed to: an available AI Grid cluster with the `inference` or
+// `combined` role. Its `metadata.name` is the value that a model placement uses to name the cluster.
+message PlacementCluster {
+  // Unique identifier of the placement cluster.
+  string id = 1;
+
+  // Metadata of the placement cluster. The `name` is the cluster name used in model placements.
+  Metadata metadata = 2;
+
+  // Observed state of the placement cluster.
+  PlacementClusterStatus status = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Reference to a placement cluster. Callers may supply the `id`, the `name`, or both; the server checks that they
+// identify the same placement cluster and populates the missing field.
+message PlacementClusterReference {
+  option (buf.validate.message).cel = {
+    id: "placement_cluster_reference_identity"
+    message: "specify an ID or name"
+    expression: "this.id != '' || this.name != ''"
+  };
+
+  // Identifier of the placement cluster.
+  string id = 1;
+
+  // Name of the placement cluster, the `metadata.name` returned by the `PlacementClusters.List` method.
+  string name = 2;
+}
+
+// Observed state of a placement cluster.
+message PlacementClusterStatus {
+  // AI Grid role of the cluster.
+  PlacementClusterRole role = 1;
+
+  // Location of the cluster, when known.
+  string location = 2;
+
+  // Site of the cluster, when known.
+  string site = 3;
+}
+
+// AI Grid role of a placement cluster.
+enum PlacementClusterRole {
+  // Not specified.
+  PLACEMENT_CLUSTER_ROLE_UNSPECIFIED = 0;
+
+  // The cluster runs models.
+  PLACEMENT_CLUSTER_ROLE_INFERENCE = 1;
+
+  // The cluster runs models and also publishes them through Models-as-a-Service (MaaS).
+  PLACEMENT_CLUSTER_ROLE_COMBINED = 2;
+}

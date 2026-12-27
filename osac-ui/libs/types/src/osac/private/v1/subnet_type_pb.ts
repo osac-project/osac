@@ -30,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/subnet_type.proto.
  */
 export const file_osac_private_v1_subnet_type: GenFile = /*@__PURE__*/
-  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvc3VibmV0X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKhAQoGU3VibmV0EgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEikKBHNwZWMYAyABKAsyGy5vc2FjLnByaXZhdGUudjEuU3VibmV0U3BlYxIzCgZzdGF0dXMYBCABKAsyHS5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdHVzQgTiQQEDIvMBCgpTdWJuZXRTcGVjEk0KD3ZpcnR1YWxfbmV0d29yaxgBIAEoCzItLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRJ3CglpcHY0X2NpZHIYAiABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQFCDAoKX2lwdjRfY2lkckoECAMQBFIJaXB2Nl9jaWRyIvMBCgxTdWJuZXRTdGF0dXMSKwoFc3RhdGUYASABKA4yHC5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEi0KGmNvbXB1dGVfaW5zdGFuY2Vfc3VwcG9ydGVkGAQgASgIQgTiQQEDSAGIAQESMQojY29tcHV0ZV9pbnN0YW5jZV91bnN1cHBvcnRlZF9yZWFzb24YBSABKAlCBOJBAQMSEwoDaHViGAMgASgJQgaKtRgCCAFCCgoIX21lc3NhZ2VCHQobX2NvbXB1dGVfaW5zdGFuY2Vfc3VwcG9ydGVkIjAKFFN1Ym5ldExvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqswEKC1N1Ym5ldFN0YXRlEhwKGFNVQk5FVF9TVEFURV9VTlNQRUNJRklFRBAAEhgKFFNVQk5FVF9TVEFURV9QRU5ESU5HEAESFgoSU1VCTkVUX1NUQVRFX1JFQURZEAISFwoTU1VCTkVUX1NUQVRFX0ZBSUxFRBADEhkKFVNVQk5FVF9TVEFURV9ERUxFVElORxAEIgQIBRAFKhpTVUJORVRfU1RBVEVfREVMRVRFX0ZBSUxFREIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_virtual_network_type]);
+  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvc3VibmV0X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKhAQoGU3VibmV0EgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEikKBHNwZWMYAyABKAsyGy5vc2FjLnByaXZhdGUudjEuU3VibmV0U3BlYxIzCgZzdGF0dXMYBCABKAsyHS5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdHVzQgTiQQEDIvMBCgpTdWJuZXRTcGVjEk0KD3ZpcnR1YWxfbmV0d29yaxgBIAEoCzItLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRJ3CglpcHY0X2NpZHIYAiABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQFCDAoKX2lwdjRfY2lkckoECAMQBFIJaXB2Nl9jaWRyIqoCCgxTdWJuZXRTdGF0dXMSKwoFc3RhdGUYASABKA4yHC5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEi0KGmNvbXB1dGVfaW5zdGFuY2Vfc3VwcG9ydGVkGAQgASgIQgTiQQEDSAGIAQESMQojY29tcHV0ZV9pbnN0YW5jZV91bnN1cHBvcnRlZF9yZWFzb24YBSABKAlCBOJBAQMSEwoDaHViGAMgASgJQgaKtRgCCAESNQoEaXBhbRgGIAEoCzIbLm9zYWMucHJpdmF0ZS52MS5TdWJuZXRJUEFNQgriQQEDirUYAggBQgoKCF9tZXNzYWdlQh0KG19jb21wdXRlX2luc3RhbmNlX3N1cHBvcnRlZCJ+CgpTdWJuZXRJUEFNEhQKDGdhdGV3YXlfaXB2NBgBIAEoCRIaChJvdmVybGF5X2lwdjRfY2lkcnMYAiADKAkSGwoTcGh5c2ljYWxfaXB2NF9jaWRycxgDIAMoCRIZChFsYl92aXBfaXB2NF9jaWRycxgEIAMoCToGirUYAggBIlwKD1N1Ym5ldFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCSIwChRTdWJuZXRMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKrMBCgtTdWJuZXRTdGF0ZRIcChhTVUJORVRfU1RBVEVfVU5TUEVDSUZJRUQQABIYChRTVUJORVRfU1RBVEVfUEVORElORxABEhYKElNVQk5FVF9TVEFURV9SRUFEWRACEhcKE1NVQk5FVF9TVEFURV9GQUlMRUQQAxIZChVTVUJORVRfU1RBVEVfREVMRVRJTkcQBCIECAUQBSoaU1VCTkVUX1NUQVRFX0RFTEVURV9GQUlMRURCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_virtual_network_type]);
 
 /**
  * Represents a subdivision of a VirtualNetwork for organizing compute instances.
@@ -197,6 +197,15 @@ export type SubnetStatus = Message<"osac.private.v1.SubnetStatus"> & {
    * @generated from field: string hub = 3;
    */
   hub: string;
+
+  /**
+   * Address layout recorded by the networking controller. Private so
+   * Fulfillment can allocate CaaS guest ingress from the committed LB VIP
+   * ranges without recomputing the Subnet plan.
+   *
+   * @generated from field: osac.private.v1.SubnetIPAM ipam = 6;
+   */
+  ipam?: SubnetIPAM | undefined;
 };
 
 /**
@@ -205,6 +214,83 @@ export type SubnetStatus = Message<"osac.private.v1.SubnetStatus"> & {
  */
 export const SubnetStatusSchema: GenMessage<SubnetStatus> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_subnet_type, 2);
+
+/**
+ * The immutable address layout computed for a Subnet by the networking
+ * controller. It is shared internally with Fulfillment for CaaS allocation.
+ *
+ * @generated from message osac.private.v1.SubnetIPAM
+ */
+export type SubnetIPAM = Message<"osac.private.v1.SubnetIPAM"> & {
+  /**
+   * @generated from field: string gateway_ipv4 = 1;
+   */
+  gatewayIpv4: string;
+
+  /**
+   * @generated from field: repeated string overlay_ipv4_cidrs = 2;
+   */
+  overlayIpv4Cidrs: string[];
+
+  /**
+   * @generated from field: repeated string physical_ipv4_cidrs = 3;
+   */
+  physicalIpv4Cidrs: string[];
+
+  /**
+   * @generated from field: repeated string lb_vip_ipv4_cidrs = 4;
+   */
+  lbVipIpv4Cidrs: string[];
+};
+
+/**
+ * Describes the message osac.private.v1.SubnetIPAM.
+ * Use `create(SubnetIPAMSchema)` to create a new message.
+ */
+export const SubnetIPAMSchema: GenMessage<SubnetIPAM> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_subnet_type, 3);
+
+/**
+ * Reference to a Subnet resource.
+ *
+ * @generated from message osac.private.v1.SubnetReference
+ */
+export type SubnetReference = Message<"osac.private.v1.SubnetReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.private.v1.SubnetReference.
+ * Use `create(SubnetReferenceSchema)` to create a new message.
+ */
+export const SubnetReferenceSchema: GenMessage<SubnetReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_subnet_type, 4);
 
 /**
  * Local reference to a Subnet resource.
@@ -228,7 +314,7 @@ export type SubnetLocalReference = Message<"osac.private.v1.SubnetLocalReference
  * Use `create(SubnetLocalReferenceSchema)` to create a new message.
  */
 export const SubnetLocalReferenceSchema: GenMessage<SubnetLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_subnet_type, 3);
+  messageDesc(file_osac_private_v1_subnet_type, 5);
 
 /**
  * Lifecycle states for Subnet resources.

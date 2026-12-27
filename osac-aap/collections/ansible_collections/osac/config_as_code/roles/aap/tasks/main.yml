@@ -9,6 +9,82 @@
 - name: Validate the pinned launch policy
   ansible.builtin.include_tasks: validate_launch_policy.yml
 
+- name: Validate Fulfillment Secret reader configuration
+  when: aap_fulfillment_reader_enabled | bool
+  block:
+    - name: Check that the AAP bootstrap credential is configured
+      ansible.builtin.set_fact:
+        aap_fulfillment_reader_secret_configured: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_SECRET_READER_CLIENT_SECRET') | length > 0 }}"
+      no_log: true
+
+    - name: Require the Fulfillment Secret reader credential and HTTPS URLs
+      ansible.builtin.assert:
+        that:
+          - aap_fulfillment_reader_secret_configured
+          - aap_fulfillment_reader_issuer_url is match('^https://')
+          - aap_fulfillment_reader_api_url is osac.service.fulfillment_api_url
+        fail_msg: >-
+          AAP bootstrap requires the dedicated Fulfillment reader credential, an HTTPS issuer URL,
+          and an HTTPS private API listener root with no credentials, query, or fragment.
+
+- name: Validate FlashBlade admin credential configuration
+  when: aap_flashblade_admin_enabled | bool
+  block:
+    - name: Require the FlashBlade array admin token and endpoint
+      ansible.builtin.assert:
+        that:
+          - aap_flashblade_admin_api_token | default('') | length > 0
+          - aap_flashblade_admin_url | default('') | length > 0
+        fail_msg: >-
+          aap_flashblade_admin_enabled is true but PUREFB_API and/or PUREFB_URL
+          are empty. Set both in the config-as-code environment before enabling
+          the admin-only Pure Realm provisioning template.
+
 - name: OSAC AAP
   ansible.builtin.include_role:
     name: infra.aap_configuration.dispatch
+
+# The dispatcher's job-template role converts an empty `credentials` list to
+# `omit`, so clearing the key in controller.yml cannot detach an association
+# created while the flag was enabled. Keep the opt-out explicit here, but only
+# after confirming the template exists: ansible.controller.job_template with
+# state=present creates a missing template, and an AAP create needs a project
+# this opt-out does not supply.
+#
+# Query through the collection's own lookup instead of a hand-built URL. It
+# resolves the controller route exactly as the detach module below does, so the
+# probe and the action can never disagree. A hand-built URL did disagree:
+# CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX is a base path that the collection
+# appends the API version to, so the AWX-compatible "/api/" the CaaS CI sets
+# means "/api/v2/". Treating it as a finished prefix produced
+# "/api/job_templates/" and a 404.
+- name: Look up the FlashBlade realm job template when the flag is disabled
+  when: not (aap_flashblade_admin_enabled | bool)
+  ansible.builtin.set_fact:
+    _aap_flashblade_template_count: >-
+      {{ query('ansible.controller.controller_api', 'job_templates',
+               query_params={'name': aap_prefix ~ '-provision-pure-realms',
+                             'organization__name': aap_organization_name},
+               host=(aap_hostname | default(None, true)),
+               username=(aap_username | default(None, true)),
+               password=(aap_password | default(None, true)),
+               aap_token=(aap_token | default(None, true)),
+               verify_ssl=(aap_validate_certs
+                           if aap_validate_certs is defined else None))
+         | length }}
+  no_log: true
+
+- name: Detach the FlashBlade admin credential when the template is disabled
+  when:
+    - not (aap_flashblade_admin_enabled | bool)
+    - (_aap_flashblade_template_count | default(0) | int) > 0
+  ansible.controller.job_template:
+    name: "{{ aap_prefix }}-provision-pure-realms"
+    organization: "{{ aap_organization_name }}"
+    credentials: []
+    state: present
+    controller_host: "{{ aap_hostname | default(omit, true) }}"
+    controller_username: "{{ aap_username | default(omit, true) }}"
+    controller_password: "{{ aap_password | default(omit, true) }}"
+    controller_oauthtoken: "{{ aap_token | default(omit, true) }}"
+    validate_certs: "{{ aap_validate_certs | default(omit) }}"

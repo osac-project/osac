@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"golang.org/x/crypto/ssh"
@@ -48,7 +49,15 @@ func EnsureClusterCatalog(
 		return err
 	}
 
-	// Register the production bare-metal template used by worker provisioning.
+	if err := ensureBareMetalHostTemplate(ctx, admin); err != nil {
+		return err
+	}
+
+	return ensureClusterTemplate(ctx, admin, user, tenant)
+}
+
+// ensureBareMetalHostTemplate registers the production bm_host provisioning template.
+func ensureBareMetalHostTemplate(ctx context.Context, admin *grpc.ClientConn) error {
 	bmTemplates := privatev1.NewBareMetalInstanceTemplatesClient(admin)
 
 	bmTemplate, err := ensure(func() ([]*privatev1.BareMetalInstanceTemplate, error) {
@@ -62,7 +71,7 @@ func EnsureClusterCatalog(
 		r, err := bmTemplates.Create(
 			ctx,
 			privatev1.BareMetalInstanceTemplatesCreateRequest_builder{Object: privatev1.BareMetalInstanceTemplate_builder{
-				Id:          "osac.templates.bm_host_provisioning",
+				Id:          aap.BareMetalHostProvisioningTemplateID,
 				Metadata:    catalogMetadata("caas-it-bm-host", "shared"),
 				Title:       "Bare Metal Host Image Provisioning",
 				Description: "Production bm_host_provisioning template",
@@ -75,16 +84,15 @@ func EnsureClusterCatalog(
 		return err
 	}
 
-	if bmTemplate.GetId() != "osac.templates.bm_host_provisioning" {
+	if bmTemplate.GetId() != aap.BareMetalHostProvisioningTemplateID {
 		return fmt.Errorf("caas-it-bm-host selects a different template")
 	}
 
-	return ensureClusterTemplate(ctx, admin, user, tenant)
+	return nil
 }
 
-// ensureWorkerRelease shares one release and its Metal3-compatible worker image.
-// Cluster versions are platform catalog entries and must belong to the shared tenant.
-func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
+// ensureWorkerDiskImage shares the Metal3-compatible image without requiring CaaS APIs.
+func ensureWorkerDiskImage(ctx context.Context, admin *grpc.ClientConn) error {
 	const (
 		imageName = "caas-it-worker-image"
 		source    = "oci://quay.io/containerdisks/fedora:42"
@@ -127,6 +135,17 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 		return fmt.Errorf("%s has incompatible ownership, source, architecture or lifecycle", imageName)
 	}
 
+	return nil
+}
+
+// ensureWorkerRelease creates the shared ClusterVersion used by CaaS catalogs.
+func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
+	if err := ensureWorkerDiskImage(ctx, admin); err != nil {
+		return err
+	}
+
+	const imageName = "caas-it-worker-image"
+
 	versions := privatev1.NewClusterVersionsClient(admin)
 
 	version, err := ensure(func() ([]*privatev1.ClusterVersion, error) {
@@ -144,7 +163,7 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 				Spec: privatev1.ClusterVersionSpec_builder{
 					Version:   releaseVersion,
 					Image:     ReleaseImage,
-					DiskImage: privatev1.DiskImageReference_builder{Name: imageName, Shared: true}.Build(),
+					DiskImage: privatev1.DiskImageReference_builder{Name: imageName, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build()}.Build(),
 		)
@@ -159,7 +178,7 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 		version.GetSpec().GetVersion() != releaseVersion ||
 		version.GetSpec().GetImage() != ReleaseImage ||
 		version.GetSpec().GetDiskImage().GetName() != imageName ||
-		!version.GetSpec().GetDiskImage().GetShared() {
+		version.GetSpec().GetDiskImage().GetTenant() != "shared" {
 		return fmt.Errorf("%s has incompatible ownership, release or worker image", clusterVersionName)
 	}
 
@@ -236,7 +255,7 @@ func ensureClusterTemplate(ctx context.Context, admin, user *grpc.ClientConn, te
 				Title:       "CI OpenShift Cluster",
 				Description: "Production ocp_ci_small template",
 				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
-					Version:          privatev1.ClusterVersionReference_builder{Name: clusterVersionName, Shared: true}.Build(),
+					Version:          privatev1.ClusterVersionReference_builder{Name: clusterVersionName, Tenant: "shared"}.Build(),
 					PullSecretSecret: privatev1.SecretLocalReference_builder{Name: "caas-it-pull-secret"}.Build(),
 					SshKey:           privatev1.SecretReference_builder{Id: sshKey.GetId()}.Build(),
 				}.Build(),
@@ -253,7 +272,7 @@ func ensureClusterTemplate(ctx context.Context, admin, user *grpc.ClientConn, te
 	defaults := clusterTemplate.GetSpecDefaults()
 	if clusterTemplate.GetId() != clusterTemplateID ||
 		defaults.GetVersion().GetName() != clusterVersionName ||
-		!defaults.GetVersion().GetShared() ||
+		defaults.GetVersion().GetTenant() != "shared" ||
 		defaults.GetPullSecretSecret().GetName() != "caas-it-pull-secret" ||
 		defaults.GetSshKey().GetId() != sshKey.GetId() {
 		return fmt.Errorf("caas-it-cluster selects incompatible template defaults")

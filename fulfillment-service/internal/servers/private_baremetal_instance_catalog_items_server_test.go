@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -27,6 +28,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -319,10 +321,14 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.BareMetalInstanceCatalogItemsGetRequest_builder{
 				Id: object.GetId(),
@@ -366,10 +372,14 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: catalogItem.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItem.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Creates object with typed fields", func() {
@@ -490,6 +500,69 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(projectStored.GetShared()).To(BeFalse())
 		})
 
+		It("rejects a tenant writer's protected SSH-key policy mode change and preserves it", func() {
+			seedTenantProject(testTenant, "system")
+			secretID := fmt.Sprintf("bare-metal-catalog-protected-key-%s", uuid.NewString()[:8])
+			_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Id: secretID,
+				Metadata: privatev1.Metadata_builder{
+					Name: secretID, Tenant: testTenant, Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			created, err := server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.BareMetalInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("protected-%s", uuid.NewString()[:8])}.Build(),
+					Title:    "Protected SSH key policy item",
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-template-id"}.Build(),
+					Fields: privatev1.BareMetalInstanceCatalogItemFields_builder{
+						SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+							Locked: privatev1.SecretReference_builder{Name: secretID, Project: "system"}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			originalPolicy := proto.Clone(created.GetObject().GetFields().GetSshKey()).(*privatev1.FullSecretReferenceFieldPolicy)
+
+			restrictedTenancy := auth.NewMockTenancyLogic(gomock.NewController(GinkgoT()))
+			restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+				Return(collections.NewSet(testTenant), nil).AnyTimes()
+			restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+				Return(testTenant, nil).AnyTimes()
+			restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+				Return(auth.TotalVisibility(), nil).AnyTimes()
+			restrictedServer, err := NewPrivateBareMetalInstanceCatalogItemsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(restrictedTenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			sameReference := proto.Clone(originalPolicy.GetLocked()).(*privatev1.SecretReference)
+			_, err = restrictedServer.Update(ctx, privatev1.BareMetalInstanceCatalogItemsUpdateRequest_builder{
+				Object: privatev1.BareMetalInstanceCatalogItem_builder{
+					Id: created.GetObject().GetId(),
+					Fields: privatev1.BareMetalInstanceCatalogItemFields_builder{
+						SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+							Editable: privatev1.EditableFullSecretReferenceField_builder{DefaultValue: sameReference}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+			stored, err := server.Get(ctx, privatev1.BareMetalInstanceCatalogItemsGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(stored.GetObject().GetFields().GetSshKey(), originalPolicy)).To(BeTrue())
+		})
+
 		DescribeTable("rejects invalid BMaaS SSH-key catalog references", func(reference *privatev1.SecretReference, expected grpccodes.Code) {
 			_, err := server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
 				Object: privatev1.BareMetalInstanceCatalogItem_builder{
@@ -504,6 +577,36 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 		},
 			Entry("missing", privatev1.SecretReference_builder{Name: "missing-catalog-key"}.Build(), grpccodes.NotFound),
 			Entry("missing id and name pair", privatev1.SecretReference_builder{Id: "missing-id", Name: "different-name"}.Build(), grpccodes.NotFound),
+		)
+
+		DescribeTable("keeps bare-metal catalog user-data Secrets restricted to USER_DATA", func(secretType privatev1.SecretType, invalid bool) {
+			secrets, err := dao.NewGenericDAO[*privatev1.Secret]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).NotTo(HaveOccurred())
+			secret, err := secrets.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{Name: "bare-metal-userdata", Tenant: testTenant}.Build(),
+				Type:     secretType, Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.BareMetalInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "bare-metal-secret-catalog", Tenant: testTenant}.Build(),
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-template-id"}.Build(),
+					Fields: privatev1.BareMetalInstanceCatalogItemFields_builder{
+						UserDataSource: privatev1.UserDataSourceFieldPolicy_builder{Locked: privatev1.UserDataSource_builder{
+							Secret: privatev1.SecretLocalReference_builder{Id: secret.GetObject().GetId()}.Build(),
+						}.Build()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			if invalid {
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_USER_DATA"))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		},
+			Entry("accepts regular user data", privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("rejects Windows user data", privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true),
 		)
 
 		DescribeTable("validates user-data policy on Create", func(policy *privatev1.UserDataSourceFieldPolicy, invalid bool) {

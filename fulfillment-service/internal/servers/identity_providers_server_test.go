@@ -226,10 +226,14 @@ var _ = Describe("Identity Providers Server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = publicServer.Delete(ctx, publicv1.IdentityProvidersDeleteRequest_builder{
+			deleteResponse, err := publicServer.Delete(ctx, publicv1.IdentityProvidersDeleteRequest_builder{
 				Id: createResp.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResp.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 	})
 })

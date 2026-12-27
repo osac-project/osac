@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -100,9 +101,7 @@ var _ = Describe("HubCache", func() {
 		})
 
 		Context("when entry exists in cache", func() {
-			It("should return cached entry without calling gRPC client", func() {
-				// Mock should NEVER be called because entry is pre-cached
-				// (no EXPECT set, so any call will fail the test)
+			It("returns the cached entry unless the current namespace is requested", func() {
 
 				// Pre-populate cache with an entry
 				cachedEntry := &cachedHubEntry{
@@ -127,6 +126,19 @@ var _ = Describe("HubCache", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(entry.Namespace).To(Equal("cached-namespace"))
 				Expect(entry).To(BeIdenticalTo(cachedEntry.HubEntry))
+
+				mockClient.EXPECT().Get(gomock.Any(), gomock.Any()).Return(privatev1.HubsGetResponse_builder{
+					Object: privatev1.Hub_builder{Spec: privatev1.HubSpec_builder{
+						Namespace: "current", Kubeconfig: testKubeconfig,
+					}.Build()}.Build(),
+				}.Build(), nil)
+				kind := schema.GroupVersion{Group: "osac.openshift.io", Version: "v1alpha1"}.WithKind("WorkloadCluster")
+				entry, err = cache.FreshFor(kind).Get(ctx, "cached-hub")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(entry.Namespace).To(Equal("current"))
+				mapping, err := entry.Client.RESTMapper().RESTMapping(kind.GroupKind(), kind.Version)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(mapping.Resource.Resource).To(Equal("workloadclusters"))
 			})
 		})
 

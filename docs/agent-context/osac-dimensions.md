@@ -53,12 +53,14 @@ See [personas.md](../personas.md) for examples.
 
 ## Cross-Cutting Dimensions
 
-For each dimension below that applies (per the triage rule above), the PRD
-should state its in-scope content. Add an explicit out-of-scope statement
-for that dimension only when a reader might otherwise assume broader scope
-than intended — not as a mandatory pairing with every in-scope bullet (see
-`.prd/templates/section-guidance.md`'s Out of Scope guidance, which is
-optional and prohibits padding with "N/A").
+For each dimension below that applies (per the triage rule above), decide
+whether it changes this increment's coverage. State a boundary in In Scope
+only when a reader might otherwise assume different coverage; put observable
+behavior and motivation in User Stories, and implementation and detailed
+verification in the design EP and test plan. Add an explicit Out of Scope
+statement only when a reader might otherwise assume broader scope — not as a
+mandatory pairing with every dimension (see `.prd/templates/section-guidance.md`'s
+Out of Scope guidance, which is optional and prohibits padding with "N/A").
 
 **PRD vs Design:** The PRD states which user-facing behaviors are affected
 and why. The design document specifies how (CRD fields, conditions, reconcile

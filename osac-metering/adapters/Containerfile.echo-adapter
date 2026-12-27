@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi10/go-toolset:1.26.7-1791275880 AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:1.27.4-1796900342 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -27,6 +27,7 @@ COPY --chown=1001:0 osac-metering/metering-service/go.mod osac-metering/metering
 COPY --chown=1001:0 osac-ui/proxy/go.mod osac-ui/proxy/go.sum osac-ui/proxy/
 COPY --chown=1001:0 osac-metering/schema/go.mod osac-metering/schema/go.sum osac-metering/schema/
 COPY --chown=1001:0 osac-metering/adapters/go.mod osac-metering/adapters/go.sum osac-metering/adapters/
+COPY --chown=1001:0 osac-notifications/go.mod osac-notifications/go.sum osac-notifications/
 # [ -f /cachi2/cachi2.env ] && . ... sources Hermeto/Cachi2's generated env
 # (GOPROXY/GOFLAGS pointed at the prefetched module cache) when present --
 # i.e. a hermetic Konflux build. Absent entirely for local/non-hermetic
@@ -51,7 +52,7 @@ FROM registry.access.redhat.com/ubi10-minimal:10.2-1790075626
 # of silently falling back to the base image's own inherited version
 # label.
 ARG VERSION=dev
-LABEL name="cloud-extensions/metering-echo-adapter-rhel10"
+LABEL name="cloud-extensions/rhce-metering-echo-adapter-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"
 WORKDIR /

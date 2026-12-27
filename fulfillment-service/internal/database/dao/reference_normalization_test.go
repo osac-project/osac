@@ -109,15 +109,17 @@ var _ = Describe("Reference selector normalization", func() {
 		cluster := privatev1.Cluster_builder{
 			Spec: privatev1.ClusterSpec_builder{
 				SshKey: privatev1.SecretReference_builder{Id: "ssh-key", Shared: true}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{Id: "owner-operator"}.Build(),
-					privatev1.AddOnOperatorReference_builder{Id: "shared-operator", Shared: true}.Build(),
-				},
+				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+					Items: []*privatev1.AddOnOperatorReference{
+						privatev1.AddOnOperatorReference_builder{Id: "owner-operator"}.Build(),
+						privatev1.AddOnOperatorReference_builder{Id: "shared-operator", Shared: true}.Build(),
+					},
+				}.Build(),
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"workers": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 							Id: "shared-instance-type", Shared: true,
-						}.Build(),
+						}.Build()}.Build(),
 					}.Build(),
 				},
 				PullSecretSecret: localReference,
@@ -128,13 +130,13 @@ var _ = Describe("Reference selector normalization", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cluster.GetSpec().GetSshKey().GetTenant()).To(Equal(auth.SharedTenant))
 		Expect(cluster.GetSpec().GetSshKey().GetShared()).To(BeFalse())
-		Expect(cluster.GetSpec().GetAddOnOperators()[0].GetTenant()).To(BeEmpty())
-		Expect(cluster.GetSpec().GetAddOnOperators()[0].GetShared()).To(BeFalse())
-		Expect(cluster.GetSpec().GetAddOnOperators()[1].GetTenant()).To(Equal(auth.SharedTenant))
-		Expect(cluster.GetSpec().GetAddOnOperators()[1].GetShared()).To(BeFalse())
+		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetTenant()).To(BeEmpty())
+		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeFalse())
+		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[1].GetTenant()).To(Equal(auth.SharedTenant))
+		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[1].GetShared()).To(BeFalse())
 		nodeSet := cluster.GetSpec().GetNodeSets()["workers"]
-		Expect(nodeSet.GetBaremetalInstanceType().GetTenant()).To(Equal(auth.SharedTenant))
-		Expect(nodeSet.GetBaremetalInstanceType().GetShared()).To(BeFalse())
+		Expect(nodeSet.GetBareMetal().GetInstanceType().GetTenant()).To(Equal(auth.SharedTenant))
+		Expect(nodeSet.GetBareMetal().GetInstanceType().GetShared()).To(BeFalse())
 		Expect(proto.Equal(localReference, cluster.GetSpec().GetPullSecretSecret())).To(BeTrue())
 	})
 
@@ -142,14 +144,16 @@ var _ = Describe("Reference selector normalization", func() {
 		cluster := privatev1.Cluster_builder{
 			Spec: privatev1.ClusterSpec_builder{
 				SshKey: privatev1.SecretReference_builder{Id: "ssh-key", Tenant: auth.SharedTenant}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{Id: "operator", Tenant: auth.SharedTenant}.Build(),
-				},
+				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+					Items: []*privatev1.AddOnOperatorReference{
+						privatev1.AddOnOperatorReference_builder{Id: "operator", Tenant: auth.SharedTenant}.Build(),
+					},
+				}.Build(),
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"workers": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 							Id: "instance-type", Tenant: auth.SharedTenant,
-						}.Build(),
+						}.Build()}.Build(),
 					}.Build(),
 				},
 			}.Build(),
@@ -159,8 +163,8 @@ var _ = Describe("Reference selector normalization", func() {
 
 		Expect(cluster.GetSpec().GetSshKey().GetTenant()).To(Equal(auth.SharedTenant))
 		Expect(cluster.GetSpec().GetSshKey().GetShared()).To(BeTrue())
-		Expect(cluster.GetSpec().GetAddOnOperators()[0].GetShared()).To(BeTrue())
-		Expect(cluster.GetSpec().GetNodeSets()["workers"].GetBaremetalInstanceType().GetShared()).To(BeTrue())
+		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeTrue())
+		Expect(cluster.GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 	})
 
 	It("marshals a normalized clone without mutating the supplied object", func() {

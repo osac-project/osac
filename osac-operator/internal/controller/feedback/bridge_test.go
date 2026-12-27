@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -138,7 +137,7 @@ func newBridge(k8sClient client.Client, trk *tracker) *Bridge[*v1alpha1.Subnet, 
 
 func newRequest() reconcile.Request {
 	return reconcile.Request{
-		NamespacedName: types.NamespacedName{Name: testName, Namespace: testNamespace},
+		Name: testName, Namespace: testNamespace,
 	}
 }
 
@@ -166,11 +165,9 @@ var _ = Describe("Bridge", func() {
 	Context("missing ID label", func() {
 		It("should ignore a CR without the ID label", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      testName,
-					Namespace: testNamespace,
-					Labels:    map[string]string{},
-				},
+				Name:      testName,
+				Namespace: testNamespace,
+				Labels:    map[string]string{},
 			}
 			trk := newTracker()
 			k8sClient := newFakeClient(cr)
@@ -183,12 +180,10 @@ var _ = Describe("Bridge", func() {
 
 		It("should remove finalizer from a deleting CR without ID label", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			k8sClient := newFakeClient(cr)
@@ -208,12 +203,10 @@ var _ = Describe("Bridge", func() {
 	Context("NotFound during deletion", func() {
 		It("should remove finalizer and return nil", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.fetchErr = status.Error(codes.NotFound, "not found")
@@ -234,12 +227,10 @@ var _ = Describe("Bridge", func() {
 
 		It("should return nil even when finalizer is already absent", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{otherFin},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{otherFin},
 			}
 			trk := newTracker()
 			trk.fetchErr = status.Error(codes.NotFound, "not found")
@@ -261,12 +252,10 @@ var _ = Describe("Bridge", func() {
 		It("should use custom IsNotFound when provided", func() {
 			sentinel := errors.New("custom not found")
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.fetchErr = sentinel
@@ -289,11 +278,9 @@ var _ = Describe("Bridge", func() {
 	Context("NotFound when not deleting", func() {
 		It("should propagate the error", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      testName,
-					Namespace: testNamespace,
-					Labels:    map[string]string{testIDLabel: testID},
-				},
+				Name:      testName,
+				Namespace: testNamespace,
+				Labels:    map[string]string{testIDLabel: testID},
 			}
 			trk := newTracker()
 			trk.fetchErr = status.Error(codes.NotFound, "not found")
@@ -308,11 +295,9 @@ var _ = Describe("Bridge", func() {
 	Context("normal update", func() {
 		It("should add finalizer and call SyncUpdate", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      testName,
-					Namespace: testNamespace,
-					Labels:    map[string]string{testIDLabel: testID},
-				},
+				Name:      testName,
+				Namespace: testNamespace,
+				Labels:    map[string]string{testIDLabel: testID},
 			}
 			trk := newTracker()
 			trk.syncUpdateFn = func(_ context.Context, _ *v1alpha1.Subnet, remote *privatev1.Subnet) error {
@@ -336,12 +321,10 @@ var _ = Describe("Bridge", func() {
 
 		It("should not save when remote record is unchanged", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			k8sClient := newFakeClient(cr)
@@ -357,12 +340,10 @@ var _ = Describe("Bridge", func() {
 	Context("normal delete", func() {
 		It("should call SyncDelete and save changes", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer, otherFin},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer, otherFin},
 			}
 			trk := newTracker()
 			trk.syncDeleteFn = func(_ context.Context, _ *v1alpha1.Subnet, remote *privatev1.Subnet) error {
@@ -390,12 +371,10 @@ var _ = Describe("Bridge", func() {
 	Context("PostSaveOnDelete", func() {
 		It("should call PostSaveOnDelete after save and before finalizer removal", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.syncDeleteFn = func(_ context.Context, _ *v1alpha1.Subnet, remote *privatev1.Subnet) error {
@@ -426,12 +405,10 @@ var _ = Describe("Bridge", func() {
 
 		It("should propagate PostSaveOnDelete errors", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			k8sClient := newFakeClient(cr)
@@ -450,11 +427,9 @@ var _ = Describe("Bridge", func() {
 
 		It("should not call PostSaveOnDelete on the update path", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      testName,
-					Namespace: testNamespace,
-					Labels:    map[string]string{testIDLabel: testID},
-				},
+				Name:      testName,
+				Namespace: testNamespace,
+				Labels:    map[string]string{testIDLabel: testID},
 			}
 			trk := newTracker()
 			k8sClient := newFakeClient(cr)
@@ -473,12 +448,10 @@ var _ = Describe("Bridge", func() {
 	Context("error propagation", func() {
 		It("should propagate Save errors and skip Signal", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.syncDeleteFn = func(_ context.Context, _ *v1alpha1.Subnet, remote *privatev1.Subnet) error {
@@ -503,12 +476,10 @@ var _ = Describe("Bridge", func() {
 
 		It("should propagate SyncUpdate errors and skip Save", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.syncUpdateFn = func(_ context.Context, _ *v1alpha1.Subnet, _ *privatev1.Subnet) error {
@@ -527,12 +498,10 @@ var _ = Describe("Bridge", func() {
 	Context("last finalizer removal and Signal", func() {
 		It("should remove finalizer and call Signal when it is the last one", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.syncDeleteFn = func(_ context.Context, _ *v1alpha1.Subnet, remote *privatev1.Subnet) error {
@@ -558,12 +527,10 @@ var _ = Describe("Bridge", func() {
 
 		It("should not fail when Signal returns an error", func() {
 			cr := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       testName,
-					Namespace:  testNamespace,
-					Labels:     map[string]string{testIDLabel: testID},
-					Finalizers: []string{testFinalizer},
-				},
+				Name:       testName,
+				Namespace:  testNamespace,
+				Labels:     map[string]string{testIDLabel: testID},
+				Finalizers: []string{testFinalizer},
 			}
 			trk := newTracker()
 			trk.signalErr = errors.New("signal failed")

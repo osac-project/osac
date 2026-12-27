@@ -1,6 +1,6 @@
 # Bare Metal Fulfillment Operator
 
-Kubernetes operator for managing bare metal host pools in the [Open Sovereign AI
+Kubernetes operator for managing bare metal hosts in the [Open Sovereign AI
 Cloud (OSAC)](https://github.com/osac-project) project.
 
 ## Description
@@ -8,10 +8,10 @@ Cloud (OSAC)](https://github.com/osac-project) project.
 Bare Metal Fulfillment Operator is part of the OSAC project. It watches the following custom
 resources and reconciles them to their desired state:
 
-- **BareMetalPool** (`bmp`, `bmpool`) — provisions pools of bare metal hosts
-  organized by host type (e.g., GPU nodes, worker nodes). Each pool can specify
-  the number of replicas needed per host type and apply configuration profiles
-  with template parameters.
+- **BareMetalInstance** (`bmi`) — claims a bare metal host from
+  the configured inventory backend (Metal3, OpenStack, NetBox, BCM), provisions
+  it and manages its lifecycle. Hosts are selected by label-based host
+  selectors.
 
 ## Configuration
 
@@ -46,6 +46,48 @@ networkClass: openstack
 - `hostClass` — host management class to use
 - `networkClass` — network class to use
 
+**NICo example:**
+
+```yaml
+name: nico-inventory
+type: nico
+hostClass: nico
+options:
+  nico:
+    url: https://nico-rest-api.nico.svc.cluster.local
+    org: osac
+    # Optional NICo site UUID for this installation.
+    siteId: 60189e9c-7d12-438c-b9ca-6998d9c364b1
+    credentials:
+      tokenUrl: https://keycloak.example.com/realms/nico/protocol/openid-connect/token
+      clientId: osac-nico
+      clientSecret: <client-secret>
+    # Required. Labels naming the machine pool dedicated to OSAC.
+    machinePoolSelector:
+      pool: osac
+```
+
+Set the private BareMetalInstanceType selector
+`spec.host_label_selector.match_labels.instanceTypeId` to the NICo Instance Type UUID.
+Each NICo Instance Type belongs to one site. With `siteId` empty, requests for
+different types can use different sites the tenant has access to. Set `siteId`
+to restrict discovery to one site for all types. BMF selects Ready, unassigned
+Machines with every installation pool label and reads the Machine again before
+writing its claim.
+An existing owner can retry and release after a pool label changes. Dedicate
+the pool to this BMF installation because NICo labels do not lock out other
+consumers.
+
+With `pool: osac`, a claimed Machine uses two of NICo's ten label pairs. The
+second is `osac.openshift.io/bmi-uid`. Each distinct profile
+label, additional pool label and optional logical-port MAC map takes one slot.
+The Instance Type UUID and default manager use no slots. If a claim's labels
+exceed NICo's limit, the assignment fails with an explicit error.
+
+This adapter covers inventory. Running the full operator with NICo also requires
+a management backend. For inventory the NICo identity needs the tenant-admin
+role and effective `targetedInstanceCreation` for the site.
+
 ### Logical port MAC mappings
 
 IP discovery asks the inventory client for an administrator-supplied mapping
@@ -59,6 +101,7 @@ Inventory backends provide these sources:
 | Metal3 | BareMetalHost annotation `osac.openshift.io/interface-macs` | JSON string |
 | BCM | Device `extra_values["osac_interface_macs"]` | JSON object or JSON string |
 | OpenStack | Ironic node `extra["osac_interface_macs"]` | JSON object |
+| NICo | Machine label `osac.openshift.io/interface-macs` | JSON string |
 
 For example, an object mapping is `{"data-0":"52:54:00:16:04:83"}`. For
 string-valued BCM metadata, the equivalent device field is:
@@ -77,7 +120,10 @@ Physical interface names and NIC ordering do not supply a logical mapping.
 ### Management
 
 The operator reads management configuration to connect to backend management
-systems for power control operations (e.g., Ironic for OpenStack bare metal).
+systems for day-2 host operations such as power control (e.g., Ironic for
+OpenStack bare metal). Current provisioning paths use the same provider API and
+credential contract as day-2 management, so the management client also reports
+the provider capabilities used for pre-allocation admission.
 
 **Configuration file:** `/etc/osac/management/management.yaml` (default)
 
@@ -107,43 +153,6 @@ The inventory package provides in-memory locking (`inventory.TryLock()` and
 when claiming hosts within a single controller instance. Locks are automatically
 released via deferred unlock calls.
 
-### Profile
-
-The operator provides host selection via labels (hostSelector) and additional
-configuration to the BareMetalPool and each BareMetalInstance's host. Profiles are a
-collection of workflows to be run when BareMetalPool and BareMetalInstance are created
-and deleted. The inventory hosts that get selected by the profile will be
-marked with profile labels in their backend.
-
-**Configuration file:** `/etc/osac/profile/profile.yaml` (default)
-
-The path can be overridden with the `OSAC_PROFILE_CONFIG_PATH` environment variable.
-
-**Example:**
-
-```yaml
-- name: agentProvisioning
-  hostSelector:
-    managedBy: baremetal
-    provisionState: available
-  bareMetalPoolTemplate: private_network
-  hostTemplate: agent_provision
-  labels:
-    profileName: agentProvisioning
-  persistentLabels:
-    managedBy: agent
-    provisionState: active
-```
-
-**Fields:**
-- `name` — name of the profile
-- `hostSelector` — map of key/value pairs that determine which hosts this profile applies to
-- `expectedTemplateParameters` — list of parameter names to validate input template parameters with
-- `bareMetalPoolTemplate` — workflow executed when a BareMetalPool is created and deleted
-- `hostTemplate` — workflow executed when a BareMetalInstance is created and deleted
-- `labels` — labels to be applied in the inventory that will get deleted when the host's BareMetalInstance gets deleted
-- `persistentLabels` — labels to be applied in the inventory that won't get deleted when the host's BareMetalInstance gets deleted
-
 ### Environment Variables
 
 The following environment variables can be used to configure controller behavior:
@@ -152,18 +161,12 @@ The following environment variables can be used to configure controller behavior
 
 - **`OSAC_INVENTORY_CONFIG_PATH`** — Path to the inventory configuration file. Default: `/etc/osac/inventory/inventory.yaml`
 - **`OSAC_MANAGEMENT_CONFIG_PATH`** — Path to the management configuration file. Default: `/etc/osac/management/management.yaml`
-- **`OSAC_PROFILE_CONFIG_PATH`** — Path to the profile configuration file. Default: `/etc/osac/profile/profile.yaml`
 
 #### AAP Provisioning Provider
 
 - **`OSAC_AAP_URL`** — AAP server URL. Optional at deploy time; injected post-install by `prepare-aap.sh`.
 - **`OSAC_AAP_TOKEN`** — AAP authentication token. Optional at deploy time; injected post-install by `prepare-aap.sh`.
 - **`OSAC_AAP_INSECURE_SKIP_VERIFY`** — skip TLS verification for AAP (default: `false`).
-- **`OSAC_AAP_STATUS_POLL_INTERVAL`** — job status polling interval (default: `10s`). Duration string, e.g. `30s`, `1m`.
-
-#### BareMetalPool Controller
-
-- **`OSAC_HOST_DELETION_POLL_INTERVAL`** — Interval for polling host deletion status during BareMetalPool teardown. Default: `5s`
 
 #### BareMetalInstance Controller
 
@@ -176,8 +179,6 @@ The following environment variables can be used to configure controller behavior
 env:
   - name: OSAC_INVENTORY_CONFIG_PATH
     value: "/custom/path/inventory.yaml"
-  - name: OSAC_HOST_DELETION_POLL_INTERVAL
-    value: "10s"
   - name: OSAC_NO_FREE_HOSTS_POLL_INTERVAL
     value: "60s"
   - name: OSAC_TRY_LOCK_FAIL_POLL_INTERVAL
@@ -223,7 +224,7 @@ make deploy IMG=<some-registry>/bare-metal-fulfillment-operator:tag
 
 **Create instances of your solution**
 
-BareMetalPool / BareMetalInstance resources are provisioned and managed by the
+BareMetalInstance resources are provisioned and managed by the
 [fulfillment service](../fulfillment-service/), not applied by hand — drive them
 through its API.
 

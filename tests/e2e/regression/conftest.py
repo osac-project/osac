@@ -163,7 +163,7 @@ def onboarding_resources(
         "role_binding_name": f"tenant-admin-{tag}",
         "membership_name": f"viewer-{tag}",
         "cli_binary": env("OSAC_CLI_PATH", "osac"),
-        "public_address": f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        "public_address": f"https://{fulfillment_address}",
         "alice_config_dir": alice_config_dir,
         "bob_config_dir": bob_config_dir,
         "alice_user": f"alice-{tag}",

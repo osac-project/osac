@@ -49,7 +49,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/baremetal_instance_type.proto.
  */
 export const file_osac_public_v1_baremetal_instance_type: GenFile = /*@__PURE__*/
-  fileDesc("Cixvc2FjL3B1YmxpYy92MS9iYXJlbWV0YWxfaW5zdGFuY2VfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEivwEKEUJhcmVNZXRhbEluc3RhbmNlEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESMwoEc3BlYxgDIAEoCzIlLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlU3BlYxI9CgZzdGF0dXMYBCABKAsyJy5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZVN0YXR1c0IE4kEBAyLmCAoVQmFyZU1ldGFsSW5zdGFuY2VTcGVjElEKDGNhdGFsb2dfaXRlbRgBIAEoCzI1Lm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlQ2F0YWxvZ0l0ZW1SZWZlcmVuY2VCBOJBAQUSIwoOc3NoX3B1YmxpY19rZXkYAiABKAlCBhgB4kEBBUgAiAEBEkcKDHJ1bl9zdHJhdGVneRgEIAEoDjIsLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlUnVuU3RyYXRlZ3lIAYgBARIXCg9yZXN0YXJ0X3RyaWdnZXIYBSABKAMSYAoTdGVtcGxhdGVfcGFyYW1ldGVycxgGIAMoCzI9Lm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlU3BlYy5UZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeUIE4kEBBRJNChNuZXR3b3JrX2F0dGFjaG1lbnRzGAggAygLMioub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsTmV0d29ya0F0dGFjaG1lbnRCBOJBAQUSLgobYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50GAkgASgIQgTiQQEFSAKIAQESSgoIdGVtcGxhdGUYCiABKAsyMi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZVRlbXBsYXRlUmVmZXJlbmNlQgTiQQEFEksKDWluc3RhbmNlX3R5cGUYCyABKAsyLi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZVR5cGVSZWZlcmVuY2VCBOJBAQUSPAoKZGlza19pbWFnZRgMIAEoCzIiLm9zYWMucHVibGljLnYxLkRpc2tJbWFnZVJlZmVyZW5jZUIE4kEBBRI4ChB1c2VyX2RhdGFfc291cmNlGA4gASgLMh4ub3NhYy5wdWJsaWMudjEuVXNlckRhdGFTb3VyY2USNgoHc3NoX2tleRgPIAEoCzIfLm9zYWMucHVibGljLnYxLlNlY3JldFJlZmVyZW5jZUIE4kEBBRpPChdUZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRILCgNrZXkYASABKAkSIwoFdmFsdWUYAiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55OgI4ATp+ukh7GnkKJGJhcmVtZXRhbF9pbnN0YW5jZV9zaW5nbGVfYXR0YWNobWVudBIrYXQgbW9zdCBvbmUgbmV0d29yayBhdHRhY2htZW50IGlzIHN1cHBvcnRlZBokdGhpcy5uZXR3b3JrX2F0dGFjaG1lbnRzLnNpemUoKSA8PSAxQhEKD19zc2hfcHVibGljX2tleUIPCg1fcnVuX3N0cmF0ZWd5Qh4KHF9hdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnRKBAgDEARKBAgHEAhKBAgNEA5SCXVzZXJfZGF0YVIFaW1hZ2VSEHVzZXJfZGF0YV9zZWNyZXQirAQKF0JhcmVNZXRhbEluc3RhbmNlU3RhdHVzEjUKBXN0YXRlGAEgASgOMiYub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VTdGF0ZRI+Cgpjb25kaXRpb25zGAIgAygLMioub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VDb25kaXRpb24SFwoPcmVzdGFydF90cmlnZ2VyGAMgASgDElUKG25ldHdvcmtfYXR0YWNobWVudF9zdGF0dXNlcxgEIAMoCzIwLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbE5ldHdvcmtBdHRhY2htZW50U3RhdHVzEjgKCGhhcmR3YXJlGAUgASgLMiEub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSGFyZHdhcmVIAIgBARI+ChVzdGF0ZV90cmFuc2l0aW9uX3RpbWUYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAGIAQESNgoHY2x1c3RlchgIIAEoCzIlLm9zYWMucHVibGljLnYxLkNsdXN0ZXJMb2NhbFJlZmVyZW5jZRJECghub2RlX3NldBgJIAEoCUItukgqcigYPzIkXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kSAKIAQFCCwoJX2hhcmR3YXJlQhgKFl9zdGF0ZV90cmFuc2l0aW9uX3RpbWVCCwoJX25vZGVfc2V0Im4KIEJhcmVNZXRhbE5ldHdvcmtBdHRhY2htZW50U3RhdHVzEhEKCWludGVyZmFjZRgBIAEoCRISCgpzdWJuZXRfcmVmGAIgASgJEhIKCmlwX2FkZHJlc3MYAyABKAkSDwoHcHJpbWFyeRgEIAEoCCIhChJCYXJlTWV0YWxOSUNTdGF0dXMSCwoDbWFjGAEgASgJIkUKEUJhcmVNZXRhbEhhcmR3YXJlEjAKBG5pY3MYASADKAsyIi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxOSUNTdGF0dXMihwIKGkJhcmVNZXRhbEluc3RhbmNlQ29uZGl0aW9uEjwKBHR5cGUYASABKA4yLi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZUNvbmRpdGlvblR5cGUSLwoGc3RhdHVzGAIgASgOMh8ub3NhYy5wdWJsaWMudjEuQ29uZGl0aW9uU3RhdHVzEjgKFGxhc3RfdHJhbnNpdGlvbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgZyZWFzb24YBCABKAlIAIgBARIUCgdtZXNzYWdlGAUgASgJSAGIAQFCCQoHX3JlYXNvbkIKCghfbWVzc2FnZSI7Ch9CYXJlTWV0YWxJbnN0YW5jZUxvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkq2wIKFkJhcmVNZXRhbEluc3RhbmNlU3RhdGUSKQolQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9VTlNQRUNJRklFRBAAEioKJkJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfUFJPVklTSU9OSU5HEAESJQohQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9SVU5OSU5HEAISJAogQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9GQUlMRUQQAxImCiJCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX0RFTEVUSU5HEAQSJgoiQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9TVEFSVElORxAFEiYKIkJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfU1RPUFBJTkcQBhIlCiFCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1NUT1BQRUQQByqgAwoeQmFyZU1ldGFsSW5zdGFuY2VDb25kaXRpb25UeXBlEjIKLkJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABIyCi5CQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1BST1ZJU0lPTkVEEAESPAo4QkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9DT05GSUdVUkFUSU9OX0FQUExJRUQQAhIsCihCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFQURZEAMSOgo2QkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX0lOX1BST0dSRVNTEAQSNQoxQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX0ZBSUxFRBAFEjcKM0JBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9SRVFVSVJFRBAGYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_public_v1_baremetal_instance_catalog_item_type, file_osac_public_v1_baremetal_instance_common_type, file_osac_public_v1_baremetal_instance_template_type, file_osac_public_v1_baremetal_instance_type_type, file_osac_public_v1_cluster_type, file_osac_public_v1_condition_status_type, file_osac_public_v1_disk_image_type, file_osac_public_v1_metadata_type, file_osac_public_v1_secret_type, file_osac_public_v1_user_data_source_type]);
+  fileDesc("Cixvc2FjL3B1YmxpYy92MS9iYXJlbWV0YWxfaW5zdGFuY2VfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEivwEKEUJhcmVNZXRhbEluc3RhbmNlEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESMwoEc3BlYxgDIAEoCzIlLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlU3BlYxI9CgZzdGF0dXMYBCABKAsyJy5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZVN0YXR1c0IE4kEBAyKdCQoVQmFyZU1ldGFsSW5zdGFuY2VTcGVjElEKDGNhdGFsb2dfaXRlbRgBIAEoCzI1Lm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlQ2F0YWxvZ0l0ZW1SZWZlcmVuY2VCBOJBAQUSRwoMcnVuX3N0cmF0ZWd5GAQgASgOMiwub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VSdW5TdHJhdGVneUgAiAEBEhcKD3Jlc3RhcnRfdHJpZ2dlchgFIAEoAxJgChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAYgAygLMj0ub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VTcGVjLlRlbXBsYXRlUGFyYW1ldGVyc0VudHJ5QgTiQQEFEk0KE25ldHdvcmtfYXR0YWNobWVudHMYCCADKAsyKi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxOZXR3b3JrQXR0YWNobWVudEIE4kEBBRIuChthdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnQYCSABKAhCBOJBAQVIAYgBARJKCgh0ZW1wbGF0ZRgKIAEoCzIyLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlVGVtcGxhdGVSZWZlcmVuY2VCBOJBAQUSSwoNaW5zdGFuY2VfdHlwZRgLIAEoCzIuLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlVHlwZVJlZmVyZW5jZUIE4kEBBRI8CgpkaXNrX2ltYWdlGAwgASgLMiIub3NhYy5wdWJsaWMudjEuRGlza0ltYWdlUmVmZXJlbmNlQgTiQQEFEjgKEHVzZXJfZGF0YV9zb3VyY2UYDiABKAsyHi5vc2FjLnB1YmxpYy52MS5Vc2VyRGF0YVNvdXJjZRI2Cgdzc2hfa2V5GA8gASgLMh8ub3NhYy5wdWJsaWMudjEuU2VjcmV0UmVmZXJlbmNlQgTiQQEFElcKC3NlY3VyZV9ib290GBAgASgOMjQub3NhYy5wdWJsaWMudjEuQmFyZU1ldGFsSW5zdGFuY2VTZWN1cmVCb290SW50ZW50aW9uQgziQQEFukgFggECEAEaTwoXVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSCwoDa2V5GAEgASgJEiMKBXZhbHVlGAIgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueToCOAE6frpIexp5CiRiYXJlbWV0YWxfaW5zdGFuY2Vfc2luZ2xlX2F0dGFjaG1lbnQSK2F0IG1vc3Qgb25lIG5ldHdvcmsgYXR0YWNobWVudCBpcyBzdXBwb3J0ZWQaJHRoaXMubmV0d29ya19hdHRhY2htZW50cy5zaXplKCkgPD0gMUIPCg1fcnVuX3N0cmF0ZWd5Qh4KHF9hdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnRKBAgCEANKBAgDEARKBAgHEAhKBAgNEA5SDnNzaF9wdWJsaWNfa2V5Ugl1c2VyX2RhdGFSBWltYWdlUhB1c2VyX2RhdGFfc2VjcmV0IvAEChdCYXJlTWV0YWxJbnN0YW5jZVN0YXR1cxI1CgVzdGF0ZRgBIAEoDjImLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlU3RhdGUSPgoKY29uZGl0aW9ucxgCIAMoCzIqLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEluc3RhbmNlQ29uZGl0aW9uEhcKD3Jlc3RhcnRfdHJpZ2dlchgDIAEoAxJVChtuZXR3b3JrX2F0dGFjaG1lbnRfc3RhdHVzZXMYBCADKAsyMC5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxOZXR3b3JrQXR0YWNobWVudFN0YXR1cxI4CghoYXJkd2FyZRgFIAEoCzIhLm9zYWMucHVibGljLnYxLkJhcmVNZXRhbEhhcmR3YXJlSACIAQESPgoVc3RhdGVfdHJhbnNpdGlvbl90aW1lGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBiAEBEjYKB2NsdXN0ZXIYCCABKAsyJS5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTG9jYWxSZWZlcmVuY2USRAoIbm9kZV9zZXQYCSABKAlCLbpIKnIoGD8yJF5bYS16MC05XShbYS16MC05LV17MCw2MX1bYS16MC05XSk/JEgCiAEBEigKFXNlY3VyZV9ib290X3JlcXVlc3RlZBgNIAEoCEIE4kEBA0gDiAEBQgsKCV9oYXJkd2FyZUIYChZfc3RhdGVfdHJhbnNpdGlvbl90aW1lQgsKCV9ub2RlX3NldEIYChZfc2VjdXJlX2Jvb3RfcmVxdWVzdGVkIm4KIEJhcmVNZXRhbE5ldHdvcmtBdHRhY2htZW50U3RhdHVzEhEKCWludGVyZmFjZRgBIAEoCRISCgpzdWJuZXRfcmVmGAIgASgJEhIKCmlwX2FkZHJlc3MYAyABKAkSDwoHcHJpbWFyeRgEIAEoCCIhChJCYXJlTWV0YWxOSUNTdGF0dXMSCwoDbWFjGAEgASgJIkUKEUJhcmVNZXRhbEhhcmR3YXJlEjAKBG5pY3MYASADKAsyIi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxOSUNTdGF0dXMihwIKGkJhcmVNZXRhbEluc3RhbmNlQ29uZGl0aW9uEjwKBHR5cGUYASABKA4yLi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZUNvbmRpdGlvblR5cGUSLwoGc3RhdHVzGAIgASgOMh8ub3NhYy5wdWJsaWMudjEuQ29uZGl0aW9uU3RhdHVzEjgKFGxhc3RfdHJhbnNpdGlvbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgZyZWFzb24YBCABKAlIAIgBARIUCgdtZXNzYWdlGAUgASgJSAGIAQFCCQoHX3JlYXNvbkIKCghfbWVzc2FnZSJnChpCYXJlTWV0YWxJbnN0YW5jZVJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCSI7Ch9CYXJlTWV0YWxJbnN0YW5jZUxvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkq2wIKFkJhcmVNZXRhbEluc3RhbmNlU3RhdGUSKQolQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9VTlNQRUNJRklFRBAAEioKJkJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfUFJPVklTSU9OSU5HEAESJQohQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9SVU5OSU5HEAISJAogQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9GQUlMRUQQAxImCiJCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX0RFTEVUSU5HEAQSJgoiQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9TVEFSVElORxAFEiYKIkJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfU1RPUFBJTkcQBhIlCiFCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1NUT1BQRUQQByrWAwoeQmFyZU1ldGFsSW5zdGFuY2VDb25kaXRpb25UeXBlEjIKLkJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABIyCi5CQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1BST1ZJU0lPTkVEEAESPAo4QkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9DT05GSUdVUkFUSU9OX0FQUExJRUQQAhIsCihCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFQURZEAMSOgo2QkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX0lOX1BST0dSRVNTEAQSNQoxQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX0ZBSUxFRBAFEjcKM0JBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9SRVFVSVJFRBAGEjQKMEJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfTkVUV09SS19SRUFEWRAHKooCCiRCYXJlTWV0YWxJbnN0YW5jZVNlY3VyZUJvb3RJbnRlbnRpb24SOQo1QkFSRV9NRVRBTF9JTlNUQU5DRV9TRUNVUkVfQk9PVF9JTlRFTlRJT05fVU5TUEVDSUZJRUQQABI2CjJCQVJFX01FVEFMX0lOU1RBTkNFX1NFQ1VSRV9CT09UX0lOVEVOVElPTl9ESVNBQkxFRBABEjcKM0JBUkVfTUVUQUxfSU5TVEFOQ0VfU0VDVVJFX0JPT1RfSU5URU5USU9OX1BSRUZFUlJFRBACEjYKMkJBUkVfTUVUQUxfSU5TVEFOQ0VfU0VDVVJFX0JPT1RfSU5URU5USU9OX1JFUVVJUkVEEANiBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_public_v1_baremetal_instance_catalog_item_type, file_osac_public_v1_baremetal_instance_common_type, file_osac_public_v1_baremetal_instance_template_type, file_osac_public_v1_baremetal_instance_type_type, file_osac_public_v1_cluster_type, file_osac_public_v1_condition_status_type, file_osac_public_v1_disk_image_type, file_osac_public_v1_metadata_type, file_osac_public_v1_secret_type, file_osac_public_v1_user_data_source_type]);
 
 /**
  * Contains the details of a bare metal instance.
@@ -106,19 +106,6 @@ export type BareMetalInstanceSpec = Message<"osac.public.v1.BareMetalInstanceSpe
    * @generated from field: osac.public.v1.BareMetalInstanceCatalogItemReference catalog_item = 1;
    */
   catalogItem?: BareMetalInstanceCatalogItemReference | undefined;
-
-  /**
-   * SSH public key injected into the OS at provisioning time. Immutable after creation.
-   * Must be a valid SSH public key in OpenSSH format (ssh-rsa, ssh-ed25519, etc.).
-   * Invalid keys are rejected at create time with a 400 error.
-   *
-   * Deprecated: use `ssh_key` with a registered SSH public-key Secret instead.
-   * Mutually exclusive with `ssh_key`.
-   *
-   * @generated from field: optional string ssh_public_key = 2 [deprecated = true];
-   * @deprecated
-   */
-  sshPublicKey?: string | undefined;
 
   /**
    * Run strategy controls the power state of the bare metal instance.
@@ -196,6 +183,8 @@ export type BareMetalInstanceSpec = Message<"osac.public.v1.BareMetalInstanceSpe
    * with an ExternalIPAttachment for this instance atomically during creation.
    * Immutable after creation.
    *
+   * Quota: one external IP address, when the field is true.
+   *
    * @generated from field: optional bool auto_external_ip_attachment = 9;
    */
   autoExternalIpAttachment?: boolean | undefined;
@@ -241,13 +230,19 @@ export type BareMetalInstanceSpec = Message<"osac.public.v1.BareMetalInstanceSpe
   /**
    * Reference to a tenant-scoped Secret containing an OpenSSH public key for bare metal access.
    * The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry.
-   * The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
-   *
-   * Mutually exclusive with `ssh_public_key`.
+   * The reference is resolved to its canonical values and is immutable after creation.
    *
    * @generated from field: osac.public.v1.SecretReference ssh_key = 15;
    */
   sshKey?: SecretReference | undefined;
+
+  /**
+   * Requested UEFI Secure Boot behavior. If unspecified, the service stores preferred.
+   * The intention is immutable after creation.
+   *
+   * @generated from field: osac.public.v1.BareMetalInstanceSecureBootIntention secure_boot = 16;
+   */
+  secureBoot: BareMetalInstanceSecureBootIntention;
 };
 
 /**
@@ -330,6 +325,14 @@ export type BareMetalInstanceStatus = Message<"osac.public.v1.BareMetalInstanceS
    * @generated from field: optional string node_set = 9;
    */
   nodeSet?: string | undefined;
+
+  /**
+   * Whether the provisioning provider requested UEFI Secure Boot. This reports
+   * the provider decision, not observed firmware state.
+   *
+   * @generated from field: optional bool secure_boot_requested = 13;
+   */
+  secureBootRequested?: boolean | undefined;
 };
 
 /**
@@ -465,6 +468,48 @@ export const BareMetalInstanceConditionSchema: GenMessage<BareMetalInstanceCondi
   messageDesc(file_osac_public_v1_baremetal_instance_type, 6);
 
 /**
+ * Reference to a BareMetalInstance resource.
+ *
+ * @generated from message osac.public.v1.BareMetalInstanceReference
+ */
+export type BareMetalInstanceReference = Message<"osac.public.v1.BareMetalInstanceReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.BareMetalInstanceReference.
+ * Use `create(BareMetalInstanceReferenceSchema)` to create a new message.
+ */
+export const BareMetalInstanceReferenceSchema: GenMessage<BareMetalInstanceReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_baremetal_instance_type, 7);
+
+/**
  * Local reference to a BareMetalInstance resource.
  *
  * @generated from message osac.public.v1.BareMetalInstanceLocalReference
@@ -486,7 +531,7 @@ export type BareMetalInstanceLocalReference = Message<"osac.public.v1.BareMetalI
  * Use `create(BareMetalInstanceLocalReferenceSchema)` to create a new message.
  */
 export const BareMetalInstanceLocalReferenceSchema: GenMessage<BareMetalInstanceLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_baremetal_instance_type, 7);
+  messageDesc(file_osac_public_v1_baremetal_instance_type, 8);
 
 /**
  * Represents the overall state of a bare metal instance.
@@ -594,6 +639,13 @@ export enum BareMetalInstanceConditionType {
    * @generated from enum value: BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED = 6;
    */
   RESTART_REQUIRED = 6,
+
+  /**
+   * Tenant networking for this instance is ready.
+   *
+   * @generated from enum value: BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY = 7;
+   */
+  NETWORK_READY = 7,
 }
 
 /**
@@ -601,4 +653,37 @@ export enum BareMetalInstanceConditionType {
  */
 export const BareMetalInstanceConditionTypeSchema: GenEnum<BareMetalInstanceConditionType> = /*@__PURE__*/
   enumDesc(file_osac_public_v1_baremetal_instance_type, 1);
+
+/**
+ * Requested and declaration-resolved UEFI Secure Boot behavior.
+ *
+ * @generated from enum osac.public.v1.BareMetalInstanceSecureBootIntention
+ */
+export enum BareMetalInstanceSecureBootIntention {
+  /**
+   * @generated from enum value: BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED = 1;
+   */
+  DISABLED = 1,
+
+  /**
+   * @generated from enum value: BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED = 2;
+   */
+  PREFERRED = 2,
+
+  /**
+   * @generated from enum value: BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED = 3;
+   */
+  REQUIRED = 3,
+}
+
+/**
+ * Describes the enum osac.public.v1.BareMetalInstanceSecureBootIntention.
+ */
+export const BareMetalInstanceSecureBootIntentionSchema: GenEnum<BareMetalInstanceSecureBootIntention> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_baremetal_instance_type, 2);
 

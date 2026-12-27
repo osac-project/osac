@@ -15,7 +15,12 @@ import {
   uniqueNodeSetNamesTest,
 } from '../../Cluster/validation';
 
-export type ClusterCatalogWizardStepId = 'general' | 'configuration' | 'networking' | 'review';
+export type ClusterCatalogWizardStepId =
+  | 'general'
+  | 'configuration'
+  | 'add-on-operators'
+  | 'networking'
+  | 'review';
 
 const nodeSetField = (t: TFunction) =>
   yup.object({

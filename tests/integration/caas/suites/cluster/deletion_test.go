@@ -188,7 +188,7 @@ var _ = Describe("Cluster deletion and consumer detach", Label("caas-it", "lifec
 			Consistently(
 				func(g Gomega) { s.checkDetachStalled(ctx, g) },
 			).WithContext(ctx).
-				WithTimeout(8 * time.Second).
+				WithTimeout(stateHoldDuration).
 				Should(Succeed())
 
 			By("checking retained jobs for premature worker deletion during the hold")
@@ -252,7 +252,7 @@ func (s *clusterFixture) awaitConsumerDeletion(ctx context.Context) {
 func (s *clusterFixture) checkDetachStalled(ctx context.Context, g Gomega) {
 	GinkgoHelper()
 	// Bound all reads in this monitoring sample independently of the spec deadline.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
 	defer cancel()
 	order, err := getClusterOrder(ctx, environment, s.order.Name)
 	g.Expect(err).NotTo(HaveOccurred())

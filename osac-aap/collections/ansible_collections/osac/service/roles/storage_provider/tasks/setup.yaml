@@ -10,6 +10,14 @@
 - name: Deploy vendor CSI controllers on hub
   ansible.builtin.include_tasks: ensure_csi_backends.yaml
 
+# A nested role does not inherit this role's defaults, so publish the flag as a
+# fact. Provider roles need it to know whether the shared csi-backends chart is
+# there: Pure runs one controller per tenant and binds it to a ClusterRole that
+# only that chart creates.
+- name: Publish whether the shared csi-backends chart is managed here
+  ansible.builtin.set_fact:
+    _storage_provider_csi_backends_enabled: "{{ storage_provider_csi_backends_enabled | default(false) | bool }}"
+
 - name: Dispatch setup to each provider backend pair
   block:
     - name: Run setup per provider backend pair

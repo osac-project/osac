@@ -326,9 +326,9 @@ func (r *HostedClusterReconciler) copyKubeconfig(
 		return "", fmt.Errorf("source kubeconfig Secret has no published data key")
 	}
 
-	desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+	desired := &corev1.Secret{
 		Namespace: cluster.Namespace, Name: cluster.Name + "-admin-kubeconfig",
-	}}
+	}
 	if err := controllerutil.SetControllerReference(cluster, desired, r.Client.Scheme()); err != nil {
 		return "", err
 	}
@@ -439,11 +439,11 @@ func (r *HostedClusterReconciler) observeControlPlane(
 
 // capiClusterOutput describes the unowned Cluster identified by the HostedCluster.
 func capiClusterOutput(hc *hypershiftv1.HostedCluster) *capiv1.Cluster {
-	return &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+	return &capiv1.Cluster{
 		Namespace:   hc.Namespace + "-" + hc.Name,
 		Name:        hc.Spec.InfraID,
 		Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
-	}}
+	}
 }
 
 // inputs supplies the namespace, CAPI Cluster and HCP. Worker installation inputs
@@ -522,9 +522,9 @@ func (r *HostedClusterReconciler) ensureNamespace(
 	name string,
 	annotations map[string]string,
 ) error {
-	desired := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+	desired := &corev1.Namespace{
 		Name: name, Annotations: annotations,
-	}}
+	}
 	current := &corev1.Namespace{}
 
 	err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, current)
@@ -574,10 +574,10 @@ func (r *HostedClusterReconciler) ensureCluster(
 func (r *HostedClusterReconciler) ensureControlPlane(
 	ctx context.Context, hc *hypershiftv1.HostedCluster, cluster *capiv1.Cluster,
 ) (*hypershiftv1.HostedControlPlane, error) {
-	desired := &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+	desired := &hypershiftv1.HostedControlPlane{
 		Namespace: cluster.Namespace, Name: hc.Name,
 		Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
-	}}
+	}
 
 	current := &hypershiftv1.HostedControlPlane{}
 
@@ -658,10 +658,8 @@ func (r *HostedClusterReconciler) ensureAgentCluster(
 	}
 
 	desired := &agentv1.AgentCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: hc.Name,
-			Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
-		},
+		Namespace: cluster.Namespace, Name: hc.Name,
+		Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
 		Spec: agentv1.AgentClusterSpec{
 			ControlPlaneEndpoint: capiv1.APIEndpoint{
 				Host: cp.Status.ControlPlaneEndpoint.Host,

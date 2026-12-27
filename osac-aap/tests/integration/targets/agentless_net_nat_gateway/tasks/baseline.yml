@@ -18,6 +18,7 @@
               network-node:
                 ansible_host: 127.0.0.1
                 ansible_user: natgateway-test
+                ansible_become: false
   tasks:
     - name: Run NATGateway lifecycle scenarios
       block:

@@ -23,6 +23,8 @@ import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import type { RoleReference } from "./role_type_pb";
 import { file_osac_private_v1_role_type } from "./role_type_pb";
+import type { ServiceAccountReference } from "./service_account_type_pb";
+import { file_osac_private_v1_service_account_type } from "./service_account_type_pb";
 import type { UserReference } from "./user_type_pb";
 import { file_osac_private_v1_user_type } from "./user_type_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -31,7 +33,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/role_binding_type.proto.
  */
 export const file_osac_private_v1_role_binding_type: GenFile = /*@__PURE__*/
-  fileDesc("Cidvc2FjL3ByaXZhdGUvdjEvcm9sZV9iaW5kaW5nX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKwAQoLUm9sZUJpbmRpbmcSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESLgoEc3BlYxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5Sb2xlQmluZGluZ1NwZWMSOAoGc3RhdHVzGAQgASgLMiIub3NhYy5wcml2YXRlLnYxLlJvbGVCaW5kaW5nU3RhdHVzQgTiQQEDIrIBCg9Sb2xlQmluZGluZ1NwZWMSLAoEcm9sZRgBIAEoCzIeLm9zYWMucHJpdmF0ZS52MS5Sb2xlUmVmZXJlbmNlEi0KBXVzZXJzGAIgAygLMh4ub3NhYy5wcml2YXRlLnYxLlVzZXJSZWZlcmVuY2USQgoQc2VydmljZV9hY2NvdW50cxgDIAMoCzIoLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFJlZmVyZW5jZSIlChdTZXJ2aWNlQWNjb3VudFJlZmVyZW5jZRIKCgJpZBgBIAEoCSKeAQoRUm9sZUJpbmRpbmdTdGF0dXMSMAoFc3RhdGUYASABKA4yIS5vc2FjLnByaXZhdGUudjEuUm9sZUJpbmRpbmdTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESNQoFdXNlcnMYAyADKAsyHi5vc2FjLnByaXZhdGUudjEuVXNlclJlZmVyZW5jZUIGirUYAggBQgoKCF9tZXNzYWdlKpMBChBSb2xlQmluZGluZ1N0YXRlEiIKHlJPTEVfQklORElOR19TVEFURV9VTlNQRUNJRklFRBAAEh4KGlJPTEVfQklORElOR19TVEFURV9QRU5ESU5HEAESHAoYUk9MRV9CSU5ESU5HX1NUQVRFX1JFQURZEAISHQoZUk9MRV9CSU5ESU5HX1NUQVRFX0ZBSUxFRBADQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_role_type, file_osac_private_v1_user_type]);
+  fileDesc("Cidvc2FjL3ByaXZhdGUvdjEvcm9sZV9iaW5kaW5nX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKwAQoLUm9sZUJpbmRpbmcSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESLgoEc3BlYxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5Sb2xlQmluZGluZ1NwZWMSOAoGc3RhdHVzGAQgASgLMiIub3NhYy5wcml2YXRlLnYxLlJvbGVCaW5kaW5nU3RhdHVzQgTiQQEDIrIBCg9Sb2xlQmluZGluZ1NwZWMSLAoEcm9sZRgBIAEoCzIeLm9zYWMucHJpdmF0ZS52MS5Sb2xlUmVmZXJlbmNlEi0KBXVzZXJzGAIgAygLMh4ub3NhYy5wcml2YXRlLnYxLlVzZXJSZWZlcmVuY2USQgoQc2VydmljZV9hY2NvdW50cxgDIAMoCzIoLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFJlZmVyZW5jZSKeAQoRUm9sZUJpbmRpbmdTdGF0dXMSMAoFc3RhdGUYASABKA4yIS5vc2FjLnByaXZhdGUudjEuUm9sZUJpbmRpbmdTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESNQoFdXNlcnMYAyADKAsyHi5vc2FjLnByaXZhdGUudjEuVXNlclJlZmVyZW5jZUIGirUYAggBQgoKCF9tZXNzYWdlKpMBChBSb2xlQmluZGluZ1N0YXRlEiIKHlJPTEVfQklORElOR19TVEFURV9VTlNQRUNJRklFRBAAEh4KGlJPTEVfQklORElOR19TVEFURV9QRU5ESU5HEAESHAoYUk9MRV9CSU5ESU5HX1NUQVRFX1JFQURZEAISHQoZUk9MRV9CSU5ESU5HX1NUQVRFX0ZBSUxFRBADQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_role_type, file_osac_private_v1_service_account_type, file_osac_private_v1_user_type]);
 
 /**
  * Represents a binding between a role and a set of subjects.
@@ -122,27 +124,6 @@ export const RoleBindingSpecSchema: GenMessage<RoleBindingSpec> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_role_binding_type, 1);
 
 /**
- * Reference to a tenant-owned service account.
- *
- * @generated from message osac.private.v1.ServiceAccountReference
- */
-export type ServiceAccountReference = Message<"osac.private.v1.ServiceAccountReference"> & {
-  /**
-   * Unique identifier assigned by the server.
-   *
-   * @generated from field: string id = 1;
-   */
-  id: string;
-};
-
-/**
- * Describes the message osac.private.v1.ServiceAccountReference.
- * Use `create(ServiceAccountReferenceSchema)` to create a new message.
- */
-export const ServiceAccountReferenceSchema: GenMessage<ServiceAccountReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_role_binding_type, 2);
-
-/**
  * Current observed state of a role binding, reflecting its synchronization with the underlying authorization system.
  *
  * @generated from message osac.private.v1.RoleBindingStatus
@@ -178,7 +159,7 @@ export type RoleBindingStatus = Message<"osac.private.v1.RoleBindingStatus"> & {
  * Use `create(RoleBindingStatusSchema)` to create a new message.
  */
 export const RoleBindingStatusSchema: GenMessage<RoleBindingStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_role_binding_type, 3);
+  messageDesc(file_osac_private_v1_role_binding_type, 2);
 
 /**
  * Synchronization states for RoleBinding objects with the underlying authorization system.

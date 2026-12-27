@@ -21,6 +21,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -210,7 +211,7 @@ func createReadyExternalIPNetworkClass(ctx context.Context, client privatev1.Net
 	return id
 }
 
-var _ = Describe("Private ExternalIPPool CRUD", func() {
+var _ = Describe("Private ExternalIPPool CRUD", Label("area:networking"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.ExternalIPPoolsClient
@@ -480,7 +481,7 @@ var _ = Describe("Private ExternalIPPool CRUD", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -494,7 +495,7 @@ var _ = Describe("Private ExternalIPPool CRUD", func() {
 	})
 })
 
-var _ = Describe("ExternalIP lifecycle", func() {
+var _ = Describe("ExternalIP lifecycle", Label("area:networking"), func() {
 	var (
 		ctx                      context.Context
 		networkClassesClient     privatev1.NetworkClassesClient
@@ -576,7 +577,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -620,7 +621,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -701,7 +702,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -743,7 +744,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Name: "nonexistent-pool"}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Name: "nonexistent-pool", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -775,7 +776,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: nonReadyPoolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: nonReadyPoolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -806,7 +807,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 
 // The installer integration target disables operator and fulfillment sync; delete
 // acknowledgements do not guarantee immediate NotFound responses in that mode.
-var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
+var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:networking"), func() {
 	var (
 		ctx                      context.Context
 		networkClassesClient     privatev1.NetworkClassesClient
@@ -829,7 +830,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 		attachmentIDs           []string
 		additionalExternalIPIDs []string
 		networkClassHubID       string
-		network                 catalogItemNetworkFixture
+		network                 resourceNetworkFixture
 	)
 
 	BeforeEach(func() {
@@ -855,7 +856,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 		Expect(err).ToNot(HaveOccurred())
 		networkClassHubID = networkClassResponse.GetObject().GetStatus().GetHub()
 		Expect(networkClassHubID).ToNot(BeEmpty())
-		network = createCatalogItemNetworkInClassFixture(ctx, usersGroup, "", networkClassID)
+		network = createNetworkInClassFixture(ctx, usersGroup, "", networkClassID)
 
 		poolId = fmt.Sprintf("test-pool-%s", uuid.New())
 		_, err = poolsClient.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
@@ -923,7 +924,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -1026,10 +1027,10 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: new(int32(1)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Shared: true}.Build(),
+						Size: new(int32(1)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 				}.Build(),
 			}.Build(),
@@ -1193,7 +1194,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 					},
 				}.Build(),
 				Spec: privatev1.ExternalIPSpec_builder{
-					Pool: privatev1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: privatev1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -1229,9 +1230,9 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-race-cluster-%s", uuid.New()[24:32])}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: new(int32(1)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName}.Build(),
+						Size: new(int32(1)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment:        network.clusterAttachment(),
 					AutoExternalIpAttachment: &autoAttach,
@@ -1268,7 +1269,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 					},
 				}.Build(),
 				Spec: privatev1.ExternalIPSpec_builder{
-					Pool: privatev1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: privatev1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -1373,9 +1374,9 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-held-cluster-%s", uuid.New()[24:32])}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: new(int32(1)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName}.Build(),
+						Size: new(int32(1)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment:        network.clusterAttachment(),
 					AutoExternalIpAttachment: &autoAttach,
@@ -1412,7 +1413,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 					},
 				}.Build(),
 				Spec: privatev1.ExternalIPSpec_builder{
-					Pool: privatev1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: privatev1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -1508,7 +1509,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 				Id:       raceIPID,
 				Metadata: publicv1.Metadata_builder{Name: raceIPID}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -1733,7 +1734,7 @@ var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
 					Name: fmt.Sprintf("test-ip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: poolId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())

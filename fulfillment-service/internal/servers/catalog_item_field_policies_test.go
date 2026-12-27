@@ -105,7 +105,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 		if validate {
 			validator = isPureXMLNoDTD
 		}
-		err := validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, validator)
+		err := validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, validator, privatev1.SecretType_SECRET_TYPE_USER_DATA)
 		if invalid {
 			Expect(err).To(MatchError(ContainSubstring("fields.user_data_source.inline")))
 		} else {
@@ -125,7 +125,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 			nil,
 			privatev1.UserDataSourceFieldPolicy_builder{Editable: privatev1.EditableUserDataSourceField_builder{}.Build()}.Build(),
 		} {
-			Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, isPureXMLNoDTD)).To(Succeed())
+			Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(Succeed())
 		}
 	})
 
@@ -310,8 +310,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 	It("applies BMaaS SSH-key policies without dropping SecretReference scope", func() {
 		defaultReference := privatev1.SecretReference_builder{
 			Name:    "default-key",
-			Project: "",
-			Shared:  true,
+			Project: "", Tenant: "shared",
 		}.Build()
 		fields := privatev1.BareMetalInstanceCatalogItemFields_builder{
 			SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
@@ -323,7 +322,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 		Expect(applyBareMetalInstanceCatalogItemPolicies(spec, fields)).To(Succeed())
 		Expect(spec.GetSshKey()).To(Equal(defaultReference))
 		Expect(spec.GetSshKey().GetProject()).To(BeEmpty())
-		Expect(spec.GetSshKey().GetShared()).To(BeTrue())
+		Expect(spec.GetSshKey().GetTenant()).To(Equal("shared"))
 
 		namedReference := privatev1.SecretReference_builder{Name: "project-key", Project: "project-a"}.Build()
 		lockedFields := privatev1.BareMetalInstanceCatalogItemFields_builder{
@@ -427,13 +426,15 @@ var _ = Describe("Shared typed-policy helper", func() {
 
 		lockedSpec := &privatev1.ClusterSpec{}
 		Expect(applyClusterCatalogItemPolicies(lockedSpec, privatev1.ClusterCatalogItem_builder{Fields: lockedFields}.Build().GetFields())).To(Succeed())
-		Expect(lockedSpec.GetAddOnOperators()).To(HaveLen(1))
-		Expect(lockedSpec.GetAddOnOperators()[0].GetId()).To(Equal("locked-id"))
+		Expect(lockedSpec.GetAddOnOperators().GetItems()).To(HaveLen(1))
+		Expect(lockedSpec.GetAddOnOperators().GetItems()[0].GetId()).To(Equal("locked-id"))
 
 		suppliedLockedSpec := privatev1.ClusterSpec_builder{
-			AddOnOperators: []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: "caller-id", Name: "caller"}.Build(),
-			},
+			AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+				Items: []*privatev1.AddOnOperatorReference{
+					privatev1.AddOnOperatorReference_builder{Id: "caller-id", Name: "caller"}.Build(),
+				},
+			}.Build(),
 		}.Build()
 		Expect(applyClusterCatalogItemPolicies(suppliedLockedSpec, privatev1.ClusterCatalogItem_builder{Fields: lockedFields}.Build().GetFields())).To(MatchError(ContainSubstring("field is not editable")))
 
@@ -448,18 +449,26 @@ var _ = Describe("Shared typed-policy helper", func() {
 			}.Build(),
 		}.Build()
 
-		emptyEditableSpec := privatev1.ClusterSpec{}
-		emptyEditableSpec.SetAddOnOperators([]*privatev1.AddOnOperatorReference{})
-		Expect(applyClusterCatalogItemPolicies(&emptyEditableSpec, privatev1.ClusterCatalogItem_builder{Fields: editableFields}.Build().GetFields())).To(Succeed())
-		Expect(emptyEditableSpec.GetAddOnOperators()).To(HaveLen(1))
-		Expect(emptyEditableSpec.GetAddOnOperators()[0].GetName()).To(Equal("default"))
+		omittedEditableSpec := &privatev1.ClusterSpec{}
+		Expect(applyClusterCatalogItemPolicies(omittedEditableSpec, editableFields)).To(Succeed())
+		Expect(omittedEditableSpec.GetAddOnOperators().GetItems()).To(HaveLen(1))
+		Expect(omittedEditableSpec.GetAddOnOperators().GetItems()[0].GetName()).To(Equal("default"))
+
+		emptyEditableSpec := privatev1.ClusterSpec_builder{AddOnOperators: &privatev1.AddOnOperatorReferenceList{}}.Build()
+		Expect(applyClusterCatalogItemPolicies(emptyEditableSpec, editableFields)).To(Succeed())
+		Expect(emptyEditableSpec.HasAddOnOperators()).To(BeTrue())
+		Expect(emptyEditableSpec.GetAddOnOperators().GetItems()).To(BeEmpty())
 
 		callerReference := privatev1.AddOnOperatorReference_builder{Id: "caller-id", Name: "caller"}.Build()
-		callerEditableSpec := privatev1.ClusterSpec_builder{AddOnOperators: []*privatev1.AddOnOperatorReference{callerReference}}.Build()
+		callerEditableSpec := privatev1.ClusterSpec_builder{AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+			Items: []*privatev1.AddOnOperatorReference{
+				callerReference,
+			},
+		}.Build()}.Build()
 		Expect(applyClusterCatalogItemPolicies(callerEditableSpec, privatev1.ClusterCatalogItem_builder{Fields: editableFields}.Build().GetFields())).To(Succeed())
-		Expect(callerEditableSpec.GetAddOnOperators()).To(HaveLen(1))
-		Expect(callerEditableSpec.GetAddOnOperators()[0].GetId()).To(Equal("caller-id"))
-		Expect(callerEditableSpec.GetAddOnOperators()[0].GetName()).To(Equal("caller"))
+		Expect(callerEditableSpec.GetAddOnOperators().GetItems()).To(HaveLen(1))
+		Expect(callerEditableSpec.GetAddOnOperators().GetItems()[0].GetId()).To(Equal("caller-id"))
+		Expect(callerEditableSpec.GetAddOnOperators().GetItems()[0].GetName()).To(Equal("caller"))
 	})
 
 })

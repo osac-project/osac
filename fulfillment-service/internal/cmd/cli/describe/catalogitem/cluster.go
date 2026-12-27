@@ -21,7 +21,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -34,8 +33,8 @@ func ClusterCmd() *cobra.Command {
 
 func fetchCluster(ctx context.Context, conn *grpc.ClientConn, ref string) (view, error) {
 	client := publicv1.NewClusterCatalogItemsClient(conn)
-	matched, err := lookup.Find(ref, "cluster catalog item", func(filter string, limit int32) ([]*publicv1.ClusterCatalogItem, error) {
-		response, err := client.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: proto.String(filter), Limit: proto.Int32(limit)}.Build())
+	matched, err := lookup.FindScoped(ctx, ref, "cluster catalog item", func(filter string, limit int32) ([]*publicv1.ClusterCatalogItem, error) {
+		response, err := client.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: new(filter), Limit: new(limit)}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list cluster catalog items: %w", err)
 		}
@@ -56,6 +55,7 @@ func clusterView(item *publicv1.ClusterCatalogItem) view {
 		name: item.GetMetadata().GetName(), id: item.GetId(), title: item.GetTitle(),
 		description: item.GetDescription(), metadata: item.GetMetadata(),
 		published: item.GetPublished(), template: formatFullRef(item.GetTemplate()), kind: "clustercatalogitem",
+		pricing: item.GetPricing(),
 	}
 	fields := item.GetFields()
 	if p := fields.GetVersion(); p != nil {
@@ -93,7 +93,11 @@ func nodeSetDetails(items map[string]*publicv1.ClusterCatalogNodeSet) []string {
 	result := make([]string, 0, len(keys))
 	for _, key := range keys {
 		set := items[key]
-		result = append(result, fmt.Sprintf("%s: %d nodes; bare metal instance type: %s", key, set.GetSize(), formatFullRef(set.GetBaremetalInstanceType())))
+		kind, ref := "bare metal instance type", formatFullRef(set.GetBareMetal().GetInstanceType())
+		if set.HasVirtualMachine() {
+			kind, ref = "virtual machine instance type", formatFullRef(set.GetVirtualMachine().GetInstanceType())
+		}
+		result = append(result, fmt.Sprintf("%s: %d nodes; %s: %s", key, set.GetSize(), kind, ref))
 	}
 	return result
 }

@@ -1,0 +1,55 @@
+suite: "AAP storage worker: block filesystem configuration"
+templates:
+  - charts/aap/templates/instance-groups.yaml
+values:
+  - ../ci/default-values.yaml
+set:
+  aap.instanceGroups.storageFulfillment.enabled: true
+release:
+  name: osac
+  namespace: osac
+tests:
+  - it: defaults to ext4 in exactly one storage-worker ConfigMap
+    documentSelector: &storageConfigMap
+      path: $[?(@.kind == "ConfigMap")].metadata.name
+      value: storage-operations-ig
+    asserts:
+      - hasDocuments:
+          count: 1
+          filterAware: true
+      - equal:
+          path: data.OSAC_STORAGE_BLOCK_FSTYPE
+          value: ext4
+
+  - it: preserves a padded opaque filesystem override
+    set:
+      aap.instanceGroups.storageFulfillment.config.OSAC_STORAGE_BLOCK_FSTYPE: " Opaque:FS/9 "
+    documentSelector: *storageConfigMap
+    asserts:
+      - hasDocuments:
+          count: 1
+          filterAware: true
+      - equal:
+          path: data.OSAC_STORAGE_BLOCK_FSTYPE
+          value: " Opaque:FS/9 "
+
+  - it: preserves a whitespace-only filesystem override
+    set:
+      aap.instanceGroups.storageFulfillment.config.OSAC_STORAGE_BLOCK_FSTYPE: "   "
+    documentSelector: *storageConfigMap
+    asserts:
+      - hasDocuments:
+          count: 1
+          filterAware: true
+      - equal:
+          path: data.OSAC_STORAGE_BLOCK_FSTYPE
+          value: "   "
+
+  - it: rejects a numeric filesystem override at its schema key
+    set:
+      aap.instanceGroups.storageFulfillment.config.OSAC_STORAGE_BLOCK_FSTYPE: 42
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            aap\.instanceGroups\.storageFulfillment\.config\.OSAC_STORAGE_BLOCK_FSTYPE:
+            Invalid type\. Expected: string, given: integer

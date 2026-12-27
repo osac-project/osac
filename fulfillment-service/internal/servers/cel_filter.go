@@ -22,7 +22,7 @@ import (
 )
 
 var celSyntaxEnv = func() *cel.Env {
-	env, err := cel.NewEnv()
+	env, err := cel.NewEnv(cel.EnableMacroCallTracking())
 	if err != nil {
 		panic(fmt.Sprintf("failed to create CEL environment: %v", err))
 	}

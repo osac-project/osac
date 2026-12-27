@@ -140,13 +140,13 @@ var _ = Describe("parseBareMetalNetworkAttachmentFlag", func() {
 		Entry("subnet with security-groups",
 			"subnet=b,security-groups=x", "b", nil, nil, []string{"x"}),
 		Entry("subnet with interface",
-			"subnet=s1,interface=data-0", "s1", strPtr("data-0"), nil, nil),
+			"subnet=s1,interface=data-0", "s1", new("data-0"), nil, nil),
 		Entry("subnet with interface and primary",
-			"subnet=s1,interface=data-0,primary", "s1", strPtr("data-0"), boolPtr(true), nil),
+			"subnet=s1,interface=data-0,primary", "s1", new("data-0"), new(true), nil),
 		Entry("all fields",
-			"subnet=s1,interface=eth0,primary,security-groups=sg1,sg2", "s1", strPtr("eth0"), boolPtr(true), []string{"sg1", "sg2"}),
+			"subnet=s1,interface=eth0,primary,security-groups=sg1,sg2", "s1", new("eth0"), new(true), []string{"sg1", "sg2"}),
 		Entry("order-independent keys",
-			"interface=data-1,subnet=s2,primary", "s2", strPtr("data-1"), boolPtr(true), nil),
+			"interface=data-1,subnet=s2,primary", "s2", new("data-1"), new(true), nil),
 		Entry("bare subnet with security-groups",
 			"sub-x,security-groups=g1,g2", "sub-x", nil, nil, []string{"g1", "g2"}),
 	)
@@ -220,6 +220,15 @@ var _ = Describe("applyNetworkingFlags", func() {
 })
 
 var _ = Describe("Create baremetalinstance flag registration", func() {
+	It("should register --secure-boot flag", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("secure-boot")
+		Expect(flag).NotTo(BeNil())
+		Expect(flag.Usage).To(ContainSubstring("required"))
+		Expect(flag.Usage).To(ContainSubstring("preferred"))
+		Expect(flag.Usage).To(ContainSubstring("disabled"))
+	})
+
 	It("should register --disk-image flag", func() {
 		cmd := Cmd()
 		cmd.SetOut(GinkgoWriter)
@@ -276,6 +285,17 @@ var _ = Describe("Create baremetalinstance flag registration", func() {
 	})
 })
 
+var _ = Describe("Secure Boot intention parsing", func() {
+	It("should reject an invalid Secure Boot intention", func() {
+		c := &runnerContext{}
+		c.args.secureBoot = "sometimes"
+
+		_, err := c.buildSpec("catalog-123", "tenant-123", false)
+
+		Expect(err).To(MatchError(And(ContainSubstring("invalid secure-boot"), ContainSubstring("disabled"), ContainSubstring("preferred"), ContainSubstring("required"))))
+	})
+})
+
 var _ = Describe("applyUserDataFlags", func() {
 	It("should set a secret reference", func() {
 		c := &runnerContext{}
@@ -293,8 +313,9 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "tenant-login"
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(spec.GetCatalogItem().GetTenant()).To(Equal("tenant-a"))
 		Expect(spec.GetSshKey().GetName()).To(Equal("tenant-login"))
 	})
 
@@ -302,7 +323,7 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "name=tenant-login,project=apps"
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetSshKey().GetName()).To(Equal("tenant-login"))
 		Expect(spec.GetSshKey().GetProject()).To(Equal("apps"))
@@ -312,7 +333,7 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "tenant-login,apps"
 
-		_, err := c.buildSpec("catalog-item-id", false)
+		_, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).To(MatchError(
 			`invalid --ssh-key value "tenant-login,apps": expected a bare name or name=<name>[,project=<project>]`))
 	})
@@ -321,7 +342,7 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.diskImage = "rhel-9"
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetDiskImage().GetName()).To(Equal("rhel-9"))
 	})
@@ -329,7 +350,7 @@ var _ = Describe("buildSpec", func() {
 	It("should leave disk_image unset when the disk-image flag is empty", func() {
 		c := &runnerContext{}
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.HasDiskImage()).To(BeFalse())
 	})
@@ -338,7 +359,7 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.setFields = []string{"instance_type.name=bare-metal.large", "instance_type.tenant=shared"}
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetInstanceType().GetName()).To(Equal("bare-metal.large"))
 		Expect(spec.GetInstanceType().GetTenant()).To(Equal("shared"))
@@ -348,26 +369,18 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.instanceType = "standard-bm"
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetInstanceType().GetName()).To(Equal("standard-bm"))
 		Expect(spec.GetInstanceType().GetTenant()).To(Equal("shared"))
-		Expect(spec.GetInstanceType().GetShared()).To(BeTrue())
+		Expect(spec.GetInstanceType().GetTenant()).To(Equal("shared"))
 	})
 
 	It("should leave instance_type unset when the instance-type flag is empty", func() {
 		c := &runnerContext{}
 
-		spec, err := c.buildSpec("catalog-item-id", false)
+		spec, err := c.buildSpec("catalog-item-id", "tenant-a", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.HasInstanceType()).To(BeFalse())
 	})
 })
-
-func strPtr(s string) *string {
-	return &s
-}
-
-func boolPtr(b bool) *bool {
-	return &b
-}

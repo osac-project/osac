@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, TypeVar
+from typing import IO, TYPE_CHECKING, TypeVar
 
 try:
     # Only the E2E test image provides OpenTelemetry (pytest-opentelemetry
@@ -31,6 +32,47 @@ logger = logging.getLogger(__name__)
 # to ~60 minutes for a bare-metal cluster to become Ready) would otherwise
 # print nothing until they finish or time out.
 _PROGRESS_LOG_INTERVAL_S = 30
+
+# Attempt budget for grpcurl reflection failures before the requested RPC.
+_TRANSIENT_GRPC_MAX_ATTEMPTS: int = 3
+_TRANSIENT_GRPC_RETRY_DELAY_S: float = 2.0
+
+
+# grpcurl's InvokeRPC resolves the service descriptor before dispatching the method.
+_GRPCURL_REFLECTION_UNAVAILABLE = re.compile(
+    r'Error invoking method "(?P<method>(?P<service>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[/.][A-Za-z_]\w*)": '
+    r'rpc error: code = Unavailable desc = failed to query for service descriptor "(?P=service)": '
+    r"no healthy upstream\n?",
+    re.ASCII,
+)
+
+
+def _is_grpcurl_reflection_unavailable(args: Sequence[str], exc: subprocess.CalledProcessError) -> bool:
+    if len(args) < 2 or args[0].rsplit("/", 1)[-1] != "grpcurl" or exc.stdout:
+        return False
+    diagnostic = _GRPCURL_REFLECTION_UNAVAILABLE.fullmatch(exc.stderr or "")
+    return diagnostic is not None and diagnostic["method"] == args[-1]
+
+
+@contextmanager
+def managed_process(
+    *args: str, stdout: int | IO[str] | None = None, stderr: int | IO[str] | None = None, terminate_timeout: float = 10
+) -> Iterator[subprocess.Popen[str]]:
+    """Run a subprocess and always terminate it before leaving the context."""
+    process = subprocess.Popen(args, stdout=stdout, stderr=stderr, text=True)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=terminate_timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=terminate_timeout)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
 
 
 _OUTPUT_TAIL = 2000
@@ -74,16 +116,29 @@ class CommandTimedOut(subprocess.TimeoutExpired):
 
 
 def run(*args: str, timeout: int = 300) -> str:
-    # pytest's long traceback prints each frame's arguments, and these hold the Authorization header and payload.
+    """Run a checked command, retrying a grpcurl descriptor lookup failure due to an upstream outage."""
+    # pytest's long traceback prints each frame's arguments,
+    # and these hold the Authorization header and payload.
     __tracebackhide__ = True
-    # The raw subprocess exceptions carry the unsanitized command line, so they are never chained.
-    try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=True)
-    except subprocess.CalledProcessError as exc:
-        raise CommandFailed(exc.returncode, args, exc.stdout, exc.stderr) from None
-    except subprocess.TimeoutExpired as exc:
-        raise CommandTimedOut(args, exc.timeout, exc.stdout, exc.stderr) from None
-    return result.stdout.strip()
+    # The raw subprocess exceptions carry the unsanitized command
+    # line, so they are never chained.
+    for attempt in range(_TRANSIENT_GRPC_MAX_ATTEMPTS):
+        try:
+            result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=True)
+            return result.stdout.strip()
+        except subprocess.CalledProcessError as exc:
+            if attempt < _TRANSIENT_GRPC_MAX_ATTEMPTS - 1 and _is_grpcurl_reflection_unavailable(args, exc):
+                logger.warning(
+                    "Transient grpcurl descriptor lookup failure (attempt %d/%d), retrying...",
+                    attempt + 1,
+                    _TRANSIENT_GRPC_MAX_ATTEMPTS,
+                )
+                time.sleep(_TRANSIENT_GRPC_RETRY_DELAY_S)
+                continue
+            raise CommandFailed(exc.returncode, args, exc.stdout, exc.stderr) from None
+        except subprocess.TimeoutExpired as exc:
+            raise CommandTimedOut(args, exc.timeout, exc.stdout, exc.stderr) from None
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def run_unchecked(*args: str, timeout: int = 300, include_stderr: bool = False) -> tuple[str, int]:

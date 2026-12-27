@@ -35,6 +35,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 )
 
@@ -178,6 +179,9 @@ func (v *ReferenceValidator) HasLookup(fullName protoreflect.FullName) bool {
 // UnaryServer is the unary server interceptor function.
 func (v *ReferenceValidator) UnaryServer(ctx context.Context, request any, info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler) (response any, err error) {
+	if tx, txErr := database.TxFromContext(ctx); txErr == nil {
+		defer tx.ReportError(&err)
+	}
 	v.sealed.CompareAndSwap(false, true)
 	if !isCreateOrUpdate(info.FullMethod) {
 		return handler(ctx, request)
@@ -293,7 +297,7 @@ func isCanonicalFieldMaskPath(path string, descriptor protoreflect.MessageDescri
 	}
 	mapKey := false
 	terminal := false
-	for _, segment := range strings.Split(path, ".") {
+	for segment := range strings.SplitSeq(path, ".") {
 		if segment == "" {
 			return false
 		}
@@ -719,8 +723,7 @@ func isStringField(fd protoreflect.FieldDescriptor) bool {
 func registerOrReuse[C prometheus.Collector](registerer prometheus.Registerer, c C) (C, error) {
 	err := registerer.Register(c)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			existing, ok := registered.ExistingCollector.(C)
 			if !ok {
 				var zero C

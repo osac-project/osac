@@ -94,6 +94,9 @@ const (
 	FailureNoMatchingHosts FailureClassification = "NoMatchingHosts"
 	// FailureHostAllocation means host allocation failed for any other reason (PROVISIONED axis).
 	FailureHostAllocation FailureClassification = "HostAllocationFailed"
+	// FailureSecureBootEnforcement means a Secure Boot request was rejected
+	// before allocation because the provider cannot honor it (PROVISIONED axis).
+	FailureSecureBootEnforcement FailureClassification = "SecureBootEnforcementFailed"
 	// FailureProvisionJob means the provision template workflow failed (PROVISIONED axis).
 	FailureProvisionJob FailureClassification = "ProvisionJobFailed"
 	// FailureNetworkAttachment means network attachment failed (PROVISIONED axis).
@@ -279,6 +282,8 @@ func DeriveProvisioningProgress(conds []metav1.Condition) ProvisioningProgress {
 // cannot turn an unrelated failure into pending work.
 func isPendingNetworkConditionReason(condition BareMetalInstanceConditionType, reason string) bool {
 	switch condition {
+	case HostConditionNetworkAttachmentsReady:
+		return reason == HostConditionReasonNetworkDetaching
 	case HostConditionNetworkHandoffComplete:
 		return reason == HostConditionReasonPoweringOff ||
 			reason == HostConditionReasonPoweringOn
@@ -300,6 +305,10 @@ func classifyHostConditionFailure(
 	case HostConditionAllocated:
 		if reason == HostConditionReasonNoMatchingHosts {
 			return StepHostAllocation, FailureNoMatchingHosts
+		}
+		if reason == HostConditionReasonSecureBootEnforcementUnsupported ||
+			reason == HostConditionReasonSecureBootUnsupported {
+			return StepHostAllocation, FailureSecureBootEnforcement
 		}
 		return StepHostAllocation, FailureHostAllocation
 	case HostConditionProvisionTemplateComplete:

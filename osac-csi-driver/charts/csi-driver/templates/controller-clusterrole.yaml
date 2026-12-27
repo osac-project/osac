@@ -1,3 +1,9 @@
+{{- /*
+Rendered in mode all for the local controller and in mode guestNode for the
+hub controller, whose sidecars act in the guest cluster. Not rendered in mode
+hubController: the controller needs no RBAC on the hub cluster.
+*/}}
+{{- if ne (include "csi-driver.mode" .) "hubController" }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -33,3 +39,4 @@ rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["volumeattachments/status"]
     verbs: ["patch"]
+{{- end }}

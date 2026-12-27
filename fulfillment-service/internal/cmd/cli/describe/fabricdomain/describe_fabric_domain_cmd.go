@@ -21,7 +21,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -63,10 +62,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) (runErr error) {
 	}()
 
 	client := publicv1.NewFabricDomainsClient(conn)
-	matched, err := lookup.Find(args[0], "fabric domain", func(filter string, limit int32) ([]*publicv1.FabricDomain, error) {
+	matched, err := lookup.FindScoped(ctx, args[0], "fabric domain", func(filter string, limit int32) ([]*publicv1.FabricDomain, error) {
 		response, err := client.List(ctx, publicv1.FabricDomainsListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe fabric domain: %w", err)

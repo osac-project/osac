@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
@@ -57,10 +58,10 @@ var _ = Describe("Storage tier resolver", func() {
 		return database.TxIntoContext(testCtx, tx), tx
 	}
 
-	createNamedVolume := func(ctx context.Context, name string) error {
+	createNamedVolume := func(ctx context.Context, tenant, name string) error {
 		_, err := volumeServer.Create(ctx, privatev1.VolumesCreateRequest_builder{
 			Object: privatev1.Volume_builder{
-				Metadata: privatev1.Metadata_builder{Name: name, Tenant: "volume-tenant"}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 				Spec: privatev1.VolumeSpec_builder{
 					StorageTier: "tier",
 					SizeGib:     1,
@@ -71,7 +72,7 @@ var _ = Describe("Storage tier resolver", func() {
 		return err
 	}
 	createVolume := func(ctx context.Context) error {
-		return createNamedVolume(ctx, "volume")
+		return createNamedVolume(ctx, "volume-tenant", "volume")
 	}
 
 	deleteTier := func(ctx context.Context) error {
@@ -105,6 +106,9 @@ var _ = Describe("Storage tier resolver", func() {
 		_, err = pool.Exec(testCtx, `insert into tenants (id, name, tenant, data)
 			values ('volume-tenant', 'volume-tenant', 'volume-tenant', '{}')`)
 		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(testCtx, `insert into tenants (id, name, tenant, data)
+			values ('volume-tenant-2', 'volume-tenant-2', 'volume-tenant-2', '{}')`)
+		Expect(err).NotTo(HaveOccurred())
 		_, err = pool.Exec(testCtx, `insert into storage_backends (id, name, tenant, data)
 			values ('backend', 'backend', 'shared', '{"spec":{"provider":"vast"}}')`)
 		Expect(err).NotTo(HaveOccurred())
@@ -112,7 +116,59 @@ var _ = Describe("Storage tier resolver", func() {
 			values ('tier', 'tier', 'shared', '{"spec":{"protocol":"STORAGE_PROTOCOL_BLOCK",
 			"backends":[{"backend_id":"backend"}]},"status":{"state":"STORAGE_TIER_STATE_ACTIVE"}}')`)
 		Expect(err).NotTo(HaveOccurred())
+		// The quota check refuses a create of a dimension with no limit, and no limit
+		// means 0, so the volume creates need generous defaults:
+		for _, dimension := range []string{"storage.volumes", "storage.tier.gib"} {
+			_, err = pool.Exec(testCtx, `insert into quota_default_limits (id, name, creator, data)
+				values ($1, $1, 'system', $2::jsonb)`,
+				"default-"+dimension,
+				`{"spec":{"dimension":"`+dimension+`","value":1000}}`,
+			)
+			Expect(err).NotTo(HaveOccurred())
+		}
 	})
+
+	// hasStorageTierNotFoundReason returns whether err carries the ErrorInfo
+	// reason that marks a missing storage tier.
+	hasStorageTierNotFoundReason := func(err error) bool {
+		for _, detail := range grpcstatus.Convert(err).Details() {
+			info, ok := detail.(*errdetails.ErrorInfo)
+			if ok && info.GetReason() == "STORAGE_TIER_NOT_FOUND" && info.GetDomain() == "osac" {
+				return true
+			}
+		}
+		return false
+	}
+
+	It("marks a missing tier with a structured reason", func() {
+		requestCtx, _ := begin()
+		_, err := resolver(requestCtx, "no-such-tier")
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		Expect(hasStorageTierNotFoundReason(err)).To(BeTrue(), "error details: %v", grpcstatus.Convert(err).Details())
+	})
+
+	It("keeps the missing tier reason through Volume creation", func() {
+		requestCtx, _ := begin()
+		_, err := pool.Exec(testCtx, `delete from storage_tiers where id = 'tier'`)
+		Expect(err).NotTo(HaveOccurred())
+		err = createVolume(requestCtx)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		Expect(hasStorageTierNotFoundReason(err)).To(BeTrue(), "error details: %v", grpcstatus.Convert(err).Details())
+	})
+
+	DescribeTable("gives other resolution errors no missing tier reason", func(sql string) {
+		_, err := pool.Exec(testCtx, sql)
+		Expect(err).NotTo(HaveOccurred())
+		requestCtx, _ := begin()
+		_, err = resolver(requestCtx, "tier")
+		Expect(err).To(HaveOccurred())
+		Expect(hasStorageTierNotFoundReason(err)).To(BeFalse())
+	},
+		Entry("inactive tier", `update storage_tiers set data['status']['state'] = '"STORAGE_TIER_STATE_UNSPECIFIED"'`),
+		Entry("no associations", `update storage_tiers set data['spec']['backends'] = '[]'`),
+		Entry("missing backend", `update storage_tiers set data['spec']['backends'] = '[{"backend_id":"missing"}]'`),
+		Entry("deleting tier", `update storage_tiers set finalizers = array['test']; update storage_tiers set deletion_timestamp = now()`),
+	)
 
 	It("preserves provider and protocol resolution", func() {
 		requestCtx, tx := begin()
@@ -172,10 +228,13 @@ var _ = Describe("Storage tier resolver", func() {
 
 	It("allows concurrent Volume creates on the same tier while blocking deletion", func() {
 		firstCtx, firstTx := begin()
-		Expect(createNamedVolume(firstCtx, "first")).To(Succeed())
+		Expect(createNamedVolume(firstCtx, "volume-tenant", "first")).To(Succeed())
 		secondCtx, secondTx := begin()
+		// The second volume sits in another tenant because the quota check locks the
+		// tenant's row for the whole request: two creates in one tenant serialize by
+		// design, and this spec is about the tier lock, not the tenant lock:
 		result := startRequest(secondCtx, func(ctx context.Context) error {
-			return createNamedVolume(ctx, "second")
+			return createNamedVolume(ctx, "volume-tenant-2", "second")
 		})
 		var createErr error
 		Eventually(result, 5*time.Second).Should(Receive(&createErr))
@@ -274,6 +333,7 @@ var _ = Describe("Storage tier resolver", func() {
 		var createErr error
 		Eventually(result, 5*time.Second).Should(Receive(&createErr))
 		Expect(grpcstatus.Code(createErr)).To(Equal(expected))
+		Expect(hasStorageTierNotFoundReason(createErr)).To(Equal(expected == grpccodes.NotFound))
 		Expect(createTx.End(createCtx)).To(Succeed())
 		var count int
 		Expect(pool.QueryRow(testCtx, `select count(*) from volumes`).Scan(&count)).To(Succeed())

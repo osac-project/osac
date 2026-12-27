@@ -9,6 +9,7 @@
   until: condition.status == "True"
   retries: "{{ wait_for_cluster_retries }}"
   delay: "{{ wait_for_cluster_delay }}"
+  no_log: true
   vars:
     network_cluster_operator: >-
       {{ network_cluster_operator_results.resources[0] | default({}) }}

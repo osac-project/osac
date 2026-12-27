@@ -22,8 +22,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -64,6 +65,9 @@ type hubCache struct {
 }
 
 type HubEntry struct {
+	// Name is the Hub record's name: the registered cluster name that OSAC uses
+	// as cluster.id when a task targets this hub.
+	Name      string
 	Namespace string
 	Client    clnt.Client
 }
@@ -104,7 +108,7 @@ func (b *HubCacheBuilder) SetTTL(value time.Duration) *HubCacheBuilder {
 }
 
 // Build uses the information stored in the buidler to create a new hub client cache.
-func (b *HubCacheBuilder) Build() (result HubCache, err error) {
+func (b *HubCacheBuilder) Build() (result *hubCache, err error) {
 	// Check parameters:
 	if b.logger == nil {
 		err = errors.New("logger is mandatory")
@@ -152,7 +156,7 @@ func (r *hubCache) Get(ctx context.Context, id string) (result *HubEntry, err er
 		delete(r.entries, id)
 	}
 
-	hubEntry, err := r.create(ctx, id)
+	hubEntry, err := r.create(ctx, id, nil)
 	if err != nil {
 		return
 	}
@@ -165,7 +169,24 @@ func (r *hubCache) Get(ctx context.Context, id string) (result *HubEntry, err er
 	return hubEntry, nil
 }
 
-func (r *hubCache) create(ctx context.Context, id string) (result *HubEntry, err error) {
+// FreshFor returns a Hub reader for a known namespaced resource. Projection
+// cleanup must use the current namespace, even if the cache predates registration.
+func (r *hubCache) FreshFor(kind schema.GroupVersionKind) HubCache {
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{kind.GroupVersion()})
+	mapper.Add(kind, meta.RESTScopeNamespace)
+	return freshHubReader{cache: r, mapper: mapper}
+}
+
+type freshHubReader struct {
+	cache  *hubCache
+	mapper meta.RESTMapper
+}
+
+func (r freshHubReader) Get(ctx context.Context, id string) (*HubEntry, error) {
+	return r.cache.create(ctx, id, r.mapper)
+}
+
+func (r *hubCache) create(ctx context.Context, id string, mapper meta.RESTMapper) (result *HubEntry, err error) {
 	response, err := r.client.Get(ctx, privatev1.HubsGetRequest_builder{
 		Id: id,
 	}.Build())
@@ -180,15 +201,19 @@ func (r *hubCache) create(ctx context.Context, id string) (result *HubEntry, err
 	if err != nil {
 		return
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
+	config, err := ParseHubRESTConfig(kubeconfig)
 	if err != nil {
 		return
 	}
-	client, err := clnt.New(config, clnt.Options{Scheme: r.scheme})
+	if config.QPS == 0 {
+		config.QPS = -1
+	}
+	client, err := clnt.New(config, clnt.Options{Scheme: r.scheme, Mapper: mapper})
 	if err != nil {
 		return
 	}
 	result = &HubEntry{
+		Name:      hub.GetMetadata().GetName(),
 		Namespace: hub.GetSpec().GetNamespace(),
 		Client:    client,
 	}

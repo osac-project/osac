@@ -18,6 +18,22 @@ the platform (Fulfillment API, operator, automation provider).
 | StorageTier records | Created by CSP admin | Created by CSP admin |
 | Tenant resources (namespace, CRs) | Created by OSAC | Created by OSAC |
 
+### OSAC-managed with CSP-prepared tenant resources (VAST file storage on CaaS)
+
+An OSAC-managed VAST backend whose tenant-level resources the CSP
+prepares, for NFS tiers on CaaS tenant clusters (CLaaS). See the
+[CSP prerequisites guide](../guides/claas-vast-file-prerequisites.md).
+
+| Resource | Created and deleted by |
+|---|---|
+| VAST tenant | CSP |
+| VIP pool and its DNS | CSP |
+| NFS view policy | CSP |
+| Tenant-admin account | CSP |
+| Per-volume directory, view and quota | OSAC, through the VAST CSI controller for NFS on the hub, as the tenant admin |
+| StorageClasses on the tenant cluster | OSAC, through AAP |
+| OSAC CSI driver on the tenant cluster | OSAC, through a separate install job per cluster. The job is off by default |
+
 ## Actions by lifecycle phase
 
 | Phase | OSAC-managed | CSP-managed |
@@ -29,6 +45,16 @@ the platform (Fulfillment API, operator, automation provider).
 | **Tenant teardown** | OSAC deletes tenant classes and credentials | OSAC removes its own records only; CSP-owned classes and CSI config are preserved |
 | **Class changes** | OSAC reconciles its own classes | CSP applies changes; OSAC re-resolves on its next reconciliation |
 
+For the CSP-prepared VAST file profile on CaaS:
+
+| Phase | Who does what |
+|---|---|
+| **Setup** | CSP prepares the VAST tenant, tenant-admin account, VIP pool and DNS, view policy and trash folder access, and supplies the values to OSAC in one Secret per tenant and backend. See [what to hand over](../guides/claas-vast-file-prerequisites.md#what-to-hand-over-to-osac) |
+| **Cluster storage** | AAP creates the tier StorageClasses on the tenant cluster. VAST block tiers are refused and get no StorageClass |
+| **Volume provisioning and deletion** | OSAC creates and deletes each volume's directory, view and quota through the VAST CSI controller for NFS on the hub, as the tenant admin |
+| **Credential rotation** | CSP changes the tenant-admin account on VAST and updates the tenant's Secret in OSAC. The next volume create or delete reads the new value |
+| **Tenant teardown** | OSAC deletes its StorageClasses; the CSP-prepared VAST resources are preserved |
+
 ## Guarantees
 
 - In CSP-managed mode, OSAC never creates, updates, or deletes CSP-owned
@@ -38,6 +64,10 @@ the platform (Fulfillment API, operator, automation provider).
   storage-provider automation jobs.
 - The operator checks its explicitly configured target cluster and fails
   closed on access problems; it never falls back to the local cluster.
+- In the CSP-prepared VAST file profile on CaaS, AAP never calls the VAST
+  backend and places no VAST credential on the tenant cluster. This adds to
+  the guarantees above and does not change the OSAC-managed or CSP-managed
+  profiles.
 
 ## See also
 

@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,8 +28,10 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
+	"github.com/osac-project/osac/fulfillment-service/internal/masks"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -308,10 +311,28 @@ var _ = Describe("Config Building", func() {
 
 		config := task.buildConfigFromIdp(identityProvider, "secret-456")
 		Expect(config).To(HaveKeyWithValue("authorizationUrl", "https://example.com/auth"))
+		Expect(config).To(HaveKeyWithValue("forwardParameters", ","))
 		Expect(config).To(HaveKeyWithValue("tokenUrl", "https://example.com/token"))
 		Expect(config).To(HaveKeyWithValue("clientId", "client-123"))
 		Expect(config).To(HaveKeyWithValue("clientSecret", "secret-456"))
 		Expect(config).To(HaveKeyWithValue("issuer", "https://example.com"))
+	})
+
+	It("disables request parameter forwarding when building OIDC config", func() {
+		identityProvider := privatev1.IdentityProvider_builder{
+			Spec: privatev1.IdentityProviderSpec_builder{
+				Oidc: privatev1.OidcConfig_builder{
+					AuthorizationUrl: "https://example.com/auth?acr_values=urn%3Aexample%3Amfa",
+					TokenUrl:         "https://example.com/token",
+					ClientId:         "client-123",
+					Issuer:           "https://example.com",
+				}.Build(),
+			}.Build(),
+		}.Build()
+
+		config := (&task{identityProvider: identityProvider}).buildConfigFromIdp(identityProvider, "secret-456")
+		Expect(config).To(HaveKeyWithValue("authorizationUrl", "https://example.com/auth?acr_values=urn%3Aexample%3Amfa"))
+		Expect(config).To(HaveKeyWithValue("forwardParameters", ","))
 	})
 
 	It("should return empty config when no provider is configured", func() {
@@ -1317,7 +1338,7 @@ var _ = Describe("409 Conflict Upsert", func() {
 		Expect(identityProvider.GetStatus().GetMessage()).To(ContainSubstring("different tenant"))
 	})
 
-	It("should set ERROR phase when 409 upsert update also fails", func() {
+	It("Sets the ERROR phase when the upsert update has a configuration error", func() {
 		identityProvider := privatev1.IdentityProvider_builder{
 			Id: "idp-conflict-fail",
 			Metadata: privatev1.Metadata_builder{
@@ -1351,7 +1372,7 @@ var _ = Describe("409 Conflict Upsert", func() {
 		// Update also fails
 		mockClient.EXPECT().
 			UpdateIdentityProvider(gomock.Any(), "tenant-1", gomock.Any()).
-			Return(nil, fmt.Errorf("Keycloak unavailable")).
+			Return(nil, &apiclient.APIError{StatusCode: http.StatusBadRequest}).
 			Times(1)
 
 		task := &task{
@@ -1363,5 +1384,61 @@ var _ = Describe("409 Conflict Upsert", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identityProvider.GetStatus().GetPhase()).To(Equal(privatev1.IdentityProviderPhase_IDENTITY_PROVIDER_PHASE_ERROR))
 		Expect(identityProvider.GetStatus().GetMessage()).To(ContainSubstring("update in IDP failed"))
+	})
+
+	It("Retries a temporary groups mapper failure without waiting for another spec change", func() {
+		// The provider is already linked to its tenant and has a pending spec update.
+		identityProvider := privatev1.IdentityProvider_builder{
+			Id: "idp-retry",
+			Metadata: privatev1.Metadata_builder{
+				Name:       "corp-oidc",
+				Tenant:     "tenant-1",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Spec: privatev1.IdentityProviderSpec_builder{
+				Oidc: privatev1.OidcConfig_builder{Issuer: "https://example.com"}.Build(),
+			}.Build(),
+			Status: privatev1.IdentityProviderStatus_builder{
+				Phase: privatev1.IdentityProviderPhase_IDENTITY_PROVIDER_PHASE_UNKNOWN,
+			}.Build(),
+		}.Build()
+		provider := &idp.IdentityProvider{Alias: "tenant-1-corp-oidc"}
+		reconciler.identityProvidersClient = &mockIdentityProvidersClient{
+			getFunc: func(
+				_ context.Context, _ *privatev1.IdentityProvidersGetRequest,
+			) (response *privatev1.IdentityProvidersGetResponse, err error) {
+				response = privatev1.IdentityProvidersGetResponse_builder{Object: identityProvider}.Build()
+				return
+			},
+		}
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+
+		// Both attempts find the same provider. Only the first mapper update fails.
+		mockClient.EXPECT().
+			CreateIdentityProvider(gomock.Any(), "tenant-1", gomock.Any()).
+			Return(nil, &apiclient.APIError{StatusCode: http.StatusConflict}).Times(2)
+		mockClient.EXPECT().
+			GetIdentityProvider(gomock.Any(), "tenant-1", provider.Alias).
+			Return(provider, nil).Times(2)
+		gomock.InOrder(
+			mockClient.EXPECT().
+				UpdateIdentityProvider(gomock.Any(), "tenant-1", gomock.Any()).
+				Return(nil, fmt.Errorf("failed to update upstream groups mapper: %w",
+					&apiclient.APIError{StatusCode: http.StatusServiceUnavailable})),
+			mockClient.EXPECT().
+				UpdateIdentityProvider(gomock.Any(), "tenant-1", gomock.Any()).
+				Return(provider, nil),
+		)
+
+		// A retry completes the pending update without the user editing the object again.
+		err := reconciler.Run(ctx, identityProvider)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(identityProvider.GetStatus().GetPhase()).To(
+			Equal(privatev1.IdentityProviderPhase_IDENTITY_PROVIDER_PHASE_UNKNOWN),
+		)
+		Expect(reconciler.Run(ctx, identityProvider)).To(Succeed())
+		Expect(identityProvider.GetStatus().GetPhase()).To(
+			Equal(privatev1.IdentityProviderPhase_IDENTITY_PROVIDER_PHASE_READY),
+		)
 	})
 })

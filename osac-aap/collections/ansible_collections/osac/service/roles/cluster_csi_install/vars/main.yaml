@@ -1,0 +1,20 @@
+---
+# Templated each time it is read, so every retry of the guest_ready.yaml wait
+# sees the DaemonSets that retry registered.
+#
+# A DaemonSet is ready when it is scheduled on at least one node and every
+# scheduled pod runs the current template and is ready and available.
+_cluster_csi_install_unready_daemonsets: >-
+  {% set unready = [] -%}
+  {% for ds in _cluster_csi_install_node_daemonsets.resources | default([]) -%}
+  {% set s = ds.status | default({}) -%}
+  {% set desired = s.desiredNumberScheduled | default(0) | int -%}
+  {% if desired == 0
+        or (s.numberReady | default(0) | int) != desired
+        or (s.numberAvailable | default(0) | int) != desired
+        or (s.updatedNumberScheduled | default(0) | int) != desired
+        or (s.observedGeneration | default(0) | int) < (ds.metadata.generation | default(0) | int) -%}
+  {% set _ = unready.append(ds.metadata.name ~ ' (' ~ (s.numberReady | default(0)) ~ '/' ~ desired ~ ' ready)') -%}
+  {% endif -%}
+  {% endfor -%}
+  {{ unready }}

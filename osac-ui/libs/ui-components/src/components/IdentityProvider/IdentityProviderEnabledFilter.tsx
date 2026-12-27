@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption, ToolbarItem } from '@patternfly/react-core';
+import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 
 import { useTranslation } from '../../hooks/useTranslation';
 
@@ -13,44 +12,22 @@ const IdentityProviderEnabledFilter = ({
   onChange,
 }: IdentityProviderEnabledFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
 
-  const enabledToggleLabel =
-    enabled === undefined ? t('All enablements') : enabled ? t('Enabled') : t('Disabled');
+  const enabledOptions = [
+    { value: 'enabled', label: t('Enabled') },
+    { value: 'disabled', label: t('Disabled') },
+  ];
 
   return (
-    <ToolbarItem>
-      <Select
-        isOpen={isOpen}
-        onOpenChange={() => setIsOpen((open) => !open)}
-        onSelect={(_event, value) => {
-          onChange(value === null ? null : Boolean(value));
-          setIsOpen(false);
-        }}
-        toggle={(toggleRef) => (
-          <MenuToggle
-            ref={toggleRef}
-            onClick={() => setIsOpen((open) => !open)}
-            isExpanded={isOpen}
-          >
-            {enabledToggleLabel}
-          </MenuToggle>
-        )}
-        shouldFocusToggleOnSelect
-      >
-        <SelectList>
-          <SelectOption value={null} isSelected={enabled === undefined}>
-            {t('All enablements')}
-          </SelectOption>
-          <SelectOption value={true} isSelected={enabled === true}>
-            {t('Enabled')}
-          </SelectOption>
-          <SelectOption value={false} isSelected={enabled === false}>
-            {t('Disabled')}
-          </SelectOption>
-        </SelectList>
-      </Select>
-    </ToolbarItem>
+    <SingleSelectFilter
+      label={t('Enablement')}
+      selected={enabled === true ? 'enabled' : enabled === false ? 'disabled' : undefined}
+      options={enabledOptions}
+      onSelect={(value) => {
+        onChange(value === 'enabled' ? true : value === 'disabled' ? false : null);
+      }}
+      onClear={() => onChange(null)}
+    />
   );
 };
 

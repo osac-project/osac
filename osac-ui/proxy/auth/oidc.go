@@ -58,12 +58,10 @@ func (e *sanitizedNetErr) Unwrap() error { return e.err }
 // removed. It recurses through *net.OpError and extracts only the reason from
 // *net.DNSError, which never includes the queried host or resolver address.
 func sanitizeErrMsg(err error) string {
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		return "DNS lookup: " + dnsErr.Err
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if opErr, ok := errors.AsType[*net.OpError](err); ok {
 		return opErr.Op + ": " + sanitizeErrMsg(opErr.Err)
 	}
 	return "network request failed"
@@ -72,8 +70,7 @@ func sanitizeErrMsg(err error) string {
 // sanitizeNetErr strips the request URL from *url.Error so that internal
 // endpoint hostnames never appear in returned errors or log messages.
 func sanitizeNetErr(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return &sanitizedNetErr{op: urlErr.Op, err: urlErr.Err}
 	}
 	return err

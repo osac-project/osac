@@ -5,27 +5,35 @@ import BareMetalPowerStateFilter from './BareMetalPowerStateFilter';
 import { renderWithProviders } from '../../../../test-utils/TestProviders';
 
 describe('BareMetalPowerStateFilter', () => {
-  it('calls onChange with the selected power state', async () => {
-    const onChange = vi.fn();
+  it('calls onTogglePowerState when a power state is selected', async () => {
+    const onTogglePowerState = vi.fn();
     const { user } = renderWithProviders(
-      <BareMetalPowerStateFilter selected={undefined} onChange={onChange} />,
+      <BareMetalPowerStateFilter
+        selected={[]}
+        onTogglePowerState={onTogglePowerState}
+        onClearPowerStates={vi.fn()}
+      />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Filter bare metal by power state' }));
-    await user.click(screen.getByRole('option', { name: 'Running' }));
+    await user.click(screen.getByRole('button', { name: 'Power state' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Running' }));
 
-    expect(onChange).toHaveBeenCalledWith('running');
+    expect(onTogglePowerState).toHaveBeenCalledWith('running');
   });
 
-  it('clears the filter when All power states is selected', async () => {
-    const onChange = vi.fn();
+  it('calls onTogglePowerState when a selected power state is toggled off', async () => {
+    const onTogglePowerState = vi.fn();
     const { user } = renderWithProviders(
-      <BareMetalPowerStateFilter selected="running" onChange={onChange} />,
+      <BareMetalPowerStateFilter
+        selected={['running']}
+        onTogglePowerState={onTogglePowerState}
+        onClearPowerStates={vi.fn()}
+      />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Filter bare metal by power state' }));
-    await user.click(screen.getByRole('option', { name: 'All power states' }));
+    await user.click(screen.getByRole('button', { name: /^Power state/ }));
+    await user.click(screen.getByRole('checkbox', { name: 'Running' }));
 
-    expect(onChange).toHaveBeenCalledWith(undefined);
+    expect(onTogglePowerState).toHaveBeenCalledWith('running');
   });
 });

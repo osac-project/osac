@@ -20,7 +20,7 @@
   },
   "fullScopeAllowed": true,
   "defaultClientScopes": [
-    "groups", "basic", "username", "organization", "roles"
+    "groups", "basic", "username", "organization", "roles", "osac-api"
   ],
   "optionalClientScopes": ["offline_access"]
 }

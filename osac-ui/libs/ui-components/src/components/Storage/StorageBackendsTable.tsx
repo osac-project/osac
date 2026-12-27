@@ -6,7 +6,6 @@ import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 
 import StorageBackendActionsMenu from './StorageBackendActionsMenu';
-import StorageBackendStatusLabel from './StorageBackendStatusLabel';
 import { storageBackendDetailsPath } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getStorageBackendProviderLabel } from '../../utils/storageBackendProvider';
@@ -21,7 +20,6 @@ export const StorageBackendsTable = ({ backends }: StorageBackendsTableProps) =>
   const columnLabels = useMemo(
     () => ({
       name: t('Name'),
-      status: t('Status'),
       provider: t('Provider'),
       endpoint: t('Endpoint'),
       created: t('Created'),
@@ -35,7 +33,6 @@ export const StorageBackendsTable = ({ backends }: StorageBackendsTableProps) =>
       <Thead>
         <Tr>
           <Th>{columnLabels.name}</Th>
-          <Th>{columnLabels.status}</Th>
           <Th>{columnLabels.provider}</Th>
           <Th>{columnLabels.endpoint}</Th>
           <Th>{columnLabels.created}</Th>
@@ -50,9 +47,6 @@ export const StorageBackendsTable = ({ backends }: StorageBackendsTableProps) =>
                 resource={backend}
                 detailsUrl={storageBackendDetailsPath(backend.id)}
               />
-            </Td>
-            <Td dataLabel={columnLabels.status}>
-              <StorageBackendStatusLabel state={backend.status?.state} />
             </Td>
             <Td dataLabel={columnLabels.provider}>
               {getStorageBackendProviderLabel(backend.spec?.provider ?? '', t)}

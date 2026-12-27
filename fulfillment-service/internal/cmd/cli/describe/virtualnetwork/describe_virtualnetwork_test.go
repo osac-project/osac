@@ -15,10 +15,17 @@ package virtualnetwork
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"log/slog"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -103,5 +110,58 @@ var _ = Describe("Describe Virtual Network", func() {
 			output := formatVirtualNetwork(vn)
 			Expect(output).To(MatchRegexp(`Message:\s+-`))
 		})
+	})
+})
+
+type tenantScopedVirtualNetworksServer struct {
+	publicv1.UnimplementedVirtualNetworksServer
+	filter string
+	items  []*publicv1.VirtualNetwork
+}
+
+func (s *tenantScopedVirtualNetworksServer) List(
+	_ context.Context, request *publicv1.VirtualNetworksListRequest,
+) (*publicv1.VirtualNetworksListResponse, error) {
+	s.filter = request.GetFilter()
+	return publicv1.VirtualNetworksListResponse_builder{
+		Items: s.items,
+		Size:  int32(len(s.items)),
+		Total: int32(len(s.items)),
+	}.Build(), nil
+}
+
+var _ = Describe("Describe Virtual Network tenant scoping", func() {
+	It("scopes the lookup to the selected tenant", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		virtualNetworks := &tenantScopedVirtualNetworksServer{
+			items: []*publicv1.VirtualNetwork{publicv1.VirtualNetwork_builder{Id: "vn-id"}.Build()},
+		}
+		publicv1.RegisterVirtualNetworksServer(server.Registrar(), virtualNetworks)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"tenant-net"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(virtualNetworks.filter).To(Equal(
+			`(this.id == "tenant-net" || this.metadata.name == "tenant-net") && this.metadata.tenant == "tenant-a"`,
+		))
 	})
 })

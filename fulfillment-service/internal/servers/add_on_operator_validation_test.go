@@ -92,7 +92,7 @@ var _ = Describe("Add-on operator graph", func() {
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(selected).To(HaveLen(4))
-		Expect(fields[root.GetId()]).To(Equal("spec.add_on_operators[0]"))
+		Expect(fields[root.GetId()]).To(Equal("spec.add_on_operators.items[0]"))
 	})
 
 	It("rejects dependency cycles", func() {

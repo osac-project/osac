@@ -16,12 +16,9 @@ import { Formik, type FormikHelpers } from 'formik';
 
 import { DiskImages, SourceType } from '@osac/types';
 import { Tenants } from '@osac/types/private';
-import {
-  architectureLabels,
-  guestOsFamilyLabels,
-} from '@osac/ui-components/components/DiskImage/utils';
 
 import { diskImageFieldIds } from './fieldIds';
+import { architectureLabels, guestOsFamilyLabels } from './utils';
 import { getDiskImageCreateSchema } from './validation';
 import { DiskImageFormValues, diskImageCreateValues } from './values';
 import { useCreateResource, useListResource } from '../../api/use-resource';

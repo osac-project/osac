@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -26,7 +27,7 @@ import (
 const (
 	defaultFlushInterval = 10 * time.Second
 	defaultDedupTTL      = 10 * time.Minute
-	defaultMaxRetries    = 10
+	defaultMaxRetries    = 3
 	shutdownFlushTimeout = 30 * time.Second
 	shutdownCloseTimeout = 10 * time.Second
 	consumeErrorBackoff  = 5 * time.Second
@@ -50,7 +51,7 @@ type RunnerConfig struct {
 	SessionInterval time.Duration
 	FlushInterval   time.Duration // default 10s
 	DedupTTL        time.Duration // default 10m
-	MaxRetries      int           // default 10
+	MaxRetries      int           // default 3
 }
 
 type topicPartition struct {
@@ -270,9 +271,7 @@ func (r *Runner) flush(ctx context.Context) error {
 		return nil
 	}
 	offsets := make(map[topicPartition]int64, len(r.offsets))
-	for tp, o := range r.offsets {
-		offsets[tp] = o
-	}
+	maps.Copy(offsets, r.offsets)
 	r.offsets = make(map[topicPartition]int64)
 	r.mu.Unlock()
 

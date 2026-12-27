@@ -94,7 +94,7 @@ func (s *ExtRealmState) RealmName() string { return s.realmName }
 // The realm endpoints use the Keycloak Service's in-cluster port (8443), so Keycloak
 // can reach them during the broker token exchange. The test runner's port bridge maps
 // that same address to the dedicated Kind cluster's host port when the host port differs.
-func (t *Tool) CreateExtRealm(ctx context.Context) (*ExtRealmState, error) {
+func (t *Tool) CreateExtRealm(ctx context.Context, groupsClaim string) (*ExtRealmState, error) {
 	realmName := fmt.Sprintf("ext-%s", uuid.New())
 	clientID := "ext-client-" + uuid.New()
 	clientSecret := uuid.New()
@@ -146,6 +146,18 @@ func (t *Tool) CreateExtRealm(ctx context.Context) (*ExtRealmState, error) {
 		"redirectUris":        []string{"*"},
 		"enabled":             true,
 		"standardFlowEnabled": true,
+		"protocolMappers": []map[string]any{
+			{
+				"name":           "groups",
+				"protocol":       "openid-connect",
+				"protocolMapper": "oidc-group-membership-mapper",
+				"config": map[string]string{
+					"claim.name":     strings.ReplaceAll(groupsClaim, ".", `\.`),
+					"full.path":      "false",
+					"id.token.claim": "true",
+				},
+			},
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OIDC client in ext realm %q: %w", realmName, err)
@@ -299,8 +311,8 @@ func (t *Tool) EnsureKCTrustsClusterCA(ctx context.Context) error {
 	// Create the ConfigMap in the keycloak namespace (acts as both the CA source
 	// and the idempotency marker for future runs).
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: kcNamespace, Name: cmName},
-		Data:       map[string]string{caFilename: caPEM.String()},
+		Namespace: kcNamespace, Name: cmName,
+		Data: map[string]string{caFilename: caPEM.String()},
 	}
 	if err := t.kubeClient.Create(ctx, cm); err != nil {
 		return fmt.Errorf("create cluster-ca configmap in keycloak namespace: %w", err)
@@ -426,7 +438,9 @@ func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) err
 
 // Use the returned ID as the external subject when linking the user in the osac realm via
 // ProvisionOIDCUser.
-func (s *ExtRealmState) AddUser(ctx context.Context, username, password, email string) (userID string, err error) {
+func (s *ExtRealmState) AddUser(
+	ctx context.Context, username, password, email string, groups ...string,
+) (userID string, err error) {
 	// Create the user. requiredActions is explicitly cleared so KC does not trigger
 	// VERIFY_PROFILE or any other required-action interstitial during the OIDC flow.
 	code, body, err := s.tool.KeycloakAdminRequestForRealm(ctx, s.realmName, http.MethodPost, "/users",
@@ -438,6 +452,7 @@ func (s *ExtRealmState) AddUser(ctx context.Context, username, password, email s
 			"firstName":       username,
 			"lastName":        "ExtIdPTest",
 			"requiredActions": []string{},
+			"groups":          groups,
 		})
 	if err != nil {
 		return "", fmt.Errorf("failed to create user %q in ext realm %q: %w", username, s.realmName, err)
@@ -679,17 +694,23 @@ func (t *Tool) addOIDCUserToOrg(ctx context.Context, userID, username, tenantNam
 // username and password are credentials for a user in the ext realm.
 // Pass empty strings if login is expected to fail before reaching the login form.
 func (t *Tool) SimulateOIDCLogin(ctx context.Context, idpAlias, username, password string) (string, error) {
-	return t.simulateOIDCLogin(ctx, "osac-cli", "http://localhost", "", idpAlias, username, password)
+	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-cli", "http://localhost", "", idpAlias, username, password, nil, nil)
 }
 
 // SimulateMCPLogin obtains a user token for the deployed MCP resource using
 // the public development client and the same PKCE flow used by an MCP client.
 func (t *Tool) SimulateMCPLogin(ctx context.Context, resourceURL, username, password string) (string, error) {
-	return t.simulateOIDCLogin(ctx, "osac-mcp-client", "http://localhost:8091/callback", resourceURL, "", username, password)
+	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-mcp-client", "http://localhost:8091/callback", resourceURL, "", username, password, nil, nil)
 }
 
 func (t *Tool) simulateOIDCLogin(ctx context.Context, clientID, callbackBase, resourceURL, idpAlias, username, password string) (string, error) {
+	return t.simulateOIDCLoginWithRequestParams(ctx, clientID, callbackBase, resourceURL, idpAlias, username, password, nil, nil)
+}
 
+func (t *Tool) simulateOIDCLoginWithRequestParams(
+	ctx context.Context, clientID, callbackBase, resourceURL, idpAlias, username, password string,
+	requestedAuthorizationParams url.Values, upstreamAuthorizationQuery *url.Values,
+) (string, error) {
 	codeVerifier, codeChallenge, err := generatePKCE()
 	if err != nil {
 		return "", fmt.Errorf("failed to generate PKCE challenge: %w", err)
@@ -714,6 +735,9 @@ func (t *Tool) simulateOIDCLogin(ctx context.Context, clientID, callbackBase, re
 			return http.ErrUseLastResponse
 		},
 	}
+	// Each login uses its own client, so release the pooled idle connections when it finishes. One login
+	// happens per MCP spec; leaving them open is what exhausts the proxy in front of Keycloak.
+	defer httpClient.CloseIdleConnections()
 
 	type hop struct {
 		method string
@@ -736,12 +760,17 @@ func (t *Tool) simulateOIDCLogin(ctx context.Context, clientID, callbackBase, re
 	if resourceURL != "" {
 		params.Set("resource", resourceURL)
 	}
+	for name, values := range requestedAuthorizationParams {
+		for _, value := range values {
+			params.Add(name, value)
+		}
+	}
 	authURL := fmt.Sprintf("https://%s/realms/osac/protocol/openid-connect/auth?%s", keycloakAddr, params.Encode())
 
 	next := hop{method: http.MethodGet, rawURL: authURL}
 	var redirectLog []string
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		var bodyReader io.Reader
 		if next.form != nil {
 			bodyReader = strings.NewReader(next.form.Encode())
@@ -781,6 +810,11 @@ func (t *Tool) simulateOIDCLogin(ctx context.Context, clientID, callbackBase, re
 					i, sanitizeURL(location), resolveErr)
 			}
 			location = locURL.String()
+			if upstreamAuthorizationQuery != nil && *upstreamAuthorizationQuery == nil && idpAlias != "" &&
+				strings.Contains(locURL.Path, "/protocol/openid-connect/auth") &&
+				!strings.Contains(locURL.Path, "/realms/osac/") {
+				*upstreamAuthorizationQuery = locURL.Query()
+			}
 
 			if strings.HasPrefix(location, callbackBase) {
 				// KC redirected to the callback — extract the authorization code.

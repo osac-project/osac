@@ -64,7 +64,7 @@ in SQLite by Fulfillment API ID. An ExternalIP create task returns the typed
 `ExternalIP.status.address`. Release removes the reservation. ExternalIP
 attachments receive the controller-supplied ExternalIP and destination
 snapshots without querying or patching Kubernetes. The role supports tenant
-VirtualNetwork destinations and rejects provider-management destinations. It
+VirtualNetwork destinations and provider-management destinations. It
 stores attachment state by API ID, installs whole-address DNAT and scoped host
 forwarding, then announces the ExternalIP `/32` through local FRR. Detach
 withdraws the route before removing forwarding, DNAT, and matching conntrack
@@ -72,10 +72,36 @@ entries. The provider reservation remains held until release succeeds and
 Fulfillment removes the ExternalIP record. Provider BGP peers are configured
 outside these jobs.
 
+A provider-management destination resolves its host path before any write: the
+net-node must route the management VIP through exactly one egress interface
+(checked with an IPv4 fibmatch route lookup that rejects local, missing, and
+multi-interface ambiguous paths), and the resolved path plus the tenant
+VirtualNetwork host uplinks that existed at attach time are saved with the
+attachment. Missing or ambiguous management routing is rejected before state
+or address claims change. The lookup runs twice: a rejection before
+reservation changes no state or claim, while the same failure under the
+firewall lock after the `provisioning` row and address claim are committed is
+retryable and retains both until a retry converges or the attachment is
+detached. An attachment destination equal to a reserved ExternalIP address is
+rejected, and ExternalIP allocation skips every attachment destination
+address, because publishing a management `/32` would otherwise blackhole an
+existing VIP. Attach reports success only after the DNAT, forwarding, and
+installed `/32` route are verified; detach uses the saved path even when
+deployment settings changed and keeps the address claim until cleanup
+succeeds. Interface settings may change, but detach replays that path on the
+node selected by the current inventory against the configured state file, so
+the original node and state file must stay available until cleanup completes.
+Only the saved per-VirtualNetwork uplinks receive hairpin
+translations. A VirtualNetwork deleted after the attach is retired from the
+active rule set on the next reconcile: its DNAT and hairpin rules are removed
+while the saved snapshot keeps them for detach, and VirtualNetworks created
+after the attach are not added until the attachment is recreated. A live
+VirtualNetwork whose saved uplink is missing or not owned fails the attach
+retryably.
+
 The physical apply and DHCP lease query paths support BMaaS. AgentlessNet's
 SecurityGroup tasks are documented physical-policy no-ops; they do not establish
-SecurityGroup policy conformance. Its ExternalIP attachment path supports
-tenant-network destinations only.
+SecurityGroup policy conformance.
 For NATGateway tasks, AAP reads the controller-supplied ExternalIP and
 VirtualNetwork snapshot and keeps the ExternalIP reservation until cleanup.
 It translates the complete immutable VirtualNetwork CIDR, excluding the saved
@@ -104,11 +130,16 @@ provider cleanup succeeds. `nat_gateways` retains the NATGateway, ExternalIP,
 VirtualNetwork, provider interfaces, route next hop, and cleanup identity until
 provider cleanup succeeds. The
 `virtual_networks` table stores each VirtualNetwork's immutable CR CIDR and one
-API-ID-keyed `/31` transit link carved from that CIDR. The `subnets` table
+API-ID-keyed `/31` transit link allocated from the provider transit pool. The `subnets` table
 stores each Subnet API ID, its parent VirtualNetwork API ID and tenant, the
 global VLAN ID, and saved gateway/DHCP state.
 
-There is no SQLite migration or in-application downgrade path. An existing
+There is no SQLite migration to a new schema version and no in-application
+downgrade path. One in-place rebuild exists within schema v1: on a supported
+tenant-only v1 database, the first validated management attach transactionally
+rebuilds the `attachments` table so management rows can omit the VirtualNetwork
+and Subnet keys, preserving the tenant rows and their data; the schema version
+and its contract marker are unchanged. An existing
 database with an unexpected v1 layout or a different `user_version` fails
 closed without being changed; an operator must handle disposable development
 state out of band before using this v1 layout. The OSAC-6306/OSAC-6307 schema-v1 rule
@@ -157,9 +188,11 @@ Subnet data, so the AAP job does not need Kubernetes credentials to look up the
 parent.
 Both addresses are endpoints: the host uses the base address and acts as the
 namespace default gateway; the namespace uses the next address. The `/31` link
-reserves no network or broadcast address and is not an OSAC Subnet. This
-implementation retains the merged VirtualNetwork `/31` and SQLite store. This
-differs from the [accepted AgentlessNet design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-3664-agentless-vlan-fabric-manager/design.md),
+reserves no network or broadcast address and is not an OSAC Subnet, and it is
+allocated from the provider-owned `AGENTLESS_NET_TRANSIT_POOL` instead of the
+VirtualNetwork CIDR, so tenant Subnets cannot collide with it. This
+implementation retains the SQLite store; it differs from the
+[accepted AgentlessNet design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-3664-agentless-vlan-fabric-manager/design.md),
 which specifies a separate `/30` transit pool and JSON state. The transit route
 is intended to take precedence over the host's default route; existing
 more-specific host routes that overlap the transit block are rejected.
@@ -185,8 +218,9 @@ Each AgentlessNet VirtualNetwork and Subnet job reads serialized YAML or JSON fr
 `AGENTLESS_NET_VN_INVENTORY` in the existing `network-fulfillment-ig` ConfigMap,
 which the networking worker imports through `envFrom`. It must describe
 exactly one authoritative host under `all.children.net_nodes.hosts`, with
-`ansible_host` and `ansible_user`, plus an optional port (default `22`). Do not
-put password fields anywhere in the ConfigMap. For example:
+`ansible_host` and `ansible_user`, plus an optional port (default `22`) and
+`ansible_become` boolean (default `true`). Do not put password fields anywhere
+in the ConfigMap. For example:
 
 ```yaml
 apiVersion: v1
@@ -204,6 +238,7 @@ data:
               ansible_host: <ssh-host>
               ansible_user: <ssh-user>
               ansible_port: 22
+              ansible_become: true
         switches:
           hosts:
             leaf-1:
@@ -262,6 +297,14 @@ allocator. The legacy CaaS pool and transit-address settings remain in their
 existing workflows and do not set unified Subnet VLAN bounds. The SQLite state
 path remains available as an advanced `AGENTLESS_NET_STATE_FILE` override.
 
+`AGENTLESS_NET_TRANSIT_POOL` is the provider-owned IPv4 pool each VirtualNetwork
+`/31` transit link is allocated from. The installer sets it from
+`global.networking.agentlessNet.transitPoolCidr`; it must be `/19` or shorter
+and must not overlap the tenant address plan or the provider infrastructure
+ranges. It cannot change while VirtualNetworks exist. The pool is shared by
+every tenant and a VirtualNetwork holds its `/31` from creation even without a
+Subnet, so exhaustion is a provider-wide condition.
+
 `AGENTLESS_NET_IPAM_STATE_FILE` remains the separate legacy CaaS IPAM state
 override. `AGENTLESS_NET_EXTERNAL_INTERFACE` selects the uplink for AgentlessNet
 ExternalIPAttachment and embedded CaaS step workflows; it does not configure
@@ -278,7 +321,7 @@ Plus MetalLB-based ExternalIPPool / ExternalIP management (`metallb_l2`).
 
 - **`bm_host_agent_provisioning` / `bm_host_agent_deprovisioning`** — Agent-based
   bare-metal host lifecycle.
-- **`bm_private_network` / `bm_host_private_network`** — Private network
+- **`bm_host_private_network`** — Private network
   attachment for bare-metal hosts.
 - Host lease management and bare-metal provisioning integrations.
 
@@ -296,6 +339,18 @@ Single-node VMaaS development/CI deployments can opt in with
 `osac-<tenant>-<tier>` using the OSAC CSI provisioner. The default remains
 `false`, preserving direct TopoLVM classes; ClusterOrder/CaaS stays on its
 legacy storage path.
+
+This flag creates StorageClasses; it does not install the driver.
+`csi_driver_install_enabled` separately controls the AAP Helm installation and
+also defaults to `false`. The operator passes it to the Tenant storage-dispatch
+jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles enable
+it). The role installs the driver for every provider it serves — `vast`,
+`netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
+core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
+the chart defaults, real fulfillment wiring (endpoint, issuer, and the shared
+`osac-controller` credential Secret and trust-manager `ca-bundle` ConfigMap
+copied into `osac-csi`), and no vendor plugins. The infrastructure LVMS settings are described in the
+[Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
 The selector does not migrate existing classes or volumes. If a same-name
 class already exists with incompatible provisioner, parameters, reclaim policy
@@ -349,6 +404,25 @@ owns NetworkClass creation; `agentless_net` is selected through the installer
 and is not published as a ComputeClass. The generic
 resource playbooks then include the selected role without changing the API.
 
+## Upgrading provisioning startup checks
+
+Roll out the OSAC operator before refreshing the AAP project to a revision
+with the shared provisioning guard. Guest storage jobs require the owning
+Tenant identity from the updated operator. Let queued guest storage jobs
+with older inputs finish before refreshing. ClusterOrder endpoint jobs
+from older operators already include the original UID in the resource
+snapshot and can use the new guard.
+
+If the hub lookup fails, the provisioning job stops before provider work
+and reports a retryable error. A confirmed missing, replaced or deleting
+resource still stops provisioning.
+
+Install the AAP chart's ClusterOrder reader and refresh the add-on and hosted
+cluster post-install instance groups before enabling their new playbooks.
+Install the chart in the ClusterOrder namespace, as in the standard OSAC install.
+The runner reads ClusterOrders on the hub with this service account and uses
+the job's separate administrator kubeconfig for guest operations.
+
 ## Pre-requisites
 
 This project uses uv to install Ansible and other Python dependencies.
@@ -388,9 +462,10 @@ export ANSIBLE_GALAXY_SERVER_DEFAULT_URL=https://galaxy.ansible.com/
 export ANSIBLE_GALAXY_SERVER_AUTOMATION_HUB_TOKEN=<Get your token from https://console.redhat.com/ansible/automation-hub/token>
 ```
 
-Then re-vendor the collections:
+Then re-vendor the collections and apply OSAC's reviewed dependency floors,
+unused upstream test-dependency exclusions, targeted test/example corrections,
+and credential-example sanitization:
 
 ```
-rm -rf vendor
-ansible-galaxy collection install -r collections/requirements.yml
+make vendor-collections
 ```

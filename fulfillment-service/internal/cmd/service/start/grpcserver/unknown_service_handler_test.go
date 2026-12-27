@@ -209,7 +209,7 @@ var _ = Describe("buildDisabledServiceMap", func() {
 	})
 
 	It("only includes disabled groups for partial disable", func() {
-		m := buildDisabledServiceMap(&services.Flags{CaaS: true, VMaaS: false, BMaaS: true, MaaS: false})
+		m := buildDisabledServiceMap(&services.Flags{CaaS: true, VMaaS: false, BMaaS: true, MaaS: true})
 		for prefix := range m {
 			Expect(m[prefix]).To(Equal("VMaaS"))
 		}
@@ -226,6 +226,15 @@ var _ = Describe("buildDisabledServiceMap", func() {
 				Expect(m).ToNot(HaveKey(prefix))
 			}
 		}
+	})
+
+	It("keeps generic WorkloadClusters enabled when MaaS is disabled", func() {
+		m := buildDisabledServiceMap(&services.Flags{CaaS: false, VMaaS: true, BMaaS: false, MaaS: false})
+		Expect(m).ToNot(HaveKey("/osac.private.v1.WorkloadClusters/"))
+		Expect(m).To(HaveKeyWithValue("/osac.public.v1.Models/", "MaaS"))
+		Expect(m).To(HaveKeyWithValue("/osac.private.v1.Models/", "MaaS"))
+		Expect(m).To(HaveKeyWithValue("/osac.public.v1.PlacementClusters/", "MaaS"))
+		Expect(m).To(HaveKeyWithValue("/osac.private.v1.PlacementClusters/", "MaaS"))
 	})
 
 	It("disables DiskImages only when both VMaaS and BMaaS are disabled", func() {

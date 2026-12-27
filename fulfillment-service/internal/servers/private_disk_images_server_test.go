@@ -17,16 +17,20 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"time"
 
 	"buf.build/go/protovalidate"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -103,8 +107,116 @@ var _ = Describe("Private disk images server", func() {
 			Expect(object.GetSpec().GetSourceType()).To(Equal(
 				privatev1.SourceType_SOURCE_TYPE_REGISTRY))
 			Expect(object.GetSpec().GetSourceRef()).To(Equal("quay.io/containerdisks/fedora:41"))
+			Expect(object.GetSpec().HasSha256Digest()).To(BeFalse())
 			Expect(object.GetSpec().GetArchitecture()).To(ConsistOf(
 				privatev1.Architecture_ARCHITECTURE_AMD64))
+		})
+
+		Describe("HTTP URL DiskImages", func() {
+			const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"
+			const otherDigest = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"
+			const sourceURL = "https://images.example.com/fedora.qcow2"
+
+			create := func(sourceRef string) (*privatev1.DiskImage, error) {
+				response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{Name: "registered-image"}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
+							SourceRef:    sourceRef,
+							Sha256Digest: new(digest),
+							Architecture: []privatev1.Architecture{
+								privatev1.Architecture_ARCHITECTURE_AMD64,
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				return response.GetObject(), err
+			}
+
+			DescribeTable("persists the registered source and digest",
+				func(sourceRef string) {
+					image, err := create(sourceRef)
+					Expect(err).NotTo(HaveOccurred())
+					got, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					spec := got.GetObject().GetSpec()
+					Expect(spec.GetSourceType()).To(Equal(privatev1.SourceType_SOURCE_TYPE_HTTP_URL))
+					Expect(spec.GetSourceRef()).To(Equal(sourceRef))
+					Expect(spec.GetSha256Digest()).To(Equal(digest))
+				},
+				Entry("HTTP URL", "http://images.example.com/fedora.qcow2"),
+				Entry("HTTPS URL with an escaped query", sourceURL+"?artifact=images%2Ffedora.qcow2"),
+				Entry("HTTPS URL with the maximum port", "https://images.example.com:65535/fedora.qcow2"),
+			)
+
+			DescribeTable("rejects invalid HTTP URL image registrations without storing the image",
+				func(sourceRef, reason string) {
+					_, err := create(sourceRef)
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(Equal("field 'spec.source_ref' " + reason))
+					response, err := server.List(ctx, privatev1.DiskImagesListRequest_builder{
+						Filter: new(`this.metadata.name == "registered-image"`),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetItems()).To(BeEmpty())
+				},
+				Entry("missing URL", "", "must use an HTTP or HTTPS scheme"),
+				Entry("non-HTTP scheme", "ftp://images.example.com/fedora.qcow2", "must use an HTTP or HTTPS scheme"),
+				Entry("missing hostname", "https:///fedora.qcow2", "must include a hostname"),
+				Entry("malformed URL", "https://images.example.com/%bad%", "is not a valid URL"),
+				Entry("malformed query escape", sourceURL+"?artifact=%zz", "contains an invalid escape sequence in the query"),
+				Entry("unescaped space", "https://images.example.com/disk image.qcow2", "must not contain unescaped spaces"),
+				Entry("port above the maximum", "https://images.example.com:65536/fedora.qcow2", "must use a port between 1 and 65535"),
+				Entry("port zero", "https://images.example.com:0/fedora.qcow2", "must use a port between 1 and 65535"),
+			)
+
+			DescribeTable("rejects digest changes without changing the stored image",
+				func(mask *fieldmaskpb.FieldMask, checksum *string) {
+					image, err := create(sourceURL)
+					Expect(err).NotTo(HaveOccurred())
+					spec := proto.CloneOf(image.GetSpec())
+					if checksum == nil {
+						spec.ClearSha256Digest()
+					} else {
+						spec.SetSha256Digest(*checksum)
+					}
+					_, err = server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+						Object:     privatev1.DiskImage_builder{Id: image.GetId(), Spec: spec}.Build(),
+						UpdateMask: mask,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("sha256_digest"))
+					got, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(got.GetObject().GetSpec().GetSha256Digest()).To(Equal(digest))
+				},
+				Entry("replacing via a digest mask", &fieldmaskpb.FieldMask{Paths: []string{"spec.sha256_digest"}}, new(otherDigest)),
+				Entry("clearing via a digest mask", &fieldmaskpb.FieldMask{Paths: []string{"spec.sha256_digest"}}, (*string)(nil)),
+				Entry("clearing via a spec mask", &fieldmaskpb.FieldMask{Paths: []string{"spec"}}, (*string)(nil)),
+				Entry("replacing without a mask", (*fieldmaskpb.FieldMask)(nil), new(otherDigest)),
+			)
+
+			DescribeTable("preserves an omitted digest when editing architecture",
+				func(mask *fieldmaskpb.FieldMask) {
+					image, err := create(sourceURL)
+					Expect(err).NotTo(HaveOccurred())
+					response, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+						Object: privatev1.DiskImage_builder{
+							Id: image.GetId(),
+							Spec: privatev1.DiskImageSpec_builder{
+								Architecture: []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_ARM64},
+							}.Build(),
+						}.Build(),
+						UpdateMask: mask,
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetObject().GetSpec().GetSha256Digest()).To(Equal(digest))
+					Expect(response.GetObject().GetSpec().GetArchitecture()).To(ConsistOf(privatev1.Architecture_ARCHITECTURE_ARM64))
+				},
+				Entry("via an unrelated mask", &fieldmaskpb.FieldMask{Paths: []string{"spec.architecture"}}),
+				Entry("without a mask", (*fieldmaskpb.FieldMask)(nil)),
+			)
 		})
 
 		It("Creates object with explicit lifecycle and guest OS family", func() {
@@ -620,10 +732,14 @@ var _ = Describe("Private disk images server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.DiskImagesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.DiskImagesDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{
 				Id: object.GetId(),
@@ -1127,6 +1243,441 @@ var _ = Describe("Private disk images server", func() {
 				stored, err := service.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject(), image)).To(BeTrue(), "the image, metadata, lifecycle timestamps, and version must be unchanged")
+			})
+		})
+	})
+
+	Describe("Boot volume minimum", func() {
+		const minimumPath = "spec.minimum_boot_volume_size_gib"
+		var server *PrivateDiskImagesServer
+
+		BeforeEach(func() {
+			var err error
+			server, err = NewPrivateDiskImagesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		spec := func(minimum *int32) *privatev1.DiskImageSpec {
+			return privatev1.DiskImageSpec_builder{
+				SourceType:               privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+				SourceRef:                "quay.io/containerdisks/fedora:41",
+				GuestOsFamily:            privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX,
+				Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+				MinimumBootVolumeSizeGib: minimum,
+			}.Build()
+		}
+
+		get := func(id string) *privatev1.DiskImage {
+			GinkgoHelper()
+			response, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return response.GetObject()
+		}
+
+		DescribeTable("validates a supplied minimum", func(minimum *int32, valid bool) {
+			err := protovalidate.Validate(spec(minimum))
+			if valid {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("minimum_boot_volume_size_gib")))
+			}
+		},
+			Entry("allows omission", nil, true),
+			Entry("allows one GiB", new(int32(1)), true),
+			Entry("allows the largest int32", new(int32(math.MaxInt32)), true),
+			Entry("rejects explicit zero", new(int32(0)), false),
+			Entry("rejects a negative size", new(int32(-1)), false),
+		)
+
+		DescribeTable("preserves the registered minimum on update",
+			func(initial, updated *int32, path string, wantCode grpccodes.Code) {
+				created, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{Name: "boot-minimum-update"}.Build(),
+						Spec:     spec(initial),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				before := get(created.GetObject().GetId())
+				update := proto.CloneOf(before)
+				update.GetSpec().ClearMinimumBootVolumeSizeGib()
+				if updated != nil {
+					update.GetSpec().SetMinimumBootVolumeSizeGib(*updated)
+				}
+				update.GetMetadata().SetLabels(map[string]string{"purpose": "test"})
+				update.GetSpec().SetArchitecture([]privatev1.Architecture{
+					privatev1.Architecture_ARCHITECTURE_AMD64,
+					privatev1.Architecture_ARCHITECTURE_ARM64,
+				})
+				request := privatev1.DiskImagesUpdateRequest_builder{Object: update}
+				if path != "" {
+					request.UpdateMask = &fieldmaskpb.FieldMask{Paths: []string{path}}
+				}
+
+				_, err = server.Update(ctx, request.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(wantCode))
+				stored := get(before.GetId())
+				if wantCode != grpccodes.OK {
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(minimumPath))
+					Expect(proto.Equal(stored, before)).To(BeTrue())
+					return
+				}
+				Expect(stored.GetSpec().HasMinimumBootVolumeSizeGib()).To(Equal(initial != nil))
+				if initial != nil {
+					Expect(stored.GetSpec().GetMinimumBootVolumeSizeGib()).To(Equal(*initial))
+				}
+				if path == "spec" {
+					Expect(stored.GetSpec().GetArchitecture()).To(ContainElement(privatev1.Architecture_ARCHITECTURE_ARM64))
+				}
+				if path == "" {
+					Expect(stored.GetMetadata().GetLabels()).To(HaveKeyWithValue("purpose", "test"))
+				}
+			},
+			Entry("rejects adding through the child path", nil, new(int32(30)), minimumPath, grpccodes.InvalidArgument),
+			Entry("rejects changing through the child path", new(int32(30)), new(int32(40)), minimumPath, grpccodes.InvalidArgument),
+			Entry("rejects changes through an equivalent child path", new(int32(30)), new(int32(40)), "spec. minimum_boot_volume_size_gib", grpccodes.InvalidArgument),
+			Entry("rejects explicit zero as a supplied value", nil, new(int32(0)), minimumPath, grpccodes.InvalidArgument),
+			Entry("rejects clearing a present value", new(int32(30)), nil, minimumPath, grpccodes.InvalidArgument),
+			Entry("rejects an explicit clear when absent", nil, nil, minimumPath, grpccodes.InvalidArgument),
+			Entry("rejects an equivalent explicit clear when absent", nil, nil, "spec. minimum_boot_volume_size_gib", grpccodes.InvalidArgument),
+			Entry("accepts repeating the stored value", new(int32(30)), new(int32(30)), minimumPath, grpccodes.OK),
+			Entry("rejects removal through the parent mask", new(int32(30)), nil, "spec", grpccodes.InvalidArgument),
+			Entry("rejects removal through an equivalent parent mask", new(int32(30)), nil, " spec ", grpccodes.InvalidArgument),
+			Entry("accepts a parent replacement with the same value", new(int32(30)), new(int32(30)), "spec", grpccodes.OK),
+			Entry("accepts a parent replacement that preserves absence", nil, nil, "spec", grpccodes.OK),
+			Entry("rejects a maskless value change", new(int32(30)), new(int32(40)), "", grpccodes.InvalidArgument),
+			Entry("keeps a present value when omitted on maskless update", new(int32(30)), nil, "", grpccodes.OK),
+			Entry("keeps absence when omitted on maskless update", nil, nil, "", grpccodes.OK),
+		)
+
+		It("rejects a clear when overlapping masks select an omitted spec", func() {
+			created, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Metadata: privatev1.Metadata_builder{Name: "boot-minimum-overlapping-masks"}.Build(),
+					Spec:     spec(new(int32(30))),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			before := get(created.GetObject().GetId())
+			_, err = server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+				Object:     privatev1.DiskImage_builder{Id: before.GetId()}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec", minimumPath}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(minimumPath))
+			Expect(proto.Equal(get(before.GetId()), before)).To(BeTrue())
+		})
+
+		DescribeTable("checks the minimum when an equivalent parent mask overlaps a lifecycle path",
+			func(minimum *int32, wantCode grpccodes.Code) {
+				created, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{Name: "boot-minimum-overlapping-lifecycle"}.Build(),
+						Spec:     spec(minimum),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				before := get(created.GetObject().GetId())
+				_, err = server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+					Object:     privatev1.DiskImage_builder{Id: before.GetId()}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{" spec ", "spec.lifecycle"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(wantCode))
+				if wantCode != grpccodes.OK {
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(minimumPath))
+				}
+				Expect(proto.Equal(get(before.GetId()), before)).To(BeTrue())
+			},
+			Entry("preserves existing behavior when no minimum was registered", nil, grpccodes.OK),
+			Entry("rejects removing a registered minimum", new(int32(30)), grpccodes.InvalidArgument),
+		)
+
+		It("preserves absence when reading and editing a pre-feature image", func() {
+			const id = "legacy-boot-minimum-image"
+			tx, err := database.TxFromContext(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = tx.Exec(ctx, `insert into disk_images (id, name, tenant, creator, data)
+				values ($1, $1, $2, 'system', '{"spec": {
+					"source_type": "SOURCE_TYPE_REGISTRY",
+					"source_ref": "quay.io/containerdisks/fedora:41",
+					"guest_os_family": "GUEST_OS_FAMILY_LINUX",
+					"lifecycle": "DISK_IMAGE_LIFECYCLE_AVAILABLE",
+					"architecture": ["ARCHITECTURE_AMD64"]
+				}}')`, id, testTenant)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(get(id).GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+			_, err = server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Id:       id,
+					Metadata: privatev1.Metadata_builder{Labels: map[string]string{"purpose": "test"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			stored := get(id)
+			Expect(stored.GetMetadata().GetLabels()).To(HaveKeyWithValue("purpose", "test"))
+			Expect(stored.GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+		})
+	})
+
+	Describe("Secure Boot declaration", func() {
+		var server *PrivateDiskImagesServer
+
+		BeforeEach(func() {
+			var err error
+			server, err = NewPrivateDiskImagesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		create := func(name string, declaration *bool) *privatev1.DiskImage {
+			response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						SourceType:               privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+						SourceRef:                "quay.io/test:" + name,
+						Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+						UefiSecureBootCompatible: declaration,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return response.GetObject()
+		}
+
+		get := func(id string) *privatev1.DiskImage {
+			response, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return response.GetObject()
+		}
+
+		updateDeclaration := func(id string, declaration *bool) (*privatev1.DiskImagesUpdateResponse, error) {
+			return server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Id: id,
+					Spec: privatev1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: declaration,
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.uefi_secure_boot_compatible"}},
+			}.Build())
+		}
+
+		It("creates no declaration when omitted", func() {
+			object := create("secure-boot-absent", nil)
+			Expect(object.GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+			stored := get(object.GetId())
+			Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+			Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeFalse())
+		})
+
+		DescribeTable("stores an explicit declaration on create",
+			func(declaration bool) {
+				object := create(fmt.Sprintf("secure-boot-%t", declaration), new(declaration))
+				Expect(object.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(object.GetSpec().GetUefiSecureBootCompatible()).To(Equal(declaration))
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(Equal(declaration))
+			},
+			Entry("compatible", true),
+			Entry("incompatible", false),
+		)
+
+		DescribeTable("sets or changes the declaration on masked updates",
+			func(initial, updated *bool) {
+				object := create("secure-boot-update", initial)
+				response, err := updateDeclaration(object.GetId(), updated)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(Equal(*updated))
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(Equal(*updated))
+			},
+			Entry("adds a compatible declaration", nil, new(true)),
+			Entry("adds an incompatible declaration", nil, new(false)),
+			Entry("changes compatible to incompatible", new(true), new(false)),
+			Entry("changes incompatible to compatible", new(false), new(true)),
+		)
+
+		It("sets an explicit incompatible declaration when the mask path carries no value", func() {
+			object := create("secure-boot-clear", new(true))
+			response, err := updateDeclaration(object.GetId(), nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(BeFalse())
+			stored := get(object.GetId())
+			Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeFalse())
+		})
+
+		It("preserves the stored declaration when the mask path is omitted", func() {
+			object := create("secure-boot-preserve", new(true))
+			response, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Id: object.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Labels: map[string]string{"purpose": "declaration-preserve"},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			stored := get(object.GetId())
+			Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+		})
+
+		DescribeTable("merges the declaration on updates without a mask",
+			func(updated *bool, expected bool) {
+				object := create("secure-boot-merge", new(true))
+				_, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Id: object.GetId(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:               privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+							SourceRef:                "quay.io/test:secure-boot-merge",
+							Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+							UefiSecureBootCompatible: updated,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(Equal(expected))
+			},
+			Entry("overwrites with an explicit value", new(false), false),
+			Entry("preserves when the update omits the field", nil, true),
+		)
+
+		Describe("updates with existing bare metal references", func() {
+			var tx database.Tx
+
+			exec := func(query string, args ...any) {
+				GinkgoHelper()
+				_, err := tx.Exec(ctx, query, args...)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			BeforeEach(func() {
+				var err error
+				tx, err = database.TxFromContext(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				exec(`insert into bare_metal_instance_types (id, name, tenant, data)
+					values ('secure-boot-type-amd64', 'secure-boot-type-amd64', 'shared',
+						jsonb_build_object('spec', jsonb_build_object('hardware',
+							jsonb_build_object('cpu', jsonb_build_object('architecture', 'amd64')))))`)
+				exec(`insert into bare_metal_instance_templates (id, name, tenant, data)
+					values ('secure-boot-template', 'secure-boot-template', $1,
+						'{"instance_type":{"id":"secure-boot-type-amd64"}}')`, testTenant)
+			})
+
+			insertInstance := func(imageID string) {
+				GinkgoHelper()
+				exec(`insert into bare_metal_instances (id, name, tenant, data)
+					values ('secure-boot-dependent', 'secure-boot-dependent', $1,
+						jsonb_build_object('spec', jsonb_build_object(
+							'instance_type', jsonb_build_object('id', 'secure-boot-type-amd64'),
+							'disk_image', jsonb_build_object('id', $2::text))))`, testTenant, imageID)
+			}
+
+			It("succeeds while instances and catalog items reference the image", func() {
+				object := create("secure-boot-referenced", nil)
+				insertInstance(object.GetId())
+				exec(`insert into bare_metal_instance_catalog_items (id, name, tenant, data)
+					values ('secure-boot-catalog', 'secure-boot-catalog', $1, jsonb_build_object(
+						'template', jsonb_build_object('id', 'secure-boot-template'),
+						'fields', jsonb_build_object(
+							'instance_type', jsonb_build_object('locked', jsonb_build_object('id', 'secure-boot-type-amd64')),
+							'disk_image', jsonb_build_object('locked', jsonb_build_object('id', $2::text))),
+						'published', true))`, testTenant, object.GetId())
+
+				response, err := updateDeclaration(object.GetId(), new(true))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+			})
+		})
+
+		Describe("shared image authorization", func() {
+			createShared := func(name string) *privatev1.DiskImage {
+				response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   name,
+							Tenant: auth.SharedTenant,
+						}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:   privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+							SourceRef:    "quay.io/test:" + name,
+							Architecture: []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+
+			// The merged update request carries the stored tenant, so updating a
+			// shared image goes through tenant assignment validation: shared is
+			// visible to every subject but assignable only to admins.
+			It("denies declaration updates on shared images for ordinary tenants", func() {
+				shared := createShared("secure-boot-shared-denied")
+
+				visibility, err := auth.NewVisibility().AddVisibleTenants(testTenant, auth.SharedTenant).Build()
+				Expect(err).ToNot(HaveOccurred())
+				restricted := auth.NewMockTenancyLogic(ctrl)
+				restricted.EXPECT().DetermineDefaultTenant(gomock.Any()).
+					Return(testTenant, nil).
+					AnyTimes()
+				restricted.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(visibility, nil).
+					AnyTimes()
+				restricted.EXPECT().DetermineAssignableTenants(gomock.Any()).
+					Return(collections.NewSet(testTenant), nil).
+					AnyTimes()
+				restrictedServer, err := NewPrivateDiskImagesServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restricted).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				_, err = restrictedServer.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Id: shared.GetId(),
+						Spec: privatev1.DiskImageSpec_builder{
+							UefiSecureBootCompatible: new(true),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.uefi_secure_boot_compatible"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+				Expect(grpcstatus.Convert(err).Message()).To(Equal("you are not authorized to use the specified tenant"))
+
+				stored := get(shared.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+			})
+
+			It("allows declaration updates on shared images for cloud provider admins", func() {
+				shared := createShared("secure-boot-shared-admin")
+
+				response, err := updateDeclaration(shared.GetId(), new(true))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+				stored := get(shared.GetId())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
 			})
 		})
 	})

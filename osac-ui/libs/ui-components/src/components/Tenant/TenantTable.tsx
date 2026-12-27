@@ -1,30 +1,38 @@
 import { useMemo } from 'react';
+import { Stack, StackItem } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { Tenant } from '@osac/types/private';
 
+import { tenantDetailsPath } from './routes';
 import TenantActionsMenu from './TenantActionsMenu';
+import { showsTenantBillingSetupLink, tenantBillingFieldLabel } from './tenantBilling';
+import TenantBillingField from './TenantBillingField';
+import TenantBillingSetupLink from './TenantBillingSetupLink';
 import TenantStatusLabel from './TenantStatusLabel';
+import type { TenantBilling } from './useTenantBilling';
 import { useTranslation } from '../../hooks/useTranslation';
 import { Timestamp } from '../Primitives/Timestamp';
 import ResourceNameField from '../Resource/ResourceNameField';
 
 interface TenantTableProps {
   tenants: Tenant[];
+  billing: TenantBilling;
 }
 
-const TenantTable = ({ tenants }: TenantTableProps) => {
+const TenantTable = ({ tenants, billing }: TenantTableProps) => {
   const { t } = useTranslation();
 
   const columnLabels = useMemo(
     () => ({
       tenant: t('Tenant'),
       status: t('Status'),
-      primaryDomain: t('Domain'),
+      primaryDomain: t('Primary domain'),
+      externalBillingId: tenantBillingFieldLabel(billing.configured, t),
       registered: t('Registered'),
       actions: t('Actions'),
     }),
-    [t],
+    [t, billing.configured],
   );
 
   return (
@@ -34,6 +42,7 @@ const TenantTable = ({ tenants }: TenantTableProps) => {
           <Th>{columnLabels.tenant}</Th>
           <Th>{columnLabels.status}</Th>
           <Th>{columnLabels.primaryDomain}</Th>
+          <Th>{columnLabels.externalBillingId}</Th>
           <Th>{columnLabels.registered}</Th>
           <Th aria-label={columnLabels.actions} />
         </Tr>
@@ -42,12 +51,28 @@ const TenantTable = ({ tenants }: TenantTableProps) => {
         {tenants.map((tenant) => (
           <Tr key={tenant.id}>
             <Td dataLabel={columnLabels.tenant}>
-              <ResourceNameField resource={tenant} title={tenant.metadata?.name ?? tenant.id} />
+              <ResourceNameField
+                resource={tenant}
+                title={tenant.metadata?.name ?? tenant.id}
+                detailsUrl={tenantDetailsPath(tenant.id)}
+              />
             </Td>
             <Td dataLabel={columnLabels.status}>
-              <TenantStatusLabel state={tenant.status?.state} />
+              <Stack>
+                <StackItem>
+                  <TenantStatusLabel tenant={tenant} />
+                </StackItem>
+                {showsTenantBillingSetupLink(tenant.id, billing, t) ? (
+                  <StackItem>
+                    <TenantBillingSetupLink tenant={tenant} />
+                  </StackItem>
+                ) : null}
+              </Stack>
             </Td>
             <Td dataLabel={columnLabels.primaryDomain}>{tenant.spec?.domains?.[0] ?? '—'}</Td>
+            <Td dataLabel={columnLabels.externalBillingId}>
+              <TenantBillingField tenant={tenant} billing={billing} />
+            </Td>
             <Td dataLabel={columnLabels.registered}>
               <Timestamp value={tenant.metadata?.creationTimestamp} />
             </Td>

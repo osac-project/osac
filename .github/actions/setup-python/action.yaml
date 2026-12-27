@@ -36,10 +36,19 @@ runs:
     # (never externally managed) with pip seeded via --seed fixes that for
     # every caller uniformly, while still giving a bare `python`/`python3`
     # on PATH the same as actions/setup-python did.
+    #
+    # The venv is created fresh for each job, in a unique directory under
+    # RUNNER_TEMP. It used to live at a fixed path in $HOME, shared by every
+    # job on a self-hosted host: it already existed from the previous job,
+    # and current uv refuses to create a venv over an existing one ("A
+    # virtual environment already exists ... Use --clear"), which failed
+    # every job after the first. A unique directory needs no reuse, no
+    # --clear, and cannot be pulled out from under another job.
     run: |
       uv python install 3.14
-      uv venv --python 3.14 --seed "$HOME/.setup-python-venv"
-      echo "$HOME/.setup-python-venv/bin" >> "$GITHUB_PATH"
+      venv="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/setup-python-venv.XXXXXX")"
+      uv venv --python 3.14 --seed "${venv}"
+      echo "${venv}/bin" >> "$GITHUB_PATH"
       echo "$HOME/.local/bin" >> "$GITHUB_PATH"
   - shell: bash
     run: uv tool install ruff==0.15.16

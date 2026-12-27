@@ -30,10 +30,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -123,17 +121,30 @@ var _ = Describe("update tenant annotation", func() {
 	)
 
 	var (
-		ctx  context.Context
-		ctrl *gomock.Controller
+		ctx             context.Context
+		ctrl            *gomock.Controller
+		orderNameClient *MockClustersClient
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
 		ctrl = gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
+		orderNameClient = NewMockClustersClient(ctrl)
+		orderNameClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil).
+			AnyTimes()
 	})
 
-	It("creates a new ClusterOrder with tenant identity and no trust opt-in annotation", func() {
+	resolvedSelection := func() *privatev1.AddOnOperatorReferenceList {
+		return privatev1.AddOnOperatorReferenceList_builder{Items: []*privatev1.AddOnOperatorReference{
+			privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+			privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+		}}.Build()
+	}
+	wantResolvedNames := []string{"operator-one", "operator-two"}
+
+	DescribeTable("creates a ClusterOrder only with a reserved name", func(reservationErr error, repairFailedCluster bool, selection *privatev1.AddOnOperatorReferenceList, wantNames []string) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -153,10 +164,7 @@ var _ = Describe("update tenant annotation", func() {
 					Subnet:         &privatev1.SubnetLocalReference{Name: "created-subnet"},
 					SecurityGroups: []*privatev1.SecurityGroupLocalReference{{Name: "created-security-group"}},
 				}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
-					privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
-				},
+				AddOnOperators: selection,
 			}.Build(),
 			Status: privatev1.ClusterStatus_builder{
 				State: privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
@@ -164,47 +172,103 @@ var _ = Describe("update tenant annotation", func() {
 			}.Build(),
 		}.Build()
 
+		var observedNames []string
+		var activeName string
+		syncErr := errors.New("activity synchronization failed")
+		failSync := repairFailedCluster
 		t := &task{
 			r: &function{
 				logger:              logger,
+				clustersClient:      orderNameClient,
 				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
 				maskCalculator:      nil,
+				recordOrderActivity: func(ctx context.Context, id, name string) error {
+					Expect(id).To(Equal(clusterID))
+					observedNames = append(observedNames, name)
+					if name != "" {
+						// An order is active only after its create reaches Kubernetes.
+						if err := fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: name},
+							&osacv1alpha1.ClusterOrder{}); err != nil {
+							return err
+						}
+						if failSync {
+							failSync = false
+							return syncErr
+						}
+					}
+					activeName = name
+					return nil
+				},
 			},
 			cluster: cluster,
 		}
+		if reservationErr != nil {
+			client := NewMockClustersClient(ctrl)
+			client.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).Return(nil, reservationErr)
+			t.r.clustersClient = client
+		}
 
 		err := t.update(ctx)
-		Expect(err).ToNot(HaveOccurred())
+		if repairFailedCluster {
+			Expect(errors.Is(err, syncErr)).To(BeTrue())
+			Expect(activeName).To(BeEmpty())
+			hubCache := controllers.NewMockHubCache(ctrl)
+			hubCache.EXPECT().Get(gomock.Any(), hubID).
+				Return(&controllers.HubEntry{Namespace: hubNamespace, Client: fakeClient}, nil)
+			t.r.hubCache = hubCache
+			cluster.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_FAILED)
+			cluster.GetSpec().SetAddOnOperators(nil)
+			Expect(t.update(ctx)).To(Succeed())
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
 
 		// Verify the ClusterOrder CR was created with the tenant annotation
 		list := &osacv1alpha1.ClusterOrderList{}
 		err = fakeClient.List(ctx, list)
 		Expect(err).ToNot(HaveOccurred())
+		if reservationErr != nil {
+			Expect(list.Items).To(BeEmpty())
+			Expect(observedNames).To(Equal([]string{""}))
+			Expect(cluster.GetStatus().GetState()).To(Equal(privatev1.ClusterState_CLUSTER_STATE_FAILED))
+			return
+		}
 		Expect(list.Items).To(HaveLen(1))
 
 		createdCR := list.Items[0]
+		if repairFailedCluster {
+			Expect(observedNames).To(Equal([]string{"", createdCR.Name, createdCR.Name}))
+		} else {
+			Expect(observedNames).To(Equal([]string{"", createdCR.Name}))
+		}
+		Expect(activeName).To(Equal(createdCR.Name))
+		Expect(createdCR.Name).To(Equal("order-bcdfg"))
+		Expect(createdCR.GenerateName).To(BeEmpty())
 		Expect(createdCR.GetAnnotations()).To(HaveKeyWithValue(annotations.Tenant, tenantName))
 		Expect(createdCR.GetAnnotations()).NotTo(HaveKey("osac.openshift.io/fulfillment-trust-enabled"))
 		Expect(createdCR.GetLabels()).To(HaveKeyWithValue(labels.ClusterOrderUuid, clusterID))
-		Expect(createdCR.Spec.AddOnOperators).To(Equal([]string{"operator-one", "operator-two"}))
+		Expect(createdCR.Spec.AddOnOperators).To(HaveExactElements(wantNames))
 		Expect(createdCR.Spec.NetworkAttachment).To(Equal(&osacv1alpha1.ClusterNetworkAttachment{
 			SubnetRef:         "created-subnet",
 			SecurityGroupRefs: []string{"created-security-group"},
 		}))
-	})
+	},
+		Entry("preserving tenant identity without trust opt-in and projecting resolved operators", nil, false, resolvedSelection(), wantResolvedNames),
+		Entry("reporting exhausted allocation without creating an order", status.Error(codes.ResourceExhausted, "no unused name"), false, resolvedSelection(), wantResolvedNames),
+		Entry("repairing activity without changing the order after a failed cluster transition", nil, true, resolvedSelection(), wantResolvedNames),
+		Entry("projects no operators for an explicit empty selection", nil, false, &privatev1.AddOnOperatorReferenceList{}, []string{}),
+	)
 
 	It("should update ClusterOrder when node set size changes on a ready cluster", func() {
 		// Create an existing ClusterOrder with size 3:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -254,8 +318,8 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -302,13 +366,11 @@ var _ = Describe("update tenant annotation", func() {
 			SecurityGroupRefs: []string{"stored-security-group-private"},
 		}
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-network-immutable",
-				Namespace: hubNamespace,
-				Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-network-immutable",
+			Namespace: hubNamespace,
+			Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:        "test-template",
@@ -353,8 +415,8 @@ var _ = Describe("update tenant annotation", func() {
 					}.Build(),
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"gpu-gb200": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-							Size:                  proto.Int32(5),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+							Size:      proto.Int32(5),
 						}.Build(),
 					},
 				}.Build(),
@@ -384,15 +446,13 @@ var _ = Describe("update tenant annotation", func() {
 	It("should update ClusterOrder when node set size changes on a progressing cluster", func() {
 		// Create an existing ClusterOrder with size 3:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -442,8 +502,8 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -486,15 +546,13 @@ var _ = Describe("update tenant annotation", func() {
 	It("should not update ClusterOrder when cluster is in failed state", func() {
 		// Create an existing ClusterOrder with size 3:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -528,8 +586,8 @@ var _ = Describe("update tenant annotation", func() {
 				Template: &privatev1.ClusterTemplateReference{Name: "test-template"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -607,8 +665,8 @@ var _ = Describe("update tenant annotation", func() {
 				SupportsAutomaticCaasEndpoints: true,
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"workers": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"},
-						Size:                  proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"}}.Build(),
+						Size:      proto.Int32(2),
 					}.Build(),
 				},
 				Network: privatev1.ClusterNetwork_builder{
@@ -632,6 +690,7 @@ var _ = Describe("update tenant annotation", func() {
 				logger:                logger,
 				hubCache:              hubCache,
 				clusterVersionsClient: clusterVersionsClient,
+				clustersClient:        orderNameClient,
 				maskCalculator:        nil,
 			},
 			cluster: cluster,
@@ -693,6 +752,7 @@ var _ = Describe("update tenant annotation", func() {
 		t := &task{
 			r: &function{
 				logger:              logger,
+				clustersClient:      orderNameClient,
 				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
 				maskCalculator:      nil,
 			},
@@ -713,7 +773,7 @@ var _ = Describe("update tenant annotation", func() {
 		Expect(createdCR.Spec.NetworkAttachment.SecurityGroupRefs).To(Equal([]string{"sg-allow-ssh", "sg-allow-http"}))
 	})
 
-	It("should use GetName() not ID for SubnetRef and SecurityGroupRefs when both are set", func() {
+	It("should use the canonical ID for SubnetRef and SecurityGroupRefs when both are set", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -756,6 +816,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:              logger,
 				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
+				clustersClient:      orderNameClient,
 				maskCalculator:      nil,
 			},
 			cluster: cluster,
@@ -771,9 +832,9 @@ var _ = Describe("update tenant annotation", func() {
 
 		createdCR := list.Items[0]
 		Expect(createdCR.Spec.NetworkAttachment).ToNot(BeNil())
-		// Must use CR name, not UUID — the CRD documents these fields as CR names
-		Expect(createdCR.Spec.NetworkAttachment.SubnetRef).To(Equal("my-subnet"))
-		Expect(createdCR.Spec.NetworkAttachment.SecurityGroupRefs).To(Equal([]string{"sg-allow-ssh", "sg-allow-http"}))
+		// BMaaS keys attachments and leases by the Fulfillment API ID.
+		Expect(createdCR.Spec.NetworkAttachment.SubnetRef).To(Equal("subnet-uuid-1234"))
+		Expect(createdCR.Spec.NetworkAttachment.SecurityGroupRefs).To(Equal([]string{"sg-uuid-1111", "sg-uuid-2222"}))
 	})
 
 	It("should leave ClusterOrder networkAttachment nil when network_attachment is absent", func() {
@@ -812,6 +873,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:         logger,
 				hubCache:       hubCache,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -881,6 +943,7 @@ var _ = Describe("update tenant annotation", func() {
 				logger:         logger,
 				hubCache:       hubCache,
 				secretsClient:  secretsClient,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -932,6 +995,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:         logger,
 				hubCache:       hubCache,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -989,6 +1053,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:         logger,
 				hubCache:       hubCache,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -1010,15 +1075,13 @@ var _ = Describe("update tenant annotation", func() {
 
 		// Existing ClusterOrder has size 3 and a previously resolved ReleaseImage:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test-template",
@@ -1071,8 +1134,8 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id", Name: versionName},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -1120,15 +1183,13 @@ var _ = Describe("update tenant annotation", func() {
 
 		// Existing ClusterOrder was created with the old version:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test-template",
@@ -1190,12 +1251,12 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id-4-18", Name: newVersionName},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(3),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(3),
 					}.Build(),
 					"batch": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(2),
 					}.Build(),
 				},
 			}.Build(),
@@ -1263,33 +1324,39 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 		DeferCleanup(ctrl.Finish)
 	})
 
-	newSucceededControlPlane := func(attemptID, targetVersion string) *privatev1.ClusterUpgradeHistoryEntry {
-		component := &privatev1.ClusterUpgradeComponent{}
-		component.SetControlPlane(&emptypb.Empty{})
-		entry := &privatev1.ClusterUpgradeHistoryEntry{}
-		entry.SetAttemptId(attemptID)
-		entry.SetComponent(component)
-		entry.SetSourceVersion("4.17.0")
-		entry.SetTargetVersion(targetVersion)
-		entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
-		entry.SetAcceptedTime(timestamppb.New(time.Unix(1000, 0)))
-		entry.SetStateTransitionTime(timestamppb.New(time.Unix(1100, 0)))
-		return entry
+	newAggregateEntry := func(state privatev1.ClusterUpgradeState) *privatev1.ClusterUpgradeHistoryEntry {
+		return privatev1.ClusterUpgradeHistoryEntry_builder{
+			AttemptId:           "shared-id",
+			SourceVersion:       "4.17.0",
+			TargetVersion:       "4.18.0",
+			AcceptedTime:        timestamppb.New(time.Unix(1000, 0)),
+			StateTransitionTime: timestamppb.New(time.Unix(1100, 0)),
+			State:               state,
+		}.Build()
 	}
 
-	newScheduledNodeSetEntry := func(name string, state privatev1.ClusterUpgradeState) *privatev1.ClusterUpgradeHistoryEntry {
-		component := &privatev1.ClusterUpgradeComponent{}
-		component.SetNodeSetId(name)
-		entry := &privatev1.ClusterUpgradeHistoryEntry{}
-		entry.SetAttemptId("shared-id")
-		entry.SetComponent(component)
-		entry.SetSourceVersion("4.17.0")
-		entry.SetTargetVersion("4.18.0")
-		entry.SetAcceptedTime(timestamppb.New(time.Unix(1200, 0)))
-		entry.SetStateTransitionTime(timestamppb.New(time.Unix(1200, 0)))
-		entry.SetState(state)
-		entry.SetTimeoutNodeCount(2)
-		return entry
+	newNodeSetState := func(name string, state privatev1.ClusterUpgradeState) *privatev1.ClusterUpgradeNodeSetState {
+		return privatev1.ClusterUpgradeNodeSetState_builder{
+			NodeSetId:           name,
+			TimeoutNodeCount:    3,
+			State:               state,
+			StateTransitionTime: timestamppb.New(time.Unix(1200, 0)),
+		}.Build()
+	}
+
+	newActiveUpgradeAttempt := func() *privatev1.ClusterUpgradeAttemptState {
+		return privatev1.ClusterUpgradeAttemptState_builder{
+			ControlPlane: privatev1.ClusterUpgradeControlPlaneState_builder{
+				State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
+				AcceptedTime:        timestamppb.New(time.Unix(1000, 0)),
+				StateTransitionTime: timestamppb.New(time.Unix(1100, 0)),
+			}.Build(),
+			NodeSets: []*privatev1.ClusterUpgradeNodeSetState{
+				newNodeSetState("compute", privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING),
+				newNodeSetState("gpu", privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED),
+			},
+			NodeSetsScheduledTime: timestamppb.New(time.Unix(1200, 0)),
+		}.Build()
 	}
 
 	newUpgradeCluster := func() *privatev1.Cluster {
@@ -1304,12 +1371,12 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id-4-18", Name: "4-18-0"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"},
-						Size:                  proto.Int32(3),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"}}.Build(),
+						Size:      proto.Int32(3),
 					}.Build(),
 					"gpu": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.gpu"},
-						Size:                  proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.gpu"}}.Build(),
+						Size:      proto.Int32(2),
 					}.Build(),
 				},
 			}.Build(),
@@ -1325,10 +1392,9 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 						ObservedVersion: "4.18.0", Version: &privatev1.ClusterVersionReference{Id: "version-id-4-18", Name: "4-18-0"},
 					}.Build(),
 				},
+				ActiveUpgradeAttempt: newActiveUpgradeAttempt(),
 				UpgradeHistory: []*privatev1.ClusterUpgradeHistoryEntry{
-					newScheduledNodeSetEntry("compute", privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING),
-					newScheduledNodeSetEntry("gpu", privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED),
-					newSucceededControlPlane("shared-id", "4.18.0"),
+					newAggregateEntry(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING),
 				},
 			}.Build(),
 		}.Build()
@@ -1336,13 +1402,11 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 
 	newExistingOrder := func() *osacv1alpha1.ClusterOrder {
 		return &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-upgrade",
-				Namespace: hubNamespace,
-				Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-upgrade",
+			Namespace: hubNamespace,
+			Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test-template",
@@ -1408,22 +1472,21 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 		}
 		Expect(cluster.GetStatus().GetNodeSets()["compute"].GetVersion().GetName()).To(Equal("4-18-0"))
 		Expect(cluster.GetStatus().GetNodeSets()["gpu"].GetVersion().GetName()).To(Equal("4-18-0"))
-		history := cluster.GetStatus().GetUpgradeHistory()
-		Expect(history).To(HaveLen(3))
-		Expect(history[0].GetComponent().GetNodeSetId()).To(Equal("compute"))
-		Expect(history[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
-		Expect(history[1].GetComponent().GetNodeSetId()).To(Equal("gpu"))
-		Expect(history[1].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
-		Expect(history[2].GetComponent().GetControlPlane()).NotTo(BeNil())
-		for _, entry := range history {
-			Expect(entry.GetAttemptId()).To(Equal("shared-id"))
-		}
+		active := cluster.GetStatus().GetActiveUpgradeAttempt()
+		Expect(cluster.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+		Expect(cluster.GetStatus().GetUpgradeHistory()[0].GetAttemptId()).To(Equal("shared-id"))
+		Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+		Expect(active.GetNodeSets()).To(HaveLen(2))
+		Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+		Expect(active.GetNodeSets()[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+		Expect(active.GetNodeSets()[1].GetNodeSetId()).To(Equal("gpu"))
+		Expect(active.GetNodeSets()[1].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 
 		specAfterFirstUpdate := updated.Spec
 		Expect(t.update(ctx)).To(Succeed())
 		Expect(fakeClient.Get(ctx, clnt.ObjectKeyFromObject(order), updated)).To(Succeed())
 		Expect(updated.Spec).To(Equal(specAfterFirstUpdate))
-		Expect(cluster.GetStatus().GetUpgradeHistory()).To(HaveLen(3))
+		Expect(cluster.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
 	})
 
 	It("keeps scheduled state while image resolution fails and retries after recovery", func() {
@@ -1455,10 +1518,14 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 			clusterVersionsClient: emptyVersionClient,
 			maskCalculator:        masks.NewCalculator().Build(),
 		}
+		originalActive := proto.Clone(cluster.GetStatus().GetActiveUpgradeAttempt()).(*privatev1.ClusterUpgradeAttemptState)
 
 		Expect(f.run(ctx, cluster)).To(Succeed())
 		Expect(persisted).NotTo(BeNil())
-		Expect(persisted.GetStatus().GetUpgradeHistory()).To(HaveLen(3))
+		Expect(proto.Equal(persisted.GetStatus().GetActiveUpgradeAttempt(), originalActive)).To(BeTrue())
+		Expect(persisted.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+		Expect(persisted.GetStatus().GetUpgradeHistory()[0].GetAttemptId()).To(Equal("shared-id"))
+		Expect(persisted.GetStatus().GetUpgradeHistory()[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 		Expect(persisted.GetStatus().GetNodeSets()["compute"].GetVersion().GetName()).To(Equal("4-18-0"))
 		Expect(persisted.GetStatus().GetNodeSets()["gpu"].GetVersion().GetName()).To(Equal("4-18-0"))
 		unchanged := &osacv1alpha1.ClusterOrder{}
@@ -1478,7 +1545,10 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 		Expect(fakeClient.Get(ctx, clnt.ObjectKeyFromObject(order), recovered)).To(Succeed())
 		Expect(recovered.Spec.NodeRequests[0].ReleaseImage).To(Equal("quay.io/ocp/release:4.18.0"))
 		Expect(recovered.Spec.NodeRequests[1].ReleaseImage).To(Equal("quay.io/ocp/release:4.18.0"))
-		Expect(persisted.GetStatus().GetUpgradeHistory()).To(HaveLen(3))
+		Expect(proto.Equal(persisted.GetStatus().GetActiveUpgradeAttempt(), originalActive)).To(BeTrue())
+		Expect(persisted.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+		Expect(persisted.GetStatus().GetUpgradeHistory()[0].GetAttemptId()).To(Equal("shared-id"))
+		Expect(persisted.GetStatus().GetUpgradeHistory()[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 	})
 })
 
@@ -1887,7 +1957,7 @@ func newTaskForDelete(clusterID, hubID string, hubCache controllers.HubCache) *t
 	f := &function{
 		logger:            logger,
 		hubCache:          hubCache,
-		networkingCleanup: &fakeWorkloadNetworkingCleanup{complete: true},
+		networkingCleanup: &fakeWorkloadNetworkingCleanup{complete: true, externalAccessComplete: true},
 	}
 
 	return &task{
@@ -1897,10 +1967,18 @@ func newTaskForDelete(clusterID, hubID string, hubCache controllers.HubCache) *t
 }
 
 type fakeWorkloadNetworkingCleanup struct {
-	complete   bool
-	calls      int
-	workloadID string
-	err        error
+	complete               bool
+	externalAccessComplete bool
+	calls                  int
+	externalAccessCalls    int
+	workloadID             string
+	err                    error
+}
+
+func (f *fakeWorkloadNetworkingCleanup) CleanupExternalAccess(_ context.Context, workloadID string) (bool, error) {
+	f.externalAccessCalls++
+	f.workloadID = workloadID
+	return f.externalAccessComplete, f.err
 }
 
 func (f *fakeWorkloadNetworkingCleanup) Cleanup(_ context.Context, workloadID string) (bool, error) {
@@ -1944,12 +2022,10 @@ var _ = Describe("delete", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		order := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "order-delete-id",
-				Namespace:  "test-ns",
-				Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
-				Finalizers: []string{"osac.openshift.io/baremetalworker-finalizer"},
-			},
+			Name:       "order-delete-id",
+			Namespace:  "test-ns",
+			Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
+			Finalizers: []string{"osac.openshift.io/baremetalworker-finalizer"},
 		}
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(order).Build()
 		hubCache := controllers.NewMockHubCache(ctrl)
@@ -1958,6 +2034,12 @@ var _ = Describe("delete", func() {
 			Client:    hubClient,
 		}, nil)
 		t := newTaskForDelete(clusterID, hubID, hubCache)
+		var observedNames []string
+		t.r.recordOrderActivity = func(_ context.Context, id, name string) error {
+			Expect(id).To(Equal(clusterID))
+			observedNames = append(observedNames, name)
+			return nil
+		}
 		t.cluster.GetStatus().SetKubeconfigSecret(&privatev1.SecretLocalReference{Id: "kubeconfig-id"})
 		t.cluster.GetStatus().SetPasswordSecret(&privatev1.SecretLocalReference{Id: "password-id"})
 		secretsClient := NewMockSecretsClient(ctrl)
@@ -1979,12 +2061,14 @@ var _ = Describe("delete", func() {
 		// Repeated reconciles while the order is terminating must also preserve the Secrets.
 		Expect(t.delete(ctx)).To(Succeed())
 		Expect(deleted).To(BeEmpty())
+		Expect(observedNames).To(Equal([]string{order.Name, order.Name}))
 
 		Expect(hubClient.Get(ctx, clnt.ObjectKeyFromObject(order), remaining)).To(Succeed())
 		remaining.Finalizers = nil
 		Expect(hubClient.Update(ctx, remaining)).To(Succeed())
 		Expect(t.delete(ctx)).To(Succeed())
 		Expect(deleted).To(Equal([]string{"kubeconfig-id", "password-id"}))
+		Expect(observedNames).To(Equal([]string{order.Name, order.Name, ""}))
 		Expect(hasFinalizer(t.cluster)).To(BeFalse())
 	})
 
@@ -2051,18 +2135,39 @@ var _ = Describe("delete", func() {
 	It("should retain the finalizer while automatic networking resources are terminating", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		order := &osacv1alpha1.ClusterOrder{
+			Name:       "order-delete-id",
+			Namespace:  "test-ns",
+			Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
+			Finalizers: []string{"osac.openshift.io/external-access"},
+		}
+		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(order).Build()
 		hubCache := controllers.NewMockHubCache(ctrl)
 		hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
-			Namespace: "test-ns", Client: fake.NewClientBuilder().WithScheme(scheme).Build(),
+			Namespace: "test-ns", Client: hubClient,
 		}, nil)
 		t := newTaskForDelete(clusterID, hubID, hubCache)
-		cleanup := &fakeWorkloadNetworkingCleanup{}
+		cleanup := &fakeWorkloadNetworkingCleanup{externalAccessComplete: false}
 		t.r.networkingCleanup = cleanup
+		var activeNames []string
+		t.r.recordOrderActivity = func(_ context.Context, id, name string) error {
+			Expect(id).To(Equal(clusterID))
+			Expect(cleanup.externalAccessCalls).To(BeZero(), "sync before waiting on external access")
+			activeNames = append(activeNames, name)
+			return nil
+		}
 
-		Expect(t.delete(ctx)).To(MatchError(ContainSubstring("automatic workload networking resources are still terminating")))
-		Expect(cleanup.calls).To(Equal(1))
+		err := t.delete(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(activeNames).To(Equal([]string{order.Name}))
+		Expect(cleanup.externalAccessCalls).To(Equal(1))
+		Expect(cleanup.calls).To(Equal(0), "the ClusterOrder must remain until external access is gone")
 		Expect(cleanup.workloadID).To(Equal(clusterID))
 		Expect(hasFinalizer(t.cluster)).To(BeTrue())
+		remaining := &osacv1alpha1.ClusterOrder{}
+		Expect(hubClient.Get(ctx, clnt.ObjectKeyFromObject(order), remaining)).To(Succeed())
+		Expect(remaining.DeletionTimestamp).To(BeNil())
 	})
 
 	It("should remove finalizer when hub cache returns ErrHubNotFound", func() {
@@ -2358,6 +2463,8 @@ var _ = Describe("hub persistence", func() {
 		hubsClient := controllers.NewMockHubsClient(ctrl)
 
 		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil)
 		clustersClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			DoAndReturn(func(ctx context.Context, req *privatev1.ClustersUpdateRequest, opts ...grpc.CallOption) (*privatev1.ClustersUpdateResponse, error) {
@@ -2427,6 +2534,8 @@ var _ = Describe("hub persistence", func() {
 			AnyTimes()
 
 		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil)
 		clustersClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(&privatev1.ClustersUpdateResponse{}, nil).
@@ -2641,6 +2750,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: fakeClient}, nil)
 
 		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil)
 		clustersClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			DoAndReturn(func(ctx context.Context, req *privatev1.ClustersUpdateRequest, opts ...grpc.CallOption) (*privatev1.ClustersUpdateResponse, error) {
@@ -2763,15 +2874,13 @@ var _ = Describe("ensureClusterSecrets", func() {
 
 	makeOrder := func(withRef bool) *osacv1alpha1.ClusterOrder {
 		order := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -3225,8 +3334,8 @@ var _ = Describe("ensureClusterSecrets", func() {
 	It("preserves distinct NodeSet keys sharing the same instance type", func() {
 		cluster := makeCluster(privatev1.ClusterState_CLUSTER_STATE_PROGRESSING)
 		cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
-			"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build(),
-			"batch":   privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build(),
+			"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build()}.Build(),
+			"batch":   privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build()}.Build(),
 		})
 		t := &task{r: &function{logger: logger}, cluster: cluster}
 		requests := t.prepareNodeRequests()
@@ -3244,9 +3353,9 @@ var _ = Describe("ensureClusterSecrets", func() {
 		cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{
 				Size: proto.Int32(2),
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Name: "ci-worker-bm",
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build(),
 		})
 
@@ -3269,10 +3378,9 @@ var _ = Describe("ensureClusterSecrets", func() {
 		cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{
 				Size: proto.Int32(3),
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Name: "gpu.gb200",
-				}.Build(),
-				FabricInterface: "data-0",
+				}.Build(), FabricInterface: "data-0"}.Build(),
 			}.Build(),
 		})
 
@@ -3285,7 +3393,7 @@ var _ = Describe("ensureClusterSecrets", func() {
 
 		nrs := t.prepareNodeRequests()
 		Expect(nrs).To(HaveLen(1))
-		Expect(nrs[0].FabricInterface).To(Equal("data-0"))
+		Expect(nrs[0].BareMetal.FabricInterface).To(Equal("data-0"))
 		Expect(nrs[0].BareMetal.InstanceType).To(Equal("gpu.gb200"))
 		Expect(nrs[0].NumberOfNodes).To(Equal(3))
 	})

@@ -7,6 +7,14 @@
     cluster_order: "{{ osac_job_vars.resource }}"
 
   pre_tasks:
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: ClusterOrder
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+
     - name: Write SSH keys from env vars to files
       ansible.builtin.include_role:
         name: osac.service.write_ssh_keys

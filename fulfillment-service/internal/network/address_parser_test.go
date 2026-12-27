@@ -123,6 +123,13 @@ var _ = Describe("AddressParser", func() {
 			"192.168.1.1:443",
 			false,
 		),
+		Entry("bracketed IPv6 with port", "[2001:db8::10]:8443", "[2001:db8::10]:8443", false),
+		Entry("bracketed IPv6 with default port", "[2001:db8::10]", "[2001:db8::10]:443", false),
+		Entry("bare IPv6 with default port", "2001:db8::10", "[2001:db8::10]:443", false),
+		Entry("HTTPS IPv6 URL with port", "https://[2001:db8::10]:8443", "[2001:db8::10]:8443", false),
+		Entry("HTTPS IPv6 URL with default port", "https://[2001:db8::10]", "[2001:db8::10]:443", false),
+		Entry("HTTP IPv6 URL with port", "http://[2001:db8::10]:8080", "[2001:db8::10]:8080", true),
+		Entry("HTTP IPv6 URL with default port", "http://[2001:db8::10]", "[2001:db8::10]:80", true),
 	)
 
 	DescribeTable(

@@ -10,6 +10,7 @@ interface ExampleResource {
     tenant: string;
   };
   spec?: {
+    architecture: number[];
     enabled: boolean;
     guestOsFamily: number;
     replicas: number;
@@ -27,10 +28,22 @@ describe('cel', () => {
     );
   });
 
+  it('checks whether a resource field is present', () => {
+    expect(cel<ExampleResource>((filter) => filter.has('metadata.name'))).toBe(
+      'has(this.metadata.name)',
+    );
+    expect(cel<ExampleResource>((filter) => filter.notHas('metadata.name'))).toBe(
+      '!has(this.metadata.name)',
+    );
+  });
+
   it('escapes string literals and converts fields to snake_case', () => {
     expect(cel<ExampleResource>((filter) => filter.field('metadata.name').contains('a"b\\c'))).toBe(
       'this.metadata.name.contains("a\\"b\\\\c")',
     );
+    expect(
+      cel<ExampleResource>((filter) => filter.field('metadata.name').notStartsWith('prod')),
+    ).toBe('!this.metadata.name.startsWith("prod")');
     expect(
       cel<ExampleResource>((filter) =>
         filter.field('spec.tags').someEqualsAny(['control-plane', 'gpu']),
@@ -70,6 +83,32 @@ describe('cel', () => {
     expect(cel<ExampleResource>((filter) => filter.or())).toBe('false');
     expect(cel<ExampleResource>((filter) => filter.field('spec.tags').someEqualsAny([]))).toBe(
       'false',
+    );
+    expect(cel<ExampleResource>((filter) => filter.field('spec.tags').someIn([]))).toBe('false');
+  });
+
+  it('emits membership expressions for repeated scalar and enum fields', () => {
+    expect(cel<ExampleResource>((filter) => filter.field('spec.architecture').valueIn(1))).toBe(
+      '1 in this.spec.architecture',
+    );
+    expect(
+      cel<ExampleResource>((filter) => filter.field('spec.tags').someIn(['control-plane', 'gpu'])),
+    ).toBe('("control-plane" in this.spec.tags || "gpu" in this.spec.tags)');
+    expect(cel<ExampleResource>((filter) => filter.field('spec.architecture').someIn([1, 2]))).toBe(
+      '(1 in this.spec.architecture || 2 in this.spec.architecture)',
+    );
+  });
+
+  it('parenthesizes the membership chain so and-composition cannot regroup it', () => {
+    expect(
+      cel<ExampleResource>((filter) =>
+        filter.and(
+          filter.field('metadata.name').contains('fedora'),
+          filter.field('spec.architecture').someIn([1, 2]),
+        ),
+      ),
+    ).toBe(
+      'this.metadata.name.contains("fedora") && (1 in this.spec.architecture || 2 in this.spec.architecture)',
     );
   });
 

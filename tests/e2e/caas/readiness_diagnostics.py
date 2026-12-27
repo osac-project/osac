@@ -138,7 +138,7 @@ def snapshot_cluster_readiness(k8s: K8sClient, name: str) -> list[str]:
         owned_pools = [
             item
             for item in node_pools
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == name
+            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == name
         ]
         desired = sum(
             item.get("spec", {}).get("replicas", 0)
@@ -158,7 +158,7 @@ def snapshot_cluster_readiness(k8s: K8sClient, name: str) -> list[str]:
         for agent in agents:
             labels = agent.get("metadata", {}).get("labels", {})
             if (
-                labels.get("osac.openshift.io/clusterorder") != name
+                labels.get("osac.openshift.io/cluster-order") != name
                 and labels.get("infraenvs.agent-install.openshift.io") != f"{name}-infraenv"
             ):
                 continue

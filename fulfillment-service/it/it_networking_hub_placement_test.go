@@ -22,6 +22,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -46,7 +47,7 @@ import (
 // This fixture gives the Hub cache two valid entries with distinct target
 // namespaces on the component test cluster. It exercises canonical Hub entry
 // and namespace routing; it does not model isolation between separate clusters.
-var _ = Describe("Canonical networking Hub cache-entry routing", func() {
+var _ = Describe("Canonical networking Hub cache-entry routing", Label("area:networking"), func() {
 	It("places all networking CR families on the canonical Hub when an alternate Hub is available", func(ctx context.Context) {
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "ExternalIP, ExternalIPAttachment and NATGateway placement")
 		hubsClient := privatev1.NewHubsClient(tool.InternalView().AdminConn())
@@ -221,7 +222,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 					Id:       ipID,
 					Metadata: publicv1.Metadata_builder{Name: ipID}.Build(),
 					Spec: publicv1.ExternalIPSpec_builder{
-						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID}.Build(),
+						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -268,7 +269,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-hub-a-cluster-%s", uuid.New()[24:])}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(instanceTypeID, 1),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -290,7 +291,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-hub-a-cluster-%s", uuid.New()[24:])}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(instanceTypeID, 1),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -442,7 +443,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 				Id:       crossHubClusterID,
 				Metadata: publicv1.Metadata_builder{Name: crossHubClusterID}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(instanceTypeID, 1),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -471,20 +472,20 @@ func createValidRoutingHub(ctx context.Context, hubsClient privatev1.HubsClient,
 	serviceAccountName := "networking-routing-test"
 	clusterRoleName := fmt.Sprintf("%s-tenant-sync", hubID)
 	Expect(tool.KubeClient().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		Name: namespace,
 	})).To(Succeed())
 	DeferCleanup(func(cleanupCtx context.Context) {
 		_, _ = hubsClient.Delete(cleanupCtx, privatev1.HubsDeleteRequest_builder{Id: hubID}.Build())
 		for _, object := range []crclient.Object{
-			&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: clusterRoleName}},
-			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: clusterRoleName}},
+			&rbacv1.ClusterRoleBinding{Name: clusterRoleName},
+			&rbacv1.ClusterRole{Name: clusterRoleName},
 		} {
 			deleteErr := tool.KubeClient().Delete(cleanupCtx, object)
 			if deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
 				Expect(deleteErr).ToNot(HaveOccurred())
 			}
 		}
-		deleteErr := tool.KubeClient().Delete(cleanupCtx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})
+		deleteErr := tool.KubeClient().Delete(cleanupCtx, &corev1.Namespace{Name: namespace})
 		if deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
 			Expect(deleteErr).ToNot(HaveOccurred())
 		}
@@ -496,10 +497,10 @@ func createValidRoutingHub(ctx context.Context, hubsClient privatev1.HubsClient,
 	})
 
 	Expect(tool.KubeClient().Create(ctx, &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName, Namespace: namespace},
+		Name: serviceAccountName, Namespace: namespace,
 	})).To(Succeed())
 	Expect(tool.KubeClient().Create(ctx, &rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName, Namespace: namespace},
+		Name: serviceAccountName, Namespace: namespace,
 		Rules: []rbacv1.PolicyRule{{
 			APIGroups: []string{osacv1alpha1.GroupVersion.Group},
 			Resources: []string{
@@ -516,7 +517,7 @@ func createValidRoutingHub(ctx context.Context, hubsClient privatev1.HubsClient,
 		}},
 	})).To(Succeed())
 	Expect(tool.KubeClient().Create(ctx, &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName, Namespace: namespace},
+		Name: serviceAccountName, Namespace: namespace,
 		RoleRef: rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     "Role",
@@ -529,7 +530,7 @@ func createValidRoutingHub(ctx context.Context, hubsClient privatev1.HubsClient,
 		}},
 	})).To(Succeed())
 	Expect(tool.KubeClient().Create(ctx, &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: clusterRoleName},
+		Name: clusterRoleName,
 		Rules: []rbacv1.PolicyRule{
 			{
 				APIGroups: []string{osacv1alpha1.GroupVersion.Group},
@@ -544,7 +545,7 @@ func createValidRoutingHub(ctx context.Context, hubsClient privatev1.HubsClient,
 		},
 	})).To(Succeed())
 	Expect(tool.KubeClient().Create(ctx, &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: clusterRoleName},
+		Name: clusterRoleName,
 		RoleRef: rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     "ClusterRole",

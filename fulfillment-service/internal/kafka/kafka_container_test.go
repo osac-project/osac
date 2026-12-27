@@ -57,4 +57,20 @@ var _ = Describe("Container", func() {
 		_, err = client.Topics()
 		Expect(err).ToNot(HaveOccurred())
 	})
+
+	It("Fails fast when the container launcher exits during startup", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+
+		// A tool that exits immediately for every command simulates a launcher that dies before the container is
+		// created, for example because the image can't be pulled or the published port is taken. Startup must report
+		// that instead of waiting for its full context.
+		container, err := NewContainer().
+			SetLogger(logger).
+			SetTool("false").
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		err = container.Start(ctx)
+		Expect(err).To(MatchError(ContainSubstring("kafka container exited during startup")))
+	})
 })

@@ -25,8 +25,6 @@ const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistory
         return { text: t('In progress'), status: 'progressing' };
       case ClusterUpgradeState.SUCCEEDED:
         return { text: t('Succeeded'), status: 'ready' };
-      case ClusterUpgradeState.FAILED:
-        return { text: t('Failed'), status: 'failed' };
       case ClusterUpgradeState.TIMED_OUT:
         return {
           text: t('Timed out'),
@@ -44,7 +42,7 @@ const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistory
       <ModalHeader title={t('Upgrade history')} labelId="cluster-upgrade-history-title" />
       <ModalBody>
         {attempts.length === 0 ? (
-          <Content component="p">{t('No control plane upgrades have been recorded.')}</Content>
+          <Content component="p">{t('No cluster upgrades have been recorded.')}</Content>
         ) : (
           <Table aria-label={t('Upgrade history')} variant="compact">
             <Thead>
@@ -58,9 +56,7 @@ const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistory
             </Thead>
             <Tbody>
               {attempts.map((attempt, index) => {
-                const completed =
-                  attempt.state === ClusterUpgradeState.SUCCEEDED ||
-                  attempt.state === ClusterUpgradeState.FAILED;
+                const completed = attempt.state === ClusterUpgradeState.SUCCEEDED;
                 return (
                   <Tr key={index}>
                     <Td dataLabel={t('Upgrade')}>

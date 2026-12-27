@@ -1,11 +1,16 @@
 name: Build bare-metal-fulfillment-operator image
 
 # On a pull request or in the merge queue ci.yml calls this (job build-bare-metal-fulfillment-operator)
-# when the component changes: the unit tests, then an image build that is not
-# pushed. On main it tests, builds, pushes and signs the image.
+# when the component changes. CI can reuse the BMF integration image build.
+# On main this workflow tests, builds, pushes and signs the image.
 
 on:  # yamllint disable-line rule:truthy
   workflow_call:
+    inputs:
+      build_image:
+        description: Build the BMF image when the integration workflow is not building it
+        type: boolean
+        default: true
   workflow_dispatch:
   push:
     branches:
@@ -38,15 +43,30 @@ jobs:
         with:
           go-version-file: 'bare-metal-fulfillment-operator/go.mod'
       - name: Install kind
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+      - name: Install ginkgo
+        env:
+          GODEBUG: http2client=0
+        run: go install github.com/onsi/ginkgo/v2/ginkgo@v2.33.1  # keep in sync with bare-metal-fulfillment-operator/go.mod's github.com/onsi/ginkgo/v2 version
+      # ginkgo runs every package (plain Go tests too) and the quarantine gate lets the job pass when the only failed
+      # specs are those of the quarantine list of osac-test-infra (see .github/CI.md). --keep-going reaches every suite after a failure.
       - name: Run unit tests
         working-directory: bare-metal-fulfillment-operator
-        run: make test
+        env:
+          GO_TEST: >-
+            python3 "${{ github.workspace }}/.github/scripts/quarantine_gate.py"
+            --suite go-unit:bare-metal-fulfillment-operator --
+            ginkgo run -r --keep-going --no-color --skip-package=test/integration
+            --junit-report="${{ runner.temp }}/junit-bare-metal-fulfillment-operator.xml"
+        run: make test GO_TEST="${GO_TEST}"
 
   build:
     needs: test
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || inputs.build_image
     runs-on: ubuntu-latest
     permissions:
       contents: read

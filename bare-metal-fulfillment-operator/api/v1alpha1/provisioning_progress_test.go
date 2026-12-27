@@ -140,6 +140,13 @@ var _ = Describe("DeriveProvisioningProgress", func() {
 				condFalse(HostConditionNetworkHandoffComplete, HostConditionReasonPoweringOn),
 			},
 			ProvisioningProgress{State: StateInProgress, Step: StepNetworkSetupHandoff}),
+		Entry("NetworkAttachmentsReady False+NetworkDetaching -> cleanup pending, not failed",
+			[]metav1.Condition{
+				condTrue(HostConditionAllocated),
+				condTrue(HostConditionProvisionTemplateComplete),
+				condFalse(HostConditionNetworkAttachmentsReady, HostConditionReasonNetworkDetaching),
+			},
+			ProvisioningProgress{State: StateInProgress, Step: StepNetworkSetupAttachment}),
 		Entry("IPDiscoveryComplete False+LeasePending -> lease pending, not failed",
 			[]metav1.Condition{
 				condTrue(HostConditionAllocated),
@@ -241,6 +248,12 @@ var _ = Describe("DeriveProvisioningProgress", func() {
 		Entry("Allocated False+Retrying -> generic host allocation failure",
 			[]metav1.Condition{condFalse(HostConditionAllocated, HostConditionReasonRetrying)},
 			ProvisioningProgress{State: StateFailed, Step: StepHostAllocation, Failure: FailureHostAllocation}),
+		Entry("Allocated False+SecureBootEnforcementUnsupported -> Secure Boot enforcement failure",
+			[]metav1.Condition{condFalse(HostConditionAllocated, HostConditionReasonSecureBootEnforcementUnsupported)},
+			ProvisioningProgress{State: StateFailed, Step: StepHostAllocation, Failure: FailureSecureBootEnforcement}),
+		Entry("Allocated False+SecureBootUnsupported -> Secure Boot enforcement failure",
+			[]metav1.Condition{condFalse(HostConditionAllocated, HostConditionReasonSecureBootUnsupported)},
+			ProvisioningProgress{State: StateFailed, Step: StepHostAllocation, Failure: FailureSecureBootEnforcement}),
 		Entry("ProvisionTemplateComplete False+TemplateFailed -> provision job failure",
 			[]metav1.Condition{
 				condTrue(HostConditionAllocated),

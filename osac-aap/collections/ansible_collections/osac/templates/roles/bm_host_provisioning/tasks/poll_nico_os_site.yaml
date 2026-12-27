@@ -1,0 +1,51 @@
+---
+- name: Check the Operating System site association
+  when: not nico_os_poll_finished
+  block:
+    - name: Wait before checking the Operating System site again
+      ansible.builtin.wait_for:
+        timeout: "{{ nico_os_sync_delay }}"
+      when:
+        - nico_os_poll_attempt > 0
+        - nico_os_sync_delay | int > 0
+
+    - name: List Operating Systems at the Machine's site
+      ansible.builtin.include_tasks: read_nico_list.yaml
+      vars:
+        nico_list_url: >-
+          {{ nico_os_definitions_url }}?{{ {
+            'query': nico_os_name,
+            'siteId': nico_os_site_id,
+            'orderBy': 'NAME_ASC'
+          } | urlencode }}
+        nico_list_headers: "{{ nico_os_headers }}"
+        nico_list_timeout: 10
+
+    - name: Read the selected Operating System's site association
+      vars:
+        nico_os_polled: "{{ nico_list_items | selectattr('id', 'equalto', nico_os_candidate.id) | first | default({}) }}"
+      ansible.builtin.set_fact:
+        nico_os_target_associations: >-
+          {{ nico_os_polled.siteAssociations | default([], true) | selectattr('site.id', 'equalto', nico_os_site_id) | list }}
+        nico_os_poll_failure: {}
+
+  rescue:
+    - name: Classify the failed Operating System site poll
+      vars:
+        nico_os_poll_failed_statuses: >-
+          {{ ansible_failed_result.results | default([ansible_failed_result])
+             | selectattr('failed', 'defined') | selectattr('failed')
+             | map(attribute='status', default=0) | map('int') | list }}
+        nico_os_poll_permanent_statuses: >-
+          {{ nico_os_poll_failed_statuses | reject('in', [-1, 429] + (range(500, 600) | list)) | list }}
+      ansible.builtin.set_fact:
+        nico_os_target_associations: []
+        nico_os_poll_failure:
+          task: "{{ ansible_failed_task.name }}"
+          status: "{{ (nico_os_poll_permanent_statuses or nico_os_poll_failed_statuses) | first | default(0) }}"
+          retryable: "{{ nico_os_poll_failed_statuses | length > 0 and nico_os_poll_permanent_statuses | length == 0 }}"
+
+    - name: Stop polling after a permanent failure
+      ansible.builtin.fail:
+        msg: Permanent failure while reading the Operating System site association
+      when: not nico_os_poll_failure.retryable

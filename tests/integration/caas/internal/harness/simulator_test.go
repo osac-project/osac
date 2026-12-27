@@ -17,7 +17,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -27,7 +26,7 @@ import (
 // testSimulatorDeployment builds the single-writer Deployment checked during suite setup.
 func testSimulatorDeployment() *appsv1.Deployment {
 	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: simulatorDeployment, Namespace: "osac", UID: "deployment", Generation: 1},
+		Name: simulatorDeployment, Namespace: "osac", UID: "deployment", Generation: 1,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: new(int32(1)),
 			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
@@ -110,9 +109,7 @@ var _ = Describe("Simulator readiness wait", func() {
 			ObservedGeneration: deployment.Generation, Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1,
 		}
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "osac", Name: "simulator", Labels: map[string]string{"app": simulatorDeployment},
-			},
+			Namespace: "osac", Name: "simulator", Labels: map[string]string{"app": simulatorDeployment},
 			Status: corev1.PodStatus{Conditions: []corev1.PodCondition{
 				{Type: corev1.PodReady, Status: corev1.ConditionTrue},
 			}},

@@ -7,6 +7,8 @@ global:
   osacDeploymentId: "ci/osac"
   fulfillmentTrust:
     enabled: false
+  quota:
+    enabled: true
   networking:
     provisioningEnabled: false
     fabricManager: agentless_net
@@ -224,7 +226,9 @@ clusterVersions:
     default: true
     diskImage:
       name: rhcos-4-22
-      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+      sourceType: SOURCE_TYPE_HTTP_URL
+      sourceRef: https://quay.io/v2/osac-project/rhcos/blobs/sha256:40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73
+      sha256Digest: 40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73
 
 # --- Hub Access ---
 hubAccess:
@@ -232,6 +236,10 @@ hubAccess:
 
 # --- Metering ---
 metering:
+  # Bill a heartbeat round every 5s instead of the 60s default, so E2E
+  # assertions wait seconds for the next round, not minutes.
+  heartbeat:
+    interval: "5s"
   echoAdapter:
     enabled: true
     image:

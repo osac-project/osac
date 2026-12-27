@@ -23,20 +23,15 @@ import (
 
 // recordObservedClusterVersions stores live versions on ClusterOrder status.
 // Missing or ambiguous observations leave the last known values unchanged.
+// A selected NodePool's reported version is independent of its replica count.
 func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
-	hc *hypershiftv1beta1.HostedCluster, pools []hypershiftv1beta1.NodePool) {
+	hc *hypershiftv1beta1.HostedCluster, hcp *hypershiftv1beta1.HostedControlPlane,
+	pools []hypershiftv1beta1.NodePool) {
 	if hc == nil || hc.Labels[osacClusterOrderNameLabel] != order.Name {
 		return
 	}
-	if hc.Status.Version != nil {
-		for _, entry := range hc.Status.Version.History {
-			if entry.State == configv1.CompletedUpdate {
-				if entry.Version != "" {
-					order.Status.ObservedVersion = entry.Version
-				}
-				break
-			}
-		}
+	if version, current := hostedClusterVersionBaseline(hc, hcp); current {
+		order.Status.ObservedVersion = version
 	}
 
 	requested := make(map[string]bool, len(order.Spec.NodeRequests))
@@ -46,7 +41,7 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 	statusByNodeSet := make(map[string]*ckv1alpha1.NodeRequestStatus, len(order.Status.NodeRequests))
 	for i := range order.Status.NodeRequests {
 		status := &order.Status.NodeRequests[i]
-		if requested[status.NodeSet] && status.NumberOfNodes > 0 {
+		if requested[status.NodeSet] {
 			statusByNodeSet[status.NodeSet] = status
 		}
 	}
@@ -67,15 +62,34 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 			ambiguous[name] = true
 		}
 		seen[name] = true
-		if pool.Status.Replicas > 0 {
-			selected[name] = pool.Status.Version
-		}
+		selected[name] = pool.Status.Version
 	}
 	for name, version := range selected {
 		if !ambiguous[name] && version != "" {
 			statusByNodeSet[name].ObservedVersion = version
 		}
 	}
+}
+
+// hostedClusterVersionBaseline reports the semver only when both newest version
+// histories are completed, agree, and are current for their freshness domains.
+// ControlPlaneVersion uses the HostedControlPlane generation. The guest Version
+// ObservedGeneration belongs to the guest ClusterVersion, so it is not compared
+// with the HostedCluster generation; callers require current HostedCluster
+// conditions in addition to this completed, matching history.
+func hostedClusterVersionBaseline(hc *hypershiftv1beta1.HostedCluster,
+	hcp *hypershiftv1beta1.HostedControlPlane) (string, bool) {
+	if hc == nil || hcp == nil || hc.Status.Version == nil ||
+		hc.Status.ControlPlaneVersion.ObservedGeneration < hcp.Generation {
+		return "", false
+	}
+	controlPlane := controlPlaneVersionAtState(
+		&hc.Status.ControlPlaneVersion, configv1.CompletedUpdate)
+	guest := versionAtState(hc.Status.Version, configv1.CompletedUpdate)
+	if controlPlane == "" || controlPlane != guest {
+		return "", false
+	}
+	return controlPlane, true
 }
 
 // syncClusterOrderObservedVersions copies the order's live observations to the
@@ -90,7 +104,7 @@ func syncClusterOrderObservedVersions(order *ckv1alpha1.ClusterOrder, remote *pr
 		requested[request.NodeSet] = true
 	}
 	for _, request := range order.Status.NodeRequests {
-		if request.ObservedVersion == "" || request.NumberOfNodes <= 0 ||
+		if request.ObservedVersion == "" ||
 			!requested[request.NodeSet] ||
 			remote.GetSpec().GetNodeSets()[request.NodeSet] == nil {
 			continue

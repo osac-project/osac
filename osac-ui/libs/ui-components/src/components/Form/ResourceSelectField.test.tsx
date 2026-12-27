@@ -29,6 +29,7 @@ const renderSelect = ({
   filterItems,
   formatOptionLabel,
   getOptionDescription,
+  getItemDisabledReason,
   initialValue = emptyResourceSelectValue(),
   labelHelp,
   tenants = [makeTenant('only-1', 'Only tenant')],
@@ -39,6 +40,7 @@ const renderSelect = ({
   filterItems?: (item: ResourceListItem) => boolean;
   formatOptionLabel?: (item: ResourceListItem) => string;
   getOptionDescription?: (item: ResourceListItem) => string | undefined;
+  getItemDisabledReason?: (item: ResourceListItem) => string | undefined;
   initialValue?: ResourceSelectValue;
   labelHelp?: ReactElement;
   tenants?: Tenant[];
@@ -69,6 +71,7 @@ const renderSelect = ({
             filterItems={filterItems}
             formatOptionLabel={formatOptionLabel}
             getOptionDescription={getOptionDescription}
+            getItemDisabledReason={getItemDisabledReason}
             createOption={createOption}
             labelHelp={labelHelp}
             placeholder="Select a tenant"
@@ -149,6 +152,19 @@ describe('ResourceSelectField', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox')).toHaveValue('Only tenant');
     });
+  });
+
+  it('does not auto-select the only resource when it is disabled', async () => {
+    renderSelect({
+      autoSelectSingleOption: true,
+      getItemDisabledReason: () => 'Not compatible',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^Tenant/)).not.toBeDisabled();
+    });
+    expect(screen.getByLabelText('formik-value')).toHaveTextContent('{"id":"","name":""}');
+    expect(screen.getByRole('combobox')).toHaveValue('');
   });
 
   it('does not auto-select when multiple resources are listed', async () => {
@@ -268,7 +284,7 @@ describe('ResourceSelectField', () => {
     expect(screen.getByRole('combobox')).toHaveValue('globex (custom)');
   });
 
-  it('renders option details provided by the caller', async () => {
+  it('renders option details as a PatternFly description under the label', async () => {
     const { user } = renderSelect({
       tenants: [makeTenant('t-1', 'acme'), makeTenant('t-2', 'globex')],
       getOptionDescription: (item) => `ID: ${item.id}`,
@@ -276,9 +292,12 @@ describe('ResourceSelectField', () => {
 
     await waitFor(() => expect(screen.getByLabelText(/^Tenant/)).not.toBeDisabled());
     await user.click(screen.getByLabelText(/^Tenant/));
-    await user.click(screen.getByRole('option', { name: 'globex · ID: t-2' }));
+    const option = await screen.findByRole('option', { name: /globex/ });
+    expect(option.querySelector('.pf-v6-c-menu__item-description')).toHaveTextContent('ID: t-2');
+    await user.click(option);
 
-    expect(screen.getByRole('combobox')).toHaveValue('globex · ID: t-2');
+    // Closed toggle shows the label only, not the description.
+    expect(screen.getByRole('combobox')).toHaveValue('globex');
   });
 
   it('keeps distinct ids for the typeahead select and toggle', async () => {

@@ -30,6 +30,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("User data secret validation", func() {
@@ -169,9 +170,67 @@ var _ = Describe("User data secret validation", func() {
 		Entry("compute name-only reference", false, true, false),
 		Entry("bare-metal ID-only reference", true, false, false),
 		Entry("bare-metal name-only reference", true, true, false),
-		Entry("compute name resolving to another ID", false, true, true),
 		Entry("bare-metal name resolving to another ID", true, true, true),
 	)
+
+	It("rejects a name-only Compute reference whose stored Secret no longer exists", func() {
+		secret := createSecret(map[string][]byte{userDataSecretDataKey: []byte("#cloud-config")})
+		server, err := NewPrivateComputeInstancesServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		created, err := server.generic.dao.Create().SetObject(privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Name: "instance", Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				UserDataSource: privatev1.UserDataSource_builder{
+					Secret: privatev1.SecretLocalReference_builder{
+						Id:   "previous-secret-id",
+						Name: secret.GetMetadata().GetName(),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+			Object: privatev1.ComputeInstance_builder{
+				Id: created.GetObject().GetId(),
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					UserDataSource: privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{
+							Name: secret.GetMetadata().GetName(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
+		}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring(
+			"there is no secret with identifier or name 'previous-secret-id'"))
+	})
+
+	It("pins a name-only Compute reference to the stored Secret identity", func() {
+		current := privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Name: "instance", Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				UserDataSource: privatev1.UserDataSource_builder{
+					Secret: privatev1.SecretLocalReference_builder{Id: "stored-id", Name: "userdata-name"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		candidate := privatev1.ComputeInstance_builder{
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				UserDataSource: privatev1.UserDataSource_builder{
+					Secret: privatev1.SecretLocalReference_builder{Name: "userdata-name"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		mask := &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}}
+		Expect(validateComputeUserDataImmutability(current, candidate, mask)).To(Succeed())
+		pinned := candidate.GetSpec().GetUserDataSource().GetSecret()
+		Expect(pinned.GetId()).To(Equal("stored-id"))
+		Expect(pinned.GetName()).To(Equal("userdata-name"))
+	})
 
 	It("validates catalog Secret references while deferring their content format", func() {
 		secret := createSecret(map[string][]byte{userDataSecretDataKey: []byte("#cloud-config")})
@@ -179,12 +238,12 @@ var _ = Describe("User data secret validation", func() {
 			Secret: privatev1.SecretLocalReference_builder{Name: secret.GetMetadata().GetName()}.Build(),
 		}.Build()
 		policy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
-		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD)).To(Succeed())
+		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(Succeed())
 		Expect(source.GetSecret().GetId()).To(Equal(secret.GetId()))
 		Expect(source.GetSecret().GetName()).To(Equal(secret.GetMetadata().GetName()))
 
 		source.SetSecret(privatev1.SecretLocalReference_builder{Id: "missing-secret"}.Build())
-		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD)).To(HaveOccurred())
+		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(HaveOccurred())
 	})
 
 	It("resolves id-only and name-only references to canonical id and name", func() {
@@ -317,17 +376,67 @@ var _ = Describe("User data secret validation", func() {
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Internal))
 	})
 
-	It("rejects a user data source without a selected branch", func() {
+	DescribeTable("accepts empty user data in instance and catalog messages", func(object proto.Message) {
 		server, err := NewPrivateComputeInstancesServer().SetLogger(logger).
 			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
-		Expect(err).ToNot(HaveOccurred())
-		for _, spec := range []proto.Message{
-			privatev1.ComputeInstanceSpec_builder{UserDataSource: &privatev1.UserDataSource{}}.Build(),
-			privatev1.BareMetalInstanceSpec_builder{UserDataSource: &privatev1.UserDataSource{}}.Build(),
-		} {
-			Expect(server.generic.validator.Validate(spec)).To(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(server.generic.validator.Validate(object)).To(Succeed())
+	},
+		Entry("VM explicit none", privatev1.ComputeInstanceSpec_builder{UserDataSource: &privatev1.UserDataSource{}}.Build()),
+		Entry("public VM explicit none", publicv1.ComputeInstanceSpec_builder{UserDataSource: &publicv1.UserDataSource{}}.Build()),
+		Entry("bare metal explicit none", privatev1.BareMetalInstanceSpec_builder{UserDataSource: &privatev1.UserDataSource{}}.Build()),
+		Entry("public bare metal explicit none", publicv1.BareMetalInstanceSpec_builder{UserDataSource: &publicv1.UserDataSource{}}.Build()),
+		Entry("empty locked catalog source", privatev1.UserDataSourceFieldPolicy_builder{Locked: &privatev1.UserDataSource{}}.Build()),
+		Entry("public empty locked catalog source", publicv1.UserDataSourceFieldPolicy_builder{Locked: &publicv1.UserDataSource{}}.Build()),
+		Entry("empty catalog default", privatev1.EditableUserDataSourceField_builder{DefaultValue: &privatev1.UserDataSource{}}.Build()),
+		Entry("public empty catalog default", publicv1.EditableUserDataSourceField_builder{DefaultValue: &publicv1.UserDataSource{}}.Build()),
+	)
+
+	DescribeTable("allows replacing inline user data with explicit none on update", func(mask *fieldmaskpb.FieldMask) {
+		server, err := NewPrivateComputeInstancesServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		By("providing an instance type for whole-object and parent-spec updates")
+		instanceType, err := server.instanceTypesDao.Create().SetObject(privatev1.InstanceType_builder{
+			Metadata: privatev1.Metadata_builder{Name: "inline-instance-type", Tenant: testTenant}.Build(),
+			Spec: privatev1.InstanceTypeSpec_builder{
+				Vcpus: 2, MemoryGib: 4, State: privatev1.InstanceTypeState_INSTANCE_TYPE_STATE_ACTIVE,
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		By("storing an instance with inline user data")
+		created, err := server.generic.dao.Create().SetObject(privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Name: "inline-instance", Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				InstanceType:   privatev1.InstanceTypeReference_builder{Id: instanceType.GetObject().GetId()}.Build(),
+				UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		By("replacing inline data with an empty source through the selected update mask")
+		updated := proto.Clone(created.GetObject()).(*privatev1.ComputeInstance)
+		updated.GetSpec().SetUserDataSource(&privatev1.UserDataSource{})
+		response, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+			Object:     updated,
+			UpdateMask: mask,
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		By("verifying the empty source is returned and persisted")
+		stored, err := server.generic.dao.Get().SetId(created.GetObject().GetId()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		for _, instance := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+			source := instance.GetSpec().GetUserDataSource()
+			Expect(source).NotTo(BeNil())
+			Expect(source.HasInline()).To(BeFalse())
+			Expect(source.HasSecret()).To(BeFalse())
+			Expect(instance.GetSpec().GetInstanceType().GetId()).To(Equal(instanceType.GetObject().GetId()))
 		}
-	})
+	},
+		Entry("whole-object replacement", nil),
+		Entry("parent spec", &fieldmaskpb.FieldMask{Paths: []string{"spec"}}),
+		Entry("exact source", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}}),
+		Entry("inline child", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.inline"}}),
+	)
 
 	It("allows Compute inline user data to migrate atomically to a Secret reference", func() {
 		server, err := NewPrivateComputeInstancesServer().SetLogger(logger).
@@ -348,7 +457,6 @@ var _ = Describe("User data secret validation", func() {
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
 		}.Build()
-		Expect(server.validateAndResolveUserDataSecret(ctx, request.GetObject().GetSpec(), false)).To(Succeed())
 		candidate := proto.Clone(created.GetObject()).(*privatev1.ComputeInstance)
 		candidate.GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{Secret: request.GetObject().GetSpec().GetUserDataSource().GetSecret()}.Build())
 		Expect(validateComputeInstanceImmutability(

@@ -20,7 +20,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
-	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,14 +60,36 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		return hc
 	}
 
+	newHostedControlPlane := func(name string) *hypershiftv1beta1.HostedControlPlane {
+		namespace := orderNamespace + "-" + name
+		Expect(k8sClient.Create(context.Background(), &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+		hcp := &hypershiftv1beta1.HostedControlPlane{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: hypershiftv1beta1.HostedControlPlaneSpec{
+				ReleaseImage: "quay.io/openshift-release-dev/ocp-release:4.22.1",
+			},
+		}
+		Expect(k8sClient.Create(context.Background(), hcp)).To(Succeed())
+		return hcp
+	}
+
 	setHostedClusterHistory := func(name, field string, history []interface{}) {
 		hc := newHostedCluster(name, orderName)
 		Expect(k8sClient.Get(context.Background(), types.NamespacedName{
 			Name: name, Namespace: orderNamespace,
 		}, hc)).To(Succeed())
-		Expect(unstructured.SetNestedMap(hc.Object, map[string]interface{}{
-			"history": history,
-		}, "status", field)).To(Succeed())
+		status := map[string]interface{}{
+			"history":            history,
+			"observedGeneration": int64(1),
+		}
+		if len(history) > 0 {
+			if entry, ok := history[0].(map[string]interface{}); ok {
+				status["desired"] = map[string]interface{}{"version": entry["version"]}
+			}
+		}
+		Expect(unstructured.SetNestedMap(hc.Object, status, "status", field)).To(Succeed())
 		Expect(k8sClient.Status().Update(context.Background(), hc)).To(Succeed())
 	}
 
@@ -149,9 +170,9 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		spec := &privatev1.ClusterSpec{}
 		spec.SetNodeSets(map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Name: "bm.large",
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build(),
 		})
 		mockClient = &mockClustersClient{
@@ -199,13 +220,12 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 
 	It("updates the selected live versions without an upgrade attempt", func() {
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
-			map[string]interface{}{"version": "4.22.2", "state": "Partial"},
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
-			map[string]interface{}{"version": "4.22.0", "state": "Completed"},
 		})
 		setHostedClusterHistory(hcName, "controlPlaneVersion", []interface{}{
-			map[string]interface{}{"version": "4.22.9", "state": "Completed"},
+			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
 		newPool("workers-pool", orderName, "workers", "4.22.1")
 
@@ -229,7 +249,11 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 	It("feeds persisted ClusterOrder versions after the live resource disappears", func() {
 		hc := newHostedCluster(hcName, orderName)
 		Expect(k8sClient.Create(context.Background(), hc)).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
+			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
+		})
+		setHostedClusterHistory(hcName, "controlPlaneVersion", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
 		newPool("workers-pool", orderName, "workers", "4.22.1")
@@ -247,6 +271,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.0"))
 
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Partial"},
 		})
@@ -277,24 +302,33 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 
 	It("refreshes live versions without advancing an active attempt", func() {
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
+			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
+		})
+		setHostedClusterHistory(hcName, "controlPlaneVersion", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
 		newPool("workers-pool", orderName, "workers", "4.22.1")
 		remote := mockClient.getResponse.GetObject()
 		remote.GetStatus().SetUpgradeAttemptId("attempt-id")
-		component := &privatev1.ClusterUpgradeComponent{}
-		component.SetControlPlane(&emptypb.Empty{})
 		entry := privatev1.ClusterUpgradeHistoryEntry_builder{
-			AttemptId: "attempt-id", Component: component, TargetVersion: "4.22.2",
+			AttemptId: "attempt-id", TargetVersion: "4.22.2",
 			State:        privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
 			AcceptedTime: timestamppb.New(time.Now()),
 		}.Build()
+		active := privatev1.ClusterUpgradeAttemptState_builder{
+			ControlPlane: privatev1.ClusterUpgradeControlPlaneState_builder{
+				State: privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
+			}.Build(),
+		}.Build()
 		remote.GetStatus().SetUpgradeHistory([]*privatev1.ClusterUpgradeHistoryEntry{entry})
+		remote.GetStatus().SetActiveUpgradeAttempt(active)
 
 		reconcileOnce()
 		Expect(remote.GetStatus().GetObservedVersion()).To(Equal("4.22.1"))
 		Expect(remote.GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.1"))
+		Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
 		Expect(entry.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
 		Expect(entry.GetTargetVersion()).To(Equal("4.22.2"))
 	})
@@ -310,7 +344,66 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.0"))
 	})
 
-	It("waits for positive replicas before updating a node-set version", func() {
+	DescribeTable("refreshes an existing node-set version with zero reported replicas",
+		func(version string) {
+			Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+			pool := newPool("workers-pool", orderName, "workers", "4.22.0")
+			reconcileOnce()
+
+			pool.Status.Replicas = 0
+			pool.Status.Version = version
+			Expect(k8sClient.Status().Update(context.Background(), pool)).To(Succeed())
+			reconcileOnce()
+
+			storedOrder := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(context.Background(), orderKey, storedOrder)).To(Succeed())
+			remote := mockClient.lastUpdate
+			Expect(storedOrder.Status.NodeRequests).To(HaveLen(1))
+			Expect([]string{
+				storedOrder.Status.NodeRequests[0].ObservedVersion,
+				remote.GetStatus().GetNodeSets()["workers"].GetObservedVersion(),
+			}).To(Equal([]string{version, version}), "the live version must reach both ClusterOrder and Fulfillment feedback")
+			Expect(storedOrder.Status.NodeRequests[0].NumberOfNodes).To(Equal(1))
+			Expect(remote.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(1)))
+			Expect(remote.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.node_sets"))
+		},
+		Entry("a higher live version", "4.22.1"),
+		Entry("a fresh lower live version", "4.21.9"),
+	)
+
+	It("records a live node-set version with a zero stored node count", func() {
+		order := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
+		order.Status.NodeRequests[0].NumberOfNodes = 0
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: hcName, Namespace: orderNamespace,
+			Labels: map[string]string{osacClusterOrderNameLabel: orderName},
+		}}
+		pool := newPool("workers-pool", orderName, "workers", "4.22.1")
+		pool.Status.Replicas = 0
+
+		recordObservedClusterVersions(order, hc, nil, []hypershiftv1beta1.NodePool{*pool})
+
+		Expect(order.Status.NodeRequests[0].ObservedVersion).To(Equal("4.22.1"))
+		Expect(order.Status.NodeRequests[0].NumberOfNodes).To(BeZero())
+	})
+
+	It("copies a live node-set version with a zero stored node count", func() {
+		order := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
+		order.Status.NodeRequests[0].NumberOfNodes = 0
+		order.Status.NodeRequests[0].ObservedVersion = "4.22.1"
+		remote := mockClient.getResponse.GetObject()
+		remote.GetStatus().GetNodeSets()["workers"].SetSize(1)
+
+		syncClusterOrderObservedVersions(order, remote)
+
+		Expect(remote.GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.1"))
+		Expect(remote.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(1)))
+	})
+
+	It("preserves the baseline until a node-set status entry exists", func() {
 		order := &v1alpha1.ClusterOrder{}
 		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
 		order.Status.NodeRequests = nil
@@ -340,7 +433,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		pool.Status.Version = "4.22.2"
 		Expect(k8sClient.Status().Update(context.Background(), pool)).To(Succeed())
 		reconcileOnce()
-		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.1"))
+		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.2"))
 	})
 
 	It("maps selected HyperShift resource events to the primary order reconcile", func() {

@@ -37,7 +37,7 @@ var _ = Describe("Worker installation and readiness", Label("caas-it", "lifecycl
 			Consistently(
 				func(g Gomega) { s.checkFailedInstallation(ctx, g) },
 			).WithContext(ctx).
-				WithTimeout(8 * time.Second).
+				WithTimeout(stateHoldDuration).
 				Should(Succeed())
 
 			By("deleting the failed installation through Fulfillment")
@@ -64,7 +64,7 @@ var _ = Describe("Worker installation and readiness", Label("caas-it", "lifecycl
 			Consistently(
 				func(g Gomega) { s.checkControlPlaneStalled(ctx, g) },
 			).WithContext(ctx).
-				WithTimeout(8 * time.Second).
+				WithTimeout(stateHoldDuration).
 				Should(Succeed())
 
 			By("allowing the control plane to become available without replacing workers")
@@ -121,7 +121,7 @@ var _ = Describe("Worker installation and readiness", Label("caas-it", "lifecycl
 			Consistently(
 				func(g Gomega) { s.checkInstallationStalled(ctx, g) },
 			).WithContext(ctx).
-				WithTimeout(8 * time.Second).
+				WithTimeout(stateHoldDuration).
 				Should(Succeed())
 
 			By("allowing installation to finish on the original allocations")

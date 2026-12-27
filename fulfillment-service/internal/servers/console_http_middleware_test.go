@@ -33,6 +33,34 @@ var _ = Describe("ConsoleMetrics middleware", func() {
 		metricsServer *osactesting.MetricsServer
 	)
 
+	type consoleRequest struct {
+		path   string
+		status int
+	}
+	expectResponses := func(handler http.Handler, requests ...consoleRequest) {
+		GinkgoHelper()
+		completed := make(chan string, len(requests))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler.ServeHTTP(w, r)
+			// The client can read the hijacked response before the middleware records its metrics.
+			select {
+			case completed <- r.URL.Path:
+			default:
+			}
+		}))
+		DeferCleanup(srv.Close)
+		client := srv.Client()
+		client.Timeout = 5 * time.Second
+
+		for _, request := range requests {
+			resp, err := client.Get(srv.URL + request.path)
+			Expect(err).NotTo(HaveOccurred(), "GET %s", request.path)
+			resp.Body.Close()
+			Expect(resp.StatusCode).To(Equal(request.status), "GET %s", request.path)
+			Eventually(completed, 5*time.Second).Should(Receive(Equal(request.path)), "handler for GET %s did not return", request.path)
+		}
+	}
+
 	BeforeEach(func() {
 		metricsServer = osactesting.NewMetricsServer()
 	})
@@ -113,10 +141,9 @@ var _ = Describe("ConsoleMetrics middleware", func() {
 		})
 
 		It("should distinguish errors from upgrades in the same server", func() {
-			var callCount atomic.Int32
 			handler := ConsoleMetrics(metricsServer.Registry(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer GinkgoRecover()
-				if callCount.Add(1) == 1 {
+				if r.URL.Path == "/error" {
 					http.Error(w, "unauthorized", http.StatusUnauthorized)
 					return
 				}
@@ -127,19 +154,10 @@ var _ = Describe("ConsoleMetrics middleware", func() {
 				conn.Close()
 			}))
 
-			srv := httptest.NewServer(handler)
-			defer srv.Close()
-
-			// First request: error path.
-			resp, err := http.Get(srv.URL)
-			Expect(err).NotTo(HaveOccurred())
-			resp.Body.Close()
-
-			// Second request: hijack path.
-			resp, err = http.Get(srv.URL)
-			if err == nil {
-				resp.Body.Close()
-			}
+			expectResponses(handler,
+				consoleRequest{path: "/error", status: http.StatusUnauthorized},
+				consoleRequest{path: "/upgrade", status: http.StatusSwitchingProtocols},
+			)
 
 			metrics := metricsServer.Metrics()
 			Expect(metrics).To(osactesting.MatchLine(`console_websocket_connections_total\{.*status="error".*\} 1`))
@@ -204,13 +222,7 @@ var _ = Describe("ConsoleMetrics middleware", func() {
 				conn.Close()
 			}))
 
-			srv := httptest.NewServer(handler)
-			defer srv.Close()
-
-			resp, err := http.Get(srv.URL)
-			if err == nil {
-				resp.Body.Close()
-			}
+			expectResponses(handler, consoleRequest{path: "/upgrade", status: http.StatusSwitchingProtocols})
 
 			metrics := metricsServer.Metrics()
 			Expect(metrics).To(osactesting.MatchLine(`console_websocket_connections_total\{console_type="vnc",status="success"\} 1`))

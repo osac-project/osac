@@ -15,6 +15,7 @@ package dao
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,10 +26,11 @@ import (
 // ListRequest represents a request to list objects with pagination and filtering.
 type ListRequest[O Object] struct {
 	request[O]
-	filter   string
-	limit    int32
-	offset   int32
-	limitSet bool
+	filter              string
+	limit               int32
+	offset              int32
+	limitSet            bool
+	orderByIDDescending bool
 }
 
 // SetFilter sets the CEL expression that defines which objects should be returned.
@@ -48,6 +50,12 @@ func (r *ListRequest[O]) SetLimit(value int32) *ListRequest[O] {
 // SetOffset sets the starting point for pagination.
 func (r *ListRequest[O]) SetOffset(value int32) *ListRequest[O] {
 	r.offset = value
+	return r
+}
+
+// SetOrderByIDDescending returns the page in descending ID order when enabled.
+func (r *ListRequest[O]) SetOrderByIDDescending(value bool) *ListRequest[O] {
+	r.orderByIDDescending = value
 	return r
 }
 
@@ -84,11 +92,13 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	// Calculate the requested filter:
 	if r.filter != "" {
 		var filter string
-		filter, err = r.dao.filterTranslator.Translate(ctx, r.filter)
+		var filterArgs []any
+		filter, filterArgs, err = r.dao.filterTranslator.Translate(ctx, r.filter, len(r.sql.params))
 		if err != nil {
 			err = &ErrInvalidFilter{Reason: err.Error()}
 			return
 		}
+		r.sql.params = append(r.sql.params, filterArgs...)
 		if r.sql.filter.Len() > 0 {
 			r.sql.filter.WriteString(` and `)
 		}
@@ -97,43 +107,32 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		r.sql.filter.WriteString(`)`)
 	}
 
-	// Calculate the order clause:
-	const order = "id"
-
-	// Count the total number of results, disregarding the offset and the limit:
-	var buffer strings.Builder
-	fmt.Fprintf(&buffer, `select count(*) from %s`, r.dao.table)
+	var from strings.Builder
+	fmt.Fprintf(&from, ` from %s`, r.dao.table)
 	if r.sql.filter.Len() > 0 {
-		buffer.WriteString(` where `)
-		buffer.WriteString(r.sql.filter.String())
+		from.WriteString(` where `)
+		from.WriteString(r.sql.filter.String())
 	}
-	sql := buffer.String()
-	var total int
-	err = func() (err error) {
-		start := time.Now()
-		row := r.queryRow(ctx, countOpType, sql, r.sql.params...)
-		defer func() {
-			r.recordOpDuration(countOpType, start, err)
-		}()
-		return row.Scan(&total)
-	}()
-	if err != nil {
-		return
-	}
+	countSQL := `select count(*)` + from.String()
+	var total int32
 
 	// Return only the count for explicit zero limit:
 	if r.limitSet && r.limit == 0 {
-		response = &ListResponse[O]{
-			total: int32(total), // #nosec G115 -- overflow requires >2B rows
+		err = func() (err error) {
+			start := time.Now()
+			defer func() { r.recordOpDuration(countOpType, start, err) }()
+			return r.queryRow(ctx, countOpType, countSQL, r.sql.params...).Scan(&total)
+		}()
+		if err != nil {
+			return
 		}
+		response = &ListResponse[O]{total: total}
 		return
 	}
 
-	// Fetch the results:
-	buffer.Reset()
-	fmt.Fprintf(
-		&buffer,
-		`
+	// Count and page must use the same statement snapshot, even for an empty page.
+	var buffer strings.Builder
+	buffer.WriteString(`
 		select
 			id,
 			name,
@@ -143,23 +142,18 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			creator,
 			tenant,
 			project,
+			description,
 			labels,
 			annotations,
 			version,
 			data
-		from
-			 %s
-		`,
-		r.dao.table,
-	)
-	if r.sql.filter.Len() > 0 {
-		buffer.WriteString(` where `)
-		buffer.WriteString(r.sql.filter.String())
+		`)
+	buffer.WriteString(from.String())
+	orderDirection := "asc"
+	if r.orderByIDDescending {
+		orderDirection = "desc"
 	}
-	if order != "" {
-		buffer.WriteString(` order by `)
-		buffer.WriteString(order)
-	}
+	fmt.Fprintf(&buffer, ` order by id %s`, orderDirection)
 
 	// Add the offset:
 	offset := max(r.offset, 0)
@@ -176,8 +170,9 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	r.sql.params = append(r.sql.params, limit)
 	fmt.Fprintf(&buffer, ` limit $%d`, len(r.sql.params))
 
-	// Execute the SQL query:
-	sql = buffer.String()
+	// The count anchor keeps the total when the requested page is empty.
+	sql := fmt.Sprintf(`select counts.total, page.* from (%s) as counts(total)
+		left join (%s) as page on true order by page.id %s`, countSQL, buffer.String(), orderDirection)
 	var items []O
 	err = func() (err error) {
 		start := time.Now()
@@ -190,8 +185,19 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		}
 		defer rows.Close()
 		for rows.Next() {
+			// The count anchor still returns one row when the page is empty. The LEFT JOIN fills
+			// page.* with NULL, so page.id (column 1, after counts.total) marks this synthetic row.
+			// Keep total and skip object decoding.
+			if rows.RawValues()[1] == nil {
+				err = rows.Scan(&total, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			var stored storedObject
 			err = rows.Scan(
+				&total,
 				&stored.id,
 				&stored.name,
 				&stored.creationTs,
@@ -200,6 +206,7 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 				&stored.creator,
 				&stored.tenant,
 				&stored.project,
+				&stored.description,
 				&stored.labelsData,
 				&stored.annotationsData,
 				&stored.version,
@@ -223,7 +230,7 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	// Create and return the response:
 	response = &ListResponse[O]{
 		size:  int32(len(items)), // #nosec G115 -- bounded by MaxLimit
-		total: int32(total),      // #nosec G115 -- overflow requires >2B rows
+		total: total,
 		items: items,
 	}
 	return
@@ -254,8 +261,44 @@ func (r *ListResponse[O]) GetItems() []O {
 // List creates and returns a new list request.
 func (d *GenericDAO[O]) List() *ListRequest[O] {
 	return &ListRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
+	}
+}
+
+// DrainPages lists every row the given page-listing function matches, draining page by
+// page until the listing's total is read. The listing function receives the page size and
+// the offset, and returns one page together with the total number of rows the listing
+// matches. It refuses the drift a listing can show while rows move under it: a page that
+// holds more items than its total counts, a total that changes between pages, and an
+// empty page that still leaves rows of the total unread.
+func DrainPages[T any](
+	ctx context.Context,
+	list func(ctx context.Context, limit, offset int32) (page []T, total int32, err error),
+) ([]T, error) {
+	const pageSize = 100
+	var items []T
+	var total int32
+	for offset := int32(0); ; {
+		page, pageTotal, listErr := list(ctx, pageSize, offset)
+		if listErr != nil {
+			return nil, listErr
+		}
+		if pageTotal < 0 || int64(len(page)) > int64(pageTotal) {
+			return nil, errors.New("the listing returned an invalid page")
+		}
+		if total == 0 {
+			total = pageTotal
+		} else if total != pageTotal {
+			return nil, errors.New("the listing total changed while it was being read")
+		}
+		items = append(items, page...)
+		if int64(len(items)) >= int64(total) {
+			return items, nil
+		}
+		if len(page) == 0 {
+			return nil, errors.New("the listing returned an incomplete page")
+		}
+		size := int32(len(page)) // #nosec G115 -- bounded by the requested page size
+		offset += size
 	}
 }

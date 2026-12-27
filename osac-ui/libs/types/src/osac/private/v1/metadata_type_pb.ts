@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/metadata_type.proto.
  */
 export const file_osac_private_v1_metadata_type: GenFile = /*@__PURE__*/
-  fileDesc("CiNvc2FjL3ByaXZhdGUvdjEvbWV0YWRhdGFfdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIpoECghNZXRhZGF0YRI2ChJjcmVhdGlvbl90aW1lc3RhbXAYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmRlbGV0aW9uX3RpbWVzdGFtcBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHY3JlYXRvchgDIAEoCRIOCgZ0ZW5hbnQYBCABKAkSPQoEbmFtZRgFIAEoCUIvukgscioQARg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQSNQoGbGFiZWxzGAYgAygLMiUub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhLkxhYmVsc0VudHJ5Ej8KC2Fubm90YXRpb25zGAcgAygLMioub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhLkFubm90YXRpb25zRW50cnkSDwoHdmVyc2lvbhgIIAEoBRIPCgdwcm9qZWN0GAkgASgJEhoKCmZpbmFsaXplcnMYDCADKAlCBoq1GAIIARotCgtMYWJlbHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBGjIKEEFubm90YXRpb25zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUoECAoQC0oECAsQDFIMZGlzcGxheV9uYW1lUgtkZXNjcmlwdGlvbkIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_protobuf_timestamp]);
+  fileDesc("CiNvc2FjL3ByaXZhdGUvdjEvbWV0YWRhdGFfdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIp0ECghNZXRhZGF0YRI2ChJjcmVhdGlvbl90aW1lc3RhbXAYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmRlbGV0aW9uX3RpbWVzdGFtcBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHY3JlYXRvchgDIAEoCRIOCgZ0ZW5hbnQYBCABKAkSPQoEbmFtZRgFIAEoCUIvukgscioQARg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQSNQoGbGFiZWxzGAYgAygLMiUub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhLkxhYmVsc0VudHJ5Ej8KC2Fubm90YXRpb25zGAcgAygLMioub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhLkFubm90YXRpb25zRW50cnkSDwoHdmVyc2lvbhgIIAEoBRIPCgdwcm9qZWN0GAkgASgJEhgKC2Rlc2NyaXB0aW9uGAogASgJSACIAQESGgoKZmluYWxpemVycxgMIAMoCUIGirUYAggBGi0KC0xhYmVsc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEaMgoQQW5ub3RhdGlvbnNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQg4KDF9kZXNjcmlwdGlvbkIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_protobuf_timestamp]);
 
 /**
  * Metadata common to all kinds of objects.
@@ -121,7 +121,7 @@ export type Metadata = Message<"osac.private.v1.Metadata"> & {
   /**
    * Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true
    * on an Update request to require this version to match the stored version; a stale version is rejected with
-   * Aborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.
+   * Aborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.
    *
    * @generated from field: int32 version = 8;
    */
@@ -151,8 +151,18 @@ export type Metadata = Message<"osac.private.v1.Metadata"> & {
   project: string;
 
   /**
+   * @generated from field: optional string description = 10;
+   */
+  description?: string | undefined;
+
+  /**
    * Finalizers indicate tasks that need to be completed before the object can be completely deleted. When the object
    * has been deleted and this list is empty the system will automatically archive the object.
+   *
+   * An Update that changes this list, compared as a set, must carry the current `version`, whether or not `lock` is
+   * set, or it is rejected with Aborted; without `metadata` it has no version to carry and is rejected with
+   * InvalidArgument. Most Updates without a mask replace the whole object, so send a mask when changing other fields
+   * of an object that may have finalizers.
    *
    * @generated from field: repeated string finalizers = 12;
    */

@@ -5,7 +5,7 @@ import { getVisibleFieldError } from '../fieldError';
 import { useShowFieldValidationErrors } from '../FieldValidationContext';
 import { FormFieldHelper, getFormFieldHelperDescribedBy } from '../FormFieldHelper';
 import { useTrimmedInput } from '../useTrimmedInput';
-import { INVALID_NUMBER_INPUT_KEYS, NON_NEGATIVE_NUMBER_INPUT_PATTERN } from './utils';
+import { INVALID_NUMBER_INPUT_KEYS, NON_NEGATIVE_NUMBER_INPUT_PATTERN, parseBigInt } from './utils';
 
 interface BigIntFieldProps {
   name: string;
@@ -32,7 +32,7 @@ const BigIntField = ({
 }: BigIntFieldProps) => {
   const [field, meta, helpers] = useField<bigint | undefined>(name);
   const trimmedInput = useTrimmedInput(field.value?.toString(), (value) => {
-    void helpers.setValue(value === '' ? undefined : BigInt(value));
+    void helpers.setValue(value === '' ? undefined : parseBigInt(value));
   });
   const showValidationErrors = useShowFieldValidationErrors();
   const error = getVisibleFieldError(meta, showValidationErrors);

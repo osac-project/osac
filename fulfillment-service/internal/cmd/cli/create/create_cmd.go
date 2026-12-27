@@ -41,20 +41,24 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/externalipattachment"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/instancetype"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/role"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/rolebinding"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/storagebackend"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/storagetier"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/subnet"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/virtualnetwork"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/workloadcluster"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 func Cmd() *cobra.Command {
@@ -79,14 +83,19 @@ func Cmd() *cobra.Command {
 	result.AddCommand(externalipattachment.Cmd())
 	result.AddCommand(fabricdomain.Cmd())
 	result.AddCommand(help.MarkPrivateAPI(hub.Cmd()))
+	result.AddCommand(identityprovider.Cmd())
 	result.AddCommand(help.MarkPrivateAPI(instancetype.Cmd()))
 	result.AddCommand(natgateway.Cmd())
+	result.AddCommand(role.Cmd())
+	result.AddCommand(rolebinding.Cmd())
 	result.AddCommand(virtualnetwork.Cmd())
 	result.AddCommand(subnet.Cmd())
 	result.AddCommand(secret.Cmd())
 	result.AddCommand(securitygroup.Cmd())
+	result.AddCommand(help.MarkPrivateAPI(tenant.Cmd()))
 	result.AddCommand(help.MarkPrivateAPI(storagebackend.Cmd()))
 	result.AddCommand(help.MarkPrivateAPI(storagetier.Cmd()))
+	result.AddCommand(help.MarkPrivateAPI(workloadcluster.Cmd()))
 	flags := result.Flags()
 	flags.StringVarP(
 		&runner.args.file,
@@ -233,17 +242,6 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 				"Created %s with identifier '%s'.\n",
 				objectSingular, objectId,
 			)
-		}
-		if tenant, ok := object.(*privatev1.Tenant); ok {
-			if tenant.HasStatus() && tenant.GetStatus().HasBreakGlassCredentials() {
-				creds := tenant.GetStatus().GetBreakGlassCredentials()
-				c.console.Infof(ctx, "\n")
-				c.console.Infof(ctx, "Break-glass account credentials (shown only once, save them now):\n")
-				c.console.Infof(ctx, "  Username: %s\n", creds.GetUsername())
-				c.console.Infof(ctx, "  Password: %s\n", creds.GetPassword())
-				c.console.Infof(ctx, "\n")
-				c.console.Infof(ctx, "This is a temporary password that must be changed on first login.\n")
-			}
 		}
 	}
 

@@ -14,13 +14,10 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math"
-	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -32,18 +29,30 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
-	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+// publicClustersOutMapper creates the private to public cluster mapper used by ad-hoc public
+// cluster server constructions in these tests.
+func publicClustersOutMapper() *GenericMapper[*privatev1.Cluster, *publicv1.Cluster] {
+	GinkgoHelper()
+	mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+		SetLogger(logger).
+		SetStrict(false).
+		Build()
+	Expect(err).ToNot(HaveOccurred())
+	return mapper
+}
 
 func seedClusterVersion(ctx context.Context, cv *privatev1.ClusterVersion) {
 	GinkgoHelper()
@@ -86,6 +95,50 @@ func seedClusterObservedVersion(ctx context.Context, cluster *privatev1.Cluster,
 	return stored
 }
 
+func openClusterUpgradeGate(ctx context.Context, clustersServer privatev1.ClustersServer,
+	cluster *privatev1.Cluster) *privatev1.Cluster {
+	GinkgoHelper()
+	candidate := proto.Clone(cluster).(*privatev1.Cluster)
+	controlPlane := candidate.GetStatus().GetObservedVersion()
+	Expect(controlPlane).NotTo(BeEmpty())
+	candidate.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_READY)
+	candidate.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+	conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions())+2)
+	for _, condition := range candidate.GetStatus().GetConditions() {
+		if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
+			condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
+			conditions = append(conditions, condition)
+		}
+	}
+	conditions = append(conditions,
+		privatev1.ClusterCondition_builder{
+			Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+			Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+		}.Build(),
+		privatev1.ClusterCondition_builder{
+			Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+			Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+		}.Build())
+	candidate.GetStatus().SetConditions(conditions)
+	for name, status := range candidate.GetStatus().GetNodeSets() {
+		if status.GetObservedVersion() == "" {
+			status.SetObservedVersion(controlPlane)
+		}
+		if nodeSet := candidate.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+			status.SetSize(nodeSet.GetSize())
+		}
+	}
+	response, err := clustersServer.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+		Object: candidate,
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+			"status.state", "status.state_transition_time", "status.conditions",
+			"status.observed_version", "status.node_sets",
+		}},
+	}.Build())
+	Expect(err).ToNot(HaveOccurred())
+	return response.GetObject()
+}
+
 func seedAddOnOperator(ctx context.Context, id, name string, published bool) {
 	GinkgoHelper()
 	seedAddOnOperatorObject(ctx, newTestAddOnOperator(id, name, published))
@@ -114,6 +167,41 @@ func seedAddOnOperatorObject(ctx context.Context, object *privatev1.AddOnOperato
 	Expect(err).ToNot(HaveOccurred())
 }
 
+// seedSingleIngressSubnet creates a READY Subnet on the tenant default
+// VirtualNetwork whose load-balancer VIP range has exactly one eligible guest
+// ingress address, 10.0.20.14: the range's other address, 10.0.20.15, is the
+// Subnet broadcast address.
+func seedSingleIngressSubnet(ctx context.Context, id string) {
+	GinkgoHelper()
+	subnetsDao, err := dao.NewGenericDAO[*privatev1.Subnet]().
+		SetLogger(logger).
+		SetTenancyLogic(tenancy).
+		Build()
+	Expect(err).ToNot(HaveOccurred())
+	_, err = subnetsDao.Create().SetObject(privatev1.Subnet_builder{
+		Id: id,
+		Metadata: privatev1.Metadata_builder{
+			Name:   id,
+			Tenant: testTenant,
+		}.Build(),
+		Spec: privatev1.SubnetSpec_builder{
+			VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "test-vnet"}.Build(),
+			Ipv4Cidr:       proto.String("10.0.20.0/28"),
+		}.Build(),
+		Status: privatev1.SubnetStatus_builder{
+			State: privatev1.SubnetState_SUBNET_STATE_READY,
+			Hub:   "network-hub-a",
+			Ipam: privatev1.SubnetIPAM_builder{
+				GatewayIpv4:       "10.0.20.1",
+				OverlayIpv4Cidrs:  []string{"10.0.20.0/29"},
+				PhysicalIpv4Cidrs: []string{"10.0.20.8/30"},
+				LbVipIpv4Cidrs:    []string{"10.0.20.14/31"},
+			}.Build(),
+		}.Build(),
+	}.Build()).Do(ctx)
+	Expect(err).ToNot(HaveOccurred())
+}
+
 type clusterCreator interface {
 	Create(context.Context, *privatev1.ClustersCreateRequest) (*privatev1.ClustersCreateResponse, error)
 }
@@ -125,7 +213,7 @@ func createClusterWithAddOnOperators(ctx context.Context, server clusterCreator,
 			Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 			Spec: privatev1.ClusterSpec_builder{
 				Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-				AddOnOperators: operators,
+				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{Items: operators}.Build(),
 			}.Build(),
 		}.Build(),
 	}.Build())
@@ -152,6 +240,15 @@ func expectAddOnOperatorFieldViolation(err error, field string) {
 		}
 	}
 	Fail(fmt.Sprintf("expected a field violation for %q, got %q", field, status.Message()))
+}
+
+func expectAddOnOperatorIDs[R interface{ GetId() string }](operators []R, wantIDs []string) {
+	GinkgoHelper()
+	ids := make([]string, 0, len(operators))
+	for _, operator := range operators {
+		ids = append(ids, operator.GetId())
+	}
+	Expect(ids).To(ConsistOf(wantIDs))
 }
 
 func seedCaaSTestBareMetalInstanceType(
@@ -206,12 +303,12 @@ func (s *clusterCreationFixture) Create(ctx context.Context, request *privatev1.
 		spec = request.GetObject().GetSpec()
 		nodeSets := map[string]*privatev1.ClusterNodeSet{
 			"compute": privatev1.ClusterNodeSet_builder{
-				Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+				Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
 			}.Build(),
 		}
 		if spec.GetTemplate().GetId() == "my-template-id" || spec.GetTemplate().GetName() == "my-template-name" {
 			nodeSets["gpu"] = privatev1.ClusterNodeSet_builder{
-				Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build(),
+				Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
 			}.Build()
 		}
 		spec.SetNodeSets(nodeSets)
@@ -254,6 +351,13 @@ func resolveClusterNodeSetReferencesForTest(ctx context.Context, request proto.M
 	}
 	references.RegisterDAOLookup(validator, "osac.private.v1.BareMetalInstanceTypeReference", bmitDao)
 	references.RegisterDAOLookup(validator, "osac.public.v1.BareMetalInstanceTypeReference", bmitDao)
+	instanceTypesDao, err := dao.NewGenericDAO[*privatev1.InstanceType]().
+		SetLogger(logger).SetTenancyLogic(tenancy).Build()
+	if err != nil {
+		return err
+	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.InstanceTypeReference", instanceTypesDao)
+	references.RegisterDAOLookup(validator, "osac.public.v1.InstanceTypeReference", instanceTypesDao)
 	clusterVersionsDao, err := dao.NewGenericDAO[*privatev1.ClusterVersion]().
 		SetLogger(logger).SetTenancyLogic(tenancy).Build()
 	if err != nil {
@@ -280,14 +384,14 @@ var _ = Describe("Private clusters server", func() {
 			size := int32(2)
 			valid := map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{
-					Size:                  &size,
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "worker"}.Build(),
+					Size:      &size,
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "worker"}.Build()}.Build(),
 				}.Build(),
 			}
 			Expect(validateClusterNodeSetMap(valid)).To(Succeed())
 			Expect(validateClusterNodeSetMap(map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{Size: &size}.Build(),
-			})).To(MatchError("bare metal instance type for node set 'workers' is required"))
+			})).To(MatchError("worker configuration for node set 'workers' is required"))
 			Expect(validateClusterNodeSetMap(map[string]*privatev1.ClusterNodeSet{
 				"workers": nil,
 			})).To(MatchError("node set 'workers' must not be null"))
@@ -303,8 +407,8 @@ var _ = Describe("Private clusters server", func() {
 				size := int32(2)
 				Expect(validateClusterNodeSetMap(map[string]*privatev1.ClusterNodeSet{
 					name: privatev1.ClusterNodeSet_builder{
-						Size:                  &size,
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "worker"}.Build(),
+						Size:      &size,
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "worker"}.Build()}.Build(),
 					}.Build(),
 				})).To(Succeed())
 			},
@@ -319,8 +423,8 @@ var _ = Describe("Private clusters server", func() {
 				size := int32(2)
 				Expect(validateClusterNodeSetMap(map[string]*privatev1.ClusterNodeSet{
 					name: privatev1.ClusterNodeSet_builder{
-						Size:                  &size,
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "worker"}.Build(),
+						Size:      &size,
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "worker"}.Build()}.Build(),
 					}.Build(),
 				})).To(MatchError(ContainSubstring("node set name '" + name + "' is not a valid DNS label")))
 			},
@@ -332,16 +436,6 @@ var _ = Describe("Private clusters server", func() {
 			Entry("exceeds 63 characters", "a234567890123456789012345678901234567890123456789012345678901234"),
 		)
 
-		It("validates node-set names via validateNodeSetNames", func() {
-			Expect(validateNodeSetNames(map[string]*privatev1.ClusterNodeSet{
-				"workers": nil,
-			})).To(Succeed())
-			err := validateNodeSetNames(map[string]*privatev1.ClusterNodeSet{
-				"INVALID": nil,
-			})
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("node set name 'INVALID' is not a valid DNS label"))
-		})
 	})
 
 	Describe("Creation", func() {
@@ -681,6 +775,12 @@ var _ = Describe("Private clusters server", func() {
 				Status: privatev1.SubnetStatus_builder{
 					State: privatev1.SubnetState_SUBNET_STATE_READY,
 					Hub:   "network-hub-a",
+					Ipam: privatev1.SubnetIPAM_builder{
+						GatewayIpv4:       "10.0.10.1",
+						OverlayIpv4Cidrs:  []string{"10.0.10.0/25"},
+						PhysicalIpv4Cidrs: []string{"10.0.10.128/26"},
+						LbVipIpv4Cidrs:    []string{"10.0.10.192/26"},
+					}.Build(),
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -723,6 +823,301 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperator(ctx, "operator-2", "operator-two", true)
 		})
 
+		Describe("virtual-machine workers", func() {
+			BeforeEach(func() {
+				for _, name := range []string{"vm-small", "vm-large"} {
+					_, err := server.instanceTypesDao.Create().SetObject(privatev1.InstanceType_builder{
+						Id:       name,
+						Metadata: privatev1.Metadata_builder{Name: name, Tenant: auth.SharedTenant}.Build(),
+						Spec:     privatev1.InstanceTypeSpec_builder{Vcpus: 2, MemoryGib: 4}.Build(),
+					}.Build()).Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+				}
+			})
+
+			virtualMachineNodeSet := func() *privatev1.ClusterNodeSet {
+				return privatev1.ClusterNodeSet_builder{
+					Size: proto.Int32(3),
+					VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Shared: true}.Build(),
+					}.Build(),
+				}.Build()
+			}
+			bareMetalNodeSet := func() *privatev1.ClusterNodeSet {
+				return privatev1.ClusterNodeSet_builder{
+					Size: proto.Int32(3),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+						InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+					}.Build(),
+				}.Build()
+			}
+
+			It("resolves, stores and returns virtual-machine configuration with automatic ExternalIPs and without worker quota", func() {
+				insertQuotaLimit(testTenant, "", "compute.vcpus", 0)
+				insertQuotaLimit(testTenant, "", "compute.memory_gib", 0)
+				insertQuotaLimit(testTenant, "", "bare_metal.instances.acme-bmit-name", 0)
+				insertQuotaLimit(testTenant, "", "network.external_ips", 2)
+				server.settings.ProvisioningEnabled = true
+				_, err := server.externalIPPoolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
+					Spec: privatev1.ExternalIPPoolSpec_builder{
+						Cidrs: []string{"192.0.2.0/24"}, IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
+					}.Build(),
+					Status: privatev1.ExternalIPPoolStatus_builder{
+						State: privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
+						Total: 5, Available: 5,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				request := newCaaSNodeSetCreateRequest("compute-storage", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil)
+				request.GetObject().GetSpec().SetTemplate(privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small"}.Build())
+				response, err := server.Create(ctx, request)
+				Expect(err).ToNot(HaveOccurred())
+				object := response.GetObject()
+				node := object.GetSpec().GetNodeSets()["workers"]
+				Expect(node.HasVirtualMachine()).To(BeTrue())
+				Expect(node.HasBareMetal()).To(BeFalse())
+				Expect(node.GetVirtualMachine().GetInstanceType().GetId()).To(Equal("vm-small"))
+				Expect(node.GetVirtualMachine().GetInstanceType().GetShared()).To(BeTrue())
+				Expect(object.GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
+				// Cluster Create installs the controller finalizer so a Cluster
+				// deleted before its first reconcile still gets its automatic
+				// SecurityGroup and ingress freed.
+				Expect(object.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetSpec(), object.GetSpec())).To(BeTrue())
+				filter := fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, object.GetId())
+				ips, err := server.externalIPDao.List().SetFilter(filter).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ips.GetItems()).To(HaveLen(2))
+				endpoints := []string{}
+				for _, ip := range ips.GetItems() {
+					endpoints = append(endpoints, ip.GetMetadata().GetLabels()[autoCreatedEndpointLabel])
+				}
+				Expect(endpoints).To(ConsistOf("api", "ingress"))
+				attachments, err := server.externalIPAttachmentDao.List().Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(attachments.GetItems()).To(BeEmpty())
+
+				parts, err := loadSharedEnforcerParts()
+				Expect(err).ToNot(HaveOccurred())
+				usage, err := parts.counter.Count(ctx, testTenant)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(usage[""]["network.external_ips"]).To(Equal(int64(2)))
+
+				_, err = server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				ips, err = server.externalIPDao.List().SetFilter(filter).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(ips.GetItems()).To(BeEmpty())
+				// The controller finalizer installed at create keeps the Cluster
+				// record until the controller has freed its automatic
+				// SecurityGroup, so its two-endpoint ask still counts here.
+				usage, err = parts.counter.Count(ctx, testTenant)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(usage[""]["network.external_ips"]).To(Equal(int64(2)))
+
+				// Release the finalizer as the controller does after cleanup; the
+				// record archives and its ExternalIP ask stops counting.
+				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				storedCluster, err := clustersDao.Get().SetId(object.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				storedCluster.GetObject().GetMetadata().SetFinalizers(nil)
+				_, err = clustersDao.Update().SetObject(storedCluster.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				usage, err = parts.counter.Count(ctx, testTenant)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(usage[""]["network.external_ips"]).To(BeZero())
+			})
+
+			DescribeTable("applies virtual-machine catalog policies before validating the complete cluster", func(editable, mixed bool) {
+				catalogs, err := NewPrivateClusterCatalogItemsServer().
+					SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				nodes := map[string]*privatev1.ClusterCatalogNodeSet{
+					"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 3, VirtualMachine: virtualMachineNodeSet().GetVirtualMachine()}.Build(),
+				}
+				if mixed {
+					nodes["metal"] = privatev1.ClusterCatalogNodeSet_builder{Size: 1, BareMetal: bareMetalNodeSet().GetBareMetal()}.Build()
+				}
+				nodeMap := privatev1.ClusterNodeSetMap_builder{Items: nodes}.Build()
+				policy := &privatev1.ClusterNodeSetMapPolicy{}
+				if editable {
+					policy.SetEditable(privatev1.EditableClusterNodeSetMap_builder{DefaultValue: nodeMap}.Build())
+				} else {
+					policy.SetLocked(nodeMap)
+				}
+				item, err := catalogs.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Metadata: privatev1.Metadata_builder{Name: "compute-offering", Tenant: testTenant}.Build(),
+						Title:    "Virtual-machine workers", Published: true,
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						Fields:   privatev1.ClusterCatalogItemFields_builder{NodeSets: policy}.Build(),
+					}.Build(),
+				}.Build())
+				if mixed {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err).To(MatchError(ContainSubstring("fields.node_sets")))
+					Expect(err).To(MatchError(ContainSubstring("mixed bare-metal and virtual-machine node sets are not supported")))
+					return
+				}
+				Expect(err).ToNot(HaveOccurred())
+				request := newCaaSNodeSetCreateRequest("compute-from-catalog", nil, nil)
+				request.GetObject().GetSpec().SetTemplate(nil)
+				request.GetObject().GetSpec().SetCatalogItem(privatev1.ClusterCatalogItemReference_builder{Id: item.GetObject().GetId()}.Build())
+				response, err := server.Create(ctx, request)
+				Expect(err).ToNot(HaveOccurred())
+				ref := response.GetObject().GetSpec().GetNodeSets()["workers"].GetVirtualMachine().GetInstanceType()
+				Expect(ref.GetId()).To(Equal("vm-small"))
+				Expect(ref.GetName()).To(Equal("vm-small"))
+				Expect(ref.GetShared()).To(BeTrue())
+			},
+				Entry("locked virtual-machine workers", false, false),
+				Entry("editable virtual-machine defaults", true, false),
+				Entry("mixed catalog defaults", true, true),
+			)
+
+			It("rejects a virtual-machine instance type that is being deleted", func() {
+				instanceType, err := server.instanceTypesDao.Get().SetId("vm-small").Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				instanceType.GetObject().GetMetadata().SetFinalizers([]string{"test-hold"})
+				_, err = server.instanceTypesDao.Update().SetObject(instanceType.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				_, err = server.instanceTypesDao.Delete().SetId("vm-small").Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				_, err = server.Create(ctx, newCaaSNodeSetCreateRequest("deleted-compute-type", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("has been deleted")))
+			})
+
+			It("retains cluster-level quota enforcement", func() {
+				insertQuotaLimit(testTenant, "", "caas.control_planes", 0)
+				_, err := server.Create(ctx, newCaaSNodeSetCreateRequest("compute-quota", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil))
+				reason, failure := quotaFailure(err)
+				Expect(reason).To(Equal("QUOTA_EXCEEDED"))
+				Expect(failure.GetDimension()).To(Equal("caas.control_planes"))
+			})
+
+			DescribeTable("rejects invalid virtual-machine references through the existing interceptor", func(ref *privatev1.InstanceTypeReference) {
+				node := virtualMachineNodeSet()
+				node.GetVirtualMachine().SetInstanceType(proto.Clone(ref).(*privatev1.InstanceTypeReference))
+				_, err := server.Create(ctx, newCaaSNodeSetCreateRequest("invalid-compute", map[string]*privatev1.ClusterNodeSet{
+					"workers": node,
+				}, nil))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			},
+				Entry("empty reference", &privatev1.InstanceTypeReference{}),
+				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Shared: true}.Build()),
+				Entry("mismatched tenant", privatev1.InstanceTypeReference_builder{Id: "vm-small", Tenant: "other-tenant"}.Build()),
+			)
+
+			It("preserves virtual-machine configuration on size-only updates", func() {
+				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("compute-scale", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil))
+				Expect(err).ToNot(HaveOccurred())
+				updated, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: created.GetObject().GetId(),
+						Spec: privatev1.ClusterSpec_builder{NodeSets: map[string]*privatev1.ClusterNodeSet{
+							"workers": privatev1.ClusterNodeSet_builder{Size: proto.Int32(5)}.Build(),
+						}}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets.workers.size"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				node := updated.GetObject().GetSpec().GetNodeSets()["workers"]
+				Expect(node.GetSize()).To(Equal(int32(5)))
+				Expect(proto.Equal(node.GetVirtualMachine(), created.GetObject().GetSpec().GetNodeSets()["workers"].GetVirtualMachine())).To(BeTrue())
+			})
+
+			It("rejects removing every node set with a full-object update", func() {
+				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("compute-empty-update", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil))
+				Expect(err).ToNot(HaveOccurred())
+				object := proto.Clone(created.GetObject()).(*privatev1.Cluster)
+				object.GetSpec().SetNodeSets(nil)
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: object}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("at least one node set")))
+			})
+
+			It("rejects changing the instance type of a retained virtual-machine node set", func() {
+				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("compute-immutable", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil))
+				Expect(err).ToNot(HaveOccurred())
+				object := proto.Clone(created.GetObject()).(*privatev1.Cluster)
+				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Shared: true}.Build())
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: object}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("instance_type is immutable")))
+			})
+
+			DescribeTable("rejects changing the cluster worker kind", func(toVirtualMachine, fullObject bool, nodeSetName string) {
+				initial, replacement := virtualMachineNodeSet(), bareMetalNodeSet()
+				if toVirtualMachine {
+					initial, replacement = replacement, initial
+				}
+				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("worker-kind-immutable", map[string]*privatev1.ClusterNodeSet{
+					"original": initial,
+				}, nil))
+				Expect(err).ToNot(HaveOccurred())
+				object := proto.Clone(created.GetObject()).(*privatev1.Cluster)
+				object.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{nodeSetName: replacement})
+				request := privatev1.ClustersUpdateRequest_builder{Object: object}.Build()
+				if !fullObject {
+					request.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}})
+				}
+				_, err = server.Update(ctx, request)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("worker kind is immutable")))
+			},
+				Entry("bare-metal to virtual-machine with a map mask", true, false, "replacement"),
+				Entry("virtual-machine to bare-metal with a map mask", false, false, "replacement"),
+				Entry("bare-metal to virtual-machine with a full object", true, true, "replacement"),
+				Entry("virtual-machine to bare-metal with a full object", false, true, "replacement"),
+				Entry("retained bare-metal node set to virtual-machine with a map mask", true, false, "original"),
+				Entry("retained virtual-machine node set to bare-metal with a map mask", false, false, "original"),
+				Entry("retained bare-metal node set to virtual-machine with a full object", true, true, "original"),
+				Entry("retained virtual-machine node set to bare-metal with a full object", false, true, "original"),
+			)
+
+			It("rejects mixed workers on create and on the merged update candidate", func() {
+				nodeSets := map[string]*privatev1.ClusterNodeSet{"workers": virtualMachineNodeSet(), "metal": bareMetalNodeSet()}
+				_, err := server.Create(ctx, newCaaSNodeSetCreateRequest("mixed-create", nodeSets, nil))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("mixed bare-metal and virtual-machine node sets are not supported")))
+				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("mixed-update", map[string]*privatev1.ClusterNodeSet{
+					"workers": virtualMachineNodeSet(),
+				}, nil))
+				Expect(err).ToNot(HaveOccurred())
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{Id: created.GetObject().GetId(),
+						Spec: privatev1.ClusterSpec_builder{NodeSets: nodeSets}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("mixed bare-metal and virtual-machine node sets are not supported")))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetNodeSets()).To(HaveLen(1))
+			})
+		})
+
 		Describe("Tenant placement", func() {
 			var tenantServer *PrivateClustersServer
 
@@ -761,9 +1156,9 @@ var _ = Describe("Private clusters server", func() {
 					map[string]*privatev1.ClusterNodeSet{
 						"workers": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(1),
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 								Id: "acme-bmit-id", Name: "acme-bmit-name", Shared: true,
-							}.Build(),
+							}.Build()}.Build(),
 						}.Build(),
 					}, nil)
 				request.GetObject().GetMetadata().SetTenant(tenant)
@@ -908,15 +1303,27 @@ var _ = Describe("Private clusters server", func() {
 			Expect(object.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(BeEmpty())
 			Expect(object.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(BeEmpty())
 
+			var upgradeGate *privatev1.ClusterCondition
+			for _, condition := range object.GetStatus().GetConditions() {
+				if condition.GetType() == privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+					upgradeGate = condition
+				}
+			}
+			Expect(upgradeGate).ToNot(BeNil())
+			Expect(upgradeGate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+			Expect(upgradeGate.GetReason()).To(Equal("AwaitingReadiness"))
+			Expect(upgradeGate.GetMessage()).To(Equal("Observed control-plane and node-pool versions are not yet established."))
+			Expect(upgradeGate.GetLastTransitionTime()).ToNot(BeNil())
+
 			// Verify that the node sets inherited from the template carry the canonicalized
 			// bare metal instance type references:
 			nodeSets := object.GetSpec().GetNodeSets()
 			Expect(nodeSets).To(HaveLen(2))
-			Expect(nodeSets["compute"].GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
-			Expect(nodeSets["compute"].GetBaremetalInstanceType().GetName()).To(Equal("acme-bmit-name"))
+			Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
+			Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-bmit-name"))
 			Expect(nodeSets["compute"].GetSize()).To(BeNumerically("==", 3))
-			Expect(nodeSets["gpu"].GetBaremetalInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
-			Expect(nodeSets["gpu"].GetBaremetalInstanceType().GetName()).To(Equal("acme-gpu-name"))
+			Expect(nodeSets["gpu"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
+			Expect(nodeSets["gpu"].GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-gpu-name"))
 			Expect(nodeSets["gpu"].GetSize()).To(BeNumerically("==", 1))
 		})
 
@@ -1097,7 +1504,7 @@ var _ = Describe("Private clusters server", func() {
 				SetTenancyLogic(tenancy).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
-			_, err = poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+			createdPool, err := poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
 				Spec: privatev1.ExternalIPPoolSpec_builder{
 					Cidrs:    []string{"192.0.2.0/24"},
@@ -1110,8 +1517,13 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+			poolID := createdPool.GetObject().GetId()
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-auto-ip-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
 
-			response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+			response, err := server.Create(actorContext, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
@@ -1123,6 +1535,25 @@ var _ = Describe("Private clusters server", func() {
 			clusterID := response.GetObject().GetId()
 			Expect(response.GetObject().GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
 			Expect(response.GetObject().GetSpec().GetSupportsAutomaticCaasEndpoints()).To(BeTrue())
+			Expect(response.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.192"))
+
+			second, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{Object: privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-second-%s", uuid.New()[24:32])}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+				}.Build(),
+			}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(second.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.193"),
+				"guest ingress allocation was reused within the Subnet")
+
+			autoGroups, err := server.securityGroupsDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s' && this.metadata.labels['%s'] == '%s'",
+				autoCreatedForLabel, clusterID, autoCreatedKindLabel, "cluster",
+			)).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(autoGroups.GetItems()).To(HaveLen(1))
+			Expect(autoGroups.GetItems()[0].GetMetadata().GetCreator()).To(Equal(systemCreator))
 
 			eipDao, err := dao.NewGenericDAO[*privatev1.ExternalIP]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1137,7 +1568,18 @@ var _ = Describe("Private clusters server", func() {
 				Expect(eip.GetMetadata().GetAnnotations()[ownerReferenceAnnotation]).To(Equal(clusterID))
 				Expect(eip.GetSpec().GetPool().GetTenant()).To(Equal(auth.SharedTenant))
 				endpoints[eip.GetMetadata().GetLabels()[autoCreatedEndpointLabel]] = true
+				actors := queryChangeActors(ctx, "external_ips", "INSERT", eip.GetId())
+				Expect(actors).To(HaveLen(1))
+				Expect(actors[0]).To(MatchJSON(
+					`{"service_account":{"name":"cluster-auto-ip-actor","tenant":"test-tenant"}}`,
+				))
 			}
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", poolID)
+			Expect(poolActors).To(HaveLen(2))
+			Expect(poolActors[0]).To(MatchJSON(
+				`{"service_account":{"name":"cluster-auto-ip-actor","tenant":"test-tenant"}}`,
+			))
+			Expect(poolActors[1]).To(BeNil(), "the following cluster request has no resolvable actor")
 			Expect(endpoints).To(HaveKey("api"))
 			Expect(endpoints).To(HaveKey("ingress"))
 
@@ -1152,6 +1594,500 @@ var _ = Describe("Private clusters server", func() {
 			eipList, err = eipDao.List().SetFilter(filter).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(eipList.GetItems()).To(BeEmpty())
+			_, err = server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{Id: second.GetObject().GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		// newCaasClusterRequest builds a create request for a CaaS-capable
+		// template. A non-empty subnetID attaches the Cluster to that Subnet;
+		// otherwise the create uses the tenant default networking.
+		newCaasClusterRequest := func(name, id, subnetID string) *privatev1.ClustersCreateRequest {
+			spec := privatev1.ClusterSpec_builder{
+				Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+			}
+			if subnetID != "" {
+				spec.NetworkAttachment = privatev1.ClusterNetworkAttachment_builder{
+					Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+				}.Build()
+			}
+			return privatev1.ClustersCreateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Id:       id,
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Spec:     spec.Build(),
+				}.Build(),
+			}.Build()
+		}
+
+		It("allocates distinct guest ingress addresses for concurrent creates", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+
+			// Every concurrent create needs its own transaction, so commit the
+			// spec's fixtures and stop using the suite transaction.
+			Expect(suiteTx.End(ctx)).To(Succeed())
+			suiteTx = nil
+
+			type ingressCreateResult struct {
+				address string
+				err     error
+			}
+			results := make(chan ingressCreateResult, 2)
+			var group sync.WaitGroup
+			for index := range 2 {
+				group.Add(1)
+				go func(index int) {
+					defer group.Done()
+					defer GinkgoRecover()
+					callCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					callCtx = jwtSubjectContext(callCtx, &auth.Subject{User: "test-user"})
+					tx, txErr := tm.Begin(callCtx)
+					if txErr != nil {
+						results <- ingressCreateResult{err: txErr}
+						return
+					}
+					txOpen := true
+					defer func() {
+						if txOpen {
+							_ = tx.End(context.Background())
+						}
+					}()
+					callCtx = database.TxManagerIntoContext(database.TxIntoContext(callCtx, tx), tm)
+					response, createErr := server.Create(callCtx, newCaasClusterRequest(
+						fmt.Sprintf("concurrent-ingress-%d-%s", index, uuid.New()[24:32]), "", ""))
+					endErr := tx.End(callCtx)
+					txOpen = false
+					if createErr == nil {
+						createErr = endErr
+					}
+					result := ingressCreateResult{err: createErr}
+					if response != nil {
+						result.address = response.GetObject().GetSpec().GetIngressAllocatedAddress()
+					}
+					results <- result
+				}(index)
+			}
+			group.Wait()
+			close(results)
+			var addresses []string
+			for result := range results {
+				Expect(result.err).ToNot(HaveOccurred())
+				addresses = append(addresses, result.address)
+			}
+			Expect(addresses).To(ConsistOf("10.0.10.192", "10.0.10.193"),
+				"concurrent creates shared a guest ingress address")
+		})
+
+		It("rejects a create when the Subnet's guest ingress range is exhausted and persists nothing", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "single-ingress-subnet")
+
+			first, err := server.Create(ctx, newCaasClusterRequest(
+				fmt.Sprintf("exhaustion-first-%s", uuid.New()[24:32]), "", "single-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			failedID := uuid.New()
+			failedName := fmt.Sprintf("exhaustion-second-%s", uuid.New()[24:32])
+			second, err := server.Create(ctx, newCaasClusterRequest(failedName, failedID, "single-ingress-subnet"))
+			Expect(second).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(err.Error()).To(ContainSubstring(
+				"no eligible guest ingress address remains in Subnet 'single-ingress-subnet'"))
+
+			clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			stored, err := clustersDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.name == %q", failedName)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetItems()).To(BeEmpty())
+
+			groups, err := server.securityGroupsDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, failedID)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(groups.GetItems()).To(BeEmpty())
+
+			eips, err := server.externalIPDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, failedID)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(BeEmpty())
+		})
+
+		It("reuses the committed ingress address when a create with a caller-supplied ID is retried after a lost acknowledgment", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			clusterID := uuid.New()
+			request := newCaasClusterRequest(fmt.Sprintf("lost-ack-%s", uuid.New()[24:32]), clusterID, "")
+
+			first, err := server.Create(ctx, request)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.192"))
+			Expect(suiteTx.End(ctx)).To(Succeed())
+			suiteTx = nil
+
+			// The caller lost the response and retries the same request. Recovery
+			// depends on a stable caller-supplied ID: Create generates a fresh ID
+			// when the request omits one, so replaying an ID-less request is a new
+			// allocation and cannot be matched to the committed Cluster. With the
+			// same ID, the retry is refused as a duplicate, the committed Cluster
+			// is read back with the same address, and no second address is
+			// consumed.
+			callCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			callCtx = jwtSubjectContext(callCtx, &auth.Subject{User: "test-user"})
+
+			retryTx, err := tm.Begin(callCtx)
+			Expect(err).ToNot(HaveOccurred())
+			retryOpen := true
+			DeferCleanup(func() {
+				if retryOpen {
+					_ = retryTx.End(context.Background())
+				}
+			})
+			retryCtx := database.TxManagerIntoContext(database.TxIntoContext(callCtx, retryTx), tm)
+			_, err = server.Create(retryCtx, request)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(retryTx.End(retryCtx)).To(Succeed())
+			retryOpen = false
+
+			readTx, err := tm.Begin(callCtx)
+			Expect(err).ToNot(HaveOccurred())
+			readOpen := true
+			DeferCleanup(func() {
+				if readOpen {
+					_ = readTx.End(context.Background())
+				}
+			})
+			readCtx := database.TxManagerIntoContext(database.TxIntoContext(callCtx, readTx), tm)
+			stored, err := server.Get(readCtx, privatev1.ClustersGetRequest_builder{Id: clusterID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.192"))
+
+			other, err := server.Create(readCtx, newCaasClusterRequest(
+				fmt.Sprintf("lost-ack-other-%s", uuid.New()[24:32]), "", ""))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(other.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.193"))
+			Expect(readTx.End(readCtx)).To(Succeed())
+			readOpen = false
+		})
+
+		It("returns AlreadyExists for a retried create that used the last ingress address", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "retry-last-ingress-subnet")
+			clusterID := uuid.New()
+			name := fmt.Sprintf("last-ingress-%s", uuid.New()[24:32])
+
+			first, err := server.Create(ctx, newCaasClusterRequest(name, clusterID, "retry-last-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			// The caller lost the response and retries. The Subnet has no ingress
+			// address left, so the retry must be refused as a duplicate before the
+			// candidate preparation allocates an address or a SecurityGroup.
+			retried, err := server.Create(ctx, newCaasClusterRequest(name, clusterID, "retry-last-ingress-subnet"))
+			Expect(retried).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(clusterID))
+
+			groups, err := server.securityGroupsDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, clusterID)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(groups.GetItems()).To(HaveLen(1))
+		})
+
+		It("returns AlreadyExists for an ID-less retry that used the last ingress address", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "idless-retry-subnet")
+			name := fmt.Sprintf("idless-retry-%s", uuid.New()[24:32])
+
+			first, err := server.Create(ctx, newCaasClusterRequest(name, "", "idless-retry-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			// The retry carries no identifier, so the server assigns a fresh one
+			// and the identifier check cannot match it. The tenant, project and
+			// name must report the duplicate instead of the exhausted Subnet.
+			retried, err := server.Create(ctx, newCaasClusterRequest(name, "", "idless-retry-subnet"))
+			Expect(retried).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(name))
+		})
+
+		It("re-checks for a committed duplicate after taking the guest ingress allocation lock", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "lock-recheck-subnet")
+			clusterID := uuid.New()
+			name := fmt.Sprintf("lock-recheck-%s", uuid.New()[24:32])
+
+			first, err := server.Create(ctx, newCaasClusterRequest(name, clusterID, "lock-recheck-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			// Reproduce a retry whose duplicate check ran before the first create
+			// committed: it reaches the locked allocation with the same
+			// caller-supplied ID. The Subnet has no ingress address left, so only
+			// the locked check can report the duplicate instead of exhaustion.
+			candidate := privatev1.Cluster_builder{
+				Id:       clusterID,
+				Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SupportsAutomaticCaasEndpoints: true,
+					NetworkAttachment: privatev1.ClusterNetworkAttachment_builder{
+						Subnet: privatev1.SubnetLocalReference_builder{Id: "lock-recheck-subnet"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build()
+			err = server.prepareAutomaticClusterNetworking(ctx, candidate)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(clusterID))
+		})
+
+		It("holds the guest ingress address until the Cluster record is gone, then reuses it", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "release-ingress-subnet")
+
+			first, err := server.Create(ctx, newCaasClusterRequest(
+				fmt.Sprintf("release-first-%s", uuid.New()[24:32]), "", "release-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+			clusterID := first.GetObject().GetId()
+
+			_, err = server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			// The Cluster record still exists with its finalizer, so its
+			// address stays claimed.
+			blockedName := fmt.Sprintf("release-blocked-%s", uuid.New()[24:32])
+			blocked, err := server.Create(ctx, newCaasClusterRequest(blockedName, "", "release-ingress-subnet"))
+			Expect(blocked).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+
+			// Removing the last finalizer removes the record; only then is the
+			// address free for another Cluster.
+			clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			stored, err := clustersDao.Get().SetId(clusterID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			stored.GetObject().GetMetadata().SetFinalizers(nil)
+			_, err = clustersDao.Update().SetObject(stored.GetObject()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			reused, err := server.Create(ctx, newCaasClusterRequest(
+				fmt.Sprintf("release-reused-%s", uuid.New()[24:32]), "", "release-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reused.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			blockedStored, err := clustersDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.name == %q", blockedName)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(blockedStored.GetItems()).To(BeEmpty())
+		})
+
+		It("refuses a cluster whose two automatic ExternalIPs exceed the external-IP limit and writes nothing", func() {
+			// A tenant override below the two addresses a cluster with automatic endpoints
+			// creates, so the create's full effect, the cluster and its two addresses,
+			// cannot fit:
+			insertQuotaLimit(testTenant, "", "network.external_ips", 1)
+
+			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			pool, err := poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+				Id:       "quota-auto-eip-pool",
+				Metadata: privatev1.Metadata_builder{Name: "quota-auto-eip-pool", Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.ExternalIPPoolSpec_builder{
+					Cidrs: []string{"192.0.2.0/24"}, IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
+				}.Build(),
+				Status: privatev1.ExternalIPPoolStatus_builder{
+					State:     privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
+					Total:     5,
+					Available: 5,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			name := fmt.Sprintf("quota-eip-%s", uuid.New()[24:32])
+			response, createErr := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Spec: privatev1.ClusterSpec_builder{
+						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			_, failure := quotaFailure(createErr)
+			Expect(failure.GetScope()).To(Equal(publicv1.QuotaScope_QUOTA_SCOPE_TENANT))
+			Expect(failure.GetDimension()).To(Equal("network.external_ips"))
+			Expect(failure.GetLimit()).To(Equal(int64(1)))
+			Expect(failure.GetUsage()).To(Equal(int64(0)))
+
+			// The refusal wrote nothing: no cluster, no automatic address, and the pool
+			// kept its capacity:
+			clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).ToNot(HaveOccurred())
+			stored, err := clustersDao.List().SetFilter(fmt.Sprintf("this.metadata.name == %q", name)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetItems()).To(BeEmpty())
+			eips, err := server.externalIPDao.List().SetFilter(
+				fmt.Sprintf("this.metadata.labels['%s'] == 'true'", autoCreatedLabel)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(BeEmpty())
+			after, err := poolDao.Get().SetId(pool.GetObject().GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(after.GetObject().GetStatus().GetAvailable()).To(Equal(int64(5)))
+			Expect(after.GetObject().GetStatus().GetAllocated()).To(Equal(int64(0)))
+		})
+
+		It("creates a cluster whose two automatic ExternalIPs exactly fit the external-IP limit", func() {
+			// The limit covers exactly the two addresses this create writes. The automatic
+			// addresses must count once, through their own rows, so the create fits. If the
+			// addresses counted twice, once through their rows and once through the cluster's
+			// unconverted ask, this create would be refused at usage 4:
+			insertQuotaLimit(testTenant, "", "network.external_ips", 2)
+
+			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+				Id:       "quota-auto-eip-fit-pool",
+				Metadata: privatev1.Metadata_builder{Name: "quota-auto-eip-fit-pool", Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.ExternalIPPoolSpec_builder{
+					Cidrs: []string{"192.0.2.0/24"}, IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
+				}.Build(),
+				Status: privatev1.ExternalIPPoolStatus_builder{
+					State:     privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
+					Total:     5,
+					Available: 5,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, createErr := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Metadata: privatev1.Metadata_builder{Name: "quota-eip-fits"}.Build(),
+					Spec: privatev1.ClusterSpec_builder{
+						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(createErr).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
+
+			// A second such cluster no longer fits, and the refusal reports the two
+			// addresses the tenant really holds, not four:
+			_, secondErr := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Metadata: privatev1.Metadata_builder{Name: "quota-eip-fits-2"}.Build(),
+					Spec: privatev1.ClusterSpec_builder{
+						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			_, failure := quotaFailure(secondErr)
+			Expect(failure.GetDimension()).To(Equal("network.external_ips"))
+			Expect(failure.GetUsage()).To(Equal(int64(2)))
+			Expect(failure.GetAdded()).To(Equal(int64(2)))
+		})
+
+		It("counts a named project's automatic ExternalIPs under that project", func() {
+			projectsDao, err := dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = projectsDao.Create().SetObject(privatev1.Project_builder{
+				Metadata: privatev1.Metadata_builder{Name: "team", Tenant: testTenant}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+				Id:       "quota-auto-eip-project-pool",
+				Metadata: privatev1.Metadata_builder{Name: "quota-auto-eip-project-pool", Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.ExternalIPPoolSpec_builder{
+					Cidrs: []string{"192.0.2.0/24"}, IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
+				}.Build(),
+				Status: privatev1.ExternalIPPoolStatus_builder{
+					State:     privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
+					Total:     5,
+					Available: 5,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, createErr := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "quota-eip-project", Tenant: testTenant, Project: "team",
+					}.Build(),
+					Spec: privatev1.ClusterSpec_builder{
+						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(createErr).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
+
+			usageServer, err := NewQuotaUsageServer().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			usage, err := usageServer.Get(ctx, publicv1.QuotaUsageGetRequest_builder{
+				Tenant: testTenant,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			findProject := func(name string) *publicv1.QuotaUsageProject {
+				for _, project := range usage.GetReport().GetProjects() {
+					if project.GetProject() == name {
+						return project
+					}
+				}
+				return nil
+			}
+			findDimension := func(
+				project *publicv1.QuotaUsageProject, name string,
+			) *publicv1.QuotaUsageDimension {
+				for _, dimension := range project.GetDimensions() {
+					if dimension.GetDimension() == name {
+						return dimension
+					}
+				}
+				return nil
+			}
+
+			// The two automatic addresses count in the cluster's project, so the
+			// project's external-IP limit binds them:
+			team := findProject("team")
+			Expect(team).ToNot(BeNil())
+			teamAddresses := findDimension(team, "network.external_ips")
+			Expect(teamAddresses).ToNot(BeNil())
+			Expect(teamAddresses.GetUsage()).To(Equal(int64(2)))
+
+			// The default project holds none of them:
+			defaultProject := findProject("")
+			Expect(defaultProject).ToNot(BeNil())
+			Expect(findDimension(defaultProject, "network.external_ips")).To(BeNil())
 		})
 
 		It("keeps automatic ExternalIPs while an attachment finalizer holds public deletion", func() {
@@ -1214,9 +2150,20 @@ var _ = Describe("Private clusters server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			publicServer := &ClustersServer{private: server}
-			_, err = publicServer.Delete(ctx, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
+			publicServer := &ClustersServer{private: server, logger: logger, outMapper: publicClustersOutMapper()}
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-eip-cleanup-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			_, err = publicServer.Delete(actorContext, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
 			Expect(err).NotTo(HaveOccurred())
+			attachmentActors := queryChangeActors(ctx, "external_ip_attachments", "UPDATE", attachment.GetObject().GetId())
+			Expect(attachmentActors).ToNot(BeEmpty())
+			for _, actor := range attachmentActors {
+				Expect(actor).To(MatchJSON(
+					`{"service_account":{"name":"cluster-eip-cleanup-actor","tenant":"test-tenant"}}`,
+				))
+			}
 
 			storedAttachment, err := server.externalIPAttachmentDao.Get().SetId(attachment.GetObject().GetId()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
@@ -1254,7 +2201,7 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: operators,
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{Items: operators}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1264,7 +2211,7 @@ var _ = Describe("Private clusters server", func() {
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			storedOperators := getResponse.GetObject().GetSpec().GetAddOnOperators()
+			storedOperators := getResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()
 			Expect(storedOperators).To(HaveLen(len(operators)))
 			for i, operator := range operators {
 				Expect(storedOperators[i].GetId()).To(Equal(operator.GetId()))
@@ -1280,15 +2227,17 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Name: "operator-one"}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			operator := createResponse.GetObject().GetSpec().GetAddOnOperators()[0]
+			operator := createResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0]
 			Expect(operator.GetId()).To(Equal("operator-1"))
 			Expect(operator.GetName()).To(Equal("operator-one"))
 		})
@@ -1315,8 +2264,8 @@ var _ = Describe("Private clusters server", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			ids := make([]string, 0, len(object.GetSpec().GetAddOnOperators()))
-			for _, operator := range object.GetSpec().GetAddOnOperators() {
+			ids := make([]string, 0, len(object.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range object.GetSpec().GetAddOnOperators().GetItems() {
 				ids = append(ids, operator.GetId())
 			}
 			Expect(ids).To(ConsistOf(first.GetId(), second.GetId(), dependency.GetId()))
@@ -1389,8 +2338,8 @@ var _ = Describe("Private clusters server", func() {
 				return refs
 			}())
 			Expect(err).ToNot(HaveOccurred())
-			resolvedIDs := make([]string, 0, len(object.GetSpec().GetAddOnOperators()))
-			for _, operator := range object.GetSpec().GetAddOnOperators() {
+			resolvedIDs := make([]string, 0, len(object.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range object.GetSpec().GetAddOnOperators().GetItems() {
 				resolvedIDs = append(resolvedIDs, operator.GetId())
 			}
 			Expect(resolvedIDs).To(ConsistOf(rootIDs))
@@ -1434,12 +2383,12 @@ var _ = Describe("Private clusters server", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			firstIDs := make([]string, 0, len(firstCluster.GetSpec().GetAddOnOperators()))
-			for _, operator := range firstCluster.GetSpec().GetAddOnOperators() {
+			firstIDs := make([]string, 0, len(firstCluster.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range firstCluster.GetSpec().GetAddOnOperators().GetItems() {
 				firstIDs = append(firstIDs, operator.GetId())
 			}
-			secondIDs := make([]string, 0, len(secondCluster.GetSpec().GetAddOnOperators()))
-			for _, operator := range secondCluster.GetSpec().GetAddOnOperators() {
+			secondIDs := make([]string, 0, len(secondCluster.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range secondCluster.GetSpec().GetAddOnOperators().GetItems() {
 				secondIDs = append(secondIDs, operator.GetId())
 			}
 			Expect(firstIDs).To(ConsistOf(root.GetId(), first.GetId()))
@@ -1479,7 +2428,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(first.GetId()))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(second.GetId()))
 		})
@@ -1498,7 +2447,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[1]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[1]")
 		})
 
 		It("rejects an operator below its minimum cluster version", func() {
@@ -1510,7 +2459,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("4.18.0"))
 		})
 
@@ -1523,7 +2472,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("4.16.0"))
 		})
 
@@ -1547,7 +2496,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("not published"))
 		})
 
@@ -1564,7 +2513,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: root.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
-			operators := object.GetSpec().GetAddOnOperators()
+			operators := object.GetSpec().GetAddOnOperators().GetItems()
 			Expect(operators).To(HaveLen(2))
 			Expect(operators[0].GetId()).To(Equal(dependency.GetId()))
 			Expect(operators[0].GetName()).To(Equal(dependency.GetMetadata().GetName()))
@@ -1583,7 +2532,7 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("id and name"))
 		})
 
@@ -1599,8 +2548,8 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Name: "same-operator-name", Shared: true}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
-			Expect(object.GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			resolved := object.GetSpec().GetAddOnOperators()[0]
+			Expect(object.GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			resolved := object.GetSpec().GetAddOnOperators().GetItems()[0]
 			Expect(resolved.GetId()).To(Equal(shared.GetId()))
 			Expect(resolved.GetName()).To(Equal(shared.GetMetadata().GetName()))
 			Expect(resolved.GetShared()).To(BeTrue())
@@ -1610,19 +2559,21 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Id: object.GetId(),
 					Spec: privatev1.ClusterSpec_builder{
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{
-								Name:   shared.GetMetadata().GetName(),
-								Shared: true,
-							}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{
+									Name:   shared.GetMetadata().GetName(),
+									Shared: true,
+								}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.add_on_operators"}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetShared()).To(BeTrue())
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeTrue())
 		})
 
 		It("resolves an unscoped shared operator name from a non-default project", func() {
@@ -1645,16 +2596,18 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Name: operator.GetMetadata().GetName()}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Name: operator.GetMetadata().GetName()}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(operator.GetId()))
-			Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetTenant()).To(Equal(auth.SharedTenant))
+			Expect(response.GetObject().GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			Expect(response.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetId()).To(Equal(operator.GetId()))
+			Expect(response.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetTenant()).To(Equal(auth.SharedTenant))
 		})
 
 		It("resolves same-name add-on references from their selected tenants", func() {
@@ -1671,7 +2624,7 @@ var _ = Describe("Private clusters server", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			operators := object.GetSpec().GetAddOnOperators()
+			operators := object.GetSpec().GetAddOnOperators().GetItems()
 			Expect(operators).To(HaveLen(2))
 			resolvedByID := make(map[string]*privatev1.AddOnOperatorReference, len(operators))
 			for _, operator := range operators {
@@ -1699,7 +2652,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("deleted"))
 		})
 
@@ -1729,8 +2682,12 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1740,7 +2697,11 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Id: createResponse.GetObject().GetId(),
 					Spec: privatev1.ClusterSpec_builder{
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build()},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.add_on_operators"}},
@@ -1753,38 +2714,52 @@ var _ = Describe("Private clusters server", func() {
 			Expect(status.Message()).To(ContainSubstring("immutable"))
 		})
 
-		It("Rejects changing add-on operators on a full-object update", func() {
-			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-				Object: privatev1.Cluster_builder{
-					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
-					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+		DescribeTable("rejects changing the selection on a full-object update",
+			func(selection *privatev1.AddOnOperatorReferenceList) {
+				createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
+						Spec: privatev1.ClusterSpec_builder{
+							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+							AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+								Items: []*privatev1.AddOnOperatorReference{
+									privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+								},
+							}.Build(),
+						}.Build(),
 					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
 
-			updated := proto.Clone(createResponse.GetObject()).(*privatev1.Cluster)
-			updated.GetSpec().SetAddOnOperators([]*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
-			})
-			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
-			Expect(err).To(HaveOccurred())
-			status, ok := grpcstatus.FromError(err)
-			Expect(ok).To(BeTrue())
-			Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(status.Message()).To(ContainSubstring("spec.add_on_operators"))
-			Expect(status.Message()).To(ContainSubstring("immutable"))
-		})
+				updated := proto.Clone(createResponse.GetObject()).(*privatev1.Cluster)
+				updated.GetSpec().SetAddOnOperators(selection)
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
+				Expect(err).To(HaveOccurred())
+				status, ok := grpcstatus.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
+				Expect(status.Message()).To(ContainSubstring("spec.add_on_operators"))
+				Expect(status.Message()).To(ContainSubstring("immutable"))
+			},
+			Entry("with a different operator", privatev1.AddOnOperatorReferenceList_builder{
+				Items: []*privatev1.AddOnOperatorReference{
+					privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+				},
+			}.Build()),
+			Entry("with an explicit empty selection", &privatev1.AddOnOperatorReferenceList{}),
+		)
 
 		It("Rejects a spec update when the masked spec is omitted", func() {
 			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1808,8 +2783,12 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1828,8 +2807,8 @@ var _ = Describe("Private clusters server", func() {
 				},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetName()).To(Equal("operator-one"))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetName()).To(Equal("operator-one"))
 			Expect(proto.Equal(updateResponse.GetObject().GetSpec(), createResponse.GetObject().GetSpec())).To(BeTrue())
 		})
 
@@ -1839,9 +2818,11 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1868,7 +2849,7 @@ var _ = Describe("Private clusters server", func() {
 				},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal("operator-1"))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetId()).To(Equal("operator-1"))
 		})
 
 		It("Creates object with template specified by name", func() {
@@ -1927,7 +2908,7 @@ var _ = Describe("Private clusters server", func() {
 				}.Build()
 				original := proto.Clone(ref)
 				cluster := newCaaSNodeSetCreateRequest("reference-selectors", map[string]*privatev1.ClusterNodeSet{
-					"workers": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: ref}.Build(),
+					"workers": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
 				}, nil).GetObject()
 				cluster.GetMetadata().SetTenant(testTenant)
 				var err error
@@ -1943,7 +2924,7 @@ var _ = Describe("Private clusters server", func() {
 				}
 				Expect(err).ToNot(HaveOccurred())
 				if path == "fabric" {
-					Expect(cluster.GetSpec().GetNodeSets()["workers"].GetFabricInterface()).To(Equal("data-0"))
+					Expect(cluster.GetSpec().GetNodeSets()["workers"].GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 					return
 				}
 				Expect(proto.Equal(ref, original)).To(BeTrue())
@@ -1960,16 +2941,16 @@ var _ = Describe("Private clusters server", func() {
 			request := newCaaSNodeSetCreateRequest("shared-name-only", map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 						Name: "acme-bmit-name", Shared: true,
-					}.Build(),
+					}.Build()}.Build(),
 				}.Build(),
 			}, nil)
 			original := proto.Clone(request)
 			response, err := server.Create(ctx, request)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(proto.Equal(request, original)).To(BeTrue())
-			resolved := response.GetObject().GetSpec().GetNodeSets()["workers"].GetBaremetalInstanceType()
+			resolved := response.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType()
 			Expect(resolved.GetId()).To(Equal("acme-bmit-id"))
 			Expect(resolved.GetName()).To(Equal("acme-bmit-name"))
 			Expect(resolved.GetShared()).To(BeTrue())
@@ -1991,9 +2972,9 @@ var _ = Describe("Private clusters server", func() {
 			cluster := newCaaSNodeSetCreateRequest("unavailable-hardware", map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 						Id: id, Name: "acme-bmit-name", Shared: true,
-					}.Build(),
+					}.Build()}.Build(),
 				}.Build(),
 			}, nil).GetObject()
 			var err error
@@ -2005,7 +2986,7 @@ var _ = Describe("Private clusters server", func() {
 					&fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}}, false)
 			}
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err).To(MatchError(ContainSubstring("node_sets.workers.baremetal_instance_type")))
+			Expect(err).To(MatchError(ContainSubstring("node_sets.workers.bare_metal.instance_type")))
 			if state == "missing" {
 				Expect(err).To(MatchError(ContainSubstring("not found")))
 			} else {
@@ -2030,26 +3011,26 @@ var _ = Describe("Private clusters server", func() {
 			response, err := server.Create(ctx, newCaaSNodeSetCreateRequest("shared-fabric", map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 						Name: "fabric-worker", Shared: true,
-					}.Build(),
+					}.Build()}.Build(),
 				}.Build(),
 			}, privatev1.ClusterNetworkAttachment_builder{
 				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-1"}.Build(),
 			}.Build()))
 			Expect(err).ToNot(HaveOccurred())
 			resolved := response.GetObject().GetSpec().GetNodeSets()["workers"]
-			Expect(resolved.GetBaremetalInstanceType().GetId()).To(Equal("shared-fabric-worker-id"))
-			Expect(resolved.GetBaremetalInstanceType().GetShared()).To(BeTrue())
-			Expect(resolved.GetFabricInterface()).To(Equal("data-0"))
+			Expect(resolved.GetBareMetal().GetInstanceType().GetId()).To(Equal("shared-fabric-worker-id"))
+			Expect(resolved.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
+			Expect(resolved.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 		})
 
 		DescribeTable("preserves hardware immutability without validating reference selectors on update",
 			func(nodeSetName string, shared bool, project string) {
 				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("invalid-scope-update", map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
-						Size:                  proto.Int32(2),
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+						Size:      proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
 					}.Build(),
 				}, nil))
 				Expect(err).ToNot(HaveOccurred())
@@ -2059,9 +3040,9 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{NodeSets: map[string]*privatev1.ClusterNodeSet{
 							nodeSetName: privatev1.ClusterNodeSet_builder{
 								Size: proto.Int32(1),
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 									Name: "acme-gpu-name", Shared: shared, Project: project,
-								}.Build(),
+								}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
 					}.Build(),
@@ -2073,11 +3054,11 @@ var _ = Describe("Private clusters server", func() {
 				if nodeSetName == "compute" {
 					// Existing hardware is immutable, so this fails before reference resolution.
 					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-					Expect(err).To(MatchError(ContainSubstring("baremetal_instance_type is immutable")))
+					Expect(err).To(MatchError(ContainSubstring("instance_type is immutable")))
 				} else {
 					Expect(err).ToNot(HaveOccurred())
 					expectedSpec = response.GetObject().GetSpec()
-					ref := expectedSpec.GetNodeSets()[nodeSetName].GetBaremetalInstanceType()
+					ref := expectedSpec.GetNodeSets()[nodeSetName].GetBareMetal().GetInstanceType()
 					Expect(ref.GetId()).To(Equal("acme-gpu-bmit-id"))
 					Expect(ref.GetName()).To(Equal("acme-gpu-name"))
 					Expect(ref.GetShared()).To(Equal(shared))
@@ -2102,9 +3083,9 @@ var _ = Describe("Private clusters server", func() {
 			created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("shared-update", map[string]*privatev1.ClusterNodeSet{
 				"compute": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 						Id: "acme-bmit-id", Shared: true,
-					}.Build(),
+					}.Build()}.Build(),
 				}.Build(),
 			}, nil))
 			Expect(err).ToNot(HaveOccurred())
@@ -2115,15 +3096,15 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"compute": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(2),
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 								Id: "acme-bmit-id", Shared: true,
-							}.Build(),
+							}.Build()}.Build(),
 						}.Build(),
 						"gpu": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(1),
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 								Name: "acme-gpu-name", Shared: true,
-							}.Build(),
+							}.Build()}.Build(),
 						}.Build(),
 					}}.Build(),
 				}.Build(),
@@ -2131,9 +3112,9 @@ var _ = Describe("Private clusters server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			gpu := updated.GetObject().GetSpec().GetNodeSets()["gpu"]
-			Expect(gpu.GetBaremetalInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
-			Expect(gpu.GetBaremetalInstanceType().GetName()).To(Equal("acme-gpu-name"))
-			Expect(gpu.GetBaremetalInstanceType().GetShared()).To(BeTrue())
+			Expect(gpu.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
+			Expect(gpu.GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-gpu-name"))
+			Expect(gpu.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 
 			sized, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 				Object: privatev1.Cluster_builder{
@@ -2147,8 +3128,8 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			gpu = sized.GetObject().GetSpec().GetNodeSets()["gpu"]
 			Expect(gpu.GetSize()).To(Equal(int32(4)))
-			Expect(gpu.GetBaremetalInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
-			Expect(gpu.GetBaremetalInstanceType().GetShared()).To(BeTrue())
+			Expect(gpu.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
+			Expect(gpu.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 		})
 
 		It("preserves legacy tenant BMIT and fabric interface when only scaling a NodeSet", func() {
@@ -2168,9 +3149,8 @@ var _ = Describe("Private clusters server", func() {
 					Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"workers": privatev1.ClusterNodeSet_builder{
-							Size:                  proto.Int32(2),
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "legacy-tenant-bmit-id", Name: "legacy-tenant-bmit"}.Build(),
-							FabricInterface:       "legacy-fabric",
+							Size:      proto.Int32(2),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "legacy-tenant-bmit-id", Name: "legacy-tenant-bmit"}.Build(), FabricInterface: "legacy-fabric"}.Build(),
 						}.Build(),
 					},
 					NetworkAttachment: privatev1.ClusterNetworkAttachment_builder{
@@ -2192,17 +3172,17 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			workers := updated.GetObject().GetSpec().GetNodeSets()["workers"]
 			Expect(workers.GetSize()).To(Equal(int32(3)))
-			Expect(workers.GetBaremetalInstanceType().GetId()).To(Equal("legacy-tenant-bmit-id"))
-			Expect(workers.GetBaremetalInstanceType().GetName()).To(Equal("legacy-tenant-bmit"))
-			Expect(workers.GetBaremetalInstanceType().GetShared()).To(BeFalse())
-			Expect(workers.GetFabricInterface()).To(Equal("legacy-fabric"))
+			Expect(workers.GetBareMetal().GetInstanceType().GetId()).To(Equal("legacy-tenant-bmit-id"))
+			Expect(workers.GetBareMetal().GetInstanceType().GetName()).To(Equal("legacy-tenant-bmit"))
+			Expect(workers.GetBareMetal().GetInstanceType().GetShared()).To(BeFalse())
+			Expect(workers.GetBareMetal().GetFabricInterface()).To(Equal("legacy-fabric"))
 		})
 
 		It("rejects a size-only mask that adds a NodeSet without a hardware type", func() {
 			created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("size-only-new-node-set", map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{
-					Size:                  proto.Int32(2),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+					Size:      proto.Int32(2),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
 				}.Build(),
 			}, nil))
 			Expect(err).ToNot(HaveOccurred())
@@ -2220,6 +3200,61 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).To(MatchError(ContainSubstring("node_sets")))
 		})
 
+		It("refuses an incomplete node set through the quota check and accepts a complete one", func() {
+			workers := privatev1.ClusterNodeSet_builder{
+				Size:      proto.Int32(2),
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+			}.Build()
+			created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("incomplete-new-node-set", map[string]*privatev1.ClusterNodeSet{
+				"workers": workers,
+			}, nil))
+			Expect(err).ToNot(HaveOccurred())
+
+			updateNodeSets := func(gpu *privatev1.ClusterNodeSet) (*privatev1.ClustersUpdateResponse, error) {
+				return server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: created.GetObject().GetId(),
+						Spec: privatev1.ClusterSpec_builder{NodeSets: map[string]*privatev1.ClusterNodeSet{
+							"workers": workers,
+							"gpu":     gpu,
+						}}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+			}
+
+			// Complete node sets require a size and a selected worker configuration.
+			for _, testCase := range []struct {
+				gpu   *privatev1.ClusterNodeSet
+				value string
+			}{
+				{privatev1.ClusterNodeSet_builder{BareMetal: cloneMessage(workers.GetBareMetal())}.Build(), "size"},
+				{privatev1.ClusterNodeSet_builder{Size: proto.Int32(1)}.Build(), "exactly one field is required in oneof"},
+			} {
+				_, err = updateNodeSets(testCase.gpu)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Convert(err).Message()).To(
+					ContainSubstring(testCase.value))
+			}
+
+			// Nothing was written: the stored cluster keeps its one complete node set:
+			stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetNodeSets()).To(HaveLen(1))
+			Expect(stored.GetObject().GetSpec().GetNodeSets()).To(HaveKey("workers"))
+
+			// A complete node set passes the check:
+			updated, err := updateNodeSets(privatev1.ClusterNodeSet_builder{
+				Size:      proto.Int32(1),
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(updated.GetObject().GetSpec().GetNodeSets()).To(HaveLen(2))
+			Expect(updated.GetObject().GetSpec().GetNodeSets()).To(HaveKey("gpu"))
+		})
+
 		It("Creates object with template specified by name and bare metal instance type in node set", func() {
 			// Create a cluster specifying the template by name and the bare metal instance type by name:
 			response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
@@ -2231,8 +3266,8 @@ var _ = Describe("Private clusters server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Name: "my-template-name"}.Build(),
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Shared: true}.Build(),
-								Size:                  proto.Int32(7),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(7),
 							}.Build(),
 						},
 					}.Build(),
@@ -2254,8 +3289,8 @@ var _ = Describe("Private clusters server", func() {
 			nodeSets := object.GetSpec().GetNodeSets()
 			Expect(nodeSets).To(HaveKey("compute"))
 			nodeSet := nodeSets["compute"]
-			Expect(nodeSet.GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
-			Expect(nodeSet.GetBaremetalInstanceType().GetName()).To(Equal("acme-bmit-name"))
+			Expect(nodeSet.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
+			Expect(nodeSet.GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-bmit-name"))
 		})
 
 		It("Fails when creating object with non-existent bare metal instance type name", func() {
@@ -2268,8 +3303,8 @@ var _ = Describe("Private clusters server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "does-not-exist", Shared: true}.Build(),
-								Size:                  proto.Int32(5),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "does-not-exist", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(5),
 							}.Build(),
 						},
 					}.Build(),
@@ -2295,8 +3330,8 @@ var _ = Describe("Private clusters server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"does-not-exist": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(5),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(5),
 							}.Build(),
 						},
 					}.Build(),
@@ -2308,8 +3343,8 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			nodes := response.GetObject().GetSpec().GetNodeSets()
 			Expect(nodes).To(HaveLen(1))
-			Expect(nodes["does-not-exist"].GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
-			Expect(nodes["does-not-exist"].GetBaremetalInstanceType().GetName()).To(Equal("acme-bmit-name"))
+			Expect(nodes["does-not-exist"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
+			Expect(nodes["does-not-exist"].GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-bmit-name"))
 		})
 
 		It("Rejects an additional node set without bare metal instance type", func() {
@@ -2335,7 +3370,7 @@ var _ = Describe("Private clusters server", func() {
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(status.Message()).To(ContainSubstring("bare metal instance type for node set 'does-not-exist' is required"))
+			Expect(status.Message()).To(ContainSubstring("worker configuration for node set 'does-not-exist' is required"))
 		})
 
 		It("rejects a cluster without request or catalog node sets", func() {
@@ -2612,6 +3647,7 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						Template:          object.GetSpec().GetTemplate(),
 						NetworkAttachment: object.GetSpec().GetNetworkAttachment(),
+						NodeSets:          object.GetSpec().GetNodeSets(),
 					}.Build(),
 					Status: privatev1.ClusterStatus_builder{
 						Hub: "your_hub",
@@ -2651,10 +3687,14 @@ var _ = Describe("Private clusters server", func() {
 			object := createResponse.GetObject()
 
 			// Delete the object:
-			_, err = server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify:
 			getResponse, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
@@ -2752,16 +3792,16 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(3),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(3),
 							}.Build(),
 							"gpu": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(1),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(1),
 							}.Build(),
 							"storage": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(2),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(2),
 							}.Build(),
 						},
 					}.Build(),
@@ -2796,8 +3836,8 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(3),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(3),
 							}.Build(),
 						},
 					}.Build(),
@@ -2842,7 +3882,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(status.Message()).To(Equal("cannot remove the last node set: clusters must have at least one node set"))
 		})
 
-		It("Rejects changing baremetal_instance_type of an existing node set", func() {
+		It("Rejects changing bare_metal.instance_type of an existing node set", func() {
 			// Create a cluster with the default node sets from the template
 			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
@@ -2862,12 +3902,12 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build(), // Changed from acme-bmit-id
-								Size:                  proto.Int32(3),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(), // Changed from acme-bmit-id
+								Size:      proto.Int32(3),
 							}.Build(),
 							"gpu": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(1),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(1),
 							}.Build(),
 						},
 					}.Build(),
@@ -2880,10 +3920,10 @@ var _ = Describe("Private clusters server", func() {
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(status.Message()).To(Equal("cannot change baremetal_instance_type for node set 'compute' from 'acme-bmit-id' to 'acme-gpu-bmit-id': baremetal_instance_type is immutable"))
+			Expect(status.Message()).To(Equal("cannot change instance_type for node set 'compute' from 'acme-bmit-id' to 'acme-gpu-bmit-id': instance_type is immutable"))
 		})
 
-		It("Rejects changing baremetal_instance_type in a full-object update", func() {
+		It("Rejects changing bare_metal.instance_type in a full-object update", func() {
 			created, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: "immutable-hardware-full-update"}.Build(),
@@ -2895,13 +3935,13 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			original := created.GetObject()
 			updated := proto.Clone(original).(*privatev1.Cluster)
-			updated.GetSpec().GetNodeSets()["compute"].SetBaremetalInstanceType(
+			updated.GetSpec().GetNodeSets()["compute"].GetBareMetal().SetInstanceType(
 				privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build())
 
 			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(
-				"cannot change baremetal_instance_type for node set 'compute'"))
+				"cannot change instance_type for node set 'compute'"))
 
 			stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: original.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
@@ -2928,12 +3968,12 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(5),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(5),
 							}.Build(),
 							"gpu": privatev1.ClusterNodeSet_builder{
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build(),
-								Size:                  proto.Int32(1),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								Size:      proto.Int32(1),
 							}.Build(),
 						},
 					}.Build(),
@@ -3729,7 +4769,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(attachment.GetSubnet().GetId()).To(Equal(defaultSubnetID))
 				Expect(attachment.GetSecurityGroups()).To(HaveLen(1))
 				Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal(defaultGroupID))
-				Expect(response.GetObject().GetSpec().GetNodeSets()["compute"].GetFabricInterface()).
+				Expect(response.GetObject().GetSpec().GetNodeSets()["compute"].GetBareMetal().GetFabricInterface()).
 					To(Equal("data-0"))
 
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
@@ -3751,8 +4791,10 @@ var _ = Describe("Private clusters server", func() {
 				Expect(response).ToNot(BeNil())
 				attachment := response.GetObject().GetSpec().GetNetworkAttachment()
 				Expect(attachment.GetSubnet().GetId()).To(Equal("subnet-2"))
+				Expect(attachment.GetSubnet().GetName()).To(Equal("subnet-2"))
 				Expect(attachment.GetSecurityGroups()).To(HaveLen(1))
 				Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-2"))
+				Expect(attachment.GetSecurityGroups()[0].GetName()).To(Equal("sg-2"))
 
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
 					Id: request.GetObject().GetId(),
@@ -3786,8 +4828,8 @@ var _ = Describe("Private clusters server", func() {
 					fields.SetNodeSets(privatev1.ClusterNodeSetMapPolicy_builder{
 						Editable: privatev1.EditableClusterNodeSetMap_builder{
 							DefaultValue: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
-								"compute": privatev1.ClusterCatalogNodeSet_builder{Size: 3, BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Name: "acme-bmit-name", Shared: true}.Build()}.Build(),
-								"gpu":     privatev1.ClusterCatalogNodeSet_builder{Size: 1, BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Name: "acme-gpu-name", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterCatalogNodeSet_builder{Size: 3, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Name: "acme-bmit-name", Shared: true}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterCatalogNodeSet_builder{Size: 1, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Name: "acme-gpu-name", Shared: true}.Build()}.Build()}.Build(),
 							}}.Build(),
 						}.Build(),
 					}.Build())
@@ -3808,134 +4850,104 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 			}
 
-			It("Uses locked catalog add-on operator defaults and rejects caller input", func() {
-				operatorID := "locked-catalog-operator-" + uuid.New()[24:32]
-				operatorName := "locked-catalog-operator-" + uuid.New()[24:32]
-				seedAddOnOperator(ctx, operatorID, operatorName, true)
-				createCatalogItem("cat-locked-operators", true, privatev1.ClusterCatalogItemFields_builder{
-					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
-						Locked: privatev1.AddOnOperatorReferenceList_builder{
-							Items: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: operatorID, Name: operatorName}.Build(),
-							},
-						}.Build(),
-					}.Build(),
-				}.Build())
+			Describe("add-on operator selections", func() {
+				const (
+					editableCatalogID = "cat-editable-operators"
+					lockedCatalogID   = "cat-locked-operators"
+					unsetCatalogID    = "cat-unset-operators"
+					firstID           = "first-catalog-operator"
+					secondID          = "second-catalog-operator"
+					dependencyID      = "catalog-operator-dependency"
+				)
 
-				response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-locked-operators"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-locked-operators"}.Build(),
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(operatorID))
+				BeforeEach(func() {
+					seedAddOnOperator(ctx, firstID, firstID, true)
+					seedAddOnOperator(ctx, dependencyID, dependencyID, true)
+					second := newTestAddOnOperator(secondID, secondID, true)
+					second.SetDependencies([]*privatev1.AddOnOperatorLocalReference{
+						privatev1.AddOnOperatorLocalReference_builder{Id: dependencyID}.Build(),
+					})
+					seedAddOnOperatorObject(ctx, second)
 
-				_, err = server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-locked-operators-input"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-locked-operators"}.Build(),
-							AddOnOperators: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: operatorID, Name: operatorName}.Build(),
-							},
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			})
-
-			It("Uses non-empty caller operators for an editable catalog policy", func() {
-				defaultID := "default-catalog-operator-" + uuid.New()[24:32]
-				defaultName := "default-catalog-operator-" + uuid.New()[24:32]
-				callerID := "caller-catalog-operator-" + uuid.New()[24:32]
-				callerName := "caller-catalog-operator-" + uuid.New()[24:32]
-				seedAddOnOperator(ctx, defaultID, defaultName, true)
-				seedAddOnOperator(ctx, callerID, callerName, true)
-				createCatalogItem("cat-editable-operators", true, privatev1.ClusterCatalogItemFields_builder{
-					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
+					firstRef := privatev1.AddOnOperatorReference_builder{Id: firstID}.Build()
+					secondRef := privatev1.AddOnOperatorReference_builder{Id: secondID}.Build()
+					editable := privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
 						Editable: privatev1.EditableAddOnOperatorReferenceList_builder{
 							DefaultValue: privatev1.AddOnOperatorReferenceList_builder{
-								Items: []*privatev1.AddOnOperatorReference{
-									privatev1.AddOnOperatorReference_builder{Id: defaultID, Name: defaultName}.Build(),
-								},
+								Items: []*privatev1.AddOnOperatorReference{firstRef, secondRef},
 							}.Build(),
 						}.Build(),
-					}.Build(),
-				}.Build())
-
-				response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-editable-operators"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-editable-operators"}.Build(),
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(defaultID))
-
-				response, err = server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-editable-operators-input"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-editable-operators"}.Build(),
-							AddOnOperators: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: callerID, Name: callerName}.Build(),
-							},
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(callerID))
-			})
-
-			It("Expands catalog operator dependencies during cluster creation", func() {
-				dependencyID := "catalog-graph-dependency-" + uuid.New()[24:32]
-				dependencyName := "catalog-graph-dependency-" + uuid.New()[24:32]
-				rootID := "catalog-graph-root-" + uuid.New()[24:32]
-				rootName := "catalog-graph-root-" + uuid.New()[24:32]
-
-				dependency := newTestAddOnOperator(dependencyID, dependencyName, true)
-				seedAddOnOperatorObject(ctx, dependency)
-				root := newTestAddOnOperator(rootID, rootName, true)
-				root.SetDependencies([]*privatev1.AddOnOperatorLocalReference{
-					privatev1.AddOnOperatorLocalReference_builder{Id: dependencyID}.Build(),
-				})
-				seedAddOnOperatorObject(ctx, root)
-				createCatalogItem("cat-graph-operators", true, privatev1.ClusterCatalogItemFields_builder{
-					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
+					}.Build()
+					locked := privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
 						Locked: privatev1.AddOnOperatorReferenceList_builder{
-							Items: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: rootID, Name: rootName}.Build(),
-							},
+							Items: []*privatev1.AddOnOperatorReference{secondRef},
 						}.Build(),
-					}.Build(),
-				}.Build())
+					}.Build()
+					createCatalogItem(editableCatalogID, true, privatev1.ClusterCatalogItemFields_builder{AddOnOperators: editable}.Build())
+					createCatalogItem(lockedCatalogID, true, privatev1.ClusterCatalogItemFields_builder{AddOnOperators: locked}.Build())
+					createCatalogItem(unsetCatalogID, true, nil)
+				})
 
-				response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-graph-operators"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-graph-operators"}.Build(),
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-
-				resolvedIDs := make([]string, 0, len(response.GetObject().GetSpec().GetAddOnOperators()))
-				for _, operator := range response.GetObject().GetSpec().GetAddOnOperators() {
-					resolvedIDs = append(resolvedIDs, operator.GetId())
+				selectOperator := func(id string) *privatev1.AddOnOperatorReferenceList {
+					return privatev1.AddOnOperatorReferenceList_builder{
+						Items: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: id}.Build()},
+					}.Build()
 				}
-				Expect(resolvedIDs).To(ConsistOf(rootID, dependencyID))
+
+				newOrder := func(catalogID string, selection *privatev1.AddOnOperatorReferenceList) *privatev1.ClustersCreateRequest {
+					return privatev1.ClustersCreateRequest_builder{
+						Object: privatev1.Cluster_builder{
+							Id:       uuid.New(),
+							Metadata: privatev1.Metadata_builder{Name: "catalog-operator-order"}.Build(),
+							Spec: privatev1.ClusterSpec_builder{
+								CatalogItem:    privatev1.ClusterCatalogItemReference_builder{Id: catalogID}.Build(),
+								AddOnOperators: selection,
+							}.Build(),
+							Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
+						}.Build(),
+					}.Build()
+				}
+
+				DescribeTable("persists the resolved selection through private Create and Get",
+					func(catalogID string, selection *privatev1.AddOnOperatorReferenceList, wantIDs []string, wantPresent bool) {
+						request := newOrder(catalogID, selection)
+						created, err := server.Create(ctx, request)
+						Expect(err).ToNot(HaveOccurred())
+						Expect(created.GetObject().GetId()).To(Equal(request.GetObject().GetId()))
+						Expect(created.GetObject().GetSpec().HasAddOnOperators()).To(Equal(wantPresent))
+						expectAddOnOperatorIDs(created.GetObject().GetSpec().GetAddOnOperators().GetItems(), wantIDs)
+						stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+						Expect(err).ToNot(HaveOccurred())
+						Expect(stored.GetObject().GetSpec().HasAddOnOperators()).To(Equal(wantPresent))
+						expectAddOnOperatorIDs(stored.GetObject().GetSpec().GetAddOnOperators().GetItems(), wantIDs)
+					},
+					Entry("editable with selection omitted uses all defaults",
+						editableCatalogID, nil, []string{firstID, secondID, dependencyID}, true),
+					Entry("editable with explicit empty selection clears the defaults",
+						editableCatalogID, &privatev1.AddOnOperatorReferenceList{}, []string{}, true),
+					Entry("editable with explicit nonempty selection removes an unselected default",
+						editableCatalogID, selectOperator(secondID), []string{secondID, dependencyID}, true),
+					Entry("unset with explicit empty selection stays empty",
+						unsetCatalogID, &privatev1.AddOnOperatorReferenceList{}, []string{}, true),
+					Entry("unset with selection omitted stays absent", unsetCatalogID, nil, []string{}, false),
+					Entry("locked with selection omitted uses the locked list",
+						lockedCatalogID, nil, []string{secondID, dependencyID}, true),
+				)
+
+				DescribeTable("rejects locked overrides without storing a cluster",
+					func(selection *privatev1.AddOnOperatorReferenceList) {
+						request := newOrder(lockedCatalogID, selection)
+						created, err := server.Create(ctx, request)
+						Expect(created).To(BeNil())
+						expectAddOnOperatorFieldViolation(err, "spec.add_on_operators")
+						Expect(grpcstatus.Convert(err).Message()).To(Equal("add_on_operators: field is not editable"))
+
+						_, err = server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: request.GetObject().GetId()}.Build())
+						Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+					},
+					Entry("explicit empty", &privatev1.AddOnOperatorReferenceList{}),
+					Entry("explicit nonempty even when it matches the locked list", selectOperator(secondID)),
+				)
 			})
 
 			It("Creates cluster with catalog item and populates node sets from its policy", func() {
@@ -3967,12 +4979,12 @@ var _ = Describe("Private clusters server", func() {
 				nodeSets := object.GetSpec().GetNodeSets()
 				Expect(nodeSets).To(HaveLen(2))
 				Expect(nodeSets).To(HaveKey("compute"))
-				Expect(nodeSets["compute"].GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
-				Expect(nodeSets["compute"].GetBaremetalInstanceType().GetName()).To(Equal("acme-bmit-name"))
+				Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
+				Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-bmit-name"))
 				Expect(nodeSets["compute"].GetSize()).To(Equal(int32(3)))
 				Expect(nodeSets).To(HaveKey("gpu"))
-				Expect(nodeSets["gpu"].GetBaremetalInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
-				Expect(nodeSets["gpu"].GetBaremetalInstanceType().GetName()).To(Equal("acme-gpu-name"))
+				Expect(nodeSets["gpu"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
+				Expect(nodeSets["gpu"].GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-gpu-name"))
 				Expect(nodeSets["gpu"].GetSize()).To(Equal(int32(1)))
 			})
 
@@ -4196,7 +5208,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-with-defaults"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
@@ -4214,7 +5226,7 @@ var _ = Describe("Private clusters server", func() {
 				nodeSets := object.GetSpec().GetNodeSets()
 				Expect(nodeSets).To(HaveLen(1))
 				Expect(nodeSets).To(HaveKey("worker"))
-				Expect(nodeSets["worker"].GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
+				Expect(nodeSets["worker"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
 				Expect(nodeSets["worker"].GetSize()).To(Equal(int32(2)))
 			})
 
@@ -4281,7 +5293,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: &privatev1.ClusterCatalogItemReference{Id: "cat-version-pinned"},
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -4358,7 +5370,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: &privatev1.ClusterCatalogItemReference{Id: "cat-fd-override"},
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -4416,7 +5428,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: &privatev1.ClusterCatalogItemReference{Id: "cat-no-version"},
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -4521,6 +5533,7 @@ var _ = Describe("Private clusters server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			object := seedClusterObservedVersion(ctx, createResponse.GetObject(), "4.17.0")
+			object = openClusterUpgradeGate(ctx, server, object)
 
 			// Seed a second usable ClusterVersion:
 			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
@@ -4562,9 +5575,9 @@ var _ = Describe("Private clusters server", func() {
 			nodeSets["compute"].SetSize(nodeSets["compute"].GetSize() + 1)
 			nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 				Size: proto.Int32(2),
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Id: "acme-bmit-id", Shared: true,
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build()
 			updated, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 				Object: privatev1.Cluster_builder{
@@ -4587,21 +5600,85 @@ var _ = Describe("Private clusters server", func() {
 			var cluster *privatev1.Cluster
 
 			BeforeEach(func() {
-				for _, target := range []struct{ id, name, version string }{
-					{"cv-next", "4-18-0", "4.18.0"},
-					{"cv-later", "4-19-0", "4.19.0"},
+				projectsDao, err := dao.NewGenericDAO[*privatev1.Project]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = projectsDao.Create().SetObject(privatev1.Project_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "same-version-project", Tenant: testTenant,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				for _, target := range []struct{ id, name, version, image, project string }{
+					{"cv-next", "4-18-0", "4.18.0", "4.18.0-multi", ""},
+					{"cv-later", "4-19-0", "4.19.0", "4.19.0-multi", ""},
+					{"cv-same", "4-17-0-alias", "4.17.0", "4.17.0-alt", "same-version-project"},
+					{"cv-lower", "4-16-0", "4.16.0", "4.16.0-multi", ""},
+					{"cv-skew-ok", "4-20-0", "4.20.0", "4.20.0-multi", ""},
+					{"cv-skew-too-new", "4-21-0", "4.21.0", "4.21.0-multi", ""},
 				} {
 					seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
 						Id: target.id,
 						Metadata: privatev1.Metadata_builder{
-							Name: target.name, Tenant: testTenant,
+							Name: target.name, Tenant: testTenant, Project: target.project,
 						}.Build(),
 						Spec: privatev1.ClusterVersionSpec_builder{
-							Image:   "quay.io/openshift-release-dev/ocp-release:" + target.version + "-multi",
+							Image:   "quay.io/openshift-release-dev/ocp-release:" + target.image,
 							Enabled: proto.Bool(true), Version: target.version,
 						}.Build(),
 					}.Build())
 				}
+				seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+					Id: "cv-deprecated",
+					Metadata: privatev1.Metadata_builder{
+						Name: "4-18-1-deprecated", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.ClusterVersionSpec_builder{
+						Image:   "quay.io/openshift-release-dev/ocp-release:4.18.1-multi",
+						Enabled: proto.Bool(true), Version: "4.18.1",
+						State: privatev1.ClusterVersionState_CLUSTER_VERSION_STATE_DEPRECATED,
+					}.Build(),
+				}.Build())
+				seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+					Id: "cv-disabled",
+					Metadata: privatev1.Metadata_builder{
+						Name: "4-18-2-disabled", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.ClusterVersionSpec_builder{
+						Image:   "quay.io/openshift-release-dev/ocp-release:4.18.2-multi",
+						Enabled: proto.Bool(false), Version: "4.18.2",
+					}.Build(),
+				}.Build())
+				seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+					Id: "cv-obsolete",
+					Metadata: privatev1.Metadata_builder{
+						Name: "4-18-3-obsolete", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.ClusterVersionSpec_builder{
+						Image:   "quay.io/openshift-release-dev/ocp-release:4.18.3-multi",
+						Enabled: proto.Bool(true), Version: "4.18.3",
+						State: privatev1.ClusterVersionState_CLUSTER_VERSION_STATE_OBSOLETE,
+					}.Build(),
+				}.Build())
+				seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+					Id: "cv-deleted",
+					Metadata: privatev1.Metadata_builder{
+						Name: "4-18-4-deleted", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.ClusterVersionSpec_builder{
+						Image:   "quay.io/openshift-release-dev/ocp-release:4.18.4-multi",
+						Enabled: proto.Bool(true), Version: "4.18.4",
+					}.Build(),
+				}.Build())
+				clusterVersionsDao, err := dao.NewGenericDAO[*privatev1.ClusterVersion]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = clusterVersionsDao.Delete().SetId("cv-deleted").Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
 				created, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
 					Object: privatev1.Cluster_builder{
 						Metadata: privatev1.Metadata_builder{Name: "whole-cluster-upgrade"}.Build(),
@@ -4614,7 +5691,134 @@ var _ = Describe("Private clusters server", func() {
 				cluster = seedClusterObservedVersion(ctx, created.GetObject(), "4.17.0")
 			})
 
+			seedCluster := func(mutate func(*privatev1.Cluster)) *privatev1.Cluster {
+				GinkgoHelper()
+				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				stored := proto.Clone(cluster).(*privatev1.Cluster)
+				if mutate != nil {
+					mutate(stored)
+				}
+				_, err = clustersDao.Update().SetObject(stored).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return stored
+			}
+
+			seedObservedVersions := func(controlPlane string, nodeSets map[string]string) *privatev1.Cluster {
+				return seedCluster(func(stored *privatev1.Cluster) {
+					stored.GetStatus().SetObservedVersion(controlPlane)
+					statuses := map[string]*privatev1.ClusterNodeSetStatus{}
+					for name, existing := range stored.GetStatus().GetNodeSets() {
+						status := &privatev1.ClusterNodeSetStatus{}
+						status.SetVersion(cloneMessage(existing.GetVersion()))
+						status.SetObservedVersion(nodeSets[name])
+						if nodeSet := stored.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+							status.SetSize(nodeSet.GetSize())
+						}
+						statuses[name] = status
+					}
+					stored.GetStatus().SetNodeSets(statuses)
+				})
+			}
+
+			findUpgradeAdmissibleCondition := func(object *privatev1.Cluster) *privatev1.ClusterCondition {
+				GinkgoHelper()
+				for _, condition := range object.GetStatus().GetConditions() {
+					if condition.GetType() == privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+						return condition
+					}
+				}
+				return nil
+			}
+
+			sendReadinessFeedback := func(state privatev1.ClusterState,
+				controlPlaneReady, workersReady privatev1.ConditionStatus,
+				controlPlane string, nodeSets map[string]string) *privatev1.Cluster {
+				GinkgoHelper()
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				candidate.GetStatus().SetState(state)
+				candidate.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+				conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions())+2)
+				for _, condition := range candidate.GetStatus().GetConditions() {
+					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
+						condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
+						conditions = append(conditions, condition)
+					}
+				}
+				conditions = append(conditions,
+					privatev1.ClusterCondition_builder{
+						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+						Status:             controlPlaneReady,
+						LastTransitionTime: timestamppb.New(time.Now().Add(time.Second)),
+					}.Build(),
+					privatev1.ClusterCondition_builder{
+						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+						Status:             workersReady,
+						LastTransitionTime: timestamppb.New(time.Now().Add(time.Second)),
+					}.Build())
+				candidate.GetStatus().SetConditions(conditions)
+				candidate.GetStatus().SetObservedVersion(controlPlane)
+				statuses := map[string]*privatev1.ClusterNodeSetStatus{}
+				for name, existing := range candidate.GetStatus().GetNodeSets() {
+					status := &privatev1.ClusterNodeSetStatus{}
+					status.SetVersion(cloneMessage(existing.GetVersion()))
+					status.SetObservedVersion(nodeSets[name])
+					if nodeSet := candidate.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+						status.SetSize(nodeSet.GetSize())
+					}
+					statuses[name] = status
+				}
+				candidate.GetStatus().SetNodeSets(statuses)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.state", "status.state_transition_time", "status.conditions",
+						"status.observed_version", "status.node_sets",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				cluster = response.GetObject()
+				return cluster
+			}
+
+			openUpgradeAdmissibility := func() *privatev1.Cluster {
+				controlPlane := cluster.GetStatus().GetObservedVersion()
+				nodeSets := make(map[string]string, len(cluster.GetSpec().GetNodeSets()))
+				for name := range cluster.GetSpec().GetNodeSets() {
+					observed := cluster.GetStatus().GetNodeSets()[name].GetObservedVersion()
+					if observed == "" {
+						observed = controlPlane
+					}
+					nodeSets[name] = observed
+				}
+				return sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					controlPlane, nodeSets)
+			}
+
+			updateCandidate := func(candidate *privatev1.Cluster) *privatev1.Cluster {
+				if candidate.GetSpec().GetVersion().GetId() != cluster.GetSpec().GetVersion().GetId() &&
+					!clusterUpgradeAdmissible(cluster.GetStatus()) {
+					cluster = openUpgradeAdmissibility()
+					candidate.GetStatus().SetStateTransitionTime(
+						cluster.GetStatus().GetStateTransitionTime())
+				}
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+
 			updateTarget := func(name string) *privatev1.Cluster {
+				if !clusterUpgradeAdmissible(cluster.GetStatus()) {
+					cluster = openUpgradeAdmissibility()
+				}
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
 						Id: cluster.GetId(),
@@ -4625,10 +5829,342 @@ var _ = Describe("Private clusters server", func() {
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				return response.GetObject()
+				cluster = response.GetObject()
+				return cluster
 			}
 
-			It("creates one control-plane component and preserves node-set references", func() {
+			It("opens the idle gate from readiness and complete observed baselines", func() {
+				closedTime := time.Now().Add(-time.Minute).Truncate(time.Second)
+				cluster = seedCluster(func(stored *privatev1.Cluster) {
+					gate := findUpgradeAdmissibleCondition(stored)
+					Expect(gate).NotTo(BeNil())
+					gate.SetLastTransitionTime(timestamppb.New(closedTime))
+				})
+				closed := findUpgradeAdmissibleCondition(cluster)
+				Expect(closed).NotTo(BeNil())
+				Expect(closed.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+
+				opened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+
+				gate := findUpgradeAdmissibleCondition(opened)
+				Expect(gate).NotTo(BeNil())
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				Expect(gate.GetReason()).To(Equal("Admissible"))
+				Expect(gate.GetMessage()).To(Equal("A new cluster upgrade request may be admitted."))
+				Expect(gate.GetLastTransitionTime().AsTime()).To(BeTemporally(">", closedTime))
+				Expect(opened.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+				Expect(opened.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+			})
+
+			It("keeps the gate closed until readiness and every baseline are present", func() {
+				missingControlPlane := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				missingNodeSet := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": ""},
+				)
+				controlPlaneUnavailable := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				workersNotReady := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+
+				for _, object := range []*privatev1.Cluster{missingControlPlane, missingNodeSet, controlPlaneUnavailable, workersNotReady} {
+					gate := findUpgradeAdmissibleCondition(object)
+					Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+					Expect(gate.GetReason()).To(Equal("AwaitingReadiness"))
+				}
+			})
+
+			It("keeps blocked cluster states closed and closes the gate on health loss", func() {
+				for _, state := range []privatev1.ClusterState{
+					privatev1.ClusterState_CLUSTER_STATE_FAILED,
+					privatev1.ClusterState_CLUSTER_STATE_DELETING,
+					privatev1.ClusterState_CLUSTER_STATE_DELETE_FAILED,
+				} {
+					blocked := sendReadinessFeedback(state,
+						privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						"4.17.0",
+						map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+					)
+					gate := findUpgradeAdmissibleCondition(blocked)
+					Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE), state.String())
+					Expect(gate.GetReason()).To(Equal("ClusterStateBlocked"), state.String())
+				}
+
+				blockedUpdate, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: cluster.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("cannot update cluster spec when cluster state is CLUSTER_STATE_DELETE_FAILED"))
+				Expect(blockedUpdate).To(BeNil())
+
+				opened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				openTime := findUpgradeAdmissibleCondition(opened).GetLastTransitionTime()
+				healthLost := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+
+				gate := findUpgradeAdmissibleCondition(healthLost)
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+				Expect(gate.GetReason()).To(Equal("AwaitingReadiness"))
+				Expect(gate.GetLastTransitionTime().AsTime()).To(BeTemporally(">=", openTime.AsTime()))
+			})
+
+			It("does not require a selected-version lookup when adding an idle node set", func() {
+				cluster = seedCluster(func(stored *privatev1.Cluster) {
+					stored.GetStatus().SetVersionTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+					stored.GetSpec().GetVersion().SetId("missing-cluster-version")
+				})
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
+				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
+					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+				}
+				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+				candidate.GetSpec().SetNodeSets(nodeSets)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("missing-cluster-version"))
+				storage := updated.GetStatus().GetNodeSets()["storage"]
+				Expect(storage).NotTo(BeNil())
+				Expect(storage.GetObservedVersion()).To(BeEmpty())
+			})
+
+			It("closes and reopens the gate from current readiness observations", func() {
+				opened := openUpgradeAdmissibility()
+				Expect(clusterUpgradeAdmissible(opened.GetStatus())).To(BeTrue())
+
+				healthLost := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				Expect(clusterUpgradeAdmissible(healthLost.GetStatus())).To(BeFalse())
+				Expect(findUpgradeAdmissibleCondition(healthLost).GetReason()).To(Equal("AwaitingReadiness"))
+
+				healthRecovered := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				Expect(clusterUpgradeAdmissible(healthRecovered.GetStatus())).To(BeTrue())
+			})
+
+			It("closes the gate until a node-set size change is observed", func() {
+				opened := openUpgradeAdmissibility()
+				candidate := proto.Clone(opened).(*privatev1.Cluster)
+				candidate.GetSpec().GetNodeSets()["compute"].SetSize(4)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+				cluster = updated
+				Expect(updated.GetStatus().GetNodeSets()["compute"].GetSize()).To(Equal(int32(3)))
+				Expect(clusterUpgradeAdmissible(updated.GetStatus())).To(BeFalse())
+
+				reopened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				Expect(reopened.GetStatus().GetNodeSets()["compute"].GetSize()).To(Equal(int32(4)))
+				Expect(clusterUpgradeAdmissible(reopened.GetStatus())).To(BeTrue())
+			})
+
+			It("admits a combined version and node-set update from the pre-edit gate", func() {
+				opened := openUpgradeAdmissibility()
+				candidate := proto.Clone(opened).(*privatev1.Cluster)
+				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
+				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
+				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
+					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+				}
+				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+				candidate.GetSpec().SetNodeSets(nodeSets)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version", "spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(updated.GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
+				Expect(clusterUpgradeAdmissible(updated.GetStatus())).To(BeFalse())
+
+				storage := updated.GetStatus().GetNodeSets()["storage"]
+				Expect(storage).NotTo(BeNil())
+				Expect(storage.GetObservedVersion()).To(BeEmpty())
+
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: updated.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-19-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
+			})
+
+			It("ignores caller-supplied gate timestamps and deletion", func() {
+				opened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				openTime := findUpgradeAdmissibleCondition(opened).GetLastTransitionTime()
+
+				candidate := proto.Clone(opened).(*privatev1.Cluster)
+				findUpgradeAdmissibleCondition(candidate).SetLastTransitionTime(
+					timestamppb.New(openTime.AsTime().Add(time.Hour)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(findUpgradeAdmissibleCondition(response.GetObject()).GetLastTransitionTime()).To(Equal(openTime))
+
+				candidate = proto.Clone(opened).(*privatev1.Cluster)
+				conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions()))
+				for _, condition := range candidate.GetStatus().GetConditions() {
+					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+						conditions = append(conditions, condition)
+					}
+				}
+				candidate.GetStatus().SetConditions(conditions)
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				gate := findUpgradeAdmissibleCondition(response.GetObject())
+				Expect(gate).NotTo(BeNil())
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				Expect(gate.GetLastTransitionTime()).To(Equal(openTime))
+			})
+
+			It("leaves an idle-added node set unobserved until feedback", func() {
+				cluster = sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
+				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
+					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+				}
+				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+				candidate.GetSpec().SetNodeSets(nodeSets)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+
+				status := updated.GetStatus().GetNodeSets()["storage"]
+				Expect(status).NotTo(BeNil())
+				Expect(status.GetObservedVersion()).To(BeEmpty())
+				Expect(proto.Equal(status.GetVersion(), updated.GetSpec().GetVersion())).To(BeTrue())
+				gate := findUpgradeAdmissibleCondition(updated)
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+			})
+
+			rejectTarget := func(reference *privatev1.ClusterVersionReference, message string) {
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: cluster.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: reference,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				status, ok := grpcstatus.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
+				Expect(status.Message()).To(ContainSubstring(message))
+			}
+
+			It("creates one aggregate attempt with detailed private state", func() {
 				updated := updateTarget("4-18-0")
 
 				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
@@ -4636,178 +6172,1650 @@ var _ = Describe("Private clusters server", func() {
 				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
 				entry := updated.GetStatus().GetUpgradeHistory()[0]
 				Expect(entry.GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(entry.GetComponent().GetControlPlane()).NotTo(BeNil())
 				Expect(entry.GetSourceVersion()).To(Equal("4.17.0"))
 				Expect(entry.GetTargetVersion()).To(Equal("4.18.0"))
 				Expect(entry.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
-				for name, status := range updated.GetStatus().GetNodeSets() {
+				Expect(entry.GetMessage()).To(Equal("Waiting for control plane upgrade"))
+				Expect(entry.GetAcceptedTime()).NotTo(BeNil())
+				Expect(entry.GetStateTransitionTime()).To(Equal(entry.GetAcceptedTime()))
+
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active).NotTo(BeNil())
+				Expect(active.GetControlPlane()).NotTo(BeNil())
+				Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetControlPlane().GetAcceptedTime()).To(Equal(entry.GetAcceptedTime()))
+				Expect(active.GetControlPlane().GetStateTransitionTime()).To(Equal(entry.GetStateTransitionTime()))
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(active.GetNodeSets()[1].GetNodeSetId()).To(Equal("gpu"))
+				for _, nodeSet := range active.GetNodeSets() {
+					Expect(nodeSet.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+					Expect(nodeSet.GetTimeoutNodeCount()).To(BeNumerically(">=", 1))
+				}
+				Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				for _, name := range []string{"compute", "gpu"} {
+					status := updated.GetStatus().GetNodeSets()[name]
+					Expect(status).NotTo(BeNil(), name)
 					Expect(status.GetVersion().GetId()).To(Equal("cv-default"), name)
 				}
 			})
 
-			It("does not create another attempt for an unchanged target", func() {
-				updated := updateTarget("4-18-0")
-				again := updateTarget("4-18-0")
-
-				Expect(again.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(again.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
-			})
-
-			It("schedules every node set when the control plane is already at target", func() {
-				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
-					SetLogger(logger).
-					SetTenancyLogic(tenancy).
-					Build()
-				Expect(err).ToNot(HaveOccurred())
-				stored := proto.Clone(cluster).(*privatev1.Cluster)
-				stored.GetStatus().SetObservedVersion("4.18.0")
-				statuses := map[string]*privatev1.ClusterNodeSetStatus{}
-				for name := range stored.GetStatus().GetNodeSets() {
-					status := &privatev1.ClusterNodeSetStatus{}
-					status.SetObservedVersion("4.17.0")
-					if name == "gpu" {
-						status.SetObservedVersion("4.18.0")
+			DescribeTable("rejects invalid whole-cluster targets without mutation",
+				func(prepare func(), reference *privatev1.ClusterVersionReference, message string) {
+					if prepare != nil {
+						prepare()
 					}
-					statuses[name] = status
-				}
-				stored.GetStatus().SetNodeSets(statuses)
-				_, err = clustersDao.Update().SetObject(stored).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
+					before := proto.Clone(cluster).(*privatev1.Cluster)
+					rejectTarget(reference, message)
+					stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
+						Id: cluster.GetId(),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					Expect(proto.Equal(stored.GetObject().GetSpec(), before.GetSpec())).To(BeTrue())
+					storedHistory := stored.GetObject().GetStatus().GetUpgradeHistory()
+					beforeHistory := before.GetStatus().GetUpgradeHistory()
+					Expect(storedHistory).To(HaveLen(len(beforeHistory)))
+					for i := range beforeHistory {
+						Expect(proto.Equal(storedHistory[i], beforeHistory[i])).To(BeTrue())
+					}
+					Expect(proto.Equal(stored.GetObject().GetStatus().GetActiveUpgradeAttempt(),
+						before.GetStatus().GetActiveUpgradeAttempt())).To(BeTrue())
+					Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+						To(Equal(before.GetStatus().GetUpgradeAttemptId()))
+					storedNodeSets := stored.GetObject().GetStatus().GetNodeSets()
+					beforeNodeSets := before.GetStatus().GetNodeSets()
+					Expect(storedNodeSets).To(HaveLen(len(beforeNodeSets)))
+					for name, beforeNodeSet := range beforeNodeSets {
+						Expect(proto.Equal(storedNodeSets[name], beforeNodeSet)).To(BeTrue(), name)
+					}
+				},
+				Entry("same semantic version with a different image", nil,
+					privatev1.ClusterVersionReference_builder{
+						Name: "4-17-0-alias", Project: "same-version-project",
+					}.Build(), "must be newer"),
+				Entry("older semantic version", nil,
+					privatev1.ClusterVersionReference_builder{Name: "4-16-0"}.Build(), "must be newer"),
+				Entry("four minor versions newer", nil,
+					privatev1.ClusterVersionReference_builder{Name: "4-21-0"}.Build(),
+					"more than 3 minor versions newer"),
+				Entry("missing catalog target", nil,
+					privatev1.ClusterVersionReference_builder{Name: "missing-target"}.Build(), "not found"),
+				Entry("disabled catalog target", nil,
+					privatev1.ClusterVersionReference_builder{Name: "4-18-2-disabled"}.Build(), "is disabled"),
+				Entry("obsolete catalog target", nil,
+					privatev1.ClusterVersionReference_builder{Name: "4-18-3-obsolete"}.Build(), "is obsolete"),
+				Entry("deleted catalog target", nil,
+					privatev1.ClusterVersionReference_builder{Name: "4-18-4-deleted"}.Build(), "not found"),
+				Entry("failed cluster state", func() {
+					cluster = seedCluster(func(stored *privatev1.Cluster) {
+						stored.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_FAILED)
+						stored.GetStatus().SetStateTransitionTime(timestamppb.Now())
+					})
+				}, privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+					"cannot update cluster spec"),
+				Entry("deleting cluster state", func() {
+					cluster = seedCluster(func(stored *privatev1.Cluster) {
+						stored.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_DELETING)
+						stored.GetStatus().SetStateTransitionTime(timestamppb.Now())
+					})
+				}, privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+					"cannot update cluster spec"),
+				Entry("delete-failed cluster state", func() {
+					cluster = seedCluster(func(stored *privatev1.Cluster) {
+						stored.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_DELETE_FAILED)
+						stored.GetStatus().SetStateTransitionTime(timestamppb.Now())
+					})
+				}, privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+					"cannot update cluster spec"),
+			)
 
-				updated := updateTarget("4-18-0")
-				attemptID := updated.GetStatus().GetUpgradeAttemptId()
-				history := updated.GetStatus().GetUpgradeHistory()
+			It("accepts a target three minor versions newer", func() {
+				updated := updateTarget("4-20-0")
 
-				Expect(attemptID).NotTo(BeEmpty())
-				Expect(history).To(HaveLen(2))
-				Expect(history[0].GetComponent().GetNodeSetId()).To(Equal("compute"))
-				Expect(history[1].GetComponent().GetNodeSetId()).To(Equal("gpu"))
-				for _, entry := range history {
-					Expect(entry.GetAttemptId()).To(Equal(attemptID))
-					Expect(entry.GetTargetVersion()).To(Equal("4.18.0"))
-				}
-				Expect(history[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
-				Expect(history[1].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
-				nodeSetStatuses := updated.GetStatus().GetNodeSets()
-				for name := range updated.GetSpec().GetNodeSets() {
-					status, ok := nodeSetStatuses[name]
-					Expect(ok).To(BeTrue(), name)
-					Expect(status.GetVersion().GetId()).To(Equal("cv-next"), name)
-				}
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-skew-ok"))
+				Expect(updated.GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).To(Equal("4.20.0"))
 			})
 
-			It("schedules node sets when a status update cleared the node-set map", func() {
-				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
-					SetLogger(logger).
-					SetTenancyLogic(tenancy).
-					Build()
-				Expect(err).ToNot(HaveOccurred())
-				stored := proto.Clone(cluster).(*privatev1.Cluster)
-				stored.GetStatus().SetObservedVersion("4.18.0")
-				stored.GetStatus().SetNodeSets(nil)
-				_, err = clustersDao.Update().SetObject(stored).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
+			It("accepts an enabled deprecated target", func() {
+				updated := updateTarget("4-18-1-deprecated")
 
-				updated := updateTarget("4-18-0")
-
-				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(2))
-				nodeSetStatuses := updated.GetStatus().GetNodeSets()
-				for name := range updated.GetSpec().GetNodeSets() {
-					status, ok := nodeSetStatuses[name]
-					Expect(ok).To(BeTrue(), name)
-					Expect(status.GetVersion().GetId()).To(Equal("cv-next"), name)
-				}
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-deprecated"))
+				Expect(updated.GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).To(Equal("4.18.1"))
 			})
 
-			It("schedules an added node set when the control plane is already at target", func() {
-				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
-					SetLogger(logger).
-					SetTenancyLogic(tenancy).
-					Build()
-				Expect(err).ToNot(HaveOccurred())
-				stored := proto.Clone(cluster).(*privatev1.Cluster)
-				stored.GetStatus().SetObservedVersion("4.18.0")
-				_, err = clustersDao.Update().SetObject(stored).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
+			It("rejects an unchanged target while an attempt is active", func() {
+				updated := updateTarget("4-18-0")
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: updated.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
 
-				candidate := proto.Clone(stored).(*privatev1.Cluster)
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: updated.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(proto.Equal(stored.GetObject().GetStatus().GetActiveUpgradeAttempt(),
+					updated.GetStatus().GetActiveUpgradeAttempt())).To(BeTrue())
+			})
+
+			It("includes existing NodePools regardless of live observed versions", func() {
+				cluster = seedObservedVersions("4.17.0", map[string]string{
+					"compute": "4.18.0", "gpu": "4.17.0",
+				})
+				updated := updateTarget("4-18-0")
+
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(active.GetNodeSets()[1].GetNodeSetId()).To(Equal("gpu"))
+				Expect(updated.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-default"))
+				Expect(updated.GetStatus().GetNodeSets()["gpu"].GetVersion().GetId()).To(Equal("cv-default"))
+			})
+
+			It("excludes a node set added in the same accepted edit", func() {
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
 				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
 				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
 				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
 					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
 				}
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
-					Size: proto.Int32(1),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					Size: proto.Int32(2),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 						Id: "acme-bmit-id", Shared: true,
-					}.Build(),
+					}.Build()}.Build(),
 				}.Build()
 				candidate.GetSpec().SetNodeSets(nodeSets)
 
+				updated := updateCandidate(candidate)
+
+				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(active.GetNodeSets()[1].GetNodeSetId()).To(Equal("gpu"))
+				Expect(updated.GetStatus().GetNodeSets()["storage"].GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(updated.GetStatus().GetNodeSets()["storage"].GetObservedVersion()).To(BeEmpty())
+				for _, name := range []string{"compute", "gpu"} {
+					Expect(updated.GetStatus().GetNodeSets()[name].GetVersion().GetId()).To(Equal("cv-default"), name)
+				}
+			})
+
+			It("allows scaling during an active upgrade and freezes the accepted node count", func() {
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
+				candidate.GetSpec().GetNodeSets()["compute"].SetSize(7)
+
+				updated := updateCandidate(candidate)
+
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(active.GetNodeSets()[0].GetTimeoutNodeCount()).To(Equal(int32(7)))
+
+				candidate = proto.Clone(updated).(*privatev1.Cluster)
+				// Scaling while an attempt is active is intentional. The accepted
+				// attempt keeps its frozen node count; only a new version selection is rejected.
+				candidate.GetSpec().GetNodeSets()["compute"].SetSize(9)
+				scaled := updateCandidate(candidate)
+				Expect(scaled.GetSpec().GetNodeSets()["compute"].GetSize()).To(Equal(int32(9)))
+				Expect(scaled.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(scaled.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0].GetTimeoutNodeCount()).To(Equal(int32(7)))
+			})
+
+			It("does not infer control-plane success from a live observed version", func() {
+				cluster = seedObservedVersions("4.17.0", map[string]string{
+					"compute": "4.17.0", "gpu": "4.18.0",
+				})
+				updated := updateTarget("4-18-0")
+
+				entry := updated.GetStatus().GetUpgradeHistory()[0]
+				Expect(entry.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(active.GetNodeSets()[1].GetNodeSetId()).To(Equal("gpu"))
+				Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				Expect(updated.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-default"))
+				Expect(updated.GetStatus().GetNodeSets()["gpu"].GetVersion().GetId()).To(Equal("cv-default"))
+				Expect(updated.GetStatus().GetUpgradeHistory()[0].GetMessage()).
+					To(Equal("Waiting for control plane upgrade"))
+			})
+
+			It("does not schedule a node set removed in the accepted edit", func() {
+				cluster = seedObservedVersions("4.17.0", map[string]string{
+					"compute": "4.17.0", "gpu": "4.17.0",
+				})
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
+				delete(candidate.GetSpec().GetNodeSets(), "gpu")
+
+				updated := updateCandidate(candidate)
+
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSets()).To(HaveLen(1))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(updated.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-default"))
+				Expect(updated.GetStatus().GetNodeSets()["gpu"].GetVersion().GetId()).To(Equal("cv-default"))
+
+				feedback := proto.Clone(updated).(*privatev1.Cluster)
+				controlPlane := feedback.GetStatus().GetActiveUpgradeAttempt().GetControlPlane()
+				controlPlane.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				controlPlane.SetStateTransitionTime(timestamppb.New(controlPlane.GetStateTransitionTime().AsTime().Add(time.Second)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: feedback,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.upgrade_attempt_id", "status.active_upgrade_attempt",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				scheduled := response.GetObject()
+				Expect(scheduled.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
+				Expect(scheduled.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(scheduled.GetSpec().GetNodeSets()).NotTo(HaveKey("gpu"))
+				if gpuStatus, ok := scheduled.GetStatus().GetNodeSets()["gpu"]; ok {
+					Expect(gpuStatus.GetVersion().GetId()).To(Equal("cv-default"))
+				}
+			})
+
+			It("requires upgrade success feedback when live versions already match the target", func() {
+				cluster = seedObservedVersions("4.18.0", map[string]string{
+					"compute": "4.18.0", "gpu": "4.18.0",
+				})
+				updated := updateTarget("4-18-0")
+
+				Expect(updated.GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(updated.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				active := updated.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+			})
+
+			sendControlPlaneState := func(cluster *privatev1.Cluster,
+				state privatev1.ClusterUpgradeState) *privatev1.Cluster {
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				controlPlane := candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane()
+				controlPlane.SetState(state)
+				controlPlane.SetStateTransitionTime(
+					timestamppb.New(cluster.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().
+						GetStateTransitionTime().AsTime().Add(time.Second)))
+				candidate.GetStatus().SetUpgradeHistory(nil)
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.upgrade_attempt_id", "status.active_upgrade_attempt",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+
+			It("schedules a lagging node pool when the control plane was already at the target", func() {
+				cluster = seedObservedVersions("4.18.0", map[string]string{
+					"compute": "4.17.0", "gpu": "4.18.0",
+				})
+				accepted := updateTarget("4-18-0")
+				Expect(accepted.GetStatus().GetUpgradeHistory()[0].GetSourceVersion()).To(Equal("4.18.0"))
+				Expect(accepted.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).To(BeNil())
+
+				scheduled := sendControlPlaneState(accepted,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				Expect(scheduled.GetStatus().GetObservedVersion()).To(Equal("4.18.0"))
+				Expect(scheduled.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(scheduled.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
+			})
+
+			It("rejects a changed target while the gate is closed", func() {
+				before := proto.Clone(cluster).(*privatev1.Cluster)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: cluster.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("Observed control-plane and node-pool versions are not yet established."))
+				Expect(response).To(BeNil())
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetSpec(), before.GetSpec())).To(BeTrue())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(BeEmpty())
+				Expect(clusterUpgradeAdmissible(stored.GetObject().GetStatus())).To(BeFalse())
+			})
+
+			It("rejects explicit same and different targets while an attempt is active", func() {
+				base := openUpgradeAdmissibility()
+				winner, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: base.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				for _, target := range []string{"4-18-0", "4-19-0"} {
+					_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object: privatev1.Cluster_builder{
+							Id: base.GetId(),
+							Spec: privatev1.ClusterSpec_builder{
+								Version: privatev1.ClusterVersionReference_builder{Name: target}.Build(),
+							}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition), target)
+					Expect(grpcstatus.Convert(err).Message()).
+						To(ContainSubstring("An upgrade attempt is already active."), target)
+				}
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(winner.GetObject().GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(stored.GetObject().GetStatus())).To(BeFalse())
+			})
+
+			It("returns Aborted for a stale locked request before the active-attempt reason", func() {
+				base := openUpgradeAdmissibility()
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: base.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				for _, target := range []string{"4-18-0", "4-19-0"} {
+					stale := proto.Clone(base).(*privatev1.Cluster)
+					stale.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: target}.Build())
+					_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object:     stale,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+						Lock:       true,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Aborted), target)
+
+					fresh, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					fresh.GetObject().GetSpec().SetVersion(
+						privatev1.ClusterVersionReference_builder{Name: target}.Build())
+					_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object:     fresh.GetObject(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+						Lock:       true,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition), target)
+					Expect(grpcstatus.Convert(err).Message()).
+						To(ContainSubstring("An upgrade attempt is already active."), target)
+				}
+			})
+
+			It("admits only one of two concurrent upgrade requests", func(ctx context.Context) {
+				base := openUpgradeAdmissibility()
+				Expect(suiteTx.End(ctx)).To(Succeed())
+				suiteTx = nil
+
+				type updateResult struct {
+					response *privatev1.ClustersUpdateResponse
+					err      error
+				}
+
+				updateCtx, cancelUpdates := context.WithTimeout(ctx, 30*time.Second)
+				defer cancelUpdates()
+				newTx := func() (context.Context, func()) {
+					tx, err := tm.Begin(updateCtx)
+					Expect(err).ToNot(HaveOccurred())
+					var ended bool
+					end := func() {
+						if ended {
+							return
+						}
+						ended = true
+						cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 10*time.Second)
+						defer cancelCleanup()
+						Expect(tx.End(cleanupCtx)).To(Succeed())
+					}
+					DeferCleanup(end)
+					return database.TxIntoContext(updateCtx, tx), end
+				}
+
+				ctxOne, endOne := newTx()
+				ctxTwo, endTwo := newTx()
+
+				results := make(chan updateResult, 2)
+				start := make(chan struct{})
+				var workers sync.WaitGroup
+				updates := []struct {
+					target string
+					ctx    context.Context
+					end    func()
+				}{
+					{target: "4-18-0", ctx: ctxOne, end: endOne},
+					{target: "4-19-0", ctx: ctxTwo, end: endTwo},
+				}
+				for _, update := range updates {
+					workers.Add(1)
+					go func(target string, updateCtx context.Context, end func()) {
+						defer GinkgoRecover()
+						defer workers.Done()
+						defer end()
+						<-start
+						response, err := server.Update(updateCtx, privatev1.ClustersUpdateRequest_builder{
+							Object: privatev1.Cluster_builder{
+								Id: base.GetId(),
+								Spec: privatev1.ClusterSpec_builder{
+									Version: privatev1.ClusterVersionReference_builder{Name: target}.Build(),
+								}.Build(),
+							}.Build(),
+							UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+						}.Build())
+						results <- updateResult{response: response, err: err}
+					}(update.target, update.ctx, update.end)
+				}
+				close(start)
+
+				var first, second updateResult
+				Eventually(results, 30*time.Second, 10*time.Millisecond).Should(Receive(&first))
+				Eventually(results, 30*time.Second, 10*time.Millisecond).Should(Receive(&second))
+				workers.Wait()
+				close(results)
+
+				var successes, failures int
+				var winner *privatev1.ClustersUpdateResponse
+				for _, result := range []updateResult{first, second} {
+					if result.err == nil {
+						successes++
+						winner = result.response
+						continue
+					}
+					failures++
+					Expect(grpcstatus.Code(result.err)).To(Equal(grpccodes.FailedPrecondition), result.err.Error())
+					Expect(grpcstatus.Convert(result.err).Message()).
+						To(ContainSubstring("An upgrade attempt is already active."))
+				}
+				Expect(successes).To(Equal(1))
+				Expect(failures).To(Equal(1))
+
+				verifyTx, err := tm.Begin(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				DeferCleanup(func() {
+					cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancelCleanup()
+					Expect(verifyTx.End(cleanupCtx)).To(Succeed())
+				})
+				verifyCtx := database.TxIntoContext(ctx, verifyTx)
+				stored, err := server.Get(verifyCtx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(winner).NotTo(BeNil())
+				Expect(stored.GetObject().GetSpec().GetVersion().GetId()).
+					To(Equal(winner.GetObject().GetSpec().GetVersion().GetId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(winner.GetObject().GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(stored.GetObject().GetStatus())).To(BeFalse())
+			})
+
+			It("does not create an attempt for an idle same-reference selection", func() {
+				base := openUpgradeAdmissibility()
+				cluster = base
+				again := updateTarget("4-17-0")
+
+				Expect(again.GetSpec().GetVersion().GetId()).To(Equal("cv-default"))
+				Expect(again.GetStatus().GetVersionTransitionTime()).To(BeNil())
+				Expect(again.GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+				Expect(again.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+				Expect(clusterUpgradeAdmissible(again.GetStatus())).To(BeTrue())
+			})
+
+			It("allows an unrelated edit that retains the stored version during an attempt", func() {
+				base := openUpgradeAdmissibility()
+				accepted, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: base.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				candidate := proto.Clone(accepted.GetObject()).(*privatev1.Cluster)
+				candidate.GetSpec().GetNodeSets()["compute"].SetSize(
+					candidate.GetSpec().GetNodeSets()["compute"].GetSize() + 1)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				updated := response.GetObject()
 
-				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(3))
-				storageStatus := updated.GetStatus().GetNodeSets()["storage"]
-				Expect(storageStatus.GetVersion().GetId()).To(Equal("cv-next"))
-				Expect(storageStatus.GetObservedVersion()).To(BeEmpty())
-				for _, entry := range updated.GetStatus().GetUpgradeHistory() {
-					Expect(entry.GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-					Expect(entry.GetTargetVersion()).To(Equal("4.18.0"))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetNodeSets()["compute"].GetSize()).
+					To(Equal(candidate.GetSpec().GetNodeSets()["compute"].GetSize()))
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(updated.GetStatus().GetUpgradeAttemptId()).
+					To(Equal(accepted.GetObject().GetStatus().GetUpgradeAttemptId()))
+				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(updated.GetStatus())).To(BeFalse())
+			})
+
+			It("rejects a superseding target and keeps the observed history state", func() {
+				first := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				oldID := first.GetStatus().GetUpgradeAttemptId()
+				oldEntry := first.GetStatus().GetUpgradeHistory()[0]
+				Expect(oldEntry.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: first.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-19-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(oldID))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				retained := stored.GetObject().GetStatus().GetUpgradeHistory()[0]
+				Expect(retained.GetAttemptId()).To(Equal(oldID))
+				Expect(retained.GetState()).To(Equal(oldEntry.GetState()))
+				Expect(retained.GetMessage()).To(Equal(oldEntry.GetMessage()))
+				Expect(retained.GetStateTransitionTime().AsTime()).
+					To(BeTemporally("==", oldEntry.GetStateTransitionTime().AsTime()))
+				Expect(stored.GetObject().GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+			})
+
+			It("treats a removed and re-added node set as new", func() {
+				seedObservedVersions("4.17.0", map[string]string{
+					"compute": "4.17.0", "gpu": "4.19.0",
+				})
+				updated := updateTarget("4-18-0")
+				Expect(updated.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()).
+					To(HaveLen(2))
+				readded := proto.Clone(updated.GetSpec().GetNodeSets()["gpu"]).(*privatev1.ClusterNodeSet)
+				readded.SetSize(5)
+
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				delete(candidate.GetSpec().GetNodeSets(), "gpu")
+				removed := updateCandidate(candidate)
+				Expect(removed.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()).
+					To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(removed.GetStatus())).To(BeFalse())
+
+				candidate = proto.Clone(removed).(*privatev1.Cluster)
+				candidate.GetSpec().GetNodeSets()["gpu"] = readded
+				readdedResponse := updateCandidate(candidate)
+
+				active := readdedResponse.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSets()).To(HaveLen(1))
+				Expect(active.GetNodeSets()[0].GetNodeSetId()).To(Equal("compute"))
+				Expect(readdedResponse.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(BeEmpty())
+				Expect(readdedResponse.GetStatus().GetNodeSets()["gpu"].GetVersion().GetId()).To(Equal("cv-next"))
+
+				scheduled := sendControlPlaneState(readdedResponse,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate = proto.Clone(scheduled).(*privatev1.Cluster)
+				active = candidate.GetStatus().GetActiveUpgradeAttempt()
+				for _, nodeSet := range active.GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetStateTransitionTime(timestamppb.New(
+					entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				finished := response.GetObject()
+				Expect(finished.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+				cluster = finished
+				targetSeeded := updateTarget("4-19-0")
+				ids := []string{}
+				for _, nodeSet := range targetSeeded.GetStatus().GetActiveUpgradeAttempt().GetNodeSets() {
+					ids = append(ids, nodeSet.GetNodeSetId())
+				}
+				Expect(ids).To(ConsistOf("compute", "gpu"))
+			})
+
+			It("ignores NodePool feedback before the batch is scheduled", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				worker := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				worker.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				worker.SetStateTransitionTime(timestamppb.New(worker.GetStateTransitionTime().AsTime().Add(time.Second)))
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				active := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+				Expect(active.GetNodeSets()).To(HaveLen(2))
+				states := make(map[string]privatev1.ClusterUpgradeState)
+				for _, nodeSet := range active.GetNodeSets() {
+					states[nodeSet.GetNodeSetId()] = nodeSet.GetState()
+				}
+				Expect(states).To(Equal(map[string]privatev1.ClusterUpgradeState{
+					"compute": privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
+					"gpu":     privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
+				}))
+			})
+
+			It("does not publish success from a rejected control-plane transition", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetState(
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.upgrade_attempt_id", "status.active_upgrade_attempt",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(response.GetObject().GetStatus().GetObservedVersion()).To(Equal("4.17.0"))
+			})
+
+			It("rejects NodePool feedback from a pre-release active-state snapshot", func() {
+				updated := updateTarget("4-18-0")
+				scheduled := sendControlPlaneState(updated,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+				// This candidate was assembled before Fulfillment released NodePools.
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				worker := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				worker.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				worker.SetStateTransitionTime(timestamppb.New(
+					worker.GetStateTransitionTime().AsTime().Add(2 * time.Second)))
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(
+					entry.GetStateTransitionTime().AsTime().Add(2 * time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				stale := response.GetObject()
+
+				Expect(stale.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime().AsTime()).
+					To(BeTemporally("==", scheduled.GetStatus().GetActiveUpgradeAttempt().
+						GetNodeSetsScheduledTime().AsTime()))
+				for _, nodeSet := range stale.GetStatus().GetActiveUpgradeAttempt().GetNodeSets() {
+					Expect(nodeSet.GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				}
+
+				// A fresh read carries the release marker and worker feedback is accepted.
+				candidate = proto.Clone(stale).(*privatev1.Cluster)
+				worker = candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				worker.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				worker.SetStateTransitionTime(timestamppb.New(
+					worker.GetStateTransitionTime().AsTime().Add(3 * time.Second)))
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				fresh := response.GetObject()
+
+				Expect(fresh.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+			})
+
+			It("rejects stale partial NodePool feedback and accepts fresh feedback", func() {
+				updated := updateTarget("4-18-0")
+				scheduled := sendControlPlaneState(updated,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				nodePool := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				Expect(nodePool.GetNodeSetId()).To(Equal("compute"))
+				nodePool.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				nodePool.SetStateTransitionTime(timestamppb.New(
+					nodePool.GetStateTransitionTime().AsTime().Add(2 * time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt.node_sets",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				mergedActive := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(mergedActive.GetNodeSetsScheduledTime().AsTime()).
+					To(BeTemporally("==", scheduled.GetStatus().GetActiveUpgradeAttempt().
+						GetNodeSetsScheduledTime().AsTime()))
+				Expect(mergedActive.GetNodeSets()).To(HaveLen(2))
+				for _, nodeSet := range mergedActive.GetNodeSets() {
+					Expect(nodeSet.GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				}
+
+				// The same partial mask must accept feedback from a post-release snapshot.
+				candidate = proto.Clone(merged).(*privatev1.Cluster)
+				nodePool = candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				Expect(nodePool.GetNodeSetId()).To(Equal("compute"))
+				nodePool.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				nodePool.SetStateTransitionTime(timestamppb.New(
+					nodePool.GetStateTransitionTime().AsTime().Add(3 * time.Second)))
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt.node_sets",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+			})
+
+			It("rejects a mismatched NodePool release marker", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				active := candidate.GetStatus().GetActiveUpgradeAttempt()
+				active.SetNodeSetsScheduledTime(timestamppb.New(
+					active.GetNodeSetsScheduledTime().AsTime().Add(time.Second)))
+				worker := active.GetNodeSets()[0]
+				worker.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				worker.SetStateTransitionTime(timestamppb.New(
+					worker.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.upgrade_attempt_id", "status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				mergedActive := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(mergedActive.GetNodeSetsScheduledTime().AsTime()).
+					To(BeTemporally("==", scheduled.GetStatus().GetActiveUpgradeAttempt().
+						GetNodeSetsScheduledTime().AsTime()))
+				for _, nodeSet := range mergedActive.GetNodeSets() {
+					Expect(nodeSet.GetState()).
+						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				}
+				Expect(merged.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(Equal("4.17.0"))
+			})
+
+			It("does not let a NodePool added during an attempt delay success tracking", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				active := candidate.GetStatus().GetActiveUpgradeAttempt()
+				for _, nodeSet := range active.GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
+				candidate.GetSpec().GetNodeSets()["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"spec.node_sets", "status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				completed := response.GetObject()
+
+				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+				Expect(completed.GetStatus().GetNodeSets()["storage"].GetVersion().GetId()).
+					To(Equal("cv-next"))
+				Expect(completed.GetStatus().GetNodeSets()["storage"].GetObservedVersion()).To(BeEmpty())
+				Expect(clusterUpgradeAdmissible(completed.GetStatus())).To(BeFalse())
+			})
+
+			It("moves the control-plane aggregate through start timeout, progress, completion timeout, and success", func() {
+				send := func(cluster *privatev1.Cluster, change func(*privatev1.ClusterUpgradeControlPlaneState)) *privatev1.Cluster {
+					candidate := proto.Clone(cluster).(*privatev1.Cluster)
+					change(candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane())
+					response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object: candidate,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+							"status.active_upgrade_attempt", "status.upgrade_history",
+						}},
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					return response.GetObject()
+				}
+				updated := updateTarget("4-18-0")
+				accepted := updated.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().
+					GetStateTransitionTime().AsTime()
+				timedOutStarting := send(updated, func(state *privatev1.ClusterUpgradeControlPlaneState) {
+					state.SetTimeoutTime(timestamppb.New(accepted.Add(time.Second)))
+					state.SetMessage("Control plane upgrade is taking longer to start")
+				})
+				Expect(timedOutStarting.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(timedOutStarting.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+				Expect(timedOutStarting.GetStatus().GetUpgradeHistory()[0].GetMessage()).
+					To(Equal("Control plane upgrade is taking longer to start"))
+				startWarningTime := timedOutStarting.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()
+
+				progressing := send(timedOutStarting, func(state *privatev1.ClusterUpgradeControlPlaneState) {
+					state.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+					state.SetStateTransitionTime(timestamppb.New(accepted.Add(2 * time.Second)))
+					state.ClearTimeoutTime()
+					state.SetMessage("")
+				})
+				Expect(progressing.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetTimeoutTime()).To(BeNil())
+				Expect(progressing.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(progressing.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()).
+					To(BeTemporally(">", startWarningTime))
+
+				timedOutFinishing := send(progressing, func(state *privatev1.ClusterUpgradeControlPlaneState) {
+					state.SetTimeoutTime(timestamppb.New(accepted.Add(3 * time.Second)))
+					state.SetMessage("Control plane upgrade is taking longer to finish")
+				})
+				Expect(timedOutFinishing.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(timedOutFinishing.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+				Expect(clusterUpgradeAdmissible(timedOutFinishing.GetStatus())).To(BeFalse())
+				finishWarningTime := timedOutFinishing.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()
+				repeated := send(timedOutFinishing, func(state *privatev1.ClusterUpgradeControlPlaneState) {})
+				Expect(repeated.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+				Expect(repeated.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()).
+					To(BeTemporally("==", finishWarningTime))
+
+				controlPlaneDone := send(repeated, func(state *privatev1.ClusterUpgradeControlPlaneState) {
+					state.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					state.SetStateTransitionTime(timestamppb.New(accepted.Add(4 * time.Second)))
+					state.ClearTimeoutTime()
+					state.SetMessage("")
+				})
+				Expect(controlPlaneDone.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(controlPlaneDone.GetStatus().GetUpgradeHistory()[0].GetMessage()).
+					To(Equal("Waiting for node pool upgrades"))
+				Expect(controlPlaneDone.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
+			})
+
+			It("keeps a NodePool completion timeout until success", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				send := func(cluster *privatev1.Cluster, change func(*privatev1.ClusterUpgradeNodeSetState)) *privatev1.Cluster {
+					candidate := proto.Clone(cluster).(*privatev1.Cluster)
+					change(candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1])
+					response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object: candidate,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+							"status.active_upgrade_attempt", "status.upgrade_history",
+						}},
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					return response.GetObject()
+				}
+				base := scheduled.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1].
+					GetStateTransitionTime().AsTime()
+				timedOutStarting := send(scheduled, func(state *privatev1.ClusterUpgradeNodeSetState) {
+					state.SetTimeoutTime(timestamppb.New(base.Add(time.Second)))
+					state.SetMessage("NodePool \"gpu\" is taking longer to start")
+				})
+				Expect(timedOutStarting.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+				progressing := send(timedOutStarting, func(state *privatev1.ClusterUpgradeNodeSetState) {
+					state.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+					state.SetStateTransitionTime(timestamppb.New(base.Add(2 * time.Second)))
+					state.ClearTimeoutTime()
+					state.SetMessage("")
+				})
+				Expect(progressing.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(progressing.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1].GetTimeoutTime()).To(BeNil())
+				timedOutFinishing := send(progressing, func(state *privatev1.ClusterUpgradeNodeSetState) {
+					state.SetTimeoutTime(timestamppb.New(base.Add(3 * time.Second)))
+					state.SetMessage("NodePool \"gpu\" is taking longer to finish")
+				})
+				Expect(timedOutFinishing.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+				warningTime := timedOutFinishing.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()
+				repeated := send(timedOutFinishing, func(state *privatev1.ClusterUpgradeNodeSetState) {})
+				Expect(repeated.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()).
+					To(BeTemporally("==", warningTime))
+				partial := send(repeated, func(state *privatev1.ClusterUpgradeNodeSetState) {
+					state.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					state.SetStateTransitionTime(timestamppb.New(base.Add(4 * time.Second)))
+					state.ClearTimeoutTime()
+					state.SetMessage("")
+				})
+				Expect(partial.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(partial.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1].GetTimeoutTime()).To(BeNil())
+				Expect(partial.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(Equal("4.18.0"))
+				Expect(clusterUpgradeAdmissible(partial.GetStatus())).To(BeFalse())
+
+				candidate := proto.Clone(partial).(*privatev1.Cluster)
+				candidate.GetStatus().GetNodeSets()["gpu"].SetObservedVersion("4.17.0")
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.node_sets", "status.upgrade_attempt_id", "status.active_upgrade_attempt",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(Equal("4.17.0"))
+			})
+
+			It("does not release a terminal history entry without every participant success", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				gpu := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1]
+				gpu.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				gpu.SetStateTransitionTime(timestamppb.New(
+					gpu.GetStateTransitionTime().AsTime().Add(time.Second)))
+				cluster = candidate
+				seeded := seedCluster(func(stored *privatev1.Cluster) {
+					entry := stored.GetStatus().GetUpgradeHistory()[0]
+					entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					entry.SetStateTransitionTime(timestamppb.New(
+						entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+				})
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: proto.Clone(seeded).(*privatev1.Cluster),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				active := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active).NotTo(BeNil())
+				Expect(active.GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(active.GetNodeSets()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetNodeSets()[1].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(clusterUpgradeAdmissible(merged.GetStatus())).To(BeFalse())
+			})
+
+			It("merges active state from a parent status mask", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().
+					SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetStateTransitionTime(
+					timestamppb.New(time.Now().Add(time.Second)))
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				active := response.GetObject().GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(active.GetNodeSetsScheduledTime()).NotTo(BeNil())
+			})
+
+			It("keeps node-set references unchanged while the control plane is pending", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				candidate.GetStatus().SetObservedVersion("4.18.0")
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.observed_version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				for _, name := range []string{"compute", "gpu"} {
+					status := response.GetObject().GetStatus().GetNodeSets()[name]
+					Expect(status).NotTo(BeNil(), name)
+					Expect(status.GetVersion().GetId()).To(Equal("cv-default"), name)
+				}
+				Expect(response.GetObject().GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).To(BeNil())
+			})
+
+			It("schedules still-selected participants after control-plane success", func() {
+				updated := updateTarget("4-18-0")
+				accepted := updated.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetAcceptedTime()
+
+				scheduled := sendControlPlaneState(updated,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+				Expect(scheduled.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(scheduled.GetStatus().GetUpgradeHistory()[0].GetMessage()).
+					To(Equal("Waiting for node pool upgrades"))
+				Expect(scheduled.GetStatus().GetObservedVersion()).To(Equal("4.18.0"))
+				active := scheduled.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetNodeSetsScheduledTime()).NotTo(BeNil())
+				Expect(active.GetNodeSetsScheduledTime().AsTime()).To(BeTemporally(">=", accepted.AsTime()))
+				for _, nodeSet := range active.GetNodeSets() {
+					Expect(nodeSet.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				}
+				for _, name := range []string{"compute", "gpu"} {
+					Expect(scheduled.GetStatus().GetNodeSets()[name]).NotTo(BeNil(), name)
+					Expect(scheduled.GetStatus().GetNodeSets()[name].GetVersion().GetId()).To(Equal("cv-next"), name)
 				}
 			})
 
-			It("schedules node sets when control-plane feedback succeeds", func() {
-				updated := updateTarget("4-18-0")
-				attemptID := updated.GetStatus().GetUpgradeAttemptId()
-				Expect(attemptID).NotTo(BeEmpty())
-				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+			It("does not schedule node pools above the completed control plane", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 
-				controlPlane := updated.GetStatus().GetUpgradeHistory()[0]
-				controlPlane.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
-				controlPlane.SetStateTransitionTime(timestamppb.New(time.Now()))
+				for name, status := range scheduled.GetStatus().GetNodeSets() {
+					Expect(status.GetVersion().GetId()).To(Equal("cv-next"), name)
+					Expect(status.GetVersion().GetId()).ToNot(Equal("cv-later"), name)
+				}
+			})
+
+			It("updates the node-pool message when progress begins without changing the aggregate state", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				pending := scheduled.GetStatus().GetUpgradeHistory()[0]
+				Expect(pending.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(pending.GetMessage()).To(Equal("Waiting for node pool upgrades"))
+
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				nodeSet := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				nodeSet.SetStateTransitionTime(timestamppb.New(
+					candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime().AsTime().Add(time.Second)))
+				candidate.GetStatus().SetUpgradeHistory(nil)
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-					Object:     updated,
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.upgrade_attempt_id", "status.active_upgrade_attempt",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				progressing := response.GetObject().GetStatus().GetUpgradeHistory()[0]
+				Expect(progressing.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(progressing.GetMessage()).To(Equal("NodePool upgrades in progress"))
+				Expect(progressing.GetStateTransitionTime().AsTime()).
+					To(BeTemporally("==", pending.GetStateTransitionTime().AsTime()))
+			})
+
+			It("skips participants removed before scheduling", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				delete(candidate.GetSpec().GetNodeSets(), "gpu")
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().
+					SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetStateTransitionTime(
+					timestamppb.New(time.Now().Add(time.Second)))
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"spec.node_sets", "status.active_upgrade_attempt", "status.upgrade_history",
+					}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				scheduled := response.GetObject()
 
-				Expect(scheduled.GetStatus().GetUpgradeAttemptId()).To(Equal(attemptID))
-				nodeSetStatuses := scheduled.GetStatus().GetNodeSets()
-				for name := range scheduled.GetSpec().GetNodeSets() {
-					status, ok := nodeSetStatuses[name]
-					Expect(ok).To(BeTrue(), name)
-					Expect(status.GetVersion().GetId()).To(Equal("cv-next"), name)
+				active := scheduled.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active).NotTo(BeNil())
+				byName := map[string]*privatev1.ClusterUpgradeNodeSetState{}
+				for _, nodeSet := range active.GetNodeSets() {
+					byName[nodeSet.GetNodeSetId()] = nodeSet
 				}
-				history := scheduled.GetStatus().GetUpgradeHistory()
-				Expect(history).To(HaveLen(3))
-				Expect(history[0].GetComponent().GetNodeSetId()).To(Equal("compute"))
-				Expect(history[1].GetComponent().GetNodeSetId()).To(Equal("gpu"))
-				Expect(history[2].GetComponent().GetControlPlane()).NotTo(BeNil())
-				for _, entry := range history {
-					Expect(entry.GetAttemptId()).To(Equal(attemptID))
-					Expect(entry.GetTargetVersion()).To(Equal("4.18.0"))
+				Expect(byName).To(HaveLen(1))
+				Expect(byName).To(HaveKey("compute"))
+				Expect(active.GetNodeSetsScheduledTime()).NotTo(BeNil())
+				Expect(scheduled.GetStatus().GetUpgradeHistory()[0].GetMessage()).
+					To(Equal("Waiting for node pool upgrades"))
+				Expect(scheduled.GetStatus().GetNodeSets()["compute"].GetVersion().GetId()).To(Equal("cv-next"))
+				if gpuStatus, ok := scheduled.GetStatus().GetNodeSets()["gpu"]; ok {
+					Expect(gpuStatus.GetVersion().GetId()).To(Equal("cv-default"))
 				}
-				Expect(history[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
-				Expect(history[1].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
-				Expect(history[2].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 			})
 
-			It("preserves the shared upgrade ID on a full-object edit", func() {
+			It("uses the accepted membership change when removal completes the attempt", func() {
+				updateTarget("4-18-0")
+				accepted := seedCluster(func(stored *privatev1.Cluster) {
+					active := stored.GetStatus().GetActiveUpgradeAttempt()
+					active.GetControlPlane().SetStateTransitionTime(timestamppb.New(
+						time.Now().Add(-3 * time.Second).Truncate(time.Second)))
+					for _, nodeSet := range active.GetNodeSets() {
+						nodeSet.SetStateTransitionTime(timestamppb.New(
+							time.Now().Add(-2 * time.Second).Truncate(time.Second)))
+					}
+				})
+				scheduled := sendControlPlaneState(accepted,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				scheduledHistoryTime := scheduled.GetStatus().GetUpgradeHistory()[0].
+					GetStateTransitionTime().AsTime()
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				active := candidate.GetStatus().GetActiveUpgradeAttempt()
+				var compute *privatev1.ClusterUpgradeNodeSetState
+				for _, nodeSet := range active.GetNodeSets() {
+					if nodeSet.GetNodeSetId() == "compute" {
+						compute = nodeSet
+						break
+					}
+				}
+				Expect(compute).NotTo(BeNil())
+				computeSuccess := time.Now().Add(-time.Second).Truncate(time.Second).Add(time.Nanosecond)
+				compute.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				compute.SetStateTransitionTime(timestamppb.New(computeSuccess))
+				delete(candidate.GetSpec().GetNodeSets(), "gpu")
+
+				completed := updateCandidate(candidate)
+				entry := completed.GetStatus().GetUpgradeHistory()[0]
+
+				Expect(entry.GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(entry.GetStateTransitionTime().AsTime()).
+					To(BeTemporally(">", computeSuccess))
+				Expect(entry.GetStateTransitionTime().AsTime()).
+					To(BeTemporally(">", scheduledHistoryTime))
+				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+			})
+
+			It("completes an attempt when every participant was removed before scheduling", func() {
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
+				nodeSets := map[string]*privatev1.ClusterNodeSet{
+					"storage": {
+						Size: proto.Int32(1),
+						Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							Id: "acme-bmit-id", Shared: true,
+						}.Build()}.Build()},
+					},
+				}
+				candidate.GetSpec().SetNodeSets(nodeSets)
+				updated := updateCandidate(candidate)
+				Expect(updated.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()).To(BeEmpty())
+
+				completed := sendControlPlaneState(updated,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+				Expect(completed.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+				Expect(completed.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+			})
+
+			It("completes an attempt when accepted participants are replaced before scheduling", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				candidate.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
+					"storage": {
+						Size: proto.Int32(1),
+						Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							Id: "acme-bmit-id", Shared: true,
+						}.Build()}.Build()},
+					},
+				})
+				removed := updateCandidate(candidate)
+				Expect(removed.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()).To(BeEmpty())
+
+				completed := sendControlPlaneState(removed,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+				Expect(completed.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(completed.GetStatus().GetUpgradeHistory()[0].GetMessage()).To(BeEmpty())
+				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+			})
+
+			It("preserves server-owned history when a caller rewrites its entry", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetAttemptId("old-attempt")
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				merged := response.GetObject().GetStatus().GetUpgradeHistory()
+				Expect(merged).To(HaveLen(1))
+				Expect(merged[0].GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(merged[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+			})
+
+			It("rejects feedback without a request attempt ID", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				candidate.GetStatus().SetUpgradeAttemptId("")
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetState(
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetStateTransitionTime(
+					timestamppb.New(time.Now().Add(time.Second)))
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.upgrade_attempt_id", "status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				active := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+			})
+
+			It("ignores active-state and scheduling feedback from a superseded attempt", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				candidate.GetStatus().SetUpgradeAttemptId("old-attempt")
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetAttemptId("old-attempt")
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetState(
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().SetStateTransitionTime(
+					timestamppb.New(time.Now().Add(time.Second)))
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				active := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active.GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+			})
+
+			It("prunes participants while accepting independent live observations", func() {
+				cluster = seedObservedVersions("4.17.0", map[string]string{
+					"compute": "4.17.0", "gpu": "4.17.0",
+				})
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				delete(candidate.GetSpec().GetNodeSets(), "gpu")
+				candidate.GetStatus().SetObservedVersion("4.19.0")
+				for _, status := range candidate.GetStatus().GetNodeSets() {
+					status.SetObservedVersion("4.19.0")
+				}
+				candidate.GetStatus().GetUpgradeHistory()[0].SetAttemptId("old-attempt")
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"spec.node_sets", "status.observed_version", "status.node_sets",
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(merged.GetStatus().GetObservedVersion()).To(Equal("4.19.0"))
+				Expect(merged.GetStatus().GetNodeSets()["compute"]).NotTo(BeNil())
+				Expect(merged.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(Equal("4.19.0"))
+				active := merged.GetStatus().GetActiveUpgradeAttempt()
+				ids := []string{}
+				for _, nodeSet := range active.GetNodeSets() {
+					ids = append(ids, nodeSet.GetNodeSetId())
+				}
+				Expect(ids).To(ConsistOf("compute"))
+			})
+
+			It("requires participant evidence for terminal history feedback", func() {
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetStateTransitionTime(timestamppb.New(entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(merged.GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
+			})
+
+			It("keeps terminal aggregate history immutable", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				for _, nodeSet := range candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetStateTransitionTime(timestamppb.New(
+					entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				completed := response.GetObject()
+				storedMessage := completed.GetStatus().GetUpgradeHistory()[0].GetMessage()
+				storedTime := completed.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime()
+
+				candidate = proto.Clone(completed).(*privatev1.Cluster)
+				entry = candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetMessage("Rewritten control plane success")
+				entry.SetStateTransitionTime(timestamppb.New(storedTime.AsTime().Add(time.Second)))
+
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				merged := response.GetObject().GetStatus().GetUpgradeHistory()[0]
+				Expect(merged.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(merged.GetMessage()).To(Equal(storedMessage))
+				Expect(merged.GetStateTransitionTime().AsTime()).To(BeTemporally("==", storedTime.AsTime()))
+				Expect(response.GetObject().GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+			})
+
+			It("clears active state after terminal participant evidence", func() {
+				updated := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				for _, nodeSet := range candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetStateTransitionTime(timestamppb.New(
+					entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				completed := response.GetObject()
+
+				Expect(completed.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+			})
+
+			It("ignores history-only messages without reordering history", func() {
+				older := privatev1.ClusterUpgradeHistoryEntry_builder{
+					AttemptId: "older-attempt", SourceVersion: "4.16.0", TargetVersion: "4.17.0",
+					AcceptedTime:        timestamppb.New(time.Unix(900, 0)),
+					StateTransitionTime: timestamppb.New(time.Unix(901, 0)),
+					State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
+				}.Build()
+				cluster = seedCluster(func(stored *privatev1.Cluster) {
+					stored.GetStatus().SetUpgradeHistory([]*privatev1.ClusterUpgradeHistoryEntry{older})
+				})
+				updated := updateTarget("4-18-0")
+				candidate := proto.Clone(updated).(*privatev1.Cluster)
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetMessage("Still waiting for HyperShift")
+				entry.SetStateTransitionTime(timestamppb.New(entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				merged := response.GetObject().GetStatus().GetUpgradeHistory()
+				Expect(merged).To(HaveLen(2))
+				Expect(merged[0].GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(merged[1].GetAttemptId()).To(Equal("older-attempt"))
+				Expect(merged[0].GetMessage()).To(Equal("Waiting for control plane upgrade"))
+				Expect(merged[0].GetSourceVersion()).To(Equal("4.17.0"))
+				Expect(merged[0].GetTargetVersion()).To(Equal("4.18.0"))
+				Expect(merged[0].GetAcceptedTime().AsTime()).To(BeTemporally("==",
+					updated.GetStatus().GetUpgradeHistory()[0].GetAcceptedTime().AsTime()))
+			})
+
+			It("ignores active-state participants outside the frozen set", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				active := candidate.GetStatus().GetActiveUpgradeAttempt()
+				active.GetNodeSets()[0].SetState(
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				active.GetNodeSets()[0].SetStateTransitionTime(
+					timestamppb.New(time.Now().Add(time.Second)))
+				active.GetNodeSets()[1].SetState(
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING)
+				active.GetNodeSets()[1].SetStateTransitionTime(
+					timestamppb.New(time.Now().Add(time.Second)))
+				active.SetNodeSets(append(active.GetNodeSets(),
+					privatev1.ClusterUpgradeNodeSetState_builder{
+						NodeSetId: "storage", State: privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
+						StateTransitionTime: timestamppb.New(time.Now().Add(time.Second)),
+					}.Build()))
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+				entry.SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				mergedActive := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(mergedActive).NotTo(BeNil())
+				Expect(mergedActive.GetNodeSets()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+				Expect(mergedActive.GetNodeSets()[1].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				ids := []string{}
+				for _, nodeSet := range mergedActive.GetNodeSets() {
+					ids = append(ids, nodeSet.GetNodeSetId())
+				}
+				Expect(ids).To(ConsistOf("compute", "gpu"))
+
+				candidate = proto.Clone(merged).(*privatev1.Cluster)
+				candidate.GetSpec().GetNodeSets()["storage"] = privatev1.ClusterNodeSet_builder{
+					Size: proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+						Id: "acme-bmit-id", Shared: true,
+					}.Build()}.Build(),
+				}.Build()
+				withStorage := updateCandidate(candidate)
+				mergedActive = withStorage.GetStatus().GetActiveUpgradeAttempt()
+				ids = ids[:0]
+				for _, nodeSet := range mergedActive.GetNodeSets() {
+					ids = append(ids, nodeSet.GetNodeSetId())
+				}
+				Expect(ids).To(ConsistOf("compute", "gpu"))
+			})
+
+			It("keeps terminal active component state immutable", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				compute := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				compute.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				compute.SetMessage("Compute upgrade succeeded")
+				compute.SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				succeeded := response.GetObject()
+				storedCompute := succeeded.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				storedMessage := storedCompute.GetMessage()
+				storedTime := storedCompute.GetStateTransitionTime()
+				Expect(storedCompute.GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+
+				candidate = proto.Clone(succeeded).(*privatev1.Cluster)
+				compute = candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				compute.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				compute.SetMessage("Compute upgrade succeeded again")
+				compute.SetStateTransitionTime(timestamppb.New(storedTime.AsTime().Add(time.Second)))
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				sameState := response.GetObject()
+				mergedCompute := sameState.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
+				Expect(mergedCompute.GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(mergedCompute.GetMessage()).To(Equal(storedMessage))
+				Expect(mergedCompute.GetStateTransitionTime().AsTime()).To(BeTemporally("==", storedTime.AsTime()))
+
+			})
+
+			It("retains the newest 100 aggregate attempts", func() {
+				history := make([]*privatev1.ClusterUpgradeHistoryEntry, 100)
+				for i := range history {
+					timestamp := timestamppb.New(time.Unix(int64(1000-i), 0))
+					history[i] = privatev1.ClusterUpgradeHistoryEntry_builder{
+						AttemptId: fmt.Sprintf("history-%03d", i), SourceVersion: "4.16.0",
+						TargetVersion: "4.17.0", AcceptedTime: timestamp,
+						StateTransitionTime: timestamp,
+						State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
+					}.Build()
+				}
+				cluster = seedCluster(func(stored *privatev1.Cluster) {
+					stored.GetStatus().SetUpgradeHistory(history)
+				})
+
+				updated := updateTarget("4-18-0")
+				result := updated.GetStatus().GetUpgradeHistory()
+
+				Expect(result).To(HaveLen(100))
+				Expect(result[0].GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(result[1].GetAttemptId()).To(Equal("history-000"))
+				Expect(result[99].GetAttemptId()).To(Equal("history-098"))
+			})
+
+			It("preserves the current attempt on a full-object edit", func() {
 				updated := updateTarget("4-18-0")
 				full := proto.Clone(updated).(*privatev1.Cluster)
 				full.GetStatus().SetUpgradeAttemptId("caller-value")
 				full.GetStatus().SetUpgradeHistory(nil)
+				full.GetStatus().ClearActiveUpgradeAttempt()
 
-				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: full}.Build())
-				Expect(err).ToNot(HaveOccurred())
+				response := updateCandidate(full)
 
-				Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(response.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(response.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(response.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(proto.Equal(response.GetStatus().GetActiveUpgradeAttempt(),
+					updated.GetStatus().GetActiveUpgradeAttempt())).To(BeTrue())
 			})
 		})
 
@@ -4844,9 +7852,9 @@ var _ = Describe("Private clusters server", func() {
 				}
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
-					BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 						Id: "acme-bmit-id", Shared: true,
-					}.Build(),
+					}.Build()}.Build(),
 				}.Build()
 				return nodeSets
 			}
@@ -4915,6 +7923,7 @@ var _ = Describe("Private clusters server", func() {
 
 			DescribeTable("allows scaling a node set with a control-plane version change",
 				func(mask *fieldmaskpb.FieldMask) {
+					cluster = openClusterUpgradeGate(ctx, server, cluster)
 					full := proto.Clone(cluster).(*privatev1.Cluster)
 					compute := full.GetSpec().GetNodeSets()["compute"]
 					compute.SetSize(compute.GetSize() + 1)
@@ -4934,7 +7943,7 @@ var _ = Describe("Private clusters server", func() {
 				}}),
 			)
 
-			It("adds a node set with a server-owned selected version", func() {
+			It("leaves an idle-added node set unobserved from the selected ClusterVersion", func() {
 				updated, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
 						Id:   cluster.GetId(),
@@ -4998,10 +8007,10 @@ var _ = Describe("Private clusters server", func() {
 					Version:  oldVersion,
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"compute": privatev1.ClusterNodeSet_builder{
-							Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+							Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
 						}.Build(),
 						"gpu": privatev1.ClusterNodeSet_builder{
-							Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build(),
+							Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
 						}.Build(),
 					},
 				}.Build(),
@@ -5019,7 +8028,8 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			clusterID := created.GetObject().GetId()
+			cluster := openClusterUpgradeGate(ctx, server, created.GetObject())
+			clusterID := cluster.GetId()
 
 			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
 				Id:       "cv-next",
@@ -5052,8 +8062,9 @@ var _ = Describe("Private clusters server", func() {
 			for _, status := range sizeOnly.GetObject().GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
+			openClusterUpgradeGate(ctx, server, sizeOnly.GetObject())
 
-			updateVersion := func(version string) *privatev1.Cluster {
+			updateVersion := func(version string) (*privatev1.Cluster, error) {
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
 						Id: clusterID,
@@ -5063,29 +8074,48 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
 				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				return response.GetObject()
+				if err != nil {
+					return nil, err
+				}
+				return response.GetObject(), nil
 			}
 
-			unchanged := updateVersion("4-17-0")
-			Expect(unchanged.GetSpec().GetVersion().GetId()).To(Equal(oldVersion.GetId()))
-			for _, status := range unchanged.GetStatus().GetNodeSets() {
+			same, err := updateVersion("4-17-0")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(same.GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+			Expect(same.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+			for _, status := range same.GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
 
-			updated := updateVersion("4-18-0")
+			updated, err := updateVersion("4-18-0")
+			Expect(err).ToNot(HaveOccurred())
 			Expect(updated.GetSpec().GetVersion().GetName()).To(Equal("4-18-0"))
 			Expect(updated.GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
 			Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
-			Expect(updated.GetStatus().GetUpgradeHistory()[0].GetComponent().GetControlPlane()).NotTo(BeNil())
+			Expect(updated.GetStatus().GetActiveUpgradeAttempt().GetControlPlane()).NotTo(BeNil())
 			for _, status := range updated.GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
 
-			updated = updateVersion("4-17-0")
-			Expect(updated.GetSpec().GetVersion().GetId()).To(Equal(oldVersion.GetId()))
-			Expect(updated.GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
-			for _, status := range updated.GetStatus().GetNodeSets() {
+			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Id: clusterID,
+					Spec: privatev1.ClusterSpec_builder{
+						Version: privatev1.ClusterVersionReference_builder{Name: "4-17-0"}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).
+				To(ContainSubstring("An upgrade attempt is already active."))
+
+			stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: clusterID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+			Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+			for _, status := range stored.GetObject().GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
 		})
@@ -5864,7 +8894,40 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				return seedClusterObservedVersion(ctx, response.GetObject(), "4.17.0")
+				candidate := response.GetObject()
+				candidate.GetStatus().SetObservedVersion("4.17.0")
+				for name, status := range candidate.GetStatus().GetNodeSets() {
+					status.SetObservedVersion("4.17.0")
+					if nodeSet := candidate.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+						status.SetSize(nodeSet.GetSize())
+					}
+				}
+				conditions := make([]*privatev1.ClusterCondition, 0,
+					len(candidate.GetStatus().GetConditions())+2)
+				for _, condition := range candidate.GetStatus().GetConditions() {
+					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
+						condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
+						conditions = append(conditions, condition)
+					}
+				}
+				conditions = append(conditions,
+					privatev1.ClusterCondition_builder{
+						Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					}.Build(),
+					privatev1.ClusterCondition_builder{
+						Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					}.Build())
+				candidate.GetStatus().SetConditions(conditions)
+				ready, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.conditions", "status.observed_version", "status.node_sets",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return ready.GetObject()
 			}
 
 			seedSharedProject := func(name string) {
@@ -5893,31 +8956,11 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 					Spec: privatev1.ClusterVersionSpec_builder{
 						Image:   "quay.io/openshift-release-dev/ocp-release:4.18.0-multi",
-						Enabled: proto.Bool(true),
-						Version: "4.18.0",
+						Enabled: proto.Bool(true), Version: "4.18.0",
 					}.Build(),
 				}.Build())
 			}
-			// seedSharedNextVersion creates a shared catalog entry for the same
-			// semantic version, referenced by digest rather than by tag.
-			seedSharedNextVersion := func() {
-				seedSharedProject("cluster-version-shared-next")
-				seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
-					Id: "cv-next-shared",
-					Metadata: privatev1.Metadata_builder{
-						Name:    "4-18-0-shared",
-						Tenant:  auth.SharedTenant,
-						Project: "cluster-version-shared-next",
-					}.Build(),
-					Spec: privatev1.ClusterVersionSpec_builder{
-						Image:   "quay.io/openshift-release-dev/ocp-release@sha256:2d4f2f7e5d4ce3e9525a4610e04bb2c8ea80ff8f4cc21e9781cbbde2ba1c9dc",
-						Enabled: proto.Bool(true),
-						Version: "4.18.0",
-					}.Build(),
-				}.Build())
-			}
-			// seedSharedDifferentSemverSameImage creates a shared entry whose image
-			// string matches the next entry but whose semantic version differs.
+
 			seedSharedDifferentSemverSameImage := func() {
 				seedSharedProject("cluster-version-shared-different")
 				seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
@@ -5929,14 +8972,11 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 					Spec: privatev1.ClusterVersionSpec_builder{
 						Image:   "quay.io/openshift-release-dev/ocp-release:4.18.0-multi",
-						Enabled: proto.Bool(true),
-						Version: "4.19.0",
+						Enabled: proto.Bool(true), Version: "4.19.0",
 					}.Build(),
 				}.Build())
 			}
 
-			// updateSharedVersion replaces the control-plane reference with a
-			// shared ClusterVersion entry.
 			updateSharedVersion := func(id, name, project string) *privatev1.Cluster {
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
@@ -5952,75 +8992,9 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				return response.GetObject()
 			}
+
 			updateNextVersion := func(id string) *privatev1.Cluster {
 				return updateSharedVersion(id, "4-18-0", "cluster-version-next")
-			}
-			captureReplacementLog := func(update func()) map[string]any {
-				var logs bytes.Buffer
-				originalLogger := server.logger
-				server.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{
-					Level: slog.LevelInfo,
-				}))
-				DeferCleanup(func() {
-					server.logger = originalLogger
-				})
-				update()
-
-				var replacement map[string]any
-				for _, line := range strings.Split(logs.String(), "\n") {
-					if line == "" {
-						continue
-					}
-					var record map[string]any
-					Expect(json.Unmarshal([]byte(line), &record)).To(Succeed())
-					if record["msg"] == "Replaced ClusterVersion reference with the same semantic version; no upgrade attempt created" {
-						replacement = record
-						break
-					}
-				}
-				Expect(replacement).NotTo(BeNil())
-				return replacement
-			}
-			historyEntries := func(count int) []*privatev1.ClusterUpgradeHistoryEntry {
-				states := []privatev1.ClusterUpgradeState{
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_NODE_SET_REMOVED,
-				}
-				entries := make([]*privatev1.ClusterUpgradeHistoryEntry, count)
-				for i := range entries {
-					component := &privatev1.ClusterUpgradeComponent{}
-					if i%2 == 0 {
-						component.SetControlPlane(&emptypb.Empty{})
-					} else {
-						component.SetNodeSetId("compute")
-					}
-					entry := &privatev1.ClusterUpgradeHistoryEntry{}
-					entry.SetAttemptId(fmt.Sprintf("history-%03d", i))
-					entry.SetComponent(component)
-					entry.SetSourceVersion("4.17.0")
-					entry.SetTargetVersion("4.18.0")
-					timestamp := timestamppb.New(time.Unix(int64(1000-i), 0))
-					entry.SetAcceptedTime(timestamp)
-					entry.SetStateTransitionTime(timestamp)
-					entry.SetState(states[i%len(states)])
-					entries[i] = entry
-				}
-				return entries
-			}
-			seedHistory := func(cluster *privatev1.Cluster, history []*privatev1.ClusterUpgradeHistoryEntry) {
-				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
-					SetLogger(logger).
-					SetTenancyLogic(tenancy).
-					Build()
-				Expect(err).ToNot(HaveOccurred())
-				stored := proto.Clone(cluster).(*privatev1.Cluster)
-				stored.GetStatus().SetUpgradeHistory(history)
-				_, err = clustersDao.Update().SetObject(stored).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
 			}
 
 			It("Is unset until the version changes", func() {
@@ -6039,15 +9013,15 @@ var _ = Describe("Private clusters server", func() {
 				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
 				attempt := updated.GetStatus().GetUpgradeHistory()[0]
 				Expect(attempt.GetAttemptId()).NotTo(BeEmpty())
-				Expect(attempt.GetComponent().GetControlPlane()).NotTo(BeNil())
 				Expect(attempt.GetSourceVersion()).To(Equal("4.17.0"))
 				Expect(attempt.GetTargetVersion()).To(Equal("4.18.0"))
 				Expect(attempt.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
 				Expect(attempt.GetAcceptedTime()).To(Equal(attempt.GetStateTransitionTime()))
 				Expect(updated.GetStatus().GetUpgradeAttemptId()).To(Equal(attempt.GetAttemptId()))
+				Expect(updated.GetStatus().GetActiveUpgradeAttempt().GetControlPlane()).NotTo(BeNil())
 			})
 
-			It("Is not re-stamped when the same version is set again", func() {
+			It("rejects setting the same version again while an attempt is active", func() {
 				object := createCluster()
 				seedNextVersion()
 
@@ -6055,101 +9029,59 @@ var _ = Describe("Private clusters server", func() {
 				stamp := updated.GetStatus().GetVersionTransitionTime()
 				Expect(stamp).ToNot(BeNil())
 
-				again := updateNextVersion(updated.GetId())
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: object.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{
+								Name: "4-18-0", Shared: true, Project: "cluster-version-next",
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
 
-				Expect(again.GetStatus().GetVersionTransitionTime().AsTime()).To(Equal(stamp.AsTime()))
-				Expect(again.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
-				Expect(again.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetStatus().GetVersionTransitionTime().AsTime()).
+					To(Equal(stamp.AsTime()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
 			})
 
-			It("stores a same-semver control-plane reference without creating another attempt", func() {
-				object := createCluster()
-				seedNextVersion()
-				updated := updateNextVersion(object.GetId())
-				Expect(updated.GetStatus().GetUpgradeAttemptId()).ToNot(BeEmpty())
-				Expect(updated.GetStatus().GetVersionTransitionTime()).ToNot(BeNil())
-				seedSharedNextVersion()
-
-				var again *privatev1.Cluster
-				replacement := captureReplacementLog(func() {
-					again = updateSharedVersion(object.GetId(), "4-18-0-shared", "cluster-version-shared-next")
-				})
-
-				Expect(again.GetSpec().GetVersion().GetId()).To(Equal("cv-next-shared"))
-				Expect(again.GetSpec().GetVersion().GetShared()).To(BeTrue())
-				Expect(again.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
-				Expect(again.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(again.GetStatus().GetVersionTransitionTime().AsTime()).To(Equal(updated.GetStatus().GetVersionTransitionTime().AsTime()))
-
-				Expect(replacement).To(HaveKeyWithValue("cluster_id", object.GetId()))
-				Expect(replacement).NotTo(HaveKey("release_image"))
-				Expect(replacement).To(HaveKeyWithValue("component", "control_plane"))
-				Expect(replacement).To(HaveKeyWithValue("previous_cluster_version_id", "cv-next"))
-				Expect(replacement).To(HaveKeyWithValue("new_cluster_version_id", "cv-next-shared"))
-				Expect(replacement).NotTo(HaveKey("previous_cluster_version_name"))
-				Expect(replacement).NotTo(HaveKey("new_cluster_version_name"))
-			})
-
-			It("creates an attempt when the semantic version differs even if the image matches", func() {
+			It("rejects a different semantic version while an attempt is active", func() {
 				object := createCluster()
 				seedNextVersion()
 				updated := updateNextVersion(object.GetId())
 				seedSharedDifferentSemverSameImage()
 
-				again := updateSharedVersion(object.GetId(), "4-19-0-shared", "cluster-version-shared-different")
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: object.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{
+								Name: "4-19-0-shared", Shared: true, Project: "cluster-version-shared-different",
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
 
-				Expect(again.GetSpec().GetVersion().GetId()).To(Equal("cv-next-shared-different-semver"))
-				Expect(again.GetStatus().GetUpgradeHistory()).To(HaveLen(2))
-				Expect(again.GetStatus().GetUpgradeAttemptId()).NotTo(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(again.GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).To(Equal("4.19.0"))
-			})
-
-			It("retains the newest 100 entries across components and states when accepting an upgrade", func() {
-				cluster := createCluster()
-				seedNextVersion()
-				seedHistory(cluster, historyEntries(100))
-
-				updated := updateNextVersion(cluster.GetId())
-				history := updated.GetStatus().GetUpgradeHistory()
-
-				Expect(history).To(HaveLen(100))
-				Expect(history[0].GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(history[1].GetAttemptId()).To(Equal("history-000"))
-				Expect(history[1].GetComponent().GetControlPlane()).NotTo(BeNil())
-				Expect(history[2].GetAttemptId()).To(Equal("history-001"))
-				Expect(history[2].GetComponent().GetNodeSetId()).To(Equal("compute"))
-				Expect(history[3].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
-				Expect(history[99].GetAttemptId()).To(Equal("history-098"))
-			})
-
-			It("trims an oversized history when scheduling a node-set batch", func() {
-				cluster := createCluster()
-				seedNextVersion()
-				cluster.GetStatus().SetUpgradeAttemptId("existing-cluster-attempt")
-				cluster.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_READY)
-				cluster.GetStatus().SetStateTransitionTime(timestamppb.Now())
-				cluster.GetStatus().SetObservedVersion("4.18.0")
-				statuses := map[string]*privatev1.ClusterNodeSetStatus{}
-				for name := range cluster.GetSpec().GetNodeSets() {
-					status := &privatev1.ClusterNodeSetStatus{}
-					status.SetObservedVersion("4.17.0")
-					statuses[name] = status
-				}
-				cluster.GetStatus().SetNodeSets(statuses)
-				seedHistory(cluster, historyEntries(102))
-
-				updated := updateNextVersion(cluster.GetId())
-				history := updated.GetStatus().GetUpgradeHistory()
-
-				Expect(history).To(HaveLen(100))
-				Expect(history[0].GetComponent().GetNodeSetId()).To(Equal("compute"))
-				Expect(history[1].GetComponent().GetNodeSetId()).To(Equal("gpu"))
-				Expect(history[0].GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(history[1].GetAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(history[2].GetAttemptId()).To(Equal("history-000"))
-				Expect(history[99].GetAttemptId()).To(Equal("history-097"))
-				Expect(updated.GetStatus().GetObservedVersion()).To(Equal("4.18.0"))
-				Expect(updated.GetStatus().GetState()).To(Equal(privatev1.ClusterState_CLUSTER_STATE_READY))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).
+					To(Equal("4.18.0"))
 			})
 
 			It("persists independent observed-version feedback without changing upgrade intent or history", func() {
@@ -6169,133 +9101,37 @@ var _ = Describe("Private clusters server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(updated.GetObject().GetStatus().GetObservedVersion()).To(Equal("4.17.1"))
-				for _, nodeSet := range updated.GetObject().GetStatus().GetNodeSets() {
-					Expect(nodeSet.GetObservedVersion()).To(Equal("4.17.1"))
-				}
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject().GetSpec(), initialSpec)).To(BeTrue())
+				Expect(stored.GetObject().GetStatus().GetObservedVersion()).To(Equal("4.17.1"))
+				Expect(stored.GetObject().GetStatus().GetNodeSets()).To(HaveKey("compute"))
+				Expect(stored.GetObject().GetStatus().GetNodeSets()).To(HaveKey("gpu"))
+				Expect(stored.GetObject().GetStatus().GetNodeSets()["compute"].GetObservedVersion()).
+					To(Equal("4.17.1"))
+				Expect(stored.GetObject().GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).
+					To(Equal("4.17.1"))
 				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(Equal(initialHistory))
-				Expect(stored.GetObject().GetStatus().GetState()).To(Equal(cluster.GetStatus().GetState()))
 			})
 
-			It("keeps component identity while sharing one cluster attempt ID", func() {
-				cluster := createCluster()
-				seedNextVersion()
-				controlPlane := updateNextVersion(cluster.GetId())
-				sharedID := controlPlane.GetStatus().GetUpgradeAttemptId()
-				Expect(sharedID).NotTo(BeEmpty())
-				Expect(controlPlane.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
-				Expect(controlPlane.GetStatus().GetUpgradeHistory()[0].GetComponent().GetControlPlane()).NotTo(BeNil())
-			})
-
-			It("updates an earlier component's history entry without reordering it", func() {
-				cluster := createCluster()
-				seedNextVersion()
-				controlPlane := updateNextVersion(cluster.GetId())
-				sharedID := controlPlane.GetStatus().GetUpgradeAttemptId()
-				history := controlPlane.GetStatus().GetUpgradeHistory()
-				Expect(history).To(HaveLen(1))
-				transition := &privatev1.ClusterUpgradeHistoryEntry{}
-				transition.SetAttemptId(sharedID)
-				transition.SetComponent(proto.Clone(history[0].GetComponent()).(*privatev1.ClusterUpgradeComponent))
-				transition.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
-				transition.SetStateTransitionTime(timestamppb.New(history[0].GetStateTransitionTime().AsTime().Add(time.Second)))
-				transition.SetMessage("Control plane is updating")
-				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-					Object: privatev1.Cluster_builder{Id: cluster.GetId(),
-						Status: privatev1.ClusterStatus_builder{UpgradeHistory: []*privatev1.ClusterUpgradeHistoryEntry{transition}}.Build()}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
-				}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				merged := response.GetObject().GetStatus().GetUpgradeHistory()
-				Expect(merged).To(HaveLen(1))
-				Expect(merged[0].GetAttemptId()).To(Equal(sharedID))
-				Expect(merged[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
-				Expect(proto.Equal(merged[0].GetComponent(), history[0].GetComponent())).To(BeTrue())
-				Expect(proto.Equal(merged[0].GetAcceptedTime(), history[0].GetAcceptedTime())).To(BeTrue())
-			})
-
-			It("merges each component independently when the attempt ID is shared", func() {
-				cluster := createCluster()
-				seedNextVersion()
-				updated := updateNextVersion(cluster.GetId())
-				sharedID := updated.GetStatus().GetUpgradeAttemptId()
-				stored := updated.GetStatus().GetUpgradeHistory()
-				Expect(stored).To(HaveLen(1))
-				Expect(stored[0].GetComponent().GetControlPlane()).NotTo(BeNil())
-
-				nodeSet := &privatev1.ClusterUpgradeHistoryEntry{}
-				nodeSet.SetAttemptId(sharedID)
-				nodeSet.SetComponent(&privatev1.ClusterUpgradeComponent{})
-				nodeSet.GetComponent().SetNodeSetId("compute")
-				nodeSet.SetSourceVersion("4.17.0")
-				nodeSet.SetTargetVersion("4.18.0")
-				nodeSet.SetAcceptedTime(stored[0].GetAcceptedTime())
-				nodeSet.SetStateTransitionTime(stored[0].GetStateTransitionTime())
-				nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING)
-				stored = append([]*privatev1.ClusterUpgradeHistoryEntry{nodeSet}, stored...)
-
-				nodeSetUpdate := proto.Clone(nodeSet).(*privatev1.ClusterUpgradeHistoryEntry)
-				nodeSetUpdate.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
-				nodeSetUpdate.SetMessage("Node pool is updating")
-				nodeSetUpdate.SetStateTransitionTime(timestamppb.New(nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
-				controlPlaneUpdate := proto.Clone(stored[1]).(*privatev1.ClusterUpgradeHistoryEntry)
-				controlPlaneUpdate.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-				controlPlaneUpdate.SetMessage("Control plane upgrade failed")
-				controlPlaneUpdate.SetStateTransitionTime(timestamppb.New(stored[1].GetStateTransitionTime().AsTime().Add(time.Second)))
-
-				merged := mergeClusterUpgradeStateChanges(stored,
-					[]*privatev1.ClusterUpgradeHistoryEntry{nodeSetUpdate, controlPlaneUpdate})
-				Expect(merged[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
-				Expect(merged[0].GetMessage()).To(Equal("Node pool is updating"))
-				Expect(merged[1].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED))
-				Expect(merged[1].GetMessage()).To(Equal("Control plane upgrade failed"))
-
-				controlPlaneOnly := mergeClusterUpgradeStateChanges(stored,
-					[]*privatev1.ClusterUpgradeHistoryEntry{controlPlaneUpdate})
-				Expect(controlPlaneOnly[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
-				Expect(controlPlaneOnly[1].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED))
-			})
-
-			It("freezes the node count when scheduling a node-set batch", func() {
-				cluster := createCluster()
-				seedNextVersion()
-				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
-					SetLogger(logger).
-					SetTenancyLogic(tenancy).
-					Build()
-				Expect(err).ToNot(HaveOccurred())
-				stored := proto.Clone(cluster).(*privatev1.Cluster)
-				stored.GetStatus().SetObservedVersion("4.18.0")
-				statuses := map[string]*privatev1.ClusterNodeSetStatus{}
-				for name := range stored.GetSpec().GetNodeSets() {
-					status := &privatev1.ClusterNodeSetStatus{}
-					status.SetObservedVersion("4.17.0")
-					statuses[name] = status
-				}
-				stored.GetStatus().SetNodeSets(statuses)
-				_, err = clustersDao.Update().SetObject(stored).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
-
-				updated := updateNextVersion(cluster.GetId())
-				entry := updated.GetStatus().GetUpgradeHistory()[0]
-				acceptedCount := max(int32(1), updated.GetSpec().GetNodeSets()[entry.GetComponent().GetNodeSetId()].GetSize())
-				Expect(entry.GetTimeoutNodeCount()).To(Equal(acceptedCount))
-			})
-
-			It("preserves the server-owned attempt ID on full-object and parent-spec edits", func() {
+			It("canonicalizes a carried version and preserves the attempt ID on full-object edits", func() {
 				cluster := createCluster()
 				seedNextVersion()
 				updated := updateNextVersion(cluster.GetId())
 				id := updated.GetStatus().GetUpgradeAttemptId()
 				full := proto.Clone(updated).(*privatev1.Cluster)
+				full.GetSpec().GetVersion().SetName("stale-version-name")
 				full.GetStatus().SetUpgradeAttemptId("caller-value")
 				full.GetStatus().SetUpgradeHistory(nil)
+				full.GetStatus().ClearActiveUpgradeAttempt()
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: full}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(id))
+				Expect(proto.Equal(response.GetObject().GetSpec().GetVersion(),
+					updated.GetSpec().GetVersion())).To(BeTrue())
 				Expect(response.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(proto.Equal(response.GetObject().GetStatus().GetActiveUpgradeAttempt(),
+					updated.GetStatus().GetActiveUpgradeAttempt())).To(BeTrue())
 				partial := privatev1.Cluster_builder{
 					Id:     cluster.GetId(),
 					Spec:   proto.Clone(updated.GetSpec()).(*privatev1.ClusterSpec),
@@ -6306,6 +9142,11 @@ var _ = Describe("Private clusters server", func() {
 				}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(id))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(id))
+				Expect(proto.Equal(stored.GetObject().GetSpec().GetVersion(),
+					updated.GetSpec().GetVersion())).To(BeTrue())
 			})
 
 			It("Is preserved by updates that do not change the version", func() {
@@ -6323,8 +9164,8 @@ var _ = Describe("Private clusters server", func() {
 							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0", Shared: true, Project: "cluster-version-next"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									Size:                  proto.Int32(3),
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+									Size:      proto.Int32(3),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -6348,8 +9189,8 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Name: "my-template-name"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Shared: true}.Build(),
-									Size:                  proto.Int32(7),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Shared: true}.Build()}.Build(),
+									Size:      proto.Int32(7),
 								}.Build(),
 							},
 						}.Build(),
@@ -6364,7 +9205,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(object.GetSpec().GetTemplate().GetId()).To(Equal("my-template-id"))
 				nodeSets := object.GetSpec().GetNodeSets()
 				Expect(nodeSets).To(HaveKey("compute"))
-				Expect(nodeSets["compute"].GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
+				Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
 			})
 
 			It("Returns resolved cluster with catalog item path", func() {
@@ -6394,7 +9235,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-dry-run"}.Build(),
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -6505,8 +9346,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Id: "my-secret-id"}.Build(),
 						}.Build(),
@@ -6530,8 +9371,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Name: "my-secret-name"}.Build(),
 						}.Build(),
@@ -6554,8 +9395,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Id: "nonexistent-secret"}.Build(),
 						}.Build(),
@@ -6588,8 +9429,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Id: "shared-secret-direct-id"}.Build(),
 						}.Build(),
@@ -6609,8 +9450,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
@@ -6669,7 +9510,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "template-with-secret-ref"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
@@ -6725,7 +9566,7 @@ var _ = Describe("Private clusters server", func() {
 								Id: "shared-template-with-secret-ref",
 							}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
@@ -6784,7 +9625,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "template-override-secret"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{
 								Id: "override-secret-id",
@@ -6806,9 +9647,9 @@ var _ = Describe("Private clusters server", func() {
 				return map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
 						Size: proto.Int32(3),
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 							Id: "acme-bmit-id",
-						}.Build(),
+						}.Build()}.Build(),
 					}.Build(),
 				}
 			}
@@ -7381,12 +10222,12 @@ var _ = Describe("Private clusters server", func() {
 					Id: "bmit-fabric-id", Name: "bmit-no-fabric-name", Shared: true,
 				}.Build()
 				cluster := newCaaSNodeSetCreateRequest("fabric-by-id", map[string]*privatev1.ClusterNodeSet{
-					"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: ref}.Build(),
+					"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
 				}, nil).GetObject()
 
 				err := server.resolveFabricInterfaces(ctx, cluster)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(cluster.GetSpec().GetNodeSets()["compute"].GetFabricInterface()).To(Equal("data-0"))
+				Expect(cluster.GetSpec().GetNodeSets()["compute"].GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 				Expect(ref.GetName()).To(Equal("bmit-no-fabric-name"))
 			})
 
@@ -7394,15 +10235,15 @@ var _ = Describe("Private clusters server", func() {
 				cluster := newCaaSNodeSetCreateRequest("fabric-name-only", map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
 						Size: proto.Int32(3),
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 							Name: "bmit-fabric-name", Shared: true,
-						}.Build(),
+						}.Build()}.Build(),
 					}.Build(),
 				}, nil).GetObject()
 
 				err := server.resolveFabricInterfaces(ctx, cluster)
 				Expect(err).To(HaveOccurred())
-				Expect(cluster.GetSpec().GetNodeSets()["compute"].GetFabricInterface()).To(BeEmpty())
+				Expect(cluster.GetSpec().GetNodeSets()["compute"].GetBareMetal().GetFabricInterface()).To(BeEmpty())
 			})
 
 			It("Populates fabric_interface from the first fabric port", func() {
@@ -7413,8 +10254,8 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Shared: true}.
-										Build(),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Shared: true}.
+										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
 							},
@@ -7430,7 +10271,7 @@ var _ = Describe("Private clusters server", func() {
 				nodeSet := response.GetObject().GetSpec().GetNodeSets()["compute"]
 				Expect(nodeSet).ToNot(BeNil())
 				// The first port with role=fabric is "data-0"
-				Expect(nodeSet.GetFabricInterface()).To(Equal("data-0"))
+				Expect(nodeSet.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 			})
 
 			It("Keeps fabric_interface when BMIT fabric ports change after Create", func() {
@@ -7441,9 +10282,9 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 										Id: "bmit-fabric-id", Shared: true,
-									}.Build(),
+									}.Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
 							},
@@ -7455,7 +10296,7 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetNodeSets()["compute"].GetFabricInterface()).To(Equal("data-0"))
+				Expect(response.GetObject().GetSpec().GetNodeSets()["compute"].GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 
 				// Reorder BMIT ports so the first fabric port would now be data-1.
 				bmitDao, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceType]().
@@ -7484,7 +10325,7 @@ var _ = Describe("Private clusters server", func() {
 					Id: response.GetObject().GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				Expect(getCluster.GetObject().GetSpec().GetNodeSets()["compute"].GetFabricInterface()).
+				Expect(getCluster.GetObject().GetSpec().GetNodeSets()["compute"].GetBareMetal().GetFabricInterface()).
 					To(Equal("data-0"), "stored fabric_interface must not track later BMIT changes")
 			})
 			It("Returns FailedPrecondition when BMIT has no fabric port", func() {
@@ -7495,8 +10336,8 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-no-fabric-id", Shared: true}.
-										Build(),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-no-fabric-id", Shared: true}.
+										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
 							},
@@ -7519,9 +10360,9 @@ var _ = Describe("Private clusters server", func() {
 					map[string]*privatev1.ClusterNodeSet{
 						"compute": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(3),
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 								Id: "acme-bmit-id", Shared: true,
-							}.Build(),
+							}.Build()}.Build(),
 						}.Build(),
 					}, nil))
 				Expect(err).NotTo(HaveOccurred())
@@ -7530,8 +10371,8 @@ var _ = Describe("Private clusters server", func() {
 				Expect(attachment.GetSecurityGroups()).To(HaveLen(1))
 				Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("tenant-default-sg"))
 				nodeSet := created.GetObject().GetSpec().GetNodeSets()["compute"]
-				Expect(nodeSet.GetBaremetalInstanceType().GetId()).To(Equal("acme-bmit-id"))
-				Expect(nodeSet.GetFabricInterface()).To(Equal("data-0"))
+				Expect(nodeSet.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
+				Expect(nodeSet.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 			})
 
 			It("Rejects an omitted network attachment when tenant defaults are not ready", func() {
@@ -7542,8 +10383,10 @@ var _ = Describe("Private clusters server", func() {
 				tenant := tenantResponse.GetObject()
 				tenant.GetStatus().SetConditions([]*privatev1.TenantCondition{
 					privatev1.TenantCondition_builder{
-						Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-						Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+						Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+						Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+						Reason:  proto.String("ResourcesPending"),
+						Message: proto.String(tenantDefaultNetworkingPendingDetail),
 					}.Build(),
 				})
 				_, err = tenantDao.Update().SetObject(tenant).Do(ctx)
@@ -7561,7 +10404,7 @@ var _ = Describe("Private clusters server", func() {
 				}.Build())
 				Expect(response).To(BeNil())
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-				Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant default networking is not ready"))
+				Expect(grpcstatus.Convert(err).Message()).To(Equal(tenantDefaultNetworkingPendingMessage))
 
 				listed, err := server.List(ctx, privatev1.ClustersListRequest_builder{
 					Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
@@ -7574,9 +10417,9 @@ var _ = Describe("Private clusters server", func() {
 					map[string]*privatev1.ClusterNodeSet{
 						"compute": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(3),
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 								Id: "bmit-fabric-id", Shared: true,
-							}.Build(),
+							}.Build()}.Build(),
 						}.Build(),
 					}, privatev1.ClusterNetworkAttachment_builder{
 						Subnet:         privatev1.SubnetLocalReference_builder{Id: "subnet-1"}.Build(),
@@ -7604,9 +10447,9 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 										Id: "bmit-fabric-id", Shared: true,
-									}.Build(),
+									}.Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
 							},
@@ -7620,7 +10463,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(networkAttachment.GetSubnet().GetId()).To(Equal(defaults.subnetID))
 				Expect(networkAttachment.GetSecurityGroups()).To(HaveLen(1))
 				Expect(networkAttachment.GetSecurityGroups()[0].GetId()).To(Equal(defaults.securityGroupID))
-				Expect(response.GetObject().GetSpec().GetNodeSets()["compute"].GetFabricInterface()).To(Equal("data-0"))
+				Expect(response.GetObject().GetSpec().GetNodeSets()["compute"].GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 				autoIPs, err := server.externalIPDao.List().SetFilter(fmt.Sprintf(
 					"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, response.GetObject().GetId(),
 				)).Do(ctx)
@@ -7636,8 +10479,8 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Shared: true}.
-										Build(),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Shared: true}.
+										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
 							},
@@ -7654,7 +10497,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(nodeSet).ToNot(BeNil())
 				// bmit-fabric-id has mgmt-0 (management), data-0 (fabric), data-1 (fabric)
 				// The first fabric port should be selected: "data-0"
-				Expect(nodeSet.GetFabricInterface()).To(Equal("data-0"))
+				Expect(nodeSet.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 			})
 
 		})

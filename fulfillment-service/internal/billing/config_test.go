@@ -54,13 +54,13 @@ var _ = Describe("LoadConfig", func() {
 
 	BeforeEach(func() {
 		env = map[string]string{
-			"OSAC_BILLING_PROVIDER":                               "m360",
-			"OSAC_BILLING_BASE_URL":                               "https://revos.example.com/api/v1/external",
-			"OSAC_BILLING_CREDENTIAL_FILE":                        path,
-			"OSAC_BILLING_RETRY_COUNT":                            "3",
-			"OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD":      "5",
-			"OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS": "30",
-			"OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS":           "20",
+			"billing-provider":                               "m360",
+			"billing-base-url":                               "https://revos.example.com/api/v1/external",
+			"billing-credential-file":                        path,
+			"billing-retry-count":                            "3",
+			"billing-pricing-breaker-failure-threshold":      "5",
+			"billing-pricing-breaker-failure-window-seconds": "30",
+			"billing-pricing-breaker-open-seconds":           "20",
 		}
 		files = map[string]string{path: testCredential + "\n"}
 	})
@@ -68,7 +68,7 @@ var _ = Describe("LoadConfig", func() {
 	It("loads a complete configuration and trims the trailing newline", func() {
 		cfg, err := billing.LoadConfig(getenv, readFile)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(cfg.BaseURL).To(Equal(env["OSAC_BILLING_BASE_URL"]))
+		Expect(cfg.BaseURL).To(Equal(env["billing-base-url"]))
 		Expect(cfg.Credential).To(Equal(testCredential))
 		Expect(cfg.RetryCount).To(Equal(3))
 		Expect(cfg.BreakerThreshold).To(Equal(5))
@@ -79,17 +79,17 @@ var _ = Describe("LoadConfig", func() {
 	})
 
 	It("accepts zero retries", func() {
-		env["OSAC_BILLING_RETRY_COUNT"] = "0"
+		env["billing-retry-count"] = "0"
 		cfg, err := billing.LoadConfig(getenv, readFile)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cfg.RetryCount).To(BeZero())
 	})
 
 	It("fills in the tuning defaults when the optional settings are unset", func() {
-		delete(env, "OSAC_BILLING_RETRY_COUNT")
-		delete(env, "OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD")
-		delete(env, "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS")
-		delete(env, "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS")
+		delete(env, "billing-retry-count")
+		delete(env, "billing-pricing-breaker-failure-threshold")
+		delete(env, "billing-pricing-breaker-failure-window-seconds")
+		delete(env, "billing-pricing-breaker-open-seconds")
 		cfg, err := billing.LoadConfig(getenv, readFile)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cfg.RetryCount).To(Equal(3))
@@ -100,7 +100,7 @@ var _ = Describe("LoadConfig", func() {
 	})
 
 	It("means billing is off when the provider is unset", func() {
-		delete(env, "OSAC_BILLING_PROVIDER")
+		delete(env, "billing-provider")
 		cfg, err := billing.LoadConfig(getenv, readFile)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cfg).To(Equal(billing.Config{}))
@@ -117,29 +117,29 @@ var _ = Describe("LoadConfig", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(reasonOf(err)).To(Equal(billing.ReasonNotConfigured))
 		},
-		Entry("unknown provider", "OSAC_BILLING_PROVIDER", "stripe"),
-		Entry("missing base URL", "OSAC_BILLING_BASE_URL", ""),
-		Entry("missing credential file path", "OSAC_BILLING_CREDENTIAL_FILE", ""),
-		Entry("negative retry count", "OSAC_BILLING_RETRY_COUNT", "-1"),
-		Entry("non-integer retry count", "OSAC_BILLING_RETRY_COUNT", "1.5"),
-		Entry("zero breaker threshold", "OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD", "0"),
-		Entry("negative breaker threshold", "OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD", "-5"),
-		Entry("non-integer breaker threshold", "OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD", "five"),
-		Entry("zero breaker window", "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS", "0"),
-		Entry("negative breaker window", "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS", "-30"),
-		Entry("non-integer breaker window", "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS", "30s"),
-		Entry("zero breaker open time", "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS", "0"),
-		Entry("negative breaker open time", "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS", "-30"),
-		Entry("non-integer breaker open time", "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS", "0.5"),
-		Entry("breaker window overflowing a Duration", "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS",
+		Entry("unknown provider", "billing-provider", "stripe"),
+		Entry("missing base URL", "billing-base-url", ""),
+		Entry("missing credential file path", "billing-credential-file", ""),
+		Entry("negative retry count", "billing-retry-count", "-1"),
+		Entry("non-integer retry count", "billing-retry-count", "1.5"),
+		Entry("zero breaker threshold", "billing-pricing-breaker-failure-threshold", "0"),
+		Entry("negative breaker threshold", "billing-pricing-breaker-failure-threshold", "-5"),
+		Entry("non-integer breaker threshold", "billing-pricing-breaker-failure-threshold", "five"),
+		Entry("zero breaker window", "billing-pricing-breaker-failure-window-seconds", "0"),
+		Entry("negative breaker window", "billing-pricing-breaker-failure-window-seconds", "-30"),
+		Entry("non-integer breaker window", "billing-pricing-breaker-failure-window-seconds", "30s"),
+		Entry("zero breaker open time", "billing-pricing-breaker-open-seconds", "0"),
+		Entry("negative breaker open time", "billing-pricing-breaker-open-seconds", "-30"),
+		Entry("non-integer breaker open time", "billing-pricing-breaker-open-seconds", "0.5"),
+		Entry("breaker window overflowing a Duration", "billing-pricing-breaker-failure-window-seconds",
 			fmt.Sprint(maxDurationSeconds+1)),
-		Entry("breaker open time overflowing a Duration", "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS",
+		Entry("breaker open time overflowing a Duration", "billing-pricing-breaker-open-seconds",
 			fmt.Sprint(maxDurationSeconds+1)),
 	)
 
 	It("accepts the largest breaker seconds a Duration can hold", func() {
-		env["OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS"] = fmt.Sprint(maxDurationSeconds)
-		env["OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS"] = fmt.Sprint(maxDurationSeconds)
+		env["billing-pricing-breaker-failure-window-seconds"] = fmt.Sprint(maxDurationSeconds)
+		env["billing-pricing-breaker-open-seconds"] = fmt.Sprint(maxDurationSeconds)
 		cfg, err := billing.LoadConfig(getenv, readFile)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cfg.BreakerWindow).To(Equal(time.Duration(maxDurationSeconds) * time.Second))
@@ -161,14 +161,14 @@ var _ = Describe("LoadConfig", func() {
 			Expect(be.Retryable).To(BeFalse())
 		},
 		Entry("unreadable", nil),
-		Entry("empty", ptr("")),
-		Entry("only a newline", ptr("\n")),
+		Entry("empty", new("")),
+		Entry("only a newline", new("\n")),
 	)
 
 	DescribeTable("fails with UNAVAILABLE when the CA file cannot be used",
 		func(content *string) {
 			const caPath = "/etc/billing/ca.pem"
-			env["OSAC_BILLING_CA_FILE"] = caPath
+			env["billing-ca-file"] = caPath
 			if content != nil {
 				files[caPath] = *content
 			}
@@ -177,9 +177,9 @@ var _ = Describe("LoadConfig", func() {
 			Expect(reasonOf(err)).To(Equal(billing.ReasonUnavailable))
 		},
 		Entry("unreadable", nil),
-		Entry("empty", ptr("")),
-		Entry("not PEM", ptr("not a certificate")),
-		Entry("PEM without a certificate", ptr("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n")),
+		Entry("empty", new("")),
+		Entry("not PEM", new("not a certificate")),
+		Entry("PEM without a certificate", new("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n")),
 	)
 
 	It("never leaks the credential or its path", func() {
@@ -195,7 +195,7 @@ var _ = Describe("LoadConfig", func() {
 		_, err = billing.LoadConfig(getenv, readFile)
 		Expect(err).To(HaveOccurred())
 		out = append(out, err.Error())
-		env["OSAC_BILLING_PROVIDER"] = "stripe"
+		env["billing-provider"] = "stripe"
 		_, err = billing.LoadConfig(getenv, readFile)
 		out = append(out, err.Error())
 
@@ -267,6 +267,3 @@ var _ = DescribeTable("Config.ValidateConnectionConfig checks the base URL",
 
 // maxDurationSeconds is the largest whole number of seconds a time.Duration holds.
 const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
-
-// ptr boxes s so DescribeTable entries can pass string pointers.
-func ptr(s string) *string { return &s }

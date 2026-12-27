@@ -301,6 +301,8 @@ func (s *PrivateNATGatewaysServer) Update(ctx context.Context,
 		nil); err != nil {
 		return
 	}
+	// The lifecycle lock runs before the generic row lock, so Update and Delete take the
+	// ExternalIP and NAT gateway rows in the same order and can't deadlock:
 	if _, _, err = s.lifecycle.lockNATGateway(ctx, id); err != nil {
 		err = translateLifecycleError(err)
 		return
@@ -329,7 +331,7 @@ func (s *PrivateNATGatewaysServer) Delete(ctx context.Context,
 		return
 	}
 	if deleteAlreadyAccepted(natGateway.GetMetadata()) {
-		response = &privatev1.NATGatewaysDeleteResponse{}
+		response = &privatev1.NATGatewaysDeleteResponse{Object: natGateway}
 		return
 	}
 	if err = validateNotDefault(ctx, natGateway.GetMetadata().GetLabels(), "NAT gateway"); err != nil {
@@ -341,9 +343,10 @@ func (s *PrivateNATGatewaysServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, natGateway); err != nil {
 		return
 	}
-	err = translateLifecycleError(s.lifecycle.deleteLockedNATGateway(ctx, natGateway))
+	deletedNATGateway, lifecycleErr := s.lifecycle.deleteLockedNATGateway(ctx, natGateway)
+	err = translateLifecycleError(lifecycleErr)
 	if err == nil {
-		response = &privatev1.NATGatewaysDeleteResponse{}
+		response = &privatev1.NATGatewaysDeleteResponse{Object: deletedNATGateway}
 	}
 	return
 }

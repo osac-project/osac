@@ -13,11 +13,9 @@ specific language governing permissions and limitations under the License.
 
 package quota
 
-// Link says how a resource that OSAC creates for a parent points back to it, so the usage
-// query can count a created resource under its parent. The query trusts a link only when
-// the resource's creator is `system`: only the private API and OSAC's own code record
-// that creator, so a tenant can't move a resource out of its parent's count by faking a
-// link.
+// Link says how a resource that OSAC creates for a parent points back to it: the parent's kind
+// and the way to find its identifier. It carries only what the enforcement check needs, because
+// the usage query resolves the same links through the kind's annotations (see Kind.LinkTo).
 type Link struct {
 	// Kind is the linked resource's kind, such as "Volume".
 	Kind string
@@ -36,30 +34,26 @@ type Link struct {
 	// so "ci-{parent}-" names a VM's disk volume "ci-<vm id>-boot". Empty for field and
 	// label links.
 	NamePrefix string
-
-	// IDLabel and KindLabel name the labels that hold the parent's ID and kind. Empty
-	// for field and name links.
-	IDLabel   string
-	KindLabel string
 }
 
-// Links returns the created_for links of every kind, sorted by kind name.
+// Links returns one link per kind that OSAC creates resources for a parent, sorted by kind
+// name: the kind's own link when it declares one, else the link of its first annotated field.
+// A kind declares one link today, so a kind whose own link is a label link hides no field link.
 func Links() ([]Link, error) {
 	byName, err := kindsByName()
 	if err != nil {
 		return nil, err
 	}
 	var links []Link
-	for _, name := range sortedKeys(byName) {
+	for _, name := range SortedKeys(byName) {
 		kind := byName[name]
 		if kind.CreatedFor != nil {
 			links = append(links, Link{
 				Kind:       kind.Name,
 				Parent:     kind.CreatedFor.Parent,
 				NamePrefix: kind.CreatedFor.NamePrefix,
-				IDLabel:    kind.CreatedFor.IDLabel,
-				KindLabel:  kind.CreatedFor.KindLabel,
 			})
+			continue
 		}
 		for _, field := range kind.Fields {
 			if field.CreatedFor == nil {
@@ -70,6 +64,7 @@ func Links() ([]Link, error) {
 				Parent: field.CreatedFor.Parent,
 				Field:  field.Path,
 			})
+			break
 		}
 	}
 	return links, nil

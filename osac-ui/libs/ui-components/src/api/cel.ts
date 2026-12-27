@@ -44,6 +44,10 @@ type OptionalCelPredicate<T> = CelPredicate<T> | undefined;
 export interface CelBuilder<T> {
   /** Selects a generated TypeScript resource field and emits its snake_case CEL path. */
   field: <Path extends CelFieldPath<T>>(path: Path) => CelField<T, CelFieldValue<T, Path>>;
+  /** Matches when a generated TypeScript resource field is present. */
+  has: <Path extends CelFieldPath<T>>(path: Path) => CelFilter<T>;
+  /** Matches when a generated TypeScript resource field is absent. */
+  notHas: <Path extends CelFieldPath<T>>(path: Path) => CelFilter<T>;
   /** Matches only when every predicate matches. Emits an empty filter when no predicates are supplied. */
   and: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T> | EmptyCelFilter;
   /** Matches when any predicate matches. Emits `false` when no predicates are supplied. */
@@ -97,6 +101,10 @@ class CelField<Resource, Value> {
   public contains = (value: Value extends string ? string : never): CelFilter<Resource> =>
     asFilter<Resource>(`${this.path}.contains(${toCelLiteral(value)})`);
 
+  /** Matches when a string field does not start with `value`. Emits `!field.startsWith(value)`. */
+  public notStartsWith = (value: Value extends string ? string : never): CelFilter<Resource> =>
+    asFilter<Resource>(`!${this.path}.startsWith(${toCelLiteral(value)})`);
+
   /**
    * Matches when at least one element in an array field equals `value`.
    * Emits CEL such as `this.spec.tags.exists(item, item == "gpu")`.
@@ -110,9 +118,36 @@ class CelField<Resource, Value> {
     );
 
   /**
+   * Matches when an array field contains `value`, using the membership form
+   * the backend translates for repeated scalar and enum fields (where the
+   * `exists` macro is unsupported). Emits `value in this.spec.architecture`.
+   */
+  public valueIn = (
+    value: Value extends readonly (infer Item)[] ? Extract<Item, CelLiteral> : never,
+  ): CelFilter<Resource> => asFilter<Resource>(`${toCelLiteral(value)} in ${this.path}`);
+
+  /**
+   * Matches when an array field contains any supplied value. Emits CEL such
+   * as `(1 in this.spec.architecture || 2 in this.spec.architecture)`, the
+   * membership form the backend translates for repeated scalar and enum
+   * fields. Parenthesized so `&&` composition cannot regroup the `||` chain.
+   * Returns `false` when no values are supplied.
+   */
+  public someIn = (
+    values: Value extends readonly (infer Item)[] ? readonly Extract<Item, CelLiteral>[] : never,
+  ): CelFilter<Resource> => {
+    if (values.length === 0) {
+      return asFilter<Resource>('false');
+    }
+    return asFilter<Resource>(`(${values.map((value) => this.valueIn(value)).join(' || ')})`);
+  };
+
+  /**
    * Matches when at least one element in an array field equals any supplied value.
    * Emits CEL such as `this.spec.tags.exists(item, item == "gpu" || item == "fast")`.
-   * Returns `false` when no values are supplied.
+   * Returns `false` when no values are supplied. Only repeated message fields
+   * are translated by the backend; for repeated scalar and enum fields use
+   * {@link someIn} instead.
    */
   public someEqualsAny = (
     values: Value extends readonly (infer Item)[] ? readonly Extract<Item, CelLiteral>[] : never,
@@ -137,6 +172,9 @@ const createCelBuilder = <T>(): CelBuilder<T> => {
   const builder: CelBuilder<T> = {
     field: <Path extends CelFieldPath<T>>(path: Path): CelField<T, CelFieldValue<T, Path>> =>
       new CelField(`this.${toSnakeCase(path)}`),
+    has: <Path extends CelFieldPath<T>>(path: Path) => asFilter(`has(this.${toSnakeCase(path)})`),
+    notHas: <Path extends CelFieldPath<T>>(path: Path) =>
+      asFilter(`!has(this.${toSnakeCase(path)})`),
     and: (...predicates) => {
       const expressions = resolvePredicates(builder, predicates);
       return asFilter(expressions.join(' && '));

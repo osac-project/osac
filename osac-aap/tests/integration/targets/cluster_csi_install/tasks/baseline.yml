@@ -1,0 +1,599 @@
+---
+# Integration test for playbook_osac_install_cluster_csi.yml, the job that
+# installs the OSAC CSI driver for one ClusterOrder.
+#
+# The same Kind cluster acts as hub and guest: admin_kubeconfig is this
+# cluster's kubeconfig. Cases:
+#   1. First install: hub controller release in the hosted control plane
+#      namespace, guest node release in osac-csi with no vendor, guest access
+#      kubeconfig.
+#   2. After a vendor node plugin is added to the guest node release, as the
+#      cluster storage job does, a rerun keeps the release's vendors values.
+#   3. Another run changes nothing (Helm revisions, Secrets and ConfigMaps).
+#   4. A missing hub CA ConfigMap fails the job with a message naming it.
+#   5. cluster_csi_install_controller_extra_values reaches the hub release
+#      (image.tag) but cannot change the mode or tenant, and
+#      cluster_csi_install_node_extra_values reaches the guest release and node
+#      DaemonSet image but cannot change the mode or add vendors.
+#   6. A resource whose kind is not ClusterOrder fails with a message naming
+#      the kind. The other cases send no kind, like the operator.
+#   7. A ClusterOrder whose osac.openshift.io/clusterorder-uuid label is missing
+#      or empty fails with a message naming the label, before any change. The
+#      label holds the fulfillment Cluster id, which the hub controller release
+#      receives as controller.clusterID (checked in every passing case).
+# The hub controller reaches fulfillment through the hub-internal service and
+# verifies it with a copy of the hub CA bundle.
+# Every case checks that no Secret in the guest's osac-csi namespace carries a
+# VAST or fulfillment credential key.
+#
+# Gaps: no HostedCluster or HyperShift control plane runs here, and vendor and
+# driver images are not expected to become ready, so the test asserts the
+# rendered Helm values and the applied objects, not running pods, and skips the
+# guest_node_ready step, which tests/unit/test_cluster_csi_install_guest_ready.py
+# covers. The hub
+# controller's guest access is checked by authenticating to this cluster's API
+# with the generated kubeconfig token.
+#
+# Charts: the csi-driver chart must support the hubController and guestNode
+# modes. It defaults to the in-repo chart; OSAC_CLUSTER_CSI_TEST_DRIVER_CHART
+# points at another chart directory.
+#
+# Requires: the Kind test cluster (KUBECONFIG ending in kubeconfig-osac-test),
+# Helm 3, and POD_NAMESPACE as exported by run_tests.sh.
+
+- name: "Cluster CSI install - Guard and clean slate"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Assert KUBECONFIG points at the Kind test kubeconfig
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'KUBECONFIG') is regex('kubeconfig-osac-test$')
+          - >-
+            lookup('env', 'K8S_AUTH_KUBECONFIG') | length == 0
+            or lookup('env', 'K8S_AUTH_KUBECONFIG') == lookup('env', 'KUBECONFIG')
+        fail_msg: >-
+          KUBECONFIG must end with kubeconfig-osac-test and K8S_AUTH_KUBECONFIG must be
+          unset or equal to it. Got '{{ lookup('env', 'KUBECONFIG') }}'.
+
+    - name: Set the test inputs
+      ansible.builtin.set_fact:
+        cci_hcp_namespace: cci-cluster-ns-cci-hc
+        cci_tenant: cci-tenant
+        # The fixture's osac.openshift.io/clusterorder-uuid label: the
+        # fulfillment Cluster id the hub controller sends as the volume owner.
+        cci_cluster_id: cci-cluster-id
+        cci_pod_namespace: "{{ lookup('env', 'POD_NAMESPACE') | default('osac-system', true) }}"
+        cci_fulfillment_issuer_url: https://keycloak.cci.example/realms/osac
+        # A placeholder PEM block: the job copies it, nothing parses it.
+        cci_ca_bundle: >-
+          {{ '-----BEGIN CERTIFICATE-----\n' ~ ('cci-test-ca' | b64encode) ~ '\n-----END CERTIFICATE-----\n' }}
+        cci_driver_chart: >-
+          {{ lookup('env', 'OSAC_CLUSTER_CSI_TEST_DRIVER_CHART')
+             | default(playbook_dir ~ '/../../../../../../osac-csi-driver/charts/csi-driver', true) }}
+        cci_forbidden_secret_key_pattern: >-
+          (?i)(vast|vms|fulfillment|client-id|client-secret|client_id|client_secret|username|password|endpoint)
+
+    - name: Read the csi-driver chart version
+      ansible.builtin.set_fact:
+        cci_driver_chart_version: "{{ (lookup('file', cci_driver_chart ~ '/Chart.yaml') | from_yaml).version }}"
+        cci_fulfillment_endpoint: "fulfillment-internal-api.{{ cci_pod_namespace }}:8001"
+
+    - name: Uninstall the releases of an earlier run
+      kubernetes.core.helm:
+        name: "{{ item.name }}"
+        release_namespace: "{{ item.namespace }}"
+        state: absent
+        wait: true
+      loop:
+        - {name: osac-csi-controller, namespace: "{{ cci_hcp_namespace }}"}
+        - {name: osac-csi-node, namespace: osac-csi}
+
+    - name: Delete the namespaces of an earlier run
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: "{{ item }}"
+        wait: true
+        wait_timeout: 300
+      loop:
+        - "{{ cci_hcp_namespace }}"
+        - osac-csi
+
+    - name: Create the hosted control plane namespace and the job's namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ item }}"
+      loop:
+        - "{{ cci_hcp_namespace }}"
+        - "{{ cci_pod_namespace }}"
+        - keycloak
+
+    # Issuer only: the job must not need the installer's external endpoint.
+    - name: Create the installer's fulfillment ConfigMap
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: osac-fulfillment-config
+            namespace: "{{ cci_pod_namespace }}"
+          data: "{{ cci_fulfillment_config_data }}"
+      vars:
+        cci_fulfillment_config_data:
+          OSAC_FULFILLMENT_ISSUER_URL: "{{ cci_fulfillment_issuer_url }}"
+
+    - name: Create the hub CA bundle ConfigMap
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: "{{ cci_pod_namespace }}"
+          data: "{{ {'bundle.pem': cci_ca_bundle} }}"
+
+    - name: Generate the fixture Keycloak client secret
+      ansible.builtin.set_fact:
+        cci_keycloak_client_secret: "{{ lookup('community.general.random_string', length=24, special=false) }}"
+      no_log: true
+
+    - name: Create the Keycloak client secrets fixture
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: keycloak-client-secrets
+            namespace: keycloak
+          type: Opaque
+          stringData:
+            osac-csi-driver: "{{ cci_keycloak_client_secret }}"
+      no_log: true
+
+    - name: Build the ClusterOrder and the playbook extra vars
+      ansible.builtin.set_fact:
+        cci_extra_vars:
+          ansible_python_interpreter: "{{ ansible_playbook_python }}"
+          osac_job_vars:
+            # Mirrors a captured operator payload: osac_job_vars carries
+            # resource, admin_kubeconfig, fulfillment_endpoint and
+            # fulfillment_issuer_url. The resource file keeps the captured key
+            # set (metadata, spec and status, no apiVersion or kind, since
+            # serializeResource in osac-operator/pkg/provisioning/aap_provider.go
+            # marshals a typed object with an empty TypeMeta), with test names.
+            resource: "{{ lookup('file', playbook_dir ~ '/../clusterorder-operator-payload.json') | from_json }}"
+            admin_kubeconfig: "{{ lookup('file', lookup('env', 'KUBECONFIG')) }}"
+            fulfillment_endpoint: fulfillment-api.cci.example:443
+            fulfillment_issuer_url: "{{ cci_fulfillment_issuer_url }}"
+          cluster_csi_install_chart_ref: "{{ cci_driver_chart }}"
+          cluster_csi_install_chart_version: "{{ cci_driver_chart_version }}"
+          cluster_csi_install_controller_wait: false
+          cluster_csi_install_fulfillment_source_namespace: "{{ cci_pod_namespace }}"
+      no_log: true
+
+- name: "Cluster CSI install - Case 1: first install"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Run the job
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - "{{ cci_extra_vars | to_json }}"
+      register: cci_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the job succeeded
+      ansible.builtin.assert:
+        that: cci_run.rc == 0
+        fail_msg: >-
+          {{ ((cci_run.stdout_lines | default([])) + (cci_run.stderr_lines | default([])))[-60:] | join('\n') }}
+
+    - name: Run the shared checks for case 1
+      ansible.builtin.include_tasks: ../checks.yml
+      vars:
+        cci_expect_vendors: {}
+
+    - name: Record the default guest node release values
+      ansible.builtin.set_fact:
+        cci_node_default_values: "{{ cci_node_release.status['values'] }}"
+
+# The cluster storage job adds vendor node plugins to the same guest release.
+# install_driver resets the release values, so a rerun of this job must carry
+# them forward.
+- name: "Cluster CSI install - Case 2: a rerun keeps the vendors the storage job added"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Set the vendors the storage job adds
+      ansible.builtin.set_fact:
+        cci_storage_job_vendors:
+          vast:
+            enabled: true
+
+    - name: Add a vendor node plugin to the guest node release, as the storage job does
+      kubernetes.core.helm:
+        name: osac-csi-node
+        chart_ref: "{{ cci_driver_chart }}"
+        release_namespace: osac-csi
+        reuse_values: true
+        reset_values: false
+        values:
+          vendors: "{{ cci_storage_job_vendors }}"
+
+    - name: Run the job again
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - "{{ cci_extra_vars | to_json }}"
+      register: cci_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the job succeeded
+      ansible.builtin.assert:
+        that: cci_run.rc == 0
+        fail_msg: >-
+          {{ ((cci_run.stdout_lines | default([])) + (cci_run.stderr_lines | default([])))[-60:] | join('\n') }}
+
+    - name: Run the shared checks for case 2
+      ansible.builtin.include_tasks: ../checks.yml
+      vars:
+        cci_expect_vendors: "{{ cci_storage_job_vendors }}"
+
+    - name: Record the state after case 2
+      ansible.builtin.include_tasks: ../snapshot.yml
+      vars:
+        cci_snapshot_fact: cci_snapshot_first
+
+- name: "Cluster CSI install - Case 3: another run changes nothing"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Run the job again
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - "{{ cci_extra_vars | to_json }}"
+      register: cci_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the job succeeded
+      ansible.builtin.assert:
+        that: cci_run.rc == 0
+        fail_msg: >-
+          {{ ((cci_run.stdout_lines | default([])) + (cci_run.stderr_lines | default([])))[-60:] | join('\n') }}
+
+    - name: Record the state after the run
+      ansible.builtin.include_tasks: ../snapshot.yml
+      vars:
+        cci_snapshot_fact: cci_snapshot_second
+
+    - name: Assert Helm revisions and Secrets are unchanged
+      ansible.builtin.assert:
+        that:
+          - cci_snapshot_first == cci_snapshot_second
+        fail_msg: >-
+          The run changed state: {{ cci_snapshot_first | to_json }} ->
+          {{ cci_snapshot_second | to_json }}
+
+    - name: Run the shared checks after the run
+      ansible.builtin.include_tasks: ../checks.yml
+      vars:
+        cci_expect_vendors: "{{ cci_storage_job_vendors }}"
+
+- name: "Cluster CSI install - Case 4: missing hub CA ConfigMap"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Run the job with a CA ConfigMap that does not exist
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - "{{ cci_extra_vars | combine({'cluster_csi_install_fulfillment_ca_source_config_map': 'cci-missing-ca'}) | to_json }}"
+      register: cci_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the job failed naming the CA ConfigMap and key
+      ansible.builtin.assert:
+        that:
+          - cci_run.rc != 0
+          - >-
+            ('CA ConfigMap ' ~ cci_pod_namespace ~ '/cci-missing-ca is missing or has no non-empty key bundle.pem')
+            in (cci_run.stdout ~ cci_run.stderr)
+        fail_msg: >-
+          {{ ((cci_run.stdout_lines | default([])) + (cci_run.stderr_lines | default([])))[-40:] | join('\n') }}
+
+- name: "Cluster CSI install - Case 6: resource of another kind"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Run the job with a resource whose kind is not ClusterOrder
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - >-
+            {{ cci_extra_vars
+               | combine({'osac_job_vars': {'resource': {'kind': 'Tenant'}}}, recursive=True)
+               | to_json }}
+      register: cci_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the job failed naming the kind
+      ansible.builtin.assert:
+        that:
+          - cci_run.rc != 0
+          - "'resource kind is Tenant, not ClusterOrder' in (cci_run.stdout ~ cci_run.stderr)"
+        fail_msg: >-
+          {{ ((cci_run.stdout_lines | default([])) + (cci_run.stderr_lines | default([])))[-40:] | join('\n') }}
+
+# A ClusterOrder that fulfillment did not create has no Cluster id, and a hub
+# controller without one would create volumes with no owner.
+- name: "Cluster CSI install - Case 7: ClusterOrder without a Cluster id"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Read the hub controller release before the jobs
+      kubernetes.core.helm_info:
+        name: osac-csi-controller
+        release_namespace: "{{ cci_hcp_namespace }}"
+      register: cci_controller_before
+
+    - name: Run the job with an empty Cluster id label
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - >-
+            {{ cci_extra_vars
+               | combine({'osac_job_vars': {'resource': {'metadata': {'labels':
+                          {'osac.openshift.io/clusterorder-uuid': ''}}}}}, recursive=True)
+               | to_json }}
+      register: cci_run_empty
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    # A recursive combine cannot drop a key, so the labels map is replaced.
+    - name: Run the job without the Cluster id label
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - "{{ cci_extra_vars | combine({'osac_job_vars': cci_missing_job_vars}) | to_json }}"
+      vars:
+        cci_resource: "{{ cci_extra_vars.osac_job_vars.resource }}"
+        cci_missing_job_vars: >-
+          {{ cci_extra_vars.osac_job_vars
+             | combine({'resource': cci_resource
+                        | combine({'metadata': cci_resource.metadata
+                                   | combine({'labels': {'osac-test/cluster-csi-install': 'true'}})})}) }}
+      register: cci_run_missing
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Read the hub controller release after the jobs
+      kubernetes.core.helm_info:
+        name: osac-csi-controller
+        release_namespace: "{{ cci_hcp_namespace }}"
+      register: cci_controller_after
+
+    - name: Assert both jobs failed naming the label and left the hub release alone
+      ansible.builtin.assert:
+        that:
+          - cci_run_empty.rc != 0
+          - cci_run_missing.rc != 0
+          - >-
+            'has no osac.openshift.io/clusterorder-uuid label'
+            in (cci_run_empty.stdout ~ cci_run_empty.stderr)
+          - >-
+            'has no osac.openshift.io/clusterorder-uuid label'
+            in (cci_run_missing.stdout ~ cci_run_missing.stderr)
+          - cci_controller_after.status.revision == cci_controller_before.status.revision
+        fail_msg: >-
+          {{ ((cci_run_missing.stdout_lines | default([])) + (cci_run_missing.stderr_lines | default([])))[-40:]
+             | join('\n') }}
+
+- name: "Cluster CSI install - Case 5: hub controller and guest node extra values"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Run the job with extra hub controller and guest node values
+      ansible.builtin.command:
+        argv:
+          - uv
+          - run
+          - ansible-playbook
+          - "{{ playbook_dir }}/../../../../../playbook_osac_install_cluster_csi.yml"
+          - --skip-tags
+          - guest_node_ready
+          - --extra-vars
+          - >-
+            {{ cci_extra_vars
+               | combine({'cluster_csi_install_controller_extra_values': cci_controller_extra_values,
+                          'cluster_csi_install_node_extra_values': cci_node_extra_values})
+               | to_json }}
+      vars:
+        # mode and controller.tenant must lose to the computed values, and the
+        # guest vendors to those the release already carries (case 2).
+        cci_controller_extra_values:
+          image:
+            tag: cci-test
+          mode: all
+          controller:
+            tenant: cci-other-tenant
+        cci_node_extra_values:
+          image:
+            tag: cci-node-test
+          mode: all
+          vendors:
+            trident:
+              enabled: true
+      register: cci_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the job succeeded
+      ansible.builtin.assert:
+        that: cci_run.rc == 0
+        fail_msg: >-
+          {{ ((cci_run.stdout_lines | default([])) + (cci_run.stderr_lines | default([])))[-60:] | join('\n') }}
+
+    - name: Read the hub controller release
+      kubernetes.core.helm_info:
+        name: osac-csi-controller
+        release_namespace: "{{ cci_hcp_namespace }}"
+      register: cci_controller_release
+
+    - name: Assert the extra values merged under the computed values
+      ansible.builtin.assert:
+        that:
+          - cci_values.image.tag == 'cci-test'
+          - cci_values.mode == 'hubController'
+          - cci_values.controller.tenant == cci_tenant
+          - cci_values.controller.fulfillment.tls.useCABundle is sameas true
+        fail_msg: "Unexpected hub controller values: {{ cci_values | to_json }}"
+      vars:
+        cci_values: "{{ cci_controller_release.status['values'] }}"
+
+    - name: Read the guest node release
+      kubernetes.core.helm_info:
+        name: osac-csi-node
+        release_namespace: osac-csi
+      register: cci_node_release
+
+    - name: Read the guest node DaemonSet
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: DaemonSet
+        name: osac-csi-node-csi-driver-node
+        namespace: osac-csi
+      register: cci_node_daemonset
+
+    - name: Assert the guest extra values set only the image
+      ansible.builtin.assert:
+        that:
+          - cci_values.image.tag == 'cci-node-test'
+          - cci_values.mode == 'guestNode'
+          - cci_values.vendors == cci_storage_job_vendors
+          - >-
+            (cci_values | dict2items | rejectattr('key', 'in', ['image', 'vendors']) | items2dict)
+            == cci_node_default_values
+          - cci_node_daemonset.resources | length == 1
+          - cci_driver_image is search(':cci-node-test$')
+        fail_msg: >-
+          Guest values {{ cci_values | to_json }} (default {{ cci_node_default_values | to_json }}),
+          node image {{ cci_driver_image | default('none') }}
+      vars:
+        cci_values: "{{ cci_node_release.status['values'] }}"
+        cci_driver_image: >-
+          {{ (cci_node_daemonset.resources[0].spec.template.spec.containers
+              | selectattr('name', 'equalto', 'osac-csi-driver') | first).image
+             if cci_node_daemonset.resources | length == 1 else '' }}
+
+- name: "Cluster CSI install - Cleanup"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Uninstall the releases
+      kubernetes.core.helm:
+        name: "{{ item.name }}"
+        release_namespace: "{{ item.namespace }}"
+        state: absent
+        wait: true
+      loop:
+        - {name: osac-csi-controller, namespace: "{{ cci_hcp_namespace }}"}
+        - {name: osac-csi-node, namespace: osac-csi}
+
+    - name: Delete the test namespaces
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: "{{ item }}"
+        wait: true
+        wait_timeout: 300
+      loop:
+        - "{{ cci_hcp_namespace }}"
+        - osac-csi
+
+    - name: Delete the fixtures
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace }}"
+      loop:
+        - {kind: Secret, name: keycloak-client-secrets, namespace: keycloak}
+        - {kind: ConfigMap, name: osac-fulfillment-config, namespace: "{{ cci_pod_namespace }}"}
+        - {kind: ConfigMap, name: ca-bundle, namespace: "{{ cci_pod_namespace }}"}

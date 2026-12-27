@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -50,8 +51,10 @@ func (h *netHarness) allocatedIP(id, poolID, address string) *v1alpha1.ExternalI
 // computeInstance creates a ComputeInstance with an API ID on Subnet subnetID.
 func (h *netHarness) computeInstance(id, subnetID, address string) *v1alpha1.ComputeInstance {
 	ci := &v1alpha1.ComputeInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: crdTestName("ci"), Namespace: h.ns, Labels: map[string]string{osacComputeInstanceIDLabel: id}},
-		Spec:       newTestComputeInstanceSpec("tpl"),
+		ObjectMeta: metav1.ObjectMeta{Name: crdTestName("ci"), Namespace: h.ns,
+			Labels:      map[string]string{osacComputeInstanceIDLabel: id},
+			Annotations: map[string]string{networktask.TenantAnnotation: h.tenant}},
+		Spec: newTestComputeInstanceSpec("tpl"),
 	}
 	ci.Spec.NetworkAttachments = []v1alpha1.ComputeNetworkAttachment{{SubnetRef: subnetID, SecurityGroupRefs: []string{"sg-1"}}}
 	Expect(k8sClient.Create(ctx, ci)).To(Succeed())
@@ -68,7 +71,9 @@ func (h *netHarness) setVMAddress(ci *v1alpha1.ComputeInstance, subnetID, addres
 
 func (h *netHarness) bareMetalInstance(id, hostName string) *bmfov1alpha1.BareMetalInstance {
 	bmi := &bmfov1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: crdTestName("bmi"), Namespace: h.ns, Labels: map[string]string{osacBareMetalInstanceIDLabel: id}},
+		ObjectMeta: metav1.ObjectMeta{Name: crdTestName("bmi"), Namespace: h.ns,
+			Labels:      map[string]string{osacBareMetalInstanceIDLabel: id},
+			Annotations: map[string]string{networktask.TenantAnnotation: h.tenant}},
 		Spec: bmfov1alpha1.BareMetalInstanceSpec{
 			ExternalHostID: "host-1", ExternalHostName: hostName, TemplateID: "tpl",
 			Selector: bmfov1alpha1.HostSelectorSpec{HostSelector: map[string]string{"pool": "a"}},
@@ -76,6 +81,30 @@ func (h *netHarness) bareMetalInstance(id, hostName string) *bmfov1alpha1.BareMe
 	}
 	Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
 	return bmi
+}
+
+// clusterOrder creates a ClusterOrder with an API ID and the harness tenant.
+func (h *netHarness) clusterOrder(id string, mutate ...func(*v1alpha1.ClusterOrder)) *v1alpha1.ClusterOrder {
+	co := &v1alpha1.ClusterOrder{
+		ObjectMeta: metav1.ObjectMeta{Name: crdTestName("co"), Namespace: h.ns,
+			Labels:      map[string]string{osacClusterOrderIDLabel: id},
+			Annotations: map[string]string{networktask.TenantAnnotation: h.tenant}},
+		Spec: v1alpha1.ClusterOrderSpec{TemplateID: "tpl"},
+	}
+	for _, m := range mutate {
+		m(co)
+	}
+	Expect(k8sClient.Create(ctx, co)).To(Succeed())
+	return co
+}
+
+// expectWaitingForTarget asserts that an attachment did not resolve its target:
+// it stays Progressing with no stored input or destination.
+func expectWaitingForTarget(eipa *v1alpha1.ExternalIPAttachment) {
+	GinkgoHelper()
+	Expect(expectReady(eipa, metav1.ConditionFalse, v1alpha1.ReasonProgressing).Message).To(Equal(msgWaitingForEndpoint))
+	Expect(eipa.Status.TaskInput).To(BeNil())
+	Expect(eipa.Status.Destination).To(BeNil())
 }
 
 var _ = Describe("ExternalIPPool and ExternalIP controllers", func() {
@@ -207,6 +236,7 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		h          *netHarness
 		eipas      *ExternalIPAttachmentReconciler
 		ciID, clID string
+		subnet     *v1alpha1.Subnet
 	)
 	BeforeEach(func() {
 		h = newNetHarness(true)
@@ -215,7 +245,7 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		h.readyPool("pool-1")
 		h.allocatedIP("eip-1", "pool-1", "198.51.100.19")
 		h.readyVirtualNetwork("vn-1", false)
-		h.readySubnet("sn-1", "vn-1", false, testPlan)
+		subnet = h.readySubnet("sn-1", "vn-1", false, testPlan)
 	})
 
 	attachment := func(mutate func(*v1alpha1.ExternalIPAttachmentSpec)) *v1alpha1.ExternalIPAttachment {
@@ -290,9 +320,7 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 	})
 
 	It("attaches a Cluster API endpoint on the provider management network", func() {
-		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: crdTestName("co"), Namespace: h.ns,
-			Labels: map[string]string{osacClusterOrderIDLabel: clID}}, Spec: v1alpha1.ClusterOrderSpec{TemplateID: "tpl"}}
-		Expect(k8sClient.Create(ctx, co)).To(Succeed())
+		co := h.clusterOrder(clID)
 		co.Status.ApiEndpoint = "192.168.10.5"
 		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
 		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
@@ -302,6 +330,161 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		reconcileNet(eipas, eipa)
 		Expect(h.aap.latest(networktask.AttachExternalIP, netFabric).vars["destination"]).To(Equal(map[string]any{
 			"address": "192.168.10.5", "routing_domain": map[string]any{"type": "provider_management"}}))
+	})
+
+	It("attaches a legacy Cluster ingress endpoint using the default subnet reference", func() {
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(subnet), subnet)).To(Succeed())
+		if subnet.Labels == nil {
+			subnet.Labels = map[string]string{}
+		}
+		subnet.Labels["osac.openshift.io/default"] = labelValueTrue
+		Expect(k8sClient.Update(ctx, subnet)).To(Succeed())
+		co := h.clusterOrder(clID, func(co *v1alpha1.ClusterOrder) {
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{SubnetRef: "default-ipv4"}
+		})
+		co.Status.IngressEndpoint = "10.0.1.193"
+		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
+			s.Cluster = ptr.To(clID)
+			s.TargetEndpoint = ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointIngress)
+		})
+
+		reconcileNet(eipas, eipa)
+		Expect(h.aap.latest(networktask.AttachExternalIP, netFabric).vars["destination"]).To(Equal(map[string]any{
+			"address": "10.0.1.193",
+			"routing_domain": map[string]any{
+				"type": "tenant_virtual_network", "virtual_network_id": "vn-1", "subnet_id": "sn-1",
+			},
+		}))
+	})
+
+	It("does not resolve a target in another namespace", func() {
+		other := crdTestName("net-other")
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: other}})).To(Succeed())
+		co := &v1alpha1.ClusterOrder{
+			ObjectMeta: metav1.ObjectMeta{Name: crdTestName("co"), Namespace: other,
+				Labels:      map[string]string{osacClusterOrderIDLabel: clID},
+				Annotations: map[string]string{networktask.TenantAnnotation: h.tenant}},
+			Spec: v1alpha1.ClusterOrderSpec{TemplateID: "tpl"},
+		}
+		Expect(k8sClient.Create(ctx, co)).To(Succeed())
+		co.Status.ApiEndpoint = "192.168.10.5"
+		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+
+		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
+			s.Cluster = ptr.To(clID)
+			s.TargetEndpoint = ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI)
+		})
+		reconcileNet(eipas, eipa)
+		expectWaitingForTarget(eipa)
+		Expect(h.aap.tasks("")).To(BeEmpty())
+	})
+
+	DescribeTable("does not resolve a target outside the attachment's tenant",
+		func(setup func() *v1alpha1.ExternalIPAttachment) {
+			eipa := setup()
+			reconcileNet(eipas, eipa)
+			expectWaitingForTarget(eipa)
+			Expect(h.aap.tasks("")).To(BeEmpty())
+		},
+		Entry("ClusterOrder of another tenant", func() *v1alpha1.ExternalIPAttachment {
+			co := h.clusterOrder(clID, func(co *v1alpha1.ClusterOrder) {
+				co.Annotations[networktask.TenantAnnotation] = "tenant-b"
+			})
+			co.Status.ApiEndpoint = "192.168.10.5"
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			return attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
+				s.Cluster = ptr.To(clID)
+				s.TargetEndpoint = ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI)
+			})
+		}),
+		Entry("ComputeInstance of another tenant", func() *v1alpha1.ExternalIPAttachment {
+			ci := h.computeInstance(ciID, "sn-1", "10.0.1.17")
+			ci.Annotations[networktask.TenantAnnotation] = "tenant-b"
+			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+			return attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) { s.ComputeInstance = ptr.To(ciID) })
+		}),
+		Entry("BareMetalInstance of another tenant", func() *v1alpha1.ExternalIPAttachment {
+			bmi := h.bareMetalInstance("bmi-1", "host-1")
+			bmi.Spec.NetworkAttachments = []bmfov1alpha1.BareMetalNetworkAttachment{{SubnetRef: "sn-1"}}
+			Expect(k8sClient.Update(ctx, bmi)).To(Succeed())
+			bmi.Status.NetworkAttachmentStatuses = []bmfov1alpha1.BareMetalNetworkAttachmentStatus{
+				{SubnetRef: "sn-1", IPAddress: "10.0.1.18", Primary: true},
+			}
+			Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+			bmi.Annotations[networktask.TenantAnnotation] = "tenant-b"
+			Expect(k8sClient.Update(ctx, bmi)).To(Succeed())
+			return attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) { s.BaremetalInstance = ptr.To("bmi-1") })
+		}),
+		Entry("ClusterOrder without a tenant annotation", func() *v1alpha1.ExternalIPAttachment {
+			co := h.clusterOrder(clID, func(co *v1alpha1.ClusterOrder) {
+				delete(co.Annotations, networktask.TenantAnnotation)
+			})
+			co.Status.ApiEndpoint = "192.168.10.5"
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			return attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
+				s.Cluster = ptr.To(clID)
+				s.TargetEndpoint = ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI)
+			})
+		}),
+		Entry("attachment without a tenant annotation", func() *v1alpha1.ExternalIPAttachment {
+			co := h.clusterOrder(clID)
+			co.Status.ApiEndpoint = "192.168.10.5"
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
+				s.Cluster = ptr.To(clID)
+				s.TargetEndpoint = ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI)
+			})
+			delete(eipa.Annotations, networktask.TenantAnnotation)
+			Expect(k8sClient.Update(ctx, eipa)).To(Succeed())
+			return eipa
+		}),
+	)
+
+	It("does not accept an attach once the target leaves the attachment's tenant", func() {
+		ci := h.computeInstance(ciID, "sn-1", "10.0.1.17")
+		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) { s.ComputeInstance = ptr.To(ciID) })
+		reconcileNet(eipas, eipa)
+		h.aap.latest(networktask.AttachExternalIP, netFabric)
+
+		ci.Annotations[networktask.TenantAnnotation] = "tenant-b"
+		Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+		h.aap.succeed(networktask.AttachExternalIP, netFabric)
+
+		reconcileNet(eipas, eipa)
+		Expect(jobState(eipa, networktask.AttachExternalIP, v1alpha1.NetworkJobManagerFabric)).
+			To(Equal(v1alpha1.NetworkJobStateCancelled))
+		expectReady(eipa, metav1.ConditionFalse, v1alpha1.ReasonProgressing)
+		Expect(h.aap.tasks("eipa-1")).To(HaveLen(1))
+
+		latestCI := &v1alpha1.ComputeInstance{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ci), latestCI)).To(Succeed())
+		Expect(latestCI.Status.ExternalIPAddress).To(BeEmpty())
+	})
+
+	It("detaches with the stored destination without clearing a foreign tenant's address", func() {
+		ci := h.computeInstance(ciID, "sn-1", "10.0.1.17")
+		ci.Status.ExternalIPAddress = "198.51.100.19"
+		Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
+		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) { s.ComputeInstance = ptr.To(ciID) })
+		reconcileNet(eipas, eipa)
+		launch := h.aap.latest(networktask.AttachExternalIP, netFabric)
+		h.aap.succeed(networktask.AttachExternalIP, netFabric)
+		reconcileNet(eipas, eipa)
+		expectReady(eipa, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+
+		ci.Annotations[networktask.TenantAnnotation] = "tenant-b"
+		Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+		deleteNet(eipa)
+		reconcileNet(eipas, eipa)
+		Expect(h.aap.latest(networktask.DetachExternalIP, netFabric).vars["destination"]).To(Equal(launch.vars["destination"]))
+		h.aap.succeed(networktask.DetachExternalIP, netFabric)
+		_, exists := reconcileNet(eipas, eipa)
+		Expect(exists).To(BeFalse())
+
+		latestCI := &v1alpha1.ComputeInstance{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ci), latestCI)).To(Succeed())
+		Expect(latestCI.Status.ExternalIPAddress).To(Equal("198.51.100.19"))
 	})
 
 	It("deletes without a detach when the attach never started", func() {
@@ -722,6 +905,91 @@ var _ = Describe("NetworkAttachment controller", func() {
 		reconcileNet(r, na)
 		Expect(jobState(na, networktask.QueryDHCPLease, v1alpha1.NetworkJobManagerFabric)).To(Equal(v1alpha1.NetworkJobStateCancelled))
 		Expect(h.aap.tasks(bmiID)).To(Equal([]string{"apply_network_attachment/fabric", "query_dhcp_lease/fabric"}))
+	})
+
+	It("runs one physical attachment task at a time per Fabric Manager", func() {
+		h.readySubnet("sn-1", "vn-1", true, testPlan)
+		h.readySubnet("sn-2", "vn-1", true, testPlan)
+		newAttachment := func(id, subnet string) *v1alpha1.NetworkAttachment {
+			h.bareMetalInstance(id, "host-"+id)
+			na := &v1alpha1.NetworkAttachment{
+				ObjectMeta: metav1.ObjectMeta{Name: "baremetalinstance-" + id, Namespace: h.ns,
+					Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"}},
+				Spec: v1alpha1.NetworkAttachmentSpec{Target: v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetBareMetalInstance, ID: id},
+					Subnet: subnet, SecurityGroups: []string{"sg-1"},
+					Interface: v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfacePhysical, Name: "data-0", MACAddress: "aa:bb:cc:dd:ee:ff"}},
+			}
+			Expect(k8sClient.Create(ctx, na)).To(Succeed())
+			return na
+		}
+		first, second, third := newAttachment(bmiID+"-1", "sn-1"), newAttachment(bmiID+"-2", "sn-1"), newAttachment(bmiID+"-3", "sn-2")
+		all := []*v1alpha1.NetworkAttachment{first, second, third}
+		apply := func(na *v1alpha1.NetworkAttachment) v1alpha1.NetworkJobState {
+			return jobState(na, networktask.ApplyNetworkAttachment, v1alpha1.NetworkJobManagerFabric)
+		}
+		reconcileAll := func() {
+			for _, na := range all {
+				reconcileNet(r, na)
+			}
+		}
+
+		reconcileAll()
+		reconcileAll()
+		Expect(h.aap.tasks("")).To(HaveLen(1), "the attachments of both Subnets wait for the running job")
+		Expect(apply(first)).To(Equal(v1alpha1.NetworkJobStateRunning))
+		for _, waiting := range all[1:] {
+			Expect(waiting.Status.Jobs).To(BeEmpty())
+			Expect(expectReady(waiting, metav1.ConditionFalse, v1alpha1.ReasonProgressing).Message).To(Equal(msgWaitingForPhysicalSlot))
+		}
+
+		for launched := 2; launched <= len(all); launched++ {
+			h.aap.succeed(networktask.ApplyNetworkAttachment, netFabric)
+			reconcileAll()
+			reconcileAll()
+			Expect(h.aap.tasks("")).To(HaveLen(launched), "exactly one next job starts after the previous one ended")
+		}
+		h.aap.succeed(networktask.ApplyNetworkAttachment, netFabric)
+		reconcileAll()
+		for _, na := range all {
+			Expect(apply(na)).To(Equal(v1alpha1.NetworkJobStateSucceeded))
+		}
+
+		By("serializing the deletes as well")
+		for _, na := range all {
+			deleteNet(na)
+		}
+		reconcileAll()
+		Expect(h.aap.tasks("")).To(HaveLen(len(all)+1), "one delete runs, the others wait")
+		h.aap.succeed(networktask.DeleteNetworkAttachment, netFabric)
+		_, exists := reconcileNet(r, first)
+		Expect(exists).To(BeFalse(), "the first attachment is gone")
+		reconcileNet(r, second)
+		reconcileNet(r, third)
+		Expect(h.aap.tasks("")).To(HaveLen(len(all)+2), "the next delete starts after the first ended")
+	})
+
+	It("lets one of two operator replicas start a physical attachment task", func() {
+		h.readySubnet("sn-1", "vn-1", true, testPlan)
+		attachments := make([]*v1alpha1.NetworkAttachment, 0, 2)
+		for _, id := range []string{bmiID + "-1", bmiID + "-2"} {
+			h.bareMetalInstance(id, "host-"+id)
+			attachments = append(attachments, physical(id))
+		}
+		start := make(chan struct{})
+		var replicas sync.WaitGroup
+		for _, na := range attachments {
+			replica := &NetworkAttachmentReconciler{Client: k8sClient, NetworkingNamespace: h.ns,
+				Engine: networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
+					TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: true})}
+			replicas.Go(func() {
+				defer GinkgoRecover()
+				<-start
+				reconcileNet(replica, na)
+			})
+		}
+		close(start)
+		replicas.Wait()
+		Expect(h.aap.tasks("")).To(HaveLen(1), "only one replica starts a job")
 	})
 
 	It("records an accepted DHCP lease", func() {

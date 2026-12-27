@@ -19,6 +19,7 @@ import (
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -27,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Service enablement", func() {
+var _ = Describe("Service enablement", Label("area:core"), func() {
 	BeforeEach(func() {
 		if config.TestSuite == "" {
 			Skip("focused service enablement scenarios require IT_TEST_SUITE")
@@ -52,7 +53,7 @@ var _ = Describe("Service enablement", func() {
 				privatev1.ServiceTier_SERVICE_TIER_CAAS,
 				privatev1.ServiceTier_SERVICE_TIER_VMAAS,
 			}
-			disabledRestPath = "/api/fulfillment/v1/baremetal_instances"
+			disabledRestPath = "/api/fulfillment/v1/bare_metal_instances"
 
 			client := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 			_, disabledGrpcError = client.List(ctx, publicv1.BareMetalInstancesListRequest_builder{}.Build())
@@ -91,8 +92,7 @@ var _ = Describe("Service enablement", func() {
 		Expect(err).ToNot(HaveOccurred())
 		restResponse, err := tool.ExternalView().UserClient().Do(restRequest)
 		Expect(err).ToNot(HaveOccurred())
-		defer restResponse.Body.Close()
-		Expect(restResponse.StatusCode).To(Equal(http.StatusServiceUnavailable))
-
+		Expect(restResponse.Body.Close()).To(Succeed())
+		Expect(restResponse.StatusCode).To(Equal(http.StatusServiceUnavailable), "GET %s", disabledRestPath)
 	})
 })

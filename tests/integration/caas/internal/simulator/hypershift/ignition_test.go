@@ -16,7 +16,6 @@ import (
 	routev1 "github.com/openshift/api/route/v1"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -44,14 +43,12 @@ func ignitionInputs(pool *hypershiftv1.NodePool, cluster *capiv1.Cluster) []clie
 		Name:       hc.Name,
 	}
 	cp := &hypershiftv1.HostedControlPlane{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: hc.Name, UID: "original-control-plane",
-			Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
-		},
+		Namespace: cluster.Namespace, Name: hc.Name, UID: "original-control-plane",
+		Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
 	}
 	ca := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: "ignition-server-ca-cert"},
-		Data:       map[string][]byte{corev1.TLSCertKey: []byte("certificate")},
+		Namespace: cluster.Namespace, Name: "ignition-server-ca-cert",
+		Data: map[string][]byte{corev1.TLSCertKey: []byte("certificate")},
 	}
 	Expect(controllerutil.SetControllerReference(cp, ca, hypershiftScheme())).To(Succeed())
 
@@ -64,7 +61,7 @@ var _ = Describe("Ignition publication inputs", func() {
 			hc := agentHostedCluster()
 			hc.Spec.Services[0].Route = nil
 			hc.Status.IgnitionEndpoint = previous
-			route := &routev1.Route{ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "ignition-server"}}
+			route := &routev1.Route{Namespace: "hub-cluster", Name: "ignition-server"}
 
 			switch input {
 			case "explicit":
@@ -112,8 +109,8 @@ var _ = Describe("Ignition publication inputs", func() {
 	)
 
 	DescribeTable("requires each management-side bootstrap dependency", func(ctx SpecContext, missing string) {
-		pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"}}
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		pool := &hypershiftv1.NodePool{Namespace: "hub", Name: "workers", UID: "pool"}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		objects := ignitionInputs(pool, cluster)
 
 		switch missing {
@@ -155,8 +152,8 @@ var _ = Describe("Ignition publication inputs", func() {
 	)
 
 	It("builds authenticated Ignition from the endpoint, certificate and stable native token", func(ctx SpecContext) {
-		pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"}}
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		pool := &hypershiftv1.NodePool{Namespace: "hub", Name: "workers", UID: "pool"}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(ignitionInputs(pool, cluster)...).Build()
 		r := &NodePoolReconciler{Client: c, APIReader: c}
 		data, err := r.bootstrapData(ctx, pool, cluster)
@@ -189,8 +186,8 @@ var _ = Describe("Ignition publication inputs", func() {
 		hc.Spec.Services[0].Type = hypershiftv1.NodePort
 		hc.Spec.Services[0].NodePort = &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.5"}
 		service := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: name},
-			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 443, NodePort: allocated}}},
+			Namespace: "hub-cluster", Name: name,
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 443, NodePort: allocated}}},
 		}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(hc, service).Build()
 		r := &HostedClusterReconciler{Client: c, APIReader: c}

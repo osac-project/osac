@@ -27,6 +27,13 @@ its VMI template and each DataVolume, alongside disk Volume IDs and specs.
 resource creation without contacting Kubernetes. The fixture has a tenant
 annotation; these targets do not create a VMI or verify PVC propagation.
 
+`user_data_sources` runs the VM role against Kind for inline and
+Fulfillment-backed Linux and Windows user data. Synthetic HTTPS Keycloak and
+Fulfillment endpoints record the calls, including zero calls for inline data.
+The test checks workload Secret contents, VM volume references, malformed
+references, and redaction of synthetic secrets and tokens in Ansible output.
+The test supplies a local credential file and stops at the Kubernetes VM spec.
+
 ## Existing integration environment
 
 From `osac-aap/`, `make test` registers this target without requiring
@@ -100,3 +107,10 @@ of DataVolume creation is established. Follow-up tests must verify per-disk
 Volume identity through that workflow, including boot/additional-disk mapping
 and retries. They should exercise the new owner rather than add conditional
 checks to this StorageClass target.
+
+When running the baseline, overrides, volume ID, sysprep, or GPU create
+playbook directly, invoke it through
+`uv run python tests/integration/common/run_compute_instance_fixture.py`
+from `osac-aap/` and pass the normal playbook arguments. Use the test cluster
+kubeconfig. The runner removes only ComputeInstances created by that run,
+even if an imported play fails. Pre-existing ComputeInstances are left in place.

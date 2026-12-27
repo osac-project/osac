@@ -1,0 +1,30 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: osac-clusterorder-reader
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-clusterorder-reader
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["osac.openshift.io"]
+    resources: ["clusterorders"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: osac-clusterorder-reader
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: osac-clusterorder-reader
+subjects:
+  - kind: ServiceAccount
+    name: osac-clusterorder-reader
+    namespace: {{ .Release.Namespace }}

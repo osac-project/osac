@@ -25,13 +25,13 @@ ordered path through this guide — and treat the rest as reference.
 **What was validated.** The container recipes in Appendix A and the
 external services themselves were exercised end-to-end on a lab deployment
 (single-node OpenShift hub plus a podman services host, October 2026,
-installer chart pin `fc7a09f`; PostgreSQL 18, Keycloak 26.6.4, OpenBao
+installer chart pin `fc7a09f`; PostgreSQL 18, Keycloak 26.8.4, OpenBao
 2.6.2, Kafka 4.2.0) — but as part of moving a live bundled deployment to
 those external services. The clean-install values-first flow this guide
 teaches uses the same chart interface and the same services, yet was
 **not** separately exercised end-to-end: prove it on a scratch install
-before relying on it in production. Two chart and service interface
-changes postdate that pin: `metering.enabled` was removed upstream —
+before relying on it in production. Two chart and service interface changes
+postdate that pin: `metering.enabled` was removed upstream —
 metering is now always deployed (§6.2) — and the Kafka pipeline moved
 from shared metering topics to per-tenant ones created by the services
 themselves (§6.1, A.5 step 9); this guide now describes the current
@@ -555,6 +555,11 @@ client-credential Secrets and the realm yourself, before
 `helm install`** — the exact checklist is §5.2 step 1–3 and the seed
 procedure is §5.3. (This flow was not exercised end-to-end in the
 validation lab — see the provenance note in the introduction.)
+
+The choice of ingress driver is independent of running Keycloak
+externally: the default bundled Envoy works with an external issuer,
+and on OpenShift the `gatewayapi` driver does too — see the
+[ingress drivers guide](ingress-drivers.md).
 
 ### 5.2 Clean install: external issuer
 
@@ -1514,6 +1519,9 @@ from the cause. Format: symptom → check → remedy.
    `service.images.service.tag` and `operator.image.tag` (§7).
 8. **UI login spins forever after install/upgrade; gRPC calls from the
    UI backend silently fail** → check the envoy listeners' ALPN order —
+   (envoy driver only; the `gatewayapi` driver has no listener
+   ConfigMap to patch, see the
+   [ingress drivers guide](ingress-drivers.md)) —
    some chart versions render `[http1.1, h2]` (an invalid ALPN id, and
    the wrong order), which pins gRPC clients to HTTP/1.1 and drops
    trailers → patch both listeners to `[h2, http/1.1]` in the envoy
@@ -1877,7 +1885,7 @@ podman run -d --name keycloak-external \
   -e KC_HOSTNAME=https://<kc-host>:8443 \
   -e KC_HOSTNAME_STRICT=false \
   -e KC_HTTP_ENABLED=false \
-  quay.io/keycloak/keycloak:26.6.4 start
+  quay.io/keycloak/keycloak:26.8.4 start
 
 podman generate systemd --name keycloak-external --restart-policy=always \
   > /etc/systemd/system/container-keycloak-external.service

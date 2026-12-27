@@ -20,6 +20,7 @@ import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
+import "osac/private/v1/cluster_type.proto";
 import "osac/private/v1/compute_instance_catalog_item_type.proto";
 import "osac/private/v1/compute_instance_common_type.proto";
 import "osac/private/v1/compute_instance_template_type.proto";
@@ -208,7 +209,11 @@ message ComputeInstanceSpec {
   SecretReference ssh_key = 21 [(google.api.field_behavior) = IMMUTABLE];
 
   // Inline user data or a Secret containing a non-empty `userdata` entry.
-  // Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+  // The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+  // or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+  // Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
+  // On create, omit this field to inherit catalog user data, or send an empty message to request none.
+  // An empty message cannot override a locked catalog field. On update, it can replace inline data but cannot clear a Secret reference.
   UserDataSource user_data_source = 22;
 }
 
@@ -250,7 +255,7 @@ message ComputeInstanceStatus {
   //
   // In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
   // (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
-  // instance is reachable via the internal IP address in `status.internal_ip_address`).
+  // instance is reachable via an IPv4 address in `status.interfaces`).
   //
   // The `state` field reflects the VM power state as reported by the hypervisor. Possible states include
   // `STARTING`, `RUNNING`, `FAILED`, `DELETING`, `STOPPING`, `STOPPED`, and `PAUSED`.
@@ -262,10 +267,8 @@ message ComputeInstanceStatus {
   // reasons.
   repeated ComputeInstanceCondition conditions = 2;
 
-  // Internal IP address of the compute instance.
-  //
-  // This will be empty if the compute instance isn't running.
-  string internal_ip_address = 3;
+  reserved 3;
+  reserved "internal_ip_address";
 
   // LastRestartedAt records when the last restart was initiated by the controller.
   //
@@ -322,6 +325,78 @@ message ComputeInstanceStatus {
   // explicit intent that has not yet been dispatched.
   repeated ComputeInstanceVolumeRegistration volume_registration = 12
       [(cleanapi.field).private = true];
+
+  // Latest provisioning failure retained while a retry is pending or running, or after a terminal failure.
+  // The system removes this field when provisioning succeeds, is cancelled for deletion, or starts for a new configuration.
+  optional ComputeInstanceProvisioningFailure last_provisioning_failure = 13;
+
+  // Addresses on the VM's OSAC-managed interfaces. A MAC can be reported before IP discovery.
+  // Without a running VMI, only MACs configured in the VM template are reported.
+  // The list is empty during deletion.
+  repeated ComputeInstanceInterfaceStatus interfaces = 14;
+
+  // The cluster this worker belongs to. Absent for standalone compute instances.
+  ClusterLocalReference cluster = 15 [
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET, owner_resource: "Cluster"},
+    (osac.private.v1.quota) = {created_for: {parent: "Cluster"}}
+  ];
+
+  // Key of the worker's node set in the cluster spec. Absent for standalone instances.
+  optional string node_set = 16 [
+    (buf.validate.field).string = {
+      max_len: 63,
+      pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
+  ];
+}
+
+// Addresses for one guest-facing VM interface.
+message ComputeInstanceInterfaceStatus {
+  // Interface name from the VMI network definition.
+  string name = 1;
+
+  // IPv4 address accepted by the ComputeInstance controller, if known.
+  string ip_address = 2;
+
+  // Canonical guest-facing MAC reported by the VMI or configured in the VM template, if known.
+  string mac_address = 3;
+}
+
+// Describes the latest system-observed provisioning failure.
+message ComputeInstanceProvisioningFailure {
+  // Observed failure source; this does not determine whether provisioning is retried.
+  ComputeInstanceProvisioningFailureReason reason = 1;
+
+  // Fixed public explanation. Provider-reported failures use "Provisioning failed.", timeouts use
+  // "The provisioning attempt timed out.", and other failures use "Internal error".
+  string message = 2;
+
+  // One-based number of the attempt that failed, which can differ from the currently running retry.
+  int32 attempt = 3;
+
+  // Time the failure was first observed, retained unchanged while its retry is pending or running.
+  google.protobuf.Timestamp observed_at = 4;
+}
+
+// Classifies the observed source of a provisioning failure.
+enum ComputeInstanceProvisioningFailureReason {
+  // No failure source was specified.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_UNSPECIFIED = 0;
+  // The provisioning provider reported a failure.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED = 1;
+  // The provisioning result could not be accepted.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_RESULT_REJECTED = 2;
+  // The provisioning attempt timed out.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT = 3;
+  // The provisioning attempt could no longer be found.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_LOST = 4;
+  // The provisioning attempt did not start.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED = 5;
+  // The provisioning provider returned an invalid result.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT = 6;
+  // The provisioning provider encountered an infrastructure error.
+  COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR = 7;
 }
 
 // Associates a ComputeInstance disk with its Volume record.
@@ -435,7 +510,7 @@ enum ComputeInstanceConditionType {
   // Indicates that the compute instance is ready (reachable per readiness checks).
   //
   // When `status` is `TRUE`, the compute instance is running and the readiness check
-  // has passed. The instance is reachable via the internal IP address in `status.internal_ip_address`.
+  // has passed. The instance is reachable via an IPv4 address in `status.interfaces`.
   //
   // When `status` is `FALSE`, the instance is not yet reachable (e.g. it is still
   // starting, the readiness check has not passed, or the instance is stopped/paused).
@@ -489,6 +564,17 @@ enum ComputeInstanceConditionType {
   // Reasons: NetworkAttachmentProgressing, NetworkAttachmentFailed, VMNotRunning, WaitingForIPAddress,
   // WaitingForFabricBinding, IPDiscovered, ProvisioningDisabled.
   COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY = 9;
+}
+
+// Reference to a ComputeInstance resource.
+message ComputeInstanceReference {
+  string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
 }
 
 // Local reference to a ComputeInstance resource.

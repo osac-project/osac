@@ -269,7 +269,7 @@ var _ = Describe("Name uniqueness", func() {
 			errs := make([]error, goroutines)
 			var wg sync.WaitGroup
 			wg.Add(goroutines)
-			for i := 0; i < goroutines; i++ {
+			for i := range goroutines {
 				go func(i int) {
 					defer GinkgoRecover()
 					defer wg.Done()

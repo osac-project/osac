@@ -7,7 +7,7 @@ import { type UseConsoleSessionParams, useConsoleSession } from './useConsoleSes
 
 const mutateAsync = vi.fn();
 
-vi.mock('../../api/v1/console-session', () => ({
+vi.mock('./console-session', () => ({
   useCreateConsoleSession: () => ({
     mutateAsync,
     isPending: false,

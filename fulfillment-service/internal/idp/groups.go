@@ -23,6 +23,9 @@ import (
 	"net/url"
 	"strings"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 )
 
@@ -194,7 +197,7 @@ func (c *Client) createOrganizationGroupWithParent(ctx context.Context, orgID, n
 		)
 	}
 
-	groupPayload := map[string]interface{}{
+	groupPayload := map[string]any{
 		"name": name,
 	}
 
@@ -392,6 +395,11 @@ func (c *Client) ensureOrganizationMember(ctx context.Context, orgID, userUUID s
 			)
 			return nil
 		}
+		// Keycloak returns 404 when the realm user was deleted before the
+		// membership reconciliation reached this request.
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			return status.Error(codes.NotFound, "User does not exist")
+		}
 		return fmt.Errorf("failed to add user to organization: %w", err)
 	}
 	defer response.Body.Close()
@@ -429,6 +437,29 @@ func (c *Client) RemoveUserFromGroup(ctx context.Context, tenantName, idpUserID,
 
 	response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
+		// Removing an already absent member is idempotent. Keycloak 26.8.4
+		// reports that condition as a 400 with this exact error message.
+		var apiErr *apiclient.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest {
+			var body struct {
+				ErrorMessage string `json:"errorMessage"`
+			}
+			if json.Unmarshal([]byte(apiErr.Body), &body) == nil &&
+				body.ErrorMessage == "User not a member" {
+				return nil
+			}
+		}
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			var body struct {
+				ErrorMessage string `json:"errorMessage"`
+			}
+			if json.Unmarshal([]byte(apiErr.Body), &body) == nil &&
+				body.ErrorMessage == "User does not exist" {
+				return status.Error(codes.NotFound, fmt.Sprintf(
+					"failed to remove user from organization group: %v", err,
+				))
+			}
+		}
 		return fmt.Errorf("failed to remove user from organization group: %w", err)
 	}
 	defer response.Body.Close()

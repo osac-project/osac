@@ -18,6 +18,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -25,6 +26,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -110,7 +112,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceType.GetId(), Shared: true}.Build(), Size: 1,
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceType.GetId(), Shared: true}.Build()}.Build(), Size: 1,
 								}.Build(),
 							},
 						}.Build(),
@@ -122,7 +124,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 					}.Build(),
 				}.Build(),
 			}.Build()
-			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)
+			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)
 			if hasFabric {
 				Expect(err).ToNot(HaveOccurred())
 			} else {
@@ -138,16 +140,16 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									Size: 2, BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "missing-type"}.Build(),
+									Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "missing-type"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build()
-			err := validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)
+			err := validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err).To(MatchError(ContainSubstring("fields.node_sets.workers.baremetal_instance_type")))
+			Expect(err).To(MatchError(ContainSubstring("fields.node_sets.workers.bare_metal.instance_type")))
 		})
 
 		It("reports the policy field when a catalog hardware reference has been deleted", func() {
@@ -169,9 +171,9 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									Size: 2, BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+									Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 										Id: instanceType.GetId(), Shared: true,
-									}.Build(),
+									}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -179,10 +181,10 @@ var _ = Describe("Private cluster catalog items server", func() {
 				}.Build(),
 			}.Build()
 
-			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)
+			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(
-				"bare metal instance type 'deleted-policy-type' in fields.node_sets.workers.baremetal_instance_type has been deleted"))
+				"bare metal instance type 'deleted-policy-type' in fields.node_sets.workers.bare_metal.instance_type has been deleted"))
 		})
 
 		It("resolves name-only shared BMIT references for a tenant-owned catalog item", func() {
@@ -199,13 +201,13 @@ var _ = Describe("Private cluster catalog items server", func() {
 					NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
-								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BaremetalInstanceType: ref}.Build(),
+								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
 							},
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build()
-			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)).To(Succeed())
+			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 			Expect(ref.GetId()).To(Equal("shared-policy-type"))
 			Expect(ref.GetName()).To(Equal("shared-policy-type"))
 			Expect(ref.GetShared()).To(BeTrue())
@@ -225,13 +227,13 @@ var _ = Describe("Private cluster catalog items server", func() {
 					NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
 						Editable: privatev1.EditableClusterNodeSetMap_builder{
 							DefaultValue: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
-								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BaremetalInstanceType: ref}.Build(),
+								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
 							}}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build()
-			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)).To(Succeed())
+			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 			Expect(ref.GetId()).To(Equal("shared-default-policy-type"))
 			Expect(ref.GetShared()).To(BeTrue())
 		})
@@ -247,7 +249,46 @@ var _ = Describe("Private cluster catalog items server", func() {
 					}.Build(),
 				}.Build(),
 			}.Build()
-			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)).To(Succeed())
+			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
+		})
+
+		It("Does not store caller-supplied pricing", func() {
+			supplied := privatev1.CatalogItemPricing_builder{
+				Status:       privatev1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+				CurrencyCode: proto.String("USD"),
+			}.Build()
+			createResponse, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "test-cluster-pricing", Tenant: testTenant}.Build(),
+					Title:    "Original title",
+					Template: privatev1.ClusterTemplateReference_builder{Id: "my-shared-template-id"}.Build(),
+					Pricing:  supplied,
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			object := createResponse.GetObject()
+			DeferCleanup(func() {
+				_, err := server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+			Expect(object.HasPricing()).To(BeFalse())
+
+			updateResponse, err := server.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Id:       object.GetId(),
+					Metadata: privatev1.Metadata_builder{Name: object.GetMetadata().GetName()}.Build(),
+					Title:    "Updated title",
+					Template: privatev1.ClusterTemplateReference_builder{Id: "my-shared-template-id"}.Build(),
+					Pricing:  supplied,
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(updateResponse.GetObject().HasPricing()).To(BeFalse())
+
+			getResponse, err := server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{Id: object.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResponse.GetObject().GetTitle()).To(Equal("Updated title"))
+			Expect(getResponse.GetObject().HasPricing()).To(BeFalse())
 		})
 
 		It("Creates object", func() {
@@ -570,6 +611,94 @@ var _ = Describe("Private cluster catalog items server", func() {
 				Expect(object.GetFields().GetSshKey().GetLocked().GetName()).To(Equal(secret.GetMetadata().GetName()))
 			})
 
+			It("preserves a protected SSH-key policy after unauthorized reference or mode changes", func() {
+				By("creating the protected key in the tenant system project")
+				seedTenantProject(testTenant, "system")
+				const secretID = "cluster-catalog-protected-key"
+				_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+					Id: secretID,
+					Metadata: privatev1.Metadata_builder{
+						Name: secretID, Tenant: testTenant, Project: "system",
+					}.Build(),
+					Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				By("creating a catalog item with the protected SSH key")
+				created, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
+						Title:    "Protected SSH key policy item",
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						Fields: privatev1.ClusterCatalogItemFields_builder{
+							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+								Locked: privatev1.SecretReference_builder{Name: secretID, Project: "system"}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				originalPolicy := proto.Clone(created.GetObject().GetFields().GetSshKey()).(*privatev1.FullSecretReferenceFieldPolicy)
+
+				By("preparing a tenant-scoped writer without a platform grant")
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+					Return(collections.NewSet(testTenant), nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+					Return(testTenant, nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(auth.TotalVisibility(), nil).AnyTimes()
+				restrictedServer, err := NewPrivateClusterCatalogItemsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+
+				By("rejecting the replacement and checking that the original policy remains stored")
+				_, err = restrictedServer.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Id: created.GetObject().GetId(),
+						Fields: privatev1.ClusterCatalogItemFields_builder{
+							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+								Locked: privatev1.SecretReference_builder{Name: "ordinary-key", Project: "apps"}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+				stored, err := server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.GetObject().GetFields().GetSshKey().GetLocked().GetId()).To(Equal(secretID))
+				Expect(stored.GetObject().GetFields().GetSshKey().GetLocked().GetProject()).To(Equal("system"))
+
+				By("rejecting a locked-to-editable change that keeps the protected reference")
+				sameReference := proto.Clone(originalPolicy.GetLocked()).(*privatev1.SecretReference)
+				_, err = restrictedServer.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Id: created.GetObject().GetId(),
+						Fields: privatev1.ClusterCatalogItemFields_builder{
+							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+								Editable: privatev1.EditableFullSecretReferenceField_builder{DefaultValue: sameReference}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+				stored, err = server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetFields().GetSshKey(), originalPolicy)).To(BeTrue())
+			})
+
 			It("rejects a locked policy reference to a shared Secret", func() {
 				_, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
 					Object: privatev1.ClusterCatalogItem_builder{
@@ -684,10 +813,14 @@ var _ = Describe("Private cluster catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{
 				Id: object.GetId(),
@@ -729,10 +862,14 @@ var _ = Describe("Private cluster catalog items server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
 				Id: catalogItem.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItem.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Rejects duplicate name within same tenant", func() {
@@ -1350,7 +1487,7 @@ var _ = Describe("Cluster Catalog Item policy application", func() {
 		Expect(spec.GetNodeSets()).To(HaveLen(2))
 		Expect(spec.GetNodeSets()["workers"].GetSize()).To(Equal(workerSize))
 		Expect(spec.GetNodeSets()["empty"]).To(BeNil())
-		Expect(spec.GetNodeSets()["workers"].GetBaremetalInstanceType()).To(BeNil())
+		Expect(spec.GetNodeSets()["workers"].GetBareMetal().GetInstanceType()).To(BeNil())
 
 		spec.GetVersion().SetName("changed")
 		spec.GetNetworkAttachment().GetSubnet().SetName("changed")

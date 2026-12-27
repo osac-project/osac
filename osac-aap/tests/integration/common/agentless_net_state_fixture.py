@@ -18,6 +18,7 @@ POOL_ID = "10000000-0000-4000-8000-000000000040"
 VNET_ID = "10000000-0000-4000-8000-000000000020"
 SUBNET_ID = "10000000-0000-4000-8000-000000000050"
 EIP_ID = "10000000-0000-4000-8000-000000000030"
+TRANSIT_POOL = "100.64.0.0/16"
 
 
 def prepare_provider_network_state(
@@ -38,6 +39,7 @@ def prepare_provider_network_state(
         VNET_ID,
         "10.20.0.0/16",
         tenant,
+        TRANSIT_POOL,
         reconcile=False,
     )
     subnet, _ = store.reserve_subnet(

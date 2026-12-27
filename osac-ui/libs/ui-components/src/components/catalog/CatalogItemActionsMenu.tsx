@@ -21,6 +21,7 @@ interface CatalogItemActionsMenuProps {
   editPath: string;
   role: UserRole;
   canManage: boolean;
+  canEdit?: boolean;
   onSetPublished: (published: boolean) => void;
   renderDeleteModal: (props: CatalogItemDeleteModalProps) => ReactNode;
 }
@@ -33,6 +34,7 @@ const CatalogItemActionsMenu = ({
   editPath,
   role,
   canManage,
+  canEdit = canManage,
   onSetPublished,
   renderDeleteModal,
 }: CatalogItemActionsMenuProps) => {
@@ -88,7 +90,7 @@ const CatalogItemActionsMenu = ({
               {t('Launch instance')}
             </DropdownItem>
           ) : null}
-          {canManage ? (
+          {canEdit ? (
             <DropdownItem
               onClick={() => {
                 setOpen(false);

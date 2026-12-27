@@ -337,6 +337,21 @@ var _ = Describe("Client", func() {
 		})
 	})
 
+	Describe("job ID validation", func() {
+		It("rejects non-numeric job IDs before any request", func() {
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				Fail("request must not be sent for an invalid job ID: " + r.URL.Path)
+			}))
+			client = aap.NewClient(server.URL, "test-token", false)
+
+			_, err := client.GetJob(ctx, "../other-endpoint")
+			Expect(err).To(MatchError(ContainSubstring("invalid job ID")))
+			_, err = client.CanCancelJob(ctx, "1/../../")
+			Expect(err).To(MatchError(ContainSubstring("invalid job ID")))
+			Expect(client.CancelJob(ctx, "not-a-number")).To(MatchError(ContainSubstring("invalid job ID")))
+		})
+	})
+
 	Describe("GetJob", func() {
 		Context("when job exists", func() {
 			BeforeEach(func() {

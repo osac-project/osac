@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/IBM/sarama"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -31,6 +32,7 @@ import (
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -74,6 +76,24 @@ func Cmd() *cobra.Command {
 		servers.DefaultTopicRetention,
 		"How long a topic the publisher creates keeps records. A negative duration keeps them indefinitely.",
 	)
+	flags.StringVar(
+		&runner.args.billingProvider,
+		billing.FlagProvider,
+		"",
+		billingProviderFlagHelp,
+	)
+	flags.StringVar(
+		&runner.args.notificationTopicPrefix,
+		"kafka-notification-topic-prefix",
+		servers.DefaultNotificationTopicPrefix,
+		"Prefix for per-tenant notification CloudEvent topics.",
+	)
+	flags.DurationVar(
+		&runner.args.notificationOutboxInterval,
+		"notification-outbox-interval",
+		5*time.Second,
+		"How often to drain notification_outbox rows to notification topics.",
+	)
 	return command
 }
 
@@ -82,15 +102,19 @@ type runnerContext struct {
 	logger *slog.Logger
 	flags  *pflag.FlagSet
 	args   struct {
-		caFiles             []string
-		topicPrefix         string
-		kafkaTopicRetention time.Duration
+		caFiles                    []string
+		topicPrefix                string
+		kafkaTopicRetention        time.Duration
+		billingProvider            string
+		notificationTopicPrefix    string
+		notificationOutboxInterval time.Duration
 	}
 }
 
 // run runs the `start event-publisher` command.
 func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 	ctx, cancel := context.WithCancel(cmd.Context())
+	billingConfigured := c.args.billingProvider != ""
 	c.logger = logging.LoggerFromContext(ctx)
 	c.flags = cmd.Flags()
 
@@ -156,6 +180,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 		SetKafkaBrokers(kafkaBrokers...).
 		SetKafkaTopicPrefix(c.args.topicPrefix).
 		SetKafkaTopicRetention(c.args.kafkaTopicRetention).
+		SetBillingConfigured(billingConfigured).
 		SetMetricsRegisterer(metricsRegisterer).
 		Build()
 	if err != nil {
@@ -235,6 +260,43 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 		}
 	}()
 
+	c.logger.InfoContext(ctx, "Creating notification publisher")
+	notifKafkaConfig := *kafkaConfig
+	notifKafkaConfig.Producer.Return.Successes = true
+	notifProducer, err := sarama.NewSyncProducer(kafkaBrokers, &notifKafkaConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create notification Kafka producer: %w", err)
+	}
+	shutdown.AddFunction("notification-producer", 2, func(context.Context) error {
+		return notifProducer.Close()
+	})
+	notifAdmin, err := sarama.NewClusterAdmin(kafkaBrokers, &notifKafkaConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create notification Kafka admin: %w", err)
+	}
+	shutdown.AddFunction("notification-admin", 2, func(context.Context) error {
+		return notifAdmin.Close()
+	})
+	notificationPublisher, err := servers.NewNotificationPublisher().
+		SetLogger(c.logger).
+		SetProducer(notifProducer).
+		SetAdmin(notifAdmin).
+		SetTopicPrefix(c.args.notificationTopicPrefix).
+		SetTopicRetention(c.args.kafkaTopicRetention).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create notification publisher: %w", err)
+	}
+	notificationOutboxPublisher, err := servers.NewNotificationOutboxPublisher().
+		SetLogger(c.logger).
+		SetDatabasePool(dbPool).
+		SetNotificationPublisher(notificationPublisher).
+		SetInterval(c.args.notificationOutboxInterval).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create notification outbox publisher: %w", err)
+	}
+
 	c.logger.InfoContext(ctx, "Starting event publisher")
 	go func() {
 		err := eventPublisher.Run(ctx)
@@ -242,6 +304,19 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 			c.logger.ErrorContext(
 				ctx,
 				"Event publisher failed",
+				slog.Any("error", err),
+			)
+			shutdown.Start(1)
+		}
+	}()
+
+	c.logger.InfoContext(ctx, "Starting notification outbox publisher")
+	go func() {
+		err := notificationOutboxPublisher.Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			c.logger.ErrorContext(
+				ctx,
+				"Notification outbox publisher failed",
 				slog.Any("error", err),
 			)
 			shutdown.Start(1)
@@ -268,4 +343,8 @@ _FILE_ - Files or directories containing trusted CA certificates in PEM format. 
 
 const topicPrefixFlagHelp = `
 _PREFIX_ - Prefix prepended to the tenant identifier to form Kafka topic names.
+`
+
+const billingProviderFlagHelp = `
+_KEY_ - Billing provider key, such as m360. Leave empty when no billing provider is configured.
 `

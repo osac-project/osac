@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -43,7 +44,7 @@ func (r *DeleteRequest[O]) SetId(value string) *DeleteRequest[O] {
 }
 
 // Do executes the delete operation and returns the response.
-func (r *DeleteRequest[O]) Do(ctx context.Context) (response *DeleteResponse, err error) {
+func (r *DeleteRequest[O]) Do(ctx context.Context) (response *DeleteResponse[O], err error) {
 	r.tx, err = database.TxFromContext(ctx)
 	if err != nil {
 		return
@@ -53,7 +54,7 @@ func (r *DeleteRequest[O]) Do(ctx context.Context) (response *DeleteResponse, er
 	return
 }
 
-func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, err error) {
+func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O], err error) {
 	// Check parameters:
 	if r.args.id == "" {
 		err = errors.New("object identifier is mandatory")
@@ -61,7 +62,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 	}
 
 	// Check visibility:
-	ok, err := r.addVisibilityFilter(ctx)
+	ok, err := r.addVisibilityFilter(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		return
 	}
@@ -81,8 +82,8 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 	r.sql.params = append(r.sql.params, r.args.id)
 	fmt.Fprintf(&r.sql.filter, ` id = $%d`, len(r.sql.params))
 
-	// Set the deletion timestamp of the row and simultaneousyly retrieve the data, as we need it to fire the event
-	// later:
+	// Set the deletion timestamp of the row and simultaneously retrieve the data, as we need it to return the
+	// deleted object in the response:
 	var buffer strings.Builder
 	fmt.Fprintf(
 		&buffer,
@@ -102,6 +103,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 			creator,
 			tenant,
 			project,
+			description,
 			labels,
 			annotations,
 			version,
@@ -121,11 +123,15 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 		creator         string
 		tenant          string
 		project         string
+		description     *string
 		labelsData      []byte
 		annotationsData []byte
 		version         int32
 		data            []byte
 	)
+	if err = r.setLocalVariables(ctx); err != nil {
+		return
+	}
 	err = func() (err error) {
 		start := time.Now()
 		row := r.queryRow(ctx, updateOpType, sql, r.sql.params...)
@@ -140,6 +146,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 			&creator,
 			&tenant,
 			&project,
+			&description,
 			&labelsData,
 			&annotationsData,
 			&version,
@@ -156,7 +163,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 		err = r.translateError(ctx, tenant, err)
 		return
 	}
-	_, err = r.objectFromRow(storedObject{
+	object, err := r.objectFromRow(storedObject{
 		id:              r.args.id,
 		name:            name,
 		creationTs:      creationTs,
@@ -165,6 +172,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 		creator:         creator,
 		tenant:          tenant,
 		project:         project,
+		description:     description,
 		labelsData:      labelsData,
 		annotationsData: annotationsData,
 		version:         version,
@@ -176,6 +184,9 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 
 	// If there are finalizers the object remains in the table with its deletion timestamp set:
 	if len(finalizers) > 0 {
+		response = &DeleteResponse[O]{
+			object: object,
+		}
 		return
 	}
 
@@ -188,6 +199,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 		tenant:          tenant,
 		project:         project,
 		name:            name,
+		description:     description,
 		labelsData:      labelsData,
 		annotationsData: annotationsData,
 		version:         version,
@@ -197,7 +209,9 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse, er
 		return
 	}
 	// Create and return the response:
-	response = &DeleteResponse{}
+	response = &DeleteResponse[O]{
+		object: object,
+	}
 	return
 }
 
@@ -221,6 +235,12 @@ func (r *DeleteRequest[O]) translateError(ctx context.Context, tenant string, er
 					tenant,
 				),
 			}
+		case "subscription_models_model_id_fkey":
+			// A subscription added a reference to the model while it was
+			// being deleted.
+			return &ErrInUse{
+				Reason: "model cannot be deleted because a subscription references it",
+			}
 		default:
 			return err
 		}
@@ -239,14 +259,19 @@ func (r *DeleteRequest[O]) translateError(ctx context.Context, tenant string, er
 }
 
 // DeleteResponse represents the result of a delete operation.
-type DeleteResponse struct {
+type DeleteResponse[O Object] struct {
+	object O
+}
+
+// GetObject returns the deleted object, as it was when the deletion was requested. If the
+// object had finalizers the object still exists and its deletion timestamp is set.
+func (r *DeleteResponse[O]) GetObject() O {
+	return r.object
 }
 
 // Delete creates and returns a new delete request.
 func (d *GenericDAO[O]) Delete() *DeleteRequest[O] {
 	return &DeleteRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

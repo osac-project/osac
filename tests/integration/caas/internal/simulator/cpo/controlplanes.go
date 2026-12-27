@@ -311,7 +311,7 @@ func (r *HostedControlPlaneReconciler) ensureAPIService(
 ) (*corev1.Service, error) {
 	create := service == nil
 	if create {
-		service = &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: controlPlane.Namespace, Name: apiServiceName}}
+		service = &corev1.Service{Namespace: controlPlane.Namespace, Name: apiServiceName}
 		if err := controllerutil.SetControllerReference(controlPlane, service, r.Client.Scheme()); err != nil {
 			return nil, err
 		}

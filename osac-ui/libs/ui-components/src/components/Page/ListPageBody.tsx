@@ -7,11 +7,14 @@ import QueryErrorState from '../Resource/QueryErrorState';
 type ListPageBodyProps = {
   isLoading: boolean;
   error?: unknown;
+  /** Inline keeps the error heading inside a panel instead of starting a page. */
+  mode?: 'inline' | 'page';
 };
 
 const ListPageBody = ({
   isLoading,
   error,
+  mode = 'page',
   children,
 }: React.PropsWithChildren<ListPageBodyProps>) => {
   if (isLoading) {
@@ -22,7 +25,7 @@ const ListPageBody = ({
     );
   }
   if (error) {
-    return <QueryErrorState error={error} mode="page" />;
+    return <QueryErrorState error={error} mode={mode} />;
   }
 
   return <ErrorBoundary>{children}</ErrorBoundary>;

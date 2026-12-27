@@ -149,9 +149,7 @@ func (b *EventsServerBuilder) Build() (result *EventsServer, err error) {
 		err = fmt.Errorf("failed to create CEL environment: %w", err)
 		return
 	}
-	mapper, err := NewGenericMapper[*privatev1.Event, *publicv1.Event]().
-		SetLogger(b.logger).
-		Build()
+	mapper, err := newPublicMapper[*privatev1.Event, *publicv1.Event](b.logger, b.tenancyLogic)
 	if err != nil {
 		err = fmt.Errorf("failed to create mapper: %w", err)
 		return
@@ -270,7 +268,7 @@ func (s *EventsServer) newSubscription(
 		err = grpcstatus.Error(grpccodes.Internal, "failed to determine tenant")
 		return
 	}
-	visibility, err := s.tenancyLogic.DetermineVisibility(ctx)
+	visibility, err := withDatabaseTransactionIfMissing(ctx, s.tenancyLogic.DetermineVisibility)
 	if err != nil {
 		cancel()
 		logger.ErrorContext(ctx, "Failed to determine visibility", slog.Any("error", err))
@@ -487,16 +485,34 @@ func (s *eventsServerSubscription) processMessage(message *sarama.ConsumerMessag
 	}
 
 	// Signal events and objects without a public representation are private-only.
-	if private.GetType() == privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED || private.HasHub() {
+	if private.GetType() == privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED ||
+		private.HasHub() ||
+		private.HasWorkloadCluster() {
 		return nil
 	}
 	metadata := s.server.extractMetadata(s.ctx, private)
-	if metadata == nil || !s.visibility.IsProjectVisible(metadata.GetTenant(), metadata.GetProject()) {
+	if metadata == nil {
+		return nil
+	}
+	if private.HasProject() && s.visibility.HidesSystemProjects() &&
+		auth.IsReservedSystemProject(metadata.GetTenant(), metadata.GetName(), metadata.GetProject()) {
+		return nil
+	}
+	if !s.visibility.IsProjectVisible(metadata.GetTenant(), metadata.GetProject()) {
 		return nil
 	}
 	public := &publicv1.Event{}
 	err = s.server.mapper.Copy(s.ctx, private, public)
 	if err != nil {
+		var referenceErr secretReferenceProjectionError
+		if errors.As(err, &referenceErr) {
+			s.logger.WarnContext(
+				s.ctx,
+				"Withheld public event after Secret reference metadata lookup failure",
+				slog.String("reason", err.Error()),
+			)
+			return nil
+		}
 		return fmt.Errorf("failed to translate event: %w", err)
 	}
 

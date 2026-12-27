@@ -14,6 +14,8 @@ Read [CI.md](CI.md) before changing workflows, filters or policy.
   `workflow:` dispatch references. Reusable checks hold no path logic;
   `workflows/ci.yml` selects through `filters/ci-filters.yml`. Test-matrix
   changes must agree with `ci-tests.yml` and `workflows/tests.yml`.
+- `workflows/fast-track.yml` is the form (Run workflow) with which a member of the policy's `fast_track.team` skips every
+  test of one pull request; see `CI.md`. Its hook is a step of the `plan` job of `ci.yml` and the `fast-track` input of the queue.
 - E2E decision workflows must not execute untrusted PR code. Test only the
   approved commit; forks require a human with write access. Preserve external
   contributor `ok-to-test` authorization and independent readiness gates.

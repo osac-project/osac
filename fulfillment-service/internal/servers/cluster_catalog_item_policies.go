@@ -20,19 +20,23 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // validateAndCanonicalizeClusterCatalogItemPolicies checks the locked values and editable defaults
-// of the Cluster Catalog Item being saved. It resolves version, secret, network, and bare metal instance type
+// of the Cluster Catalog Item being saved. It resolves version, secret, network, and worker instance type
 // references using each field's full or local reference rules, then stores target IDs and names
 // in the policy. The request transaction holds dependency locks until the save ends.
 // On error, the caller discards this copy of the item; Template parameters are checked separately.
 func validateAndCanonicalizeClusterCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ClusterCatalogItem,
-	instanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
+	tenancyLogic auth.TenancyLogic,
+	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
 	clusterVersionsDao *dao.GenericDAO[*privatev1.ClusterVersion],
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 	subnetsDao *dao.GenericDAO[*privatev1.Subnet],
@@ -56,7 +60,7 @@ func validateAndCanonicalizeClusterCatalogItemPolicies(
 		return err
 	}
 
-	if err := validateCatalogItemSSHKeyPolicy(ctx, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return err
 	}
 
@@ -75,14 +79,14 @@ func validateAndCanonicalizeClusterCatalogItemPolicies(
 	if err := validateClusterCatalogItemAddOnOperatorPolicy(ctx, fields.GetAddOnOperators(), addOnOperatorsDao); err != nil {
 		return err
 	}
-	return validateClusterCatalogItemNodeSetPolicy(ctx, item, instanceTypesDao)
+	return validateClusterCatalogItemNodeSetPolicy(ctx, item, bareMetalInstanceTypesDao, instanceTypesDao)
 }
 
 // applyClusterCatalogItemPolicies merges the offering's field rules into a new Cluster spec.
 // It rejects caller values for locked fields, keeps caller values for editable fields, and copies
 // locked/default values into omitted fields. Explicit zero, false, and empty strings count as
-// supplied; empty collections follow their existing omitted-input behavior. The caller discards
-// this spec on error and resolves copied references and Template defaults afterward.
+// supplied. A present add-on operator wrapper counts as supplied even with no items.
+// The caller discards this spec on error and resolves copied references and Template defaults afterward.
 func applyClusterCatalogItemPolicies(spec *privatev1.ClusterSpec, fields *privatev1.ClusterCatalogItemFields) error {
 	if spec == nil || fields == nil {
 		return nil
@@ -105,10 +109,9 @@ func applyClusterCatalogItemPolicies(spec *privatev1.ClusterSpec, fields *privat
 	if err := applyPolicy(fields.GetNodeSets(), len(spec.GetNodeSets()) > 0, spec.SetNodeSets, decodeClusterNodeSetMapPolicy, cloneClusterNodeSets); err != nil {
 		return fmt.Errorf("node_sets: %w", err)
 	}
-	if err := applyPolicy(fields.GetAddOnOperators(), len(spec.GetAddOnOperators()) > 0, func(value *privatev1.AddOnOperatorReferenceList) {
-		spec.SetAddOnOperators(value.GetItems())
-	}, decodeAddOnOperatorReferenceListPolicy, cloneMessage[*privatev1.AddOnOperatorReferenceList]); err != nil {
-		return fmt.Errorf("add_on_operators: %w", err)
+	if err := applyPolicy(fields.GetAddOnOperators(), spec.HasAddOnOperators(), spec.SetAddOnOperators,
+		decodeAddOnOperatorReferenceListPolicy, cloneMessage[*privatev1.AddOnOperatorReferenceList]); err != nil {
+		return addOnOperatorFieldError("spec.add_on_operators", fmt.Sprintf("add_on_operators: %s", err))
 	}
 	return applyClusterCatalogItemNetworkPolicies(spec, fields.GetNetwork())
 }
@@ -373,12 +376,13 @@ func validateClusterCatalogItemNetworkAttachmentPolicy(
 }
 
 // validateClusterCatalogItemNodeSetPolicy checks hardware selections in a Catalog Item's
-// locked or default NodeSets. A concrete network policy requires each selected type to
+// locked or default NodeSets. A concrete network policy requires each bare-metal type to
 // provide a fabric port. Dependency locks are held until the transaction finishes.
 func validateClusterCatalogItemNodeSetPolicy(
 	ctx context.Context,
 	item *privatev1.ClusterCatalogItem,
-	instanceTypes *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	bareMetalInstanceTypes *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	instanceTypes *dao.GenericDAO[*privatev1.InstanceType],
 ) error {
 	policy := item.GetFields().GetNodeSets()
 	state, err := decodeClusterNodeSetMapPolicy(policy)
@@ -405,9 +409,24 @@ func validateClusterCatalogItemNodeSetPolicy(
 		return catalogItemPolicyError("fields.node_sets", err.Error())
 	}
 	for name, node := range nodeMap.GetItems() {
-		field := "fields.node_sets." + name + ".baremetal_instance_type"
-		ref := node.GetBaremetalInstanceType()
-		resolved, err := resolveLockedFullResourceReference(ctx, instanceTypes, catalogItemScope(item), ref,
+		if node.HasVirtualMachine() {
+			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
+			ref := node.GetVirtualMachine().GetInstanceType()
+			// OSAC-8315: share this lock with VM writes, which may lock networking afterward.
+			resolved, err := resolveFullResourceReferenceWithGet(ctx, instanceTypes, catalogItemScope(item), ref,
+				"instance type", " in "+field, grpccodes.InvalidArgument, getShareLockedReferenceResource[*privatev1.InstanceType])
+			if err != nil {
+				return err
+			}
+			if err := validateResourceNotDeleted("instance type", refKey(ref), " in "+field, resolved.GetMetadata()); err != nil {
+				return err
+			}
+			canonicalizeResourceReference(ref, resolved)
+			continue
+		}
+		field := "fields.node_sets." + name + ".bare_metal.instance_type"
+		ref := node.GetBareMetal().GetInstanceType()
+		resolved, err := resolveLockedFullResourceReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
 			"bare metal instance type", " in "+field, grpccodes.InvalidArgument)
 		if err != nil {
 			return err
@@ -421,7 +440,6 @@ func validateClusterCatalogItemNodeSetPolicy(
 				return catalogItemPolicyError("fields.node_sets."+name, err.Error())
 			}
 		}
-		node.SetBaremetalInstanceType(ref)
 	}
 	return nil
 }
@@ -439,7 +457,7 @@ func convertCatalogNodeSets(value map[string]*privatev1.ClusterCatalogNodeSet) m
 		}
 		size := node.GetSize()
 		result[name] = privatev1.ClusterNodeSet_builder{
-			Size: &size, BaremetalInstanceType: cloneMessage(node.GetBaremetalInstanceType()),
+			Size: &size, BareMetal: cloneMessage(node.GetBareMetal()), VirtualMachine: cloneMessage(node.GetVirtualMachine()),
 		}.Build()
 	}
 	return result

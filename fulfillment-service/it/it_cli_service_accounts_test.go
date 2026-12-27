@@ -28,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("CLI service-account lifecycle", Label("cli", "service-accounts"), Serial, func() {
+var _ = Describe("CLI service-account lifecycle", Label("cli", "service-accounts", "area:core"), Serial, func() {
 	It("creates, reads, updates, grants and revokes a role, rotates, and deletes", func(ctx context.Context) {
 		identity := createCatalogItemTenantAdminIdentityFixture(ctx)
 		accounts := publicv1.NewServiceAccountsClient(identity.Conn)
@@ -167,7 +167,7 @@ PY
 			"@type":    "type.googleapis.com/osac.public.v1.RoleBinding",
 			"metadata": map[string]any{"name": bindingName},
 			"spec": map[string]any{
-				"role":             map[string]string{"id": roles["tenant-automation"]},
+				"role":             map[string]string{"id": roles["tenant-automation"], "tenant": "shared"},
 				"service_accounts": []map[string]string{{"id": accountID}},
 			},
 		})

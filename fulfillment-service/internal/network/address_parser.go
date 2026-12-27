@@ -86,7 +86,7 @@ func (p *AddressParser) Parse(address string) (parsedAddress string, plaintext b
 }
 
 func (p *AddressParser) parseHostPort(host, port string) (address string, plaintext bool, err error) {
-	address = fmt.Sprintf("%s:%s", host, port)
+	address = net.JoinHostPort(host, port)
 	plaintext = false
 	return
 }
@@ -99,7 +99,7 @@ func (p *AddressParser) parseUrl(url *neturl.URL) (address string, plaintext boo
 		if port == "" {
 			port = "80"
 		}
-		address = fmt.Sprintf("%s:%s", host, port)
+		address = net.JoinHostPort(host, port)
 		plaintext = true
 		return
 	case "https":
@@ -108,7 +108,7 @@ func (p *AddressParser) parseUrl(url *neturl.URL) (address string, plaintext boo
 		if port == "" {
 			port = "443"
 		}
-		address = fmt.Sprintf("%s:%s", host, port)
+		address = net.JoinHostPort(host, port)
 		plaintext = false
 	default:
 		err = fmt.Errorf(
@@ -120,7 +120,12 @@ func (p *AddressParser) parseUrl(url *neturl.URL) (address string, plaintext boo
 }
 
 func (p *AddressParser) parseHost(host string) (address string, plaintext bool, err error) {
-	address = fmt.Sprintf("%s:443", host)
+	// JoinHostPort adds IPv6 brackets. Strip the supplied ones when the
+	// input had no port for SplitHostPort to parse.
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && strings.Contains(host, ":") {
+		host = host[1 : len(host)-1]
+	}
+	address = net.JoinHostPort(host, "443")
 	plaintext = false
 	return
 }

@@ -1,49 +1,34 @@
-import { Button, Content, Flex, FlexItem, Stack, StackItem } from '@patternfly/react-core';
+import { FC } from 'react';
+import { Toolbar, ToolbarProps } from '@patternfly/react-core';
 
-import FieldSeparator from '@osac/ui-components/components/Primitives/FieldSeparator';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-type ListPageToolbar = {
-  filteredText?: string;
-  isFiltered?: boolean;
-  onClearAllFilters?: () => void;
-};
+import './ListPageToolbar.css';
 
-const ListPageToolbar = ({
-  filteredText,
-  isFiltered,
-  onClearAllFilters,
+const ListPageToolbar: FC<Omit<ToolbarProps, 'ref'>> = ({
+  clearAllFilters,
+  clearFiltersButtonText,
+  numberOfFiltersText,
+  collapseListedFiltersBreakpoint = 'md',
+  className,
   children,
-}: React.PropsWithChildren<ListPageToolbar>) => {
+  ...props
+}) => {
   const { t } = useTranslation();
 
   return (
-    <Stack hasGutter>
-      <StackItem>{children}</StackItem>
-      <>
-        {filteredText ? (
-          <StackItem>
-            <Flex gap={{ default: 'gapXs' }}>
-              <FlexItem>
-                <Content className="pf-v6-u-font-weight-bold">{filteredText}</Content>
-              </FlexItem>
-              {isFiltered && onClearAllFilters ? (
-                <>
-                  <FlexItem>
-                    <FieldSeparator />
-                  </FlexItem>
-                  <FlexItem>
-                    <Button variant="link" isInline onClick={onClearAllFilters}>
-                      {t('Clear all filters')}
-                    </Button>
-                  </FlexItem>
-                </>
-              ) : null}
-            </Flex>
-          </StackItem>
-        ) : null}
-      </>
-    </Stack>
+    <Toolbar
+      className={`list-page-toolbar${className ? ` ${className}` : ''}`}
+      numberOfFiltersText={
+        numberOfFiltersText ?? ((count) => t('{{count}} applied filter', { count }))
+      }
+      collapseListedFiltersBreakpoint={collapseListedFiltersBreakpoint}
+      clearAllFilters={clearAllFilters}
+      clearFiltersButtonText={clearFiltersButtonText ?? t('Clear all filters')}
+      {...props}
+    >
+      {children}
+    </Toolbar>
   );
 };
 

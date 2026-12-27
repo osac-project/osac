@@ -49,7 +49,7 @@ func hypershiftScheme() *runtime.Scheme {
 // agentHostedCluster supplies a served cluster with an explicit infrastructure identity.
 func agentHostedCluster() *hypershiftv1.HostedCluster {
 	return &hypershiftv1.HostedCluster{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "cluster", UID: "original-cluster"},
+		Namespace: "hub", Name: "cluster", UID: "original-cluster",
 		Spec: hypershiftv1.HostedClusterSpec{
 			InfraID:    "cluster",
 			PullSecret: corev1.LocalObjectReference{Name: "source-pull-secret"},
@@ -57,9 +57,7 @@ func agentHostedCluster() *hypershiftv1.HostedCluster {
 			Services: []hypershiftv1.ServicePublishingStrategyMapping{
 				{
 					Service: hypershiftv1.Ignition,
-					ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-						Type: hypershiftv1.Route, Route: &hypershiftv1.RoutePublishingStrategy{Hostname: "ignition.example.invalid"},
-					},
+					Type:    hypershiftv1.Route, Route: &hypershiftv1.RoutePublishingStrategy{Hostname: "ignition.example.invalid"},
 				},
 			},
 			Platform: hypershiftv1.PlatformSpec{
@@ -75,7 +73,7 @@ var _ = Describe("HostedCluster observations", func() {
 		hc := agentHostedCluster()
 		hc.Spec.DNS.BaseDomain = domain
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "cluster", UID: "original-capi"},
+			Namespace: "hub-cluster", Name: "cluster", UID: "original-capi",
 		}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).Build()
 		r := &HostedClusterReconciler{Client: c, APIReader: c}
@@ -90,18 +88,18 @@ var _ = Describe("HostedCluster observations", func() {
 			hc := agentHostedCluster()
 			hc.Finalizers = []string{hostedClusterFinalizer, "unrelated.example/cleanup"}
 
-			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+			namespace := &corev1.Namespace{
 				Name: "hub-cluster", UID: "original-namespace",
 				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			}}
+			}
 			if marker != "" {
 				namespace.Labels = map[string]string{"app.kubernetes.io/managed-by": marker}
 			}
 
-			cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+			cluster := &capiv1.Cluster{
 				Namespace: namespace.Name, Name: "cluster", UID: "original-capi",
 				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			}}
+			}
 			c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(hc, namespace, cluster).Build()
 			r := &HostedClusterReconciler{Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}}}
 			Expect(c.Delete(ctx, hc)).To(Succeed())
@@ -126,14 +124,14 @@ var _ = Describe("HostedCluster observations", func() {
 		hc := agentHostedCluster()
 		hc.Finalizers = []string{hostedClusterFinalizer, "unrelated.example/cleanup"}
 		hc.Annotations = map[string]string{hypershiftv1.SkipControlPlaneNamespaceDeletionAnnotation: "true"}
-		namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		namespace := &corev1.Namespace{
 			Name: "hub-cluster", UID: "original-namespace",
 			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-		}}
-		cp := &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+		}
+		cp := &hypershiftv1.HostedControlPlane{
 			Namespace: namespace.Name, Name: hc.Name, UID: "pending-control-plane",
 			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-		}}
+		}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(hc, namespace, cp).Build()
 		r := &HostedClusterReconciler{Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}}}
 		Expect(c.Delete(ctx, hc)).To(Succeed())
@@ -366,7 +364,7 @@ var _ = Describe("HostedCluster observations", func() {
 		cluster.Spec.InfraID = ""
 		cluster.Generation = 7
 		pullSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: cluster.Spec.PullSecret.Name},
+			Namespace: cluster.Namespace, Name: cluster.Spec.PullSecret.Name,
 		}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(cluster, pullSecret).
 			WithStatusSubresource(cluster, &hypershiftv1.HostedControlPlane{}).
@@ -441,9 +439,9 @@ var _ = Describe("HostedCluster observations", func() {
 		Expect(c.Update(ctx, cp)).To(Succeed())
 
 		for _, object := range []client.Object{
-			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "kube-apiserver"}},
-			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "admin-kubeconfig"}},
-			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "ignition-server-ca-cert"}},
+			&corev1.Service{Namespace: cp.Namespace, Name: "kube-apiserver"},
+			&corev1.Secret{Namespace: cp.Namespace, Name: "admin-kubeconfig"},
+			&corev1.Secret{Namespace: cp.Namespace, Name: "ignition-server-ca-cert"},
 		} {
 			err := c.Get(ctx, client.ObjectKeyFromObject(object), object)
 			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "HostedCluster must leave %T creation to CPO", object)
@@ -452,8 +450,8 @@ var _ = Describe("HostedCluster observations", func() {
 		By("supplying an independent access Secret with a declared source key")
 
 		source := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "published-access"},
-			Data:       map[string][]byte{"published": []byte("published")},
+			Namespace: cp.Namespace, Name: "published-access",
+			Data: map[string][]byte{"published": []byte("published")},
 		}
 		Expect(controllerutil.SetControllerReference(cp, source, c.Scheme())).To(Succeed())
 		Expect(c.Create(ctx, source)).To(Succeed())
@@ -585,13 +583,13 @@ var _ = Describe("HostedCluster observations", func() {
 	It("waits for a terminating namespace without directly removing provider records", func(ctx SpecContext) {
 		cluster := agentHostedCluster()
 		cluster.Finalizers, cluster.DeletionTimestamp = []string{hostedClusterFinalizer}, new(metav1.Now())
-		namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		namespace := &corev1.Namespace{
 			Name: "hub-cluster", UID: "control-plane-namespace", Finalizers: []string{"foreign.example/cleanup"},
 			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-		}}
-		deployment := &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace.Name, Name: "cluster"}}
+		}
+		deployment := &hivev1.ClusterDeployment{Namespace: namespace.Name, Name: "cluster"}
 		installation := &installv1.AgentClusterInstall{
-			ObjectMeta: metav1.ObjectMeta{Namespace: namespace.Name, Name: "cluster"},
+			Namespace: namespace.Name, Name: "cluster",
 		}
 		c := fake.NewClientBuilder().
 			WithScheme(hypershiftScheme()).

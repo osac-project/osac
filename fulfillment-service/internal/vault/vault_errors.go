@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 
 	vaultapi "github.com/hashicorp/vault/api"
 	grpccodes "google.golang.org/grpc/codes"
@@ -34,10 +35,13 @@ func ToGrpcError(err error) error {
 			"secret not found in vault")
 	}
 
-	var responseErr *vaultapi.ResponseError
-	if errors.As(err, &responseErr) {
+	if responseErr, ok := errors.AsType[*vaultapi.ResponseError](err); ok {
 		switch responseErr.StatusCode {
 		case http.StatusBadRequest:
+			if slices.Contains(responseErr.Errors, "check-and-set parameter did not match the current version") {
+				return grpcstatus.Error(grpccodes.Aborted,
+					"vault secret version changed; re-read and retry the update")
+			}
 			return grpcstatus.Error(grpccodes.InvalidArgument,
 				"invalid vault request")
 		case http.StatusUnauthorized:
@@ -63,8 +67,7 @@ func ToGrpcError(err error) error {
 			"vault operation failed")
 	}
 
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return grpcstatus.Error(grpccodes.Unavailable,
 			"vault operation failed")
 	}

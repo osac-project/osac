@@ -1,4 +1,4 @@
-{{- if .Values.vendors.trident.enabled }}
+{{- if and (include "csi-driver.renderNode" .) .Values.vendors.trident.enabled }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:

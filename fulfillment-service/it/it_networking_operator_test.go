@@ -58,7 +58,7 @@ func opExpectProvisioningDisabled(g Gomega, kind string, conditions []metav1.Con
 	g.Expect(jobs).To(BeZero(), "%s CR recorded a networking job although provider networking is disabled", kind)
 }
 
-var _ = Describe("Networking with operator", Label(networkingOperatorLabel), func() {
+var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -80,7 +80,8 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel), fun
 		Expect(netris.Data["name"]).To(Equal("netris"))
 		Expect(netris.Data["ansible_role"]).To(Equal("osac.templates.netris"))
 		Expect(netris.Data["network_types"]).To(Equal("evpn"))
-		Expect(netris.Data["capabilities"]).To(Equal("eastWestEthernet,security_group_icmp"))
+		Expect(netris.Data["capabilities"]).To(Equal(
+			"eastWestEthernet,security_group_icmp,security_group_physical_noop"))
 
 		By("checking the Kubernetes Manager registration that the osac chart renders for the profile")
 		cudn := &corev1.ConfigMap{}
@@ -260,6 +261,19 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel), fun
 					"no Updating with provider networking disabled: %s", ndText(response.GetObject()))
 			}, opTimeout, time.Second).Should(Succeed())
 
+			By("waiting for the READY condition mirrored into the fulfillment record")
+			Eventually(func(g Gomega) {
+				response, err := c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{
+					Id: groupID,
+				}.Build())
+				g.Expect(err).ToNot(HaveOccurred())
+				ready := ndSecurityGroupReadyCondition(response.GetObject().GetStatus())
+				g.Expect(ready).ToNot(BeNil(), "no READY condition: %s", ndText(response.GetObject()))
+				g.Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				g.Expect(ready.GetReason()).To(Equal("ProvisioningDisabled"),
+					"provider networking disabled: %s", ndText(response.GetObject()))
+			}, opTimeout, time.Second).Should(Succeed())
+
 			deleteAndWait := func(kind, id string, deleteFn func() error, getFn func() error,
 				crCount func() (int, error)) {
 				By(fmt.Sprintf("deleting the %s %s; it completes without a task", kind, id))
@@ -353,7 +367,7 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel), fun
 				Object: publicv1.ExternalIP_builder{
 					Metadata: publicv1.Metadata_builder{Name: ndUniqueName("op-eip")}.Build(),
 					Spec: publicv1.ExternalIPSpec_builder{
-						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID}.Build(),
+						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

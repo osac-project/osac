@@ -82,7 +82,11 @@ spec:
         - --http-listener-tls-crt=/etc/fulfillment-mcp-server/tls/tls.crt
         - --http-listener-tls-key=/etc/fulfillment-mcp-server/tls/tls.key
         - --http-cors-allowed-origins=https://{{ $hostname }}{{ if ne $externalPort 443 }}:{{ $externalPort }}{{ end }}
+        {{- if eq .Values.ingress.driver "gatewayapi" }}
+        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        {{- else }}
         - --grpc-server-address=fulfillment-api:8000
+        {{- end }}
         - --grpc-authn-trusted-token-issuers={{ tpl (required "auth.issuerUrl is required" .Values.auth.issuerUrl) . }}
         - --oauth-authorization-server={{ tpl (required "auth.issuerUrl is required" .Values.auth.issuerUrl) . }}
         - --oauth-resource-url=https://{{ $hostname }}{{ if ne $externalPort 443 }}:{{ $externalPort }}{{ end }}/

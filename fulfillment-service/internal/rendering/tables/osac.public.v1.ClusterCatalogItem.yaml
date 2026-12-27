@@ -27,3 +27,18 @@ columns:
 
 - header: PUBLISHED
   value: "this.published? 'true': 'false'"
+
+- header: PRICE
+  when: "has(this.pricing)"
+  value: >-
+    has(this.pricing) ?
+    (this.pricing.status == osac.public.v1.CatalogPricingStatus.CATALOG_PRICING_STATUS_CURRENT ||
+    this.pricing.status == osac.public.v1.CatalogPricingStatus.CATALOG_PRICING_STATUS_STALE ?
+    ((this.pricing.status == osac.public.v1.CatalogPricingStatus.CATALOG_PRICING_STATUS_STALE ? 'STALE' : 'CURRENT') +
+    (has(this.pricing.currency_code) ? ' ' + this.pricing.currency_code : '') +
+    (this.pricing.components.size() > 0 ?
+    ' ' + this.pricing.components.map(c, c.attribute + '=' + c.amount + '/' + c.unit).join('; ') : '') +
+    (this.pricing.price_may_vary ? ' (may vary)' : '') +
+    (this.pricing.status == osac.public.v1.CatalogPricingStatus.CATALOG_PRICING_STATUS_STALE ? ' (browsing only)' : ''))
+    : (has(this.pricing.currency_code) ? this.pricing.currency_code + ' ' : '') + 'price unavailable')
+    : '-'

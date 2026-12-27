@@ -1,6 +1,6 @@
 # Build context: mono-repo root (not osac-operator/ alone).
 # Invoke with: podman build -f osac-operator/Containerfile .
-FROM registry.access.redhat.com/ubi10/go-toolset:1.26.10-1793622842 AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:1.27.4-1796900342 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -19,6 +19,7 @@ COPY --chown=1001:1001 osac-metering/schema/go.mod osac-metering/schema/go.sum o
 COPY --chown=1001:1001 osac-metering/metering-service/go.mod osac-metering/metering-service/go.sum osac-metering/metering-service/
 COPY --chown=1001:1001 osac-metering/adapters/go.mod osac-metering/adapters/go.sum osac-metering/adapters/
 COPY --chown=1001:1001 osac-ui/proxy/go.mod osac-ui/proxy/go.sum osac-ui/proxy/
+COPY --chown=1001:1001 osac-notifications/go.mod osac-notifications/go.sum osac-notifications/
 # Source Hermeto/Cachi2's generated env (GOPROXY/GOFLAGS pointed at the
 # prefetched module cache) when present -- i.e. a hermetic Konflux build.
 # Absent entirely for local/non-hermetic builds (plain `podman build`, the
@@ -52,7 +53,7 @@ FROM registry.access.redhat.com/ubi10-minimal:10.2-1793642335
 # of silently falling back to the base image's own inherited version
 # label.
 ARG VERSION=dev
-LABEL name="cloud-extensions/osac-operator-rhel10"
+LABEL name="cloud-extensions/rhce-operator-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"
 COPY --from=builder /opt/app-root/src/osac-operator/manager /usr/local/bin/

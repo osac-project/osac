@@ -50,7 +50,6 @@ type ClientInterface interface {
 	GetRealmClientByClientID(ctx context.Context, clientID, realmName string) (string, error)
 	AssignTenantAdminPermissions(ctx context.Context, tenantName, userID string) error
 	GetRealmRole(ctx context.Context, roleName string) (*Role, error)
-	AssignIdpManagerPermissions(ctx context.Context, userID string) error
 	GetUserByUsername(ctx context.Context, tenantName, username string) (*User, error)
 	CreateIdentityProvider(ctx context.Context, tenantName string, idpProvider *IdentityProvider) (*IdentityProvider, error)
 	UpdateIdentityProvider(ctx context.Context, tenantName string, idpProvider *IdentityProvider) (*IdentityProvider, error)

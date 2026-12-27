@@ -16,6 +16,7 @@ package it
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -33,14 +34,11 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
-	"github.com/onsi/gomega/ghttp"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
-	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -98,6 +96,7 @@ type Tool struct {
 	kubeClient      crclient.Client
 	kubeClientSet   *kubernetes.Clientset
 	caPool          *trust.CertPool
+	caFiles         []string
 	kubeConfig      clientcmd.ClientConfig
 	internalView    *ToolView
 	externalView    *ToolView
@@ -217,9 +216,7 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // Setup prepares the integration test environment. Assumes a pre-existing Kind cluster with
 // infrastructure (cert-manager, Keycloak, Envoy Gateway) and OSAC services already deployed
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
-func (t *Tool) Setup(ctx context.Context) error {
-	var err error
-
+func (t *Tool) Setup(ctx context.Context) (err error) {
 	// Check that the required host names are resolvable:
 	err = t.checkAddress(ctx, keycloakAddr)
 	if err != nil {
@@ -305,12 +302,19 @@ func (t *Tool) Setup(ctx context.Context) error {
 		return err
 	}
 
+	// Seed the quota defaults before the first tenant is created: the tenant reconciler gives
+	// each new tenant default networking, and the quota check refuses that VirtualNetwork
+	// create when the dimension has no default:
+	err = t.seedQuotaDefaults(ctx)
+	if err != nil {
+		return err
+	}
+
 	// Create the hub namespace:
 	err = t.createHubNamespace(ctx)
 	if err != nil {
 		return err
 	}
-
 	// Create the test tenants:
 	err = t.createTenants(ctx)
 	if err != nil {
@@ -546,10 +550,8 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 			t.secret = uuid.New()
 		}
 		secretObject = &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: secretKey.Namespace,
-				Name:      secretKey.Name,
-			},
+			Namespace: secretKey.Namespace,
+			Name:      secretKey.Name,
 			Data: map[string][]byte{
 				randomSecretKey: []byte(t.secret),
 			},
@@ -597,7 +599,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 	}
 	caBundleMap := &corev1.ConfigMap{}
 	var err error
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		err = t.kubeClient.Get(ctx, caBundleKey, caBundleMap)
 		if err == nil {
 			break
@@ -621,6 +623,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 		}
 		caFiles = append(caFiles, caFile)
 	}
+	t.caFiles = caFiles
 
 	// Create the CA pool:
 	t.caPool, err = trust.NewCertPool().
@@ -854,6 +857,59 @@ func (t *Tool) createKeycloakTestUsers(ctx context.Context) error {
 		t.logger.InfoContext(ctx, "Created Keycloak test user", "!user", username)
 	}
 	return nil
+}
+
+// ensureUserRole creates test fixture grants through the API, independently of production bootstrap.
+func (t *Tool) ensureUserRole(ctx context.Context, conn *grpc.ClientConn, tenant, username, role string) error {
+	userID, err := t.ensureUser(ctx, conn, tenant, username)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(userID + "\x00" + role))
+	name := fmt.Sprintf("it-user-role-%x", digest[:16])
+	_, err = createUserRoleBinding(ctx, conn, tenant, userID, role, name)
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		return nil
+	}
+	return err
+}
+
+func (t *Tool) ensureUser(ctx context.Context, conn *grpc.ClientConn, tenant, username string) (string, error) {
+	users := privatev1.NewUsersClient(conn)
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.spec.username == %q", tenant, username)
+	page, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+	if err != nil {
+		return "", err
+	}
+	if len(page.GetItems()) > 0 {
+		return page.GetItems()[0].GetId(), nil
+	}
+	keycloakID, err := t.keycloakUserID(ctx, username)
+	if err != nil {
+		return "", err
+	}
+	response, err := users.Create(ctx, privatev1.UsersCreateRequest_builder{
+		Object: privatev1.User_builder{
+			Metadata: privatev1.Metadata_builder{Name: strings.ReplaceAll(username, "_", "-"), Tenant: tenant}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: username, Enabled: true}.Build(),
+			Status:   privatev1.UserStatus_builder{KeycloakUserId: keycloakID}.Build(),
+		}.Build(),
+	}.Build())
+	return response.GetObject().GetId(), err
+}
+
+func createUserRoleBinding(ctx context.Context, conn *grpc.ClientConn, tenant, userID, role, name string) (string, error) {
+	bindings := privatev1.NewRoleBindingsClient(conn)
+	response, err := bindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+		Object: privatev1.RoleBinding_builder{
+			Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role:  privatev1.RoleReference_builder{Name: role, Tenant: auth.SharedTenant}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
+			}.Build(),
+		}.Build(),
+	}.Build())
+	return response.GetObject().GetId(), err
 }
 
 // keycloakEnsureUserReady updates a Keycloak user to have email, emailVerified, and resets
@@ -1236,9 +1292,7 @@ func (t *Tool) createUserServiceAccounts(ctx context.Context) error {
 	for user, group := range ServiceAccountTenants {
 		if !slices.Contains(tenantNamespaces, group) {
 			err := t.kubeClient.Create(ctx, &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: group,
-				},
+				Name: group,
 			})
 
 			if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -1248,41 +1302,14 @@ func (t *Tool) createUserServiceAccounts(ctx context.Context) error {
 			tenantNamespaces = append(tenantNamespaces, group)
 		}
 		err := t.kubeClient.Create(ctx, &corev1.ServiceAccount{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      user,
-				Namespace: group,
-			},
+			Name:      user,
+			Namespace: group,
 		})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("failed to create service account '%s': %w", user, err)
 		}
 	}
 	return nil
-}
-
-func (t *Tool) makeKubernetesTokenSource(ctx context.Context, sa, namespace string) (result auth.TokenSource, err error) {
-	response, err := t.kubeClientSet.CoreV1().ServiceAccounts(namespace).CreateToken(
-		ctx,
-		sa,
-		&authenticationv1.TokenRequest{
-			Spec: authenticationv1.TokenRequestSpec{
-				ExpirationSeconds: new(int64(3600)),
-			},
-		},
-		metav1.CreateOptions{},
-	)
-	if err != nil {
-		err = fmt.Errorf("failed to create token for service account '%s': %w", sa, err)
-		return
-	}
-	token := &auth.Token{
-		Access: response.Status.Token,
-	}
-	result, err = auth.NewStaticTokenSource().
-		SetLogger(t.logger).
-		SetToken(token).
-		Build()
-	return
 }
 
 func (t *Tool) makeKeycloakTokenSource(ctx context.Context, username, password string) (result auth.TokenSource, err error) {
@@ -1352,10 +1379,15 @@ func (t *Tool) KeycloakAdminRequest(ctx context.Context, method, path string, in
 	}
 	tlsConfig := tlsconfig.NewClientTLSConfig()
 	tlsConfig.RootCAs = t.caPool.Pool()
+	// This helper runs once per Keycloak admin call, so release the pooled idle connections when it returns.
+	// The suite makes hundreds of these calls, and leaving them open is what exhausts the proxy in front of
+	// Keycloak during a long run.
+	transport := &http.Transport{
+		TLSClientConfig: tlsConfig,
+	}
+	defer transport.CloseIdleConnections()
 	httpClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: tlsConfig,
-		},
+		Transport: transport,
 	}
 	var body io.Reader
 	if input != nil {
@@ -1433,10 +1465,15 @@ func (t *Tool) KeycloakAdminRequestForRealm(ctx context.Context, realm, method, 
 	}
 	tlsConfig := tlsconfig.NewClientTLSConfig()
 	tlsConfig.RootCAs = t.caPool.Pool()
+	// This helper runs once per Keycloak admin call, so release the pooled idle connections when it returns.
+	// The suite makes hundreds of these calls, and leaving them open is what exhausts the proxy in front of
+	// Keycloak during a long run.
+	transport := &http.Transport{
+		TLSClientConfig: tlsConfig,
+	}
+	defer transport.CloseIdleConnections()
 	httpClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: tlsConfig,
-		},
+		Transport: transport,
 	}
 	var body io.Reader
 	if input != nil {
@@ -1487,7 +1524,10 @@ func (t *Tool) MakeUserConnection(ctx context.Context, username, password string
 	return t.makeGrpcConn(externalServiceAddr, tokenSource)
 }
 
-// makeGrpcConn creates a gRPC connection that automatically adds the token to the request.
+// makeGrpcConn creates a gRPC connection that automatically adds the token to the request. The
+// connection also seeds the quota defaults of the templated dimensions when the suite creates
+// a storage tier, a bare metal instance type or a GPU instance type through it (see
+// seedQuotaDefaultsForType).
 func (t *Tool) makeGrpcConn(addr string, tokenSource auth.TokenSource) (result *grpc.ClientConn, err error) {
 	userAgent := fmt.Sprintf("%s/%s", userAgent, version.Get())
 	result, err = network.NewGrpcClient().
@@ -1496,8 +1536,38 @@ func (t *Tool) makeGrpcConn(addr string, tokenSource auth.TokenSource) (result *
 		SetAddress(addr).
 		SetTokenSource(tokenSource).
 		SetUserAgent(userAgent).
+		AddUnaryInterceptor(t.seedQuotaDefaultsForType).
 		Build()
 	return
+}
+
+// viewTransport rewrites the request address and adds a bearer token. It forwards CloseIdleConnections to the
+// transport underneath, because http.Client.CloseIdleConnections only reaches a round tripper that implements
+// it: a plain function round tripper would silently make the call a no-op.
+type viewTransport struct {
+	addr        string
+	tokenSource auth.TokenSource
+	base        *http.Transport
+}
+
+// RoundTrip replaces the scheme and host, so that users of the client only need to provide the path, then adds
+// the token if there is a token source available, and forwards the request.
+func (v *viewTransport) RoundTrip(request *http.Request) (response *http.Response, err error) {
+	request.URL.Scheme = "https"
+	request.URL.Host = v.addr
+	if v.tokenSource != nil {
+		token, tokenErr := v.tokenSource.Token(request.Context())
+		if tokenErr != nil {
+			return nil, tokenErr
+		}
+		request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token.Access))
+	}
+	return v.base.RoundTrip(request)
+}
+
+// CloseIdleConnections releases the idle connections of the wrapped transport.
+func (v *viewTransport) CloseIdleConnections() {
+	v.base.CloseIdleConnections()
 }
 
 // makeHttpClient creates an HTTP client that automatically adds the scheme, host and token to the request. Users of the
@@ -1505,34 +1575,14 @@ func (t *Tool) makeGrpcConn(addr string, tokenSource auth.TokenSource) (result *
 func (t *Tool) makeHttpClient(addr string, tokenSource auth.TokenSource) *http.Client {
 	tlsConfig := tlsconfig.NewClientTLSConfig()
 	tlsConfig.RootCAs = t.caPool.Pool()
-	transport := &http.Transport{
-		TLSClientConfig: tlsConfig,
-	}
-	tripper := ghttp.RoundTripperFunc(
-		func(request *http.Request) (response *http.Response, err error) {
-			// Replace the scheme and host, so that users of the client only need to provide the path:
-			request.URL.Scheme = "https"
-			request.URL.Host = addr
-
-			// Add the token if there is a token source available:
-			if tokenSource != nil {
-				token, err := tokenSource.Token(request.Context())
-				if err != nil {
-					return nil, err
-				}
-				request.Header.Set(
-					"Authorization",
-					fmt.Sprintf("Bearer %s", token.Access),
-				)
-			}
-
-			// Forward the request:
-			response, err = transport.RoundTrip(request)
-			return
-		},
-	)
 	return &http.Client{
-		Transport: tripper,
+		Transport: &viewTransport{
+			addr:        addr,
+			tokenSource: tokenSource,
+			base: &http.Transport{
+				TLSClientConfig: tlsConfig,
+			},
+		},
 	}
 }
 
@@ -1607,9 +1657,7 @@ func (t *Tool) waitForRestGatewayReady(ctx context.Context) error {
 func (t *Tool) createHubNamespace(ctx context.Context) error {
 	t.logger.DebugContext(ctx, "Creating hub namespace")
 	hubNamespaceObject := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: hubNamespace,
-		},
+		Name: hubNamespace,
 	}
 	err := t.kubeClient.Create(ctx, hubNamespaceObject)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -1790,8 +1838,7 @@ func (t *Tool) runCLI(ctx context.Context, homeDir string, extraEnv []string, ar
 	err := cmd.Run()
 	exitCode = 0
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
 			exitCode = -1
@@ -1974,6 +2021,9 @@ func (v *ToolView) Close() error {
 		return nil
 	}
 	closeClient := func(client *http.Client) error {
+		if client != nil {
+			client.CloseIdleConnections()
+		}
 		return nil
 	}
 	return errors.Join(
@@ -2002,6 +2052,10 @@ func (t *Tool) UserTokenSource() auth.TokenSource {
 // CaPool returns the CA pool used by the integration clients.
 func (t *Tool) CaPool() *trust.CertPool {
 	return t.caPool
+}
+
+func (t *Tool) CAFiles() []string {
+	return t.caFiles
 }
 
 // Names of the command line tools:

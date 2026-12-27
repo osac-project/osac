@@ -20,6 +20,25 @@
       ansible.builtin.set_fact:
         _pod: "{{ _pod_spec | from_yaml }}"
 
+    - name: Assert Lease pod metadata is injected into compute-instance workers
+      ansible.builtin.assert:
+        that:
+          - >-
+            _pod.spec.containers[0].env
+            | selectattr('name', 'equalto', 'POD_NAMESPACE')
+            | map(attribute='valueFrom.fieldRef.fieldPath') | list == ['metadata.namespace']
+          - >-
+            _pod.spec.containers[0].env
+            | selectattr('name', 'equalto', 'POD_NAME')
+            | map(attribute='valueFrom.fieldRef.fieldPath') | list == ['metadata.name']
+          - >-
+            _pod.spec.containers[0].env
+            | selectattr('name', 'equalto', 'POD_UID')
+            | map(attribute='valueFrom.fieldRef.fieldPath') | list == ['metadata.uid']
+        fail_msg: >-
+          ComputeInstance worker pods must expose namespace, name, and UID
+          for Lease placement and owner-reference cleanup.
+
     - name: Extract compute-instance secretRef from envFrom
       ansible.builtin.set_fact:
         _compute_secret_ref: >-
@@ -120,6 +139,25 @@
     - name: Parse storage-operations pod spec
       ansible.builtin.set_fact:
         _storage_pod: "{{ _storage_pod_spec | from_yaml }}"
+
+    - name: Assert Lease pod metadata is injected into storage workers
+      ansible.builtin.assert:
+        that:
+          - >-
+            _storage_pod.spec.containers[0].env
+            | selectattr('name', 'equalto', 'POD_NAMESPACE')
+            | map(attribute='valueFrom.fieldRef.fieldPath') | list == ['metadata.namespace']
+          - >-
+            _storage_pod.spec.containers[0].env
+            | selectattr('name', 'equalto', 'POD_NAME')
+            | map(attribute='valueFrom.fieldRef.fieldPath') | list == ['metadata.name']
+          - >-
+            _storage_pod.spec.containers[0].env
+            | selectattr('name', 'equalto', 'POD_UID')
+            | map(attribute='valueFrom.fieldRef.fieldPath') | list == ['metadata.uid']
+        fail_msg: >-
+          Storage worker pods must expose namespace, name, and UID
+          for Lease placement and owner-reference cleanup.
 
     - name: Assert storage credentials remain isolated
       ansible.builtin.assert:
@@ -384,3 +422,23 @@
       loop: "{{ _sa_pod_specs }}"
       loop_control:
         label: "{{ item.name }}"
+
+
+    - name: Render the read-only ClusterOrder runner pod
+      ansible.builtin.set_fact:
+        _clusterorder_reader_pod: >-
+          {{ lookup('ansible.builtin.template', _templates_dir ~ '/clusterorder-reader-ig.j2') | from_yaml }}
+
+    - name: Require an explicit hub token and mount for the AWX reader
+      ansible.builtin.assert:
+        that:
+          - _clusterorder_reader_pod.spec.serviceAccountName == 'osac-clusterorder-reader'
+          - _clusterorder_reader_mount.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount'
+          - _clusterorder_reader_mount.readOnly | bool
+          - _clusterorder_reader_sources | selectattr('serviceAccountToken', 'defined') | list | length == 1
+          - _clusterorder_reader_sources | selectattr('configMap', 'defined') | list | length == 1
+      vars:
+        _clusterorder_reader_mount: "{{ _clusterorder_reader_pod.spec.containers[0].volumeMounts[0] }}"
+        _clusterorder_reader_sources: >-
+          {{ (_clusterorder_reader_pod.spec.volumes
+              | selectattr('name', 'equalto', _clusterorder_reader_mount.name) | first).projected.sources }}

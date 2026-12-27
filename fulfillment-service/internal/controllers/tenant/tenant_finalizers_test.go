@@ -17,8 +17,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
@@ -27,7 +29,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
+	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -94,6 +98,76 @@ func TestCompletedTenantCleanup(t *testing.T) {
 	}
 	if slices.Contains(tenant.GetMetadata().GetFinalizers(), finalizers.TenantLifecycle) {
 		t.Fatal("completed cleanup restored its barrier")
+	}
+}
+
+func TestTenantCleanupRetriesVaultNamespaceRemoval(t *testing.T) {
+	const tenantName = "vault-tenant"
+	const tenantVersion = 42
+	ctrl := gomock.NewController(t)
+	projects := NewMockProjectsClient(ctrl)
+	lifecycle := vault.NewMockLifecycleClient(ctrl)
+	identity := idp.NewMockClientInterface(ctrl)
+	logger := slog.New(slog.DiscardHandler)
+	manager, err := idp.NewTenantManager().SetLogger(logger).SetClient(identity).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects.EXPECT().List(gomock.Any(), gomock.Any()).Return(privatev1.ProjectsListResponse_builder{}.Build(), nil).Times(6)
+	vaultErr := errors.New("namespace cleanup failed")
+	gomock.InOrder(
+		lifecycle.EXPECT().DeleteTenantNamespace(gomock.Any(), tenantName).Return(vault.ErrNamespaceCleanupPending),
+		lifecycle.EXPECT().DeleteTenantNamespace(gomock.Any(), tenantName).Return(vaultErr),
+		lifecycle.EXPECT().DeleteTenantNamespace(gomock.Any(), tenantName).Return(nil),
+		identity.EXPECT().DeleteTenant(gomock.Any(), tenantName).Return(nil),
+	)
+	updates := 0
+	reconciler := &function{
+		logger: logger, projectsClient: projects, vaultLifecycle: lifecycle, idpManager: manager,
+		maskCalculator: masks.NewCalculator().Build(),
+		tenantsClient: finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (*privatev1.TenantsUpdateResponse, error) {
+			updates++
+			metadata := req.GetObject().GetMetadata()
+			if !req.GetLock() || metadata.GetVersion() != tenantVersion {
+				t.Fatalf("expected a locked update of tenant version %d, got %v", tenantVersion, req)
+			}
+			if !slices.Equal(metadata.GetFinalizers(), []string{finalizers.TenantOnboarding}) {
+				t.Fatalf("unexpected finalizers %v", metadata.GetFinalizers())
+			}
+			return privatev1.TenantsUpdateResponse_builder{Object: req.GetObject()}.Build(), nil
+		}},
+	}
+	tenant := privatev1.Tenant_builder{
+		Id: tenantName,
+		Metadata: privatev1.Metadata_builder{
+			Name: tenantName, Version: tenantVersion, DeletionTimestamp: timestamppb.Now(),
+			Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+		}.Build(),
+	}.Build()
+	for _, attempt := range []struct {
+		cause error
+		delay time.Duration
+	}{
+		{vault.ErrNamespaceCleanupPending, vaultNamespaceCleanupRetryInterval},
+		{vaultErr, defaultRetryTimeout},
+	} {
+		err := reconciler.Run(context.Background(), tenant)
+		var retryable interface{ RequeueAfter() time.Duration }
+		if !errors.Is(err, attempt.cause) || !errors.As(err, &retryable) {
+			t.Fatalf("expected a retryable %v, got %v", attempt.cause, err)
+		}
+		if got := retryable.RequeueAfter(); got != attempt.delay {
+			t.Fatalf("expected %v to retry after %s, got %s", attempt.cause, attempt.delay, got)
+		}
+		if updates != 0 || !slices.Contains(tenant.GetMetadata().GetFinalizers(), finalizers.TenantLifecycle) {
+			t.Fatal("the lifecycle finalizer must remain until cleanup is complete")
+		}
+	}
+	if err := reconciler.Run(context.Background(), tenant); err != nil {
+		t.Fatal(err)
+	}
+	if updates != 1 {
+		t.Fatalf("expected one finalizer update after completion, got %d", updates)
 	}
 }
 

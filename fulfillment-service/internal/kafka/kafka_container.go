@@ -4,11 +4,11 @@ Copyright (c) 2026 Red Hat Inc.
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
 License. You may obtain a copy of the License at
 
-  http://www.apache.org/licenses/LICENSE-2.0
+	http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
-"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
-language governing permissions and limitations under the License.
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package kafka
@@ -18,9 +18,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -50,6 +52,8 @@ type Container struct {
 	outWriter *logging.Writer
 	errWriter *logging.Writer
 	runCmd    *exec.Cmd
+	runDone   chan struct{}
+	runErr    error
 }
 
 // NewContainer creates a builder that can then be used to configure and create a Kafka broker container. The resulting
@@ -149,63 +153,56 @@ func (b *ContainerBuilder) selectTool() (result string, err error) {
 	return
 }
 
-// Start starts the Kafka broker inside a container and waits until it is ready to accept connections. Cleaning when
-// something fails, or when the container is no longer needed, is the responsibility of the caller.
+// Start starts the Kafka broker inside a container and waits until it is ready to accept connections. If startup fails
+// the container is removed before returning, and it is safe to call Stop afterwards: whatever a failed startup left
+// behind is removed, and there is nothing to do when the container was never created.
 func (c *Container) Start(ctx context.Context) (err error) {
+	// Kafka brokers advertise the address that clients reconnect to, so the advertised listener must be the host
+	// address of the published port, and it must be known before the broker starts. Reserve that port upfront and
+	// publish it explicitly, instead of letting the container runtime pick one and injecting it into a container that
+	// waits for it: that two-phase startup hangs forever when the runtime is slow to create the container, for
+	// example while it pulls the image. If another process takes the reserved port in the meantime the runtime fails
+	// the run immediately, which the caller can see and retry.
+	err = c.reserveHostPort()
+	if err != nil {
+		return err
+	}
+
 	// Start the container in the foreground so that its stdout and stderr are piped directly to the log writers,
 	// without going through the container runtime's log file. This avoids the latency introduced by conmon writing
-	// to a file and `podman logs` tailing it. The process inside waits until advertised listeners can be set from
-	// the published host port; Kafka clients follow those advertised addresses, unlike PostgreSQL.
+	// to a file and `podman logs` tailing it. The image's own entrypoint starts the broker right away, configured
+	// with the reserved host port as its advertised listener.
 	c.id = fmt.Sprintf("osac-kafka-%08x", rand.Uint32())
 	c.runCmd = exec.Command(c.tool, c.runArgs()...) // #nosec G204
 	c.runCmd.Stdout = c.outWriter
 	c.runCmd.Stderr = c.errWriter
+	c.runCmd.WaitDelay = time.Second
 	err = c.runCmd.Start()
 	if err != nil {
 		return fmt.Errorf("failed to start Kafka container: %w", err)
 	}
-	defer func() {
-		if err == nil {
-			return
-		}
-		killCmd := exec.Command(c.tool, "kill", c.id) // #nosec G204
-		killCmd.Stdout = c.outWriter
-		killCmd.Stderr = c.errWriter
-		_ = killCmd.Run()
-		if c.runCmd != nil {
-			_ = c.runCmd.Wait()
-		}
+	c.runDone = make(chan struct{})
+	go func() {
+		c.runErr = c.runCmd.Wait()
+		close(c.runDone)
 	}()
 
-	// Find out the port number assigned to the Kafka client listener. Because the container runs in the foreground,
-	// the port mapping may not be available immediately, so we retry with exponential backoff.
-	findPortBo := backoff.NewExponentialBackOff()
-	findPortBo.InitialInterval = 100 * time.Millisecond
-	findPortBo.MaxInterval = 1 * time.Second
-	findPortBo.MaxElapsedTime = 30 * time.Second
-	err = backoff.Retry(func() error {
-		return c.findPort(ctx)
-	}, backoff.WithContext(findPortBo, ctx))
-	if err != nil {
-		return err
-	}
-
-	// Start the Kafka broker now that advertised listeners can include the published host port:
-	err = c.writeAdvertised(ctx)
-	if err != nil {
-		return err
-	}
-
-	// Wait till the Kafka broker is responding, using exponential backoff:
+	// Wait till the Kafka broker is responding, using exponential backoff. The backoff has no elapsed-time limit of
+	// its own: the caller's context bounds the wait, and a fixed budget can be exhausted by a slow image pull on a
+	// fresh runner before the container even exists. A launcher that exits, for example because the reserved port was
+	// taken or the image can't be pulled, fails the wait immediately instead of retrying until the context expires.
 	connectBo := backoff.NewExponentialBackOff()
 	connectBo.InitialInterval = 200 * time.Millisecond
 	connectBo.MaxInterval = 2 * time.Second
-	connectBo.MaxElapsedTime = time.Minute
+	connectBo.MaxElapsedTime = 0
 	err = backoff.Retry(func() error {
+		if err := c.checkRunExit(); err != nil {
+			return backoff.Permanent(err)
+		}
 		return c.ping(ctx)
 	}, backoff.WithContext(connectBo, ctx))
 	if err != nil {
-		return err
+		return errors.Join(err, c.stopRun(ctx))
 	}
 
 	return nil
@@ -216,15 +213,17 @@ func (c *Container) runArgs() []string {
 		"PLAINTEXT://0.0.0.0:%s,CONTROLLER://0.0.0.0:%s",
 		containerClientPort, containerControllerPort,
 	)
+	advertised := fmt.Sprintf("PLAINTEXT://%s", c.Brokers())
 	quorumVoters := fmt.Sprintf("1@127.0.0.1:%s", containerControllerPort)
 	return []string{
 		"run",
 		"--name", c.id,
 		"--rm",
-		"--publish", containerClientPort,
+		"--publish", fmt.Sprintf("127.0.0.1:%s:%s", c.port, containerClientPort),
 		"--env", "KAFKA_NODE_ID=1",
 		"--env", "KAFKA_PROCESS_ROLES=broker,controller",
 		"--env", "KAFKA_LISTENERS=" + listeners,
+		"--env", "KAFKA_ADVERTISED_LISTENERS=" + advertised,
 		"--env", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT",
 		"--env", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
 		"--env", "KAFKA_CONTROLLER_QUORUM_VOTERS=" + quorumVoters,
@@ -235,70 +234,44 @@ func (c *Container) runArgs() []string {
 		"--env", "KAFKA_NUM_PARTITIONS=1",
 		"--env", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=true",
 		"--env", "KAFKA_HEAP_OPTS=-Xmx256m -Xms256m",
-		"--entrypoint", "/bin/sh",
 		containerImage,
-		"-c", containerWaitScript,
 	}
 }
 
-// findPort queries the container tool for the host port mapped to the Kafka client listener and stores it in the
-// container's host and port fields. It returns an error if the port mapping is not yet available.
-func (c *Container) findPort(ctx context.Context) error {
-	// Run the 'podman port' command to find out the host port mapped to the Kafka client listener:
-	portOut := &bytes.Buffer{}
-	portCmd := exec.CommandContext( // #nosec G204
-		ctx,
-		c.tool,
-		"port",
-		c.id,
-		containerClientPort+"/tcp",
-	)
-	portCmd.Stdout = portOut
-	portCmd.Stderr = c.errWriter
-	err := portCmd.Run()
+// reserveHostPort reserves a free TCP port on the loopback interface for the Kafka client listener and stores it in
+// the container's host and port fields. The port is released before the container starts, so the container runtime
+// has to bind it itself; if another process takes it in the meantime, the run fails immediately and visibly instead
+// of the startup waiting for a port mapping that never appears.
+func (c *Container) reserveHostPort() error {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return fmt.Errorf("failed to query container port: %w", err)
+		return fmt.Errorf("failed to reserve host port for the Kafka client listener: %w", err)
 	}
-	portLines := strings.Split(portOut.String(), "\n")
-	if len(portLines) < 1 || strings.TrimSpace(portLines[0]) == "" {
-		return fmt.Errorf("container port output is empty")
-	}
-	hostPort := strings.TrimSpace(portLines[0])
-	host, port, err := net.SplitHostPort(hostPort)
+	port := fmt.Sprintf("%d", listener.Addr().(*net.TCPAddr).Port)
+	err = listener.Close()
 	if err != nil {
-		return fmt.Errorf("failed to parse host:port '%s': %w", hostPort, err)
-	}
-
-	// If the Kafka broker is listening on all network interfaces we need to choose a specific one to use, and the
-	// loopback interface is a reasonable choice:
-	if host == "0.0.0.0" {
-		host = "127.0.0.1"
+		return fmt.Errorf("failed to release reserved host port: %w", err)
 	}
 
 	// Store the host and port:
-	c.host = host
+	c.host = "127.0.0.1"
 	c.port = port
-
 	return nil
 }
 
-// writeAdvertised writes the advertised listener address into the container so the waiting entrypoint can start Kafka.
-func (c *Container) writeAdvertised(ctx context.Context) error {
-	advertised := fmt.Sprintf("PLAINTEXT://%s:%s", c.host, c.port)
-	cmd := exec.CommandContext( // #nosec G204
-		ctx,
-		c.tool,
-		"exec", c.id,
-		"/bin/sh", "-c",
-		fmt.Sprintf("printf '%%s' '%s' > %s", advertised, containerAdvertisedFile),
-	)
-	cmd.Stdout = c.outWriter
-	cmd.Stderr = c.errWriter
-	err := cmd.Run()
-	if err != nil {
-		return fmt.Errorf("failed to set Kafka advertised listeners: %w", err)
+// checkRunExit returns an error if the container launcher has already exited. It allows callers that wait for the
+// container to become ready to fail fast instead of waiting for their own timeout when the container can never start,
+// for example because the image can't be pulled or the published port is already in use.
+func (c *Container) checkRunExit() error {
+	select {
+	case <-c.runDone:
+		if c.runErr != nil {
+			return fmt.Errorf("kafka container exited during startup: %w", c.runErr)
+		}
+		return errors.New("kafka container exited during startup")
+	default:
+		return nil
 	}
-	return nil
 }
 
 func (c *Container) ping(ctx context.Context) error {
@@ -325,30 +298,100 @@ func (c *Container) ping(ctx context.Context) error {
 	return nil
 }
 
-// Stop stops the Kafka broker and waits for the container process to exit.
+// Stop stops the Kafka broker and removes the container. Cleanup gets its own bounded budget, so it makes progress
+// even when the context passed by the caller has already expired, and it never waits for the container longer than
+// that budget.
 func (c *Container) Stop(ctx context.Context) error {
-	// Stop the Kafka broker and wait for the foreground run command to exit so that all remaining output is
-	// flushed through the writers.
-	killCmd := exec.CommandContext( // #nosec G204
-		ctx,
-		c.tool,
-		"kill",
-		c.id,
-	)
+	return c.stopRun(ctx)
+}
+
+func (c *Container) stopRun(ctx context.Context) error {
+	if c.runDone == nil {
+		return nil
+	}
+	select {
+	case <-c.runDone:
+		if c.runErr == nil {
+			return nil
+		}
+	default:
+	}
+
+	// Startup may already have timed out. Give cleanup its own budget, including Podman's default stop grace for rm.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
+	defer cancel()
+	killCtx, cancelKill := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelKill()
+	killCmd := exec.CommandContext(killCtx, c.tool, "kill", c.id) // #nosec G204
 	killCmd.Stdout = c.outWriter
 	killCmd.Stderr = c.errWriter
-	err := killCmd.Run()
-	if err != nil {
-		c.logger.ErrorContext(
-			ctx,
-			"Failed to kill Kafka container",
-			slog.Any("error", err),
-		)
+	killCmd.WaitDelay = time.Second
+	killErr := killCmd.Run()
+	if killErr != nil {
+		c.logger.DebugContext(ctx, "Failed to kill Kafka container by name", slog.Any("error", killErr))
 	}
-	if c.runCmd != nil {
-		_ = c.runCmd.Wait()
+
+	var reapErr error
+	select {
+	case <-c.runDone:
+		// ErrWaitDelay means the kill command succeeded but a descendant held an output pipe open.
+		if killErr == nil || errors.Is(killErr, exec.ErrWaitDelay) {
+			return nil
+		}
+	case <-killCtx.Done():
+		// A named kill can miss while run is still creating the container, for example while it pulls the image.
+		// Terminate the launcher itself before removing by name again. Wait for its existing Wait goroutine to reap
+		// it and drain its output.
+		if err := c.runCmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			reapErr = fmt.Errorf("failed to kill Kafka container launcher: %w", err)
+		}
+		reapCtx, cancelReap := context.WithTimeout(ctx, 2*time.Second)
+		select {
+		case <-c.runDone:
+		case <-reapCtx.Done():
+			reapErr = errors.Join(reapErr, fmt.Errorf("waiting for Kafka container launcher: %w", reapCtx.Err()))
+		}
+		cancelReap()
 	}
-	return nil
+
+	return errors.Join(reapErr, c.removeRunContainer(ctx))
+}
+
+func (c *Container) removeRunContainer(ctx context.Context) error {
+	// A daemon can finish an in-flight create after the local launcher has exited. Recheck a missing name briefly.
+	retryUntil := time.Now().Add(2 * time.Second)
+	for {
+		// Force removal also handles containers that never started. Remove their anonymous volumes as run --rm would.
+		var stdout, stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, c.tool, "rm", "-f", "-v", c.id) // #nosec G204
+		cmd.Stdout = io.MultiWriter(c.outWriter, &stdout)
+		cmd.Stderr = io.MultiWriter(c.errWriter, &stderr)
+		cmd.WaitDelay = time.Second
+		err := cmd.Run()
+		if err == nil && stdout.Len() != 0 {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		// Podman and recent Docker print a removed ID or name, and accept a missing name with no output.
+		// Older Docker reports it on stderr. Auto-removal can also be in progress concurrently.
+		diagnostic := stderr.String()
+		missing := err == nil || strings.Contains(diagnostic, "No such container: "+c.id)
+		removing := strings.Contains(diagnostic, "removal of container "+c.id+" is already in progress")
+		if (!missing && !removing) || !time.Now().Before(retryUntil) {
+			if missing {
+				return nil
+			}
+			return fmt.Errorf("failed to remove Kafka container: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // Brokers returns the bootstrap server address advertised to Kafka clients, in host:port form.
@@ -387,14 +430,3 @@ const containerClientPort = "9092"
 
 // containerControllerPort is the KRaft controller port inside the container. It is not published to the host.
 const containerControllerPort = "9093"
-
-// containerAdvertisedFile is the in-container path used to pass the advertised listener address to the entrypoint
-// after the published host port is known.
-const containerAdvertisedFile = "/tmp/osac-advertised-listeners"
-
-// containerWaitScript waits until advertised listeners are written, then starts the Kafka broker. Listeners stay bound
-// to the container ports; only the advertised client address uses the published host port.
-const containerWaitScript = "" +
-	"while [ ! -f " + containerAdvertisedFile + " ]; do sleep 0.1; done; " +
-	"export KAFKA_ADVERTISED_LISTENERS=$(cat " + containerAdvertisedFile + "); " +
-	"exec /etc/kafka/docker/run"

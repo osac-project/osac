@@ -92,6 +92,8 @@ var _ = Describe("Deployed operator networking RBAC (SubjectAccessReview)", Labe
 			osac("fabricdomains", "finalizers", "update"),
 			// The NetworkClass controller reads the registrations in its namespace.
 			permission{group: "", resource: "configmaps", verbs: []string{"get", "list", "watch"}},
+			// The network task engine holds the physical-attachment slot in a Lease.
+			permission{group: "coordination.k8s.io", resource: "leases", verbs: []string{"get", "create", "update"}},
 		)
 		for _, resource := range managed {
 			granted = append(granted,

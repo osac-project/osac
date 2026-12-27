@@ -69,8 +69,8 @@ func ApplyFields(spec proto.Message, fields []string) error {
 			return err
 		}
 
-		if strings.HasPrefix(key, "template_parameters.") {
-			paramName := strings.TrimPrefix(key, "template_parameters.")
+		if after, ok := strings.CutPrefix(key, "template_parameters."); ok {
+			paramName := after
 			if paramName == "" {
 				return fmt.Errorf("invalid --set flag %q: parameter name is empty", field)
 			}
@@ -168,7 +168,7 @@ func ParseSSHKeyFlag(value string) (*publicv1.SecretReference, error) {
 
 	var name, project string
 	var hasName, hasProject bool
-	for _, fragment := range strings.Split(value, ",") {
+	for fragment := range strings.SplitSeq(value, ",") {
 		fragment = strings.TrimSpace(fragment)
 		if fragment == "" {
 			return invalid("empty key/value fragment")

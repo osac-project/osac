@@ -1,3 +1,4 @@
+---
 osac_job_vars:
   resource:
     apiVersion: osac.openshift.io/v1alpha1
@@ -5,7 +6,7 @@ osac_job_vars:
     metadata:
       name: "{{ routing_test_tenant_name }}"
       namespace: osac-system
-      uid: tenant-storage-routing-test
+      uid: "{{ routing_test_tenant_uid }}"
     spec: {}
   storage_tier_definitions:
     - name: fast

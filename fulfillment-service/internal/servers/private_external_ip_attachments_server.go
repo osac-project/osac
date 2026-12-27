@@ -106,7 +106,8 @@ func (b *PrivateExternalIPAttachmentsServerBuilder) Build() (*PrivateExternalIPA
 	externalIPDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIP]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPDao, err := externalIPDaoBuilder.Build()
 	if err != nil {
 		return nil, err
@@ -147,7 +148,8 @@ func (b *PrivateExternalIPAttachmentsServerBuilder) Build() (*PrivateExternalIPA
 	externalIPAttachmentDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPAttachmentDao, err := externalIPAttachmentDaoBuilder.Build()
 	if err != nil {
 		return nil, err
@@ -403,7 +405,7 @@ func (s *PrivateExternalIPAttachmentsServer) Delete(ctx context.Context,
 		return
 	}
 	if deleteAlreadyAccepted(attachment.GetMetadata()) {
-		response = &privatev1.ExternalIPAttachmentsDeleteResponse{}
+		response = &privatev1.ExternalIPAttachmentsDeleteResponse{Object: attachment}
 		return
 	}
 	if isAutomatic(attachment.GetMetadata()) && !auth.IsControllerServiceAccount(ctx) {
@@ -412,9 +414,10 @@ func (s *PrivateExternalIPAttachmentsServer) Delete(ctx context.Context,
 		return
 	}
 
-	err = translateLifecycleError(s.lifecycle.deleteAttachment(ctx, id))
+	deletedAttachment, lifecycleErr := s.lifecycle.deleteAttachment(ctx, id)
+	err = translateLifecycleError(lifecycleErr)
 	if err == nil {
-		response = &privatev1.ExternalIPAttachmentsDeleteResponse{}
+		response = &privatev1.ExternalIPAttachmentsDeleteResponse{Object: deletedAttachment}
 	}
 	return
 }

@@ -27,20 +27,28 @@
       {{ osac_job_vars.resource.metadata.namespace }}
       {%- endif -%}
     tenant_uid: "{{ osac_job_vars.resource.metadata.uid }}"
-    # Overridable so tests can stub out the real Helm install while still
-    # exercising this playbook's own when: gate and vars: mapping, matching
-    # the pattern osac.templates.ocp_virt_vm already uses for its
-    # create_step_* hooks.
-    csi_driver_install_default:
-      name: osac.service.csi_driver_install
-      tasks_from: main.yaml
-
+    # Provisioning target for storage_provider routing, computed once: a Tenant is
+    # the hub (vmaas), a ClusterOrder is a guest cluster (caas). Any other kind is
+    # rejected by the pre_tasks assert below; an unmapped kind also fails the lookup.
+    _storage_provisioning_target: "{{ {'ClusterOrder': 'caas', 'Tenant': 'vmaas'}[osac_job_vars.resource.kind] }}"
+    # The tiers to provision. Narrowed when the VAST NFS install fails.
+    _storage_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+    _vast_nfs_tier_names: >-
+      {{ osac_job_vars.storage_tier_definitions
+         | selectattr('provider', 'defined') | selectattr('provider', 'equalto', 'vast')
+         | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'nfs')
+         | map(attribute='name') | list }}
+    # Mapped once at play level: the fulfillment endpoint/issuer the operator
+    # injects into every storage-dispatch job. The role's fail-fast guard
+    # requires them together; the ClusterOrder path never reaches the role.
+    csi_driver_install_fulfillment_endpoint: "{{ osac_job_vars.fulfillment_endpoint | default('') }}"
+    csi_driver_install_fulfillment_issuer_url: "{{ osac_job_vars.fulfillment_issuer_url | default('') }}"
+    # The platform namespace holding the shared fulfillment credential Secret,
+    # injected by the operator from its own namespace. Defaults to osac.
+    csi_driver_install_fulfillment_credentials_namespace: "{{ osac_job_vars.fulfillment_credentials_namespace | default('osac') }}"
   pre_tasks:
-    - name: Show resource metadata
-      ansible.builtin.debug:
-        var: osac_job_vars.resource.metadata
-
     - name: Validate tenant payload is present
+      tags: [always]
       ansible.builtin.fail:
         msg: "tenant must be provided via osac_job_vars.resource with metadata.name, metadata.namespace, and metadata.uid set"
       when: >-
@@ -52,7 +60,38 @@
         osac_job_vars.resource.metadata.uid is not defined or
         osac_job_vars.resource.metadata.uid | length == 0
 
+    - name: Validate the resource kind is one this playbook can route
+      ansible.builtin.assert:
+        that:
+          - osac_job_vars.resource.kind | default('') in ['Tenant', 'ClusterOrder']
+        fail_msg: >-
+          osac_job_vars.resource.kind must be 'Tenant' (hub storage) or 'ClusterOrder'
+          (guest-cluster storage). Got: {{ osac_job_vars.resource.kind | default('') | to_json }}
+
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: "{{ osac_job_vars.resource.kind }}"
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+
+    - name: Verify the Tenant is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: Tenant
+        osac_provisioning_resource: "{{ osac_storage_tenant }}"
+      when: osac_job_vars.resource.kind == 'ClusterOrder'
+
+    - name: Show resource metadata
+      tags: [always]
+      ansible.builtin.debug:
+        var: osac_job_vars.resource.metadata
+
     - name: Validate storage_tier_definitions is a non-empty array in the EDA event
+      tags: [always]
       ansible.builtin.fail:
         msg: >-
           osac_job_vars.storage_tier_definitions must be a non-empty array, populated
@@ -66,6 +105,7 @@
         osac_job_vars.storage_tier_definitions | length == 0
 
     - name: Write admin_kubeconfig to temporary file when provided
+      tags: [always]
       when: >-
         osac_job_vars.admin_kubeconfig is defined and
         osac_job_vars.admin_kubeconfig | length > 0
@@ -76,6 +116,7 @@
         _remote_kubeconfig_insecure: true
 
     - name: Use the ClusterOrder admin kubeconfig for storage class operations
+      tags: [always]
       ansible.builtin.set_fact:
         _storage_target_kubeconfig: "{{ _remote_kubeconfig }}"
         _storage_target_kubeconfig_insecure: true
@@ -84,12 +125,16 @@
         - _remote_kubeconfig is defined
 
     - name: Get configured remote cluster kubeconfig for Tenant storage
+      tags: [always]
       ansible.builtin.include_role:
         name: osac.service.common
         tasks_from: get_remote_cluster_kubeconfig.yaml
+        apply:
+          tags: [always]
       when: osac_job_vars.resource.kind == 'Tenant'
 
     - name: Set Tenant storage target kubeconfig when configured
+      tags: [always]
       ansible.builtin.set_fact:
         _storage_target_kubeconfig: "{{ remote_cluster_kubeconfig }}"
       when:
@@ -97,6 +142,7 @@
         - remote_cluster_kubeconfig is defined
 
     - name: Fail when guest-cluster storage is requested without admin_kubeconfig
+      tags: [always]
       ansible.builtin.fail:
         msg: >-
           admin_kubeconfig is required in the job vars for ClusterOrder
@@ -108,65 +154,100 @@
         (_remote_kubeconfig is not defined or _remote_kubeconfig | length == 0)
 
   tasks:
-    # Hub (VMaaS) only -- osac.service.csi_driver_install always targets the AAP
-    # execution environment's default kubeconfig context (the hub), never
-    # _remote_kubeconfig. Skipping for ClusterOrder (CaaS) avoids installing the
-    # OSAC CSI driver on a tenant's guest cluster, which is out of scope here.
-    #
-    # HUB vs. GUEST-CLUSTER TARGETING:
-    # This playbook is invoked for two distinct targets:
-    # 1. Hub cluster storage (kind == 'Tenant') via handleClusterStorageProvisioning.
-    # 2. Tenant guest cluster storage / CaaS (kind == 'ClusterOrder') via handleCaaSUpdate.
-    #
-    # csi_driver_install deploys to the HUB cluster using the default hub kubeconfig
-    # context. It must run ONLY for the Tenant (hub) case and NEVER for ClusterOrder
-    # (guest-cluster) cases, where guest-cluster CSI driver installation is handled
-    # directly on the remote cluster via osac.templates.osac_csi_driver (OSAC-3291).
-    #
-    # This playbook's own task order does NOT guarantee the vendor controller
-    # Service csi_driver_install's pre-block fail-fast requires already exists
-    # -- this is Stage 2 (ensure_storage_class), which never calls
-    # ensure_csi_backends.yaml. Safety here comes from an external invariant
-    # this file cannot enforce or verify: osac-operator's storage_controller.go
-    # handleBackendReadiness blocks Stage 2 from running until Stage 1
-    # (playbook_osac_create_tenant_storage_backend.yml's setup dispatch) has
-    # gone green for this tenant. A future change to that controller's
-    # Stage-gating logic could silently break this precondition. That
-    # cross-repo Stage-gating contract is verified in osac-operator's
-    # internal/controller/storage_controller_test.go ("Stage 1: Backend
-    # provisioning" and "Stage 2: Cluster storage provisioning" contexts),
-    # which drive handleBackendReadiness against a real envtest control plane.
-    # The role may install the CSI Helm release, create an opt-in local-tier
-    # StorageClass, or both. Each operation has an independent flag; the CSI
-    # role remains limited to Tenant (hub) dispatches.
+    # Tenant storage uses the selected VMaaS target resolved above. ClusterOrder
+    # storage is the CaaS guest-cluster path: the CSI install job puts the OSAC CSI
+    # driver on the guest, and this job adds what its VAST NFS tiers need (below).
+    - name: Ensure provider-native CSI drivers on the selected VMaaS cluster
+      tags: [provider_csi_driver_install]
+      when: osac_job_vars.resource.kind == 'Tenant'
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+        apply:
+          tags: [provider_csi_driver_install]
+      vars:
+        storage_provider_action: ensure_csi_driver
+        storage_provider_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+        storage_provider_target_kubeconfig: "{{ _storage_target_kubeconfig | default(omit) }}"
+        storage_provider_target_kubeconfig_insecure: "{{ _storage_target_kubeconfig_insecure | default(false) }}"
+
+    # The integration harness may supply a replacement installer. Its process
+    # environment gate defaults to false and run_tests.sh opts in locally.
+    # The optional OSAC CSI role uses the AAP execution environment's default
+    # context, so keep it separate from native provider driver setup and never
+    # invoke it for ClusterOrder guest-cluster storage.
     - name: Install OSAC CSI driver or create local-tier StorageClasses on the hub
       when:
         - >-
           (csi_driver_install_enabled | default(false) | bool) or
           (csi_driver_install_lvms_storage_class_enabled | default(false) | bool)
         - osac_job_vars.resource.kind == 'Tenant'
-      ansible.builtin.include_role:
-        name: "{{ (csi_driver_install_override | default(csi_driver_install_default)).name }}"
-        tasks_from: "{{ (csi_driver_install_override | default(csi_driver_install_default)).tasks_from }}"
-      vars:
-        csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+      block:
+        - name: Resolve the CSI installer target
+          ansible.builtin.include_role:
+            name: osac.service.csi_driver_install
+            tasks_from: select_csi_install_target.yaml
+          vars:
+            csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+
+        - name: Install the configured CSI driver override
+          when:
+            - lookup('env', 'OSAC_AAP_ENABLE_TEST_INSTALL_OVERRIDES', default='false') | bool
+            - csi_driver_install_override is defined
+          ansible.builtin.include_role:
+            name: "{{ csi_driver_install_override.name }}"
+            tasks_from: "{{ csi_driver_install_override.tasks_from }}"
+          vars:
+            csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+
+        - name: Install the production OSAC CSI driver role
+          when: >-
+            not (lookup('env', 'OSAC_AAP_ENABLE_TEST_INSTALL_OVERRIDES', default='false') | bool
+                 and csi_driver_install_override is defined)
+          ansible.builtin.include_role:
+            name: osac.service.csi_driver_install
+            tasks_from: main.yaml
+          vars:
+            csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+
+    # A failure here must not stop the cluster's other tiers: they are provisioned
+    # below without the VAST NFS tiers, and the job fails at the end.
+    - name: Add the VAST NFS controller and node plugin for a guest cluster
+      when:
+        - osac_job_vars.resource.kind == 'ClusterOrder'
+        - _vast_nfs_tier_names | length > 0
+      block:
+        - name: Install the VAST NFS components
+          ansible.builtin.include_role:
+            name: osac.service.cluster_csi_install
+            tasks_from: vast_nfs.yaml
+          vars:
+            cluster_csi_install_guest_kubeconfig: "{{ _storage_target_kubeconfig }}"
+      rescue:
+        - name: Leave the VAST NFS tiers out after a failed install
+          ansible.builtin.set_fact:
+            _vast_nfs_install_error: "{{ ansible_failed_result.msg | default('unknown error', true) }}"
+            _storage_tiers: >-
+              {{ osac_job_vars.storage_tier_definitions
+                 | rejectattr('name', 'in', _vast_nfs_tier_names) | list }}
 
     # Keep the provider dispatch even when the CSI role created the LVMS class:
     # it provisions network classes and publishes the common class-name output.
     # The LVMS ensure task checks the tenant-managed class name and creates only
     # missing classes, so it leaves the CSI provisioner intact for an opted-in tier.
     - name: Provision StorageClasses for all configured tiers
+      when: _storage_tiers | length > 0
       block:
         - name: Create StorageClasses on target cluster
           ansible.builtin.include_role:
             name: osac.service.storage_provider
           vars:
             storage_provider_action: ensure_storage_class
-            storage_provider_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+            storage_provider_tiers: "{{ _storage_tiers }}"
             storage_provider_backend_connections: "{{ osac_job_vars.storage_backend_connections | default({}) }}"
             storage_provider_block_encryption_passphrase: "{{ osac_job_vars.resource.spec.blockEncryptionPassphrase | default('') }}"
             storage_provider_target_kubeconfig: "{{ _storage_target_kubeconfig | default(omit) }}"
             storage_provider_target_kubeconfig_insecure: "{{ _storage_target_kubeconfig_insecure | default(false) }}"
+            storage_provider_provisioning_target: "{{ _storage_provisioning_target }}"
       rescue:
         - name: Warn about StorageClass creation failure
           ansible.builtin.debug:
@@ -179,8 +260,16 @@
             name: osac.service.storage_provider
           vars:
             storage_provider_action: ensure_storage_class
-            storage_provider_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+            storage_provider_tiers: "{{ _storage_tiers }}"
             storage_provider_backend_connections: "{{ osac_job_vars.storage_backend_connections | default({}) }}"
             storage_provider_block_encryption_passphrase: "{{ osac_job_vars.resource.spec.blockEncryptionPassphrase | default('') }}"
             storage_provider_target_kubeconfig: "{{ _storage_target_kubeconfig | default(omit) }}"
             storage_provider_target_kubeconfig_insecure: "{{ _storage_target_kubeconfig_insecure | default(false) }}"
+            storage_provider_provisioning_target: "{{ _storage_provisioning_target }}"
+
+    - name: Fail when the VAST NFS components were not installed
+      when: _vast_nfs_install_error is defined
+      ansible.builtin.fail:
+        msg: >-
+          The VAST NFS components could not be installed, so these tiers have no
+          StorageClass: {{ _vast_nfs_tier_names | join(', ') }}. {{ _vast_nfs_install_error }}

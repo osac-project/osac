@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 from datetime import UTC, datetime
 from decimal import Decimal
+from http.client import RemoteDisconnected
 
 import pytest
 
@@ -19,7 +20,7 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, parse_time
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import StuckState, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.sanity
@@ -101,14 +102,22 @@ def test_compute_instance_restart(
             micros = (delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds
             return Decimal(micros) / Decimal(1_000_000)
 
-        def net_intervals() -> list[tuple[datetime, datetime, Decimal]]:
+        last_disconnect: RemoteDisconnected | None = None
+
+        def net_intervals() -> list[tuple[datetime, datetime, Decimal]] | None:
+            nonlocal last_disconnect
+            last_disconnect = None
+            try:
+                events = metering.get_all_events(HEARTBEAT_TYPE, uuid)
+            except RemoteDisconnected as exc:
+                # OSAC-8932: a missed read after the HTTP retries needs another poll.
+                last_disconnect = exc
+                return None
             # Collapse signed heartbeats: a round that ran before the restart was
             # folded bills past it and its correction cancels the tail.
             rates = [
                 (start, end, quantity / interval_seconds(start, end))
-                for start, end, quantity in (
-                    usage_interval(event) for event in metering.get_all_events(HEARTBEAT_TYPE, uuid)
-                )
+                for start, end, quantity in (usage_interval(event) for event in events)
             ]
             boundaries = sorted({moment for start, end, _ in rates for moment in (start, end)})
             intervals: list[tuple[datetime, datetime, Decimal]] = []
@@ -124,17 +133,26 @@ def test_compute_instance_restart(
                     intervals.append((start, end, quantity))
             return intervals
 
-        intervals = poll_until(
-            fn=net_intervals,
-            until=lambda found: (
-                sum(1 for previous, following in itertools.pairwise(found) if following[0] > previous[1]) >= 1
-            ),
-            retries=45,
-            delay=10,
-            description=f"the billed span of {uuid} to cross the restart",
-            resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-            resource_id=uuid,
-        )
+        try:
+            intervals = poll_until(
+                fn=net_intervals,
+                until=lambda found: (
+                    found is not None
+                    and sum(1 for previous, following in itertools.pairwise(found) if following[0] > previous[1]) >= 1
+                ),
+                retries=45,
+                delay=10,
+                description=f"the billed span of {uuid} to cross the restart",
+                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+                resource_id=uuid,
+            )
+        except StuckState as exc:
+            if last_disconnect is not None:
+                raise StuckState(
+                    exc.description, exc.last_value, exc.elapsed_s, "RemoteDisconnected while reading metering events"
+                ) from last_disconnect
+            raise
+        assert intervals is not None
         for start, end, quantity in intervals:
             assert quantity == interval_seconds(start, end), (
                 f"net interval {start}..{end} bills {quantity}, not its exact length"

@@ -33,6 +33,12 @@ type Subject struct {
 	Tenants          collections.Set[string]
 }
 
+// RoleKey identifies a canonical Role and the tenant that owns it.
+type RoleKey struct {
+	ID     string
+	Tenant string
+}
+
 // BindingGrant records the binding and Role that supplied a tenant's methods.
 type BindingGrant struct {
 	BindingID  string
@@ -101,12 +107,9 @@ func (r *Resolver) Resolve(ctx context.Context, tenant string, subject Subject) 
 		}
 		expanded, known := roleMethods[binding.RoleID]
 		if !known {
-			for _, rule := range binding.Rules {
-				values, err := r.catalog.Expand(rule.GetService(), rule.GetMethods())
-				if err != nil {
-					return nil, fmt.Errorf("expand Role %q: %w", binding.RoleID, err)
-				}
-				expanded = append(expanded, values...)
+			expanded, err = ExpandPermissionRules(r.catalog, binding.Rules)
+			if err != nil {
+				return nil, fmt.Errorf("expand Role %q: %w", binding.RoleID, err)
 			}
 			roleMethods[binding.RoleID] = expanded
 		}
@@ -120,4 +123,19 @@ func (r *Resolver) Resolve(ctx context.Context, tenant string, subject Subject) 
 	}
 	grants.Methods = slices.Sorted(maps.Keys(methods))
 	return grants, nil
+}
+
+// ExpandPermissionRules validates the stored rules and returns their cataloged RPC methods.
+func ExpandPermissionRules(permissionCatalog *catalog.Catalog, rules []*privatev1.PermissionRule) ([]string, error) {
+	methods := make(map[string]struct{})
+	for _, rule := range rules {
+		expanded, err := permissionCatalog.Expand(rule.GetService(), rule.GetMethods())
+		if err != nil {
+			return nil, err
+		}
+		for _, method := range expanded {
+			methods[method] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(methods)), nil
 }

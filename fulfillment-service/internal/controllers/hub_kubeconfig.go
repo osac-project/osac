@@ -15,10 +15,46 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// ErrUnsafeHubKubeconfig reports credential sources that cannot be used
+// inside a Fulfillment service process.
+var ErrUnsafeHubKubeconfig = errors.New("hub kubeconfig must use embedded credentials without credential helpers or local files")
+
+// ParseHubRESTConfig rejects local files and credential helpers before
+// client-go builds a REST config, which can read a token file immediately.
+func ParseHubRESTConfig(kubeconfig []byte) (*rest.Config, error) {
+	raw, err := clientcmd.Load(kubeconfig)
+	if err != nil {
+		return nil, errors.New("invalid hub kubeconfig")
+	}
+	for _, user := range raw.AuthInfos {
+		if user != nil && (user.Exec != nil || user.AuthProvider != nil || user.TokenFile != "" ||
+			user.ClientCertificate != "" || user.ClientKey != "") {
+			return nil, ErrUnsafeHubKubeconfig
+		}
+	}
+	for _, cluster := range raw.Clusters {
+		if cluster != nil && cluster.CertificateAuthority != "" {
+			return nil, ErrUnsafeHubKubeconfig
+		}
+	}
+	if raw.Contexts[raw.CurrentContext] == nil {
+		return nil, errors.New("hub kubeconfig has no current context")
+	}
+	config, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
+	if err != nil {
+		return nil, errors.New("invalid hub kubeconfig")
+	}
+	return config, nil
+}
 
 // HubKubeconfigSecretKey is the Secret data key that holds a kubeconfig document.
 const HubKubeconfigSecretKey = "kubeconfig"

@@ -34,7 +34,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/utils/ptr"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
@@ -59,6 +61,8 @@ const ndTimeout = 2 * time.Minute
 
 // ndPoll is the polling interval of the Eventually checks of the networking design specs.
 const ndPoll = 500 * time.Millisecond
+
+const ndListPageSize = int32(100)
 
 // ndClients holds the clients of the networking design specs: private clients with the administrator identity and
 // public clients with the identity of the regular test user, which belongs to the tenant usersGroup.
@@ -487,8 +491,8 @@ func ndCreateSecurityGroup(ctx context.Context, c ndClients, tenant, virtualNetw
 	return object
 }
 
-// ndSetSecurityGroupStatus waits until the controller placed the SecurityGroup, then writes its state and message
-// through the private API, as the operator's feedback controller does.
+// ndSetSecurityGroupStatus waits until the controller placed the SecurityGroup, then writes its state, message and
+// READY condition through the private API, as the operator's feedback controller does.
 func ndSetSecurityGroupStatus(ctx context.Context, c ndClients, id string, state privatev1.SecurityGroupState,
 	message string) {
 	GinkgoHelper()
@@ -513,10 +517,33 @@ func ndSetSecurityGroupStatus(ctx context.Context, c ndClients, id string, state
 		} else {
 			object.GetStatus().SetMessage(message)
 		}
+		conditionStatus := privatev1.ConditionStatus_CONDITION_STATUS_FALSE
+		reason := "Progressing"
+		switch state {
+		case privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY:
+			conditionStatus = privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+			reason = "Succeeded"
+			if message == "Updating" {
+				reason = "Updating"
+			}
+		case privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED:
+			reason = "Failed"
+		}
+		object.GetStatus().SetConditions([]*privatev1.SecurityGroupCondition{
+			privatev1.SecurityGroupCondition_builder{
+				Type:               privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+				Status:             conditionStatus,
+				LastTransitionTime: timestamppb.Now(),
+				Reason:             ptr.To(reason),
+				Message:            ptr.To(message),
+			}.Build(),
+		})
 		_, err = c.securityGroups.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{
-			Object:     object,
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.message"}},
-			Lock:       true,
+			Object: object,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"status.state", "status.message", "status.conditions"},
+			},
+			Lock: true,
 		}.Build())
 		return err
 	})
@@ -528,6 +555,16 @@ func ndSetSecurityGroupStatus(ctx context.Context, c ndClients, id string, state
 		g.Expect(response.GetObject().GetStatus().GetMessage()).To(Equal(message), "SecurityGroup %s: %s", id,
 			ndText(response.GetObject()))
 	}, ndTimeout, ndPoll).Should(Succeed())
+}
+
+// ndSecurityGroupReadyCondition returns the READY condition of a SecurityGroup status, or nil.
+func ndSecurityGroupReadyCondition(status *privatev1.SecurityGroupStatus) *privatev1.SecurityGroupCondition {
+	for _, condition := range status.GetConditions() {
+		if condition.GetType() == privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY {
+			return condition
+		}
+	}
+	return nil
 }
 
 // ndReadySecurityGroup creates a SecurityGroup and reports it READY.
@@ -561,6 +598,78 @@ func ndCreatePool(ctx context.Context, c ndClients, cidr string) *privatev1.Exte
 		Expect(cleanupExternalIPPoolFixture(cleanupCtx, c.pools, id)).To(Succeed())
 	})
 	return object
+}
+
+// cleanupExternalIPsForPool prevents provider-enabled default networking from keeping a test pool alive.
+func cleanupExternalIPsForPool(ctx context.Context, c ndClients, poolID string) error {
+	ndSetPoolState(ctx, c, poolID, privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_PENDING)
+
+	ips, err := listAllExternalIPs(ctx, c.externalIPs)
+	if err != nil {
+		return fmt.Errorf("failed to list ExternalIPs for pool %s: %w", poolID, err)
+	}
+	gateways, err := listAllNATGateways(ctx, c.natGateways)
+	if err != nil {
+		return fmt.Errorf("failed to list NATGateways for pool %s: %w", poolID, err)
+	}
+	adminPublicNATGateways := publicv1.NewNATGatewaysClient(tool.ExternalView().AdminConn())
+	for _, externalIP := range ips {
+		if externalIP.GetSpec().GetPool().GetId() != poolID {
+			continue
+		}
+		for _, gateway := range gateways {
+			if gateway.GetSpec().GetExternalIp().GetId() != externalIP.GetId() {
+				continue
+			}
+			if err := cleanupNATGatewayFixture(ctx, adminPublicNATGateways, c.natGateways, gateway.GetId()); err != nil {
+				return fmt.Errorf("failed to cleanup NATGateway %s: %w", gateway.GetId(), err)
+			}
+		}
+		if err := cleanupExternalIPFixture(ctx, c.externalIPs, externalIP.GetId()); err != nil {
+			return fmt.Errorf("failed to cleanup ExternalIP %s: %w", externalIP.GetId(), err)
+		}
+	}
+	return nil
+}
+
+func listAllExternalIPs(ctx context.Context, client privatev1.ExternalIPsClient) ([]*privatev1.ExternalIP, error) {
+	var items []*privatev1.ExternalIP
+	offset := int32(0)
+	limit := ndListPageSize
+	for {
+		response, err := client.List(ctx, privatev1.ExternalIPsListRequest_builder{
+			Offset: &offset,
+			Limit:  &limit,
+		}.Build())
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, response.GetItems()...)
+		offset += response.GetSize()
+		if response.GetSize() == 0 || offset >= response.GetTotal() {
+			return items, nil
+		}
+	}
+}
+
+func listAllNATGateways(ctx context.Context, client privatev1.NATGatewaysClient) ([]*privatev1.NATGateway, error) {
+	var items []*privatev1.NATGateway
+	offset := int32(0)
+	limit := ndListPageSize
+	for {
+		response, err := client.List(ctx, privatev1.NATGatewaysListRequest_builder{
+			Offset: &offset,
+			Limit:  &limit,
+		}.Build())
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, response.GetItems()...)
+		offset += response.GetSize()
+		if response.GetSize() == 0 || offset >= response.GetTotal() {
+			return items, nil
+		}
+	}
 }
 
 // ndSetPoolState waits until the controller placed the pool, then writes its state through the private API.

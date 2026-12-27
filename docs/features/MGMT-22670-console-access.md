@@ -26,6 +26,26 @@ Console access is built into the Fulfillment Service — there are no additional
 services to deploy. However, several configuration items must be in place for
 it to work correctly.
 
+### Ingress (driver-dependent)
+
+With the default **envoy** driver, the bundled proxy in front of the
+Fulfillment Service's gRPC server applies a default request timeout to
+all routes. Console sessions are long-lived streaming connections that
+would be terminated by this timeout.
+
+With the **gatewayapi** driver, the equivalent is pinned by the
+HTTPRoutes: the `ConsoleProxy/Connect` gRPC method and the
+`/api/fulfillment/v1/console_sessions/connect` REST path are
+**Exact-match routes with no request timeout**, so the stream cannot
+inherit the 300-second unary bound. One protocol constraint to know:
+the WebSocket endpoint is HTTP/1.1-only — an HTTP/2 request to it is
+answered `426 Upgrade Required` (browsers and `wss://` clients use 1.1
+automatically; manual probes need `--http1.1`). The console proxy
+validates tickets as JWE+JWS and rejects everything else: without a
+ticket the handshake is refused before upgrade (403), and a Keycloak
+JWT passes the upgrade but is closed with WebSocket status 3000
+(unauthorized).
+
 ### Envoy Ingress Proxy
 
 The Envoy ingress proxy that sits in front of the Fulfillment Service's gRPC

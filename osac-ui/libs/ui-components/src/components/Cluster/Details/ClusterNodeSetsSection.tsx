@@ -45,7 +45,7 @@ const ClusterNodeSetsSection = ({ cluster }: ClusterNodeSetsSectionProps) => {
                 <DescriptionListDescription>
                   {t('{{hostType}}-{{count}} Nodes-{{version}}', {
                     replace: {
-                      hostType: displayValue(nodeSet.baremetalInstanceType?.name),
+                      hostType: displayValue(nodeSet.worker.value?.instanceType?.name),
                       count: nodeSet.size ?? '—',
                       version: displayValue(cluster.status?.nodeSets[name]?.observedVersion),
                     },

@@ -35,10 +35,15 @@ const tenantSession = { role: 'tenant-user' as const };
 
 const instance = {
   id: 'bmi-1',
-  metadata: { name: 'worker-01', project: 'default' },
+  metadata: { name: 'worker-01', tenant: 'tenant-a', project: 'default' },
   spec: {
-    catalogItem: { id: 'catalog-1', name: 'RHEL 9 bare metal', project: 'default', shared: false },
-    instanceType: { id: 'gpu-large', name: 'gpu-large', project: 'default', shared: false },
+    catalogItem: {
+      id: 'catalog-1',
+      name: 'RHEL 9 bare metal',
+      tenant: 'tenant-a',
+      project: 'default',
+    },
+    instanceType: { id: 'gpu-large', name: 'gpu-large', tenant: 'tenant-a', project: 'default' },
     diskImage: { id: 'disk-rhel', name: 'RHEL 9.4' },
     runStrategy: BareMetalInstanceRunStrategy.ALWAYS,
     restartTrigger: 0n,
@@ -98,7 +103,7 @@ const createTransport = (items = [instance, fedoraInstance]) => {
             return { items: [], total: items.length };
           }
           instanceListFilter = req.filter;
-          return { items, total: items.length };
+          return { items: req.filter ? [] : items, total: items.length };
         },
         get: ({ id }) => ({ object: items.find((item) => item.id === id) ?? instance }),
       });
@@ -149,10 +154,10 @@ describe('BareMetalListPage', () => {
       expect(screen.getByRole('link', { name: 'worker-01' })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'Disk image filter by All disk images' }));
-    await user.click(screen.getByRole('option', { name: 'RHEL 9.4' }));
+    await user.click(screen.getByRole('button', { name: 'Disk image' }));
+    await user.click(screen.getByRole('checkbox', { name: 'RHEL 9.4' }));
 
-    const expected = buildBareMetalListFilter({ diskImage: 'RHEL 9.4' });
+    const expected = buildBareMetalListFilter(undefined, { diskImages: ['RHEL 9.4'] });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -170,10 +175,10 @@ describe('BareMetalListPage', () => {
       expect(screen.getByRole('link', { name: 'worker-01' })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'Filter bare metal by instance type' }));
-    await user.click(screen.getByRole('option', { name: 'gpu-large' }));
+    await user.click(screen.getByRole('button', { name: 'Instance type' }));
+    await user.click(screen.getByRole('checkbox', { name: 'gpu-large' }));
 
-    const expected = buildBareMetalListFilter({ instanceType: 'gpu-large' });
+    const expected = buildBareMetalListFilter(undefined, { instanceTypes: ['gpu-large'] });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -191,10 +196,10 @@ describe('BareMetalListPage', () => {
       expect(screen.getByRole('link', { name: 'worker-01' })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'Filter bare metal by power state' }));
-    await user.click(screen.getByRole('option', { name: 'Stopped' }));
+    await user.click(screen.getByRole('button', { name: 'Power state' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Stopped' }));
 
-    const expected = buildBareMetalListFilter({ powerState: 'stopped' });
+    const expected = buildBareMetalListFilter(undefined, { powerStates: ['stopped'] });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -213,11 +218,11 @@ describe('BareMetalListPage', () => {
     });
 
     const searchInput = screen.getByRole('textbox', {
-      name: 'Filter bare metal instances by name',
+      name: 'Search by name',
     });
     await user.type(searchInput, 'worker-02');
 
-    const expected = buildBareMetalListFilter({ search: 'worker-02' });
+    const expected = buildBareMetalListFilter(undefined, { search: 'worker-02' });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -233,24 +238,31 @@ describe('BareMetalListPage', () => {
     });
 
     await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Search by name' })).toHaveValue(
+        'no-such-instance',
+      );
+      expect(screen.getByRole('button', { name: /^Project/ })).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
       expect(
-        screen.getByRole('textbox', { name: 'Filter bare metal instances by name' }),
-      ).toHaveValue('no-such-instance');
-      expect(screen.getByRole('button', { name: /Project:\s*my-project/ })).toBeInTheDocument();
+        screen.getByRole('heading', {
+          name: 'No bare metal instances match your filters',
+          level: 2,
+        }),
+      ).toBeInTheDocument();
     });
 
     const clearFiltersButtons = await screen.findAllByRole('button', { name: 'Clear all filters' });
     await user.click(clearFiltersButtons[0]);
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('textbox', { name: 'Filter bare metal instances by name' }),
-      ).toHaveValue('');
+      expect(screen.getByRole('textbox', { name: 'Search by name' })).toHaveValue('');
     });
     await waitFor(() => {
       expect(getInstanceListFilter()).toBeUndefined();
     });
 
-    expect(screen.getByRole('button', { name: /Project:\s*All projects/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
   });
 });

@@ -62,7 +62,7 @@ func TestKinds(t *testing.T) {
 				{Path: "spec.node_sets", Creates: &Creates{
 					Kind:       "BareMetalInstance",
 					CountField: "size",
-					Set:        map[string]string{"spec.instance_type": "baremetal_instance_type"},
+					Set:        map[string]string{"spec.instance_type": "bare_metal.instance_type"},
 				}},
 			},
 		},
@@ -87,6 +87,7 @@ func TestKinds(t *testing.T) {
 					},
 				}},
 				{Path: "spec.instance_type", Through: "InstanceType", LargerOf: "status.instance_type"},
+				{Path: "status.cluster", CreatedFor: &CreatedFor{Parent: "Cluster"}},
 			},
 		},
 		{
@@ -153,12 +154,12 @@ func TestKindsRejectsUnlistedKind(t *testing.T) {
 			})
 		}
 		file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-			Name:    proto.String("osac/private/v1/unlisted_registry_test.proto"),
-			Package: proto.String("osac.private.v1"),
-			Syntax:  proto.String("proto3"),
+			Name:    new("osac/private/v1/unlisted_registry_test.proto"),
+			Package: new("osac.private.v1"),
+			Syntax:  new("proto3"),
 			MessageType: []*descriptorpb.DescriptorProto{
 				{
-					Name: proto.String("RatedResource"),
+					Name: new("RatedResource"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("metadata", 2, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
@@ -170,18 +171,18 @@ func TestKindsRejectsUnlistedKind(t *testing.T) {
 					},
 				},
 				{
-					Name: proto.String("RatedResourceMetadata"),
+					Name: new("RatedResourceMetadata"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("name", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 					},
 				},
 				{
-					Name: proto.String("RatedResourceSpec"),
+					Name: new("RatedResourceSpec"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("count", 1, descriptorpb.FieldDescriptorProto_TYPE_INT32, "", options),
 					},
 				},
-				{Name: proto.String("RatedResourceStatus")},
+				{Name: new("RatedResourceStatus")},
 			},
 		}, nil)
 		if err != nil {
@@ -209,10 +210,11 @@ func TestKindsRejectsUnlistedKind(t *testing.T) {
 }
 
 // fakeTypes resolves types by kind and name, standing in for the database lookup
-// enforcement will wire.
+// enforcement will wire. It ignores the reference's tenant and project selectors: the
+// fakes hold one row per kind and name.
 type fakeTypes map[string]protoreflect.Message
 
-func (f fakeTypes) Type(kind, name string) protoreflect.Message {
+func (f fakeTypes) Type(kind, name, tenant, project string) protoreflect.Message {
 	return f[kind+"/"+name]
 }
 
@@ -230,6 +232,15 @@ func assertDimensions(t *testing.T, quote Quote, expected map[string]int64) {
 	t.Helper()
 	if !reflect.DeepEqual(quote.Dimensions, expected) {
 		t.Fatalf("the price doesn't match:\nexpected: %#v\nactual:   %#v", expected, quote.Dimensions)
+	}
+}
+
+// assertSources fails the test unless the quote's sources of one dimension match exactly.
+func assertSources(t *testing.T, quote Quote, dimension string, expected []string) {
+	t.Helper()
+	if !reflect.DeepEqual(quote.Sources[dimension], expected) {
+		t.Fatalf("the sources of '%s' don't match:\nexpected: %#v\nactual:   %#v",
+			dimension, expected, quote.Sources[dimension])
 	}
 }
 
@@ -253,7 +264,7 @@ func instanceType(name string, vcpus, memoryGib int32, gpu *privatev1.GpuSpec) *
 
 func disk(sizeGib int32, tier string) *privatev1.ComputeInstanceDisk {
 	return &privatev1.ComputeInstanceDisk{
-		SizeGib:     proto.Int32(sizeGib),
+		SizeGib:     new(sizeGib),
 		StorageTier: &privatev1.StorageTierReference{Name: tier},
 	}
 }
@@ -270,7 +281,7 @@ func TestPriceComputeInstance(t *testing.T) {
 			BootDisk:                 disk(100, "fast"),
 			AdditionalDisks:          &privatev1.ComputeInstanceDiskList{Items: []*privatev1.ComputeInstanceDisk{disk(50, "fast"), disk(200, "archive")}},
 			InstanceType:             &privatev1.InstanceTypeReference{Name: "gpu-2"},
-			AutoExternalIpAttachment: proto.Bool(true),
+			AutoExternalIpAttachment: new(true),
 		},
 	}
 
@@ -305,6 +316,9 @@ func TestPriceComputeInstance(t *testing.T) {
 	if len(plannedOf(quote, "ExternalIP")) != 1 {
 		t.Fatalf("expected 1 planned external IP, got %d", len(plannedOf(quote, "ExternalIP")))
 	}
+	assertSources(t, quote, "compute.vcpus", []string{"spec.instance_type"})
+	assertSources(t, quote, "storage.volumes", []string{"spec.additional_disks", "spec.boot_disk"})
+	assertSources(t, quote, "network.external_ips", []string{"spec.auto_external_ip_attachment"})
 }
 
 // TestPriceCluster prices a cluster: one control plane, as many hosts of the node set's
@@ -322,11 +336,11 @@ func TestPriceCluster(t *testing.T) {
 		Spec: &privatev1.ClusterSpec{
 			NodeSets: map[string]*privatev1.ClusterNodeSet{
 				"compute": {
-					Size:                  proto.Int32(3),
-					BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"},
+					Size:   proto.Int32(3),
+					Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"}}.Build()},
 				},
 			},
-			AutoExternalIpAttachment: proto.Bool(true),
+			AutoExternalIpAttachment: new(true),
 		},
 	}
 
@@ -347,6 +361,8 @@ func TestPriceCluster(t *testing.T) {
 	if len(addresses) != 1 || addresses[0].Count != 2 {
 		t.Fatalf("expected 1 planned address entry standing for 2 addresses, got %#v", addresses)
 	}
+	assertSources(t, quote, "bare_metal.instances.metal-1tb", []string{"spec.node_sets.compute"})
+	assertSources(t, quote, "caas.control_planes", []string{"Cluster"})
 
 	// An installation with provider networking disabled never creates the automatic
 	// addresses, so the option drops them from the quote:
@@ -375,7 +391,7 @@ func TestPriceBareMetalInstance(t *testing.T) {
 	instance := &privatev1.BareMetalInstance{
 		Spec: &privatev1.BareMetalInstanceSpec{
 			InstanceType:             &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"},
-			AutoExternalIpAttachment: proto.Bool(true),
+			AutoExternalIpAttachment: new(true),
 		},
 	}
 
@@ -594,8 +610,8 @@ func TestPriceReferencesById(t *testing.T) {
 			Spec: &privatev1.ClusterSpec{
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"compute": {
-						Size:                  proto.Int32(2),
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Id: "host-id"},
+						Size:   proto.Int32(2),
+						Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Id: "host-id"}}.Build()},
 					},
 				},
 			},
@@ -703,8 +719,8 @@ func TestPriceLargeNodeSet(t *testing.T) {
 		Spec: &privatev1.ClusterSpec{
 			NodeSets: map[string]*privatev1.ClusterNodeSet{
 				"compute": {
-					Size:                  proto.Int32(1000000),
-					BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"},
+					Size:   proto.Int32(1000000),
+					Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"}}.Build()},
 				},
 			},
 		},
@@ -721,38 +737,6 @@ func TestPriceLargeNodeSet(t *testing.T) {
 	hosts := plannedOf(quote, "BareMetalInstance")
 	if len(hosts) != 1 || hosts[0].Count != 1000000 {
 		t.Fatalf("expected 1 planned host entry standing for 1000000 hosts, got %#v", hosts)
-	}
-}
-
-// TestLinks pins the created_for link descriptors the usage query counts by. The query
-// trusts a link only when the linked resource's creator is `system`; that gate is the
-// query's rule, and the descriptors here are what it consumes.
-func TestLinks(t *testing.T) {
-	links, err := Links()
-	if err != nil {
-		t.Fatalf("failed to load the quota links: %v", err)
-	}
-
-	expected := []Link{
-		{
-			Kind:   "BareMetalInstance",
-			Parent: "Cluster",
-			Field:  "status.cluster",
-		},
-		{
-			Kind:      "ExternalIP",
-			IDLabel:   "osac.openshift.io/auto-created-for",
-			KindLabel: "osac.openshift.io/auto-created-kind",
-		},
-		{
-			Kind:       "Volume",
-			Parent:     "ComputeInstance",
-			NamePrefix: "ci-{parent}-",
-		},
-	}
-
-	if !reflect.DeepEqual(links, expected) {
-		t.Fatalf("the links don't match the expected contract:\nexpected: %#v\nactual:   %#v", expected, links)
 	}
 }
 
@@ -777,30 +761,30 @@ func TestItemsOfNestedEach(t *testing.T) {
 			}))),
 		other...),
 		&descriptorpb.DescriptorProto{
-			Name: proto.String("RatedResourceList"),
+			Name: new("RatedResourceList"),
 			Field: []*descriptorpb.FieldDescriptorProto{
 				fieldDesc("wrapper", 1, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
 					".osac.private.v1.RatedResourceWrapper", nil),
 			},
 		},
 		&descriptorpb.DescriptorProto{
-			Name: proto.String("RatedResourceWrapper"),
+			Name: new("RatedResourceWrapper"),
 			Field: []*descriptorpb.FieldDescriptorProto{
 				repeatedFieldDesc("items", 1, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
 					".osac.private.v1.RatedResourceItem", nil),
 			},
 		},
 		&descriptorpb.DescriptorProto{
-			Name: proto.String("RatedResourceItem"),
+			Name: new("RatedResourceItem"),
 			Field: []*descriptorpb.FieldDescriptorProto{
 				fieldDesc("name", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 			},
 		},
 	)
 	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-		Name:        proto.String("osac/private/v1/nested_each_test.proto"),
-		Package:     proto.String("osac.private.v1"),
-		Syntax:      proto.String("proto3"),
+		Name:        new("osac/private/v1/nested_each_test.proto"),
+		Package:     new("osac.private.v1"),
+		Syntax:      new("proto3"),
 		MessageType: messages,
 	}, nil)
 	if err != nil {
@@ -835,12 +819,15 @@ func TestItemsOfNestedEach(t *testing.T) {
 		items.Append(protoreflect.ValueOfMessage(item))
 	}
 
-	found, err := itemsOf(protoreflect.ValueOfMessage(list), listField, "wrapper.items")
+	found, sources, err := itemsOf(protoreflect.ValueOfMessage(list), listField, "wrapper.items", "spec.list")
 	if err != nil {
 		t.Fatalf("failed to read the items of the nested each path: %v", err)
 	}
 	if len(found) != 2 {
 		t.Fatalf("expected 2 items from the nested each path, got %d", len(found))
+	}
+	if !reflect.DeepEqual(sources, []string{"spec.list", "spec.list"}) {
+		t.Fatalf("the nested each path's items must name their source, got %#v", sources)
 	}
 }
 
@@ -907,7 +894,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 					".osac.private.v1.RatedResourceType",
 					quotaField(&privatev1.QuotaFieldOptions{Through: "NoSuchKind"}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceType"),
+					Name: new("RatedResourceType"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
@@ -976,7 +963,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						},
 					}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceList"),
+					Name: new("RatedResourceList"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						repeatedFieldDesc("items", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 					},
@@ -996,7 +983,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 					})),
 				repeatedFieldDesc("counts", 2, descriptorpb.FieldDescriptorProto_TYPE_INT32, "", nil)),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceItem"),
+					Name: new("RatedResourceItem"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("count", 1, descriptorpb.FieldDescriptorProto_TYPE_INT32, "", nil),
 					},
@@ -1016,7 +1003,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 					})),
 				fieldDesc("count", 2, descriptorpb.FieldDescriptorProto_TYPE_INT32, "", nil)),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceItem"),
+					Name: new("RatedResourceItem"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						repeatedFieldDesc("counts", 1, descriptorpb.FieldDescriptorProto_TYPE_INT32, "", nil),
 					},
@@ -1073,7 +1060,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 					quotaField(&privatev1.QuotaFieldOptions{Through: "RatedType"}))),
 				ratedResource("RatedType")...),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedTypeRef"),
+					Name: new("RatedTypeRef"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						repeatedFieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
@@ -1094,7 +1081,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 					".osac.private.v1.RatedTypeRef", nil)),
 				ratedResource("RatedType")...),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedTypeRef"),
+					Name: new("RatedTypeRef"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
@@ -1111,7 +1098,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						CreatedFor: &privatev1.QuotaCreatedForOptions{Parent: "RatedResource"},
 					}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceParent"),
+					Name: new("RatedResourceParent"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						repeatedFieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 					},
@@ -1135,7 +1122,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						CreatedFor: &privatev1.QuotaCreatedForOptions{Parent: "RatedResource"},
 					}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceParent"),
+					Name: new("RatedResourceParent"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("name", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 					},
@@ -1154,7 +1141,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						},
 					}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceParent"),
+					Name: new("RatedResourceParent"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
@@ -1174,7 +1161,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						},
 					}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceParent"),
+					Name: new("RatedResourceParent"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
@@ -1209,7 +1196,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						".osac.private.v1.RatedResourceParent",
 						quotaField(&privatev1.QuotaFieldOptions{Through: "FirstResource"})))...),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedResourceParent"),
+					Name: new("RatedResourceParent"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
@@ -1240,7 +1227,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						".osac.private.v1.RatedResource.RatedThing", nil))
 				messages[0].NestedType = []*descriptorpb.DescriptorProto{
 					{
-						Name: proto.String("RatedThing"),
+						Name: new("RatedThing"),
 						Field: []*descriptorpb.FieldDescriptorProto{
 							fieldDesc("count", 1, descriptorpb.FieldDescriptorProto_TYPE_INT32, "",
 								quotaField(&privatev1.QuotaFieldOptions{Dimension: "test.count"})),
@@ -1255,17 +1242,17 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 			name: "a set mapping between different enums",
 			enums: []*descriptorpb.EnumDescriptorProto{
 				{
-					Name: proto.String("SourceEnum"),
+					Name: new("SourceEnum"),
 					Value: []*descriptorpb.EnumValueDescriptorProto{
-						{Name: proto.String("SOURCE_UNSET"), Number: proto.Int32(0)},
-						{Name: proto.String("FAST"), Number: proto.Int32(1)},
+						{Name: new("SOURCE_UNSET"), Number: proto.Int32(0)},
+						{Name: new("FAST"), Number: proto.Int32(1)},
 					},
 				},
 				{
-					Name: proto.String("TargetEnum"),
+					Name: new("TargetEnum"),
 					Value: []*descriptorpb.EnumValueDescriptorProto{
-						{Name: proto.String("TARGET_UNSET"), Number: proto.Int32(0)},
-						{Name: proto.String("ARCHIVE"), Number: proto.Int32(1)},
+						{Name: new("TARGET_UNSET"), Number: proto.Int32(0)},
+						{Name: new("ARCHIVE"), Number: proto.Int32(1)},
 					},
 				},
 			},
@@ -1279,7 +1266,7 @@ func TestKindsRejectsInvalidAnnotations(t *testing.T) {
 						},
 					}))),
 				&descriptorpb.DescriptorProto{
-					Name: proto.String("RatedDisk"),
+					Name: new("RatedDisk"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("speed", 1, descriptorpb.FieldDescriptorProto_TYPE_ENUM,
 							".osac.private.v1.SourceEnum", nil),
@@ -1333,14 +1320,18 @@ func TestKindsRejectsUnlistedResourceLikeMessage(t *testing.T) {
 	}
 }
 
-// TestPriceUnsetThrough checks that a through reference that isn't set is an error: a
-// price that silently skipped it would undercount the resource.
+// TestPriceUnsetThrough checks that a through reference that isn't set prices nothing, the
+// way the usage counter's left join prices a stored row without one: an unmasked
+// metadata-only update sends a candidate with no spec, and it must not fail the check.
 func TestPriceUnsetThrough(t *testing.T) {
 	instance := &privatev1.ComputeInstance{Spec: &privatev1.ComputeInstanceSpec{}}
 
-	_, err := Price(instance.ProtoReflect(), instanceTypes())
-	if err == nil || !strings.Contains(err.Error(), "isn't set") {
-		t.Fatalf("an unset through reference must fail the price, got: %v", err)
+	quote, err := Price(instance.ProtoReflect(), instanceTypes())
+	if err != nil {
+		t.Fatalf("an unset through reference must price nothing, got: %v", err)
+	}
+	if len(quote.Dimensions) != 0 {
+		t.Fatalf("an unset through reference must price nothing, got: %v", quote.Dimensions)
 	}
 }
 
@@ -1360,13 +1351,13 @@ func fieldDesc(
 	typeName string, options *descriptorpb.FieldOptions,
 ) *descriptorpb.FieldDescriptorProto {
 	field := &descriptorpb.FieldDescriptorProto{
-		Name:   proto.String(name),
-		Number: proto.Int32(number),
+		Name:   new(name),
+		Number: new(number),
 		Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
 		Type:   fieldType.Enum(),
 	}
 	if typeName != "" {
-		field.TypeName = proto.String(typeName)
+		field.TypeName = new(typeName)
 	}
 	field.Options = options
 	return field
@@ -1389,7 +1380,7 @@ func ratedResource(
 ) []*descriptorpb.DescriptorProto {
 	return []*descriptorpb.DescriptorProto{
 		{
-			Name: proto.String(name),
+			Name: new(name),
 			Field: []*descriptorpb.FieldDescriptorProto{
 				fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 				fieldDesc("metadata", 2, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
@@ -1401,13 +1392,13 @@ func ratedResource(
 			},
 		},
 		{
-			Name: proto.String(name + "Metadata"),
+			Name: new(name + "Metadata"),
 			Field: []*descriptorpb.FieldDescriptorProto{
 				fieldDesc("name", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 			},
 		},
-		{Name: proto.String(name + "Spec"), Field: specFields},
-		{Name: proto.String(name + "Status")},
+		{Name: new(name + "Spec"), Field: specFields},
+		{Name: new(name + "Status")},
 	}
 }
 
@@ -1424,9 +1415,9 @@ func syntheticRegistryWithEnums(
 ) *protoregistry.Files {
 	t.Helper()
 	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-		Name:        proto.String("osac/private/v1/synthetic_registry_test.proto"),
-		Package:     proto.String("osac.private.v1"),
-		Syntax:      proto.String("proto3"),
+		Name:        new("osac/private/v1/synthetic_registry_test.proto"),
+		Package:     new("osac.private.v1"),
+		Syntax:      new("proto3"),
 		MessageType: messages,
 		EnumType:    enums,
 	}, nil)

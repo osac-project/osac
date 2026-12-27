@@ -16,10 +16,7 @@ package migrations
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -31,28 +28,7 @@ var _ = Describe("Active object tables schema guard", Ordered, func() {
 	var guardConn *pgx.Conn
 
 	BeforeAll(func(ctx context.Context) {
-		migrationFiles, err := filepath.Glob("*.up.sql")
-		Expect(err).ToNot(HaveOccurred())
-
-		var latest uint
-		for _, file := range migrationFiles {
-			parts := strings.SplitN(file, "_", 2)
-			if len(parts) < 2 {
-				continue
-			}
-			n, err := strconv.ParseUint(parts[0], 10, 64)
-			if err != nil {
-				continue
-			}
-			if uint(n) > latest {
-				latest = uint(n)
-			}
-		}
-		Expect(latest).To(BeNumerically(">", 0))
-
-		guardDB, err := server.NewInstance().
-			SetVersion(latest).
-			Build()
+		guardDB, err := server.NewInstance().Build()
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(guardDB.Close)
 
@@ -62,6 +38,7 @@ var _ = Describe("Active object tables schema guard", Ordered, func() {
 	})
 
 	It("Every object table has an active_* companion table", func(ctx context.Context) {
+		// Deleted identity evidence has a deletion timestamp, but is minimal non-object storage.
 		rows, err := guardConn.Query(ctx, `
 			select c.relname
 			from pg_catalog.pg_class c
@@ -72,6 +49,7 @@ var _ = Describe("Active object tables schema guard", Ordered, func() {
 			  and a.attname = 'deletion_timestamp'
 			  and c.relname not like 'active_%'
 			  and c.relname not like 'archived_%'
+			  and c.relname <> 'deleted_tenant_identities'
 			order by c.relname
 		`)
 		Expect(err).ToNot(HaveOccurred())
@@ -107,6 +85,7 @@ var _ = Describe("Active object tables schema guard", Ordered, func() {
 	})
 
 	It("Every object table has a materialize_active_objects trigger", func(ctx context.Context) {
+		// The identity store must not gain resource materialization or publication triggers.
 		rows, err := guardConn.Query(ctx, `
 			select c.relname
 			from pg_catalog.pg_class c
@@ -117,6 +96,7 @@ var _ = Describe("Active object tables schema guard", Ordered, func() {
 			  and a.attname = 'deletion_timestamp'
 			  and c.relname not like 'active_%'
 			  and c.relname not like 'archived_%'
+			  and c.relname <> 'deleted_tenant_identities'
 			order by c.relname
 		`)
 		Expect(err).ToNot(HaveOccurred())

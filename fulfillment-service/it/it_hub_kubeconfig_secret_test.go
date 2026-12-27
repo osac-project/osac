@@ -48,7 +48,7 @@ users:
     token: fake-token
 `
 
-var _ = Describe("Hub kubeconfig_secret", Label("secrets", "hub"), func() {
+var _ = Describe("Hub kubeconfig_secret", Label("secrets", "hub", "area:core"), func() {
 	var (
 		ctx           context.Context
 		hubsClient    privatev1.HubsClient

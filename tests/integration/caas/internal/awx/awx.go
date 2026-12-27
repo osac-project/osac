@@ -15,12 +15,20 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// jobResourceMetadata reads the resource snapshot submitted with the job. This
-// remains available in AWX after the Kubernetes resource has been deleted.
-func jobResourceMetadata(job aap.Job) (*metav1.ObjectMeta, error) {
+type jobResourceScope struct {
+	Kind     string
+	Tenant   string
+	Metadata metav1.ObjectMeta
+}
+
+// jobResourceScope reads the resource snapshot and tenant input submitted with
+// the job. Both remain available in AWX after the Kubernetes resource is deleted.
+func parseJobResourceScope(job aap.Job) (*jobResourceScope, error) {
 	var inputs struct {
 		Vars struct {
+			Tenant   string `json:"tenant"`
 			Resource struct {
+				Kind     string            `json:"kind"`
 				Metadata metav1.ObjectMeta `json:"metadata"`
 			} `json:"resource"`
 		} `json:"osac_job_vars"`
@@ -30,12 +38,32 @@ func jobResourceMetadata(job aap.Job) (*metav1.ObjectMeta, error) {
 		return nil, fmt.Errorf("job %d has unreadable resource metadata", job.ID)
 	}
 
-	return &inputs.Vars.Resource.Metadata, nil
+	return &jobResourceScope{
+		Kind:     inputs.Vars.Resource.Kind,
+		Tenant:   inputs.Vars.Tenant,
+		Metadata: inputs.Vars.Resource.Metadata,
+	}, nil
+}
+
+// tenantMatchesJob reports whether the submitted task scope matches the
+// Kubernetes resource. ExternalIPPool snapshots intentionally omit tenant
+// input; the resource UID and namespace still identify that object uniquely.
+func tenantMatchesJob(scope *jobResourceScope, tenant string) bool {
+	submitted := scope.Tenant
+	if submitted == "" {
+		submitted = scope.Metadata.Annotations["osac.openshift.io/tenant"]
+	}
+
+	if submitted == "" && scope.Kind == "ExternalIPPool" {
+		return true
+	}
+
+	return submitted == tenant
 }
 
 // JobsForResource finds every retained job for the requested resource and playbook.
 // The resource creation time bounds history; matching uses the UID, namespace
-// and tenant stored in the submitted job inputs.
+// and the tenant input where the task contract carries it.
 // A resource recreated with the same name has a different UID and is excluded.
 //
 // Failed and pending attempts are included. The caller checks their outcomes,
@@ -69,16 +97,16 @@ func (e *Installation) JobsForResource(
 			continue
 		}
 
-		metadata, err := jobResourceMetadata(job)
+		scope, err := parseJobResourceScope(job)
 		if err != nil {
 			return nil, err
 		}
 
-		if metadata.UID != uid {
+		if scope.Metadata.UID != uid {
 			continue
 		}
 
-		if metadata.Namespace != namespace || metadata.Annotations["osac.openshift.io/tenant"] != tenant {
+		if scope.Metadata.Namespace != namespace || !tenantMatchesJob(scope, tenant) {
 			return nil, fmt.Errorf("job %d has inconsistent resource scope", job.ID)
 		}
 
@@ -176,12 +204,12 @@ func (e *Installation) CheckIdle(ctx context.Context, namespace string, playbook
 				continue
 			}
 
-			metadata, err := jobResourceMetadata(job)
-			if err != nil || metadata.Namespace == "" {
+			scope, err := parseJobResourceScope(job)
+			if err != nil || scope.Metadata.Namespace == "" {
 				return fmt.Errorf("active AWX job %d has unreadable resource scope", job.ID)
 			}
 
-			if metadata.Namespace == namespace {
+			if scope.Metadata.Namespace == namespace {
 				slog.DebugContext(ctx, "installation reuse blocked by active automation",
 					"namespace", namespace,
 					"job", job.ID,

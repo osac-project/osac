@@ -292,7 +292,9 @@ export const expectInstanceTypeCreated = async (
   await expectDetailValue(detailsCard, 'Lifecycle state', 'Active');
 
   // Verify either the supplied GPU values or the no-GPU state.
-  const gpuCard = page.locator(...InstanceTypesDetailPage.cards).filter({ hasText: 'GPU' });
+  const gpuCard = page
+    .locator(...InstanceTypesDetailPage.cards)
+    .filter({ has: page.getByText('GPU', { exact: true }) });
   await expect(gpuCard).toHaveCount(1);
   if (gpu) {
     await expectDetailValue(gpuCard, 'Count', String(gpu.count));

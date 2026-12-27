@@ -94,7 +94,7 @@ func (b *PrivateUsersServerBuilder) Build() (result *PrivateUsersServer, err err
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
-		AddAllowedTenants(auth.SharedTenant).
+		AddAllowedTenants(auth.SharedTenant, auth.SystemTenant).
 		Build()
 	if err != nil {
 		return
@@ -148,6 +148,9 @@ func (s *PrivateUsersServer) Update(ctx context.Context,
 func (s *PrivateUsersServer) Delete(ctx context.Context,
 	request *privatev1.UsersDeleteRequest) (response *privatev1.UsersDeleteResponse, err error) {
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

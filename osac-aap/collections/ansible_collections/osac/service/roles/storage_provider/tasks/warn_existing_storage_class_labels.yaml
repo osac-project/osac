@@ -1,0 +1,25 @@
+---
+- name: Warn when existing StorageClass labels need manual repair
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: StorageClass {{ item.name }} has missing or incorrect labels.
+      Expected app.kubernetes.io/managed-by=osac-aap,
+      osac.openshift.io/tenant={{ tenant_name }},
+      osac.openshift.io/storage-tier={{ item.tier }}.
+      It was left unchanged; labels must be restored manually.
+  vars:
+    _storage_provider_existing_sc: >-
+      {{ _storage_provider_sc_results | default([], true)
+         | selectattr('item', 'equalto', item.name)
+         | map(attribute='resources', default=[]) | flatten }}
+    _storage_provider_existing_labels: >-
+      {{ (_storage_provider_existing_sc | first | default({})).metadata.labels | default({}, true) }}
+  loop: "{{ _storage_provider_sc_entries | default([], true) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - _storage_provider_existing_sc | length > 0
+    - >-
+      _storage_provider_existing_labels.get('app.kubernetes.io/managed-by') != 'osac-aap'
+      or _storage_provider_existing_labels.get('osac.openshift.io/tenant') != tenant_name
+      or _storage_provider_existing_labels.get('osac.openshift.io/storage-tier') != item.tier

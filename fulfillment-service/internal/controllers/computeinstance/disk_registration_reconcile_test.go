@@ -714,6 +714,16 @@ func (c *registrationComputeInstancesClient) Update(
 		status := proto.Clone(request.GetObject().GetStatus()).(*privatev1.ComputeInstanceStatus)
 		c.object.GetStatus().SetConditions(status.GetConditions())
 	}
+	if slices.Contains(paths, "status.state") {
+		c.object.GetStatus().SetState(request.GetObject().GetStatus().GetState())
+	}
+	if slices.Contains(paths, "status.state_transition_time") {
+		c.object.GetStatus().SetStateTransitionTime(request.GetObject().GetStatus().GetStateTransitionTime())
+	}
+	if slices.Contains(paths, "status.hub") {
+		c.object.GetStatus().SetHub(request.GetObject().GetStatus().GetHub())
+	}
+
 	c.object.GetMetadata().SetVersion(c.object.GetMetadata().GetVersion() + 1)
 	if err := c.failAfterUpdateCalls[call]; err != nil {
 		return nil, err

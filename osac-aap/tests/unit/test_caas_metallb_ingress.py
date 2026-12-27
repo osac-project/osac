@@ -59,7 +59,8 @@ def index_of(tasks: list[dict], needle: str) -> int:
 )
 def test_domain_validation_precedes_dns_and_vip_allocation(domains, allowed) -> None:
     tasks = load_tasks(CI_TASKS / "create.yaml")
-    guard = tasks[0]["ansible.builtin.assert"]
+    guard_index = index_of(tasks, "Require a supported CaaS DNS domain")
+    guard = tasks[guard_index]["ansible.builtin.assert"]
     variables = {"external_access_base_domain": "example.test"}
     if domains is not None:
         variables["external_access_supported_base_domains"] = domains
@@ -69,8 +70,8 @@ def test_domain_validation_precedes_dns_and_vip_allocation(domains, allowed) -> 
         for condition in guard["that"]
     )
     assert passed is allowed
-    assert index_of(tasks, "ansible.builtin.assert") < index_of(tasks, "caas_api_dns_create.yaml")
-    assert index_of(tasks, "ansible.builtin.assert") < index_of(tasks, "caas_vip_reserve.yaml")
+    assert guard_index < index_of(tasks, "caas_api_dns_create.yaml")
+    assert guard_index < index_of(tasks, "caas_vip_reserve.yaml")
 
 
 def test_api_bootstrap_dns_precedes_every_guest_readiness_wait() -> None:

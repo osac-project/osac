@@ -38,12 +38,26 @@ jobs:
         with:
           go-version-file: 'osac-operator/go.mod'
       - name: Install kind
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+      - name: Install ginkgo
+        env:
+          GODEBUG: http2client=0
+        run: go install github.com/onsi/ginkgo/v2/ginkgo@v2.33.1  # keep in sync with osac-operator/go.mod's github.com/onsi/ginkgo/v2 version
+      # ginkgo runs every package (plain Go tests too) and the quarantine gate lets the job pass when the only failed
+      # specs are those of the quarantine list of osac-test-infra (see .github/CI.md). --keep-going reaches every suite after a failure.
       - name: Run unit tests
         working-directory: osac-operator
-        run: make test
+        env:
+          GO_TEST: >-
+            python3 "${{ github.workspace }}/.github/scripts/quarantine_gate.py"
+            --suite go-unit:osac-operator --
+            ginkgo run -r --keep-going --no-color --skip-package=test/integration
+            --junit-report="${{ runner.temp }}/junit-osac-operator.xml"
+        run: make test GO_TEST="${GO_TEST}"
       - name: Lint Helm charts
         working-directory: osac-operator
         run: make helm-lint

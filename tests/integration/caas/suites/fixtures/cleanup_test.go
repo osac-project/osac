@@ -24,7 +24,6 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
@@ -112,7 +111,7 @@ var _ = It("rejects native residue written before AWX reports idle", func(ctx Sp
 	executions := startObservationInstallation(func() []aap.Job {
 		lateWrite.Do(func() {
 			Expect(environment.Client.Create(ctx, &hypershiftv1.HostedCluster{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "osac", Name: "late-cluster"},
+				Namespace: "osac", Name: "late-cluster",
 			})).To(Succeed())
 		})
 

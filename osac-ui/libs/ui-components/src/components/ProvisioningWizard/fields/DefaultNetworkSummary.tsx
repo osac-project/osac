@@ -14,12 +14,12 @@ import {
 import { SecurityGroupState, SecurityGroups, SubnetState, Subnets } from '@osac/types';
 
 import { useListResource } from '../../../api/use-resource';
+import { useTranslation } from '../../../hooks/useTranslation';
+import { getErrorMessage } from '../../../utils/error';
 import {
   defaultSecurityGroupListFilter,
   defaultSubnetListFilter,
-} from '../../../api/v1/networking';
-import { useTranslation } from '../../../hooks/useTranslation';
-import { getErrorMessage } from '../../../utils/error';
+} from '../../networking/networking';
 
 const newestFirst = (
   a: { metadata?: { creationTimestamp?: { seconds: bigint; nanos: number } } },

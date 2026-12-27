@@ -149,7 +149,7 @@ var _ = Describe("Metrics", func() {
 			"Counts correctly",
 			func(count int) {
 				// Send multiple requests:
-				for i := 0; i < count; i++ {
+				for range count {
 					err := callUnary("/package.Service/Method", nil)
 					Expect(err).ToNot(HaveOccurred())
 				}
@@ -540,7 +540,7 @@ var _ = Describe("Metrics", func() {
 			"Counts correctly",
 			func(count int) {
 				// Send multiple requests:
-				for i := 0; i < count; i++ {
+				for range count {
 					err := callUnaryClient("/package.Service/Method", nil)
 					Expect(err).ToNot(HaveOccurred())
 				}
@@ -710,7 +710,7 @@ var _ = Describe("Metrics", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Send some messages:
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				err = stream.SendMsg(nil)
 				Expect(err).ToNot(HaveOccurred())
 			}

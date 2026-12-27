@@ -24,7 +24,7 @@ import { type NATGateway, NATGatewayState } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
 import { NatGatewayStatusLabel } from './NatGatewayStatusLabel';
-import { isDefaultNetworkingResource } from '../../api/v1/networking';
+import { isDefaultNetworkingResource } from './networking';
 import { useTranslation } from '../../hooks/useTranslation';
 import { defaultResourceDeleteReason } from '../../utils/networking';
 import { Timestamp } from '../Primitives/Timestamp';

@@ -248,6 +248,64 @@ func TestLatestFactValuePrefersLaterEventOffset(t *testing.T) {
 	}
 }
 
+// TestLatestFactValuesReadsLatestPerField reads several fields in one statement: each
+// value is the latest in log order and an unrequested field is absent.
+func TestLatestFactValuesReadsLatestPerField(t *testing.T) {
+	ctx := context.Background()
+	_, pool := startDatabase(t)
+	store := database.NewStore(pool)
+	const tenant = "acme"
+	if err := store.EnsureProgress(ctx, tenant); err != nil {
+		t.Fatalf("ensure progress: %v", err)
+	}
+
+	since := time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
+	write := func(offset int64, fields ...database.Fact) {
+		t.Helper()
+		tx, err := store.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		if err := database.InsertFacts(ctx, tx, tenant, fields, offset, ""); err != nil {
+			t.Fatalf("insert facts: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+	write(1,
+		database.Fact{
+			ResourceType: database.BillingResourceType, ResourceID: tenant,
+			Field: database.BillingField, Since: since, Value: "acct-1",
+		},
+		database.Fact{
+			ResourceType: database.BillingResourceType, ResourceID: tenant,
+			Field: database.BillingStateField, Since: since, Value: "TENANT_BILLING_STATE_CONNECTED",
+		},
+	)
+	write(2, database.Fact{
+		ResourceType: database.BillingResourceType, ResourceID: tenant,
+		Field: database.BillingField, Since: since, Value: "acct-2",
+	})
+
+	values, err := database.LatestFactValues(
+		ctx, pool, tenant, database.BillingResourceType, tenant,
+		database.BillingField, database.BillingStateField,
+	)
+	if err != nil {
+		t.Fatalf("latest facts: %v", err)
+	}
+	if values[database.BillingField] != "acct-2" {
+		t.Fatalf("billing id = %q, want acct-2", values[database.BillingField])
+	}
+	if values[database.BillingStateField] != "TENANT_BILLING_STATE_CONNECTED" {
+		t.Fatalf("billing state = %q, want connected", values[database.BillingStateField])
+	}
+	if _, ok := values["unrequested"]; ok {
+		t.Fatal("unrequested field returned")
+	}
+}
+
 // TestStoreLastRoundTime pins the query startup uses as the billing position: the
 // latest round any tenant completed, and the zero time when no tenant has rounded.
 func TestStoreLastRoundTime(t *testing.T) {
@@ -777,15 +835,18 @@ func startDatabase(t *testing.T) (*database.Container, *pgxpool.Pool) {
 		t.Fatalf("creating database container: %v", err)
 	}
 	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := container.Stop(ctx); err != nil {
+			t.Errorf("stopping database container: %v", err)
+		}
+	})
 	if err := container.Start(ctx); err != nil {
 		t.Fatalf("starting database container: %v", err)
 	}
 	instance := container.NewInstance()
 	pool, err := instance.Pool(ctx)
 	if err != nil {
-		_ = container.Stop(ctx)
 		t.Fatalf("creating pool: %v", err)
 	}
-	t.Cleanup(func() { _ = container.Stop(ctx) })
 	return container, pool
 }

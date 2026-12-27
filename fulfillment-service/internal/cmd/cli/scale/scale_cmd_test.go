@@ -25,8 +25,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -92,7 +92,7 @@ var _ = Describe("scaleCluster", func() {
 	clusterWith := func(id string, nodeSets map[string]int32) *publicv1.Cluster {
 		sets := make(map[string]*publicv1.ClusterNodeSet, len(nodeSets))
 		for name, size := range nodeSets {
-			sets[name] = publicv1.ClusterNodeSet_builder{Size: proto.Int32(size)}.Build()
+			sets[name] = publicv1.ClusterNodeSet_builder{Size: new(size)}.Build()
 		}
 		return publicv1.Cluster_builder{
 			Id:   id,
@@ -164,20 +164,23 @@ var _ = Describe("scaleCluster", func() {
 			Expect(scaleCluster(ctx, client, console, "abc-123", "workers", 0)).To(Succeed())
 		})
 
-		It("uses a CEL filter to resolve the cluster by name", func() {
+		It("scopes the cluster lookup to the selected tenant", func() {
 			cluster := clusterWith("abc-123", map[string]int32{"workers": 2})
+			tenantCtx := config.TenantIntoContext(ctx, "tenant-a")
 
 			client.EXPECT().
-				List(ctx, gomock.Any()).
+				List(tenantCtx, gomock.Any()).
 				DoAndReturn(func(_ context.Context, req *publicv1.ClustersListRequest, _ ...grpc.CallOption) (*publicv1.ClustersListResponse, error) {
-					Expect(req.GetFilter()).To(ContainSubstring("my-cluster"))
+					Expect(req.GetFilter()).To(Equal(
+						`(this.id == "my-cluster" || this.metadata.name == "my-cluster") && this.metadata.tenant == "tenant-a"`,
+					))
 					return listResp(cluster), nil
 				})
-			client.EXPECT().Update(ctx, gomock.Any()).Return(
+			client.EXPECT().Update(tenantCtx, gomock.Any()).Return(
 				publicv1.ClustersUpdateResponse_builder{Object: cluster}.Build(), nil,
 			)
 
-			Expect(scaleCluster(ctx, client, console, "my-cluster", "workers", 3)).To(Succeed())
+			Expect(scaleCluster(tenantCtx, client, console, "my-cluster", "workers", 3)).To(Succeed())
 		})
 	})
 
@@ -186,6 +189,22 @@ var _ = Describe("scaleCluster", func() {
 			client.EXPECT().List(ctx, gomock.Any()).Return(listResp(), nil)
 
 			err := scaleCluster(ctx, client, console, "missing", "workers", 3)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("missing"))
+		})
+
+		It("does not update when the selected tenant has no matching cluster", func() {
+			tenantCtx := config.TenantIntoContext(ctx, "tenant-a")
+			client.EXPECT().
+				List(tenantCtx, gomock.Any()).
+				DoAndReturn(func(_ context.Context, req *publicv1.ClustersListRequest, _ ...grpc.CallOption) (*publicv1.ClustersListResponse, error) {
+					Expect(req.GetFilter()).To(Equal(
+						`(this.id == "missing" || this.metadata.name == "missing") && this.metadata.tenant == "tenant-a"`,
+					))
+					return listResp(), nil
+				})
+
+			err := scaleCluster(tenantCtx, client, console, "missing", "workers", 3)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("missing"))
 		})

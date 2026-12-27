@@ -1,3 +1,17 @@
+# Values the umbrella chart (osac-installer) propagates into every subchart.
+# When this chart is installed standalone, these defaults apply instead.
+global:
+  # Ingress driver for the deployment (envoy or gatewayapi). In gatewayapi
+  # mode the UI proxy dials the CIO-managed Gateway's Service directly
+  # instead of the release-namespace fulfillment Services.
+  ingressDriver: ""
+  # Gateway identity for the gatewayapi driver; empty gatewayName defaults
+  # to osac-gateway-<release-namespace> in the template below.
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+
 # This defines the hostname for the OpenShift Route. When not set, the hostname is automatically assigned by OpenShift.
 externalHostname:
 
@@ -8,7 +22,12 @@ route:
 
 api:
   fulfillment:
-    url: https://fulfillment-api:8000
+    # The UI proxy requires access to both public and private RPCs.
+    # Empty derives the URL from the ingress driver (see the
+    # osac-ui.fulfillmentApiUrl template): the CIO-managed Gateway's Service
+    # in gatewayapi mode, the fulfillment-internal-api Service otherwise.
+    # An explicit value overrides both modes.
+    url: ""
     # Certificate configuration for Fulfillment API
     certs:
       # This defines the trusted CA certificates bundle. It must be the name of a configmap in the release namespace
@@ -46,3 +65,15 @@ images:
   ui: ghcr.io/osac-project/osac-ui:main  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
   # "auto" leaves the field unset so Kubernetes selects its tag-based default.
   pullPolicy: auto
+
+# Plugin base URLs and optional plugin backend upstream URLs. A plugin backend
+# is served at /api/plugin/<id>, derived from the unique plugin ID. Use HTTPS
+# for both URLs; HTTP frontend or plugin backend URLs require
+# PLUGINS_INSECURE=1 in the proxy env.
+plugins: []
+#  - id: federation-demo
+#    url: https://plugins.example.com/
+#  - id: ai-grid-provider-console
+#    url: https://plugins.example.com/
+#    backend:
+#      url: https://ai-grid-provider-console.ai-grid.svc:8443

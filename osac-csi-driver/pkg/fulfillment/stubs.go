@@ -53,11 +53,13 @@ func (s *VolumeStub) CreateVolume(_ context.Context, params CreateVolumeParams) 
 		ID:             id,
 		Name:           params.PVCRef,
 		State:          VolumeStateAvailable,
+		Tenant:         params.Tenant,
 		Provider:       s.DefaultBackend,
 		Backend:        s.DefaultBackend,
 		VendorVolumeID: id,
 		Protocol:       s.DefaultProtocol,
 		CapacityBytes:  size,
+		OwnerClusterID: params.ClusterID,
 	}
 	s.volumes[id] = vol
 	return vol, nil

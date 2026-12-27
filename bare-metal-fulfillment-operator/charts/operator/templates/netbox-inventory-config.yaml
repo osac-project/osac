@@ -39,9 +39,6 @@
 {{- if not (or (hasPrefix "https://" $netboxURL) (hasPrefix "http://" $netboxURL)) }}
 {{- fail "netbox.url must start with http:// or https://" }}
 {{- end }}
-{{- if and (hasPrefix "http://" $netboxURL) (not .Values.netbox.clientAllowInsecureHTTP) }}
-{{- fail "netbox.url uses HTTP; set netbox.clientAllowInsecureHTTP=true to allow HTTP" }}
-{{- end }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -62,6 +59,5 @@ stringData:
         {{- if .Values.netbox.caCert }}
         caFile: "/etc/osac/secrets/netbox-ca/ca.crt"
         {{- end }}
-        clientAllowInsecureHTTP: {{ .Values.netbox.clientAllowInsecureHTTP }}
         enableBMCCertificateVerification: {{ .Values.netbox.enableBMCCertificateVerification }}
 {{- end }}

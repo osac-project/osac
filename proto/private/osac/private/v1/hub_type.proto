@@ -16,6 +16,7 @@ syntax = "proto3";
 package osac.private.v1;
 
 import "cleanapi/cleanapi.proto";
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/secret_type.proto";
@@ -56,4 +57,16 @@ message HubSpec {
 
 // Current state of the hub.
 message HubStatus {
+}
+
+// Local reference to a Hub. If both fields are supplied, they must identify the same Hub.
+message HubLocalReference {
+  option (buf.validate.message).cel = {
+    id: "hub_local_reference_identity"
+    message: "specify an ID or name"
+    expression: "this.id != '' || this.name != ''"
+  };
+
+  string id = 1;
+  string name = 2;
 }

@@ -215,6 +215,11 @@ class ValidationDiagnosticsTests(unittest.TestCase):
             "evpn.nodes: duplicate node name at index 3",
             "evpn.nodes: duplicate vtepIP at index 4",
             "evpn.nodes: duplicate peerAddress in uplinks of node index 5",
+            "evpn.nodes: duplicate interface in uplink index 1 of node index 0",
+            "evpn.nodes: activeBackup requires exactly one active uplink"
+            " on node index 0",
+            "evpn.nodes: node index 0 uplink index 0 must set role to active"
+            " or backup when activeBackup is enabled",
         ):
             with self.subTest(text=text):
                 message = (
@@ -618,6 +623,10 @@ class ValidationDiagnosticsTests(unittest.TestCase):
             " is true"
         )
         unknown_key = "must be an object; unknown keys are not allowed"
+        pairs = (
+            "must be an object; unknown keys are not allowed;"
+            " each image and version must be set as a pair"
+        )
         cases = (
             # Helm 3.18 prints the dotted path and its own minimum wording.
             (schema + "osac:\n- aap.bootstrap.backoffLimit:"
@@ -663,6 +672,15 @@ class ValidationDiagnosticsTests(unittest.TestCase):
              " unknownKey is not allowed\n",
              "global.fulfillmentTrust: violates the values schema: "
              + unknown_key),
+            # A half operand image/version pair fails the instance-level
+            # `allOf` rule: Helm names the parent path first and the empty
+            # half only on a nested line the gate does not echo. The
+            # printed text therefore names both the object rules and the
+            # pair requirement.
+            (schema + "osac:\n- at '/aap/aap/instance': 'allOf' failed\n"
+             "  - at '/aap/aap/instance/postgresImageVersion':"
+             " minLength: got 0, want 1\n",
+             "aap/aap/instance: violates the values schema: " + pairs),
         )
         for message, expected in cases:
             with self.subTest(expected=expected):
@@ -719,6 +737,12 @@ class ValidationDiagnosticsTests(unittest.TestCase):
         trust = osac["properties"]["global"]["properties"][
             "fulfillmentTrust"]
         self.assertIs(trust.get("additionalProperties"), False)
+        # The pair requirement is covered by the render tests; the object
+        # type and closed keys keep the rest of the printed text accurate.
+        instance = osac["properties"]["aap"]["properties"]["aap"][
+            "properties"]["instance"]
+        self.assertEqual(instance.get("type"), "object")
+        self.assertIs(instance.get("additionalProperties"), False)
 
     def test_schema_paths_of_open_maps_are_masked(self):
         """Check every validating open map in the chart schemas is listed."""

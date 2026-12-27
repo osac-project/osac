@@ -25,6 +25,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -408,21 +409,99 @@ func checkAttachmentResolution(request networkAttachmentRequest, result *network
 	return nil
 }
 
+const (
+	// tenantDefaultNetworkingNotReadyPrefix is the stable prefix of the errors returned when a workload create is gated
+	// on a tenant's default networking readiness. A tenant that doesn't exist is reported separately, without this
+	// prefix. Keep it stable: clients and tests match it.
+	tenantDefaultNetworkingNotReadyPrefix = "tenant default networking is not ready"
+
+	// tenantDefaultNetworkingDeleting is the message while the tenant, and with it its default networking, is
+	// being deleted.
+	tenantDefaultNetworkingDeleting = "the tenant is being deleted; retry after the tenant is recreated"
+
+	// tenantDefaultNetworkingRetryGuidance is the next step when the readiness reason doesn't need an administrator.
+	tenantDefaultNetworkingRetryGuidance = "Retry shortly; if the problem persists, contact your cloud provider " +
+		"administrator."
+
+	// tenantDefaultNetworkingPendingGuidance is the next step when the readiness detail lists pending prerequisites.
+	// A missing prerequisite can be a configuration gap, so it doesn't promise that retrying alone will help.
+	tenantDefaultNetworkingPendingGuidance = "Retry when the listed prerequisites are ready. If you don't know " +
+		"whether they're configured, contact your cloud provider administrator to check."
+)
+
 // requireDefaultNetworkingReady checks that the tenant's DefaultNetworkingReady condition is True.
 func requireDefaultNetworkingReady(ctx context.Context, tenants *dao.GenericDAO[*privatev1.Tenant], tenant string) error {
 	response, err := tenants.List().SetFilter(fmt.Sprintf("this.id == %q", tenant)).SetLimit(1).Do(ctx)
 	if err != nil {
 		return grpcstatus.Error(grpccodes.Internal, "failed to check the tenant default networking")
 	}
-	for _, item := range response.GetItems() {
-		for _, condition := range item.GetStatus().GetConditions() {
-			if condition.GetType() == privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY &&
-				condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
-				return nil
-			}
+	items := response.GetItems()
+	if len(items) == 0 {
+		return tenantNotFoundError(tenant)
+	}
+	if condition := tenantCondition(items[0],
+		privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY); condition != nil &&
+		condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
+		return nil
+	}
+	return tenantDefaultNetworkingError(items[0])
+}
+
+// tenantDefaultNetworkingError explains why a tenant's default networking isn't ready, using the readiness
+// condition the tenant controller already maintains. The message names the unmet prerequisite and the tenant
+// resource that is missing, and tells the user whether to wait or contact an administrator. It contains only the
+// tenant's own resources and platform-level readiness state, so it is safe to return to the tenant.
+func tenantDefaultNetworkingError(tenant *privatev1.Tenant) error {
+	condition := tenantCondition(tenant, privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY)
+	reason := ""
+	if condition != nil {
+		reason = strings.TrimSpace(condition.GetReason())
+	}
+	if tenant.GetMetadata().HasDeletionTimestamp() || reason == "Deleting" {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"%s: %s", tenantDefaultNetworkingNotReadyPrefix, tenantDefaultNetworkingDeleting)
+	}
+	if condition == nil {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"%s: the tenant has not reported default networking readiness yet. %s",
+			tenantDefaultNetworkingNotReadyPrefix, tenantDefaultNetworkingRetryGuidance)
+	}
+	detail := strings.TrimSuffix(strings.TrimSpace(condition.GetMessage()), ".")
+	fromMessage := detail != ""
+	if detail == "" {
+		detail = reason
+	}
+	guidance := tenantDefaultNetworkingGuidance(reason, fromMessage)
+	if detail == "" {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"%s: %s", tenantDefaultNetworkingNotReadyPrefix, guidance)
+	}
+	return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		"%s: %s. %s", tenantDefaultNetworkingNotReadyPrefix, detail, guidance)
+}
+
+// tenantDefaultNetworkingGuidance returns the next step for a default networking readiness condition reason. The
+// pending guidance applies only when the condition message lists the pending prerequisites.
+func tenantDefaultNetworkingGuidance(reason string, hasDetail bool) string {
+	if reason == "ResourceFailed" {
+		return "Contact your cloud provider administrator to repair the default networking resources or add " +
+			"external IP capacity."
+	}
+	if reason == "ResourcesPending" && hasDetail {
+		return tenantDefaultNetworkingPendingGuidance
+	}
+	return tenantDefaultNetworkingRetryGuidance
+}
+
+// tenantCondition returns the tenant's condition of the given type, or nil.
+func tenantCondition(tenant *privatev1.Tenant,
+	conditionType privatev1.TenantConditionType) *privatev1.TenantCondition {
+	for _, condition := range tenant.GetStatus().GetConditions() {
+		if condition.GetType() == conditionType {
+			return condition
 		}
 	}
-	return grpcstatus.Error(grpccodes.FailedPrecondition, "tenant default networking is not ready")
+	return nil
 }
 
 // tenantDefaultFilter selects the system-managed defaults of a tenant's default project.
@@ -507,4 +586,29 @@ func lockRecord[O lifecycleResource](ctx context.Context, objectDao *dao.Generic
 		return zero, translateLifecycleError(err)
 	}
 	return response.GetObject(), nil
+}
+
+func lockRecordIfPresent[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], id string) (O, bool, error) {
+	var zero O
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return zero, false, err
+	}
+	var object O
+	notFound := false
+	err = tx.Savepoint(ctx, func(savepointCtx context.Context) error {
+		object, err = lockRecord(savepointCtx, objectDao, id)
+		if err != nil {
+			notFound = grpcstatus.Code(err) == grpccodes.NotFound
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if notFound {
+			return zero, false, nil
+		}
+		return zero, false, err
+	}
+	return object, true, nil
 }

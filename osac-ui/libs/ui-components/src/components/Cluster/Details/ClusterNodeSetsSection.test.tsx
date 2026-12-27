@@ -16,10 +16,22 @@ describe('ClusterNodeSetsSection', () => {
             nodeSets: {
               workers: {
                 size: 3,
-                baremetalInstanceType: { name: 'standard-host' },
-                version: { name: 'desired-version', id: 'desired-id' },
+                worker: {
+                  case: 'bareMetal',
+                  value: {
+                    instanceType: { name: 'standard-host' },
+                  },
+                },
               },
-              gpu: { size: 2, baremetalInstanceType: { name: 'accelerated-host' } },
+              gpu: {
+                size: 2,
+                worker: {
+                  case: 'bareMetal',
+                  value: {
+                    instanceType: { name: 'accelerated-host' },
+                  },
+                },
+              },
             },
           },
           status: {
@@ -62,7 +74,15 @@ describe('ClusterNodeSetsSection', () => {
           id: 'cluster-1',
           spec: {
             nodeSets: {
-              workers: { size: 0, baremetalInstanceType: { id: 'host-id', name: ' ' } },
+              workers: {
+                size: 0,
+                worker: {
+                  case: 'bareMetal',
+                  value: {
+                    instanceType: { id: 'host-id', name: ' ' },
+                  },
+                },
+              },
               empty: {},
             },
           },

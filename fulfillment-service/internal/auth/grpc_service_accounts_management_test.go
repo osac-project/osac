@@ -19,6 +19,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
@@ -33,15 +34,26 @@ import (
 
 var _ = Describe("Service account management authorization", func() {
 	DescribeTable("gates management before the resource handler", func(username, role string, admin, tenantAdmin bool) {
-		evaluator, err := NewEvaluator().Build()
+		evaluator, err := newTestEvaluator().Build()
 		Expect(err).ToNot(HaveOccurred())
 		interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 		Expect(err).ToNot(HaveOccurred())
 		token := testing.MakeTokenObject(nil, jwt.MapClaims{
-			"username": username, "organization": []any{"tenant-a"},
-			"realm_access": map[string]any{"roles": []any{role}},
+			"username": username, "azp": strings.TrimPrefix(username, "service-account-"), "organization": []any{"tenant-a"},
+			"iss": testRoleIssuer, "sub": role,
 		})
 		ctx := ContextWithToken(context.Background(), token)
+		subject, err := resolveSubject(&AuthContext{
+			AuthMethod: "jwt", Username: username, Organization: []any{"tenant-a"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		if subject == nil {
+			subject = &Subject{}
+		}
+		if admin {
+			subject.Tenant, subject.Tenants = SystemTenant, AllTenants
+		}
+		ctx = ContextWithSubject(ctx, subject)
 		for _, api := range []string{"public", "private"} {
 			for _, method := range []string{"Create", "Get", "List", "Update", "Delete"} {
 				for _, id := range []string{"d3c4e3db-95b8-481d-8b5c-963da477da12", "missing"} {

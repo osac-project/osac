@@ -25,6 +25,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -34,7 +35,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("RoleBinding UserReference authorization", func() {
+var _ = Describe("RoleBinding UserReference authorization", Label("area:core"), func() {
 	var (
 		ctx            context.Context
 		usersAdmin     privatev1.UsersClient
@@ -52,22 +53,10 @@ var _ = Describe("RoleBinding UserReference authorization", func() {
 
 		actorName = "user-ref-actor-" + uuid.New()[24:]
 		actorMetadata := privatev1.Metadata_builder{Name: actorName, Tenant: usersGroup}.Build()
-		var actorKeycloakID string
-		actorID, actorKeycloakID = createRoleBindingTestUser(ctx, usersAdmin, actorName, actorMetadata)
+		actorID, _ = createRoleBindingTestUser(ctx, usersAdmin, actorName, actorMetadata)
 		Expect(tool.ensureUserInOrg(ctx, actorName, usersGroup)).To(Succeed())
 
-		roleCode, roleBody, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/roles/tenant-admin", nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(roleCode).To(Equal(http.StatusOK))
-		var tenantAdminRole map[string]any
-		Expect(json.Unmarshal(roleBody, &tenantAdminRole)).To(Succeed())
-		roleCode, _, err = tool.KeycloakAdminRequest(
-			ctx, http.MethodPost,
-			fmt.Sprintf("/users/%s/role-mappings/realm", actorKeycloakID),
-			[]map[string]any{tenantAdminRole},
-		)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(roleCode).To(Equal(http.StatusNoContent))
+		createReaderRoleBinding(ctx, actorID, usersGroup, "tenant-admin")
 
 		tokenSource, err := tool.makeKeycloakTokenSource(ctx, actorName, usersPassword)
 		Expect(err).ToNot(HaveOccurred())
@@ -87,7 +76,7 @@ var _ = Describe("RoleBinding UserReference authorization", func() {
 					Tenant: usersGroup,
 				}.Build(),
 				Spec: publicv1.RoleBindingSpec_builder{
-					Role: publicv1.RoleReference_builder{Name: "tenant-idp-manager"}.Build(),
+					Role: publicv1.RoleReference_builder{Name: "tenant-idp-manager", Tenant: "shared"}.Build(),
 					Users: []*publicv1.UserReference{
 						publicv1.UserReference_builder{Id: actorID}.Build(),
 					},
@@ -113,6 +102,28 @@ var _ = Describe("RoleBinding UserReference authorization", func() {
 		})
 	})
 
+	It("rejects cloud-provider roles for tenant-scoped users", func(ctx context.Context) {
+		for _, roleName := range []string{"cloud-provider-admin", "cloud-provider-reader"} {
+			bindingName := "user-ref-cloud-role-" + uuid.New()[24:]
+			_, err := publicBindings.Create(ctx, publicv1.RoleBindingsCreateRequest_builder{
+				Object: publicv1.RoleBinding_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name:   bindingName,
+						Tenant: usersGroup,
+					}.Build(),
+					Spec: publicv1.RoleBindingSpec_builder{
+						Role: publicv1.RoleReference_builder{Name: roleName}.Build(),
+						Users: []*publicv1.UserReference{
+							publicv1.UserReference_builder{Id: actorID}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			expectRoleBindingAbsent(ctx, bindingsAdmin, bindingName)
+		}
+	})
+
 	It("rejects a UserReference to a user in another tenant", func(ctx context.Context) {
 		foreignName := "user-ref-foreign-" + uuid.New()[24:]
 		foreignMetadata := privatev1.Metadata_builder{Name: foreignName, Tenant: "development"}.Build()
@@ -123,7 +134,7 @@ var _ = Describe("RoleBinding UserReference authorization", func() {
 			Object: publicv1.RoleBinding_builder{
 				Metadata: publicv1.Metadata_builder{Name: bindingName, Tenant: usersGroup}.Build(),
 				Spec: publicv1.RoleBindingSpec_builder{
-					Role: publicv1.RoleReference_builder{Name: "tenant-admin"}.Build(),
+					Role: publicv1.RoleReference_builder{Name: "tenant-admin", Tenant: "shared"}.Build(),
 					Users: []*publicv1.UserReference{
 						publicv1.UserReference_builder{Id: foreignUserID}.Build(),
 					},
@@ -186,7 +197,7 @@ var _ = Describe("RoleBinding UserReference authorization", func() {
 			Object: publicv1.RoleBinding_builder{
 				Metadata: publicv1.Metadata_builder{Name: bindingName, Tenant: usersGroup}.Build(),
 				Spec: publicv1.RoleBindingSpec_builder{
-					Role: publicv1.RoleReference_builder{Name: "tenant-admin"}.Build(),
+					Role: publicv1.RoleReference_builder{Name: "tenant-admin", Tenant: "shared"}.Build(),
 					Users: []*publicv1.UserReference{
 						publicv1.UserReference_builder{Name: username}.Build(),
 					},

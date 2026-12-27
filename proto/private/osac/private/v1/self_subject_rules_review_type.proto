@@ -1,0 +1,49 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "osac/private/v1/metadata_type.proto";
+import "osac/private/v1/role_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// SelfSubjectRulesReview requests the caller's effective public API rules in one tenant.
+// The result is a point-in-time snapshot for clients to use when showing available actions.
+// Actual requests still enforce authorization, including project and object-level constraints.
+message SelfSubjectRulesReview {
+  option (buf.validate.message).cel = {
+    id: "self_subject_rules_review.tenant"
+    message: "metadata.tenant must identify one tenant"
+    expression: "has(this.metadata) && this.metadata.tenant != '' && this.metadata.tenant != '*'"
+  };
+
+  // Only tenant is used. The review is transient and does not have a resource name.
+  Metadata metadata = 1 [(buf.validate.field).ignore = IGNORE_ALWAYS];
+
+  // Status describes the outcome of the review.
+  SelfSubjectRulesReviewStatus status = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// SelfSubjectRulesReviewStatus reports the complete rule set for the requested tenant.
+// Evaluation failures are returned as RPC errors.
+message SelfSubjectRulesReviewStatus {
+  // Effective public API permission rules, with wildcards expanded to concrete catalog entries.
+  // Service and method names use the same vocabulary as RoleSpec.permissions.
+  repeated PermissionRule rules = 1;
+}

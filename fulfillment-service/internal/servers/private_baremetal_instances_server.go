@@ -43,6 +43,11 @@ import (
 
 const bareMetalInstanceUserDataMaxBytes = 64 * 1024
 
+const (
+	clusterAPIIDAnnotation = "osac.openshift.io/cluster-api-id"
+	clusterOrderUUIDLabel  = "osac.openshift.io/clusterorder-uuid"
+)
+
 func validateBareMetalUserData(userData []byte) error {
 	if len(userData) > bareMetalInstanceUserDataMaxBytes {
 		return fmt.Errorf("size %d exceeds the maximum of %d bytes", len(userData), bareMetalInstanceUserDataMaxBytes)
@@ -74,11 +79,13 @@ type PrivateBareMetalInstancesServer struct {
 	virtualNetworksDao      *dao.GenericDAO[*privatev1.VirtualNetwork]
 	networkClassesDao       *dao.GenericDAO[*privatev1.NetworkClass]
 	securityGroupsDao       *dao.GenericDAO[*privatev1.SecurityGroup]
+	clustersDao             *dao.GenericDAO[*privatev1.Cluster]
 	diskImagesDao           *dao.GenericDAO[*privatev1.DiskImage]
 	externalIPPoolDao       *dao.GenericDAO[*privatev1.ExternalIPPool]
 	externalIPDao           *dao.GenericDAO[*privatev1.ExternalIP]
 	externalIPAttachmentDao *dao.GenericDAO[*privatev1.ExternalIPAttachment]
 	secretsDao              *dao.GenericDAO[*privatev1.Secret]
+	fabricDomainsDao        *dao.GenericDAO[*privatev1.FabricDomain]
 	secretStore             vault.SecretStore
 	settings                NetworkingSettings
 	lifecycle               *externalIPLifecycle
@@ -200,6 +207,11 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		return
 	}
 
+	clustersDao, err := newGuardDAO[*privatev1.Cluster](b.logger)
+	if err != nil {
+		return
+	}
+
 	diskImagesDao, err := dao.NewGenericDAO[*privatev1.DiskImage]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
@@ -212,7 +224,8 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 	externalIPPoolDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPPoolDao, err := externalIPPoolDaoBuilder.Build()
 	if err != nil {
 		return
@@ -221,7 +234,8 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 	externalIPDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIP]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPDao, err := externalIPDaoBuilder.Build()
 	if err != nil {
 		return
@@ -230,7 +244,8 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 	externalIPAttachmentDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPAttachmentDao, err := externalIPAttachmentDaoBuilder.Build()
 	if err != nil {
 		return
@@ -256,6 +271,10 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 	if err != nil {
 		return
 	}
+	fabricDomainsDao, err := newGuardDAO[*privatev1.FabricDomain](b.logger)
+	if err != nil {
+		return
+	}
 
 	result = &PrivateBareMetalInstancesServer{
 		logger:                  b.logger,
@@ -268,11 +287,13 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		virtualNetworksDao:      virtualNetworksDao,
 		networkClassesDao:       networkClassesDao,
 		securityGroupsDao:       securityGroupsDao,
+		clustersDao:             clustersDao,
 		diskImagesDao:           diskImagesDao,
 		externalIPPoolDao:       externalIPPoolDao,
 		externalIPDao:           externalIPDao,
 		externalIPAttachmentDao: externalIPAttachmentDao,
 		secretsDao:              secretsDao,
+		fabricDomainsDao:        fabricDomainsDao,
 		secretStore:             b.secretStore,
 		settings:                resolveNetworkingSettings(b.networkingSettings),
 	}
@@ -329,7 +350,12 @@ func (s *PrivateBareMetalInstancesServer) Create(ctx context.Context, request *p
 // published Catalog Item or a direct Template, applies Catalog rules and Template defaults,
 // then checks the resulting image, network, and other required inputs.
 func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.BareMetalInstance) (warnings []string, err error) {
-	template, err := s.resolveCreationSource(ctx, candidate)
+	inheritedCluster, err := s.lockCaaSWorkerClusterForCreate(ctx, candidate)
+	if err != nil {
+		return nil, err
+	}
+
+	template, catalogItemSSHKey, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +365,9 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err = s.validateAndResolveUserDataSecret(ctx, candidate.GetSpec(), true); err != nil {
 		return
 	}
-	if err = s.validateAndResolveSshKey(ctx, candidate); err != nil {
+	if err = s.validateAndResolveSshKeyFromClusterWithCatalogItem(
+		ctx, candidate, inheritedCluster, catalogItemSSHKey,
+	); err != nil {
 		return
 	}
 
@@ -359,7 +387,7 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err != nil {
 		return
 	}
-	if err = s.applyDefaultNetworkAttachments(ctx, candidate, instanceType); err != nil {
+	if err = s.applyDefaultNetworkAttachmentsForCreate(ctx, candidate, instanceType); err != nil {
 		return
 	}
 	if err = s.validateNetworkAttachments(candidate, instanceType); err != nil {
@@ -381,20 +409,11 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 			id:           subnet.GetId(),
 			hubID:        subnet.GetStatus().GetHub(),
 		})
-		for _, ref := range attachment.GetSecurityGroups() {
-			group, resolveErr := resolveNetworkingReference(ctx, s.securityGroupsDao, candidate.GetMetadata(), ref, "security group", grpccodes.InvalidArgument, true)
-			if resolveErr != nil {
-				return nil, resolveErr
-			}
-			if err = validateResolvedSecurityGroup(group, refKey(ref), source, refKey(subnet.GetSpec().GetVirtualNetwork())); err != nil {
-				return
-			}
-			hubReferences = append(hubReferences, networkingHubReference{
-				resourceType: "SecurityGroup",
-				id:           group.GetId(),
-				hubID:        group.GetStatus().GetHub(),
-			})
+		groupReferences, groupErr := s.validateAttachmentSecurityGroups(ctx, candidate, attachment, subnet, source)
+		if groupErr != nil {
+			return nil, groupErr
 		}
+		hubReferences = append(hubReferences, groupReferences...)
 	}
 	if len(hubReferences) > 0 {
 		canonicalHubID, resolveErr := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
@@ -405,12 +424,15 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 			return
 		}
 	}
+	if err = s.validateCaaSWorkerCreate(ctx, candidate); err != nil {
+		return nil, err
+	}
 
 	if ref := candidate.GetSpec().GetDiskImage(); ref != nil {
 		if refKey(ref) == "" {
 			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "disk_image is mandatory")
 		}
-		resolved, err := resolveLockedDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: candidate.GetMetadata().GetTenant(), project: candidate.GetMetadata().GetProject()}, ref, "")
+		resolved, err := resolveShareLockedDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: candidate.GetMetadata().GetTenant(), project: candidate.GetMetadata().GetProject()}, ref, "")
 		if err != nil {
 			return nil, err
 		}
@@ -422,36 +444,135 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		if err := validation.ValidateBareMetalDiskImageArchitecture(instanceType, resolved); err != nil {
 			return nil, grpcstatus.Error(grpccodes.InvalidArgument, err.Error())
 		}
+		intention := canonicalBareMetalSecureBootIntention(candidate.GetSpec().GetSecureBoot())
+		policy, err := resolveBareMetalSecureBootPolicy(intention, instanceType, resolved)
+		if err != nil {
+			return nil, err
+		}
+		candidate.GetSpec().SetSecureBoot(intention)
+		candidate.GetSpec().SetSecureBootPolicy(policy)
+		if status := candidate.GetStatus(); status != nil {
+			status.ClearSecureBootRequested()
+		}
 		return warnings, nil
 	}
 
 	return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "disk_image is mandatory")
 }
 
+func (s *PrivateBareMetalInstancesServer) lockCaaSWorkerClusterForCreate(
+	ctx context.Context,
+	candidate *privatev1.BareMetalInstance,
+) (*privatev1.Cluster, error) {
+	clusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+	if clusterID == "" {
+		return nil, nil
+	}
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"osac.openshift.io/cluster-api-id is accepted only for private CaaS worker creates")
+	}
+	// Cluster rows must be locked before Secrets or Subnets, matching deletion's
+	// resource order while validating trusted worker inheritance.
+	cluster, err := lockRecord(ctx, s.clustersDao, clusterID)
+	if err != nil {
+		if grpcstatus.Code(err) == grpccodes.NotFound {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "Cluster '%s' does not exist", clusterID)
+		}
+		return nil, err
+	}
+	if candidate.GetMetadata().GetTenant() == "" ||
+		cluster.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() {
+		return nil, grpcstatus.Error(grpccodes.NotFound, "Cluster does not exist in the BareMetalInstance tenant")
+	}
+	return cluster, nil
+}
+
+// validateAttachmentSecurityGroups resolves and validates the SecurityGroups of
+// one BareMetalInstance network attachment, including their networking Hub.
+func (s *PrivateBareMetalInstancesServer) validateAttachmentSecurityGroups(
+	ctx context.Context, candidate *privatev1.BareMetalInstance,
+	attachment *privatev1.BareMetalNetworkAttachment, subnet *privatev1.Subnet, source string,
+) ([]networkingHubReference, error) {
+	references := make([]networkingHubReference, 0, len(attachment.GetSecurityGroups()))
+	for _, ref := range attachment.GetSecurityGroups() {
+		group, err := resolveNetworkingReference(ctx, s.securityGroupsDao, candidate.GetMetadata(), ref,
+			"security group", grpccodes.InvalidArgument, true)
+		if err != nil {
+			return nil, err
+		}
+		if err = validateResolvedSecurityGroup(group, refKey(ref), source,
+			refKey(subnet.GetSpec().GetVirtualNetwork())); err != nil {
+			return nil, err
+		}
+		if err = validateAutomaticClusterSecurityGroupAttachment(ctx, candidate, group); err != nil {
+			return nil, err
+		}
+		references = append(references, networkingHubReference{
+			resourceType: "SecurityGroup",
+			id:           group.GetId(),
+			hubID:        group.GetStatus().GetHub(),
+		})
+	}
+	return references, nil
+}
+
+// validateAutomaticClusterSecurityGroupAttachment refuses to attach a Cluster's
+// automatic SecurityGroup to anything but that Cluster's own workers. The group
+// carries the Cluster's networking lifecycle, and the deletion guard counts the
+// instances that reference it, so a standalone tenant instance would stall the
+// Cluster teardown indefinitely.
+func validateAutomaticClusterSecurityGroupAttachment(
+	ctx context.Context, instance *privatev1.BareMetalInstance, group *privatev1.SecurityGroup,
+) error {
+	metadata := group.GetMetadata()
+	if !isAutomatic(metadata) || metadata.GetLabels()[autoCreatedKindLabel] != "cluster" {
+		return nil
+	}
+	clusterID := instance.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+	if auth.IsControllerServiceAccount(ctx) && clusterID != "" &&
+		clusterID == metadata.GetLabels()[autoCreatedForLabel] {
+		return nil
+	}
+	return grpcstatus.Error(grpccodes.FailedPrecondition,
+		"an automatic Cluster SecurityGroup can be attached only by the workers of its Cluster")
+}
+
 // resolveCreationSource accepts exactly one provisioning source: spec.catalog_item or
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
 // for a direct Template it resolves that reference under the instance's assigned tenant/project.
+// It also returns an SSH key supplied by a Catalog Item policy when the caller omitted that field.
 func (s *PrivateBareMetalInstancesServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, error) {
+	candidate *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, *privatev1.SecretReference, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
 		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"either catalog_item or template is required")
 	}
-	return resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
+	template, err := resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
 		"template", grpccodes.NotFound)
+	return template, nil, err
 }
 
 func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 	request *privatev1.BareMetalInstancesUpdateRequest) (response *privatev1.BareMetalInstancesUpdateResponse, err error) {
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.BareMetalInstance) error {
+		currentClusterID := current.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+		candidateClusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+		currentOrderID := current.GetMetadata().GetLabels()[clusterOrderUUIDLabel]
+		candidateOrderID := candidate.GetMetadata().GetLabels()[clusterOrderUUIDLabel]
+		if !auth.IsControllerServiceAccount(ctx) &&
+			(currentClusterID != candidateClusterID || currentOrderID != candidateOrderID) {
+			return grpcstatus.Error(grpccodes.InvalidArgument,
+				"CaaS worker ownership metadata can only be changed by the controller")
+		}
 		if err := s.validateAndResolveUserDataSecret(
 			ctx,
 			candidate.GetSpec(),
@@ -462,7 +583,12 @@ func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 		if err := validateBareMetalImmutability(current, candidate, request.GetUpdateMask()); err != nil {
 			return err
 		}
-		return nil
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue bare metal instance lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueBareMetalInstanceLifecycleNotification(ctx, current, candidate)
+			})
 	})
 	return
 }
@@ -491,16 +617,46 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 	ctx context.Context,
 	bmi *privatev1.BareMetalInstance,
 ) error {
+	return s.validateAndResolveSshKeyFromClusterWithCatalogItem(ctx, bmi, nil, nil)
+}
+
+func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKeyFromClusterWithCatalogItem(
+	ctx context.Context,
+	bmi *privatev1.BareMetalInstance,
+	inheritedCluster *privatev1.Cluster,
+	catalogItemSSHKey *privatev1.SecretReference,
+) error {
 	if bmi == nil {
 		return nil
 	}
-	canonical, err := resolveAndCanonicalizeSSHKeyReference(
+	if inheritedCluster != nil {
+		resolved, err := resolveTenantScopedSSHKeyInheritedFromCluster(
+			ctx,
+			s.logger,
+			s.secretsDao,
+			s.secretStore,
+			bmi.GetMetadata().GetTenant(),
+			bmi.GetSpec().GetSshKey(),
+			"spec.ssh_key",
+			inheritedCluster,
+		)
+		if err != nil {
+			return err
+		}
+		if resolved != nil {
+			bmi.GetSpec().SetSshKey(resolved.reference)
+		}
+		return nil
+	}
+	canonical, err := resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
 		ctx,
 		s.logger,
 		s.secretsDao,
 		s.secretStore,
+		s.tenancyLogic,
 		bmi.GetMetadata(),
 		bmi.GetSpec().GetSshKey(),
+		catalogItemSSHKey,
 	)
 	if err != nil {
 		return err
@@ -521,7 +677,15 @@ func (s *PrivateBareMetalInstancesServer) Delete(ctx context.Context,
 	if err != nil {
 		return
 	}
+	if deleteAlreadyAccepted(instance.GetMetadata()) {
+		return &privatev1.BareMetalInstancesDeleteResponse{Object: instance}, nil
+	}
 	if err = s.lifecycle.rejectManualAttachmentDelete(ctx, "BareMetalInstance", id, instance.GetMetadata()); err != nil {
+		return
+	}
+	// Reject before generic.Delete so a referenced host does not enter DELETING
+	// while the tenant removes the FabricDomain and retries.
+	if err = s.rejectDeleteIfFabricDomainReferencesHost(ctx, instance); err != nil {
 		return
 	}
 	if instance.GetSpec().GetAutoExternalIpAttachment() {
@@ -535,7 +699,43 @@ func (s *PrivateBareMetalInstancesServer) Delete(ctx context.Context,
 		}
 	}
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
+}
+
+// rejectDeleteIfFabricDomainReferencesHost prevents deletion while the projected
+// assigned host is referenced by a same-project FabricDomain. When no host has
+// been projected yet, delete is accepted and the reconciler checks the live CR.
+func (s *PrivateBareMetalInstancesServer) rejectDeleteIfFabricDomainReferencesHost(
+	ctx context.Context, instance *privatev1.BareMetalInstance,
+) error {
+	status := instance.GetStatus()
+	host := status.GetExternalHostName()
+	if host == "" {
+		return nil
+	}
+	metadata := instance.GetMetadata()
+	filter := fmt.Sprintf(
+		"this.metadata.tenant == %q && this.metadata.project == %q && %q in this.spec.servers",
+		metadata.GetTenant(), metadata.GetProject(), host)
+	count, firstID, err := countRecords(ctx, s.fabricDomainsDao, filter)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to check FabricDomain host references",
+			slog.String("bmi_id", instance.GetId()), slog.Any("error", err))
+		return grpcstatus.Error(grpccodes.Internal, "failed to check FabricDomain references")
+	}
+	if count == 0 {
+		return nil
+	}
+	parentName := fmt.Sprintf("'%s'", instance.GetId())
+	if metadata != nil && metadata.GetName() != "" && metadata.GetName() != instance.GetId() {
+		parentName = fmt.Sprintf("'%s' (id '%s')", metadata.GetName(), instance.GetId())
+	}
+	return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		"cannot delete BareMetalInstance %s: %d FabricDomain record(s) still reference it (including '%s')",
+		parentName, count, firstID)
 }
 
 func (s *PrivateBareMetalInstancesServer) autoCleanupExternalIP(ctx context.Context, bmiID string) error {
@@ -567,7 +767,7 @@ func (s *PrivateBareMetalInstancesServer) autoCleanupExternalIP(ctx context.Cont
 			s.logger.InfoContext(ctx, "Auto-EIP cleanup: deleted attachment and EIP",
 				slog.String("attachment_id", attachmentID), slog.String("eip_id", eipID))
 		} else {
-			if err = s.lifecycle.deleteAttachment(ctx, attachmentID); err != nil {
+			if _, err = s.lifecycle.deleteAttachment(ctx, attachmentID); err != nil {
 				return fmt.Errorf("auto_external_ip_attachment cleanup: %w", err)
 			}
 		}
@@ -720,6 +920,16 @@ func (s *PrivateBareMetalInstancesServer) applyDefaultNetworkAttachments(
 	return nil
 }
 
+func (s *PrivateBareMetalInstancesServer) applyDefaultNetworkAttachmentsForCreate(
+	ctx context.Context, bmi *privatev1.BareMetalInstance, instanceType *privatev1.BareMetalInstanceType,
+) error {
+	clusterWorker := bmi.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation] != ""
+	if clusterWorker && !s.settings.ProvisioningEnabled {
+		return nil
+	}
+	return s.applyDefaultNetworkAttachments(ctx, bmi, instanceType)
+}
+
 // needsDefaultSubnetLookup reports whether completing an attachment requires
 // looking up the tenant's default subnet.
 func needsDefaultSubnetLookup(a *privatev1.BareMetalNetworkAttachment) bool {
@@ -802,49 +1012,53 @@ func (s *PrivateBareMetalInstancesServer) resolveDefaultInterface(instanceType *
 
 // resolveCatalogItem finds the instance's published Catalog Item in the selected tenant/project
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
-// and editable field and parameter rules and returns that Template for defaults.
+// and editable field and parameter rules and returns the Template plus an SSH key supplied by the
+// Catalog Item when the caller omitted spec.ssh_key.
 func (s *PrivateBareMetalInstancesServer) resolveCatalogItem(ctx context.Context,
-	bmi *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, error) {
+	bmi *privatev1.BareMetalInstance) (*privatev1.BareMetalInstanceTemplate, *privatev1.SecretReference, error) {
 	if bmi == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "bare metal instance is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "bare metal instance is mandatory")
 	}
 	catalogItemRef := bmi.GetSpec().GetCatalogItem()
 	if catalogItemRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
 	}
 	catalogItemRefStr := refKey(catalogItemRef)
 
 	item, err := resolveAndCanonicalizeLockedReference(ctx, s.catalogItemsDao, bmi.GetMetadata(), catalogItemRef, "catalog item", grpccodes.NotFound)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := validateCatalogItemForCreation(item, catalogItemRefStr); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	catalogItemSSHKey := catalogItemSSHKeyReference(
+		item.GetFields().GetSshKey(), bmi.GetSpec().GetSshKey() != nil,
+	)
 
 	templateRef := item.GetTemplate()
 	if templateRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog item '%s' does not reference a template", catalogItemRefStr)
 	}
 	templateRef = cloneMessage(templateRef)
 	resolvedTemplate, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.templatesDao, item.GetMetadata(), templateRef, "template", grpccodes.NotFound)
 	if resolveErr != nil {
-		return nil, resolveErr
+		return nil, nil, resolveErr
 	}
 
 	if err := applyBareMetalInstanceCatalogItemPolicies(bmi.GetSpec(), item.GetFields()); err != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 	parameters, parameterErr := applyCatalogItemTemplateParameterPolicies(
 		utils.BareMetalInstanceTemplateAdapter{BareMetalInstanceTemplate: resolvedTemplate},
 		item.GetTemplateParameters(), bmi.GetSpec().GetTemplateParameters())
 	if parameterErr != nil {
-		return nil, parameterErr
+		return nil, nil, parameterErr
 	}
 	bmi.GetSpec().SetTemplateParameters(parameters)
-	return resolvedTemplate, nil
+	return resolvedTemplate, catalogItemSSHKey, nil
 }
 
 // applyBareMetalTemplate validates the instance's Template parameters, fills omitted parameter
@@ -870,7 +1084,7 @@ func (s *PrivateBareMetalInstancesServer) applyBareMetalTemplate(bmi *privatev1.
 }
 
 // validateBareMetalImmutability ensures template, catalog_item, instance_type, disk_image, ssh_key,
-// user_data_source.inline, template_parameters,
+// user_data_source.inline, template_parameters, Secure Boot intention and policy,
 // auto_external_ip_attachment, and network_attachments cannot be changed after creation.
 func validateBareMetalImmutability(
 	current, candidate *privatev1.BareMetalInstance,
@@ -890,6 +1104,9 @@ func validateBareMetalImmutability(
 	existingSpec := current.GetSpec()
 	if existingSpec == nil {
 		return grpcstatus.Errorf(grpccodes.Internal, "stored bare metal instance is missing spec")
+	}
+	if err := validateBareMetalSecureBootImmutability(existingSpec, newSpec, mask); err != nil {
+		return err
 	}
 
 	if updatingTemplate && refKey(existingSpec.GetTemplate()) != refKey(newSpec.GetTemplate()) {
@@ -964,6 +1181,36 @@ func validateBareMetalImmutability(
 		}
 	}
 
+	return nil
+}
+
+func validateBareMetalSecureBootImmutability(
+	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
+	mask *fieldmaskpb.FieldMask,
+) error {
+	if updateIncludesField(mask, "spec.secure_boot") {
+		if newSpec.GetSecureBoot() == privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED ||
+			existingSpec.GetSecureBoot() != newSpec.GetSecureBoot() {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change spec.secure_boot: secure_boot is immutable after creation")
+		}
+	}
+
+	existingPolicyPresent := existingSpec.HasSecureBootPolicy()
+	newPolicyPresent := newSpec.HasSecureBootPolicy()
+	if updateIncludesField(mask, "spec.secure_boot_policy") {
+		explicitClear := updateMaskIncludesExactPath(mask, "spec.secure_boot_policy") && existingPolicyPresent && !newPolicyPresent
+		policyAdded := !existingPolicyPresent && newPolicyPresent
+		policyChanged := existingPolicyPresent && newPolicyPresent &&
+			existingSpec.GetSecureBootPolicy() != newSpec.GetSecureBootPolicy()
+		if explicitClear || policyAdded || policyChanged {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change spec.secure_boot_policy: secure_boot_policy is immutable after creation")
+		}
+	}
+	if existingPolicyPresent && !newPolicyPresent {
+		newSpec.SetSecureBootPolicy(existingSpec.GetSecureBootPolicy())
+	}
 	return nil
 }
 

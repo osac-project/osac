@@ -6,6 +6,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -18,7 +19,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("MCP Project administration", func() {
+var _ = Describe("MCP Project administration", Label("area:ai-sdlc"), func() {
 	It("creates and updates display fields as a tenant administrator", func(ctx context.Context) {
 		tenant, username, tokenSource := createMCPTenantAdmin(ctx)
 		publicConn, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)
@@ -34,7 +35,7 @@ var _ = Describe("MCP Project administration", func() {
 		created, err := callMCPTool[mcpserver.ProjectOutput](ctx, session, "create_project", mcpserver.CreateProjectInput{
 			Name:        name,
 			Title:       "Original title",
-			Description: projectStringPointer("Original description"),
+			Description: new("Original description"),
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(created.ID).ToNot(BeEmpty())
@@ -93,7 +94,7 @@ var _ = Describe("MCP Project administration", func() {
 
 		updatedTitle, err := callMCPTool[mcpserver.ProjectOutput](ctx, session, "update_project", mcpserver.UpdateProjectInput{
 			ID:    created.ID,
-			Title: projectStringPointer("Updated title"),
+			Title: new("Updated title"),
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updatedTitle.ID).To(Equal(created.ID))
@@ -108,7 +109,7 @@ var _ = Describe("MCP Project administration", func() {
 
 		updatedDescription, err := callMCPTool[mcpserver.ProjectOutput](ctx, session, "update_project", mcpserver.UpdateProjectInput{
 			ID:          created.ID,
-			Description: projectStringPointer("Updated description"),
+			Description: new("Updated description"),
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updatedDescription.ID).To(Equal(created.ID))
@@ -129,7 +130,7 @@ var _ = Describe("MCP Project administration", func() {
 
 		lastWrite, err := callMCPTool[mcpserver.ProjectOutput](ctx, session, "update_project", mcpserver.UpdateProjectInput{
 			ID:    created.ID,
-			Title: projectStringPointer("Last-write title"),
+			Title: new("Last-write title"),
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(lastWrite.ID).To(Equal(created.ID))
@@ -156,7 +157,7 @@ var _ = Describe("MCP Project administration", func() {
 
 	It("enforces Project manager and tenant boundaries", func(ctx context.Context) {
 		adminConn := tool.InternalView().AdminConn()
-		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername)
+		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername, usersGroup)
 		projectConn, err := tool.MakeUserConnection(ctx, userUsername, usersPassword)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func() { _ = projectConn.Close() })
@@ -197,7 +198,7 @@ var _ = Describe("MCP Project administration", func() {
 
 		updated, err := callMCPTool[mcpserver.ProjectOutput](ctx, userSession, "update_project", mcpserver.UpdateProjectInput{
 			ID:    managerProject.GetId(),
-			Title: projectStringPointer("Manager updated title"),
+			Title: new("Manager updated title"),
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updated.ID).To(Equal(managerProject.GetId()))
@@ -218,7 +219,7 @@ var _ = Describe("MCP Project administration", func() {
 
 		_, err = callMCPTool[mcpserver.ProjectOutput](ctx, userSession, "update_project", mcpserver.UpdateProjectInput{
 			ID:    viewerProject.GetId(),
-			Title: projectStringPointer("Rejected viewer title"),
+			Title: new("Rejected viewer title"),
 		})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(`"category":"authorization"`))
@@ -226,7 +227,7 @@ var _ = Describe("MCP Project administration", func() {
 
 		_, err = callMCPTool[mcpserver.ProjectOutput](ctx, benSession, "update_project", mcpserver.UpdateProjectInput{
 			ID:    managerProject.GetId(),
-			Title: projectStringPointer("Rejected cross-tenant title"),
+			Title: new("Rejected cross-tenant title"),
 		})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(`"category":"authorization"`))
@@ -251,7 +252,7 @@ var _ = Describe("MCP Project administration", func() {
 func createMCPTenantAdmin(ctx context.Context) (string, string, auth.TokenSource) {
 	GinkgoHelper()
 	username := userUsername
-	grantMCPDiscoveryTenantAdmin(ctx, username)
+	grantMCPDiscoveryTenantAdmin(ctx, username, usersGroup)
 
 	tokenSource, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
 	Expect(err).ToNot(HaveOccurred())
@@ -296,6 +297,12 @@ func createMCPProjectMembership(
 		if status.Code(err) != codes.NotFound {
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
+		Eventually(func(g Gomega) {
+			_, err := client.Get(ctx, privatev1.ProjectMembershipsGetRequest_builder{
+				Id: membershipID,
+			}.Build())
+			g.Expect(status.Code(err)).To(Equal(codes.NotFound))
+		}, time.Minute, time.Second).WithContext(ctx).Should(Succeed())
 	})
 	EventuallyWithOffset(1, func(g Gomega) {
 		getResponse, err := client.Get(ctx, privatev1.ProjectMembershipsGetRequest_builder{
@@ -319,8 +326,4 @@ func assertProjectIdentityPreserved(before, after *privatev1.Project) {
 	Expect(after.GetMetadata().GetCreator()).To(Equal(before.GetMetadata().GetCreator()))
 	Expect(after.GetStatus().GetState()).To(Equal(before.GetStatus().GetState()))
 	Expect(after.GetStatus().GetMessage()).To(Equal(before.GetStatus().GetMessage()))
-}
-
-func projectStringPointer(value string) *string {
-	return &value
 }

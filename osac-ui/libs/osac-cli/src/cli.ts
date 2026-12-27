@@ -10,13 +10,16 @@ export interface OsacCommandResult {
   stdout: string;
 }
 
-const cliPath = process.env.OSAC_CLI_PATH ?? 'osac';
+/** Resolved per call, so a test can repoint the CLI after this module loads. */
+const cliPath = (): string => process.env.OSAC_CLI_PATH ?? 'osac';
 
-const cliPrefix = process.env.OSAC_CLI_CONFIG ? ['--config', process.env.OSAC_CLI_CONFIG] : [];
-
-export const runOsacCommand = async (args: readonly string[]): Promise<OsacCommandResult> => {
+export const runOsacCommand = async (
+  args: readonly string[],
+  config = process.env.OSAC_CLI_CONFIG,
+): Promise<OsacCommandResult> => {
+  const cliPrefix = config ? ['--config', config] : [];
   try {
-    const result = await execFileAsync(cliPath, [...cliPrefix, ...args], {
+    const result = await execFileAsync(cliPath(), [...cliPrefix, ...args], {
       env: { ...process.env, NO_COLOR: '1' },
       maxBuffer: 1024 * 1024,
       timeout: 120_000,
@@ -31,7 +34,7 @@ export const runOsacCommand = async (args: readonly string[]): Promise<OsacComma
 
     if (commandError.code === 'ENOENT') {
       throw new Error(
-        `Unable to run the osac CLI '${cliPath}'. Set OSAC_CLI_PATH to an installed CLI binary.`,
+        `Unable to run the osac CLI '${cliPath()}'. Set OSAC_CLI_PATH to an installed CLI binary.`,
       );
     }
 

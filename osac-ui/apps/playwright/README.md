@@ -63,7 +63,7 @@ bash apps/e2e-tests/run_scripts/prepare-setup-for-ui-run.sh \
     --tag=vmaas_all \
     --instance=1 \
     --admin-user=admin \
-    --admin-password='YOUR_ADMIN_PASSWORD' \
+    --admin-password-file=/path/to/admin-password \
     --allow-root-e2e \
     --ignore-tls \
     --reporter=line 2>&1 | tee vmaas-flow-1.log
@@ -72,8 +72,8 @@ bash apps/e2e-tests/run_scripts/prepare-setup-for-ui-run.sh \
 )
 ```
 
-Replace `YOUR_ADMIN_PASSWORD` before running; the command does not prompt for
-input. The live output is saved to `vmaas-flow-1.log`.
+Provide a readable file containing the admin password; the command does not
+prompt for input. The live output is saved to `vmaas-flow-1.log`.
 
 The default HTML reporter does not show the full live test log in the terminal.
 Add `--reporter=line` to the runner command for live progress and test output.
@@ -86,10 +86,11 @@ VMaaS capacity preflight. A capacity failure means the cluster needs more
 allocatable memory/CPU or the configured instance type must be reduced; the
 script never changes cluster sizing automatically. The runner accepts the flow
 tags listed below, validates the deployment and VMaaS prerequisites, and keeps
-run-time credentials outside the setup step. Pass the admin credentials with
-`--admin-user=USER` and `--admin-password=PASSWORD`; the username defaults to
-`admin`. The runner requires the password command-line option even when
-`OSAC_ADMIN_PASSWORD` is set in the environment, and never prompts for input.
+run-time credentials outside the setup step. Pass the admin user with
+`--admin-user=USER` and the password with `--admin-password-file=PATH`; the
+username defaults to `admin`. The runner also accepts `--admin-password=PASSWORD`,
+but its value is visible in process arguments. A password file cannot be used
+with that option or a non-empty `OSAC_ADMIN_PASSWORD` environment variable.
 A missing password stops the run with a fix instruction. For VMaaS flows, the
 runner also authenticates the OSAC CLI for the duration of the run using the
 same credentials; temporary CLI files are removed on exit.
@@ -105,6 +106,10 @@ bash apps/e2e-tests/run_scripts/prepare-setup-for-ui-run.sh \
   --osac-ui-dir="$PWD" --osac-cli-version=<version>
 # or: --osac-cli=/path/to/osac
 ```
+
+To run the flows without preparing a host, use the container image that wraps
+both scripts. See
+[`apps/e2e-tests/container/README.md`](../e2e-tests/container/README.md).
 
 ## Running
 
@@ -160,20 +165,22 @@ has no specs, Playwright reports that no tests were found.
 The tenant specs read `tenant_name` and the optional break-glass replacement
 password from `apps/e2e-tests/extravars.yaml`.
 Set `tenant_password` to the password used after the generated break-glass user
-completes its first login. When it is omitted, the tenant name is used. The
-create flow logs in with the generated break-glass identity, which JIT-creates
-the OSAC User, then uses the private admin CLI to grant that user
-`tenant-admin` through a RoleBinding and waits for `READY`. The same credentials
-are reused for the VM and delete flows. The runner authenticates the OSAC CLI
-for VMaaS flows before the first CLI action.
+completes its first login. When it is omitted, a password is generated. If you
+set it, use a private file outside the repository with `--extravars=PATH`; do
+not commit credentials. The create flow logs in with the generated break-glass
+identity, then uses the provider-admin Role Bindings UI to grant that user
+`tenant-admin` and waits for `Ready`. The provider-admin navigation does not
+currently link to that page, so the test opens `/tenant/role-binding` directly.
+The same credentials are reused for the VM and delete flows. The runner
+authenticates the OSAC CLI for the remaining VMaaS setup operations.
 Before running, set it to a tenant that does not already exist. The tenant
 create flow requires that the configured tenant does not already exist; the
 delete flow requires that it exists. All VMaaS specs skip before browser
 actions when `tenant_name` is unset or empty. The setup operations use the
 admin test user. The create flow saves the generated break-glass credentials in
 `/tmp`, updates the password after first login, and grants that identity
-tenant-admin permissions. The delete flow removes the RoleBinding, OSAC User,
-tenant, and credential file.
+tenant-admin permissions. Tenant deletion removes the tenant-owned RoleBindings
+and users; the flow also removes the credential file.
 
 Set the deployment and admin login variables from the [Running](#running) section,
 then run the flows:
@@ -209,8 +216,8 @@ The creation and VM portion of the full-flow journey runs in this order:
    storage-backend readiness, and tenant.
 2. Create and publish the catalog item using the resources from step 1.
 3. Log in with the generated tenant break-glass credentials, set the
-   replacement password from `tenant_password` (or the tenant name), grant
-   the identity `tenant-admin` permissions through a private-API RoleBinding,
+   replacement password from `tenant_password` (or a generated password), grant
+   the identity `tenant-admin` permissions through the Role Bindings UI,
    log in again as the tenant admin, and create a tenant-scoped SSH public-key
    Secret in the Default project.
 4. Open the published catalog item and exercise the VM wizard: catalog item,
@@ -221,16 +228,28 @@ The creation and VM portion of the full-flow journey runs in this order:
    `ComputeInstance` reaches `Running`, and the VM appears in both the tenant
    VM list and its details page.
 
+The tenant, infrastructure, and catalog item specs live in
+`apps/e2e-tests/src/generic/`. Their projects are dependencies and teardowns
+of the VM specs in `apps/e2e-tests/src/vmaas/`.
+
 The full-flow projects run in this order:
 
 1. `vmaas-full-flow-pre-resource` creates the infrastructure resources, catalog
    item, and tenant.
 2. `vm-flow` creates and verifies the VM.
 3. `vmaas_full_happy_basic` deletes the VM as the tenant admin.
-4. `vmaas-full-flow-pre-resource-delete` removes the catalog item, disk image,
-   instance type, and storage tier as the admin user.
-5. `tenant-delete` removes the tenant-admin RoleBinding and OSAC User, SSH
-   public-key Secret, tenant, generated credential file, and full-flow state.
+4. `vmaas-full-flow-pre-resource-delete` removes the catalog item first, then
+   the disk image, instance type, and storage tier as the admin user.
+5. `tenant-delete` removes the SSH public-key Secret, tenant, generated
+   credential file, and full-flow state. Tenant deletion removes its users and
+   RoleBindings.
+
+The provider-admin browser session must be permitted to create tenant quota
+limits. The full flow creates limits on its own test tenant for networking,
+compute, and the test storage tier, then waits for `DefaultNetworkingReady`
+before creating a VM. These limits are removed with the tenant; the flow does
+not alter deployment-wide quota defaults. A READY NetworkClass and, when
+provider networking is enabled, an available ExternalIP pool are also required.
 
 `vmaas-all-full-flows` is the aggregator for complete VMaaS flows. It depends
 on `vmaas_full_happy_basic` and `vmaas-full-resize`; add future full-flow
@@ -331,7 +350,7 @@ pnpm --filter @osac/playwright exec playwright test \
 
 The Storage tier specs read `storage_tier.name`, `description`, `backend`, and
 `protocol` from `apps/e2e-tests/extravars.yaml`. The configured backend must
-already exist. The create test checks that it is Ready and uses the `lvms`
+already exist. The create test checks that the backend uses the `lvms`
 provider on Storage Backends, then verifies that it is selectable in the create
 form. The runner appends `--instance=INDEX` to `storage_tier.name`; use the
 same instance value for separate create and delete commands.
@@ -522,11 +541,58 @@ Use `--headed` when a graphical display is available. Run these commands from
 the `osac-ui/` workspace root; pass only the spec filename because the
 Playwright configuration already defines the VMaaS spec directory.
 
+### External IP (networking) flows
+
+`apps/e2e-tests/src/networking/` covers the tenant External IP management UI:
+list columns and states, create wizard validation, create, delete, tenant
+scoping, and the list error state. It reads environment variables rather than
+`extravars.yaml`:
+
+| Variable                                                              | Purpose                                                          |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `OSAC_E2E_TENANT_NAME`                                                | Tenant whose break-glass credentials the flows log in with       |
+| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD`           | Alternative to the credentials file                              |
+| `OSAC_EXT_IP_CIDR`                                                    | CIDR for the pool the suite creates and later deletes            |
+| `OSAC_EXT_IP_POOL`                                                    | Reuse an existing pool instead of creating one                   |
+| `OSAC_EXT_IP_PROJECT`                                                 | Optional project for the created External IP                     |
+| `OSAC_E2E_SECOND_TENANT_USERNAME` / `OSAC_E2E_SECOND_TENANT_PASSWORD` | Second tenant's admin; enables the cross-tenant denial assertion |
+| `OSAC_E2E_INSTANCE`                                                   | Run index appended to resource names, default `1`                |
+
+```bash
+export OSAC_UI_BASE_URL=https://osac-ui-<namespace>.<cluster-domain>
+export OSAC_ADMIN_USERNAME=<keycloak-user>
+export OSAC_E2E_TENANT_NAME=<tenant-name>
+export OSAC_EXT_IP_CIDR=172.27.9.0/24
+read -rs OSAC_ADMIN_PASSWORD && export OSAC_ADMIN_PASSWORD
+
+# Pool, then the tenant flows; the teardown deletes the External IP and the pool.
+pnpm --filter @osac/playwright exec playwright test --project=external-ip
+```
+
+The full variable table and the per-project commands are in
+[`apps/e2e-tests/README.md`](../e2e-tests/README.md#external-ip-networking-suite).
+Allocation is asynchronous: the create flow polls until the row shows
+`Allocated` and fails with the observed row text when the pool CIDR cannot be
+allocated on that cluster.
+
+A suite-created pool that a tenant uses for its `default-nat` address is
+**retained** by the teardown rather than deleted: the provider rejects deleting
+a pool with allocated addresses, so the run reports the pool and the reason
+instead of failing. Delete the tenant first, or remove the pool by hand.
+
 Optional:
 
 | Variable              | Description                                                                                                                                                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IGNORE_HTTPS_ERRORS` | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust. |
+| `OSAC_SKIP_LOGO_CHECK` | Temporary opt-in workaround for [OSAC-8809](https://redhat.atlassian.net/browse/OSAC-8809): set to `true` to skip the shared login logo visibility check on affected deployments. Logo rendering is not validated when enabled. Remove the workaround after the product fix is deployed and validated. |
+
+### Security group (networking) flows
+
+`apps/e2e-tests/src/networking/` covers Security group create and edit-rules.
+See [`apps/e2e-tests/README.md`](../e2e-tests/README.md#security-group-networking-suite)
+for prerequisites, environment variables and the `security-group` project
+command.
 
 Testing against a local `pnpm dev` instance instead of a remote deployment:
 requires `pnpm dev` running in another terminal, and still needs

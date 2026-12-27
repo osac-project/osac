@@ -33,16 +33,27 @@ import (
 const (
 	workloadAutoCreatedLabel        = "osac.openshift.io/auto-created"
 	workloadAutoCreatedForLabel     = "osac.openshift.io/auto-created-for"
+	workloadAutoCreatedKindLabel    = "osac.openshift.io/auto-created-kind"
 	workloadAutoProvisionedLabel    = "osac.openshift.io/auto-provisioned"
 	workloadAutoProvisionedForLabel = "osac.openshift.io/auto-provisioned-for"
 	workloadSystemCreator           = "system"
 )
 
-// WorkloadNetworkingCleanup removes automatic ExternalIPAttachments before their
-// automatic ExternalIPs. It reports complete only after finalizers have removed
-// both kinds of resources.
+// WorkloadNetworkingCleanup removes Fulfillment-owned automatic external
+// access resources before the workload's hub CR is deleted. It is shared by all
+// workload reconcilers.
 type WorkloadNetworkingCleanup interface {
 	Cleanup(ctx context.Context, workloadID string) (complete bool, err error)
+}
+
+// ClusterNetworkingCleanup removes automatic external access and the automatic
+// Cluster SecurityGroup. Only the Cluster reconciler may use it: identifiers
+// are unique per resource kind, so a ComputeInstance or BareMetalInstance that
+// happens to share the Cluster's identifier must not reach the Cluster-owned
+// SecurityGroup.
+type ClusterNetworkingCleanup interface {
+	WorkloadNetworkingCleanup
+	CleanupExternalAccess(ctx context.Context, workloadID string) (complete bool, err error)
 }
 
 type externalIPAttachmentsCleanupClient interface {
@@ -55,14 +66,24 @@ type externalIPsCleanupClient interface {
 	Delete(context.Context, *privatev1.ExternalIPsDeleteRequest, ...grpc.CallOption) (*privatev1.ExternalIPsDeleteResponse, error)
 }
 
+type securityGroupsCleanupClient interface {
+	List(context.Context, *privatev1.SecurityGroupsListRequest, ...grpc.CallOption) (*privatev1.SecurityGroupsListResponse, error)
+	Delete(context.Context, *privatev1.SecurityGroupsDeleteRequest, ...grpc.CallOption) (*privatev1.SecurityGroupsDeleteResponse, error)
+}
+
 type workloadNetworkingCleanup struct {
 	attachments externalIPAttachmentsCleanupClient
 	externalIPs externalIPsCleanupClient
 }
 
-// NewWorkloadNetworkingCleanup creates the shared cleanup path used by workload
-// reconcilers. Workload reconcilers keep their existing finalizer until this
-// cleanup reports complete.
+type clusterNetworkingCleanup struct {
+	*workloadNetworkingCleanup
+	securityGroups securityGroupsCleanupClient
+}
+
+// NewWorkloadNetworkingCleanup creates the shared external-access cleanup path
+// used by workload reconcilers. Workload reconcilers keep their existing
+// finalizer until this cleanup reports complete.
 func NewWorkloadNetworkingCleanup(connection grpc.ClientConnInterface) WorkloadNetworkingCleanup {
 	return &workloadNetworkingCleanup{
 		attachments: privatev1.NewExternalIPAttachmentsClient(connection),
@@ -70,7 +91,49 @@ func NewWorkloadNetworkingCleanup(connection grpc.ClientConnInterface) WorkloadN
 	}
 }
 
+// NewClusterNetworkingCleanup creates the Cluster cleanup path. It removes the
+// same external access as a workload and, once that is complete, the automatic
+// Cluster SecurityGroup.
+func NewClusterNetworkingCleanup(connection grpc.ClientConnInterface) ClusterNetworkingCleanup {
+	return &clusterNetworkingCleanup{
+		workloadNetworkingCleanup: &workloadNetworkingCleanup{
+			attachments: privatev1.NewExternalIPAttachmentsClient(connection),
+			externalIPs: privatev1.NewExternalIPsClient(connection),
+		},
+		securityGroups: privatev1.NewSecurityGroupsClient(connection),
+	}
+}
+
+// Cleanup removes automatic external access and then the automatic Cluster
+// SecurityGroup. Only the Cluster reconciler reaches the SecurityGroup.
+func (c *clusterNetworkingCleanup) Cleanup(ctx context.Context, clusterID string) (bool, error) {
+	if clusterID == "" {
+		return false, errors.New("workload identifier is mandatory for networking cleanup")
+	}
+	if c.securityGroups == nil {
+		return false, errors.New("networking cleanup clients are not configured")
+	}
+	complete, err := c.cleanupExternalAccess(ctx, clusterID)
+	if err != nil || !complete {
+		return complete, err
+	}
+	return c.cleanupAutomaticClusterSecurityGroups(ctx, clusterID)
+}
+
+// CleanupExternalAccess removes only automatic ExternalIPAttachments and
+// ExternalIPs. The Cluster reconciler uses it before deleting the ClusterOrder,
+// so that the order can still remove public DNS holds from its attachments.
+func (c *clusterNetworkingCleanup) CleanupExternalAccess(ctx context.Context, clusterID string) (bool, error) {
+	return c.cleanupExternalAccess(ctx, clusterID)
+}
+
+// Cleanup removes automatic ExternalIPAttachments and ExternalIPs before the
+// workload's hub CR is deleted.
 func (c *workloadNetworkingCleanup) Cleanup(ctx context.Context, workloadID string) (bool, error) {
+	return c.cleanupExternalAccess(ctx, workloadID)
+}
+
+func (c *workloadNetworkingCleanup) cleanupExternalAccess(ctx context.Context, workloadID string) (bool, error) {
 	if workloadID == "" {
 		return false, errors.New("workload identifier is mandatory for networking cleanup")
 	}
@@ -102,7 +165,11 @@ func (c *workloadNetworkingCleanup) Cleanup(ctx context.Context, workloadID stri
 		return false, nil
 	}
 
-	return c.cleanupExternalIPs(ctx, workloadID, filter)
+	complete, err := c.cleanupExternalIPs(ctx, workloadID, filter)
+	if err != nil || !complete {
+		return complete, err
+	}
+	return true, nil
 }
 
 func (c *workloadNetworkingCleanup) cleanupExternalIPs(ctx context.Context, workloadID, filter string) (bool, error) {
@@ -161,6 +228,59 @@ func (c *workloadNetworkingCleanup) cleanupExternalIPs(ctx context.Context, work
 	return true, nil
 }
 
+func (c *clusterNetworkingCleanup) cleanupAutomaticClusterSecurityGroups(
+	ctx context.Context,
+	clusterID string,
+) (bool, error) {
+	filter := automaticClusterSecurityGroupFilter(clusterID)
+	response, err := c.securityGroups.List(ctx, privatev1.SecurityGroupsListRequest_builder{
+		Filter: &filter,
+	}.Build())
+	if err != nil {
+		return false, fmt.Errorf("failed to list automatic SecurityGroups for Cluster %s: %w", clusterID, err)
+	}
+	pending := false
+	for _, group := range response.GetItems() {
+		if group.GetMetadata().GetCreator() != workloadSystemCreator {
+			continue
+		}
+		pending = true
+		if group.GetMetadata().HasDeletionTimestamp() {
+			continue
+		}
+		_, err := c.securityGroups.Delete(ctx, privatev1.SecurityGroupsDeleteRequest_builder{
+			Id: group.GetId(),
+		}.Build())
+		if err != nil {
+			switch status.Code(err) {
+			case codes.NotFound:
+				continue
+			case codes.FailedPrecondition:
+				// A retained worker or another dependency still uses the group.
+				continue
+			default:
+				return false, fmt.Errorf("failed to delete automatic SecurityGroup %s for Cluster %s: %w",
+					group.GetId(), clusterID, err)
+			}
+		}
+	}
+	if !pending {
+		return true, nil
+	}
+	remaining, err := c.securityGroups.List(ctx, privatev1.SecurityGroupsListRequest_builder{
+		Filter: &filter,
+	}.Build())
+	if err != nil {
+		return false, fmt.Errorf("failed to verify automatic SecurityGroup cleanup for Cluster %s: %w", clusterID, err)
+	}
+	for _, group := range remaining.GetItems() {
+		if group.GetMetadata().GetCreator() == workloadSystemCreator {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func automaticWorkloadNetworkFilter(workloadID string) string {
 	id := strconv.Quote(workloadID)
 	return fmt.Sprintf(
@@ -172,8 +292,18 @@ func automaticWorkloadNetworkFilter(workloadID string) string {
 	)
 }
 
+func automaticClusterSecurityGroupFilter(clusterID string) string {
+	id := strconv.Quote(clusterID)
+	return fmt.Sprintf("%s && %s && %s",
+		"this.metadata.labels['"+workloadAutoCreatedLabel+"'] == 'true'",
+		"this.metadata.labels['"+workloadAutoCreatedForLabel+"'] == "+id,
+		"this.metadata.labels['"+workloadAutoCreatedKindLabel+"'] == 'cluster'")
+}
+
 // ReconcileWorkloadNetworkingCleanup keeps the workload finalizer in place and
-// retries while automatic network resources are still terminating.
+// retries while automatic external access is still terminating. It is shared by
+// all workload reconcilers and deliberately never touches automatic Cluster
+// SecurityGroups, which belong to the Cluster cleanup path.
 func ReconcileWorkloadNetworkingCleanup(
 	ctx context.Context,
 	cleanup WorkloadNetworkingCleanup,
@@ -185,6 +315,27 @@ func ReconcileWorkloadNetworkingCleanup(
 	complete, err := cleanup.Cleanup(ctx, workloadID)
 	if err != nil {
 		return RequeueAfter(fmt.Errorf("failed to clean up networking resources for workload %s: %w", workloadID, err), time.Second)
+	}
+	if !complete {
+		return RequeueAfterNetworkingCleanup()
+	}
+	return nil
+}
+
+// ReconcileClusterNetworkingCleanup keeps the Cluster finalizer in place and
+// retries while automatic external access and the automatic Cluster
+// SecurityGroup are still terminating.
+func ReconcileClusterNetworkingCleanup(
+	ctx context.Context,
+	cleanup WorkloadNetworkingCleanup,
+	clusterID string,
+) error {
+	if cleanup == nil {
+		return errors.New("networking cleanup is not configured")
+	}
+	complete, err := cleanup.Cleanup(ctx, clusterID)
+	if err != nil {
+		return RequeueAfter(fmt.Errorf("failed to clean up networking resources for Cluster %s: %w", clusterID, err), time.Second)
 	}
 	if !complete {
 		return RequeueAfterNetworkingCleanup()

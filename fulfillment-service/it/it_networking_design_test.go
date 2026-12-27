@@ -51,7 +51,7 @@ import (
 // RFC 5737 TEST-NET-1 block, which no other spec of the suite uses as a VirtualNetwork or ExternalIPPool range.
 const ndExcludedCIDR = "192.0.2.0/24"
 
-var _ = Describe("Networking design: installation-created NetworkClass", Label("networking-design"), func() {
+var _ = Describe("Networking design: installation-created NetworkClass", Label("networking-design", "area:networking"), func() {
 	var (
 		c  ndClients
 		nc *privatev1.NetworkClass
@@ -81,6 +81,8 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 		Expect(defaults.GetEgressRules()[0].GetIpv4Cidr()).To(Equal("0.0.0.0/0"))
 		Expect(nc.GetSpec().GetEastWestCapabilities().GetSupportsEastWestEthernet()).To(BeFalse(),
 			"the dev profile doesn't enable east-west Ethernet: %s", ndText(nc))
+		Expect(nc.GetSpec().GetExternalIpProtocolPorts()).To(BeEmpty(),
+			"a Fabric-backed installation carries no inbound pairs: %s", ndText(nc))
 
 		By("checking the derived address plan against the plan validation rules")
 		plan := nc.GetSpec().GetAddressPlan()
@@ -109,6 +111,12 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 						VirtualNetworkIpv4Cidr: "10.201.0.0/16",
 						SubnetIpv4Cidr:         "10.201.0.0/24",
 					}.Build(),
+					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+						privatev1.ExternalIPProtocolPort_builder{
+							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+							Port:     22,
+						}.Build(),
+					},
 					AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
 				}.Build(),
 			}.Build(),
@@ -137,6 +145,17 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 						SupportsEastWestEthernet: true,
 					}.Build())
 				}},
+				{"spec.external_ip_protocol_ports", func(o *privatev1.NetworkClass) {
+					o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+						privatev1.ExternalIPProtocolPort_builder{
+							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+							Port:     2222,
+						}.Build(),
+					})
+				}},
+				{"secondary_k8s_manager", func(o *privatev1.NetworkClass) {
+					o.SetSecondaryK8SManager("openperouter_evpn")
+				}},
 				{"metadata.labels", func(o *privatev1.NetworkClass) {
 					o.GetMetadata().SetLabels(map[string]string{"it.osac.openshift.io/changed": "true"})
 				}},
@@ -156,6 +175,7 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			ndLog("NetworkClass after the rejected updates", current)
 			Expect(current.GetFabricManager()).To(Equal(nc.GetFabricManager()))
 			Expect(current.GetK8SManager()).To(Equal(nc.GetK8SManager()))
+			Expect(current.HasSecondaryK8SManager()).To(BeFalse())
 			Expect(current.GetTitle()).To(Equal(nc.GetTitle()))
 			Expect(proto.Equal(current.GetSpec(), nc.GetSpec())).To(BeTrue(), "spec changed: %s", ndText(current))
 			Expect(current.GetMetadata().GetLabels()).To(Equal(nc.GetMetadata().GetLabels()))
@@ -209,6 +229,45 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			Expect(current.GetMetadata().HasDeletionTimestamp()).To(BeFalse(), "NetworkClass: %s", ndText(current))
 		})
 
+	It("stores the secondary Kubernetes Manager reported by the operator",
+		func(ctx context.Context) {
+			setManagers := func(ctx context.Context, managers *privatev1.NetworkManagers) {
+				GinkgoHelper()
+				ndStatusUpdate(ctx, fmt.Sprintf("set status.network_managers of NetworkClass %s", nc.GetId()), func() error {
+					object := ndSingletonNetworkClass(ctx, c)
+					if !object.HasStatus() {
+						object.SetStatus(&privatev1.NetworkClassStatus{})
+					}
+					object.GetStatus().SetNetworkManagers(managers)
+					_, err := c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+						Object:     object,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.network_managers"}},
+						Lock:       true,
+					}.Build())
+					return err
+				})
+			}
+			previous := ndSingletonNetworkClass(ctx, c).GetStatus().GetNetworkManagers()
+			DeferCleanup(func(cleanupCtx context.Context) { setManagers(cleanupCtx, previous) })
+
+			By("reporting the resolved managers, as the operator's feedback controller does")
+			managers := privatev1.NetworkManagers_builder{
+				Fabric: privatev1.NetworkManager_builder{
+					Name: "netris", AnsibleRole: "osac.templates.netris",
+				}.Build(),
+				Kubernetes: privatev1.NetworkManager_builder{
+					Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn",
+				}.Build(),
+				SecondaryKubernetes: privatev1.NetworkManager_builder{
+					Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+				}.Build(),
+			}.Build()
+			setManagers(ctx, managers)
+			current := ndSingletonNetworkClass(ctx, c)
+			Expect(proto.Equal(current.GetStatus().GetNetworkManagers(), managers)).To(BeTrue(),
+				"NetworkClass: %s", ndText(current))
+		})
+
 	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",
 		func(ctx context.Context) {
 			DeferCleanup(func(cleanupCtx context.Context) {
@@ -259,7 +318,7 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 		})
 })
 
-var _ = Describe("Networking design: creation gates and address rules", Label("networking-design"), func() {
+var _ = Describe("Networking design: creation gates and address rules", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -575,7 +634,7 @@ var _ = Describe("Networking design: creation gates and address rules", Label("n
 		})
 })
 
-var _ = Describe("Networking design: deletion guards and DELETING", Label("networking-design"), func() {
+var _ = Describe("Networking design: deletion guards and DELETING", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -641,11 +700,19 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 			vn := ndCreateVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
 			ndWaitVirtualNetworkPlaced(ctx, c, vn.GetId())
 
+			// Ginkgo runs cleanups in reverse order, so release the hold before cleaning up a same-name create.
+			var sameNameCreate *publicv1.VirtualNetworksCreateResponse
+			DeferCleanup(func(cleanupCtx context.Context) {
+				if id := sameNameCreate.GetObject().GetId(); id != "" {
+					Expect(cleanupVirtualNetworkFixture(cleanupCtx, c.virtualNetworks, id)).To(Succeed())
+				}
+			})
+
 			By("holding the record with a test finalizer, so the spec can inspect it while it is DELETING")
-			ndMutateVirtualNetworkFinalizers(ctx, c, vn.GetId(), ndAddHold)
 			DeferCleanup(func(cleanupCtx context.Context) {
 				ndRemoveVirtualNetworkHoldIfPresent(cleanupCtx, c, vn.GetId())
 			})
+			ndMutateVirtualNetworkFinalizers(ctx, c, vn.GetId(), ndAddHold)
 
 			By("deleting the VirtualNetwork through the public API")
 			_, err := c.publicVirtualNetworks.Delete(ctx, publicv1.VirtualNetworksDeleteRequest_builder{
@@ -658,6 +725,7 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 			ndLog("VirtualNetwork after the delete", deleting)
 			Expect(deleting.GetStatus().GetState()).To(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING))
 			Expect(deleting.GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+			Expect(deleting.GetMetadata().GetFinalizers()).To(ContainElement(ndHoldFinalizer))
 			deletionTime := deleting.GetMetadata().GetDeletionTimestamp()
 
 			By("deleting it again: OK, with the same deletion time")
@@ -712,19 +780,43 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 			}.Build())
 			ndExpectCode(err, grpccodes.FailedPrecondition, "is being deleted")
 
+			By("rejecting a VirtualNetwork with the same name in the same tenant and project while the original is held DELETING")
+			getRequest := publicv1.VirtualNetworksGetRequest_builder{Id: vn.GetId()}.Build()
+			publicResponse, err := c.publicVirtualNetworks.Get(ctx, getRequest)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicResponse.GetObject().GetStatus().GetState()).To(Equal(
+				publicv1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING))
+
+			metadata := deleting.GetMetadata()
+			createRequest := publicv1.VirtualNetworksCreateRequest_builder{
+				Object: publicv1.VirtualNetwork_builder{
+					Metadata: publicv1.Metadata_builder{
+						Tenant:  metadata.GetTenant(),
+						Project: metadata.GetProject(),
+						Name:    metadata.GetName(),
+					}.Build(),
+					Spec: publicv1.VirtualNetworkSpec_builder{Ipv4Cidr: new(vn.GetSpec().GetIpv4Cidr())}.Build(),
+				}.Build(),
+			}.Build()
+			sameNameCreate, err = c.publicVirtualNetworks.Create(ctx, createRequest)
+			ndExpectCode(err, grpccodes.AlreadyExists)
+
 			By("releasing the test finalizer; the record is removed")
+			ndRemoveVirtualNetworkHoldIfPresent(ctx, c, vn.GetId())
 			Eventually(func(g Gomega) {
-				ndRemoveVirtualNetworkHoldIfPresent(ctx, c, vn.GetId())
-				response, err := c.virtualNetworks.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{
-					Id: vn.GetId(),
-				}.Build())
+				response, err := c.publicVirtualNetworks.Get(ctx, getRequest)
 				if err == nil {
 					g.Expect(response.GetObject().GetStatus().GetState()).To(Equal(
-						privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING),
+						publicv1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_DELETING),
 						"the state left DELETING before the record was removed: %s", ndText(response.GetObject()))
 				}
 				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound), "VirtualNetwork %s remains", vn.GetId())
 			}, ndTimeout, ndPoll).Should(Succeed())
+
+			By("creating a VirtualNetwork with the same name once the original is gone")
+			sameNameCreate, err = c.publicVirtualNetworks.Create(ctx, createRequest)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(sameNameCreate.GetObject().GetId()).To(And(Not(BeEmpty()), Not(Equal(vn.GetId()))))
 		})
 
 	It("TC-DELETING-02 keeps a Subnet DELETING and returns OK for a second Delete", func(ctx context.Context) {
@@ -856,7 +948,7 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 		})
 })
 
-var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design"), func() {
+var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design", "area:networking"), func() {
 	var (
 		c  ndClients
 		vn *privatev1.VirtualNetwork
@@ -983,9 +1075,11 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 
 			By("creating with an ingress icmp rule, then an egress one, through the public API")
 			_, err := publicCreate(ctx, []*publicv1.SecurityRule{icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 			_, err = publicCreate(ctx, nil, []*publicv1.SecurityRule{icmp})
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 
 			By("creating with an icmp rule through the private API")
 			_, err = c.securityGroups.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
@@ -999,7 +1093,8 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 					}.Build(),
 				}.Build(),
 			}.Build())
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 
 			By("creating with protocol all, which is never gated")
 			group, err := publicCreate(ctx, []*publicv1.SecurityRule{all}, nil)
@@ -1008,7 +1103,8 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 
 			By("updating the READY SecurityGroup to add an icmp rule")
 			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{all, icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 			response, err := c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetSpec().GetIngress()).To(HaveLen(1), "SecurityGroup: %s",
@@ -1031,14 +1127,18 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetSpec().GetIngress()[0].GetProtocol()).
 				To(Equal(privatev1.Protocol_PROTOCOL_ICMP))
+			before := proto.Clone(response.GetObject().GetSpec()).(*privatev1.SecurityGroupSpec)
 
 			By("rejecting an update that keeps the icmp rule")
 			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported",
+				"which also allows TCP and UDP traffic")
 			response, err = c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetStatus().GetState()).
 				To(Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED))
+			Expect(proto.Equal(response.GetObject().GetSpec(), before)).To(BeTrue(),
+				"the rejected update changed the stored rules: %s", ndText(response.GetObject()))
 
 			By("accepting an update that replaces it with protocol all")
 			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{
@@ -1192,7 +1292,7 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 	})
 })
 
-var _ = Describe("Networking design: provider networking disabled", Label("networking-design"), func() {
+var _ = Describe("Networking design: provider networking disabled", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -1258,7 +1358,7 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 			object := publicv1.ExternalIP_builder{
 				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
 				Spec: publicv1.ExternalIPSpec_builder{
-					Pool: publicv1.ExternalIPPoolReference_builder{Id: pool.GetId()}.Build(),
+					Pool: publicv1.ExternalIPPoolReference_builder{Id: pool.GetId(), Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build()
 			publicResponse, err := c.publicExternalIPs.Create(ctx, publicv1.ExternalIPsCreateRequest_builder{
@@ -1274,7 +1374,7 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 				Object: privatev1.ExternalIP_builder{
 					Metadata: privatev1.Metadata_builder{Name: name, Tenant: usersGroup}.Build(),
 					Spec: privatev1.ExternalIPSpec_builder{
-						Pool: privatev1.ExternalIPPoolReference_builder{Id: pool.GetId()}.Build(),
+						Pool: privatev1.ExternalIPPoolReference_builder{Id: pool.GetId(), Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1395,7 +1495,7 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 		})
 })
 
-var _ = Describe("Networking design: default networking", Label("networking-design"), func() {
+var _ = Describe("Networking design: default networking", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {

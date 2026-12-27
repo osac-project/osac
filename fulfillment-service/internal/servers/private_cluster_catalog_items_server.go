@@ -50,6 +50,7 @@ type PrivateClusterCatalogItemsServer struct {
 	addOnOperatorsDao         *dao.GenericDAO[*privatev1.AddOnOperator]
 	generic                   *GenericServer[*privatev1.ClusterCatalogItem]
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType]
+	instanceTypesDao          *dao.GenericDAO[*privatev1.InstanceType]
 }
 
 func NewPrivateClusterCatalogItemsServer() *PrivateClusterCatalogItemsServerBuilder {
@@ -155,6 +156,7 @@ func (b *PrivateClusterCatalogItemsServerBuilder) Build() (result *PrivateCluste
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		AddServerValidatedPublicSecretReferencePaths("fields.ssh_key").
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {
@@ -169,8 +171,17 @@ func (b *PrivateClusterCatalogItemsServerBuilder) Build() (result *PrivateCluste
 	if err != nil {
 		return
 	}
+	instanceTypesDao, err := dao.NewGenericDAO[*privatev1.InstanceType]().
+		SetLogger(b.logger).
+		SetTenancyLogic(b.tenancyLogic).
+		SetMetricsRegisterer(b.metricsRegisterer).
+		Build()
+	if err != nil {
+		return
+	}
 	result = &PrivateClusterCatalogItemsServer{
 		bareMetalInstanceTypesDao: bareMetalInstanceTypesDao,
+		instanceTypesDao:          instanceTypesDao,
 		templatesDao:              templatesDao,
 		clusterVersionsDao:        clusterVersionsDao,
 		secretsDao:                secretsDao,
@@ -216,6 +227,8 @@ func (s *PrivateClusterCatalogItemsServer) prepareCatalogItemCandidate(
 	if candidate == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog item is mandatory")
 	}
+	// Pricing is OUTPUT_ONLY and computed per read, so a caller-supplied value is never stored.
+	candidate.ClearPricing()
 	if current != nil {
 		publishing := !current.GetPublished() && candidate.GetPublished()
 		configurationChanged := current.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() ||
@@ -228,10 +241,16 @@ func (s *PrivateClusterCatalogItemsServer) prepareCatalogItemCandidate(
 			return nil
 		}
 	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return err
+		}
+	}
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return err
 	}
-	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, s.bareMetalInstanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
+	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, current.GetFields().GetSshKey(), s.generic.tenancyLogic, s.bareMetalInstanceTypesDao, s.instanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
 		return err
 	}
 	return nil
@@ -276,6 +295,9 @@ func (s *PrivateClusterCatalogItemsServer) validateAndCanonicalizeTemplate(
 func (s *PrivateClusterCatalogItemsServer) Delete(ctx context.Context,
 	request *privatev1.ClusterCatalogItemsDeleteRequest) (response *privatev1.ClusterCatalogItemsDeleteResponse, err error) {
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

@@ -15,13 +15,14 @@ package billing_test
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 )
 
-// fakeAdapter is a second provider whose native model differs from M360 and which supports correlation writes.
+// fakeAdapter is a second read-only provider whose native model differs from M360.
 type fakeAdapter struct {
 	mu       sync.Mutex
 	accounts map[string]*fakeNativeAccount
@@ -95,9 +96,35 @@ func (f *fakeAdapter) FindServiceByName(_ context.Context, name string) (billing
 	return billing.ServiceRef{}, &billing.Error{Reason: billing.ReasonAmbiguous, Op: "FindServiceByName"}
 }
 
+// ListServices implements billing.Adapter.
+func (f *fakeAdapter) ListServices(context.Context) ([]billing.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	services := make([]billing.Service, 0, len(f.services))
+	for id, name := range f.services {
+		services = append(services, billing.Service{Ref: billing.NewServiceRef(id), Name: name})
+	}
+	return services, nil
+}
+
 // ListPriceableAttributes implements billing.Adapter.
 func (f *fakeAdapter) ListPriceableAttributes(context.Context, billing.ServiceRef) ([]billing.PriceableAttribute, error) {
 	return []billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}, nil
+}
+
+// ListServiceRateCardCurrencies implements billing.Adapter.
+func (f *fakeAdapter) ListServiceRateCardCurrencies(_ context.Context, svc billing.ServiceRef) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.services[svc.ID()]; !ok {
+		return nil, billing.ErrServiceNotFound
+	}
+	currencies := make([]string, 0, len(f.rates[svc.ID()]))
+	for currency := range f.rates[svc.ID()] {
+		currencies = append(currencies, currency)
+	}
+	sort.Strings(currencies)
+	return currencies, nil
 }
 
 // GetServiceRateCard implements billing.Adapter.
@@ -111,20 +138,22 @@ func (f *fakeAdapter) GetServiceRateCard(_ context.Context, svc billing.ServiceR
 	return billing.RateCard{Currency: currency, Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: rate}}}, nil
 }
 
-// HealthCheck implements billing.Adapter.
-func (f *fakeAdapter) HealthCheck(context.Context) error { return nil }
-
-// SupportsCorrelationWrite implements billing.Adapter.
-func (f *fakeAdapter) SupportsCorrelationWrite() bool { return true }
-
-// SetCorrelationValue implements billing.Adapter by tagging the account.
-func (f *fakeAdapter) SetCorrelationValue(_ context.Context, ref billing.AccountRef, value string) error {
+// ListServiceRateCards implements billing.Adapter.
+func (f *fakeAdapter) ListServiceRateCards(_ context.Context, svc billing.ServiceRef) ([]billing.RateCard, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	a, ok := f.accounts[ref.ID()]
+	rates, ok := f.rates[svc.ID()]
 	if !ok {
-		return &billing.Error{Reason: billing.ReasonMalformed, Op: "SetCorrelationValue"}
+		return nil, billing.ErrRateCardNotFound
 	}
-	a.tag = value
-	return nil
+	cards := make([]billing.RateCard, 0, len(rates))
+	for currency, rate := range rates {
+		cards = append(cards, billing.RateCard{
+			Currency: currency, Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: rate}},
+		})
+	}
+	return cards, nil
 }
+
+// HealthCheck implements billing.Adapter.
+func (f *fakeAdapter) HealthCheck(context.Context) error { return nil }

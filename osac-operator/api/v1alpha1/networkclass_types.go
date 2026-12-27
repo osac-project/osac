@@ -54,20 +54,31 @@ type NetworkClassEastWestCapabilities struct {
 
 // NetworkClassSpec defines the desired state of NetworkClass. It is immutable
 // after creation.
+// +kubebuilder:validation:XValidation:rule="(has(self.fabricManager) && self.fabricManager != '') || (has(self.k8sManager) && self.k8sManager != '')",message="fabricManager is required unless a k8sManager is selected"
+// +kubebuilder:validation:XValidation:rule="(has(self.fabricManager) ? self.fabricManager : '') == (has(oldSelf.fabricManager) ? oldSelf.fabricManager : '')",message="fabricManager is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.k8sManager) == has(oldSelf.k8sManager) && (!has(self.k8sManager) || self.k8sManager == oldSelf.k8sManager)",message="k8sManager is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.secondaryK8sManager) ? self.secondaryK8sManager : '') == (has(oldSelf.secondaryK8sManager) ? oldSelf.secondaryK8sManager : '')",message="secondaryK8sManager is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.eastWestCapabilities) == has(oldSelf.eastWestCapabilities) && (!has(self.eastWestCapabilities) || self.eastWestCapabilities == oldSelf.eastWestCapabilities)",message="eastWestCapabilities is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.externalIPProtocolPorts) == has(oldSelf.externalIPProtocolPorts) && (!has(self.externalIPProtocolPorts) || self.externalIPProtocolPorts == oldSelf.externalIPProtocolPorts)",message="externalIPProtocolPorts is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.fabricManager) && self.fabricManager != '') || (has(self.externalIPProtocolPorts) && size(self.externalIPProtocolPorts) > 0)",message="externalIPProtocolPorts is required when fabricManager is empty: a Kubernetes-only class needs at least one protocol and port pair"
 type NetworkClassSpec struct {
-	// FabricManager is the registration name of the Fabric Manager.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
+	// FabricManager is the registration name of the Fabric Manager. A Kubernetes-only
+	// deployment leaves it empty and selects a Kubernetes Manager whose registration
+	// permits standalone operation.
+	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="fabricManager is immutable"
-	FabricManager string `json:"fabricManager"`
+	FabricManager string `json:"fabricManager,omitempty"`
 
 	// K8sManager is the registration name of the OSAC Kubernetes Manager; empty for none.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=63
 	K8sManager string `json:"k8sManager,omitempty"`
+
+	// SecondaryK8sManager is the registration name of the OSAC Kubernetes Manager of secondary-role
+	// VirtualNetworks; empty for none. It needs K8sManager and FabricManager.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=63
+	SecondaryK8sManager string `json:"secondaryK8sManager,omitempty"`
 
 	// Defaults are the tenant networking defaults.
 	// +kubebuilder:validation:Required
@@ -82,6 +93,26 @@ type NetworkClassSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="addressPlan is immutable"
 	AddressPlan SubnetAddressPlan `json:"addressPlan"`
+
+	// ExternalIPProtocolPorts are the inbound protocol and port pairs a Kubernetes-only installation offers to tenant
+	// VMs. A Fabric-backed class carries none: its ExternalIP is an address mapping, not a port surface.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y == x))",message="externalIPProtocolPorts must not repeat a protocol and port pair"
+	ExternalIPProtocolPorts []NetworkClassExternalIPProtocolPort `json:"externalIPProtocolPorts,omitempty"`
+}
+
+// NetworkClassExternalIPProtocolPort is one inbound ExternalIP protocol and port pair.
+type NetworkClassExternalIPProtocolPort struct {
+	// Protocol is the Service protocol.
+	// +kubebuilder:validation:Enum=TCP;UDP
+	Protocol string `json:"protocol"`
+
+	// Port is the Service port.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port"`
 }
 
 // NetworkClassStatus defines the observed state of NetworkClass.
@@ -103,6 +134,22 @@ type NetworkClassStatus struct {
 	// security_group_icmp. Unset while the managers are not resolved.
 	// +kubebuilder:validation:Optional
 	SecurityGroupICMP *bool `json:"securityGroupIcmp,omitempty"`
+
+	// SecurityGroupPhysicalNoop is true when the resolved Fabric Manager declares
+	// security_group_physical_noop, so physical worker traffic is unfiltered. It is
+	// false when the manager does not declare the capability, and unset while the
+	// managers are not resolved, while resolution failed, or when provider
+	// networking is disabled.
+	// +kubebuilder:validation:Optional
+	SecurityGroupPhysicalNoop *bool `json:"securityGroupPhysicalNoop,omitempty"`
+
+	// EgressGuardRequired is true when the resolved Kubernetes Manager requires
+	// the OSAC egress guard: no VM traffic may leave the VirtualNetwork while no
+	// NATGateway path is available. It is derived from the registration's
+	// egress_guard_required property, which defaults to false, and is independent
+	// of standalone capability. Unset while the managers are not resolved.
+	// +kubebuilder:validation:Optional
+	EgressGuardRequired *bool `json:"egressGuardRequired,omitempty"`
 }
 
 // +kubebuilder:object:root=true

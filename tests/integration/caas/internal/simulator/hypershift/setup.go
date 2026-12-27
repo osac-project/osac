@@ -114,7 +114,7 @@ func (r *HostedClusterReconciler) hostedClustersForSecret(
 // hostedClusterForPool uses the event's clusterName, including after pool deletion.
 func hostedClusterForPool(_ context.Context, object client.Object) []reconcile.Request {
 	pool := object.(*hypershiftv1.NodePool)
-	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: pool.Namespace, Name: pool.Spec.ClusterName}}}
+	return []reconcile.Request{{Namespace: pool.Namespace, Name: pool.Spec.ClusterName}}
 }
 
 // SetupWithManager registers the NodePool controller and watches worker resources,
@@ -178,7 +178,7 @@ func annotatedParent(o client.Object, key string) []reconcile.Request {
 		return nil
 	}
 
-	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: ns, Name: name}}}
+	return []reconcile.Request{{Namespace: ns, Name: name}}
 }
 
 // poolsForCluster follows a HostedCluster or an annotated HCP/CAPI event to its pools.

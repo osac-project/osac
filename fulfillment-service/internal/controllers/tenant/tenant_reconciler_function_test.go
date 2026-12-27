@@ -683,6 +683,53 @@ var _ = Describe("IDP Sync", func() {
 			Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
 		)
 	})
+
+	It("requeues when the IDP update for a synced tenant fails", func() {
+		tenant := privatev1.Tenant_builder{
+			Id: "org-update",
+			Metadata: privatev1.Metadata_builder{
+				Name: "update-org",
+				Finalizers: []string{
+					finalizers.TenantLifecycle,
+					finalizers.TenantOnboarding,
+				},
+				Tenant: "tenant-1",
+			}.Build(),
+			Spec: privatev1.TenantSpec_builder{
+				Domains: []string{"new.example.com"},
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+				IdpTenantName:    "update-org",
+				BreakGlassUserId: "user-update",
+			}.Build(),
+		}.Build()
+
+		mockClient.EXPECT().
+			GetTenant(gomock.Any(), "update-org").
+			Return(&idp.Tenant{
+				Name:    "update-org",
+				Enabled: true,
+				Domains: []string{"old.example.com"},
+			}, nil).
+			Times(1)
+
+		mockClient.EXPECT().
+			UpdateTenant(gomock.Any(), gomock.Any()).
+			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "keycloak is restarting")).
+			Times(1)
+
+		task := &task{
+			r:      reconciler,
+			tenant: tenant,
+		}
+
+		err := task.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(tenant.GetStatus().GetState()).To(
+			Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
+		)
+	})
 })
 
 var _ = Describe("Break-glass credentials secret resolution", func() {

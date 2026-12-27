@@ -327,8 +327,10 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 				return controllers.RequeueAfter(err, defaultRetryTimeout)
 			}
 		}
+		// Transient IDP failures (e.g. Keycloak restarting) must not stall
+		// the synced-tenant chain before the default network is created.
 		if err := t.updateIDP(ctx); err != nil {
-			return err
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
 		}
 		if t.tenant.GetStatus().GetState() == privatev1.TenantState_TENANT_STATE_FAILED {
 			return nil

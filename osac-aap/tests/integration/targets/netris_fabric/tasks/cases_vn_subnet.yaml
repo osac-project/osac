@@ -144,6 +144,105 @@
       - nf_state.vnets[0].gateways[0].dhcpEndIp == '10.20.1.254'
     quiet: true
 
+# vm_services (contract section 4.5): the primary role changes nothing; without
+# a default route the V-Net has no DHCP.
+- name: Subnet - rerun with the vm_services of a primary-role VirtualNetwork
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    nf_task: create_subnet
+    sft_label: subnet-create-evpn-primary
+    sft_expect: success
+    nf_job: "{{ nf_subnet_job | combine(nf_evpn) | combine({'vm_services': {'dhcp': 'kubernetes', 'default_route': true}}) }}"
+    nf_result: {network_segment: {type: evpn, l2_vni: 5000001}}
+
+- name: Subnet - the primary role's vm_services wrote nothing
+  ansible.builtin.assert:
+    that: nf_writes == []
+    quiet: true
+
+- name: Subnet - without a default route, a rerun turns the DHCP off
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    nf_task: create_subnet
+    sft_label: subnet-create-evpn-secondary-drift
+    sft_expect: success
+    nf_job: "{{ nf_subnet_job | combine(nf_evpn) | combine(nf_secondary) }}"
+    nf_result: {network_segment: {type: evpn, l2_vni: 5000001}}
+
+- name: Subnet - one PUT turned the DHCP off and kept the gateway
+  ansible.builtin.assert:
+    that:
+      - nf_write_kinds == ['PUT /api/v2/vnet']
+      - nf_state.vnets[0].gateways[0].prefix == '10.20.1.1/24'
+      - not nf_state.vnets[0].gateways[0].dhcpEnabled
+      - nf_state.vnets[0].gateways[0].dhcpStartIp is not defined
+    quiet: true
+
+- name: Subnet - start empty for a Subnet without a default route
+  ansible.builtin.include_tasks: admin.yaml
+  vars: {nf_steps: "{{ nf_reset }}"}
+
+- name: Subnet - create the VirtualNetwork, then the Subnet without a default route
+  ansible.builtin.include_tasks: run_task.yaml
+  loop:
+    - {label: secondary-vn-create, task: create_virtual_network, job: nf_vn_job}
+    - {label: secondary-subnet-create, task: create_subnet, job: nf_subnet_job}
+  loop_control: {loop_var: nf_step}
+  vars:
+    nf_task: "{{ nf_step.task }}"
+    sft_label: "{{ nf_step.label }}"
+    sft_expect: success
+    nf_job: "{{ lookup('ansible.builtin.vars', nf_step.job) | combine(nf_evpn) | combine(nf_secondary) }}"
+
+- name: Subnet - its V-Net has the gateway and no DHCP
+  ansible.builtin.assert:
+    that:
+      - sft_last.result.network_segment.type == 'evpn'
+      - nf_state.vnets[0].gateways[0].prefix == '10.20.1.1/24'
+      - not (nf_state.vnets[0].gateways[0].dhcpEnabled | default(false))
+    quiet: true
+
+- name: Subnet - malformed vm_services are a final error
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    nf_task: create_subnet
+    sft_label: subnet-create-bad-vm-services
+    sft_expect: final
+    sft_message_search: "vm_services.default_route must be true or false"
+    nf_job: "{{ nf_subnet_job | combine(nf_evpn) | combine({'vm_services': {'dhcp': 'kubernetes'}}) }}"
+
+- name: Subnet - the malformed input wrote nothing
+  ansible.builtin.assert:
+    that: nf_writes == []
+    quiet: true
+
+- name: Subnet - start empty for a static Subnet
+  ansible.builtin.include_tasks: admin.yaml
+  vars: {nf_steps: "{{ nf_reset }}"}
+
+- name: Subnet - create the VirtualNetwork, then a static Subnet twice
+  ansible.builtin.include_tasks: run_task.yaml
+  loop:
+    - {label: static-vn-create, task: create_virtual_network, job: nf_vn_job}
+    - {label: static-subnet-create, task: create_subnet, job: nf_subnet_job}
+    - {label: static-subnet-rerun, task: create_subnet, job: nf_subnet_job}
+  loop_control: {loop_var: nf_step}
+  vars:
+    nf_task: "{{ nf_step.task }}"
+    sft_label: "{{ nf_step.label }}"
+    sft_expect: success
+    nf_ipam: {gateway_ipv4: 10.20.1.1, overlay_ipv4_cidrs: ["{{ nf_subnet_cidr }}"], physical_ipv4_cidrs: [], lb_vip_ipv4_cidrs: []}
+    nf_static: {vm_services: {dhcp: none, default_route: false}}
+    nf_job: "{{ lookup('ansible.builtin.vars', nf_step.job) | combine(nf_evpn) | combine(nf_static) }}"
+
+- name: Subnet - the static Subnet has the gateway, no DHCP, and its rerun wrote nothing
+  ansible.builtin.assert:
+    that:
+      - nf_writes == []
+      - nf_state.vnets[0].gateways[0].prefix == '10.20.1.1/24'
+      - not (nf_state.vnets[0].gateways[0].dhcpEnabled | default(false))
+    quiet: true
+
 # Subnet without a network type: the V-Net body as the role builds it.
 - name: Subnet - start empty for the plain Subnet
   ansible.builtin.include_tasks: admin.yaml

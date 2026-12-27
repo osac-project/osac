@@ -21,6 +21,7 @@
         - _cudn_evpn_live.resources | length > 0
         - (_meta.labels | default({}))[cudn_evpn.labels.vn] | default('') == cudn_evpn.vn_id
         - (_meta.labels | default({}))[cudn_evpn.labels.tenant] | default('') == cudn_evpn.tenant
+        - (_meta.labels | default({}))[cudn_evpn.labels.manager] | default(cudn_evpn.manager) == cudn_evpn.manager
         - (_meta.annotations | default({}))[cudn_evpn.owner_subnet_annotation] | default('') == cudn_evpn.subnet_id
       ansible.builtin.include_tasks: _delete.yaml
       vars:

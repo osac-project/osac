@@ -7,7 +7,9 @@
 # V-Net whose gateway or DHCP differs is updated with the full body. For EVPN,
 # Netris DHCP serves ipam.physical_ipv4_cidrs and OVN serves VM DHCP from
 # overlay_ipv4_cidrs. Enable the physical range at creation and repair it on
-# rerun; a physical attachment also enables it before moving a port.
+# rerun; a physical attachment also enables it before moving a port. With
+# vm_services.default_route false the V-Net has no DHCP, and a rerun turns it
+# off, because Netris DHCP cannot omit the router.
 - name: Create the Subnet on Netris
   block:
     - name: Check the settings

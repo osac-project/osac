@@ -19,7 +19,9 @@
           - "{{ cudn_evpn.labels.vn }}={{ cudn_evpn.vn_id }}"
       register: _cudn_evpn_policies
 
+    # A policy that lost its manager label is still ours, as in cudn_evpn_owned.
     - name: Remove the VM from each policy that selects it
+      when: cudn_evpn_policy.metadata.labels[cudn_evpn.labels.manager] | default(cudn_evpn.manager) == cudn_evpn.manager
       ansible.builtin.include_tasks: _patch_policy.yaml
       loop: "{{ _cudn_evpn_policies.resources }}"
       loop_control:

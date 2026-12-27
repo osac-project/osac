@@ -103,8 +103,11 @@ in `osac-aap/Makefile`.
 - `network_task_playbook`, `netris_fabric`, `cudn_evpn` (also in `make test`):
   Netris is a stateful in-process fake; CUDN/VTEP CRDs are minimal schemas
   with fixture-supplied readiness — no OVN, real CRD validation, data plane or
-  AAP server. The CUDN target refuses pre-existing CUDN/VTEP CRDs.
-  The Netris fake covers EVPN physical-range DHCP creation and repair; live
+  AAP server. The CUDN target refuses pre-existing CUDN/VTEP/MultiNetworkPolicy
+  CRDs. It checks that a foreign namespace label and MultiNetworkPolicy survive
+  every task except the namespace delete; no secondary-role manager runs there.
+  The Netris fake covers EVPN physical-range DHCP creation and repair, and no
+  DHCP with `vm_services.default_route: false`; live
   DHCP leases and port behavior remain [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
 - `config_as_code_job_templates`, `config_as_code_pod_specs`: rendered AAP
   template/pod configuration only; no controller, Kubernetes objects or live
@@ -128,6 +131,9 @@ and this AAP consumer read the same files. The AAP contract runs the generic
 playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
 SecurityGroup and FabricDomain shapes remain unbound.
+The `primary`, `secondary` and `static` input variants carry `vm_services` and
+are read only by AAP until the operator sends the key
+([OSAC-8999](https://redhat.atlassian.net/browse/OSAC-8999)).
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins

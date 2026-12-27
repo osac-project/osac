@@ -10,6 +10,9 @@ tested without a cluster:
   hub network readiness.
 - ``cudn_evpn_cudn_assess``: who owns an existing hub network and whether it
   still matches this Subnet.
+- ``cudn_evpn_owned`` / ``cudn_evpn_metadata_patch``: whether an object is
+  this resource's, and the merge patch that restores its own labels and
+  annotations next to those of others.
 - ``cudn_evpn_rules_patch`` / ``cudn_evpn_membership_patch``: conditional
   JSON patches for a SecurityGroup's NetworkPolicy.
 
@@ -473,6 +476,7 @@ def _plan(job: dict) -> dict:
 
     plan: dict = {
         "task": task,
+        "manager": MANAGER,
         "tenant": tenant,
         "resource_id": resource["id"],
         "vn_id": vn["id"],
@@ -486,6 +490,7 @@ def _plan(job: dict) -> dict:
             "owner_kind": LABEL_OWNER_KIND,
             "owner_id": LABEL_OWNER_ID,
             "vm": LABEL_VM,
+            "manager": LABEL_MANAGER,
         },
         "owner_subnet_annotation": ANNOTATION_OWNER_SUBNET,
     }
@@ -619,7 +624,8 @@ def cudn_evpn_cudn_assess(cudn: Any, plan: dict) -> dict:
     """Classify an existing hub network for create_subnet and apply.
 
     state is one of:
-      foreign     - not this VirtualNetwork's network (wrong tenant or VN labels)
+      foreign     - not this VirtualNetwork's network (wrong tenant or VN labels,
+                    or another manager's)
       terminating - being deleted; its claim is released when it is gone
       owner       - owned by this Subnet (drift lists network fields that differ,
                     metadata_patch restores labels and annotations by merge,
@@ -631,7 +637,11 @@ def cudn_evpn_cudn_assess(cudn: Any, plan: dict) -> dict:
     annotations = meta.get("annotations") or {}
     owner = annotations.get(ANNOTATION_OWNER_SUBNET, "")
     result = {"state": "", "owner": owner, "drift": [], "metadata_patch": None, "selector_patch": None}
-    if labels.get(LABEL_VN) != plan["vn_id"] or labels.get(LABEL_TENANT) != plan["tenant"]:
+    if (
+        labels.get(LABEL_VN) != plan["vn_id"]
+        or labels.get(LABEL_TENANT) != plan["tenant"]
+        or labels.get(LABEL_MANAGER, MANAGER) != MANAGER
+    ):
         result["state"] = "foreign"
         return result
     if meta.get("deletionTimestamp"):
@@ -646,15 +656,8 @@ def cudn_evpn_cudn_assess(cudn: Any, plan: dict) -> dict:
         drift: list = []
         _subset(desired["spec"]["network"], ((cudn or {}).get("spec") or {}).get("network"), "spec.network", drift)
         result["drift"] = drift
-        wanted_labels = desired["metadata"]["labels"]
-        wanted_annotations = desired["metadata"]["annotations"]
         wanted_selector = desired["spec"]["namespaceSelector"]
-        patch: dict = {}
-        if any(labels.get(k) != v for k, v in wanted_labels.items()):
-            patch.setdefault("metadata", {})["labels"] = wanted_labels
-        if any(annotations.get(k) != v for k, v in wanted_annotations.items()):
-            patch.setdefault("metadata", {})["annotations"] = wanted_annotations
-        result["metadata_patch"] = patch or None
+        result["metadata_patch"] = cudn_evpn_metadata_patch(cudn, desired)
         if ((cudn or {}).get("spec") or {}).get("namespaceSelector") != wanted_selector:
             result["selector_patch"] = _guard(cudn) + [
                 {"op": "replace", "path": "/spec/namespaceSelector", "value": wanted_selector}
@@ -663,13 +666,34 @@ def cudn_evpn_cudn_assess(cudn: Any, plan: dict) -> dict:
 
 
 def cudn_evpn_owned(obj: Any, owner_kind: str, owner_id: str, tenant: str) -> bool:
-    """Whether a hub object carries this resource's owner and tenant labels."""
+    """Whether a hub object carries this resource's owner and tenant labels.
+
+    An object that names another manager is not owned. One that lost its
+    manager label still is, so a rerun can restore the label.
+    """
     labels = ((obj or {}).get("metadata") or {}).get("labels") or {}
     return (
         labels.get(LABEL_OWNER_KIND) == owner_kind
         and labels.get(LABEL_OWNER_ID) == owner_id
         and labels.get(LABEL_TENANT) == tenant
+        and labels.get(LABEL_MANAGER, MANAGER) == MANAGER
     )
+
+
+def cudn_evpn_metadata_patch(live: Any, desired: dict) -> dict | None:
+    """The merge patch that restores desired's labels and annotations, or None.
+
+    It names only desired's keys, so labels and annotations that others set
+    (the secondary-role manager's subnet.osac.openshift.io/<Subnet ID> on the
+    namespace) keep their value.
+    """
+    meta = (live or {}).get("metadata") or {}
+    patch: dict = {}
+    for field in ("labels", "annotations"):
+        have, want = meta.get(field) or {}, desired["metadata"][field]
+        if any(have.get(key) != value for key, value in want.items()):
+            patch.setdefault("metadata", {})[field] = want
+    return patch or None
 
 
 # ---------------------------------------------------------------------------
@@ -733,6 +757,7 @@ class FilterModule:
             "cudn_evpn_cudn_ready": cudn_evpn_cudn_ready,
             "cudn_evpn_cudn_assess": cudn_evpn_cudn_assess,
             "cudn_evpn_owned": cudn_evpn_owned,
+            "cudn_evpn_metadata_patch": cudn_evpn_metadata_patch,
             "cudn_evpn_rules_patch": cudn_evpn_rules_patch,
             "cudn_evpn_membership_patch": cudn_evpn_membership_patch,
         }

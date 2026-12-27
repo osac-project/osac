@@ -18,11 +18,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -101,6 +106,9 @@ type function struct {
 	maskCalculator     *masks.Calculator
 }
 
+// retryDelay is the initial delay before trying again after an error. It grows with each attempt, up to one minute.
+const retryDelay = time.Second
+
 // Run executes the reconciliation logic for the given role binding.
 func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) error {
 	oldBinding := proto.Clone(binding).(*privatev1.RoleBinding)
@@ -117,7 +125,7 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 		err = task.update(ctx)
 	}
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 
 	updateMask := r.maskCalculator.Calculate(oldBinding, binding)
@@ -128,7 +136,11 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 			UpdateMask: updateMask,
 		}.Build())
 		if err != nil {
-			return err
+			// Conflicts are retried by the shared reconciler:
+			if controllers.IsConflict(err) {
+				return err
+			}
+			return controllers.RequeueAfter(err, retryDelay)
 		}
 	}
 
@@ -160,18 +172,54 @@ func (t *task) update(ctx context.Context) error {
 
 	state := t.binding.GetStatus().GetState()
 
-	// Skip reconciliation for terminal error state
-	if state == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
-		return nil
-	}
-
-	// For READY bindings, check if the user list has changed
-	if state == privatev1.RoleBindingState_ROLE_BINDING_STATE_READY {
+	// For READY bindings, check if the user list has changed. FAILED bindings are tried again when there is an event or a
+	// periodic sync, because the cause may be gone. If the result is the same nothing is saved, so it doesn't loop.
+	if state == privatev1.RoleBindingState_ROLE_BINDING_STATE_READY ||
+		state == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
 		return t.handleUserListChange(ctx)
 	}
 
 	// Role binding is PENDING, perform initial role assignment
 	return t.syncRoleAssignments(ctx)
+}
+
+// permanentError is an error of the binding itself, so trying again without changing something doesn't help.
+type permanentError struct {
+	message string
+}
+
+func (e *permanentError) Error() string {
+	return e.message
+}
+
+// isPermanent reports whether an error is known to be permanent. All the other errors are worth retrying, because
+// network errors and the like can't be reliably recognized.
+func isPermanent(err error) bool {
+	if _, ok := errors.AsType[*permanentError](err); ok {
+		return true
+	}
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
+		switch apiErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+			return false
+		default:
+			return apiErr.StatusCode < http.StatusInternalServerError
+		}
+	}
+	switch grpcstatus.Code(err) {
+	case grpccodes.NotFound, grpccodes.InvalidArgument:
+		return true
+	default:
+		return false
+	}
+}
+
+// retryableUserError returns the error of the given user if it is worth retrying, and nil if it is permanent.
+func retryableUserError(userID string, err error) error {
+	if isPermanent(err) {
+		return nil
+	}
+	return fmt.Errorf("user %s: %w", userID, err)
 }
 
 // getRoleByNameOrID fetches a role by ID or name. If the provided value is not found as an ID,
@@ -183,6 +231,9 @@ func (t *task) getRoleByNameOrID(ctx context.Context, nameOrID string) (*private
 	}.Build())
 	if err == nil {
 		return roleResponse.GetObject(), nil
+	}
+	if !isPermanent(err) {
+		return nil, fmt.Errorf("failed to get role: %w", err)
 	}
 
 	// If not found by ID, try listing by name
@@ -200,16 +251,16 @@ func (t *task) getRoleByNameOrID(ctx context.Context, nameOrID string) (*private
 
 	roles := listResponse.GetItems()
 	if len(roles) == 0 {
-		return nil, fmt.Errorf("role with name or ID '%s' not found", nameOrID)
+		return nil, &permanentError{fmt.Sprintf("role with name or ID '%s' not found", nameOrID)}
 	}
 	if len(roles) > 1 {
-		return nil, fmt.Errorf("multiple roles found with name '%s'", nameOrID)
+		return nil, &permanentError{fmt.Sprintf("multiple roles found with name '%s'", nameOrID)}
 	}
 
 	return roles[0], nil
 }
 
-// handleUserListChange reconciles a READY binding when the user list changes.
+// handleUserListChange reconciles a READY binding when the user list changes, or a FAILED binding.
 // It computes the difference between desired users (spec.users) and synced users (status.synced_users),
 // then adds roles to new users and removes roles from removed users.
 func (t *task) handleUserListChange(ctx context.Context) error {
@@ -234,6 +285,12 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 	}
 
+	// When a previous attempt failed it isn't known which users got the role, so assign it to all of them:
+	failed := t.binding.GetStatus().GetState() == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED
+	if failed {
+		usersToAdd = desiredUsers
+	}
+
 	// Find users to remove (in synced but not in desired)
 	var usersToRemove []*privatev1.UserReference
 	for _, u := range syncedUsers {
@@ -243,13 +300,16 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 	}
 
 	// If no changes, nothing to do
-	if len(usersToAdd) == 0 && len(usersToRemove) == 0 {
+	if !failed && len(usersToAdd) == 0 && len(usersToRemove) == 0 {
 		return nil
 	}
 
 	// Fetch the Role by name or ID
 	role, err := t.getRoleByNameOrID(ctx, controllers.RefKeyStr(t.binding.GetSpec().GetRole()))
 	if err != nil {
+		if !isPermanent(err) {
+			return err
+		}
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch role: %v", err))
 		return nil
@@ -261,8 +321,15 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 	// Map OSAC role to Keycloak roles
 	keycloakRoles, clientID := t.mapRoleToKeycloak(role)
 	if len(keycloakRoles) == 0 {
+		if failed {
+			t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
+			t.binding.GetStatus().SetMessage("Role does not require a Keycloak mapping")
+		}
 		return nil
 	}
+
+	// Errors that are worth retrying, from any of the users:
+	var retryErr error
 
 	// Remove roles from users that were removed from the binding
 	var removalErrors []string
@@ -274,6 +341,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}.Build())
 		if err != nil {
 			removalErrors = append(removalErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role removal",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -284,7 +352,8 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 
 		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
 		if idpUserID == "" {
-			removalErrors = append(removalErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
+			// The user reconciler sets it, and nothing notifies this one when that happens:
+			retryErr = errors.Join(retryErr, fmt.Errorf("user %s has no IDP user ID", userID))
 			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -300,6 +369,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 
 		if err != nil {
 			removalErrors = append(removalErrors, fmt.Sprintf("user %s: %v", userID, err))
+			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to remove role from user",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -327,6 +397,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}.Build())
 		if err != nil {
 			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -337,7 +408,8 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 
 		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
 		if idpUserID == "" {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
+			// The user reconciler sets it, and nothing notifies this one when that happens:
+			retryErr = errors.Join(retryErr, fmt.Errorf("user %s has no IDP user ID", userID))
 			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -353,6 +425,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 
 		if err != nil {
 			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userID, err))
+			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to assign role to user",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -361,6 +434,10 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 				slog.Any("error", err),
 			)
 		}
+	}
+
+	if retryErr != nil {
+		return retryErr
 	}
 
 	// Update status based on results
@@ -375,6 +452,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 		t.binding.GetStatus().SetMessage(errorMsg)
 	} else {
+		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
 		// Update synced_users to reflect current desired state
 		t.binding.GetStatus().SetUsers(desiredUsers)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Role %s synced: added %d user(s), removed %d user(s)", roleName, len(usersToAdd), len(usersToRemove)))
@@ -397,6 +475,9 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	// Fetch the Role by name or ID
 	role, err := t.getRoleByNameOrID(ctx, controllers.RefKeyStr(t.binding.GetSpec().GetRole()))
 	if err != nil {
+		if !isPermanent(err) {
+			return err
+		}
 		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch role: %v", err))
 		return nil
@@ -413,6 +494,9 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 		return nil
 	}
 
+	// Errors that are worth retrying, from any of the users:
+	var retryErr error
+
 	// Assign the roles to each user in the binding
 	var assignmentErrors []string
 	for _, userRef := range t.binding.GetSpec().GetUsers() {
@@ -423,6 +507,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 		}.Build())
 		if err != nil {
 			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -433,7 +518,8 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 
 		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
 		if idpUserID == "" {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
+			// The user reconciler sets it, and nothing notifies this one when that happens:
+			retryErr = errors.Join(retryErr, fmt.Errorf("user %s has no IDP user ID", userID))
 			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -451,6 +537,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 
 		if err != nil {
 			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userID, err))
+			retryErr = errors.Join(retryErr, retryableUserError(userID, err))
 			t.r.logger.ErrorContext(ctx, "Failed to assign role to user",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
@@ -459,6 +546,10 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 				slog.Any("error", err),
 			)
 		}
+	}
+
+	if retryErr != nil {
+		return retryErr
 	}
 
 	// Update status based on assignment results

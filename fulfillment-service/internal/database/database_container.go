@@ -180,8 +180,15 @@ func (b *ContainerBuilder) selectTool() (result string, err error) {
 // Start starts the database server inside a container and waits until it is ready to accept connections. Cleaning when
 // something fails, or when the container is no longer needed, is the responsibility of the caller.
 func (c *Container) Start(ctx context.Context) error {
+	// Make sure that the image is available locally, so that the time needed to pull it doesn't count against the
+	// startup limits below:
+	err := c.ensureImage(ctx, time.Minute, 3*time.Second)
+	if err != nil {
+		return err
+	}
+
 	// Create the configuration file:
-	err := c.createConfigFile(ctx)
+	err = c.createConfigFile(ctx)
 	if err != nil {
 		return err
 	}
@@ -306,6 +313,40 @@ func (c *Container) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to mark template database: %w", err)
 	}
 
+	return nil
+}
+
+// ensureImage pulls the database server image if it isn't already available locally. Each attempt to pull it is limited
+// to the given timeout, because a stalled download usually succeeds when it is started again.
+func (c *Container) ensureImage(ctx context.Context, attemptTimeout, retryInterval time.Duration) error {
+	inspectCtx, inspectCancel := context.WithTimeout(ctx, attemptTimeout)
+	defer inspectCancel()
+	inspectCmd := exec.CommandContext(inspectCtx, c.tool, "image", "inspect", containerImage)
+	inspectCmd.WaitDelay = time.Second
+	if inspectCmd.Run() == nil {
+		return nil
+	}
+
+	var pullErr error
+	pullOp := func() error {
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, attemptTimeout)
+		defer attemptCancel()
+		var stderr bytes.Buffer
+		pullCmd := exec.CommandContext(attemptCtx, c.tool, "pull", "--quiet", containerImage)
+		pullCmd.Stdout = c.outWriter
+		pullCmd.Stderr = io.MultiWriter(c.errWriter, &stderr)
+		pullCmd.WaitDelay = time.Second
+		pullErr = pullCmd.Run()
+		if pullErr != nil {
+			// A command killed by its context only reports the signal, so add the reason:
+			pullErr = fmt.Errorf("%w: %s", errors.Join(attemptCtx.Err(), pullErr), strings.TrimSpace(stderr.String()))
+		}
+		return pullErr
+	}
+	pullBo := backoff.WithMaxRetries(backoff.NewConstantBackOff(retryInterval), 2)
+	if backoff.Retry(pullOp, backoff.WithContext(pullBo, ctx)) != nil {
+		return fmt.Errorf("failed to pull database container image '%s': %w", containerImage, pullErr)
+	}
 	return nil
 }
 

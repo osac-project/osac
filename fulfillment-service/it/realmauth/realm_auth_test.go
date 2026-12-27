@@ -259,9 +259,9 @@ func startAuthorizationDatabase(ctx context.Context, tool string, logger *slog.L
 		Fail("build disposable authorization database (details withheld)")
 	}
 	DeferCleanup(container.Stop)
-	if container.Start(ctx) != nil {
-		Fail("start database with shipped migrations (details withheld)")
-	}
+	// The logger discards its output, so this error is the only trace of a failed start. It comes from the container
+	// tool, PostgreSQL or the migrations, and never carries realm credentials.
+	Expect(container.Start(ctx)).To(Succeed(), "start database with shipped migrations")
 	db, err := container.NewInstance().Build()
 	if err != nil {
 		Fail("create isolated authorization database (details withheld)")

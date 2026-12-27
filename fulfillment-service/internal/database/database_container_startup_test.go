@@ -46,6 +46,95 @@ func testContainer(t *testing.T, tool string) *Container {
 	return container
 }
 
+func TestContainerEnsureImage(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		inspect       string
+		pull          string
+		callerTimeout time.Duration
+		pulls         int
+		errText       string
+		errIs         error
+	}{
+		{name: "local image is not pulled", inspect: "exit 0", pull: "exit 1", pulls: 0},
+		{name: "missing image is pulled", inspect: "exit 1", pull: "exit 0", pulls: 1},
+		{
+			name:    "failed pull is retried",
+			inspect: "exit 1",
+			pull:    `[ "$(wc -l < "$FAKE_CONTAINER_STATE/pulls")" -ge 2 ]`,
+			pulls:   2,
+		},
+		{
+			name:    "stalled pull is retried",
+			inspect: "exit 1",
+			pull:    `[ "$(wc -l < "$FAKE_CONTAINER_STATE/pulls")" -ge 2 ] || exec sleep 30`,
+			pulls:   2,
+		},
+		{
+			name:    "persistent failure is reported",
+			inspect: "exit 1",
+			pull:    "echo registry unavailable >&2; exit 1",
+			pulls:   3,
+			errText: "registry unavailable",
+		},
+		{
+			name:          "caller deadline stops the pull",
+			inspect:       "exit 1",
+			pull:          "exec sleep 30",
+			callerTimeout: 500 * time.Millisecond,
+			pulls:         1,
+			errIs:         context.DeadlineExceeded,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			t.Setenv("FAKE_CONTAINER_STATE", stateDir)
+			container := testContainer(t, testContainerTool(t, `case "$1" in
+image)
+  `+test.inspect+`
+  ;;
+pull)
+  echo "$3" >> "$FAKE_CONTAINER_STATE/pulls"
+  `+test.pull+`
+  ;;
+esac
+`))
+			ctx := context.Background()
+			attemptTimeout := time.Second
+			if test.callerTimeout != 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.callerTimeout)
+				defer cancel()
+				attemptTimeout = 20 * time.Second
+			}
+			start := time.Now()
+			err := container.ensureImage(ctx, attemptTimeout, 10*time.Millisecond)
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Errorf("image preparation was not bounded: %s", elapsed)
+			}
+			if test.errText == "" && test.errIs == nil {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else {
+				if err == nil || !strings.Contains(err.Error(), containerImage) || !strings.Contains(err.Error(), test.errText) {
+					t.Fatalf("expected an error with the image and %q, got %v", test.errText, err)
+				}
+				if test.errIs != nil && !errors.Is(err, test.errIs) {
+					t.Fatalf("expected %v, got %v", test.errIs, err)
+				}
+			}
+			pulls, err := os.ReadFile(filepath.Join(stateDir, "pulls"))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if want := strings.Repeat(containerImage+"\n", test.pulls); string(pulls) != want {
+				t.Fatalf("expected %d pulls of the image, got %q", test.pulls, pulls)
+			}
+		})
+	}
+}
+
 func TestContainerPortDiscoveryDeadline(t *testing.T) {
 	tool := testContainerTool(t, "printf x >> \"$2\"\nexec sleep 5\n")
 	container := testContainer(t, tool)

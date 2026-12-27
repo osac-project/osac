@@ -41,16 +41,21 @@
       - gateway_organizations
 
   tasks:
-    # A retried deprovision (the pre-delete hook retries) or a destroy
-    # of a run whose backgrounded bootstrap never finished can meet an
-    # organization a previous attempt already deleted. The dispatch and
-    # the org-deletion both look the org up per object and die on
-    # "returned 0 items, expected 1", wedging the uninstall forever
-    # (live-verified: labrun1's org was deleted mid-attempt, then every
-    # hook retry failed on the missing org). An absent org means there
-    # is nothing to deprovision: the lookup must fail LOUDLY on an
-    # unreachable AAP, but a 200 with count 0 must let the hook
-    # succeed so helm can finish the uninstall.
+    # A retried deprovision (the pre-delete hook has backoffLimit) or a
+    # destroy racing an unfinished bootstrap can meet an organization a
+    # previous attempt already deleted — or recreated-but-empty. The
+    # dispatch and the org-deletion both look objects up per deletion
+    # and die on "returned 0 items, expected 1", wedging the uninstall
+    # forever (live-verified twice: labrun1's org was deleted
+    # mid-attempt and every hook retry failed on it; a recreated EMPTY
+    # org then failed on its execution environment).
+    #
+    # The bootstrap always creates exactly one project before anything
+    # else, so "organization absent" and "organization with no
+    # projects" both mean there is no bootstrapped footprint: the
+    # dispatch is pointless, and deleting the organization (when it
+    # exists) completes the deprovision. A failed lookup still fails
+    # loudly — an unreachable AAP is never "absent".
     - name: Read the run's organization
       ansible.builtin.uri:
         url: "{{ aap_hostname }}/api/controller/v2/organizations/?name={{ aap_organization_name }}"
@@ -61,13 +66,31 @@
       register: aap_org_lookup
       changed_when: false
 
-    - name: Note the absent organization
-      when: aap_org_lookup.json.count | int == 0
+    - name: Count the organization's projects (absent organization means none)
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/projects/?organization={{ aap_org_lookup.json.results[0].id }}"
+        url_username: "{{ aap_username }}"
+        url_password: "{{ aap_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ aap_validate_certs }}"
+      register: aap_org_projects
+      when: aap_org_lookup.json.count | int > 0
+      changed_when: false
+
+    - name: Compute whether the organization carries a bootstrapped footprint
+      ansible.builtin.set_fact:
+        aap_org_has_footprint: >-
+          {{ aap_org_lookup.json.count | int > 0
+             and (aap_org_projects.json.count | default(0)) | int > 0 }}
+
+    - name: Note the organization without a footprint
+      when: not aap_org_has_footprint
       ansible.builtin.debug:
         msg: >-
-          Organization {{ aap_organization_name }} is absent; a previous
-          deprovision attempt (or an interrupted bootstrap) already
-          removed it. Nothing to deprovision.
+          {{ 'Organization ' + aap_organization_name + ' is absent'
+             if aap_org_lookup.json.count | int == 0
+             else 'Organization ' + aap_organization_name + ' has no projects (never bootstrapped, or a previous deprovision removed it)' }};
+          skipping the dispatch{{ '' if aap_org_lookup.json.count | int == 0 else ' and deleting the organization' }}.
 
     - name: Deprovision AAP
       # The aap role loads the declarations (controller.yml) and drives
@@ -76,7 +99,7 @@
       # skips every role and the deprovision "succeeds" while every object
       # stays (live-verified: four organizations survived four clean
       # teardowns).
-      when: aap_org_lookup.json.count | int > 0
+      when: aap_org_has_footprint
       ansible.builtin.include_role:
         name: osac.config_as_code.aap
 

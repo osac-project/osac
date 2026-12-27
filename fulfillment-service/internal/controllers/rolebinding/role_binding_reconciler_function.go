@@ -18,11 +18,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -101,6 +108,9 @@ type function struct {
 	maskCalculator     *masks.Calculator
 }
 
+// retryDelay is the initial delay before trying again after an error. It grows with each attempt, up to one minute.
+const retryDelay = time.Second
+
 // Run executes the reconciliation logic for the given role binding.
 func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) error {
 	oldBinding := proto.Clone(binding).(*privatev1.RoleBinding)
@@ -117,7 +127,7 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 		err = task.update(ctx)
 	}
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 
 	updateMask := r.maskCalculator.Calculate(oldBinding, binding)
@@ -128,7 +138,11 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 			UpdateMask: updateMask,
 		}.Build())
 		if err != nil {
-			return err
+			// Conflicts are retried by the shared reconciler:
+			if controllers.IsConflict(err) {
+				return err
+			}
+			return controllers.RequeueAfter(err, retryDelay)
 		}
 	}
 
@@ -174,6 +188,37 @@ func (t *task) update(ctx context.Context) error {
 	return t.syncRoleAssignments(ctx)
 }
 
+// permanentError is an error of the binding itself, so trying again without changing something doesn't help.
+type permanentError struct {
+	message string
+}
+
+func (e *permanentError) Error() string {
+	return e.message
+}
+
+// isPermanent reports whether an error is known to be permanent. All the other errors are worth retrying, because
+// network errors and the like can't be reliably recognized.
+func isPermanent(err error) bool {
+	if _, ok := errors.AsType[*permanentError](err); ok {
+		return true
+	}
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
+		switch apiErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+			return false
+		default:
+			return apiErr.StatusCode < http.StatusInternalServerError
+		}
+	}
+	switch grpcstatus.Code(err) {
+	case grpccodes.NotFound, grpccodes.InvalidArgument:
+		return true
+	default:
+		return false
+	}
+}
+
 // getRoleByNameOrID fetches a role by ID or name. If the provided value is not found as an ID,
 // it attempts to find the role by name.
 func (t *task) getRoleByNameOrID(ctx context.Context, nameOrID string) (*privatev1.Role, error) {
@@ -183,6 +228,9 @@ func (t *task) getRoleByNameOrID(ctx context.Context, nameOrID string) (*private
 	}.Build())
 	if err == nil {
 		return roleResponse.GetObject(), nil
+	}
+	if !isPermanent(err) {
+		return nil, fmt.Errorf("failed to get role: %w", err)
 	}
 
 	// If not found by ID, try listing by name
@@ -200,10 +248,10 @@ func (t *task) getRoleByNameOrID(ctx context.Context, nameOrID string) (*private
 
 	roles := listResponse.GetItems()
 	if len(roles) == 0 {
-		return nil, fmt.Errorf("role with name or ID '%s' not found", nameOrID)
+		return nil, &permanentError{fmt.Sprintf("role with name or ID '%s' not found", nameOrID)}
 	}
 	if len(roles) > 1 {
-		return nil, fmt.Errorf("multiple roles found with name '%s'", nameOrID)
+		return nil, &permanentError{fmt.Sprintf("multiple roles found with name '%s'", nameOrID)}
 	}
 
 	return roles[0], nil
@@ -501,27 +549,27 @@ func (t *task) mapRoleToKeycloak(role *privatev1.Role) ([]*idp.Role, string) {
 	return []*idp.Role{{Name: name}}, ""
 }
 
+// delete removes the role from the users of the binding, and keeps the finalizer until that is done for all of them.
 func (t *task) delete(ctx context.Context) error {
-	// Skip if not in ready state (roles not assigned yet)
-	if t.binding.GetStatus().GetState() != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY {
-		t.removeFinalizer()
+	// The role has already been removed if only other finalizers are left
+	if !slices.Contains(t.binding.GetMetadata().GetFinalizers(), finalizers.Controller) {
 		return nil
 	}
 
 	// Fetch the Role by name or ID
 	role, err := t.getRoleByNameOrID(ctx, controllers.RefKeyStr(t.binding.GetSpec().GetRole()))
 	if err != nil {
-		t.r.logger.ErrorContext(ctx, "Failed to fetch role for deletion",
+		if !isPermanent(err) {
+			return t.deletionBlocked(ctx, "The role can't be read", err)
+		}
+		// There is no role to remove:
+		t.r.logger.WarnContext(ctx, "Failed to fetch role for deletion",
 			slog.String("role_binding_id", t.binding.GetId()),
 			slog.Any("error", err),
 		)
-		// Don't block deletion even if we can't fetch the role
 		t.removeFinalizer()
 		return nil
 	}
-
-	roleName := role.GetMetadata().GetName()
-	tenantName := t.binding.GetMetadata().GetTenant()
 
 	// Map OSAC role to Keycloak roles
 	keycloakRoles, clientID := t.mapRoleToKeycloak(role)
@@ -530,60 +578,156 @@ func (t *task) delete(ctx context.Context) error {
 		return nil
 	}
 
-	// Remove the roles from each user in the binding
-	for _, userRef := range t.binding.GetSpec().GetUsers() {
-		userID := userRef.GetId()
-		// Fetch the user to get their Keycloak ID
-		userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
-			Id: userID,
-		}.Build())
+	// The state of the binding doesn't say which users have the role: an attempt that failed may have assigned it to some
+	// of them. The status can have users that aren't in the spec any more.
+	userIDs := make([]string, 0, len(t.binding.GetSpec().GetUsers()))
+	for _, userRef := range slices.Concat(t.binding.GetSpec().GetUsers(), t.binding.GetStatus().GetUsers()) {
+		if !slices.Contains(userIDs, userRef.GetId()) {
+			userIDs = append(userIDs, userRef.GetId())
+		}
+	}
+
+	// Remove the roles from each user, and continue with the other users if one fails
+	var (
+		reasons []string
+		errs    []error
+	)
+	for _, userID := range userIDs {
+		err := t.removeRoleFromUser(ctx, role, keycloakRoles, clientID, userID)
 		if err != nil {
-			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role removal during delete",
+			t.r.logger.ErrorContext(ctx, "Failed to remove role from user during delete",
 				slog.String("role_binding_id", t.binding.GetId()),
 				slog.String("user_id", userID),
+				slog.String("role", role.GetMetadata().GetName()),
 				slog.Any("error", err),
 			)
-			continue
+			reasons = append(reasons, fmt.Sprintf("user %s: %s", userID, describeError(err)))
+			errs = append(errs, fmt.Errorf("user %s: %w", userID, err))
 		}
-
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
-		if idpUserID == "" {
-			t.r.logger.WarnContext(ctx, "User has no IDP user ID during delete",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
-			continue
-		}
-
-		if clientID != "" {
-			// Client-level role (e.g., realm-management)
-			err = t.r.idpClient.RemoveClientRolesFromUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
-		} else {
-			// Tenant-level role
-			err = t.r.idpClient.RemoveTenantRolesFromUser(ctx, tenantName, idpUserID, keycloakRoles)
-		}
-
-		if err != nil {
-			t.r.logger.ErrorContext(ctx, "Failed to remove role from user",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.String("idp_user_id", idpUserID),
-				slog.String("role", roleName),
-				slog.Any("error", err),
-			)
-			// Continue removing from other users even if one fails
-		} else {
-			t.r.logger.InfoContext(ctx, "Role removed from user",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.String("idp_user_id", idpUserID),
-				slog.String("role", roleName),
-			)
-		}
+	}
+	if len(errs) > 0 {
+		return t.deletionBlocked(ctx, "The role isn't removed yet from some users: "+strings.Join(reasons, ", "),
+			errors.Join(errs...))
 	}
 
 	t.removeFinalizer()
 	return nil
+}
+
+// removeRoleFromUser removes the Keycloak roles from a user. It isn't an error if there is nothing to remove, or if
+// another role binding also gives the role to the user.
+func (t *task) removeRoleFromUser(ctx context.Context, role *privatev1.Role, keycloakRoles []*idp.Role,
+	clientID, userID string) error {
+	// Fetch the user to get their Keycloak ID
+	userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
+		Id: userID,
+	}.Build())
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to fetch user: %w", err)
+	}
+	idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
+	if idpUserID == "" {
+		return nil
+	}
+
+	needed, err := t.roleNeededByOtherBinding(ctx, role, idpUserID)
+	if err != nil {
+		return err
+	}
+	if needed {
+		t.r.logger.InfoContext(ctx, "Role kept because another role binding needs it",
+			slog.String("role_binding_id", t.binding.GetId()),
+			slog.String("user_id", userID),
+			slog.String("role", role.GetMetadata().GetName()),
+		)
+		return nil
+	}
+
+	tenantName := t.binding.GetMetadata().GetTenant()
+	if clientID != "" {
+		// Client-level role (e.g., realm-management)
+		err = t.r.idpClient.RemoveClientRolesFromUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
+	} else {
+		// Tenant-level role
+		err = t.r.idpClient.RemoveTenantRolesFromUser(ctx, tenantName, idpUserID, keycloakRoles)
+	}
+	if err != nil && !isNotFound(err) {
+		return err
+	}
+	t.r.logger.InfoContext(ctx, "Role removed from user",
+		slog.String("role_binding_id", t.binding.GetId()),
+		slog.String("user_id", userID),
+		slog.String("idp_user_id", idpUserID),
+		slog.String("role", role.GetMetadata().GetName()),
+	)
+	return nil
+}
+
+// roleNeededByOtherBinding checks if a role binding that isn't being deleted gives the role to the Keycloak user. The
+// roles of Keycloak don't belong to a tenant, so it looks at the users of all the tenants with the same Keycloak ID.
+func (t *task) roleNeededByOtherBinding(ctx context.Context, role *privatev1.Role, idpUserID string) (bool, error) {
+	users, err := t.r.usersClient.List(ctx, privatev1.UsersListRequest_builder{
+		Filter: new(fmt.Sprintf("this.status.keycloak_user_id == %q", idpUserID)),
+	}.Build())
+	if err != nil {
+		return false, fmt.Errorf("failed to list users: %w", err)
+	}
+	for _, user := range users.GetItems() {
+		bindings, err := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{
+			Filter: new(fmt.Sprintf(
+				"this.metadata.deletion_timestamp == null && "+
+					"(this.spec.role.id == %q || this.spec.role.name == %q) && "+
+					"this.spec.users.exists(u, u.id == %q)",
+				role.GetId(), role.GetMetadata().GetName(), user.GetId(),
+			)),
+			Limit: new(int32(1)),
+		}.Build())
+		if err != nil {
+			return false, fmt.Errorf("failed to list role bindings: %w", err)
+		}
+		if len(bindings.GetItems()) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// deletionBlocked saves in the status why the binding can't be deleted yet, and returns the error so that it is tried
+// again. The reason must not change between attempts, because each update produces an event that starts another one.
+func (t *task) deletionBlocked(ctx context.Context, reason string, cause error) error {
+	message := "Waiting to delete the role binding. " + reason
+	if t.binding.GetStatus().GetMessage() == message {
+		return cause
+	}
+	t.setDefaults()
+	t.binding.GetStatus().SetMessage(message)
+	_, err := t.r.roleBindingsClient.Update(ctx, privatev1.RoleBindingsUpdateRequest_builder{
+		Object:     t.binding,
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.message"}},
+	}.Build())
+	return errors.Join(cause, err)
+}
+
+// describeError returns a short description of an error that is the same each time that the error happens.
+func describeError(err error) string {
+	if !isPermanent(err) {
+		return "the request failed and will be tried again"
+	}
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
+		return fmt.Sprintf("the identity provider answered with status %d", apiErr.StatusCode)
+	}
+	return fmt.Sprintf("the request was rejected with code %s", grpcstatus.Code(err))
+}
+
+// isNotFound reports whether an error says that an object of the fulfillment API or of Keycloak doesn't exist.
+func isNotFound(err error) bool {
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
+		return apiErr.StatusCode == http.StatusNotFound
+	}
+	return grpcstatus.Code(err) == grpccodes.NotFound
 }
 
 func (t *task) setDefaults() {

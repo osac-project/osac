@@ -1294,6 +1294,44 @@ var _ = Describe("Deletion", func() {
 		Expect(tenant.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.TenantLifecycle))
 	})
 
+	It("waits for the role bindings before deleting the users and the IDP tenant", func() {
+		// Role bindings need the users to finish their own deletion, so the users have to outlive them. The mocks of
+		// the users and of the IDP reject any call until they are expected.
+		bindings := &testDeletingBindingsClient{
+			items: []*privatev1.RoleBinding{privatev1.RoleBinding_builder{
+				Id:       "rb-1",
+				Metadata: privatev1.Metadata_builder{Tenant: "test-org", DeletionTimestamp: timestamppb.Now()}.Build(),
+			}.Build()},
+		}
+		mockUsersClient := NewMockUsersClient(ctrl)
+		reconciler.roleBindingsClient = bindings
+		reconciler.usersClient = mockUsersClient
+		task := &task{
+			r: reconciler,
+			tenant: privatev1.Tenant_builder{
+				Id: "org-123",
+				Metadata: privatev1.Metadata_builder{
+					Name:              "test-org",
+					Finalizers:        []string{finalizers.TenantLifecycle},
+					DeletionTimestamp: timestamppb.Now(),
+				}.Build(),
+			}.Build(),
+		}
+
+		err := task.delete(ctx)
+		Expect(err).To(MatchError("tenant RoleBindings are still pending deletion"))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(bindings.signaled).To(Equal([]string{"rb-1"}))
+
+		// When the role bindings are gone the deletion of the tenant continues:
+		bindings.items = nil
+		mockUsersClient.EXPECT().List(gomock.Any(), gomock.Any()).Return(&privatev1.UsersListResponse{}, nil)
+		mockProjectsClient.EXPECT().List(gomock.Any(), gomock.Any()).Return(&privatev1.ProjectsListResponse{}, nil).Times(2)
+		mockClient.EXPECT().DeleteTenant(gomock.Any(), "test-org").Return(nil)
+		Expect(task.delete(ctx)).To(Succeed())
+		Expect(task.tenant.GetMetadata().GetFinalizers()).To(BeEmpty())
+	})
+
 	It("deletes tenant users before requesting project deletion", func() {
 		deletionTimestamp := timestamppb.New(time.Now())
 		tenant := privatev1.Tenant_builder{
@@ -3142,6 +3180,25 @@ func (c testBreakGlassUsersClient) Create(_ context.Context, request *privatev1.
 	Expect(user.GetSpec().GetEnabled()).To(BeTrue())
 	user.SetId("break-glass-user")
 	return privatev1.UsersCreateResponse_builder{Object: user}.Build(), nil
+}
+
+// testDeletingBindingsClient has role bindings that are being deleted, and records which ones are signaled.
+type testDeletingBindingsClient struct {
+	privatev1.RoleBindingsClient
+	items    []*privatev1.RoleBinding
+	signaled []string
+}
+
+func (c *testDeletingBindingsClient) List(context.Context, *privatev1.RoleBindingsListRequest,
+	...grpc.CallOption) (*privatev1.RoleBindingsListResponse, error) {
+	total := int32(len(c.items))
+	return privatev1.RoleBindingsListResponse_builder{Items: c.items, Size: total, Total: total}.Build(), nil
+}
+
+func (c *testDeletingBindingsClient) Signal(_ context.Context, request *privatev1.RoleBindingsSignalRequest,
+	_ ...grpc.CallOption) (*privatev1.RoleBindingsSignalResponse, error) {
+	c.signaled = append(c.signaled, request.GetId())
+	return &privatev1.RoleBindingsSignalResponse{}, nil
 }
 
 type testBreakGlassBindingsClient struct {

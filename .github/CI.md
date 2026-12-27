@@ -68,7 +68,7 @@ summary can be read.
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
 regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
-serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
+serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
 the sanity selection, and it runs the same cohort as the service's schedule.
@@ -178,7 +178,9 @@ from full-install `E2E`.
 
 A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
 only the fulfillment-service integration test: five executions over the same commit, so a test that fails once in a while is
-caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite. The `plan` jobs in
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite, and the five
+repetitions expand into ten matrix rows -- two Fulfillment groups share each repetition label, so a failed row names
+its group. The `plan` jobs in
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
@@ -325,7 +327,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
   `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
-  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-vmaas-netris-vast.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-vmaas-netris-vast.yml`, `e2e-pr-gatewayapi.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
@@ -358,3 +360,18 @@ comes within about a quarter of an hour). Anything else gets a person.
   (`e2e-pr-rerun.yml` lists the same ten); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.
+
+## Gateway API
+
+The Gateway API suite installs with `INGRESS_DRIVER=gatewayapi` (the
+CIO-managed Gateway API) instead of the bundled Envoy, and runs the
+ingress-facing sanity selection through it: the JWT auth chain (including
+the invalid-token rejection), the API contract, and the self-subject
+access review -- the tests whose traffic crosses the gateway, about three
+minutes on top of the cluster install. It runs when the change matches a
+path in the `gatewayapi-ingress` filter of `ci-filters.yml`, like the
+Netris suites run for networking changes: it counts in the `E2E` check
+and runs in the merge queue; a change that matches no path in the filter
+does not run it. `/test gatewayapi` starts
+it by hand. It reuses the VMaaS full-install machinery (osac-test-infra)
+with its `ingress-driver` and `test-paths` inputs.

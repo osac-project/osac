@@ -77,8 +77,9 @@
   kind: helm-unit
   filters: [code, unit-tests-osac-installer]
 # The conformance suite's own unit tests and the shared E2E core's: pure Python, no cluster and no target
-# installation. tests/e2e/core carries no suite marker, so the full-install jobs deselect it and this job runs it;
-# its conftest neutralizes the suite's cluster fixtures (see unit-tests-conformance in ci-filters.yml).
+# installation. tests/e2e/core carries no suite marker, so the full-install jobs deselect it and this job runs it.
+# Its conftest neutralizes the suite's cluster fixtures, and the suite hooks skip this invocation because every
+# path is an in-process unit root (see unit-tests-conformance in ci-filters.yml).
 - id: Unit tests (conformance)
   group: unit
   kind: python-unit

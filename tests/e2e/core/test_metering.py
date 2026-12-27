@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from tests.e2e.core import metering as metering_core
-from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, billing_account_id
+from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, billing_account_id, net_usage_past_by_dimension
 from tests.e2e.core.runner import StuckState
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.sanity import test_compute_instance_creation as creation
@@ -667,6 +667,37 @@ def test_restart_heartbeat_poll_propagates_other_read_errors(
         _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
 
     assert read_times == [0, 0, 0, 2, 4]
+
+
+def test_poll_events_disconnect_does_not_end_an_empty_net_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed read must not look like billing that has already ended.
+
+    ``net_usage_past_by_dimension([])`` is ``{}``, and ``all([])`` is True, so the
+    stop and delete waits would accept a disconnect that surfaced as an empty
+    read. The sentinel keeps ``until`` off a read that did not happen; the next
+    read is the one that can end the wait.
+    """
+    past = START + timedelta(seconds=29, milliseconds=500)
+    settled = [_heartbeat("tail", START, START + timedelta(seconds=30), "30.000000")]
+    collector, read_times = _script_event_reads(monkeypatch, None, None, None, settled)
+
+    nets = collector.poll_events(
+        HEARTBEAT_TYPE,
+        "vm-7",
+        select=lambda events: net_usage_past_by_dimension(events, past=past),
+        until=lambda found: all(abs(net) <= 1 for net in found.values()),
+        retries=2,
+        delay=10,
+        description="net billing of vm-7 to end",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+    )
+
+    # Three failed reads are one exhausted fetch. The poll then waits out its
+    # delay and reads the real net, which is half a second past the anchor.
+    assert read_times == [0, 2, 4, 16]
+    assert nets
+    assert all(abs(net) <= 1 for net in nets.values())
+    assert any(net > 0 for net in nets.values())
 
 
 def test_heartbeat_with_dimensions_recovers_after_disconnected_read(monkeypatch: pytest.MonkeyPatch) -> None:

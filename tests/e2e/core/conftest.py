@@ -8,9 +8,11 @@ these tests errors in setup on a machine or CI job that has no cluster, which
 is why they ran in no check until now.
 
 A conftest closer to the tests wins, so naming the same fixtures here keeps
-the seeding for the rest of the suite and skips it for this directory. The
-parent's pytest_sessionstart hook cannot be overridden this way; it already
-warns and continues when it cannot read the lab's quota defaults.
+the seeding for the rest of the suite and skips it for this directory. When
+every pytest path is ``tests/conformance/unit`` or ``tests/e2e/core``, the
+parent also skips the hooks that mint an admin token, restore quota defaults,
+expose the metering route, and fetch the quarantine list. A new session-scoped
+autouse fixture in the parent has to be named here too.
 """
 
 from __future__ import annotations

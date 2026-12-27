@@ -1867,7 +1867,7 @@ func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
 	tenant string,
 	reference *privatev1.SecretReference,
 ) (*privatev1.Secret, error) {
-	if (reference.GetTenant() != "" && reference.GetTenant() != tenant) || reference.GetShared() {
+	if reference.GetTenant() != "" && reference.GetTenant() != tenant {
 		return nil, fmt.Errorf("SSH key Secret %q does not select the Cluster tenant", reference.GetId())
 	}
 	project := reference.GetProject()

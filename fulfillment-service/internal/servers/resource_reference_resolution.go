@@ -52,11 +52,20 @@ type resourceReference interface {
 type fullResourceReference interface {
 	resourceReference
 	GetTenant() string
-	GetShared() bool
 	GetProject() string
 	SetTenant(string)
-	SetShared(bool)
 	SetProject(string)
+}
+
+// legacyResourceReference is implemented by reference types that still declare shared.
+type legacyResourceReference interface {
+	GetShared() bool
+	SetShared(bool)
+}
+
+func usesLegacySharedSelector(ref resourceReference) bool {
+	legacy, ok := ref.(legacyResourceReference)
+	return ok && legacy.GetShared()
 }
 
 func canonicalizeResourceReference(reference resourceReference, object referenceResource) {
@@ -65,7 +74,9 @@ func canonicalizeResourceReference(reference resourceReference, object reference
 	if fullReference, ok := reference.(fullResourceReference); ok {
 		fullReference.SetProject(object.GetMetadata().GetProject())
 		fullReference.SetTenant(object.GetMetadata().GetTenant())
-		fullReference.SetShared(object.GetMetadata().GetTenant() == auth.SharedTenant)
+		if legacy, ok := reference.(legacyResourceReference); ok {
+			legacy.SetShared(object.GetMetadata().GetTenant() == auth.SharedTenant)
+		}
 	}
 }
 
@@ -82,7 +93,7 @@ func validateImmutableReferenceIdentity[T interface {
 		(candidate.GetName() != "" && candidate.GetName() != current.GetName()) ||
 		(candidate.GetTenant() != "" && current.GetTenant() != "" && candidate.GetTenant() != current.GetTenant()) ||
 		(candidate.GetProject() != "" && candidate.GetProject() != current.GetProject()) ||
-		(candidate.GetShared() && !current.GetShared()) {
+		(usesLegacySharedSelector(candidate) && !usesLegacySharedSelector(current)) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"cannot change %s from '%s' to '%s': %s is immutable",
 			path, refKey(current), refKey(candidate), label)
@@ -104,7 +115,8 @@ func catalogItemScope(item catalogItem) referenceScope {
 }
 
 // resolveAndCanonicalizeReference loads the referenced object and fills the reference with
-// its stored ID and name. Full references also receive the stored project and shared flag.
+// its stored ID and name. Full references also receive the stored tenant and project.
+// Legacy references also receive the shared selector.
 // Deleted targets are rejected; readiness and other resource-specific checks belong to the caller.
 //
 // Parameters:
@@ -235,11 +247,18 @@ func resolveFullResourceReferenceWithGet[O referenceResource](
 	get referenceGetFunc[O],
 ) (O, error) {
 	scope, err := selectedReferenceScope(
-		ownerScope, reference.GetTenant(), reference.GetShared(), reference.GetProject(),
+		ownerScope, reference.GetTenant(), usesLegacySharedSelector(reference), reference.GetProject(),
 	)
 	if err != nil {
 		var zero O
 		return zero, err
+	}
+
+	// Legacy ID lookups may also resolve a shared target when tenant is omitted.
+	// Tenant-only references must resolve within the selected or owning tenant.
+	tenant := reference.GetTenant()
+	if _, legacy := reference.(legacyResourceReference); !legacy {
+		tenant = scope.tenant
 	}
 
 	if reference.GetId() == "" {
@@ -248,7 +267,7 @@ func resolveFullResourceReferenceWithGet[O referenceResource](
 		)
 		if err == nil {
 			err = validateDependencyOwnerScope(
-				ownerScope, object.GetMetadata(), reference.GetTenant(), kind, source,
+				ownerScope, object.GetMetadata(), tenant, kind, source,
 			)
 		}
 		return object, err
@@ -272,7 +291,7 @@ func resolveFullResourceReferenceWithGet[O referenceResource](
 			kind, source,
 		)
 	}
-	if err := validateDependencyOwnerScope(ownerScope, metadata, reference.GetTenant(), kind, source); err != nil {
+	if err := validateDependencyOwnerScope(ownerScope, metadata, tenant, kind, source); err != nil {
 		var zero O
 		return zero, err
 	}
@@ -399,26 +418,22 @@ func selectedReferenceScope(scope referenceScope, tenant string, shared bool, pr
 	return result, nil
 }
 
-// inheritReferenceScope updates ref when a default was copied from the object described by
-// owner. Name-based defaults need the owner's tenant/project to disambiguate the target. ID-based
-// defaults keep their selectors unchanged so later validation can retain the compatibility rule
-// that an ID may refer to an owner-tenant or shared target. An explicitly scoped ref is left alone.
-// This function does not look up or validate the target.
-func inheritReferenceScope(ref interface {
-	GetId() string
-	GetTenant() string
-	GetShared() bool
-	SetTenant(string)
-	SetShared(bool)
-	GetProject() string
-	SetProject(string)
-}, owner *privatev1.Metadata) {
-	if ref.GetId() != "" || ref.GetTenant() != "" || ref.GetShared() {
+// inheritReferenceScope fills the tenant and, for name-based references, the project
+// when a default is copied from owner. Legacy ID references keep their selectors so
+// they can still resolve in the shared tenant. Explicit selectors are preserved.
+func inheritReferenceScope(ref fullResourceReference, owner *privatev1.Metadata) {
+	if ref.GetTenant() != "" {
+		return
+	}
+	legacy, hasShared := ref.(legacyResourceReference)
+	if hasShared && (ref.GetId() != "" || legacy.GetShared()) {
 		return
 	}
 	ref.SetTenant(owner.GetTenant())
-	ref.SetShared(owner.GetTenant() == auth.SharedTenant)
-	if ref.GetProject() == "" {
+	if hasShared {
+		legacy.SetShared(owner.GetTenant() == auth.SharedTenant)
+	}
+	if ref.GetId() == "" && ref.GetProject() == "" {
 		ref.SetProject(owner.GetProject())
 	}
 }
@@ -450,7 +465,7 @@ func validateDependencyOwnerScope(owner referenceScope, target *privatev1.Metada
 // kind names the referenced type in errors; source adds the referencing field, or is empty.
 func validatePlatformReference(reference fullResourceReference, kind, source string) error {
 	scope, err := selectedReferenceScope(
-		referenceScope{}, reference.GetTenant(), reference.GetShared(), reference.GetProject(),
+		referenceScope{}, reference.GetTenant(), usesLegacySharedSelector(reference), reference.GetProject(),
 	)
 	if err != nil {
 		return err

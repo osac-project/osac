@@ -174,8 +174,8 @@ var _ = Describe("ResolveSSHKey", func() {
 		Entry("different tenant selector", privatev1.SecretReference_builder{
 			Name: "login", Tenant: "tenant-b", Project: "system",
 		}.Build(), "tenant-a"),
-		Entry("shared selector", privatev1.SecretReference_builder{
-			Name: "login", Shared: true, Project: "system",
+		Entry("shared tenant selector", privatev1.SecretReference_builder{
+			Name: "login", Tenant: "shared", Project: "system",
 		}.Build(), "tenant-a"),
 		Entry("missing name", privatev1.SecretReference_builder{
 			Id: "secret-id", Project: "system",

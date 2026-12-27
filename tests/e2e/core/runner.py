@@ -164,7 +164,7 @@ def run(*args: str, timeout: int = 300) -> str:
                 continue
             if attempt < _LOOKUP_MAX_ATTEMPTS - 1 and _is_lookup_failure(args, exc):
                 logger.warning(
-                    "Host lookup failed before the command sent anything (attempt %d/%d), retrying...",
+                    "Host lookup failed (attempt %d/%d), retrying...",
                     attempt + 1,
                     _LOOKUP_MAX_ATTEMPTS,
                 )

@@ -74,7 +74,7 @@ def test_run_retries_a_failed_host_lookup(
     assert command.calls == [args] * 3
     assert len(sleeps) == 2
     assert caplog.messages == [
-        f"Host lookup failed before the command sent anything (attempt {attempt}/5), retrying..." for attempt in (1, 2)
+        f"Host lookup failed (attempt {attempt}/5), retrying..." for attempt in (1, 2)
     ]
 
 

@@ -14,13 +14,21 @@ language governing permissions and limitations under the License.
 package secret
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
-
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -267,5 +275,125 @@ var _ = Describe("Command registration", func() {
 	It("should have the protobuf alias", func() {
 		cmd := Cmd()
 		Expect(cmd.Aliases).To(ContainElement("osac.public.v1.Secret"))
+	})
+})
+
+type privateSecretCreateServer struct {
+	privatev1.UnimplementedSecretsServer
+	request *privatev1.SecretsCreateRequest
+}
+
+func (s *privateSecretCreateServer) Create(_ context.Context, request *privatev1.SecretsCreateRequest) (*privatev1.SecretsCreateResponse, error) {
+	s.request = request
+	secret := privatev1.Secret_builder{
+		Id:       "private-secret-id",
+		Metadata: request.GetObject().GetMetadata(),
+		Data:     request.GetObject().GetData(),
+		Type:     request.GetObject().GetType(),
+	}.Build()
+	return privatev1.SecretsCreateResponse_builder{Object: secret}.Build(), nil
+}
+
+type publicSecretCreateServer struct {
+	publicv1.UnimplementedSecretsServer
+	request *publicv1.SecretsCreateRequest
+}
+
+func (s *publicSecretCreateServer) Create(_ context.Context, request *publicv1.SecretsCreateRequest) (*publicv1.SecretsCreateResponse, error) {
+	s.request = request
+	secret := publicv1.Secret_builder{
+		Id:       "public-secret-id",
+		Metadata: request.GetObject().GetMetadata(),
+		Data:     request.GetObject().GetData(),
+		Type:     request.GetObject().GetType(),
+	}.Build()
+	return publicv1.SecretsCreateResponse_builder{Object: secret}.Build(), nil
+}
+
+func secretCreateTestContext(server *testing.Server, stdout io.Writer, private bool) context.Context {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	settings, err := config.NewSettings().
+		SetLogger(logger).
+		SetDir(GinkgoT().TempDir()).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+	settings.SetAddress(server.Address())
+	settings.SetPlaintext(true)
+	settings.SetPrivate(private)
+
+	console, err := terminal.NewConsole().
+		SetLogger(logger).
+		SetStdout(stdout).
+		SetStderr(io.Discard).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+
+	ctx := logging.LoggerIntoContext(context.Background(), logger)
+	ctx = config.SettingsIntoContext(ctx, settings)
+	ctx = config.TenantIntoContext(ctx, "acme")
+	ctx = config.ProjectIntoContext(ctx, "system")
+	return terminal.ConsoleIntoContext(ctx, console)
+}
+
+func runSecretCreate(server *testing.Server, stdout io.Writer, private bool, args ...string) error {
+	cmd := Cmd()
+	cmd.SetContext(secretCreateTestContext(server, stdout, private))
+	cmd.SetArgs(args)
+	return cmd.Execute()
+}
+
+func secretCreateInputFile() string {
+	path := filepath.Join(GinkgoT().TempDir(), "credential.txt")
+	Expect(os.WriteFile(path, []byte("synthetic-secret-value"), 0600)).To(Succeed())
+	return path
+}
+
+var _ = Describe("Create secret command execution", func() {
+	It("uses the private Secrets API and preserves the selected scope", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &privateSecretCreateServer{}
+		privatev1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		stdout := &bytes.Buffer{}
+		err := runSecretCreate(server, stdout, true,
+			"--name", "registry-credential",
+			"--from-file", "password="+secretCreateInputFile(),
+			"--label", "team=platform",
+			"--type", "user-data",
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		created := secrets.request.GetObject()
+		Expect(created.GetMetadata().GetName()).To(Equal("registry-credential"))
+		Expect(created.GetMetadata().GetTenant()).To(Equal("acme"))
+		Expect(created.GetMetadata().GetProject()).To(Equal("system"))
+		Expect(created.GetMetadata().GetLabels()).To(Equal(map[string]string{"team": "platform"}))
+		Expect(created.GetData()).To(Equal(map[string][]byte{"password": []byte("synthetic-secret-value")}))
+		Expect(created.GetType()).To(Equal(privatev1.SecretType_SECRET_TYPE_USER_DATA))
+		Expect(stdout.String()).To(Equal("Created secret 'registry-credential' (ID: private-secret-id).\n"))
+	})
+
+	It("keeps public creation on the public Secrets API", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &publicSecretCreateServer{}
+		publicv1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		stdout := &bytes.Buffer{}
+		err := runSecretCreate(server, stdout, false,
+			"--name", "public-credential",
+			"--from-file", "password="+secretCreateInputFile(),
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		created := secrets.request.GetObject()
+		Expect(created.GetMetadata().GetName()).To(Equal("public-credential"))
+		Expect(created.GetMetadata().GetTenant()).To(Equal("acme"))
+		Expect(created.GetMetadata().GetProject()).To(Equal("system"))
+		Expect(created.GetData()).To(Equal(map[string][]byte{"password": []byte("synthetic-secret-value")}))
+		Expect(stdout.String()).To(Equal("Created secret 'public-credential' (ID: public-secret-id).\n"))
 	})
 })

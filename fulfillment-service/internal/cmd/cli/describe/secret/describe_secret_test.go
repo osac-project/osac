@@ -15,12 +15,20 @@ package secret
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"log/slog"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -131,9 +139,173 @@ var _ = Describe("Describe Secret", func() {
 			Expect(aIdx).To(BeNumerically("<", zIdx))
 		})
 
+		It("should render a private Secret owner and project without exposing values", func() {
+			s := privatev1.Secret_builder{
+				Id: "sec-private",
+				Metadata: privatev1.Metadata_builder{
+					Name:    "protected",
+					Tenant:  "acme",
+					Project: "system",
+				}.Build(),
+				Data: map[string][]byte{"password": []byte("synthetic-secret-value")},
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			}.Build()
+
+			var output bytes.Buffer
+			renderPrivateSecret(&output, s)
+			Expect(output.String()).To(ContainSubstring("Tenant:"))
+			Expect(output.String()).To(ContainSubstring("acme"))
+			Expect(output.String()).To(ContainSubstring("Project:"))
+			Expect(output.String()).To(ContainSubstring("system"))
+			Expect(output.String()).To(ContainSubstring("password  (22 bytes)"))
+			Expect(output.String()).NotTo(ContainSubstring("synthetic-secret-value"))
+		})
+
 		It("should have correct command alias", func() {
 			cmd := Cmd()
 			Expect(cmd.Aliases).To(ContainElement("secrets"))
 		})
+	})
+})
+
+type privateSecretDescribeServer struct {
+	privatev1.UnimplementedSecretsServer
+	listRequest *privatev1.SecretsListRequest
+	getRequest  *privatev1.SecretsGetRequest
+}
+
+func (s *privateSecretDescribeServer) List(_ context.Context, request *privatev1.SecretsListRequest) (*privatev1.SecretsListResponse, error) {
+	s.listRequest = request
+	item := privatev1.Secret_builder{
+		Id: "private-secret-id",
+		Metadata: privatev1.Metadata_builder{
+			Name: "protected",
+		}.Build(),
+	}.Build()
+	return privatev1.SecretsListResponse_builder{
+		Items: []*privatev1.Secret{item},
+		Size:  1,
+		Total: 1,
+	}.Build(), nil
+}
+
+func (s *privateSecretDescribeServer) Get(_ context.Context, request *privatev1.SecretsGetRequest) (*privatev1.SecretsGetResponse, error) {
+	s.getRequest = request
+	item := privatev1.Secret_builder{
+		Id: "private-secret-id",
+		Metadata: privatev1.Metadata_builder{
+			Name:    "protected",
+			Tenant:  "acme",
+			Project: "system",
+		}.Build(),
+		Data: map[string][]byte{"password": []byte("synthetic-secret-value")},
+		Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+	}.Build()
+	return privatev1.SecretsGetResponse_builder{Object: item}.Build(), nil
+}
+
+type publicSecretDescribeServer struct {
+	publicv1.UnimplementedSecretsServer
+	listRequest *publicv1.SecretsListRequest
+	getRequest  *publicv1.SecretsGetRequest
+}
+
+func (s *publicSecretDescribeServer) List(_ context.Context, request *publicv1.SecretsListRequest) (*publicv1.SecretsListResponse, error) {
+	s.listRequest = request
+	item := publicv1.Secret_builder{
+		Id: "public-secret-id",
+		Metadata: publicv1.Metadata_builder{
+			Name: "public",
+		}.Build(),
+	}.Build()
+	return publicv1.SecretsListResponse_builder{
+		Items: []*publicv1.Secret{item},
+		Size:  1,
+		Total: 1,
+	}.Build(), nil
+}
+
+func (s *publicSecretDescribeServer) Get(_ context.Context, request *publicv1.SecretsGetRequest) (*publicv1.SecretsGetResponse, error) {
+	s.getRequest = request
+	item := publicv1.Secret_builder{
+		Id: "public-secret-id",
+		Metadata: publicv1.Metadata_builder{
+			Name:    "public",
+			Tenant:  "acme",
+			Project: "system",
+		}.Build(),
+		Data: map[string][]byte{"password": []byte("public-synthetic-value")},
+		Type: publicv1.SecretType_SECRET_TYPE_OPAQUE,
+	}.Build()
+	return publicv1.SecretsGetResponse_builder{Object: item}.Build(), nil
+}
+
+func describeSecretTestContext(server *testing.Server, stdout io.Writer, private bool) context.Context {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	settings, err := config.NewSettings().
+		SetLogger(logger).
+		SetDir(GinkgoT().TempDir()).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+	settings.SetAddress(server.Address())
+	settings.SetPlaintext(true)
+	settings.SetPrivate(private)
+
+	console, err := terminal.NewConsole().
+		SetLogger(logger).
+		SetStdout(stdout).
+		SetStderr(io.Discard).
+		Build()
+	Expect(err).NotTo(HaveOccurred())
+
+	ctx := logging.LoggerIntoContext(context.Background(), logger)
+	ctx = config.SettingsIntoContext(ctx, settings)
+	ctx = config.TenantIntoContext(ctx, "acme")
+	ctx = config.ProjectIntoContext(ctx, "system")
+	return terminal.ConsoleIntoContext(ctx, console)
+}
+
+var _ = Describe("Describe secret command execution", func() {
+	It("uses the private API and applies tenant and project scope", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &privateSecretDescribeServer{}
+		privatev1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		var stdout bytes.Buffer
+		cmd := Cmd()
+		cmd.SetContext(describeSecretTestContext(server, &stdout, true))
+		cmd.SetArgs([]string{"protected"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(secrets.listRequest.GetFilter()).To(ContainSubstring("this.metadata.tenant == \"acme\""))
+		Expect(secrets.listRequest.GetFilter()).To(ContainSubstring("this.metadata.project == \"system\""))
+		Expect(secrets.getRequest.GetId()).To(Equal("private-secret-id"))
+		Expect(stdout.String()).To(ContainSubstring("Tenant:"))
+		Expect(stdout.String()).To(ContainSubstring("acme"))
+		Expect(stdout.String()).To(ContainSubstring("Project:"))
+		Expect(stdout.String()).To(ContainSubstring("system"))
+		Expect(stdout.String()).To(ContainSubstring("password  (22 bytes)"))
+		Expect(stdout.String()).NotTo(ContainSubstring("synthetic-secret-value"))
+	})
+
+	It("keeps public Describe on the public API", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		secrets := &publicSecretDescribeServer{}
+		publicv1.RegisterSecretsServer(server.Registrar(), secrets)
+		server.Start()
+
+		var stdout bytes.Buffer
+		cmd := Cmd()
+		cmd.SetContext(describeSecretTestContext(server, &stdout, false))
+		cmd.SetArgs([]string{"public"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(secrets.listRequest.GetFilter()).To(ContainSubstring("this.metadata.tenant == \"acme\""))
+		Expect(secrets.listRequest.GetFilter()).To(ContainSubstring("this.metadata.project == \"system\""))
+		Expect(secrets.getRequest.GetId()).To(Equal("public-secret-id"))
+		Expect(stdout.String()).NotTo(ContainSubstring("public-synthetic-value"))
 	})
 })

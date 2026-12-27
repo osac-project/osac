@@ -108,8 +108,11 @@ finalize the deployment:
 
 | Hook | Weight | What it does |
 |------|--------|-------------|
+| `seed-cluster-versions` | 10 | Optionally seeds shared DiskImages and ClusterVersions |
 | `osac-publish-templates` | 20 | Publishes cluster templates (CaaS, MaaS), compute instance templates (VMaaS), bare-metal instance templates, and add-on operators (CaaS) to the fulfillment catalog |
-| `seed-cluster-versions` | 30 | Optionally seeds shared DiskImages and ClusterVersions |
+
+`seed-cluster-versions` runs before `osac-publish-templates` so referenced
+ClusterVersions are available when templates are published.
 
 **Template publishing** (`osac-publish-templates`): An init container
 waits for the fulfillment REST gateway to be healthy (up to 600s),
@@ -137,6 +140,8 @@ aap:
 ### Seeding ClusterVersions
 
 Set `clusterVersions.enabled: true` to add cluster versions during installation.
+The hook also requires `global.services.caas.enabled: true`; ClusterVersions are
+CaaS catalog resources and are not seeded for BMaaS-only or VMaaS-only installs.
 Set `image` to the OpenShift release image and `diskImage` to a compatible Red
 Hat Enterprise Linux CoreOS (RHCOS) boot disk for the workers. A version marked
 `default: true` requires a `diskImage`.

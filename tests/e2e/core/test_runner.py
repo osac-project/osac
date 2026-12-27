@@ -15,6 +15,10 @@ _KUBECTL_LOOKUP = (
     f'list: Get \\"https://{_HOST}:6443/api?timeout=32s\\": {_REFUSED}"\n'
 )
 _KUBECTL_SUMMARY = f"The connection to the server {_HOST}:6443 was refused - did you specify the right host or port?\n"
+_DESCRIPTOR_UNAVAILABLE = (
+    'Error invoking method "osac.private.v1.Volumes/Create": rpc error: code = Unavailable desc = failed to query '
+    'for service descriptor "osac.private.v1.Volumes": no healthy upstream\n'
+)
 
 
 class _Command:
@@ -107,6 +111,11 @@ def test_run_raises_the_original_error_when_the_lookup_keeps_failing(
             id="lookup-inside-a-pod",
         ),
         pytest.param(
+            ("oc", "get", "pods"),
+            (1, "", f"Unable to connect to the server: {_REFUSED}; permission denied\n"),
+            id="another-error-after-the-lookup",
+        ),
+        pytest.param(
             ("grpcurl", "h:443", "osac.private.v1.Volumes/Create"),
             (78, "", "ERROR:\n  Code: Unavailable\n  Message: connection reset by peer\n"),
             id="grpcurl-connection-lost",
@@ -129,3 +138,17 @@ def test_run_does_not_retry_other_failures(
 
     assert command.calls == [args]
     assert sleeps == []
+
+
+def test_run_counts_the_attempts_of_each_failure_separately(
+    sleeps: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("grpcurl", "h:443", "osac.private.v1.Volumes/Create")
+    lookup = (1, "", f'Failed to dial target host "h:443": {_REFUSED}\n')
+    descriptor = (1, "", _DESCRIPTOR_UNAVAILABLE)
+    command = _Command(lookup, lookup, lookup, descriptor, descriptor)
+    monkeypatch.setattr(runner.subprocess, "run", command)
+
+    assert runner.run(*args) == "done"
+
+    assert len(command.calls) == 6

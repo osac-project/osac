@@ -60,7 +60,7 @@ def _is_grpcurl_reflection_unavailable(args: Sequence[str], exc: subprocess.Call
 
 
 # A Go client (kubectl, oc, grpcurl, osac) that got no answer from the local resolver.
-_GO_LOOKUP_FAILED = re.compile(r"\blookup \S+ on 127\.0\.0\.1:53: .*(?:connection refused|i/o timeout)")
+_GO_LOOKUP_FAILED = re.compile(r"\blookup \S+ on 127\.0\.0\.1:53: .*(?:connection refused|i/o timeout)[\s\"'\\)}\]]*$")
 # kubectl ends with this line for a refused lookup too, so it proves nothing on its own.
 _KUBECTL_REFUSED_SUMMARY = re.compile(r"The connection to the server \S+ was refused - did you specify .*")
 
@@ -149,23 +149,28 @@ def run(*args: str, timeout: int = 300) -> str:
     __tracebackhide__ = True
     # The raw subprocess exceptions carry the unsanitized command
     # line, so they are never chained.
-    for attempt in range(max(_TRANSIENT_GRPC_MAX_ATTEMPTS, _LOOKUP_MAX_ATTEMPTS)):
+    # Each kind of failure has its own number of attempts.
+    descriptor_failures = 0
+    lookup_failures = 0
+    while True:
         try:
             result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=True)
             return result.stdout.strip()
         except subprocess.CalledProcessError as exc:
-            if attempt < _TRANSIENT_GRPC_MAX_ATTEMPTS - 1 and _is_grpcurl_reflection_unavailable(args, exc):
+            if descriptor_failures < _TRANSIENT_GRPC_MAX_ATTEMPTS - 1 and _is_grpcurl_reflection_unavailable(args, exc):
+                descriptor_failures += 1
                 logger.warning(
                     "Transient grpcurl descriptor lookup failure (attempt %d/%d), retrying...",
-                    attempt + 1,
+                    descriptor_failures,
                     _TRANSIENT_GRPC_MAX_ATTEMPTS,
                 )
                 time.sleep(_TRANSIENT_GRPC_RETRY_DELAY_S)
                 continue
-            if attempt < _LOOKUP_MAX_ATTEMPTS - 1 and _is_lookup_failure(args, exc):
+            if lookup_failures < _LOOKUP_MAX_ATTEMPTS - 1 and _is_lookup_failure(args, exc):
+                lookup_failures += 1
                 logger.warning(
                     "Host lookup failed (attempt %d/%d), retrying...",
-                    attempt + 1,
+                    lookup_failures,
                     _LOOKUP_MAX_ATTEMPTS,
                 )
                 time.sleep(_LOOKUP_RETRY_DELAY_S)
@@ -173,7 +178,6 @@ def run(*args: str, timeout: int = 300) -> str:
             raise CommandFailed(exc.returncode, args, exc.stdout, exc.stderr) from None
         except subprocess.TimeoutExpired as exc:
             raise CommandTimedOut(args, exc.timeout, exc.stdout, exc.stderr) from None
-    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def run_unchecked(*args: str, timeout: int = 300, include_stderr: bool = False) -> tuple[str, int]:

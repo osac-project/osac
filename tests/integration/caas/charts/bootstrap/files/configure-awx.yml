@@ -4,6 +4,7 @@
   connection: local
   gather_facts: false
   vars:
+    aap_bootstrap: true
     project_directory: /tmp/osac-project
     production_role: "{{ project_directory }}/osac-aap/collections/ansible_collections/osac/config_as_code/roles/aap"
     networking_enabled: "{{ lookup('env', 'NETWORKING_ENABLED') | bool }}"

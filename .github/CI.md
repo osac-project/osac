@@ -178,8 +178,9 @@ from full-install `E2E`.
 
 A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
 only the fulfillment-service integration test: five executions over the same commit, so a test that fails once in a while is
-caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite, and the run
-shows the five as separate rows. The `plan` jobs in
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite, and the five
+repetitions expand into ten matrix rows -- two Fulfillment groups share each repetition label, so a failed row names
+its group. The `plan` jobs in
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
@@ -339,7 +340,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the eleven suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the ten suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -355,8 +356,8 @@ comes within about a quarter of an hour). Anything else gets a person.
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eleven `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the same eleven); renaming any of them needs both lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the ten `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same ten); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.
 

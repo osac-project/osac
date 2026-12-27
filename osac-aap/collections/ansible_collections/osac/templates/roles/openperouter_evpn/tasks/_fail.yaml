@@ -7,8 +7,10 @@
 # error text or arguments, which stay in the job log.
 - name: Build the error for OSAC
   vars:
-    _status: "{{ ansible_failed_result.status if (ansible_failed_result.status | default('')) is number else 0 }}"
-    _reason: "{{ ansible_failed_result.reason | default('', true) | string | truncate(60, true, '') }}"
+    # A loop has the API's answer in the result of the item that failed.
+    _result: "{{ ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | first | default(ansible_failed_result) }}"
+    _status: "{{ _result.status if (_result.status | default('')) is number else 0 }}"
+    _reason: "{{ _result.reason | default('', true) | string | truncate(60, true, '') }}"
   ansible.builtin.set_fact:
     _openperouter_evpn_report:
       message: >-

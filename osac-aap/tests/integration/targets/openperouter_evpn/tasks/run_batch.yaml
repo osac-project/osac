@@ -3,12 +3,14 @@
 # in a child ansible-playbook process, as AAP runs a networking job (-e @extravars).
 # Only the generic playbook's read of the resource on the hub is simulated.
 # Input: ope_batch, a list of
-#   {label, job, expect: success|final|retryable, error, search, playbook, env}
+#   {label, job, expect: success|final|retryable, error, search, result, playbook, env}
 #   job       osac_job_vars
 #   error     the exact osac_error message; search: a pattern it must match
+#   result    the exact osac_result, null when the job must publish none
 #   env       optional environment, over the default of the target
 #   playbook  optional, instead of files/run_task.yml
 # Output: ope_calls, the requests that reached the API server through the proxy;
+#         ope_writes, those that changed something, as "METHOD <plural>/<name>";
 #         ope_outputs, the output of each job.
 - name: Clear the API audit
   ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
@@ -70,8 +72,13 @@
   register: _ope_audit
 
 - name: Keep the API audit
+  vars:
+    _writes: >-
+      {{ _ope_audit.json | rejectattr(0, 'equalto', 'GET')
+         | rejectattr(1, 'equalto', '/apis/authentication.k8s.io/v1/selfsubjectreviews') | list }}
   ansible.builtin.set_fact:
     ope_calls: "{{ _ope_audit.json }}"
+    ope_writes: "{{ _writes | map('join', ' ') | map('regex_replace', '^(\\S+) .*/([^/]+/[^/]+)$', '\\1 \\2') | list }}"
     ope_outputs: "{{ _ope_done.results | map(attribute='stdout') }}"
 
 - name: Check each outcome
@@ -81,6 +88,19 @@
     sft_raw: "{{ _ope_job.1 }}"
     sft_expect: "{{ _ope_job.0.expect }}"
     sft_message_search: "{{ ('^' ~ (_ope_job.0.error | regex_escape) ~ '$') if _ope_job.0.error is defined else _ope_job.0.search | default('.') }}"
+  loop: "{{ ope_batch | zip(_ope_done.results) | list }}"
+  loop_control:
+    loop_var: _ope_job
+    label: "{{ _ope_job.0.label }}"
+
+- name: Check each result
+  when: _ope_job.0.result is defined
+  vars:
+    _stats: "{{ ((_ope_job.1.stdout | regex_replace('^[^{]*', '')) | from_json).global_custom_stats | default({}, true) }}"
+  ansible.builtin.assert:
+    that: _stats.osac_result | default(none) == _ope_job.0.result
+    fail_msg: "{{ _ope_job.0.label }}: published {{ _stats }}"
+    quiet: true
   loop: "{{ ope_batch | zip(_ope_done.results) | list }}"
   loop_control:
     loop_var: _ope_job

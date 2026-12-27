@@ -1,0 +1,150 @@
+---
+# create_virtual_network and delete_virtual_network: the L3VNI. vn1 stays for the
+# Subnet cases.
+- name: Name the VirtualNetwork jobs
+  ansible.builtin.set_fact:
+    ope_vn1: "{{ {'resource': ope_vn | combine({'id': ope_id.vn1})} }}"
+    ope_vn2: "{{ {'resource': ope_vn | combine({'id': ope_id.vn2})} }}"
+    ope_vn3: "{{ {'resource': ope_vn | combine({'id': ope_id.vn3})} }}"
+    ope_vn4: "{{ {'resource': ope_vn | combine({'id': ope_id.vn4})} }}"
+    ope_vn5: "{{ {'resource': ope_vn | combine({'id': ope_id.vn5})} }}"
+    ope_vm_nodes: {matchLabels: {kubevirt.io/schedulable: "true"}}
+
+- name: Create four VirtualNetworks
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _create: {expect: success, result: null}
+    ope_batch:
+      - "{{ _create | combine({'label': 'vn1', 'job': ope_jobs.create_virtual_network | combine(ope_vn1)}) }}"
+      - "{{ _create | combine({'label': 'vn2', 'job': ope_jobs.create_virtual_network | combine(ope_vn2)}) }}"
+      - "{{ _create | combine({'label': 'vn3', 'job': ope_jobs.create_virtual_network | combine(ope_vn3)}) }}"
+      - "{{ _create | combine({'label': 'vn4', 'job': ope_jobs.create_virtual_network | combine(ope_vn4)}) }}"
+
+- name: Check the L3VNI
+  ansible.builtin.include_tasks: check_objects.yaml
+  vars:
+    ope_expect: &vn1
+      name: "osac-vn-{{ ope_id.vn1 }}"
+      owner: {kind: VirtualNetwork, id: "{{ ope_id.vn1 }}", name: vn-secondary}
+      vn: "{{ ope_id.vn1 }}"
+      specs:
+        L3VNI: {nodeSelector: "{{ ope_vm_nodes }}", vrf: osac-20100, vni: 20100, exportRTs: ["0:20100"], importRTs: ["0:20100"]}
+
+- name: Create the first one again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: vn1-again, expect: success, result: null, job: "{{ ope_jobs.create_virtual_network | combine(ope_vn1) }}"}
+
+- name: Check it changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: vn1-again, ope_reviews: 1}
+
+- name: Remove a label, change a spec and let two L3VNIs fail on a node
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    _l3vni: {api: network.openperouter.io/v1alpha1, kind: L3VNI, ns: openperouter-system}
+    _router: {apiVersion: network.openperouter.io/v1alpha1, kind: RouterNodeConfigurationStatus}
+    ce_hub_steps:
+      - json: >-
+          {{ _l3vni | combine({'name': 'osac-vn-' ~ ope_id.vn1,
+                               'patch': [{'op': 'remove', 'path': '/metadata/labels/osac.openshift.io~1tenant'}]}) }}
+      - json: >-
+          {{ _l3vni | combine({'name': 'osac-vn-' ~ ope_id.vn2, 'patch': [
+               {'op': 'replace', 'path': '/spec/vni', 'value': 20101}, {'op': 'replace', 'path': '/spec/vrf', 'value': 'osac-20101'},
+               {'op': 'replace', 'path': '/spec/exportRTs', 'value': ['0:20101']}, {'op': 'remove', 'path': '/spec/nodeSelector'}]}) }}
+      - state: patched
+        def: >-
+          {{ _router | combine({'metadata': {'name': 'ope-node-a', 'namespace': 'openperouter-system'}, 'status': {'failedResources': [
+               {'kind': 'L3VNI', 'name': 'osac-vn-' ~ ope_id.vn3, 'reason': 'DependencyFailed', 'message': 'underlay is not up'}]}}) }}
+      - state: patched
+        def: >-
+          {{ _router | combine({'metadata': {'name': 'ope-node-b', 'namespace': 'openperouter-system'}, 'status': {'failedResources': [
+               {'kind': 'L3VNI', 'name': 'osac-vn-' ~ ope_id.vn4, 'reason': 'ValidationFailed', 'message': 'duplicate vni 20100'}]}}) }}
+
+- name: Create all four again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: vn1-restore, expect: success, job: "{{ ope_jobs.create_virtual_network | combine(ope_vn1) }}"}
+      - label: vn2-drift
+        expect: final
+        search: '^L3VNI osac-vn-{{ ope_id.vn2 }} \(vrf, vni, exportRTs, nodeSelector\) differs .* recreate the VirtualNetwork$'
+        job: "{{ ope_jobs.create_virtual_network | combine(ope_vn2) }}"
+      - label: vn3-dependency-failed
+        expect: retryable
+        error: "L3VNI osac-vn-{{ ope_id.vn3 }} is not ready: node ope-node-a reports DependencyFailed: underlay is not up"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.create_virtual_network | combine(ope_vn3) }}"
+      - label: vn4-validation-failed
+        expect: final
+        error: "OpenPERouter rejects L3VNI osac-vn-{{ ope_id.vn4 }}: node ope-node-b reports ValidationFailed: duplicate vni 20100"
+        job: "{{ ope_jobs.create_virtual_network | combine(ope_vn4) }}"
+
+- name: Check only the label was written
+  ansible.builtin.assert:
+    that: ope_writes == ['PATCH l3vnis/osac-vn-' ~ ope_id.vn1]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Check the label is back
+  ansible.builtin.include_tasks: check_objects.yaml
+  vars:
+    ope_expect: *vn1
+
+- name: Clear the failures and take the name of a fifth VirtualNetwork
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - {def: "{{ ope_prerequisites | selectattr('kind', 'equalto', 'RouterNodeConfigurationStatus') | list }}"}
+      - def:
+          apiVersion: network.openperouter.io/v1alpha1
+          kind: L3VNI
+          metadata: {name: "osac-vn-{{ ope_id.vn5 }}", namespace: openperouter-system}
+          spec: {vrf: other, vni: 5}
+
+- name: Run both tasks on an L3VNI of someone else
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _foreign:
+      expect: final
+      error: "L3VNI osac-vn-{{ ope_id.vn5 }} exists and is not owned by VirtualNetwork {{ ope_id.vn5 }}"
+    ope_batch:
+      - "{{ _foreign | combine({'label': 'vn5-create', 'job': ope_jobs.create_virtual_network | combine(ope_vn5)}) }}"
+      - "{{ _foreign | combine({'label': 'vn5-delete', 'job': ope_jobs.delete_virtual_network | combine(ope_vn5)}) }}"
+
+- name: Check they left it alone
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: vn5, ope_reviews: 2}
+
+- name: Delete three VirtualNetworks
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: &deletes
+      - {label: vn2-delete, expect: success, job: "{{ ope_jobs.delete_virtual_network | combine(ope_vn2) }}"}
+      - {label: vn3-delete, expect: success, job: "{{ ope_jobs.delete_virtual_network | combine(ope_vn3) }}"}
+      - {label: vn4-delete, expect: success, job: "{{ ope_jobs.delete_virtual_network | combine(ope_vn4) }}"}
+
+- name: Read what is left
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Check only they are gone
+  vars:
+    _names: "{{ ope_objects | selectattr('kind', 'equalto', 'L3VNI') | map(attribute='metadata.name') }}"
+    _deleted: "{{ [ope_id.vn2, ope_id.vn3, ope_id.vn4] | map('regex_replace', '^', 'osac-vn-') }}"
+  ansible.builtin.assert:
+    that:
+      - _names | intersect(_deleted) | length == 0
+      - "'osac-vn-' ~ ope_id.vn1 in _names"
+      - ope_writes | sort == _deleted | map('regex_replace', '^', 'DELETE l3vnis/') | sort
+    fail_msg: "left: {{ _names }}, writes: {{ ope_writes }}"
+    quiet: true
+
+- name: Delete them again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: *deletes
+
+- name: Check the second delete changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: vn-delete-again, ope_reviews: 3}

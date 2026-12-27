@@ -3,12 +3,45 @@
 `osac.templates.openperouter_evpn` is the Kubernetes Manager for secondary-role
 VirtualNetworks on network type `evpn`. OSAC runs each task through
 `playbook_osac_network_task.yml` with `osac_job_vars`; the role publishes
-`osac_error` with `set_stats`. See the
+`osac_result` or `osac_error` with `set_stats`. See the
 [manager design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md).
 
-**Not usable yet.** Every task checks its input, its cluster and the
-prerequisites below, and then succeeds without creating or removing anything.
-No registration selects the role, and none may until the tasks have their bodies.
+**Not usable yet.** The SecurityGroup and NetworkAttachment tasks check their
+input, their cluster and the prerequisites below, and then succeed without
+creating or removing anything. No registration selects the role, and none may
+until they have their bodies.
+
+## What a task creates
+
+| Resource | Object | Content |
+|---|---|---|
+| VirtualNetwork | `L3VNI` `osac-vn-<ID>` in `openperouter-system` | VRF `osac-<l3_vni>` on every VM-capable node, route targets `0:<l3_vni>` |
+| Subnet | `L2VNI` `osac-sn-<ID>` in `openperouter-system` | The Subnet's gateway in that VRF and the OVS bridge `br-hs-<l2_vni>` |
+| | `NodeNetworkConfigurationPolicy` `osac-sn-<ID>` | Maps the physical network `osac-sn-<ID>` to the bridge |
+| | `ClusterUserDefinedNetwork` `osac-sn-<ID>` | Localnet network for the namespaces labelled `subnet.osac.openshift.io/<ID>`. With `dhcp: kubernetes` it assigns the addresses of `overlay_ipv4_cidrs` except the gateway; with `dhcp: none` it assigns none |
+
+- **Create** checks every object before it writes one. A foreign object with the
+  name, or an owned one that differs from the input, is a final error and is not
+  changed. Missing ownership metadata and the namespace selector are restored.
+  `create_subnet` also needs the VirtualNetwork's own `L3VNI`, and creates the
+  policy only once the `NodeNetworkState` of every VM-capable node has the bridge,
+  because NMState rejects a mapping to a missing bridge and soon gives up on it.
+- **Ready** means that the network has `NetworkCreated`, that the policy is
+  `Available` with an enactment of its current generation on every VM-capable
+  node, and that no such node lists the VNI in the `failedResources` of its
+  `RouterNodeConfigurationStatus`. A `Degraded` policy is retryable, but NMState
+  does not try again until an administrator deletes the policy. A VNI with
+  `ValidationFailed` is final. OpenPERouter reports only failures, so a node that
+  has not seen a VNI yet looks ready.
+- **`delete_subnet`** removes leftover namespace labels and MultiNetworkPolicies,
+  the network, the mapping, the policy and the `L2VNI`, in that order, each after
+  the one before is gone. Deleting a policy leaves its mapping on the nodes, so
+  the policy first sets the mapping `absent`; when the policy is missing but the
+  `L2VNI` exists, it is created again for that. Without the NMState API the task
+  fails as retryable and keeps the `L2VNI`. A policy that names the Subnet but
+  another manager, tenant or VirtualNetwork is a final error.
+- **Waits** are 5 minutes for an object to get ready and 10 minutes for one to be
+  gone. A timeout is retryable.
 
 ## Cluster and credential
 
@@ -45,6 +78,7 @@ An input OSAC never sends fails as final. Every task checks its identity:
 | `vm_services` is `dhcp: kubernetes` or `none` with `default_route: false` | `create_subnet`, `apply_network_attachment` |
 | `network_segment.type` is `evpn` | `create_subnet`; `apply_network_attachment` when the input has a segment |
 | `network_segment.l2_vni` is a VNI | `create_subnet` |
+| The Subnet's CIDR, `ipam.gateway_ipv4` and, for `dhcp: kubernetes`, `ipam.overlay_ipv4_cidrs`; the addresses outside them fit in 25 `excludeSubnets` entries | `create_subnet` |
 | The VirtualNetwork has `status.l3Vni` | `create_virtual_network`, `create_subnet` |
 
 ## Tests
@@ -52,5 +86,5 @@ An input OSAC never sends fails as final. Every task checks its identity:
 - Unit: `tests/unit/test_openperouter_evpn_role.py` (filters and role files) and
   `test_openperouter_evpn_playbook.py` (the role through Ansible, no cluster).
 - Kind: `tests/integration/targets/openperouter_evpn`. Fixture CRDs, statuses
-  and a small controller stand in for OpenPERouter, NMState, KubeVirt and
+  and two small controllers stand in for OpenPERouter, NMState, KubeVirt and
   OVN-Kubernetes, so it proves nothing about their behavior.

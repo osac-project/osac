@@ -204,6 +204,9 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      - name: Prepare CaaS CRDs
+        if: inputs.kind == 'caas-unit'
+        uses: $/.github/actions/prepare-caas-crds
       - uses: ./.github/actions/setup-go
         if: inputs.kind == 'caas-unit'
         with:
@@ -225,6 +228,9 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Prepare CaaS CRDs
+        if: inputs.kind == 'it-caas'
+        uses: $/.github/actions/prepare-caas-crds
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-caas'
         # Best effort: only the prepull step uses this checkout, and it warns

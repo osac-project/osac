@@ -36,7 +36,11 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+// catalogPricingResolverSpy records the inputs it resolved. Catalog pricing resolves items in parallel, so the spy
+// guards its records with a mutex: resolve appends under the lock and readers take a snapshot with recordedInputs
+// instead of touching the shared slice.
 type catalogPricingResolverSpy struct {
+	mu     sync.Mutex
 	inputs []catalogPricingInput
 }
 
@@ -46,7 +50,9 @@ func (s *catalogPricingResolverSpy) prepare(context.Context) *catalogPricingTarg
 
 func (s *catalogPricingResolverSpy) resolve(_ context.Context, _ *catalogPricingTarget,
 	input catalogPricingInput) *publicv1.CatalogItemPricing {
+	s.mu.Lock()
 	s.inputs = append(s.inputs, input)
+	s.mu.Unlock()
 	components := make([]*publicv1.CatalogPriceComponent, 0, len(input.components))
 	for _, component := range input.components {
 		components = append(components, publicv1.CatalogPriceComponent_builder{
@@ -60,6 +66,13 @@ func (s *catalogPricingResolverSpy) resolve(_ context.Context, _ *catalogPricing
 		CurrencyCode: &currency, Components: components, PriceMayVary: input.priceMayVary,
 		AsOf: timestamppb.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
 	}.Build()
+}
+
+// recordedInputs returns a copy of the inputs recorded so far, in resolution order.
+func (s *catalogPricingResolverSpy) recordedInputs() []catalogPricingInput {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]catalogPricingInput(nil), s.inputs...)
 }
 
 func catalogPricingCallerContext(tenant string) context.Context {
@@ -220,15 +233,17 @@ var _ = Describe("Public catalog item pricing", func() {
 		Expect(second.GetPricing()).ToNot(BeNil())
 		Expect(item.GetPricing().GetPriceMayVary()).To(BeTrue())
 		Expect(item.GetPricing().GetComponents()).To(HaveLen(2))
-		Expect(resolver.inputs).To(HaveLen(2))
-		Expect(resolver.inputs[0].components).To(HaveLen(2))
-		Expect(resolver.inputs[0].priceMayVary).To(BeTrue())
+		recorded := resolver.recordedInputs()
+		Expect(recorded).To(HaveLen(2))
+		Expect([]string{recorded[0].itemID, recorded[1].itemID}).To(ConsistOf(id, secondID))
+		Expect(recorded[0].components).To(HaveLen(2))
+		Expect(recorded[0].priceMayVary).To(BeTrue())
 
-		instanceType := findCatalogPricingComponent(resolver.inputs[0], "instance_type", "small")
+		instanceType := findCatalogPricingComponent(recorded[0], "instance_type", "small")
 		Expect(instanceType.id).To(Equal("compute_instance.instance_type.small"))
 		Expect(instanceType.request.Values).To(HaveKeyWithValue("image", "fedora"))
 		Expect(instanceType.request.Values).To(HaveKeyWithValue("boot_disk_storage_tier", "fast"))
-		bootDisk := findCatalogPricingComponent(resolver.inputs[0], "boot_disk_size_gib", "40")
+		bootDisk := findCatalogPricingComponent(recorded[0], "boot_disk_size_gib", "40")
 		Expect(bootDisk.request.Values).To(HaveKeyWithValue("instance_type", "small"))
 		Expect(bootDisk.request.Values).To(HaveKeyWithValue("image", "fedora"))
 
@@ -238,7 +253,9 @@ var _ = Describe("Public catalog item pricing", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).ToNot(BeNil())
-		Expect(resolver.inputs).To(HaveLen(3))
+		recorded = resolver.recordedInputs()
+		Expect(recorded).To(HaveLen(3))
+		Expect(recorded[2].itemID).To(Equal(id))
 	})
 
 	It("omits pricing for items without metered default values", func() {
@@ -262,7 +279,7 @@ var _ = Describe("Public catalog item pricing", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).To(BeNil())
-		Expect(resolver.inputs).To(BeEmpty())
+		Expect(resolver.recordedInputs()).To(BeEmpty())
 	})
 
 	It("keeps each cluster node set's values together in one resolution", func() {
@@ -296,10 +313,11 @@ var _ = Describe("Public catalog item pricing", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetPricing()).ToNot(BeNil())
-		Expect(resolver.inputs).To(HaveLen(1))
-		Expect(resolver.inputs[0].components).To(HaveLen(4))
-		Expect(resolver.inputs[0].priceMayVary).To(BeFalse())
-		for _, component := range resolver.inputs[0].components {
+		recorded := resolver.recordedInputs()
+		Expect(recorded).To(HaveLen(1))
+		Expect(recorded[0].components).To(HaveLen(4))
+		Expect(recorded[0].priceMayVary).To(BeFalse())
+		for _, component := range recorded[0].components {
 			if component.request.Dimension == "node_count" && component.request.Values["node_count"] == "3" {
 				Expect(component.request.Values).To(HaveKeyWithValue("baremetal_instance_type", "small"))
 			}
@@ -580,7 +598,7 @@ var _ = Describe("Public catalog item pricing", func() {
 				publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: uuid.NewString()}.Build())
 		})
 		Expect(err).To(HaveOccurred())
-		Expect(resolver.inputs).To(BeEmpty())
+		Expect(resolver.recordedInputs()).To(BeEmpty())
 	})
 
 	It("ignores client-supplied output-only pricing on create", func() {

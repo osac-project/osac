@@ -52,7 +52,6 @@ var _ = Describe("Private subnets server", func() {
 	BeforeEach(func() {
 		createTenant("tenant-a")
 		createTenant("tenant-b")
-		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
 		vn = seedVirtualNetwork("tenant-a", "10.1.0.0/16", privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY,
 			nil)
 		var err error
@@ -60,6 +59,7 @@ var _ = Describe("Private subnets server", func() {
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).
+			SetNetworkingSettings(fixtureNetworkingSettings()).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 	})

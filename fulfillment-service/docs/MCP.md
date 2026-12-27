@@ -158,7 +158,6 @@ removes them only with the Tenant.
 Subnet and SecurityGroup creation passes the named parent VirtualNetwork to
 the public Create call. A missing or inaccessible parent is rejected there
 and returns a named prerequisite error without creating a dependent resource.
-NetworkClass remains provider-managed and is never exposed as a tenant write.
 SecurityGroup creation accepts at most 100 rules in total across
 `ingress_rules` and `egress_rules`, with the same per-direction schema limit.
 

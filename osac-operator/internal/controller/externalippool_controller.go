@@ -31,11 +31,13 @@ import (
 
 // ExternalIPPoolReconciler runs the Fabric create_external_ip_pool and
 // delete_external_ip_pool tasks (contract §4.10). A pool records only the
-// Fabric Manager of the NetworkClass.
+// configured Fabric Manager.
 type ExternalIPPoolReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
 	NetworkingNamespace string
+	// Managers resolves the installation's network managers.
+	Managers *ManagerResolver
 }
 
 // Reconcile advances the create or delete of an ExternalIPPool.
@@ -52,15 +54,12 @@ func (r *ExternalIPPoolReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 func (r *ExternalIPPoolReconciler) create(ctx context.Context, pool *v1alpha1.ExternalIPPool) (ctrl.Result, error) {
 	if pool.Status.NetworkManagers == nil {
-		nc, err := readyNetworkClass(ctx, r.Client, pool.Namespace, r.Engine.ProvisioningEnabled())
+		res, err := r.Managers.Resolve(ctx)
 		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if nc == nil {
-			networktask.SetProgressing(pool, msgWaitingForNetworkClass)
+			networktask.SetProgressing(pool, waitingForManagers(err))
 			return waitResult(), nil
 		}
-		copyManagers(pool, nc.Status.NetworkManagers, true)
+		copyManagers(pool, managersOf(res, ""), true)
 	}
 	input, store, err := inputOf(pool, func() (map[string]any, error) {
 		resource, err := networktask.Snapshot(pool, kindExternalIPPool, pool.Spec, "cidrs")
@@ -108,8 +107,8 @@ func (r *ExternalIPPoolReconciler) remove(ctx context.Context, pool *v1alpha1.Ex
 	)
 }
 
-// SetupWithManager registers the controller. NetworkClass events re-queue
-// waiting pools; ExternalIP events re-queue their pool.
+// SetupWithManager registers the controller. Manager registration events
+// re-queue pools waiting for managers; ExternalIP events re-queue their pool.
 func (r *ExternalIPPoolReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	localMgr := mgr.GetLocalManager()
 	if localMgr == nil {
@@ -118,12 +117,15 @@ func (r *ExternalIPPoolReconciler) SetupWithManager(mgr mcmanager.Manager) error
 	ns := r.NetworkingNamespace
 	inNamespace := builder.WithPredicates(NetworkingNamespacePredicate(ns))
 	poolList := func() client.ObjectList { return &v1alpha1.ExternalIPPoolList{} }
-	return ctrl.NewControllerManagedBy(localMgr).
+	b, err := r.Managers.watchRegistrations(localMgr, ctrl.NewControllerManagedBy(localMgr).
 		Named("externalippool").
-		For(&v1alpha1.ExternalIPPool{}, inNamespace).
-		Watches(&v1alpha1.NetworkClass{}, enqueueWhere(r.Client, ns, poolList, func(obj, _ client.Object) bool {
-			return obj.(*v1alpha1.ExternalIPPool).Status.NetworkManagers == nil
-		}), inNamespace).
+		For(&v1alpha1.ExternalIPPool{}, inNamespace), r.Client, ns, poolList, func(obj client.Object) bool {
+		return obj.(*v1alpha1.ExternalIPPool).Status.NetworkManagers == nil
+	})
+	if err != nil {
+		return err
+	}
+	return b.
 		Watches(&v1alpha1.ExternalIP{}, enqueueWhere(r.Client, ns, poolList, func(obj, trigger client.Object) bool {
 			return triggerID(obj, kindExternalIPPool) == trigger.(*v1alpha1.ExternalIP).Spec.Pool
 		}), inNamespace).

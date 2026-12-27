@@ -39,15 +39,13 @@ const admissionPolicyEnv = "OSAC_IT_ADMISSION_POLICY"
 
 // networkingKinds are the kinds the policy protects for every write.
 var networkingKinds = []string{
-	"NetworkClass", "ExternalIPPool", "VirtualNetwork", "Subnet", "SecurityGroup",
+	"ExternalIPPool", "VirtualNetwork", "Subnet", "SecurityGroup",
 	"ExternalIP", "ExternalIPAttachment", "NATGateway", "FabricDomain", "NetworkAttachment",
 }
 
 // sampleSpec returns a valid spec for each networking kind.
 func sampleSpec(kind string) map[string]any {
 	switch kind {
-	case "NetworkClass":
-		return validNetworkClassSpec()
 	case "ExternalIPPool":
 		return map[string]any{"cidrs": []any{"192.0.2.0/24"}, "ipFamily": "IPv4"}
 	case "VirtualNetwork":

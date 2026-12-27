@@ -25,8 +25,8 @@ var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func(
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment)
-		fixtures.ExpectSupportedConsumerProfile(class, environment)
+		managers := fixtures.ExpectNetworkManagers(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(managers, environment)
 
 		var (
 			providerResources []osacv1.NetworkResourceObject
@@ -35,7 +35,7 @@ var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func(
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.ExpectNetworkProviderCleanup(
-				cleanupCtx, environment, executions, class, providerResources, agentlessVLAN,
+				cleanupCtx, environment, executions, managers, providerResources, agentlessVLAN,
 			)
 		})
 
@@ -92,16 +92,16 @@ var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func(
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 		providerResources = append(providerResources, hubGroup)
 
-		if environment.NetworkingEnabled && class.Spec.FabricManager == "netris" {
+		if environment.NetworkingEnabled && managers.Fabric == "netris" {
 			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
-		if environment.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
+		if environment.NetworkingEnabled && managers.Fabric == "agentless_net" {
 			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
 		}
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(class, environment),
+			"profile":     fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id": "shared-resource-lifecycle",
 			"entrypoints": []string{
 				"create_virtual_network", "create_subnet", "create_security_group",
@@ -110,7 +110,7 @@ var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func(
 			"virtual_network_id": network.GetId(),
 			"subnet_id":          subnet.GetId(),
 			"security_group_id":  group.GetId(),
-			"fabric":             class.Spec.FabricManager,
+			"fabric":             managers.Fabric,
 		})
 
 		By("deleting resources in dependency order")

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -57,7 +58,7 @@ type function struct {
 	logger                *slog.Logger
 	hubCache              controllers.HubCache
 	virtualNetworksClient privatev1.VirtualNetworksClient
-	networkingHubReader   controllers.NetworkingHubReader
+	hubsClient            privatev1.HubsClient
 	maskCalculator        *masks.Calculator
 }
 
@@ -65,6 +66,7 @@ type task struct {
 	r              *function
 	virtualNetwork *privatev1.VirtualNetwork
 	hubId          string
+	hubName        string
 	hubNamespace   string
 	hubClient      clnt.Client
 }
@@ -108,22 +110,12 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		return
 	}
 
-	// Create the read-only canonical networking Hub reader. NetworkClass status is owned by the
-	// NetworkClass reconciler; VirtualNetwork reconciliation only consumes the persisted binding.
-	networkingHubReader, err := controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
-	}
-
 	// Create and populate the object:
 	object := &function{
 		logger:                b.logger,
 		virtualNetworksClient: privatev1.NewVirtualNetworksClient(b.connection),
 		hubCache:              b.hubCache,
-		networkingHubReader:   networkingHubReader,
+		hubsClient:            privatev1.NewHubsClient(b.connection),
 		maskCalculator:        masks.NewCalculator().Build(),
 	}
 	result = object.run
@@ -150,16 +142,6 @@ func (r *function) run(ctx context.Context, virtualNetwork *privatev1.VirtualNet
 	} else {
 		err = t.update(ctx)
 	}
-	var hubResolutionRetryErr error
-	if err != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
-		if handled {
-			if retry {
-				hubResolutionRetryErr = err
-			}
-			err = nil
-		}
-	}
 	if err != nil {
 		r.logger.ErrorContext(ctx, "VN run: update/delete returned error",
 			slog.String("id", id),
@@ -175,7 +157,7 @@ func (r *function) run(ctx context.Context, virtualNetwork *privatev1.VirtualNet
 			slog.String("id", id),
 			slog.Bool("is_default", isDefault),
 		)
-		return hubResolutionRetryErr
+		return nil
 	}
 
 	r.logger.DebugContext(ctx, "VN run: calling virtualNetworksClient.Update",
@@ -202,7 +184,7 @@ func (r *function) run(ctx context.Context, virtualNetwork *privatev1.VirtualNet
 	if err != nil {
 		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return hubResolutionRetryErr
+	return nil
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -255,11 +237,17 @@ func (t *task) update(ctx context.Context) error {
 	spec := t.buildSpec()
 
 	if object == nil {
+		crAnnotations := map[string]string{annotations.Tenant: t.virtualNetwork.GetMetadata().GetTenant()}
+		// The hub name selects the credential of the Kubernetes Manager tasks when the installation has no Fabric
+		// Manager. The annotation is immutable, so it is only written here.
+		if t.hubName != "" {
+			crAnnotations[labels.VMCluster] = t.hubName
+		}
 		kubeObj := &osacv1alpha1.VirtualNetwork{
 			Namespace:    t.hubNamespace,
 			GenerateName: objectPrefix,
 			Labels:       map[string]string{labels.VirtualNetworkUuid: id},
-			Annotations:  map[string]string{annotations.Tenant: t.virtualNetwork.GetMetadata().GetTenant()},
+			Annotations:  crAnnotations,
 			Spec:         spec,
 		}
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 — calling hubClient.Create",
@@ -316,7 +304,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	t.hubId = t.virtualNetwork.GetStatus().GetHub()
 	if t.hubId == "" {
 		// The CR may exist without status.hub when the controller restarted between its create and the hub
-		// write, so look it up in the canonical hub.
+		// write, so look it up in the selected hub.
 		if selectErr := t.selectHub(ctx); selectErr != nil {
 			t.removeFinalizer()
 			return nil
@@ -378,22 +366,29 @@ func (t *task) delete(ctx context.Context) (err error) {
 }
 
 func (t *task) selectHub(ctx context.Context) error {
-	resolution, err := controllers.ResolveResourceNetworkingHub(
+	t.hubId = t.virtualNetwork.GetStatus().GetHub()
+	if t.hubId == "" {
+		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
+		if err != nil {
+			return controllers.RequeueAfter(err, hubResolutionRetryDelay)
+		}
+		if len(response.Items) == 0 {
+			return controllers.RequeueAfter(errors.New("there are no hubs"), hubResolutionRetryDelay)
+		}
+		t.hubId = response.Items[rand.IntN(len(response.Items))].GetId()
+	}
+	t.r.logger.DebugContext(
 		ctx,
-		t.r.networkingHubReader,
-		t.virtualNetwork.GetStatus().GetHub(),
+		"Selected hub",
+		slog.String("id", t.hubId),
 	)
+	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
 	if err != nil {
 		return controllers.RequeueAfter(err, hubResolutionRetryDelay)
 	}
-	t.hubId = resolution.HubID
-	t.r.logger.DebugContext(
-		ctx,
-		"Resolved canonical networking hub",
-		slog.String("id", t.hubId),
-	)
-	t.hubNamespace = resolution.Namespace
-	t.hubClient = resolution.Client
+	t.hubName = hubEntry.Name
+	t.hubNamespace = hubEntry.Namespace
+	t.hubClient = hubEntry.Client
 	return nil
 }
 
@@ -403,6 +398,7 @@ func (t *task) getHub(ctx context.Context) error {
 	if err != nil {
 		return controllers.RequeueAfter(err, retryDelay)
 	}
+	t.hubName = hubEntry.Name
 	t.hubNamespace = hubEntry.Namespace
 	t.hubClient = hubEntry.Client
 	return nil
@@ -469,14 +465,6 @@ func (t *task) setFailed(err error) {
 		t.virtualNetwork.SetStatus(&privatev1.VirtualNetworkStatus{})
 	}
 	t.virtualNetwork.GetStatus().SetState(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED)
-	t.virtualNetwork.GetStatus().SetMessage(err.Error())
-}
-
-func (t *task) setPending(err error) {
-	if !t.virtualNetwork.HasStatus() {
-		t.virtualNetwork.SetStatus(&privatev1.VirtualNetworkStatus{})
-	}
-	t.virtualNetwork.GetStatus().SetState(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_PENDING)
 	t.virtualNetwork.GetStatus().SetMessage(err.Error())
 }
 

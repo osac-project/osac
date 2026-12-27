@@ -246,12 +246,12 @@ var _ = Describe("FabricDomain observability through the reconciler", func() {
 	It("observes Ready, Failed and Deleted once, after the write", func() {
 		h := newNetHarness(true)
 		h.readyVirtualNetwork("vn-1", true)
-		h.networkClass(true, true)
+		h.registerManagers(true, true)
 		recorder := events.NewFakeRecorder(20)
 		o := newFabricDomainObservability(k8sClient, h.ns)
 		registry := prometheus.NewPedanticRegistry()
 		registry.MustRegister(o)
-		r := &FabricDomainReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns,
+		r := &FabricDomainReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers,
 			Recorder: recorder, observability: o}
 		newDomain := func(id string) *v1alpha1.FabricDomain {
 			fd := &v1alpha1.FabricDomain{ObjectMeta: h.meta(kindFabricDomain, id),
@@ -335,7 +335,7 @@ func TestFabricDomainRegisterObservability(t *testing.T) {
 var _ = Describe("FabricDomain observability registration", func() {
 	It("SetupWithManager registers the collector on the manager metrics registry", func() {
 		h := newNetHarness(true)
-		r := &FabricDomainReconciler{Client: indexedClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r := &FabricDomainReconciler{Client: indexedClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		Expect(r.SetupWithManager(testMcManager)).To(Succeed())
 		Expect(r.observability).NotTo(BeNil(), "SetupWithManager must register the collector")
 		DeferCleanup(func() { metrics.Registry.Unregister(r.observability) })
@@ -410,7 +410,7 @@ var _ = Describe("FabricDomain observability conflicts, restarts and toggles", f
 		reg := prometheus.NewPedanticRegistry()
 		reg.MustRegister(o)
 		rec := events.NewFakeRecorder(20)
-		return &FabricDomainReconciler{Client: c, Engine: h.engine, NetworkingNamespace: h.ns,
+		return &FabricDomainReconciler{Client: c, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers,
 			Recorder: rec, observability: o}, reg, rec
 	}
 	newDomain := func(id string) *v1alpha1.FabricDomain {
@@ -422,7 +422,7 @@ var _ = Describe("FabricDomain observability conflicts, restarts and toggles", f
 	BeforeEach(func() {
 		h = newNetHarness(true)
 		h.readyVirtualNetwork("vn-1", true)
-		h.networkClass(true, true)
+		h.registerManagers(true, true)
 		inject = &fabricDomainConflicts{}
 		r, registry, recorder = newReconciler(inject.client())
 	})

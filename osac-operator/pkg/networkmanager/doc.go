@@ -19,6 +19,6 @@ limitations under the License.
 // immutable ConfigMap in the operator namespace, labelled
 // osac.openshift.io/network-fabric-manager or
 // osac.openshift.io/network-k8s-manager. Discovery.Resolve resolves the
-// managers a NetworkClass selects and returns the error message the
-// NetworkClass reports when resolution fails.
+// managers the deployment configuration names and returns the error message
+// a networking resource reports when resolution fails.
 package networkmanager

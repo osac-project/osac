@@ -25,8 +25,8 @@ global:
     enabled: false
 
   networking:
-    # Whether OSAC runs provider networking jobs. It is set at installation and can't change afterwards: the
-    # fulfillment service refuses to start when it differs from the value stored at its first start.
+    # Whether OSAC runs provider networking jobs. It is set at installation; changing it afterwards is not
+    # supported.
     provisioningEnabled: true
 
     # Canonical IPv4 CIDRs that the provider's infrastructure uses. VirtualNetwork, ExternalIPPool and Cluster

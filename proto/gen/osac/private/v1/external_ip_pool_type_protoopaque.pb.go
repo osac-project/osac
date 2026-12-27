@@ -45,7 +45,7 @@ const (
 //
 // The CRD phase "Progressing" maps to PENDING at the proto level. This is consistent with all
 // networking resources in the fulfillment-service (VirtualNetwork, Subnet, SecurityGroup,
-// NetworkClass, HostClass). PENDING describes user-facing readiness ("not usable yet"), while
+// HostClass). PENDING describes user-facing readiness ("not usable yet"), while
 // the CRD phase describes controller activity ("reconciliation in progress").
 type ExternalIPPoolState int32
 

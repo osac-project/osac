@@ -581,6 +581,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetAttributionLogic(deps.PublicAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetNetworkingSettings(deps.NetworkingSettings).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create subnets server: %w", err)
@@ -594,6 +595,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetNetworkingSettings(deps.NetworkingSettings).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create private subnets server: %w", err)
@@ -627,20 +629,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private security groups server: %w", err)
 	}
 	privatev1.RegisterSecurityGroupsServer(registrar, privateSecurityGroupsServer)
-
-	// Create the private network classes server:
-	deps.Logger.InfoContext(ctx, "Creating private network classes server")
-	privateNetworkClassesServer, err := servers.NewPrivateNetworkClassesServer().
-		SetLogger(deps.Logger).
-		SetAttributionLogic(deps.PrivateAttributionLogic).
-		SetTenancyLogic(deps.TenancyLogic).
-		SetMetricsRegisterer(deps.MetricsRegisterer).
-		SetNetworkingSettings(deps.NetworkingSettings).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create private network classes server: %w", err)
-	}
-	privatev1.RegisterNetworkClassesServer(registrar, privateNetworkClassesServer)
 
 	// Create the fabric domains server:
 	deps.Logger.InfoContext(ctx, "Creating fabric domains server")

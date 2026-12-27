@@ -41,15 +41,11 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		externalIPsClient        publicv1.ExternalIPsClient
 		poolsClient              privatev1.ExternalIPPoolsClient
 		virtualNetworksClient    privatev1.VirtualNetworksClient
-		networkClassesClient     privatev1.NetworkClassesClient
 
-		networkClassId    string
-		networkClassHubID string
 		virtualNetworkId  string
 		poolId            string
 		externalIPId      string
 		natGatewayIDs     []string
-		networkClassIDs   []string
 		virtualNetworkIDs []string
 		poolIDs           []string
 		externalIPIDs     []string
@@ -59,7 +55,6 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		ctx = context.Background()
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "NATGateway lifecycle")
 		natGatewayIDs = nil
-		networkClassIDs = nil
 		virtualNetworkIDs = nil
 		poolIDs = nil
 		externalIPIDs = nil
@@ -70,33 +65,10 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		externalIPsClient = publicv1.NewExternalIPsClient(tool.ExternalView().UserConn())
 		poolsClient = privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-
-		// Create NetworkClass
-		ncResp, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassId = ncResp.GetObject().GetId()
-		networkClassIDs = append(networkClassIDs, networkClassId)
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassId)
-		setNetworkClassCanonicalHub(ctx, networkClassesClient, networkClassId, hubId)
-		expectNetworkClassStatus(
-			ctx,
-			networkClassesClient,
-			networkClassId,
-			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			hubId,
-			"",
-		)
-		networkClassResp, err := networkClassesClient.Get(ctx, privatev1.NetworkClassesGetRequest_builder{
-			Id: networkClassId,
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		networkClassHubID = networkClassResp.GetObject().GetStatus().GetHub()
-		Expect(networkClassHubID).ToNot(BeEmpty())
 
 		// Create VirtualNetwork
 		virtualNetworkId = fmt.Sprintf("test-vnet-%s", uuid.New())
-		_, err = virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
+		_, err := virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
 			Object: privatev1.VirtualNetwork_builder{
 				Id: virtualNetworkId,
 				Metadata: privatev1.Metadata_builder{
@@ -118,7 +90,7 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(resp.GetObject().GetStatus().GetState()).To(
 				Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_PENDING))
-			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(networkClassHubID))
+			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(hubId))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		vnGetResp, err := virtualNetworksClient.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{
@@ -196,7 +168,7 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 				Id: externalIPId,
 			}.Build())
 			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(networkClassHubID))
+			g.Expect(resp.GetObject().GetStatus().GetHub()).To(Equal(hubId))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		// Promote ExternalIP to ALLOCATED
@@ -333,9 +305,6 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 				return err
 			})
 		}
-		for _, id := range networkClassIDs {
-			Expect(cleanupNetworkClassFixture(ctx, networkClassesClient, id)).To(Succeed())
-		}
 	})
 
 	It("Can create, get, and list a NATGateway", func() {
@@ -416,7 +385,7 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		expectNetworkingResourceHub(ctx, networkClassHubID, func(getCtx context.Context) (string, error) {
+		expectNetworkingResourceHub(ctx, hubId, func(getCtx context.Context) (string, error) {
 			resp, getErr := privateExternalIPsClient.Get(getCtx, privatev1.ExternalIPsGetRequest_builder{
 				Id: pendingIPId,
 			}.Build())

@@ -34,7 +34,6 @@ OSAC_HOOK_JOBS = {
     "osac-db-init",
     "osac-publish-templates",
     "fulfillment-create-hub",
-    "create-network-class",
     "register-local-storage",
     "seed-cluster-versions",
     "osac-aap-bootstrap",

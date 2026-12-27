@@ -44,7 +44,6 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 		// Private API clients for fixture setup (networking resources, instance types, templates).
 		instanceTypesClient   privatev1.BareMetalInstanceTypesClient
 		templatesClient       privatev1.ClusterTemplatesClient
-		networkClassesClient  privatev1.NetworkClassesClient
 		virtualNetworksClient privatev1.VirtualNetworksClient
 		subnetsClient         privatev1.SubnetsClient
 		securityGroupsClient  privatev1.SecurityGroupsClient
@@ -52,7 +51,6 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 		// Shared fixture identifiers.
 		bmitName         string
 		templateId       string
-		networkClassId   string
 		virtualNetworkId string
 		subnetId         string
 		securityGroupId  string
@@ -66,7 +64,6 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 		privateClustersClient = privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
 		subnetsClient = privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
 		securityGroupsClient = privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
@@ -121,14 +118,6 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 			_, _ = templatesClient.Delete(ctx, privatev1.ClusterTemplatesDeleteRequest_builder{
 				Id: templateId,
 			}.Build())
-		})
-
-		// Create a NetworkClass:
-		ncResp, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassId = ncResp.GetObject().GetId()
-		DeferCleanup(func(cleanupCtx context.Context) {
-			Expect(cleanupNetworkClassFixture(cleanupCtx, networkClassesClient, networkClassId)).To(Succeed())
 		})
 
 		// Create a VirtualNetwork:
@@ -303,10 +292,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 				resourceProject = ""
 				name = "default"
 				labels[tenantDefaultNetworkingLabel] = "true"
-				networkClass, err := networkClassesClient.Get(ctx,
-					privatev1.NetworkClassesGetRequest_builder{Id: networkClassId}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				ipv4Cidr = networkClass.GetObject().GetSpec().GetDefaults().GetVirtualNetworkIpv4Cidr()
+				ipv4Cidr = ndNetworkingSettings(ctx).Defaults.VirtualNetworkIPv4CIDR.String()
 			}
 			if defaultLabelled {
 				// The Tenant onboarding reconciler can recover this fixture from
@@ -408,10 +394,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 				labels[tenantDefaultNetworkingLabel] = "true"
 				name = "default-ipv4"
 				setComputeInstanceFixtureVirtualNetworkReady(ctx, virtualNetworksClient, virtualNetworkId)
-				networkClass, err := networkClassesClient.Get(ctx,
-					privatev1.NetworkClassesGetRequest_builder{Id: networkClassId}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				ipv4Cidr = networkClass.GetObject().GetSpec().GetDefaults().GetSubnetIpv4Cidr()
+				ipv4Cidr = ndNetworkingSettings(ctx).Defaults.SubnetIPv4CIDR.String()
 			}
 			finalizers := []string{}
 			if state == "deleting" {

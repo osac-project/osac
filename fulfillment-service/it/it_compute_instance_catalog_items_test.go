@@ -586,7 +586,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 		It("validates caller compatibility and checks readiness again after policy materialization", func(ctx context.Context) {
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			network := createNetworkFixture(ctx, usersGroup, "")
-			other := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			other := createNetworkFixture(ctx, usersGroup, "")
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
@@ -656,7 +656,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			vmProject := createCatalogItemProjectFixture(ctx, usersGroup)
 			otherProject := createCatalogItemProjectFixture(ctx, usersGroup)
 			vmProjectNetwork := createNetworkFixture(ctx, usersGroup, vmProject)
-			otherProjectNetwork := createNetworkInClassFixture(ctx, usersGroup, otherProject, vmProjectNetwork.networkClassID)
+			otherProjectNetwork := createNetworkFixture(ctx, usersGroup, otherProject)
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: vmProject}.Build(),
@@ -1500,7 +1500,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			image := createDiskImageInProjectFixture(ctx, usersGroup, project, name)
 			otherImage := createDiskImageInProjectFixture(ctx, usersGroup, otherProject, name)
 			network := createNetworkFixture(ctx, usersGroup, project)
-			foreignNetwork := createNetworkInClassFixture(ctx, usersGroup, otherProject, network.networkClassID)
+			foreignNetwork := createNetworkFixture(ctx, usersGroup, otherProject)
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
@@ -1913,7 +1913,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			func(ctx context.Context, catalogTenant string, policyKind subnetPolicyKind, shouldSucceed bool) {
 				template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 				tenantNetwork := createNetworkFixture(ctx, usersGroup, "")
-				otherTenantNetwork := createNetworkInClassFixture(ctx, otherTenant, "", tenantNetwork.networkClassID)
+				otherTenantNetwork := createNetworkFixture(ctx, otherTenant, "")
 				lockSubnet := func(network resourceNetworkFixture) *publicv1.ComputeNetworkAttachmentListFieldPolicy {
 					return publicv1.ComputeNetworkAttachmentListFieldPolicy_builder{
 						Locked: publicv1.ComputeNetworkAttachmentList_builder{

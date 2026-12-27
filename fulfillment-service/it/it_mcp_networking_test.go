@@ -22,7 +22,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/mcpserver"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -32,7 +31,6 @@ import (
 var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 	var (
 		ctx                   context.Context
-		networkClassesClient  privatev1.NetworkClassesClient
 		virtualNetworks       privatev1.VirtualNetworksClient
 		subnets               privatev1.SubnetsClient
 		securityGroups        privatev1.SecurityGroupsClient
@@ -41,7 +39,6 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 		virtualNetworkID               string
 		subnetID                       string
 		securityGroupID                string
-		networkClassID                 string
 		mcpHTTPServer                  *httptest.Server
 		virtualNetworkMutationRecorder *recordingVirtualNetworksClient
 	)
@@ -49,26 +46,13 @@ var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		virtualNetworkID, subnetID, securityGroupID = "", "", ""
-		networkClassID = ""
 		mcpHTTPServer = nil
 		virtualNetworkMutationRecorder = nil
 		adminConn := tool.InternalView().AdminConn()
-		networkClassesClient = privatev1.NewNetworkClassesClient(adminConn)
 		virtualNetworks = privatev1.NewVirtualNetworksClient(adminConn)
 		subnets = privatev1.NewSubnetsClient(adminConn)
 		securityGroups = privatev1.NewSecurityGroupsClient(adminConn)
 		publicVirtualNetworks = publicv1.NewVirtualNetworksClient(tool.ExternalView().UserConn())
-
-		networkClass, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassID = networkClass.GetObject().GetId()
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassID)
-		err = updateNetworkClassStatusWithRetry(ctx, networkClassesClient, networkClassID, privatev1.NetworkClassStatus_builder{
-			State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			Hub:   hubId,
-		}.Build(), &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.hub"}})
-		Expect(err).ToNot(HaveOccurred())
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassID)
 
 		mcpHTTPServer, virtualNetworkMutationRecorder = startInProcessMCPServerWithVirtualNetworkRecorder(
 			ctx, "fulfillment-mcp-network-it",

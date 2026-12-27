@@ -48,6 +48,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
+	"github.com/osac-project/osac/osac-operator/pkg/networkmanager"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -2690,14 +2691,13 @@ var _ = Describe("ClusterOrder WorkerSecurityGroupsUnfiltered condition", func()
 	reconciler := func() *ClusterOrderReconciler {
 		return &ClusterOrderReconciler{
 			Client: k8sClient, apiReader: k8sClient, NetworkingNamespace: h.ns, Engine: h.engine,
+			Managers: h.managers,
 		}
 	}
 
-	setNetworkClassNoop := func(noop *bool) {
-		networkClass := &v1alpha1.NetworkClass{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "default"}, networkClass)).To(Succeed())
-		networkClass.Status.SecurityGroupPhysicalNoop = noop
-		Expect(k8sClient.Status().Update(ctx, networkClass)).To(Succeed())
+	registerFabric := func(capabilities string) {
+		Expect(k8sClient.Create(ctx, testFabricRegistration(h.ns, capabilities))).To(Succeed())
+		h.managers.forgetFailure()
 	}
 
 	condition := func() *metav1.Condition {
@@ -2706,8 +2706,7 @@ var _ = Describe("ClusterOrder WorkerSecurityGroupsUnfiltered condition", func()
 	}
 
 	It("sets the condition when the Fabric Manager declares the no-op", func() {
-		h.networkClass(true, false)
-		setNetworkClassNoop(ptr.To(true))
+		registerFabric(networkmanager.CapabilitySecurityGroupPhysicalNoop)
 		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
 		Expect(condition()).NotTo(BeNil())
 		Expect(condition().Status).To(Equal(metav1.ConditionTrue))
@@ -2716,32 +2715,25 @@ var _ = Describe("ClusterOrder WorkerSecurityGroupsUnfiltered condition", func()
 	})
 
 	It("does not set the condition when the Fabric Manager filters", func() {
-		h.networkClass(true, false)
-		setNetworkClassNoop(ptr.To(false))
+		registerFabric("")
 		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
 		Expect(condition()).To(BeNil())
 	})
 
-	It("does not set the condition before the NetworkClass resolves the capability", func() {
-		h.networkClass(true, false)
-		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+	It("does not set the condition until the Fabric Manager registration appears", func() {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+			metav1.ConditionTrue, "Stale", "Set before the managers stopped resolving")
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed(),
+			"unresolved managers must not block the ClusterOrder")
 		Expect(condition()).To(BeNil())
-	})
 
-	It("removes the condition when the NetworkClass no longer declares the no-op", func() {
-		h.networkClass(true, false)
-		setNetworkClassNoop(ptr.To(true))
+		registerFabric(networkmanager.CapabilitySecurityGroupPhysicalNoop)
 		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
 		Expect(condition()).NotTo(BeNil())
-
-		setNetworkClassNoop(ptr.To(false))
-		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
-		Expect(condition()).To(BeNil())
 	})
 
 	It("drops a persisted condition through the controller status write path", func() {
-		h.networkClass(true, false)
-		setNetworkClassNoop(ptr.To(false))
+		registerFabric("")
 		stored := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
 			Name: crdTestName("condition-removal"), Namespace: h.ns,
 		}, Spec: v1alpha1.ClusterOrderSpec{TemplateID: "test.template"}}
@@ -2771,16 +2763,13 @@ var _ = Describe("ClusterOrder WorkerSecurityGroupsUnfiltered condition", func()
 	It("does not set the condition when provider networking is disabled", func() {
 		disabled := newNetHarness(false)
 		instance.Namespace = disabled.ns
-		disabled.networkClass(true, false)
-		disabledClass := &v1alpha1.NetworkClass{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: disabled.ns, Name: "default"},
-			disabledClass)).To(Succeed())
-		disabledClass.Status.SecurityGroupPhysicalNoop = ptr.To(true)
-		Expect(k8sClient.Status().Update(ctx, disabledClass)).To(Succeed())
+		Expect(k8sClient.Create(ctx, testFabricRegistration(disabled.ns,
+			networkmanager.CapabilitySecurityGroupPhysicalNoop))).To(Succeed())
 		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
 			metav1.ConditionTrue, "Stale", "Set before provider networking was disabled")
 		disabledReconciler := &ClusterOrderReconciler{
 			Client: k8sClient, NetworkingNamespace: disabled.ns, Engine: disabled.engine,
+			Managers: disabled.managers,
 		}
 		Expect(disabledReconciler.syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
 		Expect(condition()).To(BeNil(),

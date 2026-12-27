@@ -31,7 +31,6 @@ func main() {
 	descriptors := &descriptorpb.FileDescriptorSet{}
 	seen := make(map[string]bool)
 	addFile(descriptors, seen, privatev1.File_osac_private_v1_secrets_service_proto)
-	addFile(descriptors, seen, privatev1.File_osac_private_v1_installation_settings_service_proto)
 	data, err := proto.Marshal(descriptors)
 	if err != nil {
 		log.Fatal(err)

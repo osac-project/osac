@@ -155,11 +155,10 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 					}
 					Expect(err).ToNot(HaveOccurred())
 				}
-				networkClassID := createNetworkClassFixture(ctx)
 				tenantNetworks = make(map[string]resourceNetworkFixture)
 				for _, tenant := range ServiceAccountTenants {
 					if _, exists := tenantNetworks[tenant]; !exists {
-						tenantNetworks[tenant] = createNetworkInClassFixture(ctx, tenant, "", networkClassID)
+						tenantNetworks[tenant] = createNetworkFixture(ctx, tenant, "")
 					}
 				}
 
@@ -403,10 +402,9 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 					}
 					Expect(err).ToNot(HaveOccurred())
 				}
-				networkClassID := createNetworkClassFixture(ctx)
 				tenantNetworks = make(map[string]resourceNetworkFixture, len(uniqueTenants))
 				for tenant := range uniqueTenants {
-					tenantNetworks[tenant] = createNetworkInClassFixture(ctx, tenant, "", networkClassID)
+					tenantNetworks[tenant] = createNetworkFixture(ctx, tenant, "")
 				}
 
 				// Create a bare metal instance type for testing

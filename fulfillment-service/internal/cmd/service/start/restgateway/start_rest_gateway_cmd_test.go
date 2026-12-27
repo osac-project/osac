@@ -147,7 +147,6 @@ var sharedHandlers = []string{
 	"private/v1.RegisterProviderRateCardItemsHandler",
 	"private/v1.RegisterEventsHandler",
 	"private/v1.RegisterHubsHandler",
-	"private/v1.RegisterNetworkClassesHandler",
 	"private/v1.RegisterSecretsHandler",
 	"private/v1.RegisterStorageBackendsHandler",
 	"private/v1.RegisterStorageTiersHandler",

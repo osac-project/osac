@@ -164,7 +164,7 @@ ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	  "$(abspath $(JUNIT_REPORT_DIR)/vmaas.xml)"
 endif
 	@set -euo pipefail; \
-	  provider="$$(kubectl --namespace $(NS) get networkclasses.osac.openshift.io -o json | jq -er '.items | if length == 1 then .[0].spec.fabricManager else error("expected exactly one NetworkClass") end')"; \
+	  provider="$$(kubectl --namespace $(NS) get deployments -o json | jq -er '[.items[].spec.template.spec.containers[].env[]? | select(.name == "OSAC_NETWORKING_FABRIC_MANAGER") | .value // ""] | if length == 1 then .[0] else error("expected exactly one operator deployment") end')"; \
 	  if [[ "$$provider" == agentless_net ]] && ! [[ "$(PROCS)" =~ ^[1-4]$$ ]]; then \
 	    echo 'ERROR: AgentlessNet maps fixture inventory for PROCS=1 through 4; set PROCS to at most 4.' >&2; exit 2; \
 	  fi; \

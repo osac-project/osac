@@ -121,9 +121,64 @@ Check if quota is enabled.
 {{- end }}
 
 {{/*
+The address plan in force: global.networking.networkClass.addressPlan when set, otherwise the default
+plan derived from the enabled services (a service missing from global.services counts as enabled) and
+global.networking.k8sManager. Returns JSON {overlay, fabric, lbVip, explicit}. It reads only
+.Values.global, so the umbrella chart calls it too: this is the single derivation.
+*/}}
+{{- define "fulfillment-service.addressPlan" -}}
+{{- $networking := dict -}}
+{{- if .Values.global -}}
+{{- $networking = .Values.global.networking | default dict -}}
+{{- end -}}
+{{- $plan := ($networking.networkClass | default dict).addressPlan -}}
+{{- if $plan -}}
+{{- toJson (dict "overlay" $plan.overlay "fabric" $plan.fabric "lbVip" $plan.lbVip "explicit" true) -}}
+{{- else -}}
+{{- $caas := eq (include "fulfillment-service.serviceEnabled" (list $ "caas")) "true" -}}
+{{- $bmaas := eq (include "fulfillment-service.serviceEnabled" (list $ "bmaas")) "true" -}}
+{{- $derived := list 0.0 1.0 0.0 -}}
+{{- if and $networking.k8sManager (not $networking.fabricManager) -}}
+  {{- /* Kubernetes-only profile: VMaaS only, no Fabric share. */ -}}
+  {{- $derived = list 1.0 0.0 0.0 -}}
+{{- else if $networking.k8sManager -}}
+  {{- if $caas -}}{{- $derived = list 0.5 0.25 0.25 -}}
+  {{- else if $bmaas -}}{{- $derived = list 0.5 0.5 0.0 -}}
+  {{- else -}}{{- $derived = list 0.75 0.25 0.0 -}}
+  {{- end -}}
+{{- else if $caas -}}
+  {{- $derived = list 0.0 0.75 0.25 -}}
+{{- end -}}
+{{- toJson (dict "overlay" (index $derived 0) "fabric" (index $derived 1) "lbVip" (index $derived 2) "explicit" false) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether the network managers can apply SecurityGroup rules that use protocol icmp: every manager has to declare
+security_group_icmp. The OSAC Kubernetes Managers don't, and Netris and AgentlessNet do. For another Fabric Manager
+global.networking.securityGroupICMP says so. The umbrella chart calls it too;
+keep it equal to "osac-operator.securityGroupICMP".
+*/}}
+{{- define "fulfillment-service.securityGroupICMP" -}}
+{{- $networking := dig "networking" dict (.Values.global | default dict) -}}
+{{- if $networking.k8sManager -}}
+false
+{{- else if hasKey $networking "securityGroupICMP" -}}
+{{- $networking.securityGroupICMP -}}
+{{- else -}}
+{{- has ($networking.fabricManager | default "") (list "netris" "agentless_net") -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Networking installation settings, from global.networking:
 - provisioningEnabled (default true): whether OSAC runs provider networking jobs. It can't change after installation.
 - excludedIpv4Cidrs (default empty): canonical IPv4 CIDRs that the provider's infrastructure uses.
+- fabricManager and k8sManager: the configured network managers, which the private capabilities report.
+- securityGroupICMP (optional): see "fulfillment-service.securityGroupICMP".
+- networkClass (optional): tenant defaults, east-west capability and Subnet address plan. Without it the
+  fulfillment service uses its own defaults, except for the address plan, which is always rendered (see
+  "fulfillment-service.addressPlan").
 Renders the command line arguments shared by the gRPC server and the controllers.
 */}}
 {{- define "fulfillment-service.networkingArgs" -}}
@@ -143,6 +198,29 @@ Renders the command line arguments shared by the gRPC server and the controllers
 - --networking-provisioning-enabled={{ $enabled }}
 {{- with ($excluded | uniq) }}
 - --networking-excluded-ipv4-cidrs={{ join "," . }}
+{{- end }}
+- --networking-security-group-icmp={{ include "fulfillment-service.securityGroupICMP" . }}
+{{- with $networking.fabricManager }}
+- {{ printf "--networking-fabric-manager=%s" . | quote }}
+{{- end }}
+{{- with $networking.k8sManager }}
+- {{ printf "--networking-k8s-manager=%s" . | quote }}
+{{- end }}
+{{- $plan := include "fulfillment-service.addressPlan" . | fromJson }}
+{{- $plan = omit $plan "explicit" }}
+- {{ printf "--networking-address-plan=%s" (toJson $plan) | quote }}
+{{- with $networking.networkClass }}
+{{- $defaults := .defaults | default dict }}
+{{- with $defaults.virtualNetworkIPv4CIDR }}
+- {{ printf "--networking-default-virtual-network-ipv4-cidr=%s" . | quote }}
+{{- end }}
+{{- with $defaults.subnetIPv4CIDR }}
+- {{ printf "--networking-default-subnet-ipv4-cidr=%s" . | quote }}
+{{- end }}
+{{- $rules := dict "ingressRules" ($defaults.ingressRules | default list) "egressRules" ($defaults.egressRules | default list) }}
+- {{ printf "--networking-default-security-group-rules=%s" (toJson $rules) | quote }}
+{{- $eastWest := .eastWestCapabilities | default dict }}
+- --networking-east-west-ethernet={{ $eastWest.supportsEastWestEthernet | default false }}
 {{- end }}
 {{- end }}
 

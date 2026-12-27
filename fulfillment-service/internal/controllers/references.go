@@ -19,6 +19,7 @@ import (
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/annotations"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -38,11 +39,11 @@ func RefKeyStr(ref RefKeyer) string {
 
 // AddressPlanSixteenths converts the shares of an address plan, fractions that are multiples of 1/16, to the
 // sixteenths that the hub CRs use.
-func AddressPlanSixteenths(plan *privatev1.AddressPlan) osacv1alpha1.SubnetAddressPlan {
+func AddressPlanSixteenths(plan networkingsettings.AddressPlan) osacv1alpha1.SubnetAddressPlan {
 	return osacv1alpha1.SubnetAddressPlan{
-		Overlay: int32(math.Round(plan.GetOverlay() * 16)),
-		Fabric:  int32(math.Round(plan.GetFabric() * 16)),
-		LBVIP:   int32(math.Round(plan.GetLbVip() * 16)),
+		Overlay: int32(math.Round(plan.Overlay * 16)),
+		Fabric:  int32(math.Round(plan.Fabric * 16)),
+		LBVIP:   int32(math.Round(plan.LBVip * 16)),
 	}
 }
 

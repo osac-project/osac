@@ -94,7 +94,6 @@ var _ = Describe("Manager", Ordered, func() {
 	Context("Manager", func() {
 		It("should run successfully", func() {
 			By("validating that the controller-manager pod becomes ready and remains stable")
-			// The installation check can restart BMF while Fulfillment starts.
 			// Require readiness, then reject any further restarts.
 			var readyRestarts int64
 			verifyControllerUp := func(g Gomega, stable bool) {

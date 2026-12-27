@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -51,11 +52,11 @@ type FunctionBuilder struct {
 }
 
 type function struct {
-	logger              *slog.Logger
-	hubCache            controllers.HubCache
-	natGatewaysClient   privatev1.NATGatewaysClient
-	networkingHubReader controllers.NetworkingHubReader
-	maskCalculator      *masks.Calculator
+	logger            *slog.Logger
+	hubCache          controllers.HubCache
+	natGatewaysClient privatev1.NATGatewaysClient
+	hubsClient        privatev1.HubsClient
+	maskCalculator    *masks.Calculator
 }
 
 type task struct {
@@ -104,20 +105,12 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		return
 	}
 
-	networkingHubReader, err := controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
-	}
-
 	object := &function{
-		logger:              b.logger,
-		natGatewaysClient:   privatev1.NewNATGatewaysClient(b.connection),
-		networkingHubReader: networkingHubReader,
-		hubCache:            b.hubCache,
-		maskCalculator:      masks.NewCalculator().Build(),
+		logger:            b.logger,
+		natGatewaysClient: privatev1.NewNATGatewaysClient(b.connection),
+		hubsClient:        privatev1.NewHubsClient(b.connection),
+		hubCache:          b.hubCache,
+		maskCalculator:    masks.NewCalculator().Build(),
 	}
 	result = object.run
 	return
@@ -135,22 +128,12 @@ func (r *function) run(ctx context.Context, natGateway *privatev1.NATGateway) er
 	} else {
 		err = t.update(ctx)
 	}
-	var hubResolutionRetryErr error
-	if err != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
-		if handled {
-			if retry {
-				hubResolutionRetryErr = err
-			}
-			err = nil
-		}
-	}
 	if err != nil {
 		return err
 	}
 	updateMask := r.maskCalculator.Calculate(oldGateway, natGateway)
 	if len(updateMask.GetPaths()) == 0 {
-		return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
+		return nil
 	}
 
 	_, err = r.natGatewaysClient.Update(ctx, privatev1.NATGatewaysUpdateRequest_builder{
@@ -161,7 +144,7 @@ func (r *function) run(ctx context.Context, natGateway *privatev1.NATGateway) er
 	if err != nil {
 		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
+	return nil
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -249,7 +232,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	t.hubId = t.natGateway.GetStatus().GetHub()
 	if t.hubId == "" {
 		// The CR may exist without status.hub when the controller restarted between its create and the hub
-		// write, so look it up in the canonical hub.
+		// write, so look it up in the selected hub.
 		if selectErr := t.selectHub(ctx); selectErr != nil {
 			t.removeFinalizer()
 			return nil
@@ -304,18 +287,28 @@ func (t *task) delete(ctx context.Context) (err error) {
 }
 
 func (t *task) selectHub(ctx context.Context) error {
-	resolution, err := controllers.ResolveResourceNetworkingHub(ctx, t.r.networkingHubReader, t.natGateway.GetStatus().GetHub())
-	if err != nil {
-		return err
+	t.hubId = t.natGateway.GetStatus().GetHub()
+	if t.hubId == "" {
+		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
+		if err != nil {
+			return controllers.RequeueAfter(err, retryDelay)
+		}
+		if len(response.Items) == 0 {
+			return controllers.RequeueAfter(errors.New("there are no hubs"), retryDelay)
+		}
+		t.hubId = response.Items[rand.IntN(len(response.Items))].GetId()
 	}
-	t.hubId = resolution.HubID
 	t.r.logger.DebugContext(
 		ctx,
-		"Resolved canonical networking hub",
+		"Selected hub",
 		slog.String("id", t.hubId),
 	)
-	t.hubNamespace = resolution.Namespace
-	t.hubClient = resolution.Client
+	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
+	if err != nil {
+		return controllers.RequeueAfter(err, retryDelay)
+	}
+	t.hubNamespace = hubEntry.Namespace
+	t.hubClient = hubEntry.Client
 	return nil
 }
 
@@ -382,18 +375,6 @@ func (t *task) removeFinalizer() {
 		})
 		t.natGateway.GetMetadata().SetFinalizers(list)
 	}
-}
-
-func (t *task) setPending(err error) {
-	if !t.natGateway.HasStatus() {
-		t.natGateway.SetStatus(&privatev1.NATGatewayStatus{})
-	}
-	if t.natGateway.GetStatus().GetState() != privatev1.NATGatewayState_NAT_GATEWAY_STATE_PENDING ||
-		t.natGateway.GetStatus().GetStateTransitionTime() == nil {
-		t.natGateway.GetStatus().SetStateTransitionTime(controllers.NowTruncated())
-	}
-	t.natGateway.GetStatus().SetState(privatev1.NATGatewayState_NAT_GATEWAY_STATE_PENDING)
-	t.natGateway.GetStatus().SetMessage(err.Error())
 }
 
 func (t *task) setFailed(err error) {

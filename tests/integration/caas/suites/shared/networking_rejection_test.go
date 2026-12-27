@@ -26,14 +26,14 @@ var _ = Describe("Shared networking capability rejection", Label("caas-it"), fun
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment)
-		fixtures.ExpectSupportedConsumerProfile(class, environment)
+		managers := fixtures.ExpectNetworkManagers(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(managers, environment)
 
-		if !environment.NetworkingEnabled || class.Spec.FabricManager != "agentless_net" {
+		if !environment.NetworkingEnabled || managers.Fabric != "agentless_net" {
 			Skip("FabricDomain rejection is specific to the AgentlessNet configuration")
 		}
 
-		Expect(class.Spec.FabricManager).To(Equal("agentless_net"),
+		Expect(managers.Fabric).To(Equal("agentless_net"),
 			"the rejection scenario is specific to AgentlessNet capability coverage")
 
 		tool := fixtures.OpenFulfillment(ctx, environment)
@@ -66,17 +66,17 @@ var _ = Describe("Shared networking capability rejection", Label("caas-it"), fun
 		_, createErr := publicv1.NewFabricDomainsClient(tool.ExternalView().AdminConn()).Create(ctx, request)
 		Expect(createErr).To(HaveOccurred())
 		Expect(status.Code(createErr)).To(Equal(codes.InvalidArgument))
-		Expect(status.Convert(createErr).Message()).To(ContainSubstring("east_west"))
+		Expect(status.Convert(createErr).Message()).To(ContainSubstring("east-west Ethernet is not enabled"))
 
 		_, tenantErr := publicv1.NewFabricDomainsClient(tool.ExternalView().UserConn()).Create(ctx, request)
 		Expect(tenantErr).To(HaveOccurred())
 		Expect(status.Code(tenantErr)).To(Equal(codes.PermissionDenied))
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":              fixtures.ConsumerProfileName(class, environment),
+			"profile":              fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id":          "shared-capability-rejection",
 			"entrypoints":          []string{"create_fabric_domain"},
-			"fabric":               class.Spec.FabricManager,
+			"fabric":               managers.Fabric,
 			"rejection":            status.Code(createErr).String(),
 			"tenant_authorization": status.Code(tenantErr).String(),
 			"virtual_network_id":   network.GetId(),

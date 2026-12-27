@@ -133,33 +133,6 @@ func createCatalogItemStorageTierFixtureForProvider(ctx context.Context, provide
 	return id
 }
 
-func getOrCreateTenantDefaultNetworkClassFixture(ctx context.Context) (string, bool) {
-	GinkgoHelper()
-	classes := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-	listed, err := classes.List(ctx, privatev1.NetworkClassesListRequest_builder{
-		Filter: new("!has(this.metadata.deletion_timestamp)"),
-	}.Build())
-	Expect(err).NotTo(HaveOccurred())
-	if items := listed.GetItems(); len(items) > 0 {
-		Expect(items[0].GetFabricManager()).NotTo(BeEmpty(), "tenant default networking requires a fabric-backed NetworkClass")
-		classID := items[0].GetId()
-		ensureNetworkClassFixtureReady(ctx, classes, classID)
-		return classID, false
-	}
-
-	classID := createNetworkClassFixtureWithoutCleanup(ctx)
-	// The NetworkClass is the installer's deployment singleton: the fixture never deletes it.
-	expectNetworkClassStatus(
-		ctx,
-		classes,
-		classID,
-		privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-		hubId,
-		"",
-	)
-	return classID, false
-}
-
 func createCatalogItemPullSecretFixture(ctx context.Context, tenant string) string {
 	GinkgoHelper()
 	return createCatalogItemSecretFixture(ctx, tenant, privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
@@ -720,7 +693,6 @@ const tenantDefaultNetworkingLabel = "osac.openshift.io/default"
 // only when its virtual network has a matching READY default security group.
 func ensureTenantDefaultNetworkingFixture(ctx context.Context, tenant, project string) resourceNetworkFixture {
 	GinkgoHelper()
-	classID, _ := getOrCreateTenantDefaultNetworkClassFixture(ctx)
 
 	subnets := privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
 	groups := privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
@@ -729,7 +701,6 @@ func ensureTenantDefaultNetworkingFixture(ctx context.Context, tenant, project s
 	controllerSubnets := privatev1.NewSubnetsClient(controllerConn)
 	controllerGroups := privatev1.NewSecurityGroupsClient(controllerConn)
 	controllerNetworks := privatev1.NewVirtualNetworksClient(controllerConn)
-	classes := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 	filter := fmt.Sprintf(
 		"this.metadata.labels[%q] == 'true' && this.metadata.tenant == %q && this.metadata.project == %q && has(this.spec.ipv4_cidr)",
 		tenantDefaultNetworkingLabel, tenant, project,
@@ -762,13 +733,6 @@ func ensureTenantDefaultNetworkingFixture(ctx context.Context, tenant, project s
 				vnResponse.GetObject().GetStatus().GetState() != privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY {
 				vnID = ""
 			}
-			if vnID != "" {
-				classResponse, classErr := classes.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: classID}.Build())
-				if classErr != nil || classResponse.GetObject().GetMetadata().HasDeletionTimestamp() ||
-					classResponse.GetObject().GetFabricManager() == "" {
-					vnID = ""
-				}
-			}
 		}
 		if vnID != "" {
 			sgFilter := fmt.Sprintf(
@@ -789,7 +753,7 @@ func ensureTenantDefaultNetworkingFixture(ctx context.Context, tenant, project s
 					Expect(setTenantDefaultNetworkingCondition(ctx, tenant, true)).To(Succeed())
 					return resourceNetworkFixture{
 						subnetID: subnet.GetId(), securityGroupID: sg.GetId(),
-						virtualNetworkID: vnID, networkClassID: classID,
+						virtualNetworkID: vnID,
 					}
 				}
 			}
@@ -798,11 +762,6 @@ func ensureTenantDefaultNetworkingFixture(ctx context.Context, tenant, project s
 
 	cleanupIncompleteTenantDefaultNetworkingFixture(ctx, tenant, project, networks)
 	scheduleTenantDefaultNetworkingFixtureCleanup(ctx, tenant)
-
-	// The operator is off in service-only tests, so the fixture reports READY.
-	// Check the Hub and its Kubernetes objects before clearing stale failures.
-	expectNetworkClassStatus(ctx, classes, classID,
-		privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY, hubId, "")
 
 	defaultLabels := map[string]string{tenantDefaultNetworkingLabel: "true"}
 	meta := privatev1.Metadata_builder{
@@ -1030,12 +989,12 @@ func ensureTenantDefaultNetworkingFixture(ctx context.Context, tenant, project s
 	Expect(setTenantDefaultNetworkingCondition(ctx, tenant, true)).To(Succeed())
 	return resourceNetworkFixture{
 		subnetID: subnetID, securityGroupID: groupID,
-		virtualNetworkID: networkID, networkClassID: classID,
+		virtualNetworkID: networkID,
 	}
 }
 
 // defaultSubnetCIDRWithin returns the fixture Subnet CIDR inside an IPv4 /16 VirtualNetwork CIDR.
-// The tenant reconciler can create the default VirtualNetwork first, with the NetworkClass CIDR.
+// The tenant reconciler can create the default VirtualNetwork first, with the default CIDR of the settings.
 func defaultSubnetCIDRWithin(vnCIDR string) string {
 	GinkgoHelper()
 	prefix, err := netip.ParsePrefix(vnCIDR)
@@ -1256,7 +1215,6 @@ func getTenantDefaultNetworkFixture(ctx context.Context, tenant, project string)
 	subnets := privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
 	groups := privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
 	networks := privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
-	classes := privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 	filter := fmt.Sprintf(
 		"this.metadata.labels[%q] == 'true' && this.metadata.tenant == %q && this.metadata.project == %q && has(this.spec.ipv4_cidr)",
 		tenantDefaultNetworkingLabel, tenant, project,
@@ -1280,12 +1238,6 @@ func getTenantDefaultNetworkFixture(ctx context.Context, tenant, project string)
 			vnResponse.GetObject().GetStatus().GetState() != privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY {
 			continue
 		}
-		classID := singletonNetworkClassID(ctx, classes)
-		classResponse, err := classes.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: classID}.Build())
-		if err != nil || classResponse.GetObject().GetMetadata().HasDeletionTimestamp() ||
-			classResponse.GetObject().GetFabricManager() == "" {
-			continue
-		}
 		sgFilter := fmt.Sprintf(
 			"this.metadata.labels[%q] == 'true' && this.metadata.tenant == %q && this.metadata.project == %q",
 			tenantDefaultNetworkingLabel, tenant, project,
@@ -1298,7 +1250,7 @@ func getTenantDefaultNetworkFixture(ctx context.Context, tenant, project string)
 				group.GetSpec().GetVirtualNetwork().GetId() == vnID {
 				return resourceNetworkFixture{
 					subnetID: subnet.GetId(), securityGroupID: group.GetId(),
-					virtualNetworkID: vnID, networkClassID: classID,
+					virtualNetworkID: vnID,
 				}
 			}
 		}

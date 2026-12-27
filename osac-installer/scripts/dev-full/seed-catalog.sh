@@ -9,8 +9,7 @@
 #   - ComputeInstanceTemplate.spec_defaults references an instance_type + disk_image
 #     (the old inline cores/memory/image fields were removed)
 #   - CatalogItem.template is a reference object ({id}), not a bare string
-# The default NetworkClass is created by the chart's create-network-class hook
-# (whenever the fulfillment service is enabled). Per-tenant networking (VirtualNetwork/Subnet/
+# Per-tenant networking (VirtualNetwork/Subnet/
 # SecurityGroup) is auto-provisioned by tenant onboarding (see provision-tenant.sh),
 # so it is NOT seeded here.
 #
@@ -149,8 +148,7 @@ echo "$resp" | has_id && log "  catalog-item: linux-vm" || warn "  catalog-item 
 # ── Networking is NOT seeded here ──────────────────────────────────────────────
 # The default VirtualNetwork + Subnet + SecurityGroup are auto-provisioned per
 # tenant by tenant onboarding when the tenant is created (see provision-tenant.sh),
-# using the default NetworkClass onboarding defaults. Seeding them here would place
-# them in the reserved 'shared' tenant, which the API rejects. The NetworkClass
-# itself is created by the chart's create-network-class hook.
+# using the networking settings' onboarding defaults. Seeding them here would place
+# them in the reserved 'shared' tenant, which the API rejects.
 
 log "Catalog seeded — ready to create compute instances"

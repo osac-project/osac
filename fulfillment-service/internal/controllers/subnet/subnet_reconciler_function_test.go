@@ -39,27 +39,55 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-type fakeNetworkingHubReader struct {
-	result controllers.NetworkingHubResolution
-	err    error
-	calls  int
+// fakeHub is a Hub registry with at most one Hub. It provides the Hubs client and the Hub cache.
+type fakeHub struct {
+	id        string
+	namespace string
+	client    clnt.Client
+	listErr   error
+	getErr    error
 }
 
-func (f *fakeNetworkingHubReader) Resolve(context.Context) (controllers.NetworkingHubResolution, error) {
-	f.calls++
-	return f.result, f.err
+func (f *fakeHub) hubs() privatev1.HubsClient { return fakeHubsClient{hub: f} }
+
+func (f *fakeHub) cache() controllers.HubCache { return fakeHubCache{f} }
+
+type fakeHubsClient struct {
+	privatev1.HubsClient
+	hub *fakeHub
 }
 
-func readyNetworkingHubReader(id, namespace string, client clnt.Client) *fakeNetworkingHubReader {
-	return &fakeNetworkingHubReader{result: controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: id, Namespace: namespace, Client: client},
-		HubID:         id,
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-	}}
+func (f fakeHubsClient) List(context.Context, *privatev1.HubsListRequest,
+	...grpc.CallOption) (*privatev1.HubsListResponse, error) {
+	if f.hub.listErr != nil {
+		return nil, f.hub.listErr
+	}
+	var items []*privatev1.Hub
+	if f.hub.id != "" {
+		items = append(items, privatev1.Hub_builder{Id: f.hub.id}.Build())
+	}
+	return privatev1.HubsListResponse_builder{Items: items}.Build(), nil
+}
+
+type fakeHubCache struct{ hub *fakeHub }
+
+func (f fakeHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if f.hub.getErr != nil {
+		return nil, f.hub.getErr
+	}
+	if id != f.hub.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: f.hub.namespace, Client: f.hub.client}, nil
+}
+
+func readyHub(id, namespace string, client clnt.Client) *fakeHub {
+	return &fakeHub{id: id, namespace: namespace, client: client}
 }
 
 var _ = Describe("buildSpec", func() {
@@ -148,9 +176,9 @@ func newTaskForDelete(subnetID, hubID string, hubCache controllers.HubCache) *ta
 	}.Build()
 
 	f := &function{
-		networkClassesClient: planNetworkClasses{},
-		logger:               logger,
-		hubCache:             hubCache,
+		addressPlan: testAddressPlan,
+		logger:      logger,
+		hubCache:    hubCache,
 	}
 
 	return &task{
@@ -317,9 +345,9 @@ var _ = Describe("delete", func() {
 		}.Build()
 
 		f := &function{
-			networkClassesClient: planNetworkClasses{},
-			logger:               logger,
-			networkingHubReader:  &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs},
+			addressPlan: testAddressPlan,
+			logger:      logger,
+			hubsClient:  (&fakeHub{}).hubs(),
 		}
 
 		t := &task{
@@ -571,7 +599,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		subnetsClient := NewMockSubnetsClient(ctrl)
 		subnetsClient.EXPECT().
@@ -596,11 +624,11 @@ var _ = Describe("hub persistence", func() {
 		}.Build()
 
 		f := &function{
-			networkClassesClient: planNetworkClasses{},
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       nil,
+			addressPlan:   testAddressPlan,
+			logger:        logger,
+			subnetsClient: subnetsClient,
+			hubCache:      resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, subnet)
@@ -620,13 +648,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs}
-		subnetsClient := NewMockSubnetsClient(ctrl)
-		subnetsClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, req *privatev1.SubnetsUpdateRequest, opts ...grpc.CallOption) (*privatev1.SubnetsUpdateResponse, error) {
-				return &privatev1.SubnetsUpdateResponse{Object: req.GetObject()}, nil
-			})
+		resolver := &fakeHub{}
 
 		subnet := privatev1.Subnet_builder{
 			Id: subnetID,
@@ -644,18 +666,15 @@ var _ = Describe("hub persistence", func() {
 		}.Build()
 
 		f := &function{
-			networkClassesClient: planNetworkClasses{},
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       nil,
+			addressPlan: testAddressPlan,
+			logger:      logger,
+			hubCache:    resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, subnet)
-		Expect(errors.Is(err, controllers.ErrNoNetworkingHubs)).To(BeTrue())
-		Expect(subnet.GetStatus().GetState()).To(Equal(privatev1.SubnetState_SUBNET_STATE_PENDING))
+		Expect(err).To(MatchError("there are no hubs"))
 		Expect(subnet.GetStatus().GetHub()).To(BeEmpty())
-		Expect(subnet.GetStatus().GetMessage()).To(ContainSubstring(controllers.ErrNoNetworkingHubs.Error()))
 
 		list := &osacv1alpha1.SubnetList{}
 		err = fakeClient.List(ctx, list)
@@ -669,7 +688,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		subnetsClient := NewMockSubnetsClient(ctrl)
 		subnetsClient.EXPECT().
@@ -695,16 +714,15 @@ var _ = Describe("hub persistence", func() {
 		}.Build()
 
 		f := &function{
-			networkClassesClient: planNetworkClasses{},
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       nil,
+			addressPlan:   testAddressPlan,
+			logger:        logger,
+			subnetsClient: subnetsClient,
+			hubCache:      resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, subnet)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.calls).To(Equal(1), "existing assignments must be checked against the canonical Hub")
 
 		list := &osacv1alpha1.SubnetList{}
 		err = fakeClient.List(ctx, list)
@@ -719,7 +737,7 @@ var _ = Describe("hub persistence", func() {
 
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		subnetsClient := NewMockSubnetsClient(ctrl)
 		subnetsClient.EXPECT().
@@ -744,11 +762,11 @@ var _ = Describe("hub persistence", func() {
 		}.Build()
 
 		f := &function{
-			networkClassesClient: planNetworkClasses{},
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       nil,
+			addressPlan:   testAddressPlan,
+			logger:        logger,
+			subnetsClient: subnetsClient,
+			hubCache:      resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		// First reconcile: the hub is selected and persisted, and the CR is created
@@ -765,40 +783,11 @@ var _ = Describe("hub persistence", func() {
 
 		err = f.run(ctx, subnet)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.calls).To(Equal(2), "each reconciliation must revalidate the stored Hub assignment")
 
 		err = fakeClient.List(ctx, list)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(list.Items).To(HaveLen(1))
 		Expect(list.Items[0].Namespace).To(Equal(hubNamespace))
-	})
-})
-
-var _ = Describe("canonical networking Hub resolution", func() {
-	It("rejects conflicting assignments and never selects a fallback Hub", func() {
-		resolver := readyNetworkingHubReader("hub-a", "hub-a-ns", fake.NewClientBuilder().Build())
-		r := &function{logger: logger, networkingHubReader: resolver, networkClassesClient: planNetworkClasses{}}
-		t := &task{
-			r: r,
-			subnet: privatev1.Subnet_builder{
-				Status: privatev1.SubnetStatus_builder{Hub: "hub-b"}.Build(),
-			}.Build(),
-		}
-		err := t.selectHub(context.Background())
-		Expect(err).To(HaveOccurred())
-		Expect(errors.Is(err, controllers.ErrResourceHubConflict)).To(BeTrue())
-		Expect(t.hubClient).To(BeNil())
-
-		for _, resolutionErr := range []error{
-			controllers.ErrNoNetworkingHubs,
-			controllers.ErrMultipleNetworkingHubs,
-			controllers.ErrCanonicalHubUnavailable,
-		} {
-			resolver.err = resolutionErr
-			t := &task{r: r, subnet: privatev1.Subnet_builder{}.Build()}
-			Expect(t.selectHub(context.Background())).To(MatchError(resolutionErr))
-			Expect(t.hubClient).To(BeNil())
-		}
 	})
 })
 
@@ -826,7 +815,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader("hub-validation", "hub-ns", fakeClient)
+		resolver := readyHub("hub-validation", "hub-ns", fakeClient)
 
 		subnetsClient := NewMockSubnetsClient(ctrl)
 		subnetsClient.EXPECT().
@@ -852,11 +841,11 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		}.Build()
 
 		f := &function{
-			networkClassesClient: planNetworkClasses{},
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       nil,
+			addressPlan:   testAddressPlan,
+			logger:        logger,
+			subnetsClient: subnetsClient,
+			hubCache:      resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: nil,
 		}
 
 		err := f.run(ctx, subnet)
@@ -869,37 +858,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 	})
 })
 
-// planNetworkClasses returns a NetworkClass with the default address plan.
-type planNetworkClasses struct {
-	privatev1.NetworkClassesClient
-}
-
-func (planNetworkClasses) List(context.Context, *privatev1.NetworkClassesListRequest,
-	...grpc.CallOption) (*privatev1.NetworkClassesListResponse, error) {
-	return privatev1.NetworkClassesListResponse_builder{
-		Items: []*privatev1.NetworkClass{privatev1.NetworkClass_builder{
-			Id: "nc-1",
-			Spec: privatev1.NetworkClassSpec_builder{
-				AddressPlan: privatev1.AddressPlan_builder{
-					Overlay: 0.75,
-					Fabric:  0.125,
-					LbVip:   0.125,
-				}.Build(),
-			}.Build(),
-		}.Build()},
-	}.Build(), nil
-}
-
-// failingNetworkClasses fails every NetworkClass List with the configured error.
-type failingNetworkClasses struct {
-	privatev1.NetworkClassesClient
-	err error
-}
-
-func (f failingNetworkClasses) List(context.Context, *privatev1.NetworkClassesListRequest,
-	...grpc.CallOption) (*privatev1.NetworkClassesListResponse, error) {
-	return nil, f.err
-}
+// testAddressPlan is the address plan that the tests copy into Subnet CRs.
+var testAddressPlan = networkingsettings.AddressPlan{Overlay: 0.75, Fabric: 0.125, LBVip: 0.125}
 
 // etcdTimeoutError is what the API server returns when etcd does not answer a request in time.
 func etcdTimeoutError() error {
@@ -974,11 +934,11 @@ var _ = Describe("Transient errors", func() {
 			AnyTimes()
 
 		f := &function{
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkClassesClient: planNetworkClasses{},
-			networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
-			maskCalculator:       masks.NewCalculator().Build(),
+			logger:        logger,
+			subnetsClient: subnetsClient,
+			addressPlan:   testAddressPlan,
+			hubsClient:    readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, newSubnet())
@@ -1011,9 +971,9 @@ var _ = Describe("Transient errors", func() {
 		subnet := newSubnet()
 		t := &task{
 			r: &function{
-				logger:               logger,
-				networkClassesClient: planNetworkClasses{},
-				networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+				logger:      logger,
+				addressPlan: testAddressPlan,
+				hubsClient:  readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
 			},
 			subnet: subnet,
 		}
@@ -1035,9 +995,9 @@ var _ = Describe("Transient errors", func() {
 		subnet := newSubnet()
 		t := &task{
 			r: &function{
-				logger:               logger,
-				networkClassesClient: planNetworkClasses{},
-				networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+				logger:      logger,
+				addressPlan: testAddressPlan,
+				hubsClient:  readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
 			},
 			subnet: subnet,
 		}
@@ -1060,9 +1020,9 @@ var _ = Describe("Transient errors", func() {
 		subnet := newSubnet()
 		t := &task{
 			r: &function{
-				logger:               logger,
-				networkClassesClient: planNetworkClasses{},
-				networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+				logger:      logger,
+				addressPlan: testAddressPlan,
+				hubsClient:  readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
 			},
 			subnet: subnet,
 		}
@@ -1109,23 +1069,19 @@ var _ = Describe("Transient errors", func() {
 		Expect(hasFinalizer(t.subnet)).To(BeTrue())
 	})
 
-	It("retries when the canonical hub is unavailable", func() {
-		subnetsClient := NewMockSubnetsClient(ctrl)
-		subnetsClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(&privatev1.SubnetsUpdateResponse{}, nil)
-		f := &function{
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkClassesClient: planNetworkClasses{},
-			networkingHubReader:  &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
-			maskCalculator:       masks.NewCalculator().Build(),
-		}
+	DescribeTable("retries when selecting a hub fails",
+		func(hub *fakeHub, message string) {
+			f := &function{logger: logger, hubsClient: hub.hubs(), hubCache: hub.cache()}
 
-		err := f.run(ctx, newSubnet())
-		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
-		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-	})
+			err := f.run(ctx, newSubnet())
+			Expect(err).To(MatchError(message))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		},
+		Entry("listing the hubs fails", &fakeHub{listErr: errors.New("connection refused")}, "connection refused"),
+		Entry("there are no hubs", &fakeHub{}, "there are no hubs"),
+		Entry("getting the hub client fails", &fakeHub{id: hubID, getErr: errors.New("connection refused")},
+			"connection refused"),
+	)
 
 	It("retries when saving the status fails", func() {
 		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1134,11 +1090,11 @@ var _ = Describe("Transient errors", func() {
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
 		f := &function{
-			logger:               logger,
-			subnetsClient:        subnetsClient,
-			networkClassesClient: planNetworkClasses{},
-			networkingHubReader:  readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
-			maskCalculator:       masks.NewCalculator().Build(),
+			logger:        logger,
+			subnetsClient: subnetsClient,
+			addressPlan:   testAddressPlan,
+			hubsClient:    readyHub(hubID, hubNamespace, kubeClient).hubs(), hubCache: readyHub(hubID, hubNamespace, kubeClient).cache(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, newSubnet())
@@ -1157,24 +1113,5 @@ var _ = Describe("Transient errors", func() {
 		Expect(err).To(MatchError("failed to get kubeconfig secret"))
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 		Expect(hasFinalizer(subnet)).To(BeTrue())
-	})
-
-	It("retries when listing network classes fails", func() {
-		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		subnet := newSubnet()
-		t := &task{
-			r: &function{
-				logger: logger,
-				networkClassesClient: failingNetworkClasses{
-					err: grpcstatus.Error(grpccodes.Unavailable, "connection refused"),
-				},
-				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
-			},
-			subnet: subnet,
-		}
-
-		err := t.update(ctx)
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
-		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 	})
 })

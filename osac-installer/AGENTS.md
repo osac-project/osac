@@ -61,7 +61,6 @@ Focused contracts, selected by the changed wiring:
 | Wiring | Command |
 |---|---|
 | Networking values, manager settings, overlays and admission | `make helm-networking-test` |
-| NetworkClass step against a fake fulfillment API | `make network-class-step-test` |
 | MCE defaults and lifecycle gate | `make mce-render-test` |
 | Optional LVMS worker/device allowlist | `make lvms-optional-path-render-test` |
 | Fulfillment trust and CA mounts | `make fulfillment-trust-render-test` |

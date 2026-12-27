@@ -101,7 +101,7 @@ Which networking backend(s) are involved?
 
 - Is the integration through the OSAC networking API or a side-channel?
 - Does the feature add or modify networking API resources?
-- NetworkClass configuration requirements (Cloud Infrastructure Admin)
+- Network manager configuration requirements (Cloud Infrastructure Admin)
 - ExternalIP/ExternalIPPool management (check the accepted networking migration contract)
 
 ### Storage

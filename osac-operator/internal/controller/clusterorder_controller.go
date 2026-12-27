@@ -96,11 +96,13 @@ type ClusterOrderReconciler struct {
 	managementProbe             managementEndpointProbe
 	ManagementRootCAs           *x509.CertPool
 	Engine                      *networktask.Engine
-	ProvisioningProvider        provisioning.ProvisioningProvider
-	StatusPollInterval          time.Duration
-	MaxJobHistory               int
-	StallThresholds             ClusterOrderStallThresholds
-	Recorder                    events.EventRecorder
+	// Managers resolves the configured network managers.
+	Managers             *ManagerResolver
+	ProvisioningProvider provisioning.ProvisioningProvider
+	StatusPollInterval   time.Duration
+	MaxJobHistory        int
+	StallThresholds      ClusterOrderStallThresholds
+	Recorder             events.EventRecorder
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
@@ -183,7 +185,6 @@ func NewClusterOrderReconciler(
 // +kubebuilder:rbac:groups=hypershift.openshift.io,resources=hostedcontrolplanes,verbs=get
 // +kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=subnets,verbs=get;list;watch
-// +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=externalipattachments,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=externalips,verbs=get;list;watch;delete;patch;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -507,7 +508,7 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 
 	// Management endpoint probes are synchronous and can take several seconds.
 	// Keep slow probes for one order from blocking unrelated ClusterOrders.
-	return ctrl.NewControllerManagedBy(localMgr).
+	b := ctrl.NewControllerManagedBy(localMgr).
 		WithOptions(crcontroller.Options{MaxConcurrentReconciles: 4}).
 		For(&v1alpha1.ClusterOrder{}, builder.WithPredicates(NamespacePredicate(r.ClusterOrderNamespace))).
 		Watches(
@@ -545,11 +546,6 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
 		).
 		Watches(
-			&v1alpha1.NetworkClass{},
-			handler.EnqueueRequestsFromMapFunc(r.mapNetworkClassToClusters),
-			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
-		).
-		Watches(
 			&v1alpha1.ExternalIPAttachment{},
 			handler.EnqueueRequestsFromMapFunc(r.mapAutomaticAttachmentToCluster),
 			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
@@ -558,8 +554,17 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 			&v1alpha1.ExternalIP{},
 			handler.EnqueueRequestsFromMapFunc(r.mapAutomaticExternalIPToCluster),
 			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
-		).
-		Complete(r)
+		)
+	if r.Managers != nil {
+		// WorkerSecurityGroupsUnfiltered depends on the resolved Fabric Manager.
+		b, err = r.Managers.watchRegistrations(localMgr, b, r.Client, r.ClusterOrderNamespace,
+			func() client.ObjectList { return &v1alpha1.ClusterOrderList{} },
+			func(client.Object) bool { return true })
+		if err != nil {
+			return err
+		}
+	}
+	return b.Complete(r)
 }
 
 // mapObjectToClusterOrder maps a labeled management-cluster object to the
@@ -655,25 +660,6 @@ func (r *ClusterOrderReconciler) mapSubnetToCluster(ctx context.Context, obj cli
 		if ref == subnetID || ref == subnet.Name {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(order)})
 		}
-	}
-	return requests
-}
-
-// mapNetworkClassToClusters enqueues the namespace's ClusterOrders when the
-// deployment's NetworkClass changes, because WorkerSecurityGroupsUnfiltered is
-// derived from its status.
-func (r *ClusterOrderReconciler) mapNetworkClassToClusters(ctx context.Context, obj client.Object) []reconcile.Request {
-	if _, ok := obj.(*v1alpha1.NetworkClass); !ok || obj.GetNamespace() != r.NetworkingNamespace {
-		return nil
-	}
-	orders := &v1alpha1.ClusterOrderList{}
-	if err := r.List(ctx, orders, client.InNamespace(r.ClusterOrderNamespace)); err != nil {
-		ctrllog.FromContext(ctx).Error(err, "failed to map NetworkClass to ClusterOrders")
-		return nil
-	}
-	requests := make([]reconcile.Request, 0, len(orders.Items))
-	for i := range orders.Items {
-		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&orders.Items[i])})
 	}
 	return requests
 }

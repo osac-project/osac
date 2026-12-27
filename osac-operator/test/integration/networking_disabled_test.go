@@ -27,8 +27,8 @@ import (
 
 // The networking controllers of the deployed operator with provider
 // networking disabled (global.networking.provisioningEnabled=false, rendered
-// as OSAC_PROVISIONING_ENABLED=false; what CI deploys). The NetworkClass is
-// Ready without manager resolution. Unified design, "Provider networking
+// as OSAC_PROVISIONING_ENABLED=false; what CI deploys). No manager is
+// resolved. Unified design, "Provider networking
 // disabled": VirtualNetwork, Subnet, SecurityGroup,
 // ExternalIPPool and FabricDomain become Ready=True ProvisioningDisabled
 // without any job, ExternalIP, ExternalIPAttachment, NATGateway and
@@ -50,7 +50,6 @@ const (
 	finalizerNATGateway           = "osac.openshift.io/natgateway-finalizer"
 	finalizerFabricDomain         = "osac.openshift.io/fabricdomain-finalizer"
 	finalizerNetworkAttachment    = "osac.openshift.io/networkattachment"
-	networkClassDisabledMessage   = "Provider networking is disabled; manager resolution was skipped."
 )
 
 func disabledMessage(task string) string { return fmt.Sprintf(disabledMessageFormat, task) }
@@ -136,30 +135,6 @@ var _ = Describe("Provider networking disabled "+
 		By("checking that the deployed operator runs with provider networking disabled")
 		Expect(operatorDeploymentEnv("OSAC_PROVISIONING_ENABLED")).To(Equal("false"),
 			"CI deploys global.networking.provisioningEnabled=false (values/dev/kind-instance.yaml)")
-		Expect(listNames("NetworkClass")).To(BeEmpty(),
-			"the networking controllers need exactly one Ready NetworkClass; leftover NetworkClasses break this suite")
-
-		By("creating a VirtualNetwork before any NetworkClass exists: it waits")
-		early := "vn-early-" + sfx
-		mustCreate(virtualNetwork(early, "10.199.0.0/16"))
-		eventuallyReady("VirtualNetwork", early, "False", "Progressing", "waiting for the NetworkClass to be READY")
-
-		By("creating the deployment's NetworkClass without manager registrations")
-		nc := "nc-disabled-" + sfx
-		createNetworkClass(nc, "example_fabric", "example_k8s", false)
-		networkClass := eventuallyReady(
-			"NetworkClass", nc, "True", "ProvisioningDisabled", networkClassDisabledMessage,
-		)
-		managers, _, _ := unstructured.NestedMap(networkClass.Object, "status", "networkManagers")
-		Expect(managers).To(BeEmpty(), "disabled provisioning must not resolve manager roles")
-		networkType, _, _ := unstructured.NestedString(networkClass.Object, "status", "networkType")
-		Expect(networkType).To(BeEmpty(), "disabled provisioning must not resolve a network type")
-		expectNoJobs(networkClass)
-
-		By("the waiting VirtualNetwork proceeds once the NetworkClass is Ready")
-		vn := expectDisabledReady("VirtualNetwork", early, "create_virtual_network", finalizerVirtualNetwork)
-		expectManagers(vn, nil, "")
-		deleteAndWaitGone("VirtualNetwork", early)
 	})
 
 	It("TC-DISABLED-01: VirtualNetwork, Subnet and SecurityGroup "+

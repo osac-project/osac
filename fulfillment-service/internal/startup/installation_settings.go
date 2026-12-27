@@ -28,8 +28,6 @@ import (
 
 // Exact messages of the startup refusals (unified networking design).
 const (
-	ProvisioningChangedMessage = "global.networking.provisioningEnabled cannot change after installation; " +
-		"reinstall to change it"
 	ServicesEnabledMessage = "Enabling BMaaS or CaaS after networking resources exist is not supported in this " +
 		"release; delete every VirtualNetwork or reinstall"
 	ReleaseChangedMessage = "in-place upgrade or downgrade between minor releases is not supported; delete all " +
@@ -38,9 +36,6 @@ const (
 
 // InstallationSettings are the settings of the running fulfillment service that are compared with the stored ones.
 type InstallationSettings struct {
-	// ProvisioningEnabled is global.networking.provisioningEnabled.
-	ProvisioningEnabled bool
-
 	// EnabledServices are the enabled services, for example "vmaas" and "bmaas".
 	EnabledServices []string
 
@@ -57,10 +52,9 @@ type Querier interface {
 }
 
 // CheckInstallationSettings stores the installation settings at the first start and, on later starts, refuses to
-// start on a change that isn't supported: a changed provisioningEnabled, BMaaS or CaaS newly enabled while a
-// VirtualNetwork exists, a different minor release while networking or workload records exist, or an excluded range
-// that overlaps an existing network. It runs in one transaction that holds an exclusive lock on the settings table, so
-// concurrent starts run one after the other.
+// start on a change that isn't supported: BMaaS or CaaS newly enabled while a VirtualNetwork exists, a different minor
+// release while networking or workload records exist, or an excluded range that overlaps an existing network. It runs
+// in one transaction that holds an exclusive lock on the settings table, so concurrent starts run one after the other.
 func CheckInstallationSettings(ctx context.Context, logger *slog.Logger, db Querier,
 	settings InstallationSettings) (err error) {
 	tx, err := db.Begin(ctx)
@@ -79,33 +73,26 @@ func CheckInstallationSettings(ctx context.Context, logger *slog.Logger, db Quer
 	}
 
 	var stored struct {
-		provisioningEnabled bool
-		enabledServices     []string
-		release             string
+		enabledServices []string
+		release         string
 	}
 	err = tx.QueryRow(ctx,
-		`select provisioning_enabled, enabled_services, release from installation_settings where id = 1`,
-	).Scan(&stored.provisioningEnabled, &stored.enabledServices, &stored.release)
+		`select enabled_services, release from installation_settings where id = 1`,
+	).Scan(&stored.enabledServices, &stored.release)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, err = tx.Exec(ctx,
-			`insert into installation_settings (id, provisioning_enabled, enabled_services, release)
-			 values (1, $1, $2, $3)`,
-			settings.ProvisioningEnabled, nonNil(settings.EnabledServices), settings.Release)
+			`insert into installation_settings (id, enabled_services, release) values (1, $1, $2)`,
+			nonNil(settings.EnabledServices), settings.Release)
 		if err != nil {
 			return fmt.Errorf("failed to store the installation settings: %w", err)
 		}
 		logger.InfoContext(ctx, "Stored installation settings",
-			slog.Bool("provisioning_enabled", settings.ProvisioningEnabled),
 			slog.Any("enabled_services", settings.EnabledServices),
 			slog.String("release", settings.Release))
 		return checkExcludedRanges(ctx, tx, settings.ExcludedIPv4CIDRs)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to read the installation settings: %w", err)
-	}
-
-	if stored.provisioningEnabled != settings.ProvisioningEnabled {
-		return errors.New(ProvisioningChangedMessage)
 	}
 
 	newlyEnabled := false
@@ -151,6 +138,52 @@ func CheckInstallationSettings(ctx context.Context, logger *slog.Logger, db Quer
 	return nil
 }
 
+// checkExcludedRanges refuses an excluded range that overlaps, in this order, a VirtualNetwork or an ExternalIPPool. The
+// chart checks the default VirtualNetwork CIDR when it renders. Cluster pod and service networks are internal to a
+// cluster, so an excluded infrastructure range is not compared with them.
+func checkExcludedRanges(ctx context.Context, tx pgx.Tx, excluded []netip.Prefix) error {
+	if len(excluded) == 0 {
+		return nil
+	}
+	queries := []struct {
+		kind  string
+		query string
+	}{
+		{
+			kind: "VirtualNetwork",
+			query: `select id, data->'spec'->>'ipv4_cidr' as cidr from virtual_networks
+				where data->'spec'->>'ipv4_cidr' is not null order by id`,
+		},
+		{
+			kind: "ExternalIPPool",
+			query: `select id, cidr from external_ip_pools,
+				jsonb_array_elements_text(coalesce(data->'spec'->'cidrs', '[]'::jsonb)) as cidr order by id`,
+		},
+	}
+	for _, query := range queries {
+		rows, err := tx.Query(ctx, query.query)
+		if err != nil {
+			return fmt.Errorf("failed to check the excluded ranges: %w", err)
+		}
+		networks, err := pgx.CollectRows(rows, pgx.RowToStructByName[struct{ ID, CIDR string }])
+		if err != nil {
+			return fmt.Errorf("failed to check the excluded ranges: %w", err)
+		}
+		for _, item := range networks {
+			prefix, err := netip.ParsePrefix(item.CIDR)
+			if err != nil {
+				continue
+			}
+			for _, range_ := range excluded {
+				if range_.Overlaps(prefix) {
+					return fmt.Errorf("excludedIpv4Cidrs range %s overlaps %s %s", range_, query.kind, item.ID)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func nonNil(values []string) []string {
 	if values == nil {
 		return []string{}
@@ -179,74 +212,4 @@ func releaseChanged(stored, current string) bool {
 		return false
 	}
 	return storedMatch[1] != currentMatch[1] || storedMatch[2] != currentMatch[2]
-}
-
-// checkExcludedRanges refuses an excluded range that overlaps, in this order, the NetworkClass default VirtualNetwork
-// CIDR, a VirtualNetwork or an ExternalIPPool. Cluster pod and service networks are internal to a cluster, so an
-// excluded infrastructure range is not compared with them.
-func checkExcludedRanges(ctx context.Context, tx pgx.Tx, excluded []netip.Prefix) error {
-	if len(excluded) == 0 {
-		return nil
-	}
-	type target struct {
-		kind  string
-		label string
-		cidr  string
-	}
-	queries := []struct {
-		kind  string
-		query string
-		label func(id, cidr string) string
-	}{
-		{
-			kind:  "the NetworkClass default virtual_network_ipv4_cidr",
-			query: `select id, data->'spec'->'defaults'->>'virtual_network_ipv4_cidr' from network_classes`,
-			label: func(_, cidr string) string { return cidr },
-		},
-		{
-			kind:  "VirtualNetwork",
-			query: `select id, data->'spec'->>'ipv4_cidr' from virtual_networks order by id`,
-			label: func(id, _ string) string { return id },
-		},
-		{
-			kind: "ExternalIPPool",
-			query: `select id, cidr from external_ip_pools,
-				jsonb_array_elements_text(coalesce(data->'spec'->'cidrs', '[]'::jsonb)) as cidr order by id`,
-			label: func(id, _ string) string { return id },
-		},
-	}
-	for _, query := range queries {
-		rows, err := tx.Query(ctx, query.query)
-		if err != nil {
-			return fmt.Errorf("failed to check the excluded ranges: %w", err)
-		}
-		var targets []target
-		for rows.Next() {
-			var id string
-			var cidr *string
-			if err := rows.Scan(&id, &cidr); err != nil {
-				rows.Close()
-				return fmt.Errorf("failed to check the excluded ranges: %w", err)
-			}
-			if cidr != nil {
-				targets = append(targets, target{kind: query.kind, label: query.label(id, *cidr), cidr: *cidr})
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("failed to check the excluded ranges: %w", err)
-		}
-		for _, item := range targets {
-			prefix, err := netip.ParsePrefix(item.cidr)
-			if err != nil {
-				continue
-			}
-			for _, range_ := range excluded {
-				if range_.Overlaps(prefix) {
-					return fmt.Errorf("excludedIpv4Cidrs range %s overlaps %s %s", range_, item.kind, item.label)
-				}
-			}
-		}
-	}
-	return nil
 }

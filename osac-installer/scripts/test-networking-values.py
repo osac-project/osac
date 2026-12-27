@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Render tests for the osac chart's networking values (global.networking).
 
-Covers the values schema, the render-time validation messages, the NetworkClass
-step input, the cudn_evpn registration, the ValidatingAdmissionPolicy, and the
+Covers the values schema, the render-time validation messages, the cudn_evpn
+registration, the ValidatingAdmissionPolicy, and the
 networking values the subcharts receive.
 """
 
@@ -115,8 +115,21 @@ def fulfillment_args(docs: list[dict]) -> list[str]:
     return args
 
 
-def step_input(docs: list[dict]) -> dict:
-    return json.loads(container_env(find(docs, "Job", "create-network-class"))["NETWORK_CLASS_STEP_INPUT"])
+def fulfillment_flag(docs: list[dict], name: str) -> str:
+    """The value of --<name>=, which every fulfillment Deployment carrying it must agree on."""
+    prefix = f"--{name}="
+    values = {arg[len(prefix):] for arg in fulfillment_args(docs) if arg.startswith(prefix)}
+    if len(values) != 1:
+        raise AssertionError(f"expected one value for {prefix}, got {sorted(values)}")
+    return values.pop()
+
+
+def address_plan(docs: list[dict]) -> dict:
+    return json.loads(fulfillment_flag(docs, "networking-address-plan"))
+
+
+def operator_env(docs: list[dict]) -> dict[str, str]:
+    return container_env(find(docs, "Deployment", "osac-operator"))
 
 
 class RenderFailureCase(unittest.TestCase):
@@ -190,12 +203,6 @@ class ManagerRulesTest(RenderFailureCase):
 
 
 class ManagerPairAndPortPairsTest(RenderFailureCase):
-    def test_defaults_use_a_fabric_manager_and_carry_no_pairs(self):
-        inp = step_input(render())
-        self.assertEqual(inp["fabric_manager"], "netris")
-        self.assertEqual(inp["k8s_manager"], "cudn_evpn")
-        self.assertEqual(inp["external_ip_protocol_ports"], [])
-
     def test_a_fabric_manager_is_required(self):
         self.assert_fails(
             "global.networking.fabricManager is required unless the installation is Kubernetes-only",
@@ -301,9 +308,12 @@ class AddressPlanTest(RenderFailureCase):
         ]
         for enabled, k8s_manager, plan in cases:
             with self.subTest(services=enabled, k8s_manager=k8s_manager):
-                inp = step_input(render(services(*enabled), networking(k8sManager=k8s_manager)))
-                self.assertEqual(inp["address_plan"], {"overlay": plan[0], "fabric": plan[1], "lb_vip": plan[2]})
-                self.assertFalse(inp["address_plan_explicit"])
+                docs = render(services(*enabled), networking(k8sManager=k8s_manager))
+                self.assertEqual(address_plan(docs), {"overlay": plan[0], "fabric": plan[1], "lbVip": plan[2]})
+
+    def test_explicit_plan_reaches_fulfillment(self):
+        docs = render(services(True, True, False), self.plan(0.5, 0.25, 0.25))
+        self.assertEqual(address_plan(docs), {"overlay": 0.5, "fabric": 0.25, "lbVip": 0.25})
 
     def test_prefix_limits(self):
         cases = [
@@ -333,11 +343,6 @@ class AddressPlanTest(RenderFailureCase):
             *bmaas_only,
             networking(networkClass={"defaults": {"subnetIPv4CIDR": "10.200.0.0/29"}}),
         )
-
-    def test_explicit_plan_reaches_step(self):
-        inp = step_input(render(self.plan(0.5, 0.25, 0.25)))
-        self.assertEqual(inp["address_plan"], {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25})
-        self.assertTrue(inp["address_plan_explicit"])
 
 
 def vmaas_only() -> dict:
@@ -378,19 +383,15 @@ class KubernetesOnlyProfileTest(RenderFailureCase):
         ]
         self.assertEqual(len(registrations), 1)
 
-    def test_step_input_carries_the_vmaas_only_plan_and_the_default_pairs(self):
-        inp = step_input(render(self.profile()))
-        self.assertEqual(inp["fabric_manager"], "")
-        self.assertEqual(inp["k8s_manager"], "k8s_only")
-        self.assertEqual(inp["external_ip_protocol_ports"], [{"protocol": "TCP", "port": 22}])
-        self.assertEqual(inp["address_plan"], {"overlay": 1, "fabric": 0, "lb_vip": 0})
-        self.assertFalse(inp["address_plan_explicit"])
+    def test_settings_reach_fulfillment_and_the_operator(self):
+        docs = render(self.profile())
+        self.assertEqual(address_plan(docs), {"overlay": 1, "fabric": 0, "lbVip": 0})
+        env = operator_env(docs)
+        self.assertEqual(env.get("OSAC_NETWORKING_FABRIC_MANAGER") or "", "")
+        self.assertEqual(env["OSAC_NETWORKING_K8S_MANAGER"], "k8s_only")
 
-    def test_explicit_pairs_reach_the_step(self):
-        inp = step_input(
-            render(self.profile(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "UDP", "port": 53}]}))
-        )
-        self.assertEqual(inp["external_ip_protocol_ports"], [{"protocol": "UDP", "port": 53}])
+    def test_explicit_pairs_are_accepted(self):
+        render(self.profile(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "UDP", "port": 53}]}))
 
     def test_bmaas_and_caas_are_rejected(self):
         cases = [
@@ -440,6 +441,16 @@ class DefaultsTest(RenderFailureCase):
             "/global/networking/networkClass/defaults/subnetIPv4CIDR", self.defaults(subnetIPv4CIDR="10.200.0.0")
         )
 
+    def test_excluded_ranges_must_not_overlap_the_default_virtual_network(self):
+        render(networking(excludedIpv4Cidrs=["192.0.2.0/24", "10.0.0.0/16"]))
+        result = helm(networking(excludedIpv4Cidrs=["192.0.2.0/24", "10.200.128.0/17"]))
+        self.assertNotEqual(result.returncode, 0, "overlapping excluded range rendered")
+        self.assertIn(
+            f"global.networking.excludedIpv4Cidrs[1] overlaps {DEFAULTS_PATH}.virtualNetworkIPv4CIDR",
+            result.stderr,
+        )
+        self.assertNotIn("10.200.128.0/17", result.stderr)
+
     def test_cidr_error_does_not_log_the_value(self):
         """The canonical-CIDR failure message must not echo the value."""
         # The render error reaches the terminal and the CI logs, so the
@@ -466,6 +477,14 @@ class DefaultsTest(RenderFailureCase):
             with self.subTest(name):
                 self.assert_fails(
                     "/global/networking/networkClass/defaults/ingressRules/0", self.defaults(ingressRules=[rule])
+                )
+
+    def test_rule_cidrs_must_be_canonical(self):
+        for direction in ("ingressRules", "egressRules"):
+            with self.subTest(direction):
+                self.assert_fails(
+                    f"{DEFAULTS_PATH}.{direction}[0].ipv4Cidr must be a canonical IPv4 CIDR",
+                    self.defaults(**{direction: [{"protocol": "PROTOCOL_ALL", "ipv4Cidr": "10.0.0.1/24"}]}),
                 )
 
     def test_port_order(self):
@@ -497,60 +516,44 @@ class DefaultsTest(RenderFailureCase):
             {"aap": {"instanceGroups": {"networkFulfillment": {"enabled": True}}}},
         )
 
+    def test_icmp_default_rule_with_another_fabric_manager_needs_the_setting(self):
+        overrides = (
+            services(False, True, False),
+            self.defaults(ingressRules=[{"protocol": "PROTOCOL_ICMP", "ipv4Cidr": "10.0.0.0/8"}]),
+            {"aap": {"instanceGroups": {"networkFulfillment": {"enabled": True}}}},
+        )
+        values = {"provisioningEnabled": True, "fabricManager": "acme", "k8sManager": ""}
+        self.assert_fails(
+            f"{DEFAULTS_PATH}.ingressRules[0]: PROTOCOL_ICMP needs the security_group_icmp capability; "
+            "set global.networking.securityGroupICMP: true",
+            networking(**values),
+            *overrides,
+        )
+        render(networking(**values, securityGroupICMP=True), *overrides)
+
+    def test_security_group_icmp_cannot_be_true_with_a_k8s_manager(self):
+        self.assert_fails(
+            "global.networking.securityGroupICMP cannot be true with k8sManager cudn_evpn",
+            networking(k8sManager="cudn_evpn", securityGroupICMP=True),
+        )
+
     def test_icmp_default_rule_renders_with_provisioning_disabled(self):
         render(
             networking(provisioningEnabled=False, k8sManager="cudn_evpn"),
             self.defaults(ingressRules=[{"protocol": "PROTOCOL_ICMP", "ipv4Cidr": "10.0.0.0/8"}]),
         )
 
-    def test_step_input(self):
-        docs = render(
-            networking(
-                excludedIpv4Cidrs=["192.0.2.0/24"],
-                networkClass={
-                    "defaults": {
-                        "ingressRules": [
-                            {"protocol": "PROTOCOL_TCP", "ipv4Cidr": "0.0.0.0/0", "portFrom": 22, "portTo": 22}
-                        ]
-                    },
-                    "eastWestCapabilities": {"supportsEastWestEthernet": True},
-                },
-            ),
-        )
-        self.assertEqual(
-            step_input(docs),
-            {
-                "fabric_manager": "netris",
-                "k8s_manager": "cudn_evpn",
-                "external_ip_protocol_ports": [],
-                "defaults": {
-                    "virtual_network_ipv4_cidr": "10.200.0.0/16",
-                    "subnet_ipv4_cidr": "10.200.0.0/20",
-                    "ingress_rules": [
-                        {"protocol": "PROTOCOL_TCP", "ipv4_cidr": "0.0.0.0/0", "port_from": 22, "port_to": 22}
-                    ],
-                    "egress_rules": [{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
-                },
-                "east_west_capabilities": {"supports_east_west_ethernet": True},
-                "address_plan": {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25},
-                "address_plan_explicit": False,
-                "services": {"vmaas": True, "bmaas": True, "caas": True},
-                "excluded_ipv4_cidrs": ["192.0.2.0/24"],
-                "provisioning_enabled": True,
-            },
-        )
-        step_cm = find(docs, "ConfigMap", "network-class-step")
-        self.assertIn("def run(", step_cm["data"]["network-class-step.py"])
+    def test_no_network_class_step_renders(self):
+        for config in ({}, {"service": {"enabled": False}}):
+            with self.subTest(config=config):
+                docs = render(config)
+                kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
+                self.assertNotIn(("Job", "create-network-class"), kinds)
+                self.assertNotIn(("ConfigMap", "network-class-step"), kinds)
 
-    def test_step_input_ignores_the_removed_resolver_setting(self):
-        removed = "CUDN_EVPN_DNS_RESOLVERS"  # removed with the per-resource DNS
-        config = {"aap": {"instanceGroups": {"networkFulfillment": {"config": {removed: "192.0.2.53"}}}}}
-        self.assertEqual(step_input(render(config)), step_input(render()))
-
-    def test_step_absent_without_fulfillment(self):
+    def test_admission_policy_absent_without_fulfillment(self):
         docs = render({"service": {"enabled": False}})
         kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
-        self.assertNotIn(("Job", "create-network-class"), kinds)
         self.assertNotIn(("ValidatingAdmissionPolicy", "osac-osac-managed-resources"), kinds)
 
 
@@ -695,7 +698,6 @@ class ManifestsTest(unittest.TestCase):
         )
         resources = policy["spec"]["matchConstraints"]["resourceRules"][0]["resources"]
         networking_resources = (
-            "networkclasses",
             "externalippools",
             "virtualnetworks",
             "subnets",
@@ -745,10 +747,12 @@ class ManifestsTest(unittest.TestCase):
         self.assertIn('"system:serviceaccount:osac:custom-operator"', identities)
         self.assertIn('"system:serviceaccount:osac:custom-bmf"', identities)
 
-    def test_hub_access_can_manage_network_classes(self):
+    def test_hub_access_has_no_network_class_rules(self):
         docs = render({"hubAccess": {"enabled": True}})
         role = find(docs, "ClusterRole", "osac-hub-access")
-        self.assertIn("networkclasses", role["rules"][0]["resources"])
+        for rule in role["rules"]:
+            self.assertNotIn("networkclasses", rule["resources"])
+            self.assertNotIn("networkclasses/status", rule["resources"])
         self.assertIn("create", role["rules"][0]["verbs"])
 
 
@@ -1102,6 +1106,77 @@ class SubchartPlumbingTest(unittest.TestCase):
                 self.assertIn(f"--networking-provisioning-enabled={value}", args)
                 self.assertIn("--networking-excluded-ipv4-cidrs=192.0.2.0/24,198.51.100.0/24", args)
 
+    def test_settings_reach_fulfillment_and_operator(self):
+        ssh = {"protocol": "PROTOCOL_TCP", "ipv4Cidr": "0.0.0.0/0", "portFrom": 22, "portTo": 22}
+        egress = [{"protocol": "PROTOCOL_ALL", "ipv4Cidr": "0.0.0.0/0"}]
+        for east_west in (True, False):
+            with self.subTest(east_west=east_west):
+                docs = render(
+                    networking(
+                        networkClass={
+                            "defaults": {
+                                "virtualNetworkIPv4CIDR": "10.210.0.0/16",
+                                "subnetIPv4CIDR": "10.210.16.0/20",
+                                "ingressRules": [ssh],
+                            },
+                            "eastWestCapabilities": {"supportsEastWestEthernet": east_west},
+                        },
+                    ),
+                )
+                self.assertEqual(
+                    fulfillment_flag(docs, "networking-default-virtual-network-ipv4-cidr"), "10.210.0.0/16"
+                )
+                self.assertEqual(fulfillment_flag(docs, "networking-default-subnet-ipv4-cidr"), "10.210.16.0/20")
+                self.assertEqual(
+                    json.loads(fulfillment_flag(docs, "networking-default-security-group-rules")),
+                    {"ingressRules": [ssh], "egressRules": egress},
+                )
+                value = str(east_west).lower()
+                self.assertEqual(fulfillment_flag(docs, "networking-east-west-ethernet"), value)
+                env = operator_env(docs)
+                self.assertEqual(env["OSAC_NETWORKING_FABRIC_MANAGER"], "netris")
+                self.assertEqual(env["OSAC_NETWORKING_K8S_MANAGER"], "cudn_evpn")
+                self.assertEqual(env["OSAC_NETWORKING_EAST_WEST_ETHERNET"], value)
+                self.assertEqual(env["OSAC_NETWORKING_DEFAULT_RULES_ICMP"], "false")
+
+    def test_security_group_icmp_is_the_same_in_fulfillment_and_the_operator(self):
+        cases = [
+            ({"k8sManager": "cudn_evpn"}, "false"),
+            ({"k8sManager": ""}, "true"),
+            ({"k8sManager": "", "securityGroupICMP": False}, "false"),
+            (
+                {
+                    "k8sManager": "",
+                    "fabricManager": "agentless_net",
+                    "agentlessNet": {"transitPoolCidr": AGENTLESS_POOL},
+                },
+                "true",
+            ),
+            ({"k8sManager": "", "fabricManager": "acme"}, "false"),
+            ({"k8sManager": "", "fabricManager": "acme", "securityGroupICMP": True}, "true"),
+        ]
+        for values, expected in cases:
+            with self.subTest(values):
+                vmaas = bool(values["k8sManager"])
+                docs = render(services(vmaas, True, False), networking(**values))
+                self.assertEqual(fulfillment_flag(docs, "networking-security-group-icmp"), expected)
+                self.assertEqual(operator_env(docs)["OSAC_NETWORKING_SECURITY_GROUP_ICMP"], expected)
+                self.assertEqual(
+                    fulfillment_flag(docs, "networking-fabric-manager"), values.get("fabricManager", "netris")
+                )
+
+    def test_operator_learns_whether_a_default_rule_is_icmp(self):
+        icmp = {"protocol": "PROTOCOL_ICMP", "ipv4Cidr": "10.0.0.0/8"}
+        for field in ("ingressRules", "egressRules"):
+            with self.subTest(field):
+                docs = render(
+                    services(False, True, False),
+                    networking(k8sManager="", networkClass={"defaults": {field: [icmp]}}),
+                )
+                env = operator_env(docs)
+                self.assertEqual(env["OSAC_NETWORKING_K8S_MANAGER"], "")
+                self.assertEqual(env["OSAC_NETWORKING_DEFAULT_RULES_ICMP"], "true")
+
 
 AGENTLESS_POOL = "100.64.0.0/16"
 
@@ -1112,17 +1187,13 @@ class AgentlessTransitPoolTest(RenderFailureCase):
         values.update(overrides)
         return networking(**values)
 
-    def test_pool_reaches_the_provider_fulfillment_and_network_class_step(self):
+    def test_pool_reaches_the_provider_and_fulfillment(self):
         docs = render(self.agentless(agentlessNet={"transitPoolCidr": AGENTLESS_POOL}))
         config = find(docs, "ConfigMap", "network-fulfillment-ig")
         self.assertEqual(config["data"]["AGENTLESS_NET_TRANSIT_POOL"], AGENTLESS_POOL)
         self.assertIn(
             f"--networking-excluded-ipv4-cidrs={AGENTLESS_POOL}",
             fulfillment_args(docs),
-        )
-        self.assertEqual(
-            step_input(docs)["excluded_ipv4_cidrs"],
-            step_input(render())["excluded_ipv4_cidrs"],
         )
 
     def test_pool_is_absent_for_another_fabric_manager(self):
@@ -1266,18 +1337,18 @@ class NetrisOverlayTest(unittest.TestCase):
 
     def test_overlays_select_the_managers_of_each_service(self):
         cases = {
-            "vmaas-ci": ("cudn_evpn", {"overlay": 0.75, "fabric": 0.25, "lb_vip": 0}),
-            "bmaas-ci": ("", {"overlay": 0, "fabric": 1, "lb_vip": 0}),
-            "full-ci": ("cudn_evpn", {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25}),
+            "vmaas-ci": ("cudn_evpn", {"overlay": 0.75, "fabric": 0.25, "lbVip": 0}),
+            "bmaas-ci": ("", {"overlay": 0, "fabric": 1, "lbVip": 0}),
+            "full-ci": ("cudn_evpn", {"overlay": 0.5, "fabric": 0.25, "lbVip": 0.25}),
         }
         for profile, (k8s_manager, plan) in cases.items():
             with self.subTest(profile):
                 docs = self.overlay_docs(profile)
-                step = step_input(docs)
-                self.assertEqual(step["fabric_manager"], "netris")
-                self.assertEqual(step["k8s_manager"], k8s_manager)
-                self.assertEqual(step["address_plan"], plan)
-                self.assertIs(step["provisioning_enabled"], True)
+                env = operator_env(docs)
+                self.assertEqual(env["OSAC_NETWORKING_FABRIC_MANAGER"], "netris")
+                self.assertEqual(env["OSAC_NETWORKING_K8S_MANAGER"], k8s_manager)
+                self.assertEqual(address_plan(docs), plan)
+                self.assertEqual(fulfillment_flag(docs, "networking-provisioning-enabled"), "true")
                 netris = find(docs, "ConfigMap", "osac-network-fabric-manager-netris")["data"]
                 self.assertEqual(
                     netris["capabilities"],

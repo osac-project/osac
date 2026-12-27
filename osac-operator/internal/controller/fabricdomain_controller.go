@@ -32,12 +32,14 @@ import (
 
 // FabricDomainReconciler runs the Fabric create_fabric_domain and
 // delete_fabric_domain tasks (contract §4.10). It launches only when the
-// NetworkClass enables Ethernet east-west; NetworkClass resolution already
+// installation enables Ethernet east-west; manager resolution already
 // requires the Fabric Manager to declare eastWestEthernet then (contract §4.2).
 type FabricDomainReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
 	NetworkingNamespace string
+	// Managers holds the installation's network manager settings.
+	Managers *ManagerResolver
 	// Recorder emits the FabricDomain Events; nil disables them.
 	Recorder events.EventRecorder
 
@@ -95,11 +97,7 @@ func (r *FabricDomainReconciler) create(ctx context.Context, fd *v1alpha1.Fabric
 		return ctrl.Result{}, store()
 	}
 	if !networktask.Started(fd, networktask.CreateFabricDomain, v1alpha1.NetworkJobManagerFabric) {
-		nc, err := readyNetworkClass(ctx, r.Client, fd.Namespace, r.Engine.ProvisioningEnabled())
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if nc == nil || nc.Spec.EastWestCapabilities == nil || !nc.Spec.EastWestCapabilities.SupportsEastWestEthernet {
+		if !r.Managers.Settings.EastWestEthernet {
 			networktask.SetFailed(fd, msgEastWestNotEnabled)
 			return ctrl.Result{}, nil
 		}

@@ -512,27 +512,6 @@ var _ = Describe("handleCreateNetworkResource", func() {
 			"not_found",
 		),
 	)
-
-	It("Names a missing provider-managed NetworkClass", func() {
-		virtualNetworks := &mockVirtualNetworksClient{
-			createFunc: func(
-				_ context.Context, _ *publicv1.VirtualNetworksCreateRequest, _ ...grpc.CallOption,
-			) (*publicv1.VirtualNetworksCreateResponse, error) {
-				return nil, status.Error(codes.FailedPrecondition, "no NetworkClass is configured")
-			},
-		}
-
-		handler := handleCreateNetworkResource(virtualNetworks, nil, nil)
-		_, _, err := handler(context.Background(), requestWithToken(mockToken), CreateNetworkResourceInput{
-			ResourceType: NetworkResourceTypeVirtualNetwork,
-			Name:         "demo-network",
-			IPv4Cidr:     "10.10.0.0/16",
-		})
-		envelope := decodeToolError(err)
-		Expect(envelope.Category).To(Equal("not_found"))
-		Expect(envelope.GRPCCode).To(Equal("NotFound"))
-		Expect(envelope.Details).To(ContainElement("NetworkClass is not configured"))
-	})
 })
 
 var _ = Describe("handleExposeNetworkResource", func() {

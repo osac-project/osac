@@ -103,7 +103,6 @@ type FunctionBuilder struct {
 type function struct {
 	logger                      *slog.Logger
 	hubCache                    controllers.HubCache
-	networkingHubReader         controllers.NetworkingHubReader
 	networkingCleanup           controllers.WorkloadNetworkingCleanup
 	computeInstancesClient      privatev1.ComputeInstancesClient
 	volumesClient               privatev1.VolumesClient
@@ -184,13 +183,6 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		hubCache:                    b.hubCache,
 		maskCalculator:              masks.NewCalculator().Build(),
 	}
-	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
-	}
 	result = object.run
 	return
 }
@@ -224,16 +216,6 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		computeInstance.GetStatus().SetState(oldComputeInstance.GetStatus().GetState())
 		computeInstance.GetStatus().SetStateTransitionTime(oldComputeInstance.GetStatus().GetStateTransitionTime())
 	}
-	var hubResolutionRetryErr error
-	if reconcileErr != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(reconcileErr, t.setPending, t.setFailed)
-		if handled {
-			if retry {
-				hubResolutionRetryErr = reconcileErr
-			}
-			reconcileErr = nil
-		}
-	}
 	if t.userDataSecretFailed {
 		if !oldComputeInstance.HasStatus() {
 			oldComputeInstance.SetStatus(&privatev1.ComputeInstanceStatus{})
@@ -259,6 +241,10 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 				object.GetStatus().SetHub(failureStatus.GetHub())
 			}
 		}
+	} else if errors.Is(reconcileErr, controllers.ErrHubNotFound) {
+		// The assigned Hub does not exist. Keep the PROVISIONED condition, which
+		// tracks a Volume registration in progress.
+		t.setFailed(reconcileErr)
 	} else if reconcileErr != nil {
 		if secretErr, ok := errors.AsType[*controllers.SSHKeyResolutionError](reconcileErr); ok {
 			if secretErr.Permanent() {
@@ -307,7 +293,7 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 	if updateErr != nil {
 		return updateErr
 	}
-	return hubResolutionRetryErr
+	return nil
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -821,20 +807,6 @@ func (t *task) cleanupAutoExternalIPResources(ctx context.Context) (bool, error)
 
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.computeInstance.GetStatus().GetHub()
-	if len(t.computeInstance.GetSpec().GetNetworkAttachments()) > 0 {
-		if t.r.networkingHubReader == nil {
-			return controllers.ErrCanonicalHubUnavailable
-		}
-		resolution, err := controllers.ResolveResourceNetworkingHub(ctx, t.r.networkingHubReader, t.hubId)
-		if err != nil {
-			return err
-		}
-		t.hubId = resolution.HubID
-		t.hubNamespace = resolution.Namespace
-		t.hubClient = resolution.Client
-		t.r.logger.DebugContext(ctx, "Selected canonical networking hub", slog.String("id", t.hubId))
-		return nil
-	}
 	if t.hubId == "" {
 		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
 		if err != nil {
@@ -934,18 +906,6 @@ func (t *task) setFailed(err error) {
 		privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
 		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		"ValidationFailed",
-		err.Error(),
-	)
-}
-
-func (t *task) setPending(err error) {
-	if !t.computeInstance.HasStatus() {
-		t.computeInstance.SetStatus(&privatev1.ComputeInstanceStatus{})
-	}
-	t.updateCondition(
-		privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-		"ResourcesUnavailable",
 		err.Error(),
 	)
 }

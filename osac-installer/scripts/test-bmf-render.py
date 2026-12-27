@@ -262,7 +262,6 @@ def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
             env = environment(manager)
             for suffix in ("URL", "ISSUER_URL", "CLIENT_ID_FILE", "CLIENT_SECRET_FILE", "CA_FILE"):
                 assert (f"OSAC_SECRET_API_{suffix}" in env) == configured
-            assert env["OSAC_INSTALLATION_API_URL"]["value"] == endpoint
             if configured:
                 assert env["OSAC_SECRET_API_URL"]["value"] == endpoint
             pod_spec = deployment["spec"]["template"]["spec"]
@@ -277,7 +276,7 @@ def check_bmf_ca_bundle_is_opt_in() -> None:
     manager = container(deployment, "manager")
     env = environment(manager)
     pod_spec = deployment["spec"]["template"]["spec"]
-    assert "OSAC_INSTALLATION_API_CA_FILE" not in env
+    assert "OSAC_SECRET_API_CA_FILE" not in env
     assert not any(volume.get("name") == "secret-api-ca" for volume in pod_spec["volumes"])
     assert not any(mount.get("name") == "secret-api-ca" for mount in manager.get("volumeMounts", []))
 
@@ -286,7 +285,7 @@ def check_bmf_ca_bundle_is_opt_in() -> None:
     configured_manager = container(configured_deployment, "manager")
     configured_env = environment(configured_manager)
     configured_pod_spec = configured_deployment["spec"]["template"]["spec"]
-    assert configured_env["OSAC_INSTALLATION_API_CA_FILE"]["value"] == "/etc/osac/secret-api/ca/bundle.pem"
+    assert configured_env["OSAC_SECRET_API_CA_FILE"]["value"] == "/etc/osac/secret-api/ca/bundle.pem"
     volume = next(volume for volume in configured_pod_spec["volumes"] if volume.get("name") == "secret-api-ca")
     assert volume["configMap"]["name"] == "ca-bundle"
     mount = next(mount for mount in configured_manager["volumeMounts"] if mount.get("name") == "secret-api-ca")

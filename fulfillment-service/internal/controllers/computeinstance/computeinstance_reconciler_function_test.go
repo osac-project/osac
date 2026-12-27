@@ -54,6 +54,20 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// staticHubCache is a Hub cache that knows a single Hub.
+type staticHubCache struct {
+	id        string
+	namespace string
+	client    clnt.Client
+}
+
+func (c staticHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if id != c.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: c.namespace, Client: c.client}, nil
+}
+
 const testSSHPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
 var _ = Describe("buildSpec", func() {
@@ -4115,8 +4129,7 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader("test-hub", hubNamespace, fakeClient),
+			hubCache:               staticHubCache{"test-hub", hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4207,8 +4220,7 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader("test-hub", hubNamespace, fakeClient),
+			hubCache:               staticHubCache{"test-hub", hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4290,8 +4302,7 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader("test-hub", hubNamespace, fakeClient),
+			hubCache:               staticHubCache{"test-hub", hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4436,8 +4447,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader(hubID, hubNamespace, fakeClient),
+			hubCache:               staticHubCache{hubID, hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4697,5 +4707,56 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(list.Items).To(HaveLen(1))
 		Expect(list.Items[0].Namespace).To(Equal(hubNamespace))
+	})
+})
+
+var _ = Describe("ComputeInstance assigned to a Hub that does not exist", func() {
+	It("fails the instance once and leaves the volume registration condition alone", func(ctx context.Context) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), "missing-hub").Return(nil, controllers.ErrHubNotFound).Times(2)
+		client := NewMockComputeInstancesClient(ctrl)
+		client.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.ComputeInstancesUpdateRequest,
+				_ ...grpc.CallOption) (*privatev1.ComputeInstancesUpdateResponse, error) {
+				return privatev1.ComputeInstancesUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
+			}).Times(1)
+		f := &function{
+			logger:                 logger,
+			hubCache:               hubCache,
+			computeInstancesClient: client,
+			maskCalculator:         masks.NewCalculator().Build(),
+		}
+		instance := privatev1.ComputeInstance_builder{
+			Id: "compute-instance-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-1",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{Hub: "missing-hub"}.Build(),
+		}.Build()
+		condition := func(kind privatev1.ComputeInstanceConditionType) *privatev1.ComputeInstanceCondition {
+			for _, condition := range instance.GetStatus().GetConditions() {
+				if condition.GetType() == kind {
+					return condition
+				}
+			}
+			return nil
+		}
+
+		Expect(f.run(ctx, instance)).To(MatchError(controllers.ErrHubNotFound))
+		Expect(instance.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
+		applied := condition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(applied.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(applied.GetReason()).To(Equal("ValidationFailed"))
+
+		// A later pass finds a registration in progress. It must send no second Update.
+		pending := &task{computeInstance: instance}
+		pending.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "VolumeRegistrationPending", "")
+		Expect(f.run(ctx, instance)).To(MatchError(controllers.ErrHubNotFound))
+		Expect(condition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED).
+			GetReason()).To(Equal("VolumeRegistrationPending"))
 	})
 })

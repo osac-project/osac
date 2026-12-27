@@ -412,16 +412,7 @@ func lockTenantRowMode(
 		return nil
 	}
 	if err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && (pgErr.Code == pgerrcode.DeadlockDetected ||
-			pgErr.Code == pgerrcode.LockNotAvailable) {
-			return grpcstatus.Error(grpccodes.Aborted, "concurrent modification detected, please retry")
-		}
-		// The caller's context, not the request, ended: a canceled or timed out client sees
-		// the cancellation, not an Internal failure:
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return grpcstatus.FromContextError(err).Err()
-		}
-		return grpcstatus.Errorf(grpccodes.Internal, "failed to lock tenant '%s'", tenant)
+		return lockErrorStatus(err, fmt.Sprintf("failed to lock tenant '%s'", tenant))
 	}
 	if deleting && refuseDeleting {
 		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' is being deleted", tenant)
@@ -1043,4 +1034,19 @@ func quotaSubtreeUsage(usage map[string]map[string]int64, scope string) map[stri
 		}
 	}
 	return result
+}
+
+// lockErrorStatus maps an error from taking a database lock to a gRPC status: lock conflicts are Aborted so the
+// client retries, an ended caller context keeps its own code, and anything else is Internal with the given message.
+func lockErrorStatus(err error, internalMsg string) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && (pgErr.Code == pgerrcode.DeadlockDetected ||
+		pgErr.Code == pgerrcode.LockNotAvailable) {
+		return grpcstatus.Error(grpccodes.Aborted, "concurrent modification detected, please retry")
+	}
+	// The caller's context, not the request, ended: a canceled or timed out client sees
+	// the cancellation, not an Internal failure:
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return grpcstatus.FromContextError(err).Err()
+	}
+	return grpcstatus.Error(grpccodes.Internal, internalMsg)
 }

@@ -23,7 +23,7 @@ var _ = Describe("ClusterOrder name reservations", func() {
 		Expect(err).NotTo(HaveOccurred())
 		tx, err := tm.Begin(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = tx.Exec(ctx, `insert into installation_settings (provisioning_enabled) values (true) on conflict do nothing`)
+		_, err = tx.Exec(ctx, `insert into installation_settings default values on conflict do nothing`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ClusterOrderNameInventory(ctx, tx, false)).To(BeFalse())
 		Expect(ClusterOrderNameInventory(ctx, tx, true)).To(BeTrue())

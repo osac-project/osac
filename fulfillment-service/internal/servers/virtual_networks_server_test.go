@@ -18,21 +18,16 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	grpccodes "google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
-	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("Virtual networks server", func() {
 	BeforeEach(func() {
-		var err error
-
 		// Create a context:
 		ctx = auth.ContextWithSubject(
 			ctx,
@@ -42,30 +37,6 @@ var _ = Describe("Virtual networks server", func() {
 			},
 		)
 
-		// Create the singleton NetworkClass for tests:
-		ncDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-			SetLogger(logger).
-			SetTenancyLogic(tenancy).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-
-		nc := privatev1.NetworkClass_builder{
-			Id:            "default",
-			FabricManager: "ovn-kubernetes",
-			Metadata: privatev1.Metadata_builder{
-				Tenant: testTenant,
-			}.Build(),
-			Spec: privatev1.NetworkClassSpec_builder{AddressPlan: fixtureAddressPlan()}.Build(),
-			Status: privatev1.NetworkClassStatus_builder{
-				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-			}.Build(),
-		}.Build()
-
-		createResponse, err := ncDao.Create().
-			SetObject(nc).
-			Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(createResponse.GetObject().GetId()).To(Equal("default"))
 	})
 
 	Describe("Creation", func() {
@@ -263,34 +234,6 @@ var _ = Describe("Virtual networks server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := getResponse.GetObject()
 			Expect(object.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
-		})
-
-		It("Public Create without network_class when no singleton exists returns InvalidArgument", func() {
-			// Remove the singleton NC that BeforeEach created:
-			ncDao, ncErr := dao.NewGenericDAO[*privatev1.NetworkClass]().
-				SetLogger(logger).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(ncErr).ToNot(HaveOccurred())
-			_, ncErr = ncDao.Delete().SetId("default").Do(ctx)
-			Expect(ncErr).ToNot(HaveOccurred())
-
-			// Attempt public Create without network_class (no singleton is configured):
-			_, err := publicServer.Create(ctx, publicv1.VirtualNetworksCreateRequest_builder{
-				Object: publicv1.VirtualNetwork_builder{
-					Metadata: publicv1.Metadata_builder{
-						Name: "no-default-nc-vn",
-					}.Build(),
-					Spec: publicv1.VirtualNetworkSpec_builder{
-						Ipv4Cidr: new("10.3.0.0/16"),
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).To(HaveOccurred())
-			status, ok := grpcstatus.FromError(err)
-			Expect(ok).To(BeTrue())
-			Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
-			Expect(err.Error()).To(ContainSubstring("no NetworkClass is configured"))
 		})
 	})
 })

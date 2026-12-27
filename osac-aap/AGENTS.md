@@ -28,10 +28,9 @@ Under `collections/ansible_collections/osac/`, `workflows` orchestrates,
 - A template role's `meta/osac.yaml` must match its actual `template_type`; verify the real template before copying fields from another type.
 - `playbook_osac_config_as_code.yml` publishes cluster, compute-instance and
   bare-metal template metadata as ComputeClass-family resources, not network roles.
-- The installer creates NetworkClass resources from configured manager names;
-  role capabilities are informational.
-- Only one NetworkClass may exist per deployment. Adding a backend replaces
-  the configured NetworkClass rather than creating another.
+- The operator resolves the managers from the configured manager names
+  (`global.networking`); role capabilities are informational.
+- A deployment has one Fabric Manager and at most one Kubernetes Manager.
 - Preserve tenant and owner-reference annotations on resources created by playbooks.
 - Reuse service helpers for waits, leases and finalizers. Remote workflows use
   `collections/ansible_collections/osac/service/roles/common/tasks/get_remote_cluster_kubeconfig.yaml`.

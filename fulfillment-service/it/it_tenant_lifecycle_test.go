@@ -637,7 +637,6 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 	})
 
 	It("deletes a tenant with domains configured", func(ctx context.Context) {
-		getOrCreateTenantDefaultNetworkClassFixture(ctx)
 		name := fmt.Sprintf("test-%s", uuid.New())
 		id := createTenant(ctx, tenantsClient, name)
 		virtualNetworksClient := privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
@@ -1428,23 +1427,13 @@ var _ = Describe("Tenant edge cases and resilience", Label("area:core"), func() 
 
 var _ = Describe("Multi-tenant resource isolation", Label("area:core"), func() {
 	var (
-		tenantsClient      privatev1.TenantsClient
-		vnAdminClient      privatev1.VirtualNetworksClient
-		networkClassClient privatev1.NetworkClassesClient
+		tenantsClient privatev1.TenantsClient
+		vnAdminClient privatev1.VirtualNetworksClient
 	)
 
 	BeforeEach(func(ctx context.Context) {
 		tenantsClient = privatev1.NewTenantsClient(tool.InternalView().AdminConn())
 		vnAdminClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
-		networkClassClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
-
-		// The public VirtualNetworks API no longer accepts a network_class, so creation
-		// resolves the deployment singleton. Seed one for the duration of each test.
-		ncResp, err := sharedNetworkClass(ctx, networkClassClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassID := ncResp.GetObject().GetId()
-		waitForNetworkClassReady(ctx, networkClassClient, networkClassID)
-		// The NetworkClass is the installer's deployment singleton: the spec never deletes it.
 	})
 
 	It("Resources created by tenant-A are not visible to tenant-B", func(ctx context.Context) {

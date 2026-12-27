@@ -160,11 +160,11 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 	It("launches the golden inputs and accepts the golden results of every networking task family", func() {
 		h := newNetHarness(true)
 		g := newWireGolden(h.ns)
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		ns := h.ns
-		vns := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns}
+		vns := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns, Managers: h.managers}
 		subnets := &SubnetReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns}
-		pools := &ExternalIPPoolReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns}
+		pools := &ExternalIPPoolReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns, Managers: h.managers}
 		eips := &ExternalIPReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns}
 		eipas := &ExternalIPAttachmentReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns}
 		attachments := &NetworkAttachmentReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: ns}

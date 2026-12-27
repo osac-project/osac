@@ -77,7 +77,6 @@ type PrivateBareMetalInstancesServer struct {
 	instanceTypesDao        *dao.GenericDAO[*privatev1.BareMetalInstanceType]
 	subnetsDao              *dao.GenericDAO[*privatev1.Subnet]
 	virtualNetworksDao      *dao.GenericDAO[*privatev1.VirtualNetwork]
-	networkClassesDao       *dao.GenericDAO[*privatev1.NetworkClass]
 	securityGroupsDao       *dao.GenericDAO[*privatev1.SecurityGroup]
 	clustersDao             *dao.GenericDAO[*privatev1.Cluster]
 	diskImagesDao           *dao.GenericDAO[*privatev1.DiskImage]
@@ -189,15 +188,6 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		return
 	}
 
-	networkClassesDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-		SetLogger(b.logger).
-		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer).
-		Build()
-	if err != nil {
-		return
-	}
-
 	securityGroupsDao, err := dao.NewGenericDAO[*privatev1.SecurityGroup]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
@@ -285,7 +275,6 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		instanceTypesDao:        instanceTypesDao,
 		subnetsDao:              subnetsDao,
 		virtualNetworksDao:      virtualNetworksDao,
-		networkClassesDao:       networkClassesDao,
 		securityGroupsDao:       securityGroupsDao,
 		clustersDao:             clustersDao,
 		diskImagesDao:           diskImagesDao,
@@ -394,7 +383,6 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		return
 	}
 	normalizeSoleBareMetalAttachmentPrimary(candidate.GetSpec().GetNetworkAttachments())
-	hubReferences := make([]networkingHubReference, 0, len(candidate.GetSpec().GetNetworkAttachments())*2)
 	for i, attachment := range candidate.GetSpec().GetNetworkAttachments() {
 		source := fmt.Sprintf(" in spec.network_attachments[%d]", i)
 		subnet, resolveErr := resolveNetworkingReference(ctx, s.subnetsDao, candidate.GetMetadata(), attachment.GetSubnet(), "subnet", grpccodes.InvalidArgument, true)
@@ -404,23 +392,7 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		if err = validateResolvedSubnetReady(subnet, refKey(attachment.GetSubnet()), source); err != nil {
 			return
 		}
-		hubReferences = append(hubReferences, networkingHubReference{
-			resourceType: "Subnet",
-			id:           subnet.GetId(),
-			hubID:        subnet.GetStatus().GetHub(),
-		})
-		groupReferences, groupErr := s.validateAttachmentSecurityGroups(ctx, candidate, attachment, subnet, source)
-		if groupErr != nil {
-			return nil, groupErr
-		}
-		hubReferences = append(hubReferences, groupReferences...)
-	}
-	if len(hubReferences) > 0 {
-		canonicalHubID, resolveErr := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		if err = validateNetworkingHubReferences(canonicalHubID, hubReferences...); err != nil {
+		if err = s.validateAttachmentSecurityGroups(ctx, candidate, attachment, subnet, source); err != nil {
 			return
 		}
 	}
@@ -489,32 +461,26 @@ func (s *PrivateBareMetalInstancesServer) lockCaaSWorkerClusterForCreate(
 }
 
 // validateAttachmentSecurityGroups resolves and validates the SecurityGroups of
-// one BareMetalInstance network attachment, including their networking Hub.
+// one BareMetalInstance network attachment.
 func (s *PrivateBareMetalInstancesServer) validateAttachmentSecurityGroups(
 	ctx context.Context, candidate *privatev1.BareMetalInstance,
 	attachment *privatev1.BareMetalNetworkAttachment, subnet *privatev1.Subnet, source string,
-) ([]networkingHubReference, error) {
-	references := make([]networkingHubReference, 0, len(attachment.GetSecurityGroups()))
+) error {
 	for _, ref := range attachment.GetSecurityGroups() {
 		group, err := resolveNetworkingReference(ctx, s.securityGroupsDao, candidate.GetMetadata(), ref,
 			"security group", grpccodes.InvalidArgument, true)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err = validateResolvedSecurityGroup(group, refKey(ref), source,
 			refKey(subnet.GetSpec().GetVirtualNetwork())); err != nil {
-			return nil, err
+			return err
 		}
 		if err = validateAutomaticClusterSecurityGroupAttachment(ctx, candidate, group); err != nil {
-			return nil, err
+			return err
 		}
-		references = append(references, networkingHubReference{
-			resourceType: "SecurityGroup",
-			id:           group.GetId(),
-			hubID:        group.GetStatus().GetHub(),
-		})
 	}
-	return references, nil
+	return nil
 }
 
 // validateAutomaticClusterSecurityGroupAttachment refuses to attach a Cluster's

@@ -13,7 +13,7 @@ specific language governing permissions and limitations under the License.
 
 {{/*
 osac-installer's hook Jobs that run as this ServiceAccount (create-hub,
-create-network-class, register-local-storage, seed-cluster-versions) pin
+register-local-storage, seed-cluster-versions) pin
 runAsUser/fsGroup to a fixed non-root UID, because their image
 (quay.io/openshift/origin-cli) has no non-root USER of its own. On OpenShift,
 restricted-v2 SCC only allows UIDs from the namespace-allocated range, so this

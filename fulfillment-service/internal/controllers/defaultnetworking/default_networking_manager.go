@@ -12,7 +12,7 @@ language governing permissions and limitations under the License.
 */
 
 // Package defaultnetworking owns the asynchronous lifecycle of the networking
-// resources that are created from NetworkClass.spec.defaults.
+// resources that are created from the networking settings defaults.
 package defaultnetworking
 
 import (
@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -52,10 +53,6 @@ var (
 	// still ensured; the controller retries later.
 	ErrNoReadyPool = errors.New("no READY IPv4 ExternalIPPool")
 )
-
-type networkClassesReader interface {
-	List(context.Context, *privatev1.NetworkClassesListRequest, ...grpc.CallOption) (*privatev1.NetworkClassesListResponse, error)
-}
 
 type virtualNetworksClient interface {
 	List(context.Context, *privatev1.VirtualNetworksListRequest, ...grpc.CallOption) (*privatev1.VirtualNetworksListResponse, error)
@@ -93,7 +90,7 @@ type natGatewaysClient interface {
 
 // Manager is the controller-owned default-networking lifecycle.
 type Manager interface {
-	Ensure(context.Context, string) (*privatev1.NetworkDefaults, error)
+	Ensure(context.Context, string) error
 	Delete(context.Context, string) error
 }
 
@@ -102,6 +99,7 @@ type ManagerBuilder struct {
 	logger              *slog.Logger
 	connection          *grpc.ClientConn
 	provisioningEnabled *bool
+	settings            *networkingsettings.Settings
 }
 
 // NewManager creates a builder for the shared default-networking manager.
@@ -128,6 +126,13 @@ func (b *ManagerBuilder) SetProvisioningEnabled(value bool) *ManagerBuilder {
 	return b
 }
 
+// SetSettings sets the networking settings whose defaults the manager creates for each tenant. The default is
+// networkingsettings.Default().
+func (b *ManagerBuilder) SetSettings(value networkingsettings.Settings) *ManagerBuilder {
+	b.settings = &value
+	return b
+}
+
 // Build creates a manager backed by the private fulfillment API.
 func (b *ManagerBuilder) Build() (Manager, error) {
 	if b.logger == nil {
@@ -140,10 +145,14 @@ func (b *ManagerBuilder) Build() (Manager, error) {
 	if b.provisioningEnabled != nil {
 		provisioningEnabled = *b.provisioningEnabled
 	}
+	settings := networkingsettings.Default()
+	if b.settings != nil {
+		settings = *b.settings
+	}
 	return &manager{
 		provisioningEnabled: provisioningEnabled,
 		logger:              b.logger,
-		networkClasses:      privatev1.NewNetworkClassesClient(b.connection),
+		defaults:            settings.Defaults,
 		virtualNetworks:     privatev1.NewVirtualNetworksClient(b.connection),
 		subnets:             privatev1.NewSubnetsClient(b.connection),
 		securityGroups:      privatev1.NewSecurityGroupsClient(b.connection),
@@ -156,7 +165,7 @@ func (b *ManagerBuilder) Build() (Manager, error) {
 type manager struct {
 	provisioningEnabled bool
 	logger              *slog.Logger
-	networkClasses      networkClassesReader
+	defaults            networkingsettings.Defaults
 	virtualNetworks     virtualNetworksClient
 	subnets             subnetsClient
 	securityGroups      securityGroupsClient
@@ -166,7 +175,7 @@ type manager struct {
 }
 
 // Ensure creates the default resources of a tenant from the defaults of the
-// NetworkClass and returns those defaults. With provider networking enabled it
+// networking settings. With provider networking enabled it
 // creates the VirtualNetwork and the ExternalIP default-nat first, then the
 // Subnet default-ipv4 and the SecurityGroup default once the VirtualNetwork is
 // READY, then the NATGateway default once the VirtualNetwork is READY and the
@@ -174,26 +183,14 @@ type manager struct {
 // ExternalIP and no NATGateway. Every step is idempotent, so reconciliation can
 // resume after any failure. The creates lock the Tenant record and fail while
 // the tenant is being deleted.
-func (m *manager) Ensure(ctx context.Context, tenantName string) (*privatev1.NetworkDefaults, error) {
+func (m *manager) Ensure(ctx context.Context, tenantName string) error {
 	if tenantName == "system" || tenantName == "shared" {
-		return nil, nil
+		return nil
 	}
 
-	networkClass, err := m.findNetworkClass(ctx)
+	vn, err := m.ensureVirtualNetwork(ctx, tenantName)
 	if err != nil {
-		return nil, err
-	}
-	if networkClass == nil || networkClass.GetSpec().GetDefaults() == nil {
-		return nil, nil
-	}
-	defaults := networkClass.GetSpec().GetDefaults()
-	if networkClass.GetStatus().GetState() != privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY ||
-		networkClass.GetMetadata().HasDeletionTimestamp() {
-		return defaults, nil
-	}
-	vn, err := m.ensureVirtualNetwork(ctx, tenantName, defaults)
-	if err != nil {
-		return nil, fmt.Errorf("failed to ensure default VirtualNetwork: %w", err)
+		return fmt.Errorf("failed to ensure default VirtualNetwork: %w", err)
 	}
 	var externalIP *privatev1.ExternalIP
 	var waitErr error
@@ -201,30 +198,31 @@ func (m *manager) Ensure(ctx context.Context, tenantName string) (*privatev1.Net
 		externalIP, err = m.ensureExternalIP(ctx, tenantName)
 		switch {
 		case errors.Is(err, ErrNoPoolCapacity):
-			return defaults, err
+			return err
 		case errors.Is(err, ErrNoReadyPool):
 			waitErr = err
 		case err != nil:
-			return nil, fmt.Errorf("failed to ensure default ExternalIP: %w", err)
+			return fmt.Errorf("failed to ensure default ExternalIP: %w", err)
 		}
 	}
 	if vn.GetStatus().GetState() != privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY {
-		return defaults, waitErr
+		return waitErr
 	}
 
-	if _, err := m.ensureSubnet(ctx, tenantName, vn.GetId(), defaults.GetSubnetIpv4Cidr(), "default-ipv4"); err != nil {
-		return nil, fmt.Errorf("failed to ensure default IPv4 Subnet: %w", err)
+	if _, err := m.ensureSubnet(ctx, tenantName, vn.GetId(), m.defaults.SubnetIPv4CIDR.String(),
+		"default-ipv4"); err != nil {
+		return fmt.Errorf("failed to ensure default IPv4 Subnet: %w", err)
 	}
-	if _, err := m.ensureSecurityGroup(ctx, tenantName, vn.GetId(), defaults); err != nil {
-		return nil, fmt.Errorf("failed to ensure default SecurityGroup: %w", err)
+	if _, err := m.ensureSecurityGroup(ctx, tenantName, vn.GetId()); err != nil {
+		return fmt.Errorf("failed to ensure default SecurityGroup: %w", err)
 	}
 	if externalIP != nil &&
 		externalIP.GetStatus().GetState() == privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED {
 		if err := m.ensureNATGateway(ctx, tenantName, vn.GetId(), externalIP.GetId()); err != nil {
-			return nil, fmt.Errorf("failed to ensure default NATGateway: %w", err)
+			return fmt.Errorf("failed to ensure default NATGateway: %w", err)
 		}
 	}
-	return defaults, waitErr
+	return waitErr
 }
 
 func listExistingAfterAlreadyExists[T any](resourceName string, list func() ([]*T, error)) (*T, error) {
@@ -238,26 +236,7 @@ func listExistingAfterAlreadyExists[T any](resourceName string, list func() ([]*
 	return items[0], nil
 }
 
-func (m *manager) findNetworkClass(ctx context.Context) (*privatev1.NetworkClass, error) {
-	filter := "!has(this.metadata.deletion_timestamp)"
-	response, err := m.networkClasses.List(ctx, privatev1.NetworkClassesListRequest_builder{
-		Filter: &filter,
-		Limit:  new(int32(2)),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list active NetworkClasses: %w", err)
-	}
-	if response.GetTotal() > 1 || len(response.GetItems()) > 1 {
-		return nil, errors.New("multiple active NetworkClasses are configured")
-	}
-	if len(response.GetItems()) == 0 {
-		return nil, nil
-	}
-	return response.GetItems()[0], nil
-}
-
-func (m *manager) ensureVirtualNetwork(ctx context.Context, tenantName string,
-	defaults *privatev1.NetworkDefaults) (*privatev1.VirtualNetwork, error) {
+func (m *manager) ensureVirtualNetwork(ctx context.Context, tenantName string) (*privatev1.VirtualNetwork, error) {
 	filter := resourceFilter(tenantName, defaultResourceName)
 	response, err := m.virtualNetworks.List(ctx, privatev1.VirtualNetworksListRequest_builder{Filter: &filter}.Build())
 	if err != nil {
@@ -273,7 +252,7 @@ func (m *manager) ensureVirtualNetwork(ctx context.Context, tenantName string,
 			Labels: map[string]string{defaultLabel: "true"},
 		}.Build(),
 		Spec: privatev1.VirtualNetworkSpec_builder{
-			Ipv4Cidr: new(defaults.GetVirtualNetworkIpv4Cidr()),
+			Ipv4Cidr: new(m.defaults.VirtualNetworkIPv4CIDR.String()),
 		}.Build(),
 	}.Build()
 	m.logger.InfoContext(ctx, "CreatingDefaultNetworking",
@@ -336,8 +315,8 @@ func (m *manager) ensureSubnet(ctx context.Context, tenantName, virtualNetworkID
 	return created.GetObject(), nil
 }
 
-func (m *manager) ensureSecurityGroup(ctx context.Context, tenantName, virtualNetworkID string,
-	defaults *privatev1.NetworkDefaults) (*privatev1.SecurityGroup, error) {
+func (m *manager) ensureSecurityGroup(ctx context.Context, tenantName, virtualNetworkID string) (
+	*privatev1.SecurityGroup, error) {
 	filter := resourceFilter(tenantName, defaultResourceName)
 	response, err := m.securityGroups.List(ctx, privatev1.SecurityGroupsListRequest_builder{Filter: &filter}.Build())
 	if err != nil {
@@ -354,8 +333,8 @@ func (m *manager) ensureSecurityGroup(ctx context.Context, tenantName, virtualNe
 		}.Build(),
 		Spec: privatev1.SecurityGroupSpec_builder{
 			VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
-			Ingress:        defaults.GetIngressRules(),
-			Egress:         defaults.GetEgressRules(),
+			Ingress:        m.defaults.IngressRules,
+			Egress:         m.defaults.EgressRules,
 		}.Build(),
 	}.Build()
 	created, err := m.securityGroups.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{Object: object}.Build())

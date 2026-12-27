@@ -68,7 +68,7 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "are
 			"the operator phase of the SUITE=fulfillment target deploys global.networking.provisioningEnabled=false")
 	})
 
-	It("TC-OP-01 makes the installer's NetworkClass READY without resolving the registrations", func(ctx context.Context) {
+	It("TC-OP-01 renders the network manager registrations of the profile", func(ctx context.Context) {
 		By("checking the Fabric Manager registration that the osac chart renders for the profile")
 		netris := &corev1.ConfigMap{}
 		Expect(tool.KubeClient().Get(ctx, crclient.ObjectKey{
@@ -92,50 +92,10 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "are
 		Expect(cudn.Labels).To(HaveKeyWithValue("osac.openshift.io/network-k8s-manager", "true"))
 		Expect(cudn.Data["name"]).To(Equal("cudn_evpn"))
 		Expect(cudn.Data).ToNot(HaveKey("capabilities"))
-
-		nc := ndSingletonNetworkClass(ctx, c)
-		By(fmt.Sprintf("waiting for the operator to make the NetworkClass CR of %s Ready", nc.GetId()))
-		Eventually(func(g Gomega) {
-			list := &osacv1alpha1.NetworkClassList{}
-			g.Expect(tool.KubeClient().List(ctx, list, crclient.InNamespace(hubNamespace),
-				crclient.MatchingLabels{labels.NetworkClassUuid: nc.GetId()})).To(Succeed())
-			g.Expect(list.Items).To(HaveLen(1), "NetworkClass CR of %s", nc.GetId())
-			status := list.Items[0].Status
-			fmt.Fprintf(GinkgoWriter, "NetworkClass CR status: %+v\n", status)
-			ready := meta.FindStatusCondition(status.Conditions, osacv1alpha1.NetworkConditionReady)
-			g.Expect(ready).ToNot(BeNil())
-			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "Ready: %+v", ready)
-			// Provider networking disabled: the operator does not read the registrations.
-			g.Expect(ready.Reason).To(Equal(osacv1alpha1.ReasonProvisioningDisabled), "Ready: %+v", ready)
-			g.Expect(status.NetworkManagers).To(BeNil())
-			g.Expect(string(status.NetworkType)).To(BeEmpty())
-		}, opTimeout, time.Second).Should(Succeed())
-
-		By("waiting for the feedback controller to report READY in the fulfillment record")
-		Eventually(func(g Gomega) {
-			response, err := c.networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{
-				Id: nc.GetId(),
-			}.Build())
-			g.Expect(err).ToNot(HaveOccurred())
-			status := response.GetObject().GetStatus()
-			g.Expect(status.GetState()).To(Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY),
-				"NetworkClass: %s", ndText(response.GetObject()))
-			g.Expect(status.GetNetworkManagers().GetFabric().GetName()).To(BeEmpty(),
-				"NetworkClass: %s", ndText(response.GetObject()))
-			g.Expect(status.GetNetworkType()).To(BeEmpty())
-			// Disabled: the registrations are not read, so no capability is recorded.
-			g.Expect(status.HasSecurityGroupIcmp()).To(BeFalse(), "NetworkClass: %s", ndText(response.GetObject()))
-		}, opTimeout, time.Second).Should(Succeed())
-		response, err := c.networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: nc.GetId()}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		ndLog("Resolved NetworkClass", response.GetObject())
 	})
 
 	It("TC-OP-02 makes VirtualNetwork, Subnet and SecurityGroup READY without a job and deletes them",
 		func(ctx context.Context) {
-			By("waiting for the operator to make the NetworkClass READY: VirtualNetwork creates need it")
-			waitForNetworkClassReady(ctx, c.networkClasses, ndSingletonNetworkClass(ctx, c).GetId())
-
 			cidr := ndVirtualNetworkCIDR()
 			base := netip.MustParsePrefix(cidr).Addr()
 
@@ -339,9 +299,6 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "are
 
 	It("TC-OP-03 makes an ExternalIPPool READY without a job, rejects ExternalIP creates and deletes the pool",
 		func(ctx context.Context) {
-			By("waiting for the operator to make the NetworkClass READY: ExternalIPPool creates need it")
-			waitForNetworkClassReady(ctx, c.networkClasses, ndSingletonNetworkClass(ctx, c).GetId())
-
 			pool := ndCreatePool(ctx, c, ndPoolBase()+"/28")
 			poolID := pool.GetId()
 

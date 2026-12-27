@@ -159,7 +159,7 @@ var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.ComputeInstanceDeletePlaybook, pods)
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(networkClass, environment),
+			"profile":     fixtures.ConsumerProfileName(managers, environment),
 			"scenario_id": "vmaas-lifecycle",
 			"entrypoints": []string{
 				"apply_network_attachment", "delete_network_attachment",
@@ -168,7 +168,7 @@ var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 			"compute_instance_id": instance.GetId(),
 			"network_attachment":  attachment.GetName(),
 			"internal_ip":         internalIP,
-			"fabric":              networkClass.Spec.FabricManager,
+			"fabric":              managers.Fabric,
 		})
 	}, SpecTimeout(40*time.Minute))
 })

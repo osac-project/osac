@@ -1033,7 +1033,7 @@ manager registrations automatically. Set
 registrations; do not add duplicate Netris or CUDN EVPN entries there.
 Configure Netris coordinates and credentials in
 `aap.instanceGroups.networkFulfillment.config` and `.secret`.
-The old expert NetworkClass block and `k8s_only` selection do not apply to
+The old expert `networkClass` block and `k8s_only` selection do not apply to
 `0.6.0`. Networking selection and the provider-provisioning switch are fixed
 at the first installation; a successful Helm render does not verify the fabric.
 
@@ -1661,19 +1661,20 @@ customer install guide's [supported upgrade
 scope](customer-install-guide.md#444-settings-fixed-at-installation). For these
 upgrades, preserve the existing `global.networking.provisioningEnabled`,
 `global.networking.fabricManager`, `global.networking.k8sManager`,
-`global.services.*`, `global.quota.enabled`, and NetworkClass settings in
+`global.services.*`, `global.quota.enabled`, and `networkClass` settings in
 `my-values.yaml`. Set `global.quota.enabled=true` to keep quota enforcement on
 after an upgrade.
-`provisioningEnabled` cannot change after installation; changing it prevents
-the Fulfillment Service from starting. The `create-network-class` hook rejects
-changed manager selections or NetworkClass defaults, capabilities, or address
-plan. A service-toggle change can also fail the check if it changes the derived
-address plan or violates a service constraint. Before upgrading, compare the
-stored NetworkClass with the networking values in
-`my-values.yaml`; see the customer install guide's
-[NetworkClass check](customer-install-guide.md#446-checking-the-networkclass).
+`provisioningEnabled` cannot change after installation; nothing refuses the
+change, so keep the value from the first install. The operator refuses to
+start when
+`fabricManager` or `k8sManager` differ from the managers that existing
+VirtualNetworks or ExternalIPPools recorded. A service-toggle change can also
+fail the check if it changes the derived address plan or violates a service
+constraint. Before upgrading, compare the networking values in
+`my-values.yaml` with the ones in force; see the customer install guide's
+[networking check](customer-install-guide.md#446-checking-the-networking-setup).
 Use the remote workload kubeconfig values from the customer install guide as
-well; they are separate from the NetworkClass settings. The Secret must exist
+well; they are separate from the `networkClass` settings. The Secret must exist
 in the OSAC namespace before `helm upgrade --install osac`. For production,
 keep `lvms.enabled: false` in the phase-2 `my-values.yaml`, including when the
 workload cluster uses LVMS.

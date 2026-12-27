@@ -6,7 +6,8 @@ One ordered module, four phases:
 - C (test_09..13): NATGateway egress and ExternalIP ingress for two tenants. Normal E2E preflights the
   lab-host route to the pool; conformance relies on the actual ExternalIP SSH probes. test_12b..12d bill an
   ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter. They
-  mostly wait for heartbeats, so two run beside another test (`netris_billing`): 12d beside 12, 12c beside 12b.
+  mostly wait for heartbeats, so they run beside other tests (`netris_billing`): 12d and 12b from test_09 on, 12c
+  beside 12.
 - D (test_14): one teardown test, ordered stages, that must leave nothing behind.
 
 Setup runs the independent resources at the same time (`stack.run_parallel`), but a child never starts
@@ -594,12 +595,10 @@ def _teardown_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_clien
     )
 
 
-# The most ExternalIPs the tests hold at once. test_09 holds the tenant1 NAT address; test_10 adds a manual one,
-# which test_11 releases; test_12 adds an automatic one and the NATGateway billing beside it another: 3. The two
-# ExternalIP billing tests add one each: 3. test_13 holds the tenant1 and tenant2 NAT addresses and tenant2's
-# attached one: 3. Tenant default ExternalIPs share this small pool (a /29 has six addresses), so nothing runs
-# beside test_13, and only one billing test runs beside test_12.
-_EXTERNAL_IP_PEAK = 3
+# The most ExternalIPs the tests hold at once, in test_12: the tenant1 NAT address of test_09, the automatic one, and
+# one of each of the three billing checks beside it. Tenant default ExternalIPs share the pool, so it must have more
+# addresses than this: a /29 (six) is too small.
+_EXTERNAL_IP_PEAK = 5
 
 
 def _delete_ingress_records(external: dict[str, Any], k8s_hub_client: K8sClient, errors: list[str] | None) -> None:
@@ -1795,8 +1794,12 @@ class TestVmaasNetworking:
         net_test_run_id: str,
         netris_vm_network: dict[str, Any],
         netris_external_path: dict[str, Any],
+        netris_billing: BackgroundJobs,
     ) -> None:
         """A NATGateway on the tenant1 VirtualNetwork gives its VM internet egress, and none exists without it."""
+        # These two use none of the VMs the next tests check; test_12d and test_12b read the results.
+        netris_billing.start(_BILL_NAT_GATEWAY)
+        netris_billing.start(_BILL_EXTERNAL_IP_DELETION)
         _assert_no_egress_without_nat(netris_vm_network, netris_vm_network["vm_a1"], "tenant1")
         _create_nat(
             client=grpc,
@@ -1916,7 +1919,8 @@ class TestVmaasNetworking:
         default_disk_image: str,
         default_storage_tier: str,
     ) -> None:
-        netris_billing.start(_BILL_NAT_GATEWAY)  # test_12d reads the result
+        # Attaches to vm_a1 and vm_a2, so only after test_11 is done with them; test_12c reads the result.
+        netris_billing.start(_BILL_EXTERNAL_IP_REATTACH)
         _assert_auto_external_ip_lifecycle(
             tenant=netris_vm_network,
             network=netris_vm_network["network_a"],
@@ -1940,7 +1944,6 @@ class TestVmaasNetworking:
 
     @pytest.mark.conformance_non_blocking
     def test_12b_external_ip_bills_allocation_through_deletion(self, netris_billing: BackgroundJobs) -> None:
-        netris_billing.start(_BILL_EXTERNAL_IP_REATTACH)  # test_12c reads the result
         netris_billing.result(_BILL_EXTERNAL_IP_DELETION)
 
     @pytest.mark.conformance_non_blocking

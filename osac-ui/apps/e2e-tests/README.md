@@ -469,6 +469,19 @@ run if credential setup fails.
 
 ### VM happy flow
 
-`vmaas_full_happy_basic` (included in `vmaas_all`) compares the UI-created VM
-with the CLI on the list and details pages. It checks the internal IPv4 on
-details and any assigned external IPv4 on both pages.
+`vmaas_full_happy_basic` (included in `vmaas_all`) runs VM-01 and VM-02 on one
+UI-created VM. It compares the list and details with the CLI, checks the internal
+IPv4 and any assigned external IPv4, then runs `whoami` over SSH through
+`virtctl port-forward`. Login works without an external IP.
+
+The [runner image](container/README.md) includes `oc`, `virtctl`, `ssh` and
+`ssh-keygen`. Use TLS-verified kubeconfigs:
+
+- `OSAC_VM_KUBECONFIG`: required for KubeVirt VM port forwarding.
+- `OSAC_HUB_KUBECONFIG`: needed only if a separate context must list
+  ComputeInstances in `osac`.
+- `OSAC_VM_SSH_USER`: guest account (default `fedora`).
+
+SSH uses the CLI-registered key and pins the first host key across login retries.
+The private key stays beside the tenant credentials until the final creation
+attempt finishes. Tenant cleanup also removes it.

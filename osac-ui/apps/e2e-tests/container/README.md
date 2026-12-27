@@ -13,12 +13,15 @@ scripts:
 
 The image is based on UBI 9 with Node.js
 (`registry.access.redhat.com/ubi9/nodejs-22-minimal`) and adds pnpm, Chromium and its
-system libraries, and `oc`. The matching `osac` CLI is mounted at runtime.
+system libraries, `oc`, `virtctl` and OpenSSH. Mount the matching `osac` CLI at runtime.
 UBI 9 repositories have no Xvfb,
 so the image runs headless only; `--headed` stops with `Xvfb is missing`. The
 host needs podman, git, tar, python3, and oc for the examples below,
 a kubeconfig that can read the `osac` namespace, and network access to the
-OSAC UI and Fulfillment API routes.
+OSAC UI and Fulfillment API routes. The [VM happy flow](../README.md#vm-happy-flow)
+also needs Kubernetes API access. The examples use one TLS-verified context
+for route discovery, ComputeInstance lookup in `osac` and VM port forwarding.
+For a separate hub, mount its kubeconfig read-only and set `OSAC_HUB_KUBECONFIG`.
 
 ## Build
 
@@ -95,7 +98,7 @@ unset p
 mkdir -p test-output
 container_kubeconfig=$(mktemp "$secret_dir/kubeconfig.XXXXXXXX")
 if ! KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" \
-  oc config view --raw --flatten > "$container_kubeconfig"; then
+  oc config view --raw --minify --flatten > "$container_kubeconfig"; then
   rm -f -- "$container_kubeconfig"
   echo 'Could not flatten the kubeconfig.' >&2
 else
@@ -109,6 +112,7 @@ else
     -v "$tenant_credentials_dir":/work/tenant-credentials:Z \
     -v ./test-output:/tmp/test-output:Z \
     -e KUBECONFIG=/work/kubeconfig \
+    -e OSAC_VM_KUBECONFIG=/work/kubeconfig \
     osac-ui-e2e \
     --tag=vmaas_full_happy_basic \
     --ignore-tls \
@@ -122,9 +126,8 @@ fi
   so a kubeconfig readable only by you can be read. Group 0 gives write access
   to the checkout in the image. `run-ui-e2e.sh` refuses credentialed runs as
   root.
-- The kubeconfig is flattened using `oc` on the host into a separate file so
-  that `:Z` relabels it, not the original. This merges multiple `KUBECONFIG`
-  files and embeds referenced certificates and keys. The output contains
+- `oc` copies only the current context into a private file for `:Z` relabeling
+  and embeds referenced certificates and keys. The output contains
   credentials; keep it private and remove it when no longer needed. External
   authentication helpers or token files, if used, must still be available inside
   the container.
@@ -135,10 +138,8 @@ fi
   old and proposed credentials; either may be active. Recover or delete only
   the test tenant before removing the directory. A successful tenant
   deletion removes both files; remove the empty directory afterward.
-- `run-ui-e2e.sh` reads the `osac-ui` and `fulfillment-api` routes with the
-  kubeconfig. To run without one, see
-  [Without a kubeconfig](#without-a-kubeconfig).
-- `--ignore-tls` accepts the self-signed certificates of lab routes.
+- `--ignore-tls` applies only to lab routes. Kubernetes API TLS verification
+  remains mandatory for VM login.
 - The admin user defaults to `admin`; change it with `--admin-user=USER`. The
   runner also logs the mounted `osac` CLI in with these credentials, so no CLI
   configuration needs to be mounted.
@@ -149,28 +150,16 @@ fi
   shows as a subordinate group ID (for example `165536`), which is the
   container's group 0. You can still read and delete them.
 
-### Without a kubeconfig
+### With explicit routes
 
-When you cannot provide a kubeconfig, pass the two routes instead. The image
-then needs no `oc` access to the cluster. Obtain the deployed service image
-identity separately and extract its CLI as described above, or use the CLI
-already extracted by the CI job from the same locally built service image:
+To skip route discovery, replace `-e KUBECONFIG=/work/kubeconfig` in the
+example above with these flags, using your deployment's routes. Keep the
+read-only mount and `OSAC_VM_KUBECONFIG` for `vmaas_full_happy_basic` and
+`vmaas_all`. Other flows can omit both when using explicit routes.
 
 ```bash
-podman run --rm \
-  --network=host \
-  --userns=keep-id \
-  --user "$(id -u):0" \
-  -v "$password_file":/work/admin-password:ro,Z \
-  -v "$cli_file":/work/osac-cli:ro,Z \
-  -v "$tenant_credentials_dir":/work/tenant-credentials:Z \
-  -v ./test-output:/tmp/test-output:Z \
-  -e OSAC_UI_BASE_URL=https://osac-ui-osac.apps.<cluster-domain> \
-  -e OSAC_API_BASE_URL=https://fulfillment-api-osac.apps.<cluster-domain> \
-  osac-ui-e2e \
-  --tag=vmaas_full_happy_basic \
-  --ignore-tls \
-  --admin-password-file=/work/admin-password
+  -e OSAC_UI_BASE_URL=https://osac-ui-osac.apps.example.com \
+  -e OSAC_API_BASE_URL=https://fulfillment-api-osac.apps.example.com \
 ```
 
 ### Choosing a flow
@@ -250,12 +239,12 @@ to untrusted pull request code.
   subordinate UIDs and GIDs (`/etc/subuid`, `/etc/subgid`) for
   `--userns=keep-id`.
 - **Network access to the deployment:** the `osac-ui` and `fulfillment-api`
-  routes over HTTPS, plus the Kubernetes API when route discovery uses a
-  kubeconfig. Lab clusters are usually reachable only from inside the lab, so
+  routes over HTTPS, plus the Kubernetes API for VM login or route discovery.
+  Lab clusters are usually reachable only from inside the lab, so
   use a self-hosted runner with verified access; a runner fleet label alone
   does not guarantee connectivity to a particular lab deployment.
 - **Internet access to build the image** (UBI 9 repositories, npm, the
-  Playwright Chromium build, `mirror.openshift.com`), about 5 GB of disk for
+  Playwright Chromium build, `mirror.openshift.com`, GitHub release assets), about 5 GB of disk for
   the image, and several minutes for the build. Where possible, build once per
   commit under test and reuse the image for every flow.
 - **Running as a non-root user.** `run-ui-e2e.sh` refuses credentialed runs
@@ -284,6 +273,7 @@ to untrusted pull request code.
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | Flow to run                    | `--tag=TAG` (run the image without arguments to list the tags)                                                     |
 | Deployment routes              | a kubeconfig mounted and set with `-e KUBECONFIG=...`, or `-e OSAC_UI_BASE_URL=...` and `-e OSAC_API_BASE_URL=...` |
+| VM happy flow                  | mount the [VM kubeconfig](../README.md#vm-happy-flow) read-only and set `-e OSAC_VM_KUBECONFIG=...`                |
 | Admin password                 | a file mounted read-only and passed with `--admin-password-file=PATH`; store it as a CI secret                     |
 | Admin user                     | `--admin-user=USER` (default `admin`)                                                                              |
 | Test data                      | committed `extravars.yaml`, or a mounted file with `--extravars=PATH`                                              |
@@ -396,6 +386,8 @@ jobs:
         id: deploy
         run: |
           # Deploy the captured immutable image, then publish the same value:
+          # Provide a temporary scoped kubeconfig on the runner and publish
+          # its file path as vm_kubeconfig. Remove it during deployment cleanup.
           # printf 'fulfillment_image=%s\n' "$deployed_image_id" >> "$GITHUB_OUTPUT"
           echo '::error::Replace this step with a deployment that outputs fulfillment_image.'
           exit 1
@@ -415,6 +407,7 @@ jobs:
       - name: Run the happy flow
         env:
           OSAC_UI_E2E_IMAGE: ${{ steps.build.outputs.image_id }}
+          VM_KUBECONFIG: ${{ steps.deploy.outputs.vm_kubeconfig }}
           OSAC_ADMIN_PASSWORD: ${{ secrets.OSAC_ADMIN_PASSWORD }}
           FULFILLMENT_SERVICE_IMAGE: ${{ steps.deploy.outputs.fulfillment_image }}
         run: |
@@ -442,6 +435,8 @@ jobs:
             -v "$cli_dir/osac":/work/osac-cli:ro,Z \
             -v "$tenant_credentials_dir":/work/tenant-credentials:Z \
             -v "$result_dir":/tmp/test-output:Z \
+            -v "$VM_KUBECONFIG":/work/kubeconfig:ro,Z \
+            -e OSAC_VM_KUBECONFIG=/work/kubeconfig \
             -e OSAC_UI_BASE_URL="${{ vars.OSAC_UI_BASE_URL }}" \
             -e OSAC_API_BASE_URL="${{ vars.OSAC_API_BASE_URL }}" \
             "$OSAC_UI_E2E_IMAGE" \

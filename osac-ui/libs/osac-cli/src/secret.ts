@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { constants, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { expectOsacCommandSucceeded, runOsacCommand } from './cli';
 
@@ -26,16 +28,24 @@ const generateSshPublicKey = (): string => {
   return `ssh-ed25519 ${publicKeyBlob.toString('base64')} osac-vm-flow-e2e`;
 };
 
-export const createTenantSshKey = async (tenantName: string): Promise<string> => {
+export const createTenantSshKey = async (
+  tenantName: string,
+  privateKeyFile?: string,
+): Promise<string> => {
   const secretName = tenantSshKeyName(tenantName);
   const temporaryDirectory = await mkdtemp(path.join(tmpdir(), 'osac-tenant-ssh-'));
-  const publicKeyFile = path.join(temporaryDirectory, 'id_ed25519.pub');
+  const key = path.join(temporaryDirectory, 'id_ed25519');
 
   try {
-    await writeFile(publicKeyFile, `${generateSshPublicKey()}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    if (privateKeyFile) {
+      await promisify(execFile)(
+        'ssh-keygen',
+        ['-q', '-t', 'ed25519', '-N', '', '-C', 'osac-vm-flow-e2e', '-f', key],
+        { timeout: 10_000 },
+      );
+    } else {
+      await writeFile(`${key}.pub`, `${generateSshPublicKey()}\n`, { mode: 0o600 });
+    }
     const result = await runOsacCommand([
       '--tenant',
       tenantName,
@@ -46,9 +56,12 @@ export const createTenantSshKey = async (tenantName: string): Promise<string> =>
       '--type',
       'ssh-public-key',
       '--from-file',
-      `public_key=${publicKeyFile}`,
+      `public_key=${key}.pub`,
     ]);
     expectOsacCommandSucceeded(result, `Create SSH public-key Secret '${secretName}'`);
+    if (privateKeyFile) {
+      await copyFile(key, privateKeyFile, constants.COPYFILE_EXCL);
+    }
     return secretName;
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });

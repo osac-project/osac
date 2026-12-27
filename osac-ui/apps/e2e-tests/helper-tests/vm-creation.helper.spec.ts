@@ -1,17 +1,28 @@
 import { expect, test } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import {
   type CreatedVm,
   expectComputeInstanceCreation,
   getVmExternalIp,
 } from '../../../libs/osac-cli/src/compute_instance';
+import { createTenantSshKey } from '../../../libs/osac-cli/src/secret';
+import {
+  removeTenantCredentials,
+  tenantSshKeyFilePath,
+} from '../../../libs/test-utils/src/tenants.page';
 import {
   expectCreatedVmDetails,
   expectCreatedVmInList,
   expectVmToBeRunning,
 } from '../../../libs/test-utils/src/vms.page';
 import { requestsVmHappyFlow } from '../src/shared/vm_projects';
+import { sshFailureReason, vmSshContext, vmTunnelTarget } from '../src/vmaas/vm_ssh';
 
 test('matches happy-flow project selectors without enabling standalone power actions', () => {
   expect(requestsVmHappyFlow(['--project=vmaas_full_happy_*'])).toBe(true);
@@ -57,6 +68,100 @@ test.beforeEach(() => {
 
 test.afterEach(() => {
   process.env = originalEnv;
+});
+
+test('requires a VM kubeconfig before submitting a VM', async () => {
+  delete process.env.OSAC_VM_KUBECONFIG;
+  await expect(vmSshContext('unused')).rejects.toThrow(/OSAC_VM_KUBECONFIG/);
+});
+
+test('rejects a missing SSH key before querying either cluster', async () => {
+  process.env.OSAC_VM_KUBECONFIG = 'unused';
+  await expect(vmSshContext('')).rejects.toThrow(/VM SSH key unavailable/);
+});
+
+test('targets exactly one namespaced KubeVirt VM from the ComputeInstance lookup', () => {
+  const match = {
+    status: {
+      virtualMachineReference: { kubeVirtVirtualMachineName: 'guest.1', namespace: 'vm-ns' },
+    },
+  };
+  expect(vmTunnelTarget([match])).toBe('vm/guest.1/vm-ns');
+  for (const items of [[], [{}], [match, match]]) {
+    expect(() => vmTunnelTarget(items)).toThrow(/VM reference/);
+  }
+});
+
+test('rejects unsafe VM references before constructing the SSH proxy command', () => {
+  for (const [kubeVirtVirtualMachineName, namespace] of [
+    ['vm; command', 'ns'],
+    ['vm', 'ns/other'],
+    ['vm', 'ns%h'],
+  ]) {
+    expect(() =>
+      vmTunnelTarget([
+        { status: { virtualMachineReference: { kubeVirtVirtualMachineName, namespace } } },
+      ]),
+    ).toThrow(/VM reference/);
+  }
+});
+
+test('distinguishes SSH failures without exposing connection details', () => {
+  expect(() => sshFailureReason({ code: 'ENOENT' })).toThrow(/OpenSSH client/);
+  for (const [diagnostic, reason] of [
+    ['Permission denied (publickey).', 'authentication rejected'],
+    ['Connection refused', 'connection refused'],
+    ['No route to host', 'unreachable'],
+    ['Connection timed out', 'timed out'],
+    ['Host key verification failed.', 'host key verification failed'],
+    ['Load key "/example/key": invalid format', 'could not load'],
+    ['unknown error', 'command failed'],
+  ]) {
+    const message = sshFailureReason({ stderr: `guest@example.invalid: ${diagnostic}` });
+    expect(message).toContain(reason);
+    expect(message).not.toContain('example');
+  }
+});
+
+test.describe('tenant SSH keys', () => {
+  let directory: string;
+  let registered: string;
+
+  test.beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'osac-key-test-'));
+    registered = join(directory, 'registered.pub');
+    process.env.TMPDIR = directory;
+    process.env.OSAC_E2E_CREDENTIALS_DIR = directory;
+    process.env.OSAC_CLI_TEST_PUBLIC_KEY = registered;
+  });
+
+  test.afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  test('ordinary setup registers only the public key', async () => {
+    await createTenantSshKey('test-tenant');
+    expect(await readdir(directory)).toEqual(['registered.pub']);
+  });
+
+  test('leaves no key files when CLI registration fails', async () => {
+    process.env.OSAC_CLI_TEST_FAIL = '1';
+    await expect(createTenantSshKey('test-tenant', join(directory, 'key'))).rejects.toThrow(
+      /simulated CLI failure/,
+    );
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  test('keeps the matching private key until tenant cleanup', async () => {
+    const key = tenantSshKeyFilePath('test-tenant');
+    await mkdir(dirname(key), { mode: 0o700 });
+    await createTenantSshKey('test-tenant', key);
+    expect((await stat(key)).mode & 0o777).toBe(0o600);
+    const { stdout } = await promisify(execFile)('ssh-keygen', ['-y', '-f', key]);
+    expect((await readFile(registered, 'utf8')).split(' ')[1]).toBe(stdout.trim().split(' ')[1]);
+    await removeTenantCredentials('test-tenant');
+    await expect(stat(key)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 });
 
 test('prefers the address reported for the VM subnet over the default interface', async () => {

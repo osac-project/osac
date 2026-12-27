@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { access } from 'node:fs/promises';
+import { access, rm } from 'node:fs/promises';
 
+import { expectVmSshLogin, vmSshContext } from './vm_ssh';
 import { VmCreatePage } from '../../../../libs/locators/vms';
 import {
   expectComputeInstanceCatalogItem,
   expectComputeInstanceCreation,
 } from '../../../../libs/osac-cli/src/compute_instance';
+import { tenantSshKeyName } from '../../../../libs/osac-cli/src/secret';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -35,11 +37,24 @@ import {
   storageTierTestData,
   tenantNameOrSkip,
   vmHappyFlow,
+  vmSshKeyFile,
   vmTestName,
 } from '../shared/test_data';
 
 const vmName = vmTestName;
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
+
+test.afterEach(async () => {
+  if (!vmSshKeyFile) {
+    return;
+  }
+  const { status, retry, project } = test.info();
+  // Playwright retries this test without rerunning tenant setup.
+  if ((status === 'failed' || status === 'timedOut') && retry < project.retries) {
+    return;
+  }
+  await rm(vmSshKeyFile, { force: true });
+});
 
 test('tenant creates a VM from the published catalog item', async ({ page }) => {
   test.setTimeout(300_000);
@@ -59,6 +74,8 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     );
     return;
   }
+
+  const ssh = vmSshKeyFile ? await vmSshContext(vmSshKeyFile) : undefined;
 
   logProgress('catalog-launch', `Starting flow for "${catalogTestData.name}".`);
   const tenantCredentials = await testStep(
@@ -127,7 +144,9 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
       const selectedSshKey = await selectOption(
         page,
         VmCreatePage.sshPublicKey,
-        /^(?!No secret available$).+/,
+        vmHappyFlow ? tenantSshKeyName(tenantName) : /^(?!No secret available$).+/,
+        0,
+        vmHappyFlow,
       );
       await page.locator(...VmCreatePage.cloudInit).fill(cloudInit);
       await page.getByRole(...VmCreatePage.next).click();
@@ -203,4 +222,12 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
       await expectCreatedVmDetails(page, tenantName, vm);
     }
   });
+
+  if (vm && ssh) {
+    // Only the happy flow needs the additional two minutes for guest readiness.
+    test.setTimeout(420_000);
+    await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
+      expectVmSshLogin(vm.id, ssh),
+    );
+  }
 });

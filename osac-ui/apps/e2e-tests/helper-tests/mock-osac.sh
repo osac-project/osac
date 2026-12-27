@@ -5,6 +5,10 @@ if [[ "${OSAC_CLI_TEST_FAIL:-0}" == 1 ]]; then
   echo 'simulated CLI failure' >&2
   exit 1
 fi
+if [[ $# == 10 && "$1 $2 $3 $4 $5 $6 $7 $8 $9" == '--tenant test-tenant create secret --name test-tenant-ssh-key --type ssh-public-key --from-file' && ${10} == public_key=*.pub ]]; then
+  cp "${10#public_key=}" "${OSAC_CLI_TEST_PUBLIC_KEY:?}"
+  exit 0
+fi
 if [[ $# == 5 && "$*" == '--tenant test-tenant describe computeinstance test-vm' ]]; then
   printf 'ID:  vm-id\nCatalog Item:  test-catalog\nState:  %s\n' "${OSAC_CLI_TEST_STATE:-RUNNING}"
   exit 0

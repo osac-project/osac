@@ -41,6 +41,9 @@ const tenantCredentialsDirectoryPath = (tenantName: string): string =>
     `osac-${safeTenantName(tenantName)}-break-glass`,
   );
 
+export const tenantSshKeyFilePath = (tenantName: string): string =>
+  join(tenantCredentialsDirectoryPath(tenantName), 'id_ed25519');
+
 /** Return the temporary credential-file path for a tenant. */
 export const tenantCredentialsFilePath = (tenantName: string): string =>
   join(
@@ -124,6 +127,7 @@ export const removeTenantCredentials = async (tenantName: string): Promise<void>
   logProgress('tenant-credentials', `Removing credentials for tenant "${tenantName}".`);
   await rm(tenantCredentialsFilePath(tenantName), { force: true });
   await rm(`${tenantCredentialsFilePath(tenantName)}.pending`, { force: true });
+  await rm(tenantSshKeyFilePath(tenantName), { force: true });
   try {
     await rmdir(tenantCredentialsDirectoryPath(tenantName));
   } catch (error) {

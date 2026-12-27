@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/defaultnetworking"
@@ -251,7 +253,10 @@ type task struct {
 }
 
 const (
-	defaultRetryTimeout                = 60 * time.Second
+	defaultRetryTimeout = 60 * time.Second
+	// The steps after the IDP update, like the default networking, wait for it, so try again soon. The delay grows with
+	// each attempt, up to one minute.
+	idpUpdateRetryDelay                = time.Second
 	vaultNamespaceCleanupRetryInterval = 5 * time.Second
 )
 
@@ -328,7 +333,10 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 			}
 		}
 		if err := t.updateIDP(ctx); err != nil {
-			return err
+			if isPermanentIDPError(err) {
+				return err
+			}
+			return controllers.RequeueAfter(err, idpUpdateRetryDelay)
 		}
 		if t.tenant.GetStatus().GetState() == privatev1.TenantState_TENANT_STATE_FAILED {
 			return nil
@@ -646,6 +654,24 @@ func (t *task) setBreakGlassSecretRef(id, name string) {
 		t.tenant.SetSpec(&privatev1.TenantSpec{})
 	}
 	t.tenant.GetSpec().SetBreakGlassCredentialsSecret(ref)
+}
+
+// isPermanentIDPError reports whether an error of the identity provider is known to be permanent. All the other errors
+// are worth retrying, because network errors and the like can't be reliably recognized.
+func isPermanentIDPError(err error) bool {
+	if _, ok := errors.AsType[*idp.ErrNotFound](err); ok {
+		return true
+	}
+	apiErr, ok := errors.AsType[*apiclient.APIError](err)
+	if !ok {
+		return false
+	}
+	switch apiErr.StatusCode {
+	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	default:
+		return apiErr.StatusCode < http.StatusInternalServerError
+	}
 }
 
 // updateIDP updates the tenant in the identity provider with the current spec values.

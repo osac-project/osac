@@ -35,6 +35,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/defaultnetworking"
@@ -2169,6 +2170,74 @@ var _ = Describe("Skip Reconciliation", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	DescribeTable("handles errors of the IDP update of synced tenants",
+		func(cause error, retried bool) {
+			ctx := context.Background()
+			ctrl := gomock.NewController(GinkgoT())
+			mockClient := idp.NewMockClientInterface(ctrl)
+			idpManager, err := idp.NewTenantManager().
+				SetLogger(logger).
+				SetClient(mockClient).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			// The first attempt fails, and the second one works:
+			gomock.InOrder(
+				mockClient.EXPECT().GetTenant(gomock.Any(), "test-org").Return(nil, cause),
+				mockClient.EXPECT().GetTenant(gomock.Any(), "test-org").
+					Return(&idp.Tenant{Name: "test-org", Enabled: true}, nil),
+			)
+
+			// The default networking comes after the IDP update:
+			networkingCalls := 0
+			networking := testDefaultNetworkingLifecycleManager{
+				ensureFunc: func(context.Context, string) (*privatev1.NetworkDefaults, error) {
+					networkingCalls++
+					return nil, nil
+				},
+			}
+			task := &task{
+				r: &function{logger: logger, idpManager: idpManager, defaultNetwork: networking},
+				tenant: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{
+						Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+						Name:       "tenant-1",
+						Tenant:     "tenant-1",
+					}.Build(),
+					Status: privatev1.TenantStatus_builder{
+						State:         privatev1.TenantState_TENANT_STATE_SYNCED,
+						IdpTenantName: "test-org",
+					}.Build(),
+				}.Build(),
+			}
+
+			err = task.update(ctx)
+			Expect(err).To(MatchError(cause))
+			Expect(controllers.IsRequeueable(err)).To(Equal(retried))
+			Expect(task.tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+			Expect(networkingCalls).To(BeZero())
+			if retried {
+				// The first retry must come soon, not after the default of a minute:
+				retry, ok := errors.AsType[interface {
+					error
+					RequeueAfter() time.Duration
+				}](err)
+				Expect(ok).To(BeTrue())
+				Expect(retry.RequeueAfter()).To(Equal(time.Second))
+			}
+
+			Expect(task.update(ctx)).To(Succeed())
+			Expect(networkingCalls).To(Equal(1))
+		},
+		Entry("connection closed", &apiclient.RequestError{Cause: errors.New("http2: server sent GOAWAY")}, true),
+		Entry("timeout", &apiclient.RequestError{Cause: context.DeadlineExceeded}, true),
+		Entry("server error", &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}, true),
+		Entry("too many requests", &apiclient.APIError{StatusCode: http.StatusTooManyRequests}, true),
+		Entry("expired token", &apiclient.APIError{StatusCode: http.StatusUnauthorized}, true),
+		Entry("rejected request", &apiclient.APIError{StatusCode: http.StatusBadRequest}, false),
+		Entry("organization not found", &idp.ErrNotFound{Kind: "organization", Name: "test-org"}, false),
+	)
+
 	It("should skip reconciliation for failed tenants", func() {
 		msg := "Previous sync failed"
 		tenant := privatev1.Tenant_builder{
@@ -2192,11 +2261,16 @@ var _ = Describe("Skip Reconciliation", func() {
 })
 
 type testDefaultNetworkingLifecycleManager struct {
+	ensureFunc func(context.Context, string) (*privatev1.NetworkDefaults, error)
 	deleteFunc func(context.Context, string) error
 }
 
-func (testDefaultNetworkingLifecycleManager) Ensure(context.Context, string) (*privatev1.NetworkDefaults, error) {
-	return nil, nil
+func (m testDefaultNetworkingLifecycleManager) Ensure(ctx context.Context, tenantName string) (
+	*privatev1.NetworkDefaults, error) {
+	if m.ensureFunc == nil {
+		return nil, nil
+	}
+	return m.ensureFunc(ctx, tenantName)
 }
 
 func (m testDefaultNetworkingLifecycleManager) Delete(ctx context.Context, tenantName string) error {

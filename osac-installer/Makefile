@@ -1987,8 +1987,13 @@ sync-charts: helm-deps ## Rebuild chart dependencies (alias for helm-deps)
 
 .PHONY: helm-osac-deps
 helm-osac-deps: ## Build just charts/osac's own dependencies (no devstack)
+ifeq ($(SKIP_CHART_DEPS),1)
+	@ls $(OSAC_CHART)/charts/*.tgz >/dev/null 2>&1 || { echo "ERROR: SKIP_CHART_DEPS=1 but $(OSAC_CHART)/charts has no pre-built tarballs; run without the skip or build them first" >&2; exit 1; }
+	@echo "SKIP_CHART_DEPS=1: chart dependencies are pre-built; skipping the rebuild"
+else
 	rm -rf $(OSAC_CHART)/charts
 	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build $(OSAC_CHART)
+endif
 
 .PHONY: helm-deps
 helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies

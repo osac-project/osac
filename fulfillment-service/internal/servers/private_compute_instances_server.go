@@ -367,7 +367,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 	warnings = append(warnings, diskImageWarnings...)
-	if err = s.retainDiskImagePullSecretSelection(candidate, diskImage); err != nil {
+	if err = s.retainDiskImagePullSecretSelection(ctx, candidate, diskImage); err != nil {
 		return
 	}
 	if err = validateBootVolumeSize(diskImage, spec.GetBootDisk().GetSizeGib()); err != nil {
@@ -394,6 +394,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 // do not resolve it again here because a VM creator may use the DiskImage without
 // permission to discover its protected Secret.
 func (s *PrivateComputeInstancesServer) retainDiskImagePullSecretSelection(
+	ctx context.Context,
 	candidate *privatev1.ComputeInstance,
 	diskImage *privatev1.DiskImage,
 ) error {

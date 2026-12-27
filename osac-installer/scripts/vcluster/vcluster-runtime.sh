@@ -97,6 +97,21 @@ create_cluster() {
         | outer_kubectl -n "${host_namespace}" apply -f - \
         || die "Could not create RoleBinding ${run}-nonroot-v2 in namespace ${host_namespace}."
 
+    # The AAP CSI driver's node plugin syncs to the host as a privileged,
+    # hostPath-mounting, root-running node agent; OpenShift's admission
+    # rejects it without the privileged SCC (live-verified: the synced
+    # pod stuck Pending forever, "unable to validate against any
+    # security context constraint"). CI's outer cluster has no SCCs at
+    # all, so only OpenShift outers need this. The syncer's service
+    # account is the chart's vc-<run>, the one synced pods run as.
+    outer_kubectl -n "${host_namespace}" \
+        create rolebinding "${run}-privileged" \
+        --clusterrole=system:openshift:scc:privileged \
+        --serviceaccount="${host_namespace}:vc-${run}" \
+        --dry-run=client -o yaml \
+        | outer_kubectl -n "${host_namespace}" apply -f - \
+        || die "Could not create RoleBinding ${run}-privileged in namespace ${host_namespace}."
+
     local uid_annotation=""
     retry_until "${VCLUSTER_UID_POLL_TIMEOUT}" "${VCLUSTER_UID_POLL_INTERVAL}" \
         "uid_annotation=\"\$(namespace_uid_annotation '${host_namespace}')\" && [[ -n \"\${uid_annotation}\" ]]" \

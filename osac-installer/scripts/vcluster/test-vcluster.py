@@ -1040,6 +1040,19 @@ class VclusterRuntimeTests(VclusterScriptsTest):
         creation = self.commands().index(
             f"kubectl --kubeconfig {kubeconfig} create namespace vc-{RUN}")
         self.assertLess(creation, labelling)
+        # The privileged SCC grant for the syncer's service account: the
+        # AAP CSI driver's node plugin syncs to the host as a privileged,
+        # hostPath-mounting, root-running node agent, and OpenShift's
+        # admission rejects it without the grant (CI's outer cluster has
+        # no SCCs at all). The syncer SA is the chart's vc-<run>.
+        self.assertTrue(any(
+            c == f"kubectl --kubeconfig {kubeconfig} -n vc-{RUN}"
+                 f" create rolebinding {RUN}-privileged"
+                 f" --clusterrole=system:openshift:scc:privileged"
+                 f" --serviceaccount=vc-{RUN}:vc-{RUN}"
+                 " --dry-run=client -o yaml"
+            for c in self.commands()),
+            "create-cluster must grant the privileged SCC to the syncer SA")
         # The chart's --wait replaces any explicit pod wait.
         self.assertFalse(any("wait --for=condition=ready pod" in c
                              for c in self.commands()))

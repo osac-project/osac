@@ -320,12 +320,10 @@ reject_gatewayapi_object_assign() {
         case "${arg}" in
             --set=*|--set-string=*|--set-json=*|--set-file=*|--set-literal=*)
                 kind="${arg%%=*}"
-                assignments="${arg#*:}"
-                assignments="${assignments#--set}"
-                assignments="${assignments#-string}"
-                assignments="${assignments#-json}"
-                assignments="${assignments#-file}"
-                assignments="${assignments#-literal}"
+                # Strip through the FIRST equals: the flag names carry no
+                # '=', so what remains is the full key=value (or JSON)
+                # text. Leaving a stray '=' would yield an empty key.
+                assignments="${arg#*=}"
                 ;;
             --set|--set-string|--set-json|--set-file|--set-literal)
                 kind="${arg}"
@@ -337,8 +335,10 @@ reject_gatewayapi_object_assign() {
                 continue
                 ;;
         esac
-        if [[ "${kind}" == "--set-json" ]]; then
-            # One key and one JSON value: no comma splitting.
+        if [[ "${kind}" == "--set-json" || "${kind}" == "--set-literal" ]]; then
+            # One key, one value, no comma splitting: --set-json takes a
+            # JSON document and --set-literal takes the whole suffix after
+            # the first '=' as a literal value (commas included).
             set -- "${assignments}"
         else
             # Split on unescaped commas; a backslash-escaped comma stays

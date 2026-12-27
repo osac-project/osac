@@ -41,13 +41,42 @@
       - gateway_organizations
 
   tasks:
-    # The aap role loads the declarations (controller.yml) and drives
-    # the dispatch; platform_state: absent flips every object's default
-    # state to absent. Without loading the declarations the dispatch
-    # skips every role and the deprovision "succeeds" while every object
-    # stays (live-verified: four organizations survived four clean
-    # teardowns).
+    # A retried deprovision (the pre-delete hook retries) or a destroy
+    # of a run whose backgrounded bootstrap never finished can meet an
+    # organization a previous attempt already deleted. The dispatch and
+    # the org-deletion both look the org up per object and die on
+    # "returned 0 items, expected 1", wedging the uninstall forever
+    # (live-verified: labrun1's org was deleted mid-attempt, then every
+    # hook retry failed on the missing org). An absent org means there
+    # is nothing to deprovision: the lookup must fail LOUDLY on an
+    # unreachable AAP, but a 200 with count 0 must let the hook
+    # succeed so helm can finish the uninstall.
+    - name: Read the run's organization
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/organizations/?name={{ aap_organization_name }}"
+        url_username: "{{ aap_username }}"
+        url_password: "{{ aap_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ aap_validate_certs }}"
+      register: aap_org_lookup
+      changed_when: false
+
+    - name: Note the absent organization
+      when: aap_org_lookup.json.count | int == 0
+      ansible.builtin.debug:
+        msg: >-
+          Organization {{ aap_organization_name }} is absent; a previous
+          deprovision attempt (or an interrupted bootstrap) already
+          removed it. Nothing to deprovision.
+
     - name: Deprovision AAP
+      # The aap role loads the declarations (controller.yml) and drives
+      # the dispatch; platform_state: absent flips every object's default
+      # state to absent. Without loading the declarations the dispatch
+      # skips every role and the deprovision "succeeds" while every object
+      # stays (live-verified: four organizations survived four clean
+      # teardowns).
+      when: aap_org_lookup.json.count | int > 0
       ansible.builtin.include_role:
         name: osac.config_as_code.aap
 
@@ -58,6 +87,7 @@
       # instance groups instead of removing them (live-verified), so the
       # contents must already be gone. AAP cascades anything a future
       # declaration adds.
+      when: aap_org_lookup.json.count | int > 0
       ansible.builtin.include_role:
         name: infra.aap_configuration.gateway_organizations
       vars:

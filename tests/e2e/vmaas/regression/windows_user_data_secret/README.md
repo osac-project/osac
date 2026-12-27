@@ -4,7 +4,7 @@ Run the regression cases from the repository root with a compatible deployed
 VMaaS environment:
 
 ```bash
-uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py
+uv run pytest -n 0 tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py
 ```
 
 The standard VMaaS sanity selection does not run this regression file; a run

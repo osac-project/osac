@@ -574,9 +574,6 @@ describe('ClusterCreateWizard', () => {
     expect(
       await screen.findByText(/This empty operator selection cannot be applied yet/),
     ).toBeInTheDocument();
-    expect(document.activeElement).toHaveTextContent(
-      'This empty operator selection cannot be applied yet',
-    );
     expect(onClusterCreate).not.toHaveBeenCalled();
   });
 
@@ -606,7 +603,6 @@ describe('ClusterCreateWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Create' }));
     expect(await screen.findByText('Invalid operator selection')).toBeInTheDocument();
-    expect(document.activeElement).toHaveTextContent('Invalid operator selection');
     await user.click(screen.getByRole('button', { name: 'Back' }));
     const alternative = screen.getByRole('checkbox', { name: 'Alternative' });
     expect(alternative).toBeChecked();

@@ -12,12 +12,24 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.client import RemoteDisconnected
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from tests.e2e.core import flight_recorder
+from tests.e2e.core.failure_snapshot import (
+    HELM_RELEASE,
+    SourceFn,
+    Window,
+    metering_fullname,
+    record_error,
+    write_json,
+    write_text,
+)
+from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import StuckState, poll_until
+from tests.e2e.core.runner import StuckState, poll_until, run, timeout_context
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
@@ -327,12 +339,93 @@ def net_usage_past_by_dimension(
     return nets
 
 
+# The metering metrics a billing failure needs: how far each round got, what it failed on and what it skipped.
+METERING_METRICS = (
+    "osac_metering_round_last_time_seconds",
+    "osac_metering_round_failures_total",
+    "osac_metering_events_skipped_total",
+    "osac_metering_outbox_depth",
+)
+
+
+def id_key(kind: WaitResourceKind | None) -> str:
+    """The failure-ids key for a resource kind, in snake case: ComputeInstance is compute_instance."""
+    if kind is None:
+        return "resource"
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(kind))
+    return re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", text).lower()
+
+
+def _heartbeat_summary(event: dict[str, Any]) -> dict[str, Any]:
+    """The fields a billing failure needs from one heartbeat: its interval, quantity, meter and sign."""
+    data = event.get("data", {})
+    usage = data.get("usage", {})
+    quantity = str(usage.get("quantity", ""))
+    return {
+        "from": usage.get("from", ""),
+        "to": usage.get("to", ""),
+        "quantity": quantity,
+        "meter": data.get("meter", ""),
+        "correction": quantity.startswith("-"),
+    }
+
+
+def _metering_metrics(directory: Path, window: Window, k8s: K8sClient, namespace: str, release: str) -> None:
+    """The metering metric lines, read through the metering service's proxy; a missing service is recorded."""
+    path = f"/api/v1/namespaces/{namespace}/services/{metering_fullname(release)}:metrics/proxy/metrics"
+    try:
+        text = run(*k8s.base_args(), "get", "--raw", path, timeout=window.timeout())
+    except Exception as exc:
+        record_error(directory, "metering-metrics", f"{type(exc).__name__}: {exc}")
+        return
+    lines = [line for line in text.splitlines() if line.startswith(METERING_METRICS)]
+    write_text(directory, "metering-metrics.txt", "\n".join(lines) + "\n")
+
+
+def metering_source(
+    collector: MeteringCollector, k8s: K8sClient, namespace: str, release: str = HELM_RELEASE
+) -> SourceFn:
+    """Heartbeats, net intervals and metering metrics for the resources in a billing failure's IDs."""
+
+    def source(directory: Path, window: Window) -> None:
+        for key, resource_id in sorted(window.ids.items()):
+            try:
+                events = sorted(collector.get_all_events(HEARTBEAT_TYPE, resource_id), key=_interval_start)
+            except Exception as exc:
+                record_error(directory, f"metering:{resource_id}", f"{type(exc).__name__}: {exc}")
+                continue
+            net = {
+                meter: [
+                    {"from": start.isoformat(), "to": end.isoformat(), "quantity": str(quantity)}
+                    for start, end, quantity in intervals
+                ]
+                for meter, intervals in _net_by_meter(events).items()
+            }
+            heartbeats = [_heartbeat_summary(event) for event in events]
+            write_json(directory, f"metering-{key}-{resource_id}.json", {"heartbeats": heartbeats, "net": net})
+        _metering_metrics(directory, window, k8s, namespace, release)
+
+    return source
+
+
 @dataclass
 class ExpectedEvent:
     event_type: str
     resource_id: str
     resource_kind: WaitResourceKind
     timeout: int = 60
+
+
+def _net_by_meter(events: list[dict[str, Any]]) -> dict[str, list[tuple[datetime, datetime, Decimal]]]:
+    """Each meter's net billed intervals, keyed by meter name; a meter with no net usage is left out."""
+    meters: dict[str, list[dict[str, Any]]] = {}
+    for event in events:
+        meters.setdefault(event.get("data", {}).get("meter", ""), []).append(event)
+    intervals: dict[str, list[tuple[datetime, datetime, Decimal]]] = {}
+    for meter, meter_events in meters.items():
+        if net := net_intervals(meter_events):
+            intervals[meter] = net
+    return intervals
 
 
 class MeteringCollector:
@@ -552,6 +645,8 @@ class MeteringCollector:
         late_meters: Collection[str] = (),
         quiet: int = 150,
         timeout: int = 600,
+        resource_kind: WaitResourceKind | None = None,
+        context: Callable[[], str] | None = None,
     ) -> datetime:
         """The end of the resource's billed life: the latest net interval end
         across its meters, read only once every meter reaches the recorded
@@ -576,6 +671,9 @@ class MeteringCollector:
         request. Every other meter stays inside the clock tolerance. Each
         meter is tracked separately, so one meter's final piece landing does
         not end the wait for another meter's.
+
+        A timeout raises an E2EFailure of kind METERING_NOT_STOPPED that names the resource by its kind. Its
+        message ends with `context()` when given, else with the billing diagnostics of the resource.
         """
         deadline = time.monotonic() + timeout
         latest: dict[str, list[tuple[datetime, datetime, Decimal]]] = {}
@@ -586,9 +684,12 @@ class MeteringCollector:
             except (OSError, json.JSONDecodeError) as exc:
                 now = time.monotonic()
                 if now >= deadline:
-                    raise TimeoutError(
-                        f"billing of {resource_id}: metering events stayed unreachable "
-                        f"until the {timeout}s deadline: {exc}"
+                    raise self._billing_timeout(
+                        f"metering events stayed unreachable until the {timeout}s deadline: {exc}",
+                        resource_id,
+                        deletion=deletion,
+                        resource_kind=resource_kind,
+                        context=context,
                     ) from exc
                 # A missed observation cannot count toward the quiet window: restart it
                 # when the next fetch succeeds.
@@ -612,11 +713,50 @@ class MeteringCollector:
                 return max(net[-1][1] for net in latest.values())
             if now >= deadline:
                 ends = {meter: net[-1][1] for meter, net in latest.items()}
-                raise TimeoutError(
-                    f"billing of {resource_id} did not reach the deletion at {deletion} and go "
-                    f"quiet within {timeout}s: last interval ends {ends}"
+                raise self._billing_timeout(
+                    f"did not reach the deletion at {deletion} and go quiet within {timeout}s: "
+                    f"last interval ends {ends}",
+                    resource_id,
+                    deletion=deletion,
+                    resource_kind=resource_kind,
+                    context=context,
                 )
             time.sleep(10)
+
+    def _billing_timeout(
+        self,
+        message: str,
+        resource_id: str,
+        *,
+        deletion: datetime,
+        resource_kind: WaitResourceKind | None,
+        context: Callable[[], str] | None,
+    ) -> E2EFailure:
+        """The failure for a billing wait that timed out: its kind, the resource's ID, and the timeout context."""
+        diagnostics = timeout_context(context or (lambda: self.billing_diagnostics(resource_id, deletion=deletion)))
+        text = f"billing of {resource_id} {message}"
+        if diagnostics:
+            text = f"{text}\n{diagnostics}"
+        return E2EFailure(Kind.METERING_NOT_STOPPED, text, ids={id_key(resource_kind): resource_id})
+
+    def billing_diagnostics(self, resource_id: str, *, deletion: datetime) -> str:
+        """What a billing wait saw: each meter's net billed intervals, then the worker's recorded timeline."""
+        lines = [f"billing diagnostics for {resource_id}, deletion recorded at {deletion.isoformat()}:"]
+        try:
+            for meter, net in sorted(self._latest_net_intervals(resource_id).items()):
+                for start, end, quantity in net:
+                    lines.append(f"  net {meter} {start.isoformat()}..{end.isoformat()} quantity {quantity}")
+        except (OSError, json.JSONDecodeError) as exc:
+            lines.append(f"  heartbeats unavailable: {type(exc).__name__}")
+        recorder = flight_recorder.active()
+        if recorder is None:
+            lines.append("  flight recorder: not running")
+        else:
+            lines.append("  flight recorder timeline (last 40):")
+            lines.extend(
+                f"    {json.dumps(line, sort_keys=True)}" for line in recorder.timeline({"id": resource_id})[-40:]
+            )
+        return "\n".join(lines)
 
     def _latest_net_intervals(self, resource_id: str) -> dict[str, list[tuple[datetime, datetime, Decimal]]]:
         """Each meter's net billed intervals, keyed by meter name.
@@ -627,14 +767,7 @@ class MeteringCollector:
         and per-meter keys keep one meter's convergence from hiding another
         meter's pending final piece.
         """
-        meters: dict[str, list[dict[str, Any]]] = {}
-        for event in self.get_all_events(HEARTBEAT_TYPE, resource_id):
-            meters.setdefault(event.get("data", {}).get("meter", ""), []).append(event)
-        intervals: dict[str, list[tuple[datetime, datetime, Decimal]]] = {}
-        for meter, events in meters.items():
-            if net := net_intervals(events):
-                intervals[meter] = net
-        return intervals
+        return _net_by_meter(self.get_all_events(HEARTBEAT_TYPE, resource_id))
 
     def heartbeat_with_dimensions(
         self,

@@ -21,15 +21,18 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.client import RemoteDisconnected
 from io import BytesIO
-from json import dumps
+from json import dumps, loads
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from tests.e2e.core import metering as metering_core
+from tests.e2e.core.failure_snapshot import ERRORS_FILE, Window
+from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, billing_account_id
-from tests.e2e.core.runner import StuckState
+from tests.e2e.core.runner import CommandFailed, StuckState
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.sanity import test_compute_instance_creation as creation
 from tests.e2e.vmaas.sanity import test_compute_instance_restart as restart
@@ -231,9 +234,16 @@ def test_stop_journey_accepts_corrected_net_usage(monkeypatch: pytest.MonkeyPatc
     original_wait_for_billing_end = MeteringCollector.wait_for_billing_end
 
     def immediate_wait_for_billing_end(
-        self: MeteringCollector, resource_id: str, *, deletion: datetime, timeout: int = 600
+        self: MeteringCollector,
+        resource_id: str,
+        *,
+        deletion: datetime,
+        timeout: int = 600,
+        resource_kind: WaitResourceKind | None = None,
     ) -> datetime:
-        return original_wait_for_billing_end(self, resource_id, deletion=deletion, quiet=0, timeout=timeout)
+        return original_wait_for_billing_end(
+            self, resource_id, deletion=deletion, quiet=0, timeout=timeout, resource_kind=resource_kind
+        )
 
     monkeypatch.setattr(MeteringCollector, "wait_for_billing_end", immediate_wait_for_billing_end)
     # The silence window is polled for its whole duration; clamp it to zero so
@@ -687,3 +697,73 @@ def test_assert_no_events_checks_for_overbilling_after_disconnected_read(
         collector.assert_no_events(HEARTBEAT_TYPE, "vm-7", since=START.isoformat(), within=within)
 
     assert read_times == [0, 2, 4, recovered_at]
+
+
+def test_billing_end_timeout_raises_a_failure_that_names_the_resource(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A billing wait that never reaches the deletion fails as METERING_NOT_STOPPED with the resource's ID, and the
+    caller's timeout context is in the message."""
+    collector = _serve(monkeypatch, [_heartbeat("hb-1", START, START + timedelta(seconds=10), "10.000000")])
+
+    with pytest.raises(E2EFailure, match="marker-from-context") as raised:
+        collector.wait_for_billing_end(
+            "vm-7",
+            deletion=START + timedelta(minutes=5),
+            quiet=0,
+            timeout=0,
+            resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+            context=lambda: "marker-from-context",
+        )
+
+    assert raised.value.kind is Kind.METERING_NOT_STOPPED
+    assert raised.value.ids == {"compute_instance": "vm-7"}
+
+
+def test_billing_end_timeout_without_a_context_shows_the_billing_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    collector = _serve(monkeypatch, [_heartbeat("hb-1", START, START + timedelta(seconds=10), "10.000000")])
+
+    with pytest.raises(E2EFailure, match="billing diagnostics for vm-7") as raised:
+        collector.wait_for_billing_end("vm-7", deletion=START + timedelta(minutes=5), quiet=0, timeout=0)
+
+    assert raised.value.kind is Kind.METERING_NOT_STOPPED
+    assert raised.value.ids == {"resource": "vm-7"}
+
+
+def test_billing_end_success_never_builds_the_timeout_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    collector = _serve(monkeypatch, _corrected_stop_events())
+
+    def fail_if_built() -> str:
+        raise AssertionError("the timeout context was built on success")
+
+    end = collector.wait_for_billing_end(
+        "vm-7", deletion=START + timedelta(seconds=45), quiet=0, timeout=5, context=fail_if_built
+    )
+
+    assert end == START + timedelta(seconds=45)
+
+
+def test_metering_source_writes_heartbeats_and_bounded_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The snapshot holds each heartbeat's interval and sign, the net intervals, and a recorded metrics failure."""
+    collector = _serve(
+        monkeypatch,
+        [
+            _heartbeat("hb-1", START, START + timedelta(seconds=60), "60.000000"),
+            _heartbeat("hb-2", START + timedelta(seconds=30), START + timedelta(seconds=60), "-30.000000"),
+        ],
+    )
+
+    def metrics_unreachable(*_args: object, **_kwargs: object) -> str:
+        raise CommandFailed(1, ["kubectl", "get", "--raw"], stderr="services not found")
+
+    monkeypatch.setattr(metering_core, "run", metrics_unreachable)
+    k8s = SimpleNamespace(base_args=lambda: ["kubectl"])
+    source = metering_core.metering_source(collector, k8s, "osac-devel")
+
+    source(tmp_path, Window(START, ids={"compute_instance": "vm-7"}))
+
+    snapshot = loads((tmp_path / "metering-compute_instance-vm-7.json").read_text())
+    assert [heartbeat["correction"] for heartbeat in snapshot["heartbeats"]] == [False, True]
+    assert set(snapshot["heartbeats"][0]) == {"from", "to", "quantity", "meter", "correction"}
+    assert Decimal(snapshot["net"]["compute"][0]["quantity"]) == Decimal(30)
+    assert "metering-metrics" in (tmp_path / ERRORS_FILE).read_text()

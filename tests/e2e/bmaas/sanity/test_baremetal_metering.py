@@ -133,7 +133,12 @@ def test_baremetal_instance_bills_allocation_and_consumption(
     # the anchor.
     # Allocation may keep billing until the host is released, after the CR
     # deletion request; consumption must still end at the recorded deletion.
-    billing_end = metering.wait_for_billing_end(bmi_id, deletion=deletion_recorded, late_meters={"allocation"})
+    billing_end = metering.wait_for_billing_end(
+        bmi_id,
+        deletion=deletion_recorded,
+        late_meters={"allocation"},
+        resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+    )
 
     # Each meter ends at or after the recorded deletion: its final partial
     # interval is billed, not dropped, and its typed heartbeats collapse into

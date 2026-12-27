@@ -116,6 +116,10 @@ class GRPCClient:
         args.extend([self.address, service])
         return args
 
+    def stream_args(self, *, service: str) -> list[str]:
+        """grpcurl arguments for a server-streaming RPC with an empty request. The caller reads stdout as it arrives."""
+        return self._build_args(service=service, data={})
+
     def call(
         self, *, service: str, data: dict[str, Any] | None = None, timeout: int = 300, emit_defaults: bool = False
     ) -> dict[str, Any]:

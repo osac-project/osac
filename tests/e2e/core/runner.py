@@ -169,14 +169,32 @@ def run_unchecked(*args: str, timeout: int = 300, include_stderr: bool = False) 
 class StuckState(TimeoutError):
     """An object never reached the state `poll_until` waited for."""
 
-    def __init__(self, description: str, last_value: str, elapsed_s: float, last_call_failure: str = "") -> None:
+    def __init__(
+        self, description: str, last_value: str, elapsed_s: float, last_call_failure: str = "", context: str = ""
+    ) -> None:
         self.description: str = sanitize_text(description)
         self.last_value: str = last_value
         self.elapsed_s: float = elapsed_s
         message = f"{self.description} not reached after {elapsed_s:.0f}s; last value: {last_value}"
         if last_call_failure:
             message += f"; last call failed: {last_call_failure}"
+        if context:
+            message += f"\n{context}"
         super().__init__(message)
+
+
+_CONTEXT_LIMIT = 4000
+
+
+def timeout_context(context: Callable[[], str] | None) -> str:
+    """The sanitized diagnostic a caller adds to a timeout. It is built only on timeout and never fails the wait."""
+    if context is None:
+        return ""
+    try:
+        return sanitize_text(context()).strip()[:_CONTEXT_LIMIT]
+    except Exception:
+        logger.warning("The timeout context could not be built")
+        return ""
 
 
 def _summarize(value: object) -> str:
@@ -205,6 +223,7 @@ def poll_until(
     retry_on_error: bool = False,
     resource_kind: WaitResourceKind,
     resource_id: str,
+    context: Callable[[], str] | None = None,
 ) -> T:
     """Poll fn() until its value passes until(), raising StuckState on timeout.
 
@@ -213,6 +232,9 @@ def poll_until(
     name). A wait that cannot name what it waits on is a bug to fix, not a
     case to silence. The kind must be a WaitResourceKind member and the id
     a non-empty string; anything else fails fast.
+
+    `context`, when given, is called only on timeout and its sanitized text is appended to the StuckState message,
+    for example a timeline of the resource. It never changes the outcome.
     """
     # isinstance, not membership: on Python 3.11 (the E2E container's
     # version) `str in StrEnum` raises TypeError instead of returning a
@@ -274,6 +296,7 @@ def poll_until(
             _summarize(value),
             time.monotonic() - start,
             _describe_failure(last_error) if last_error is not None else "",
+            timeout_context(context),
         ) from None
 
 

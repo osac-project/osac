@@ -387,7 +387,9 @@ def test_metering_stop_ends_billing(
         # real final partial interval can land several rounds later. The wait keeps
         # polling while the net end is below the recorded stop, so a late piece only
         # delays the anchor; its quiet window starts once the end reaches it.
-        final_to = metering.wait_for_billing_end(uuid, deletion=stopped_at, timeout=BILLING_END_TIMEOUT)
+        final_to = metering.wait_for_billing_end(
+            uuid, deletion=stopped_at, timeout=BILLING_END_TIMEOUT, resource_kind=WaitResourceKind.COMPUTE_INSTANCE
+        )
 
         # The net billing ends at the recorded stop, not at the round that
         # observed it: a round that ran before the stop was folded sends a full
@@ -628,7 +630,9 @@ def test_metering_delete_ends_billing(
         # negative correction lands later. The wait keeps polling while the net end
         # is below the billing stop, so a late piece only delays the anchor; its
         # quiet window starts once the end reaches it.
-        final_to = metering.wait_for_billing_end(uuid, deletion=billing_stop, timeout=BILLING_END_TIMEOUT)
+        final_to = metering.wait_for_billing_end(
+            uuid, deletion=billing_stop, timeout=BILLING_END_TIMEOUT, resource_kind=WaitResourceKind.COMPUTE_INSTANCE
+        )
 
         # The billed life is exact: the typed heartbeats collapse into contiguous
         # net intervals, each billing exactly its length in seconds, so the total

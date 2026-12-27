@@ -170,7 +170,9 @@ def test_volume_bills_gibibyte_seconds(
     # the deletion, and reading the end before the piece lands anchors on an
     # intermediate round, making the piece read as billing past the anchor.
     # Capacity bills through DELETING until the volume is actually removed.
-    billing_end = metering.wait_for_billing_end(volume_id, deletion=deletion_recorded, late_meters={"capacity"})
+    billing_end = metering.wait_for_billing_end(
+        volume_id, deletion=deletion_recorded, late_meters={"capacity"}, resource_kind=WaitResourceKind.VOLUME
+    )
     assert release_observed is not None
     assert billing_end <= release_observed + RELEASE_STAMP_TOLERANCE, (
         f"volume capacity billed until {billing_end.isoformat()}, more than "

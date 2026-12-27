@@ -29,6 +29,7 @@ const volumeApi = '/api/fulfillment/osac.public.v1.Volumes';
 const createPath = `${computeApi}/Create`;
 const bootDiskGib = '20';
 const additionalDiskGib = '5';
+const vmStartupTimeout = 300_000;
 const lifecycleTimeout = 600_000;
 interface VmOwnership {
   page: Page;
@@ -355,7 +356,7 @@ const checkRegisteredStorage = async (
       throw clickError instanceof Error ? clickError : new Error('VM Create click failed.');
     }
     await expectVmDetailsPage(page, vmName);
-    await waitForVmToBeRunning(page, vmName);
+    await waitForVmToBeRunning(page, vmName, vmStartupTimeout);
 
     await expect
       .poll(async () => (await readVm(page, vmId)).status?.volumes?.length ?? 0, {

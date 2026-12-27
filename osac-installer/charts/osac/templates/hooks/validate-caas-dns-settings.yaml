@@ -131,8 +131,17 @@ spec:
               value: {{ (get $settings "DNS_CLASS" | default "dns.route53.dns") | quote }}
             - name: PROPOSED_CAAS_ENABLED
               value: {{ .Values.global.services.caas.enabled | quote }}
+            {{- /* Pre-upgrade and pre-rollback run against the RUNNING
+                 release, before Helm applies this one: the derived URL may
+                 point at a private Gateway this upgrade has not created
+                 yet (a shared-to-split switch). The script probes both
+                 candidates at execution time -- the proposed-topology URL
+                 and the legacy internal Service of the running envoy or
+                 shared-mode release. */}}
             - name: FULFILLMENT_URL
               value: {{ include "osac.fulfillmentApiUrl" . | quote }}
+            - name: FULFILLMENT_LEGACY_URL
+              value: "https://fulfillment-internal-api:8001"
             - name: FULFILLMENT_CA_FILE
               value: /etc/ca-bundle/bundle.pem
             {{- include "osac.fulfillmentAuthEnvOptional" . | nindent 12 }}

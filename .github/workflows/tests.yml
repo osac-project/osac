@@ -812,6 +812,14 @@ jobs:
           # The upload below takes this directory, so the diagnostics go to a file in it as well as to the log.
           mkdir -p it-logs
           {
+            # First, because a missing CRD makes a later command end this block.
+            echo "=== Runner load ==="
+            uptime || true
+            free -m || true
+            df -h / || true
+            grep -H . /proc/pressure/{cpu,io,memory} || true
+            echo "=== etcd warnings ==="
+            kubectl logs -n kube-system -l component=etcd --tail=-1 | grep -E '"level":"(warn|error|fatal)"' | tail -50 || true
             echo "=== Pods ==="
             kubectl get pods -n osac -o wide
             echo "=== Deployments ==="

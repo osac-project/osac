@@ -249,8 +249,10 @@ def test_cli_windows_user_data_secret_round_trip(jwt_cli_user: OsacCLI, tmp_path
         deleted_line = deleted.stdout.strip()
         delete_line_ok = deleted_line == f"Deleted secret '{secret_id}'."
         assert delete_line_ok, "delete output did not match the fixed deleted-secret line"
-        secret_id = None
         _require_secret_absent(cli, name)
+        # The Secret is proven absent only here; until this assignment the
+        # finally block can still retry the delete with the confirmed ID.
+        secret_id = None
     finally:
         # Best-effort cleanup. A create that never confirmed its ID may still
         # have persisted, so resolve leftovers by name; a confirmed ID is

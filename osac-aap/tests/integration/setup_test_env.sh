@@ -443,7 +443,7 @@ ENVEOF
   # This whole section is best-effort: it must never abort the rest of setup. The
   # playbook wiring tests do not need the registry because they stub the Helm install.
   # Only Debian/Ubuntu's system trust store is supported today, matching CI. If setup
-  # is skipped, the role-level test uses the published osac-csi-driver/v0.0.1 chart.
+  # is skipped, the role-level test pulls the chart versions it pins from GHCR.
   if [ -d /usr/local/share/ca-certificates ]; then
     echo "Generating a local CA and server certificate for ${CSI_DRIVER_TEST_REGISTRY_HOST}..."
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 \

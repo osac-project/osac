@@ -10,6 +10,8 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from tests.conformance.model import ObjectState
+from tests.e2e.core.conformance import child_cleaner, finish
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import poll_until
@@ -43,6 +45,7 @@ def wait_owned_gone(
     cr_gone: Callable[[], bool],
     resource_kind: WaitResourceKind,
     resource_id: str,
+    grpc: GRPCClient | None = None,
     delete: Callable[[], object] | None = None,
     retries: int = CHILD_RETRIES,
     delay: int = POLL_DELAY,
@@ -50,6 +53,7 @@ def wait_owned_gone(
     """Poll until API and K8s CR are gone. Re-issue delete while they linger."""
 
     last_error: list[str] = []
+    verify_by_id = grpc is not None and child_cleaner() is not None
 
     def _tick() -> bool:
         if delete is not None:
@@ -59,7 +63,8 @@ def wait_owned_gone(
                 delete()
             except Exception as exc:
                 last_error[:] = [describe_delete_error(exc)]
-        return bool(api_gone()) and bool(cr_gone())
+        gone = grpc.resource_absent(resource_kind, resource_id) if verify_by_id and grpc is not None else api_gone()
+        return gone and cr_gone()
 
     try:
         poll_until(
@@ -74,9 +79,11 @@ def wait_owned_gone(
             resource_id=resource_id,
         )
     except TimeoutError as exc:
+        finish(resource_kind, resource_id, ObjectState.FAILED)
         if last_error:
             raise TimeoutError(f"{exc} Last delete error: {last_error[0]}") from exc
         raise
+    finish(resource_kind, resource_id)
 
 
 def teardown_nat(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> None:
@@ -85,6 +92,7 @@ def teardown_nat(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> None:
         return
     vnet_name = net.get("vnet_name") or nat_id
     wait_owned_gone(
+        grpc=grpc,
         description=f"{vnet_name} NATGateway gone",
         api_gone=lambda nid=nat_id: nid not in nat_gateway_ids(grpc),
         cr_gone=lambda nid=nat_id: _cr_absent(k8s, "natgateway", nid),
@@ -109,6 +117,7 @@ def teardown_external_ip(grpc: GRPCClient, k8s: K8sClient, eip_id: str, label: s
     re-issued until the dependent record is gone too.
     """
     wait_owned_gone(
+        grpc=grpc,
         description=f"{label} ExternalIP {eip_id} gone",
         api_gone=lambda: eip_id not in grpc.list_external_ip_ids(),
         cr_gone=lambda: _cr_absent(k8s, "externalip", eip_id),
@@ -121,6 +130,7 @@ def teardown_external_ip(grpc: GRPCClient, k8s: K8sClient, eip_id: str, label: s
 def teardown_external_ip_attachment(grpc: GRPCClient, k8s: K8sClient, attachment_id: str, label: str) -> None:
     """Delete an ExternalIPAttachment until its API record and CR are gone."""
     wait_owned_gone(
+        grpc=grpc,
         description=f"{label} ExternalIPAttachment {attachment_id} gone",
         api_gone=lambda: attachment_id not in grpc.list_external_ip_attachment_ids(),
         cr_gone=lambda: _cr_absent(k8s, "externalipattachment", attachment_id),
@@ -136,6 +146,7 @@ def teardown_sg(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> None:
         return
     vnet_name = net.get("vnet_name") or sg_id
     wait_owned_gone(
+        grpc=grpc,
         description=f"{vnet_name} SecurityGroup gone",
         api_gone=lambda sid=sg_id: sid not in grpc.list_security_group_ids(),
         cr_gone=lambda sid=sg_id: _cr_absent(k8s, "securitygroup", sid, "securitygroups.osac.openshift.io"),
@@ -151,6 +162,7 @@ def teardown_subnets(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> N
         if not sub_id:
             continue
         wait_owned_gone(
+            grpc=grpc,
             description=f"{vnet_name} subnet {sub_id} gone",
             api_gone=lambda sid=sub_id: sid not in grpc.list_subnet_ids(),
             cr_gone=lambda sid=sub_id: _cr_absent(k8s, "subnet", sid, "subnets.osac.openshift.io"),
@@ -161,15 +173,20 @@ def teardown_subnets(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> N
         )
 
 
-def teardown_vnet(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> None:
+def teardown_vnet(
+    grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any], *, namespaces_gone: Callable[[], bool] | None = None
+) -> None:
     vnet_id = net.get("vnet_id")
     if not vnet_id:
         return
     vnet_name = net.get("vnet_name") or vnet_id
     wait_owned_gone(
+        grpc=grpc,
         description=f"{vnet_name} VirtualNetwork gone",
         api_gone=lambda vid=vnet_id: vid not in grpc.list_virtual_network_ids(),
-        cr_gone=lambda vid=vnet_id: _cr_absent(k8s, "virtualnetwork", vid),
+        cr_gone=lambda vid=vnet_id: (
+            _cr_absent(k8s, "virtualnetwork", vid) and (namespaces_gone is None or namespaces_gone())
+        ),
         delete=lambda vid=vnet_id: grpc.delete_virtual_network(vn_id=vid),
         retries=FABRIC_RETRIES,
         resource_kind=WaitResourceKind.VIRTUAL_NETWORK,

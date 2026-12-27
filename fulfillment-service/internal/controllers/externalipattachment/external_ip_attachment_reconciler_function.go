@@ -21,10 +21,10 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -37,6 +37,10 @@ import (
 )
 
 const objectPrefix = "externalipattachment-"
+
+// retryDelay is the initial delay before retrying a reconciliation that failed with a transient error. The
+// reconciler doubles it after each failed retry, up to one minute.
+const retryDelay = time.Second
 
 // FunctionBuilder contains the data and logic needed to build a function that reconciles external IP attachments.
 type FunctionBuilder struct {
@@ -145,7 +149,7 @@ func (r *function) run(ctx context.Context, externalIPAttachment *privatev1.Exte
 	}
 	updateMask := r.maskCalculator.Calculate(oldAttachment, externalIPAttachment)
 	if len(updateMask.GetPaths()) == 0 {
-		return hubResolutionRetryErr
+		return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
 	}
 
 	_, err = r.externalIPAttachmentsClient.Update(ctx, privatev1.ExternalIPAttachmentsUpdateRequest_builder{
@@ -154,9 +158,9 @@ func (r *function) run(ctx context.Context, externalIPAttachment *privatev1.Exte
 	}.Build())
 
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return hubResolutionRetryErr
+	return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -186,19 +190,17 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		newObject := &osacv1alpha1.ExternalIPAttachment{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: labels.MergeTrustedExternalIPLifecycleLabels(map[string]string{
-					labels.ExternalIPAttachmentUuid: t.externalIPAttachment.GetId(),
-				}, metadata.GetLabels(), metadata.GetCreator() == "system"),
-				Annotations: controllers.AutomaticCRAnnotations(t.externalIPAttachment.GetMetadata()),
-			},
-			Spec: spec,
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: labels.MergeTrustedExternalIPLifecycleLabels(map[string]string{
+				labels.ExternalIPAttachmentUuid: t.externalIPAttachment.GetId(),
+			}, metadata.GetLabels(), metadata.GetCreator() == "system"),
+			Annotations: controllers.AutomaticCRAnnotations(t.externalIPAttachment.GetMetadata()),
+			Spec:        spec,
 		}
 		err = t.hubClient.Create(ctx, newObject)
 		if err != nil {
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -215,7 +217,7 @@ func (t *task) update(ctx context.Context) error {
 		update.Labels[labels.ExternalIPAttachmentUuid] = t.externalIPAttachment.GetId()
 		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(object))
 		if err != nil {
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -281,6 +283,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if object.GetDeletionTimestamp() == nil {
 		err = t.hubClient.Delete(ctx, object)
 		if err != nil {
+			err = controllers.RequeueAfter(err, retryDelay)
 			return
 		}
 		t.r.logger.DebugContext(
@@ -320,7 +323,7 @@ func (t *task) getHub(ctx context.Context) error {
 	t.hubId = t.externalIPAttachment.GetStatus().GetHub()
 	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	t.hubNamespace = hubEntry.Namespace
 	t.hubClient = hubEntry.Client
@@ -337,6 +340,7 @@ func (t *task) getKubeObject(ctx context.Context) (result *osacv1alpha1.External
 		},
 	)
 	if err != nil {
+		err = controllers.RequeueAfter(err, retryDelay)
 		return
 	}
 	items := list.Items

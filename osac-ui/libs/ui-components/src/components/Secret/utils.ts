@@ -51,6 +51,7 @@ export const getSecretTypeDataKeys = (type: SecretType): string | undefined => {
     case SecretType.KUBECONFIG:
       return 'kubeconfig';
     case SecretType.USER_DATA:
+    case SecretType.WINDOWS_USER_DATA:
       return 'userdata';
     case SecretType.VALUE:
       return 'value';

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AIGridContextProvider from './AIGridContextProvider';
 import AIGridRoutes from './AIGridRoutes';
+import { clusterId, type ClusterView } from '../pages/clusters/clusterView';
 import './OverviewPage';
 import '../pages/models/ModelDetailsPage';
 
@@ -20,10 +21,19 @@ const clusters = [
 ];
 
 vi.mock('../pages/grid/GridFleetMap', () => ({
-  GridFleetMap: ({ clusters, onSelect }: { clusters: { name: string }[]; onSelect: (name: string) => void }) => (
+  GridFleetMap: ({
+    clusters,
+    onSelect,
+  }: {
+    clusters: Pick<ClusterView, 'name' | 'registration'>[];
+    onSelect: (name: string) => void;
+  }) => (
     <div aria-label="AI grid map of clusters">
-      {clusters.map(({ name }) => (
-        <button key={name} onClick={() => onSelect(name)}>{`Map pin ${name}`}</button>
+      {clusters.map((cluster) => (
+        <button
+          key={clusterId(cluster)}
+          onClick={() => onSelect(clusterId(cluster))}
+        >{`Map pin ${cluster.name}`}</button>
       ))}
     </div>
   ),
@@ -42,6 +52,7 @@ const History = () => {
 };
 
 const setup = (initialPath: string, listModels = () => Response.json({ items: [model] }), apiRouting?: string) => {
+  const publicModels = '/api/fulfillment/osac.public.v1.Models';
   vi.stubGlobal('fetch', async (url: string, request?: RequestInit) => {
     const { pathname, searchParams } = new URL(url, window.location.origin);
     const prefix = '/api/plugin/ai-grid-provider-console';
@@ -50,11 +61,37 @@ const setup = (initialPath: string, listModels = () => Response.json({ items: [m
         return Response.json({ data: { username: 'tester', groups: [], isProviderAdmin: true } });
       case `${prefix}/api/v1/provider-config`:
         return Response.json({ data: { fakeBackend: true, apiRouting } });
+      case '/api/fulfillment/osac.private.v1.WorkloadClusters/List':
+        return Response.json({
+          items: [
+            {
+              id: 'registration-1',
+              spec: {
+                clusterTypes: ['CLUSTER_TYPE_MAAS_SPOKE'],
+                maasSpokeConfig: { managedCluster: { name: 'site-a', labels: { location: 'desired-site' } } },
+              },
+              status: {
+                maasSpokeStatus: {
+                  managedCluster: {
+                    aiGridMember: true,
+                    state: 'MANAGED_CLUSTER_STATE_READY',
+                    locationLabel: 'observed-site',
+                    location: { siteName: 'Observed site', latitude: 30, longitude: 70, source: 'ANNOTATIONS' },
+                  },
+                },
+              },
+            },
+          ],
+        });
       case `${prefix}/ai_grid.v1.Clusters/List`:
         return Response.json({ items: clusters });
       case `${prefix}/ai_grid.v1.Models/List`:
+        if (apiRouting) throw new Error('Overview must use the selected Fulfillment Models API.');
+        return listModels();
+      case `${publicModels}/List`:
         return listModels();
       case `${prefix}/ai_grid.v1.Models/Get`:
+      case `${publicModels}/Get`:
         expect(searchParams.get('message') ?? (await new Response(request?.body).text())).toBe(
           JSON.stringify({ id: model.id }),
         );
@@ -146,12 +183,29 @@ it('shows an empty model catalog and allows switching back to cluster pins', asy
   expect(screen.getByRole('button', { name: 'Map pin site-b' })).toBeVisible();
 });
 
-it('keeps Overview on cluster inventory while Models routes to Fulfillment', async () => {
-  const listModels = vi.fn(() => Response.json({ items: [model] }));
-  setup(selection, listModels, '{"models":"fulfillment"}');
+it('recovers the same bookmarked model from Fulfillment without losing cluster pins during a failure', async () => {
+  let reply = () => Response.json({ code: 'unavailable', message: 'Models are unavailable' }, { status: 503 });
+  setup(selection, () => reply(), '{"models":"fulfillment"}');
 
   expect(await screen.findByRole('button', { name: 'Map pin site-b' })).toBeVisible();
-  expect(screen.queryByRole('group', { name: 'Show' })).not.toBeInTheDocument();
-  expect(screen.queryByText('Unable to load models')).not.toBeInTheDocument();
-  expect(listModels).not.toHaveBeenCalled();
+  expect(await screen.findByText('Unable to load models')).toBeVisible();
+  reply = () => Response.json({ total: 1, size: 1, items: [model] });
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('heading', { name: 'Model configuration' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Map pin site-a' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Map pin site-b' })).toBeNull();
+  await userEvent.click(screen.getByRole('link', { name: 'View model details' }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'Vision model' })).toBeVisible();
+});
+
+it('uses observed Fulfillment cluster inventory on Overview and links by registration ID', async () => {
+  setup(overview, undefined, '{"clusters":"fulfillment"}');
+  await userEvent.click(await screen.findByRole('button', { name: 'Map pin site-a' }));
+  expect(screen.getByRole('link', { name: 'View cluster details' })).toHaveAttribute(
+    'href',
+    '/extensions/ai-grid/clusters/registration-1?clusterSource=fulfillment',
+  );
+  expect(screen.getAllByText('Observed site')[0]).toBeVisible();
+  expect(screen.queryByText('desired-site')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Map pin site-b' })).not.toBeInTheDocument();
 });

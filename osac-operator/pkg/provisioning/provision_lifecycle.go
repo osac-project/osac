@@ -155,8 +155,30 @@ func triggerJobForTarget(ctx context.Context, provider ProvisioningProvider, res
 	return ctrl.Result{RequeueAfter: pollInterval}, nil
 }
 
+// HubLookupFailureMessage is the fixed, non-sensitive artifact message emitted
+// by the AAP guard when it could not read the hub, before any provider work.
+const HubLookupFailureMessage = "Could not read the original resource from the hub API."
+
+// IsRetryableHubLookupJob identifies a failed guard job already classified by PollJob.
+func IsRetryableHubLookupJob(job *v1alpha1.JobStatus) bool {
+	return job != nil && job.State == v1alpha1.JobStateFailed && job.Message == HubLookupFailureMessage
+}
+
+func retryableHubLookupFailure(status ProvisionStatus) bool {
+	artifact, ok := status.Outputs["osac_error"].(map[string]any)
+	if !ok || status.State != v1alpha1.JobStateFailed {
+		return false
+	}
+	message, _ := artifact["message"].(string)
+	retryable, _ := artifact["retryable"].(bool)
+	return retryable && message == HubLookupFailureMessage
+}
+
 // PollCallbacks holds optional callbacks for provision job state transitions.
 type PollCallbacks struct {
+	// RetryHubLookupFailures opts into retry scheduling for failures before provider work.
+	RetryHubLookupFailures bool
+
 	// OnFailed is called when the job transitions to Failed state.
 	OnFailed func(message string)
 	// OnOutputError is called when a successful job's outputs cannot be processed.
@@ -211,6 +233,12 @@ func PollJob(ctx context.Context, provider ProvisioningProvider, resource client
 		return ctrl.Result{RequeueAfter: pollInterval}, nil
 	}
 
+	retryHubLookup := callbacks != nil && callbacks.RetryHubLookupFailures && retryableHubLookupFailure(status)
+	if retryHubLookup {
+		status.Message = HubLookupFailureMessage
+		status.ErrorDetails = ""
+	}
+
 	if status.State != latestJob.State || status.Message != latestJob.Message {
 		log.Info("provision job status changed", "jobID", latestJob.JobID, "oldState", latestJob.State, "newState", status.State)
 		updatedJob := *latestJob
@@ -226,7 +254,7 @@ func PollJob(ctx context.Context, provider ProvisioningProvider, resource client
 		}
 	}
 
-	if !status.State.IsTerminal() {
+	if retryHubLookup || !status.State.IsTerminal() {
 		return ctrl.Result{RequeueAfter: pollInterval}, nil
 	}
 

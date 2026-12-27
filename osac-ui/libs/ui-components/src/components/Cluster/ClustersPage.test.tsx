@@ -16,7 +16,7 @@ import {
   Projects,
 } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
-import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
+import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/components/Cluster/cluster-versions';
 
 import { ClustersPage } from './ClustersPage';
 import { buildClusterListFilter } from './ListPage/cluster-list-filter';

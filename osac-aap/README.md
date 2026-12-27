@@ -342,9 +342,14 @@ legacy storage path.
 
 This flag creates StorageClasses; it does not install the driver.
 `csi_driver_install_enabled` separately controls the AAP Helm installation and
-also defaults to `false`. The role installs the driver only when a supported
-provider (`vast`, `netapp`, or `pure`) is dispatched; an LVMS-only dispatch does
-not install it. The infrastructure LVMS settings are described in the
+also defaults to `false`. The operator passes it to the Tenant storage-dispatch
+jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles enable
+it). The role installs the driver for every provider it serves — `vast`,
+`netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
+core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
+the chart defaults, real fulfillment wiring (endpoint, issuer, and the shared
+`osac-controller` credential Secret and trust-manager `ca-bundle` ConfigMap
+copied into `osac-csi`), and no vendor plugins. The infrastructure LVMS settings are described in the
 [Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
 The selector does not migrate existing classes or volumes. If a same-name
@@ -398,6 +403,25 @@ owns NetworkClass creation; `agentless_net` is selected through the installer
 [overlay instructions](../osac-installer/docs/network-backend.md)
 and is not published as a ComputeClass. The generic
 resource playbooks then include the selected role without changing the API.
+
+## Upgrading provisioning startup checks
+
+Roll out the OSAC operator before refreshing the AAP project to a revision
+with the shared provisioning guard. Guest storage jobs require the owning
+Tenant identity from the updated operator. Let queued guest storage jobs
+with older inputs finish before refreshing. ClusterOrder endpoint jobs
+from older operators already include the original UID in the resource
+snapshot and can use the new guard.
+
+If the hub lookup fails, the provisioning job stops before provider work
+and reports a retryable error. A confirmed missing, replaced or deleting
+resource still stops provisioning.
+
+Install the AAP chart's ClusterOrder reader and refresh the add-on and hosted
+cluster post-install instance groups before enabling their new playbooks.
+Install the chart in the ClusterOrder namespace, as in the standard OSAC install.
+The runner reads ClusterOrders on the hub with this service account and uses
+the job's separate administrator kubeconfig for guest operations.
 
 ## Pre-requisites
 

@@ -556,9 +556,9 @@ var _ = Describe("ResolveResourceNetworkingHub", func() {
 				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 			},
 			{
-				NetworkingHub: NetworkingHub{ID: "hub-b"},
-				HubID:         "hub-a",
-				State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+				ID:    "hub-b",
+				HubID: "hub-a",
+				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 			},
 		} {
 			resolver := &fixedNetworkClassHubResolver{resolution: resolution}

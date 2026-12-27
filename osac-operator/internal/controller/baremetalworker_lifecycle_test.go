@@ -458,6 +458,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 
 		// Zero additional BMI creates (the pre-seeded creates don't count).
 		Expect(fc.CreateCalls()).To(HaveLen(2))
+		Expect(fc.ComputeCalls()).To(BeEmpty(), "BM-only reconciliation must not depend on the ComputeInstance API")
 	})
 
 })

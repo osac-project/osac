@@ -57,7 +57,7 @@ type PrivateProviderRateCardItemsServerBuilder struct {
 
 var _ privatev1.ProviderRateCardItemsServer = (*PrivateProviderRateCardItemsServer)(nil)
 
-// PrivateProviderRateCardItemsServer returns provider rate-card rows as currency-specific, provider-neutral rows
+// PrivateProviderRateCardItemsServer returns current provider rate-card rows as currency-specific, provider-neutral rows
 // (OSAC-6891). It never returns a provider rule id, rate-card id, service id, native account id, or raw provider
 // payload; it only uses those internally to call the adapter.
 type PrivateProviderRateCardItemsServer struct {
@@ -69,8 +69,8 @@ type PrivateProviderRateCardItemsServer struct {
 	// attribution reads the OSAC-6871 store, to admit a tenant_id before any rate.
 	attribution            *TenantBillingAttribution
 	unsupportedRowsCounter *prometheus.CounterVec
-	// rateCardCache keeps one successful provider read of a (service, currency) rate card for a short TTL, so an
-	// admin List does not repeat the provider's service, priceable-attribute and rate-card reads on every request.
+	// rateCardCache keeps successful provider rate-card reads for a short TTL, so an admin List does not repeat the
+	// provider's service, priceable-attribute and rate-card reads on every request.
 	// See ttlCache for the semantics.
 	rateCardCache *ttlCache[rateCardKey, rateCardEntry]
 	// inventoryCache keeps one sweep of the catalog inventory and the complete per-service catalog item set used by
@@ -237,20 +237,18 @@ func (s *PrivateProviderRateCardItemsServer) List(ctx context.Context,
 	}
 
 	currency := request.GetCurrencyCode()
-
+	service := request.GetService()
 	resolver := pricing.NewResolver(adapter)
-
-	services := []string{request.GetService()}
-	if request.GetService() == "" {
-		// These are the service mappings used by aggregateCatalogPricingInputs, not the services present in
-		// today's inventory: an empty catalog must not hide configured provider rows for either mapped service.
-		// Passing service explicitly still queries any provider service by exact name.
-		services = []string{computeInstanceServiceName, serviceCluster}
-	}
 
 	var allItems []pricing.RateCardItem
 	skipped := map[string]int{}
-	for _, service := range services {
+	appendEntry := func(entry rateCardEntry) {
+		for reason, count := range entry.skipped {
+			skipped[reason] += count
+		}
+		allItems = append(allItems, entry.items...)
+	}
+	if service != "" {
 		// One provider read of a (service, currency) rate card is reused for the cache's TTL, and concurrent Lists
 		// of the same key collapse into a single read; the skipped-row counts are re-applied per response so the
 		// metric keeps its per-response meaning on a cache hit. A failed read is never cached and never served from
@@ -269,10 +267,35 @@ func (s *PrivateProviderRateCardItemsServer) List(ctx context.Context,
 			}
 			return nil, billingFailure(codes.Unavailable, "billing provider is unavailable", string(probeReason(err)))
 		}
-		for reason, count := range entry.skipped {
-			skipped[reason] += count
+		appendEntry(entry)
+	} else {
+		// A service-less admin List is an inventory view, not a request for OSAC's mapped service names.
+		services, err := adapter.ListServices(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+			return nil, billingFailure(codes.Unavailable, "billing provider is unavailable", string(probeReason(err)))
 		}
-		allItems = append(allItems, entry.items...)
+		for _, providerService := range services {
+			key := rateCardKey{
+				service: providerService.Name, serviceID: providerService.Ref.ID(), currency: currency,
+			}
+			entry, err := s.rateCardCache.get(ctx, key, func(ctx context.Context) (rateCardEntry, error) {
+				items, skipped, err := resolver.ListProviderServiceRateCardItems(ctx, providerService, currency)
+				if err != nil {
+					return rateCardEntry{}, err
+				}
+				return rateCardEntry{items: items, skipped: skipped}, nil
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, status.FromContextError(ctx.Err()).Err()
+				}
+				return nil, billingFailure(codes.Unavailable, "billing provider is unavailable", string(probeReason(err)))
+			}
+			appendEntry(entry)
+		}
 	}
 
 	objects := make([]*privatev1.ProviderRateCardItem, 0, len(allItems))

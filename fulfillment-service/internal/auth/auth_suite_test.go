@@ -126,7 +126,7 @@ const testRoleIssuer = "https://keycloak.example/realms/osac"
 
 func testUserRoleBindings(_ context.Context, tenants []string, _, subject string) (map[string][]authz.RoleKey, error) {
 	result := make(map[string][]authz.RoleKey)
-	for _, role := range strings.Split(subject, ",") {
+	for role := range strings.SplitSeq(subject, ",") {
 		key := authz.RoleKey{ID: humanRoleIDs[role], Tenant: SharedTenant}
 		if key.ID == "" {
 			continue

@@ -52,7 +52,7 @@ func (c privateBillingAccountsClient) List(context.Context, *privatev1.BillingAc
 // Client doubles below omit authorization, persistence and provider discovery.
 func billingAccountContractMarshaler() *runtime.HTTPBodyMarshaler {
 	return &runtime.HTTPBodyMarshaler{Marshaler: &runtime.JSONPb{
-		MarshalOptions: protojson.MarshalOptions{UseProtoNames: true},
+		UseProtoNames: true,
 	}}
 }
 
@@ -275,7 +275,7 @@ var _ = Describe("Billing account final API contract", func() {
 				s := field(d, "status", 4, protoreflect.MessageKind)
 				outputOnly(s)
 				statusType := s.Message()
-				Expect(statusType.Fields().Len()).To(Equal(4))
+				Expect(statusType.Fields().Len()).To(Equal(5))
 				state := field(statusType, "connection_state", 1, protoreflect.EnumKind)
 				outputOnly(state)
 				Expect(state.Enum().Values().Len()).To(Equal(4))
@@ -290,6 +290,13 @@ var _ = Describe("Billing account final API contract", func() {
 					outputOnly(f)
 				}
 				outputOnly(field(statusType, "message", 4, protoreflect.StringKind))
+				reason := field(statusType, "reason", 5, protoreflect.EnumKind)
+				outputOnly(reason)
+				Expect(reason.Enum().Values().Len()).To(Equal(2))
+				for i, name := range []protoreflect.Name{"TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED",
+					"TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION"} {
+					Expect(reason.Enum().Values().ByNumber(protoreflect.EnumNumber(i)).Name()).To(Equal(name))
+				}
 				Expect(statusType.ReservedNames().Has("effective_from")).To(BeTrue())
 				Expect(statusType.ReservedNames().Has("effective_to")).To(BeTrue())
 			})

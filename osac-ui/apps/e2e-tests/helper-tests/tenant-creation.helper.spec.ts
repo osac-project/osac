@@ -126,7 +126,9 @@ for (const layout of ['separate', 'inline'] as const) {
         contentType: 'text/html',
         body:
           layout === 'inline'
-            ? credentials
+            ? `<div id="credentials"></div><script>
+                setTimeout(() => { document.getElementById('credentials').innerHTML = ${JSON.stringify(credentials)}; }, 5_500);
+              </script>`
             : `<a href="/admin/tenants/${tenantName}/credentials">Credentials</a>`,
       }),
     );

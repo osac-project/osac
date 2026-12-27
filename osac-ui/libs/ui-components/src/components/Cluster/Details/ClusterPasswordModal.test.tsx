@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ClusterPasswordModal from './ClusterPasswordModal';
-import * as clusterApi from '../../../api/v1/cluster';
+import * as clusterApi from '../cluster';
 
-vi.mock('../../../api/v1/cluster', async (importOriginal) => {
+vi.mock('../cluster', async (importOriginal) => {
   const actual = await importOriginal<typeof clusterApi>();
   return {
     ...actual,

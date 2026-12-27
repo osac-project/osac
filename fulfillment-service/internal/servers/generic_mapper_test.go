@@ -615,15 +615,17 @@ var _ = Describe("Generic mapper", func() {
 					Id: "system-template-id", Name: "system-template", Project: "internal",
 					Tenant: "system",
 				}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{
-						Id: "system-addon-id", Name: "system-addon", Project: "internal",
-						Tenant: "system",
-					}.Build(),
-					privatev1.AddOnOperatorReference_builder{
-						Id: "shared-addon-id", Name: "shared-addon", Tenant: "shared",
-					}.Build(),
-				},
+				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+					Items: []*privatev1.AddOnOperatorReference{
+						privatev1.AddOnOperatorReference_builder{
+							Id: "system-addon-id", Name: "system-addon", Project: "internal",
+							Tenant: "system",
+						}.Build(),
+						privatev1.AddOnOperatorReference_builder{
+							Id: "shared-addon-id", Name: "shared-addon", Tenant: "shared",
+						}.Build(),
+					},
+				}.Build(),
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"system-node": privatev1.ClusterNodeSet_builder{
 						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
@@ -650,7 +652,7 @@ var _ = Describe("Generic mapper", func() {
 		Expect(template.GetProject()).To(BeEmpty())
 		Expect(template.GetTenant()).To(BeEmpty())
 
-		operators := publicObject.GetSpec().GetAddOnOperators()
+		operators := publicObject.GetSpec().GetAddOnOperators().GetItems()
 		Expect(operators).To(HaveLen(2))
 		Expect(operators[0].GetId()).To(BeEmpty())
 		Expect(operators[0].GetTenant()).To(BeEmpty())

@@ -24,7 +24,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -42,7 +41,7 @@ import (
 // ensureTestNamespace creates the given namespace, tolerating AlreadyExists so
 // it is safe to call from each suite's BeforeEach.
 func ensureTestNamespace(name string) {
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	ns := &corev1.Namespace{Name: name}
 	if err := k8sClient.Create(ctx, ns); err != nil && client.IgnoreAlreadyExists(err) != nil {
 		Fail("failed to create test namespace " + name + ": " + err.Error())
 	}
@@ -55,7 +54,7 @@ func reconcileInNS(reconciler *BareMetalInstanceReconciler, namespace, name stri
 	for range n {
 		var err error
 		result, err = reconciler.Reconcile(ctx, ctrl.Request{
-			NamespacedName: types.NamespacedName{Name: name, Namespace: namespace},
+			Name: name, Namespace: namespace,
 		})
 		ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	}
@@ -65,7 +64,7 @@ func reconcileInNS(reconciler *BareMetalInstanceReconciler, namespace, name stri
 // reconcileExpectErrInNS reconciles name once and returns the (expected) error.
 func reconcileExpectErrInNS(reconciler *BareMetalInstanceReconciler, namespace, name string) error {
 	_, err := reconciler.Reconcile(ctx, ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: name, Namespace: namespace},
+		Name: name, Namespace: namespace,
 	})
 	return err
 }
@@ -98,7 +97,7 @@ func cleanupBMIInNS(namespace, name string) {
 }
 
 func cleanupBMHInNS(namespace, name string) {
-	bmh := &metal3api.BareMetalHost{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
+	bmh := &metal3api.BareMetalHost{Name: name, Namespace: namespace}
 	ExpectWithOffset(1, client.IgnoreNotFound(k8sClient.Delete(ctx, bmh))).NotTo(HaveOccurred())
 }
 

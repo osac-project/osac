@@ -160,7 +160,7 @@ func (c *runnerContext) uefiSecureBootDeclaration(flags *pflag.FlagSet) *bool {
 	if !flags.Changed("uefi-secure-boot-supported") {
 		return nil
 	}
-	return proto.Bool(c.uefiSecureBootSupported)
+	return new(c.uefiSecureBootSupported)
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {

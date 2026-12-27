@@ -97,8 +97,7 @@ func writeOutcomeGRPCCode(err error, output any) string {
 }
 
 func setOriginalGRPCCode(err error, grpcCode string) {
-	var envelope *toolError
-	if errors.As(err, &envelope) {
+	if envelope, ok := errors.AsType[*toolError](err); ok {
 		envelope.OriginalGRPCCode = grpcCode
 	}
 }
@@ -165,8 +164,7 @@ func writeGRPCCode(err error) string {
 	if err == nil {
 		return codes.OK.String()
 	}
-	var envelope *toolError
-	if errors.As(err, &envelope) {
+	if envelope, ok := errors.AsType[*toolError](err); ok {
 		if envelope.OriginalGRPCCode != "" {
 			return envelope.OriginalGRPCCode
 		}

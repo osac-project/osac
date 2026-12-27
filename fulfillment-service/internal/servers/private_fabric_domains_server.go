@@ -206,11 +206,9 @@ func (s *PrivateFabricDomainsServer) Delete(ctx context.Context, request *privat
 	if deleteAlreadyAccepted(domain.GetMetadata()) {
 		return &privatev1.FabricDomainsDeleteResponse{Object: domain}, nil
 	}
-	object, err := s.generic.deleteObject(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	return &privatev1.FabricDomainsDeleteResponse{Object: object}, nil
+	var response *privatev1.FabricDomainsDeleteResponse
+	err = s.generic.Delete(ctx, request, &response)
+	return response, err
 }
 
 func (s *PrivateFabricDomainsServer) Signal(ctx context.Context, request *privatev1.FabricDomainsSignalRequest) (*privatev1.FabricDomainsSignalResponse, error) {

@@ -179,6 +179,15 @@ export const modelFieldsSchema = z
   })
   .strict();
 
+export const fulfillmentModelFieldsSchema = modelFieldsSchema.extend({
+  modelUri: z
+    .string()
+    .trim()
+    .max(2048)
+    .regex(/^(hf|oci|s3|pvc|https?):\/\/[^\s]+$/i, 'Enter a model URI using hf, oci, s3, pvc, http or https.'),
+  replicas: z.number().int().min(0).max(99),
+});
+
 /**
  * An empty image runs the cluster's default vLLM image, which is for NVIDIA GPUs and never becomes
  * ready on any other hardware, so only a model on nvidia.com/gpu may leave it empty.

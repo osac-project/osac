@@ -1907,7 +1907,7 @@ func runKubectlWithStdin(kubeconfigPath, manifest string, args ...string) ([]byt
 
 // containsLine reports whether output contains a line equal to target.
 func containsLine(output, target string) bool {
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) == target {
 			return true
 		}
@@ -1919,8 +1919,8 @@ func containsLine(output, target string) bool {
 // warnings emitted by kubectl before stdout do not break single-token checks.
 func lastNonEmptyLine(output string) string {
 	lines := strings.Split(output, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
+	for _, line := range slices.Backward(lines) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			return trimmed
 		}
 	}

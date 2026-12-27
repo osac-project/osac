@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import logging
@@ -2147,7 +2148,9 @@ def wait_for_bmh_available(*, k8s: K8sClient, name: str, bmh_namespace: str) -> 
 
 
 @contextmanager
-def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Iterator[str]:
+def registered_ssh_key_secret(
+    cli: OsacCLI, public_key: str, name: str, *, grpc: GRPCClient | None = None
+) -> Iterator[str]:
     """Register an SSH public key as a tenant Secret and clean it up afterward.
 
     The CLI --ssh-key flag and spec.ssh_key reference take the Secret name.
@@ -2161,6 +2164,10 @@ def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Itera
         yield name
     finally:
         try:
-            cli.delete_secret(name=name)
-        except Exception as e:
-            print(f"WARNING: Failed to delete SSH-key Secret {name}: {e}")
+            cli.delete_secret(name=name, grpc=grpc)
+        except Exception:
+            # Do not log the Secret name or the exception: both quote the Secret
+            # and its key material, and CodeQL flags them as leaked secrets. The
+            # digest still identifies the leftover Secret to an operator.
+            digest = hashlib.sha256(name.encode()).hexdigest()[:12]
+            print(f"WARNING: Failed to delete an SSH-key Secret (name sha256:{digest})")

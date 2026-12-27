@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -31,9 +32,11 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -2113,6 +2116,132 @@ var _ = Describe("Private compute instances server", func() {
 				Expect(object.GetSpec().GetCatalogItem().GetId()).To(Equal("ci-cat-happy"))
 			})
 
+			It("applies validated protected SSH-key policies for tenant instance creation", func() {
+				seedTenantProject(testTenant, "system")
+				secretName := "catalog-tenant-protected-key"
+				secretID := "catalog-tenant-protected-key"
+				secretDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				_, err = secretDAO.Create().SetObject(privatev1.Secret_builder{
+					Id: secretID,
+					Metadata: privatev1.Metadata_builder{
+						Name: secretName, Tenant: testTenant, Project: "system",
+					}.Build(),
+					Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				catalogServer, err := NewPrivateComputeInstanceCatalogItemsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+					Return(collections.NewSet(testTenant), nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+					Return(testTenant, nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(auth.TotalVisibility(), nil).AnyTimes()
+				secretStore := vault.NewMockSecretStore(ctrl)
+				tenantServer, err := NewPrivateComputeInstancesServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					SetSecretStore(secretStore).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				tenantUserCtx := jwtSubjectContext(ctx, &auth.Subject{
+					User: "tenant-user", Tenants: collections.NewSet(testTenant),
+				})
+
+				protectedReference := privatev1.SecretReference_builder{
+					Id: secretID, Name: secretName, Project: "system",
+				}.Build()
+				for _, policyKind := range []string{"locked", "editable default"} {
+					var keyPolicy *privatev1.FullSecretReferenceFieldPolicy
+					if policyKind == "locked" {
+						keyPolicy = privatev1.FullSecretReferenceFieldPolicy_builder{
+							Locked: cloneMessage(protectedReference),
+						}.Build()
+					} else {
+						keyPolicy = privatev1.FullSecretReferenceFieldPolicy_builder{
+							Editable: privatev1.EditableFullSecretReferenceField_builder{
+								DefaultValue: cloneMessage(protectedReference),
+							}.Build(),
+						}.Build()
+					}
+					catalogItemID := "ci-cat-protected-key-" + strings.ReplaceAll(policyKind, " ", "-")
+					createdCatalogItem, err := catalogServer.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+						Object: privatev1.ComputeInstanceCatalogItem_builder{
+							Metadata:  privatev1.Metadata_builder{Name: catalogItemID, Tenant: testTenant}.Build(),
+							Title:     "Catalog item with a protected SSH key",
+							Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+							Published: true,
+							Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{SshKey: keyPolicy}.Build(),
+						}.Build(),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+
+					secretStore.EXPECT().Fetch(gomock.Any(), testTenant, "system", secretName).
+						Return(map[string][]byte{"public_key": []byte(testSSHPublicKey)}, nil)
+					createdInstance, err := tenantServer.Create(tenantUserCtx, privatev1.ComputeInstancesCreateRequest_builder{
+						Object: privatev1.ComputeInstance_builder{
+							Metadata: privatev1.Metadata_builder{Name: "instance-" + catalogItemID}.Build(),
+							Spec: privatev1.ComputeInstanceSpec_builder{
+								CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{
+									Id: createdCatalogItem.GetObject().GetId(),
+								}.Build(),
+								NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+									privatev1.ComputeNetworkAttachment_builder{
+										Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+									}.Build(),
+								},
+							}.Build(),
+						}.Build(),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred(), "tenant provisioning should use the key configured by the Catalog Item")
+					Expect(createdInstance.GetObject().GetSpec().GetSshKey()).To(Equal(protectedReference))
+				}
+
+				// A caller-supplied protected reference does not inherit the Catalog Item's trust.
+				editablePolicy := privatev1.FullSecretReferenceFieldPolicy_builder{
+					Editable: privatev1.EditableFullSecretReferenceField_builder{
+						DefaultValue: cloneMessage(protectedReference),
+					}.Build(),
+				}.Build()
+				catalogItem, err := catalogServer.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+					Object: privatev1.ComputeInstanceCatalogItem_builder{
+						Metadata:  privatev1.Metadata_builder{Name: "ci-cat-protected-key-caller-supplied", Tenant: testTenant}.Build(),
+						Title:     "Catalog item with an editable protected SSH key",
+						Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+						Published: true,
+						Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{SshKey: editablePolicy}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				_, err = tenantServer.Create(tenantUserCtx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "instance-caller-supplied-protected-key"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{Id: catalogItem.GetObject().GetId()}.Build(),
+							SshKey:      cloneMessage(protectedReference),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			})
+
 			It("Materializes a catalog item and user data Secret during dry run without persisting", func() {
 				createCICatalogItem("ci-cat-secret", true, nil)
 				secret := createUserDataSecret()
@@ -2136,6 +2265,85 @@ var _ = Describe("Private compute instances server", func() {
 				_, err = server.generic.dao.Get().SetId(response.GetObject().GetId()).Do(ctx)
 				Expect(err).To(HaveOccurred())
 			})
+
+			DescribeTable("honors catalog user-data policies and explicit none", func(catalogSource string, editable, explicitNone bool) {
+				By("preparing a catalog user-data policy")
+				source := privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build()
+				switch catalogSource {
+				case "inline":
+				case "none":
+					source = &privatev1.UserDataSource{}
+				case "secret":
+					secret := createUserDataSecret()
+					source = privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()}.Build()
+				default:
+					Fail("unknown catalog source: " + catalogSource)
+				}
+				policy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
+				if editable {
+					policy.SetEditable(privatev1.EditableUserDataSourceField_builder{DefaultValue: source}.Build())
+				}
+				By("saving the policy through the catalog API")
+				catalogs, err := NewPrivateComputeInstanceCatalogItemsServer().SetLogger(logger).
+					SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				Expect(err).NotTo(HaveOccurred())
+				catalog, err := catalogs.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+					Object: privatev1.ComputeInstanceCatalogItem_builder{
+						Metadata:  privatev1.Metadata_builder{Name: "ci-cat-explicit-none"}.Build(),
+						Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+						Published: true,
+						Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{UserDataSource: policy}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				var callerSource *privatev1.UserDataSource
+				if explicitNone {
+					callerSource = &privatev1.UserDataSource{}
+				}
+				By("creating with omitted or explicitly empty user data")
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "catalog-explicit-none"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem:    privatev1.ComputeInstanceCatalogItemReference_builder{Id: catalog.GetObject().GetId()}.Build(),
+							UserDataSource: callerSource,
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build()}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				if !editable && explicitNone {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				By("reading the instance back through the API")
+				stored, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: response.GetObject().GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				for _, instance := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+					actual := instance.GetSpec().GetUserDataSource()
+					Expect(actual).NotTo(BeNil())
+					if explicitNone || catalogSource == "none" {
+						Expect(actual.HasInline()).To(BeFalse())
+						Expect(actual.HasSecret()).To(BeFalse())
+					} else if catalogSource == "secret" {
+						Expect(actual.GetSecret().GetId()).To(Equal(source.GetSecret().GetId()))
+					} else {
+						Expect(actual.GetInline()).To(Equal("#cloud-config"))
+					}
+				}
+			},
+				Entry("inherits omitted inline default", "inline", true, false),
+				Entry("inherits omitted Secret default", "secret", true, false),
+				Entry("inherits an explicitly empty default", "none", true, false),
+				Entry("inherits locked empty user data", "none", false, false),
+				Entry("opts out of inline default", "inline", true, true),
+				Entry("opts out of Secret default", "secret", true, true),
+				Entry("rejects overriding locked inline", "inline", false, true),
+				Entry("rejects overriding locked Secret", "secret", false, true),
+				Entry("rejects overriding locked empty user data", "none", false, true),
+			)
 
 			It("Applies the whole user data source catalog policy to caller Secrets", func() {
 				secret := createUserDataSecret()
@@ -2242,6 +2450,115 @@ var _ = Describe("Private compute instances server", func() {
 				Entry("Linux with default regular Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, false),
 				Entry("rejects regular default for Windows", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, true),
 				Entry("rejects locked Windows Secret for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true, true),
+			)
+
+			DescribeTable("handles caller user data when a Windows image overrides Linux catalog defaults", func(sourceMode string) {
+				image, err := server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				image.GetObject().GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
+				_, err = server.diskImagesDao.Update().SetObject(image.GetObject()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Id: "caller-selected-windows-image",
+					Metadata: privatev1.Metadata_builder{
+						Name: "caller-selected-windows-image", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle:     privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+						GuestOsFamily: privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				secret := createUserDataSecret()
+				createCICatalogItem("ci-cat-linux-defaults", true, privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+						Editable: privatev1.EditableDiskImageReferenceField_builder{
+							DefaultValue: privatev1.DiskImageReference_builder{Id: "test-disk-image"}.Build(),
+						}.Build(),
+					}.Build(),
+					UserDataSource: privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{
+							DefaultValue: privatev1.UserDataSource_builder{
+								Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+
+				var callerSource *privatev1.UserDataSource
+				var callerSecret *privatev1.Secret
+				switch sourceMode {
+				case "omitted":
+				case "none":
+					callerSource = &privatev1.UserDataSource{}
+				case "inline":
+					callerSource = privatev1.UserDataSource_builder{Inline: new("<unattend><settings/></unattend>")}.Build()
+				case "invalid-inline":
+					callerSource = privatev1.UserDataSource_builder{Inline: new("<unattend>")}.Build()
+				case "secret":
+					callerSecret = createUserDataSecret()
+					callerSecret.SetType(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA)
+					callerSecret.SetData(map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+					_, err = server.secretsDao.Update().SetObject(callerSecret).Do(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					callerSource = privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: callerSecret.GetId()}.Build(),
+					}.Build()
+				default:
+					Fail("unknown caller source mode: " + sourceMode)
+				}
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "windows-catalog-override"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem:    privatev1.ComputeInstanceCatalogItemReference_builder{Id: "ci-cat-linux-defaults"}.Build(),
+							DiskImage:      privatev1.DiskImageReference_builder{Id: "caller-selected-windows-image"}.Build(),
+							UserDataSource: callerSource,
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				switch sourceMode {
+				case "omitted":
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_WINDOWS_USER_DATA"))
+					return
+				case "invalid-inline":
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("user_data_source.inline is not well-formed XML"))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				stored, err := server.generic.dao.Get().SetId(response.GetObject().GetId()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				for _, object := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+					source := object.GetSpec().GetUserDataSource()
+					switch sourceMode {
+					case "none":
+						Expect(source).NotTo(BeNil())
+						Expect(source.HasInline()).To(BeFalse())
+						Expect(source.HasSecret()).To(BeFalse())
+					case "inline":
+						Expect(source.GetInline()).To(Equal("<unattend><settings/></unattend>"))
+					case "secret":
+						Expect(source.GetSecret().GetId()).To(Equal(callerSecret.GetId()))
+						Expect(source.GetSecret().GetName()).To(Equal(callerSecret.GetMetadata().GetName()))
+					}
+					Expect(object.GetSpec().GetDiskImage().GetId()).To(Equal("caller-selected-windows-image"))
+				}
+			},
+				Entry("rejects the incompatible inherited Secret when user data is omitted", "omitted"),
+				Entry("preserves explicit none for a Windows image", "none"),
+				Entry("retains caller-provided inline data instead of the catalog Secret", "inline"),
+				Entry("rejects malformed caller-provided inline data", "invalid-inline"),
+				Entry("retains a compatible caller-provided Secret instead of the catalog Secret", "secret"),
 			)
 
 			It("Creates compute instance with catalog item specified by name", func() {
@@ -5044,8 +5361,12 @@ var _ = Describe("Private compute instances server", func() {
 
 		It("creates an auto ExternalIP on ComputeInstance create and defers its attachment", func() {
 			createPool("pool-1", 5)
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "compute-auto-ip-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
 
-			response, err := server.Create(ctx, createRequest(true))
+			response, err := server.Create(actorContext, createRequest(true))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response).ToNot(BeNil())
 
@@ -5066,6 +5387,11 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(eip.GetSpec().GetPool().GetTenant()).To(Equal(auth.SharedTenant))
 			Expect(eip.GetStatus().GetAttached()).To(BeFalse())
 
+			expectedActor := `{"service_account":{"name":"compute-auto-ip-actor","tenant":"test-tenant"}}`
+			eipActors := queryChangeActors(ctx, "external_ips", "INSERT", eip.GetId())
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(MatchJSON(expectedActor))
+
 			// The workload is still provisioning, so the attachment must be deferred.
 			eiaList, err := externalIPAttachmentDao.List().
 				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, ciID)).
@@ -5079,7 +5405,92 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(poolResp.GetObject().GetStatus().GetAvailable()).To(Equal(int64(4)))
 			Expect(poolResp.GetObject().GetStatus().GetAllocated()).To(Equal(int64(1)))
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", "pool-1")
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(MatchJSON(expectedActor))
 
+		})
+
+		It("rolls back automatic ExternalIP and pool actor writes with the request", func() {
+			const poolID = "rollback-auto-eip-pool"
+			createPool(poolID, 5)
+			const expectedActor = `{"service_account":{"name":"rollback-auto-ip-actor","tenant":"test-tenant"}}`
+			rollbackErr := fmt.Errorf("force request rollback after automatic ExternalIP allocation")
+			var instanceID, eipID string
+			var eipActors, poolActors [][]byte
+
+			err := suiteTx.Savepoint(ctx, func(savepointCtx context.Context) error {
+				actorContext := auth.ContextWithAuthenticationMethod(
+					auth.ContextWithSubject(savepointCtx, &auth.Subject{
+						User: "rollback-auto-ip-actor", Tenant: testTenant,
+					}),
+					"serviceaccount",
+				)
+				response, err := server.Create(actorContext, createRequest(true))
+				if err != nil {
+					return err
+				}
+				instanceID = response.GetObject().GetId()
+
+				eips, err := externalIPDao.List().SetFilter(fmt.Sprintf(
+					"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, instanceID,
+				)).Do(savepointCtx)
+				if err != nil {
+					return err
+				}
+				if len(eips.GetItems()) != 1 {
+					return fmt.Errorf("expected one automatic ExternalIP in savepoint, got %d", len(eips.GetItems()))
+				}
+				eipID = eips.GetItems()[0].GetId()
+				eipActors = queryChangeActors(savepointCtx, "external_ips", "INSERT", eipID)
+				poolActors = queryChangeActors(savepointCtx, "external_ip_pools", "UPDATE", poolID)
+				return rollbackErr
+			})
+			Expect(err).To(MatchError(rollbackErr))
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(MatchJSON(expectedActor))
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(MatchJSON(expectedActor))
+
+			var instanceExists bool
+			Expect(suiteTx.QueryRow(ctx,
+				"select exists (select 1 from compute_instances where id = $1)", instanceID,
+			).Scan(&instanceExists)).To(Succeed())
+			Expect(instanceExists).To(BeFalse())
+			eips, err := externalIPDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, instanceID,
+			)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(BeEmpty())
+			Expect(queryChangeActors(ctx, "external_ips", "INSERT", eipID)).To(BeEmpty())
+			Expect(queryChangeActors(ctx, "external_ip_pools", "UPDATE", poolID)).To(BeEmpty())
+
+			pool, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pool.GetObject().GetStatus().GetAvailable()).To(Equal(int64(5)))
+			Expect(pool.GetObject().GetStatus().GetAllocated()).To(BeZero())
+		})
+
+		It("does not infer helper actors when the ComputeInstance request has no identity", func() {
+			const poolID = "guest-auto-eip-pool"
+			createPool(poolID, 5)
+			guestContext := auth.ContextWithSubject(ctx, auth.Guest)
+
+			response, err := server.Create(guestContext, createRequest(true))
+			Expect(err).ToNot(HaveOccurred())
+			instanceID := response.GetObject().GetId()
+			eips, err := externalIPDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, instanceID,
+			)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(HaveLen(1))
+
+			eipActors := queryChangeActors(ctx, "external_ips", "INSERT", eips.GetItems()[0].GetId())
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(BeNil())
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", poolID)
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(BeNil())
 		})
 
 		It("Defers the automatic attachment until the ComputeInstance is ready", func() {

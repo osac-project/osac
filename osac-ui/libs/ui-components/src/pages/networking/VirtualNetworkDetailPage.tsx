@@ -33,13 +33,13 @@ import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteR
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 
 import { useDeleteResource, useGetResource, useListResource } from '../../api/use-resource';
+import { DetachNatGatewayModal } from '../../components/networking/DetachNatGatewayModal';
+import NatGatewayCard from '../../components/networking/NatGatewayCard';
 import {
   isDefaultNetworkingResource,
   useNatGateway,
   virtualNetworkScopeFilter,
-} from '../../api/v1/networking';
-import { DetachNatGatewayModal } from '../../components/networking/DetachNatGatewayModal';
-import NatGatewayCard from '../../components/networking/NatGatewayCard';
+} from '../../components/networking/networking';
 import { SecurityGroupStatusLabel } from '../../components/networking/SecurityGroupStatusLabel';
 import { subnetsCreatePath } from '../../components/networking/subnet-list-utils';
 import { SubnetsTable } from '../../components/networking/SubnetsTable';
@@ -252,7 +252,7 @@ export const VirtualNetworkDetailPage = () => {
                                   />
                                 </Td>
                                 <Td dataLabel={t('Status')}>
-                                  <SecurityGroupStatusLabel state={sg.status?.state} />
+                                  <SecurityGroupStatusLabel securityGroup={sg} />
                                 </Td>
                                 <Td dataLabel={t('Inbound Rules')}>{ingressCount}</Td>
                                 <Td dataLabel={t('Outbound Rules')}>{egressCount}</Td>

@@ -13,7 +13,6 @@ exclude:
     # Documentation
     - docs/**
     - '**/docs/**'
-    - presentations/**
 
     # Test suites and fixtures
     - tests/**

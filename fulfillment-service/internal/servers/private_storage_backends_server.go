@@ -173,11 +173,10 @@ func (s *PrivateStorageBackendsServer) Update(ctx context.Context,
 
 func (s *PrivateStorageBackendsServer) Delete(ctx context.Context,
 	request *privatev1.StorageBackendsDeleteRequest) (response *privatev1.StorageBackendsDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.StorageBackendsDeleteResponse{Object: object}
 	return
 }
 

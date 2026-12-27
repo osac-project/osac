@@ -1,0 +1,64 @@
+---
+# The storage tests on a VMaaS Netris lab with the VAST appliance, as a run of its own: only
+# test_vmaas_networking_storage.py, over the tenant SNAT path. Started with `/test vmaas-netris-vast` or its checkbox. It works
+# like e2e-pr-vmaas-netris.yml, whose comments explain the inputs, `verify` and the run name.
+name: E2E VMaaS Netris VAST PR suite
+run-name: "E2E suite · vmaas-netris-vast · #${{ inputs.pr-number }} · ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The repository that holds the commit (a fork for a fork pull request), owner/name
+        required: true
+        type: string
+      sha:
+        description: The head commit to test
+        required: true
+        type: string
+      pr-number:
+        description: The pull request number
+        required: true
+        type: string
+      # The decision sends these two with every suite. They are not used: `verify` reads the author and association from
+      # the pull request, so a dispatch cannot claim to be a member.
+      fork-pr-author:
+        description: Ignored (read from the pull request)
+        required: false
+        type: string
+        default: ""
+      fork-pr-author-association:
+        description: Ignored (read from the pull request)
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+
+  # Named after the suite id of .github/e2e-policy.yml: the line of the suite follows the deepest job of this run.
+  vmaas-netris-vast:
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+      pull-requests: read
+    uses: ./.github/workflows/e2e-vmaas-netris-full-install.yml
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+      fork-pr-author: ${{ needs.verify.outputs.fork-author }}
+      fork-pr-author-association: ${{ needs.verify.outputs.fork-association }}
+      storage-enabled: true

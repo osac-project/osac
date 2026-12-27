@@ -126,11 +126,9 @@ func newNetBoxReconciler(server *httptest.Server, reader credentials.Reader) *Ba
 // createNetBoxBMI creates a BareMetalInstance with the given selector.
 func createNetBoxBMI(name string, selector map[string]string) {
 	bmi := &v1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   netboxTestNS,
-			Annotations: map[string]string{tenantAnnotation: "system", "osac.openshift.io/owner-reference": name},
-		},
+		Name:        name,
+		Namespace:   netboxTestNS,
+		Annotations: map[string]string{tenantAnnotation: "system", "osac.openshift.io/owner-reference": name},
 		Spec: v1alpha1.BareMetalInstanceSpec{
 			Selector:   v1alpha1.HostSelectorSpec{HostSelector: selector},
 			TemplateID: shared.OsacNoopTemplate,
@@ -148,7 +146,7 @@ func netboxBMH(name string) *metal3api.BareMetalHost {
 func cleanupNetBoxHost(bmiName, hostname string) {
 	cleanupBMIInNS(netboxTestNS, bmiName)
 	cleanupBMHInNS(netboxTestNS, hostname)
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: baremetalhost.CredentialsSecretName(hostname), Namespace: netboxTestNS}}
+	secret := &corev1.Secret{Name: baremetalhost.CredentialsSecretName(hostname), Namespace: netboxTestNS}
 	ExpectWithOffset(1, client.IgnoreNotFound(k8sClient.Delete(ctx, secret))).NotTo(HaveOccurred())
 }
 
@@ -315,10 +313,8 @@ var _ = Describe("BareMetalInstance NetBox Integration", func() {
 			reconciler := newNetBoxReconciler(server, newNetBoxCredentialsReader(deviceID))
 			reconciler.NetworkingEnabled = true
 			Expect(k8sClient.Create(ctx, &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: bmiName, Namespace: netboxTestNS,
-					Annotations: map[string]string{tenantAnnotation: "system", "osac.openshift.io/owner-reference": bmiName},
-				},
+				Name: bmiName, Namespace: netboxTestNS,
+				Annotations: map[string]string{tenantAnnotation: "system", "osac.openshift.io/owner-reference": bmiName},
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector:   v1alpha1.HostSelectorSpec{HostSelector: selector},
 					TemplateID: shared.OsacNoopTemplate,
@@ -460,7 +456,7 @@ var _ = Describe("BareMetalInstance NetBox Integration", func() {
 			// A foreign BMH with the generated name makes CreateBMH fail after the
 			// claim PATCH has already succeeded.
 			foreign := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: hostname, Namespace: netboxTestNS},
+				Name: hostname, Namespace: netboxTestNS,
 				Spec: metal3api.BareMetalHostSpec{
 					ConsumerRef: &corev1.ObjectReference{
 						APIVersion: "osac.openshift.io/v1alpha1",

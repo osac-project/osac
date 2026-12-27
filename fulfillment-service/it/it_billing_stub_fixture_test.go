@@ -36,7 +36,6 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
@@ -89,11 +88,11 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 		target: billingStubGRPC,
 		owner:  suffix,
 		volumes: []corev1.Volume{
-			{Name: "billing-credential", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			{Name: "billing-credential", Secret: &corev1.SecretVolumeSource{
 				SecretName: secretName, DefaultMode: &defaultMode,
-				Items: []corev1.KeyToPath{{Key: "token", Path: "credential"}}}}},
-			{Name: "billing-ca", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-				SecretName: caSecretName, DefaultMode: &defaultMode}}},
+				Items: []corev1.KeyToPath{{Key: "token", Path: "credential"}}}},
+			{Name: "billing-ca", Secret: &corev1.SecretVolumeSource{
+				SecretName: caSecretName, DefaultMode: &defaultMode}},
 		},
 		mounts: []corev1.VolumeMount{
 			{Name: "billing-credential", MountPath: "/etc/fulfillment-grpc-server/billing", ReadOnly: true},
@@ -146,8 +145,8 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 	Expect(kube.Get(ctx, patch.target.key(), current)).To(Succeed())
 	Expect(patch.apply(current)).To(Succeed())
 	for _, secret := range []*corev1.Secret{
-		{ObjectMeta: metav1.ObjectMeta{Name: secretName}, Data: map[string][]byte{"token": []byte(billingStubToken)}},
-		{ObjectMeta: metav1.ObjectMeta{Name: caSecretName}, Data: map[string][]byte{"ca.crt": ca}},
+		{Name: secretName, Data: map[string][]byte{"token": []byte(billingStubToken)}},
+		{Name: caSecretName, Data: map[string][]byte{"ca.crt": ca}},
 	} {
 		secret.Namespace = billingStubNamespace
 		secret.Annotations = map[string]string{billingStubOwner: suffix}

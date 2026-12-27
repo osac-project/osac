@@ -49,13 +49,11 @@ func hasFinalizer(tenant *privatev1.Tenant) bool {
 
 func newTenantCR(tenantID, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.Tenant {
 	obj := &osacv1alpha1.Tenant{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.TenantUuid: name,
-				labels.TenantID:   tenantID,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.TenantUuid: name,
+			labels.TenantID:   tenantID,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -366,10 +364,8 @@ var _ = Describe("run", func() {
 		When("Tenant CRD exists on hub with missing labels", func() {
 			It("patches the labels onto the existing object", func() {
 				existing := &osacv1alpha1.Tenant{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: namespace1,
-						Name:      tenantID,
-					},
+					Namespace: namespace1,
+					Name:      tenantID,
 				}
 				fakeClient := fake.NewClientBuilder().
 					WithScheme(scheme).
@@ -423,12 +419,10 @@ var _ = Describe("run", func() {
 		When("tenant namespace already exists on a hub", func() {
 			It("does not create a duplicate namespace", func() {
 				existingNS := &corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: tenantID,
-						Labels: map[string]string{
-							labels.TenantRef: tenantID,
-							labels.Project:   namespace1,
-						},
+					Name: tenantID,
+					Labels: map[string]string{
+						labels.TenantRef: tenantID,
+						labels.Project:   namespace1,
 					},
 				}
 				fakeClient := fake.NewClientBuilder().
@@ -479,12 +473,10 @@ var _ = Describe("run", func() {
 		When("tenant namespace exists on hub with stale labels", func() {
 			It("patches the labels to match current state", func() {
 				existingNS := &corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: tenantID,
-						Labels: map[string]string{
-							labels.TenantRef: "old-value",
-							labels.Project:   "old-project",
-						},
+					Name: tenantID,
+					Labels: map[string]string{
+						labels.TenantRef: "old-value",
+						labels.Project:   "old-project",
 					},
 				}
 				fakeClient := fake.NewClientBuilder().
@@ -948,12 +940,10 @@ var _ = Describe("run", func() {
 			It("issues delete for tenant and namespace, keeps finalizer until object is gone", func() {
 				existing := newTenantCR(tenantID, namespace1, tenantID, nil)
 				existingNS := &corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: tenantID,
-						Labels: map[string]string{
-							labels.TenantRef: tenantID,
-							labels.Project:   namespace1,
-						},
+					Name: tenantID,
+					Labels: map[string]string{
+						labels.TenantRef: tenantID,
+						labels.Project:   namespace1,
 					},
 				}
 				fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing, existingNS).Build()
@@ -1229,9 +1219,7 @@ var _ = Describe("run", func() {
 			It("does not delete hub Tenant CR or Namespace while projects remain for the tenant", func() {
 				existing := newTenantCR(tenantID, namespace1, tenantID, nil)
 				existingNS := &corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: tenantID,
-					},
+					Name: tenantID,
 				}
 				fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing, existingNS).Build()
 
@@ -1308,9 +1296,7 @@ var _ = Describe("run", func() {
 				existing := newTenantCR(tenantID, namespace1, tenantID, nil)
 				existing.Finalizers = []string{"osac.openshift.io/storage"}
 				existingNS := &corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: tenantID,
-					},
+					Name: tenantID,
 				}
 				fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing, existingNS).Build()
 

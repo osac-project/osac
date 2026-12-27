@@ -91,7 +91,9 @@ test('journals an acknowledged identity and deletes only that identity', async (
   expect(requests.filter((request) => request.startsWith('DELETE '))).toEqual([
     `DELETE /admin/realms/osac/users/${userId}`,
   ]);
-  expect(requests.some((request) => request.includes('/groups'))).toBe(true);
+  expect(requests).toContain(
+    `PUT /admin/realms/osac/organizations/org-id/groups/group-id/members/${userId}`,
+  );
 });
 
 test('refuses cleanup when a recorded user no longer matches', async () => {

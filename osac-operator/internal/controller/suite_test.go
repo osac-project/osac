@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -126,9 +127,14 @@ var _ = BeforeSuite(func() {
 		Paths: testEnv.CRDDirectoryPaths, ErrorIfPathMissing: true,
 	}
 	Expect(envtest.ReadCRDFiles(&crdOptions)).To(Succeed())
-	// Preserve HostedCluster version status, which the checked-in fake CRD
-	// does not describe.
+	// Preserve external fields consumed by controller tests.
 	for _, crd := range crdOptions.CRDs {
+		if crd.Name == "nodepools.hypershift.openshift.io" {
+			for i := range crd.Spec.Versions {
+				crd.Spec.Versions[i].Schema.OpenAPIV3Schema.Properties["spec"].Properties["replicas"] = apiextensionsv1.JSONSchemaProps{Type: "integer", Format: "int32"}
+			}
+			continue
+		}
 		if crd.Name != "hostedclusters.hypershift.openshift.io" {
 			continue
 		}

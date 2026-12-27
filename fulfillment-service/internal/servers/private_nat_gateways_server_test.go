@@ -1170,12 +1170,23 @@ var _ = Describe("Private NAT gateways server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			deleteResponse, err := natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{Id: id}.Build())
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "nat-delete-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			deleteResponse, err := natGatewaysServer.Delete(actorContext, privatev1.NATGatewaysDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			deleted := deleteResponse.GetObject()
 			Expect(deleted).ToNot(BeNil())
 			Expect(deleted.GetId()).To(Equal(id))
 			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			var actor []byte
+			Expect(suiteTx.QueryRow(ctx, `
+				select actor from changes
+				where "table" = 'nat_gateways' and op = 'UPDATE' and data->>'id' = $1
+				order by id desc limit 1
+			`, id).Scan(&actor)).To(Succeed())
+			Expect(actor).To(MatchJSON(`{"service_account":{"name":"nat-delete-actor","tenant":"test-tenant"}}`))
 			before, err := natGatewaysServer.Get(ctx, privatev1.NATGatewaysGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 

@@ -191,8 +191,6 @@ func (r *LockResponse[O]) GetObjects() []O {
 // Lock creates and returns a new lock request.
 func (d *GenericDAO[O]) Lock() *LockRequest[O] {
 	return &LockRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

@@ -27,9 +27,10 @@ is simultaneously:
   domain struct exists, and
 - the **persistence model** — `dao.GenericDAO[O]` stores the object body as JSON in the `data`
   column of a hand-written Postgres table (see
-  [`internal/database/migrations/54_create_baremetal_tables.up.sql`](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/database/migrations/54_create_baremetal_tables.up.sql)).
+  [the table migration](../internal/database/migrations/20260615145349_create_baremetal_tables.up.sql)).
   Metadata fields represented by dedicated columns are stored in those columns; a resource DAO can
-  opt in to storing the remaining metadata fields in `data`.
+  opt in to storing the remaining metadata fields in `data`. To change a table or backfill existing rows,
+  follow [Adding a migration](../internal/database/README.md#adding-a-migration).
 
 This mirrors Kubernetes itself: a CRD Go type is simultaneously the API type, the etcd storage
 format, and the object controllers reconcile against — no intermediate entity layer either. It is a

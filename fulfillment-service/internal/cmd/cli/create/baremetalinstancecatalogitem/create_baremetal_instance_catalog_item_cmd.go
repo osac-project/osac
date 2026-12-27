@@ -109,8 +109,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	template, err := lookup.FindScopedOrShared(ctx, c.args.template, "bare metal instance template",
 		func(filter string, limit int32) ([]*publicv1.BareMetalInstanceTemplate, error) {
 			response, err := templatesClient.List(ctx, publicv1.BareMetalInstanceTemplatesListRequest_builder{
-				Filter: proto.String(filter),
-				Limit:  proto.Int32(limit),
+				Filter: new(filter),
+				Limit:  new(limit),
 			}.Build())
 			if err != nil {
 				return nil, fmt.Errorf("failed to list templates: %w", err)

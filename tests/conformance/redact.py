@@ -22,6 +22,7 @@ _CREDENTIAL_NAMES = frozenset(
         "clientsecret",
         "secret",
         "sessionid",
+        "auth",
         "authorization",
         "credential",
         "credentials",

@@ -124,6 +124,14 @@ type NetworkManagerRef struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	AnsibleRole string `json:"ansibleRole"`
+
+	// Cluster is the registered management hub that hosts the Kubernetes Manager
+	// objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+	// hub is the only VM-hosting cluster: every task of that manager receives it as
+	// cluster.id, which selects the hub's per-cluster credential.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=63
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // NetworkManagers records the managers of a resource at create (contract §4.1).
@@ -135,6 +143,11 @@ type NetworkManagers struct {
 	// Kubernetes is the OSAC Kubernetes Manager; absent when none is selected.
 	// +kubebuilder:validation:Optional
 	Kubernetes *NetworkManagerRef `json:"kubernetes,omitempty"`
+
+	// SecondaryKubernetes is the OSAC Kubernetes Manager of secondary-role VirtualNetworks. Only a NetworkClass
+	// records it, and only when it selects one.
+	// +kubebuilder:validation:Optional
+	SecondaryKubernetes *NetworkManagerRef `json:"secondaryKubernetes,omitempty"`
 }
 
 // NetworkType names the multi-tenancy technology of a network (contract §4.9).

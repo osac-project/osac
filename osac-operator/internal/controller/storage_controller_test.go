@@ -558,6 +558,62 @@ var _ = Describe("Storage Controller", func() {
 		}
 	})
 
+	DescribeTable("retries a failed hub guard through tenant storage",
+		func(stage string, backend bool) {
+			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
+				Name: "hub-read-retry-" + stage, Namespace: testNamespace,
+			}}
+			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
+			})
+
+			version, err := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
+			Expect(err).NotTo(HaveOccurred())
+			jobs := &tenant.Status.ClusterStorageJobs
+			if backend {
+				jobs = &tenant.Status.StorageBackendJobs
+			}
+			*jobs = []v1alpha1.JobStatus{{
+				JobID: "original", Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateRunning,
+				Timestamp: metav1.NewTime(time.Now().Add(-provisioning.BackoffMaxDelay)), ConfigVersion: version,
+			}}
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+
+			provider := &mockProvisioningProvider{
+				getProvisionStatusFunc: func(context.Context, client.Object, string) (provisioning.ProvisionStatus, error) {
+					return provisioning.ProvisionStatus{
+						State: v1alpha1.JobStateFailed, Message: "failed",
+						Outputs: map[string]any{"osac_error": map[string]any{
+							"message": provisioning.HubLookupFailureMessage, "retryable": true,
+						}},
+					}, nil
+				},
+				triggerProvisionFunc: func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+					return &provisioning.ProvisionResult{JobID: "retry", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(testMcManager, testNamespace, mcmanager.LocalCluster,
+				provider, provider, pollInterval, provisioning.DefaultMaxJobHistory)
+			reconcile := func() (ctrl.Result, error) {
+				if backend {
+					return r.handleBackendProvisioning(ctx, tenant)
+				}
+				return r.handleClusterStorageProvisioning(ctx, tenant, false)
+			}
+			result, err := reconcile()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(provisioning.IsRetryableHubLookupJob(&(*jobs)[0])).To(BeTrue())
+			_, err = reconcile()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(*jobs).To(HaveLen(2))
+			Expect((*jobs)[1].JobID).To(Equal("retry"))
+		},
+		Entry("backend provisioning", "backend", true),
+		Entry("cluster provisioning without a hub Secret", "cluster", false),
+	)
+
 	Context("Stage 1: Backend provisioning", func() {
 		It("should skip reconciliation when Tenant is not Ready", func() {
 			name := "storage-test-not-ready"
@@ -2142,6 +2198,118 @@ var _ = Describe("Storage Controller", func() {
 
 			Expect(gotTiers).To(HaveLen(1))
 			Expect(gotTiers[0].Name).To(Equal("fast"))
+		})
+	})
+
+	Context("CSI driver install flag in AAP extra_vars context", func() {
+		tierDefsTiersClient := func() *mockStorageTiersLister {
+			return &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					return privatev1.StorageTiersListResponse_builder{
+						Items: []*privatev1.StorageTier{newTestStorageTier("fast", "backend-1")},
+					}.Build(), nil
+				},
+			}
+		}
+		tierDefsBackendsClient := func() *mockStorageBackendsClient {
+			return &mockStorageBackendsClient{
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return newTestStorageBackendGetResponse("vast"), nil
+				},
+			}
+		}
+
+		It("should pass csi_driver_install_enabled to the backend provision job when enabled (Stage 1)", func() {
+			name := "storage-test-csi-install-flag-backend"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+
+			var gotExtraVars map[string]any
+			var sawFlag bool
+			provider := &mockProvisioningProvider{
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					gotExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+					sawFlag = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				provider, nil, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			backendsClient := tierDefsBackendsClient()
+			backendsClient.listFunc = registeredBackendsClient(1).listFunc
+			r.BackendsClient = backendsClient
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(sawFlag).To(BeTrue())
+			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
+		})
+
+		It("should pass csi_driver_install_enabled to the cluster storage job when enabled (Stage 2)", func() {
+			name := "storage-test-csi-install-flag-cluster"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+
+			var gotExtraVars map[string]any
+			var sawFlag bool
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					gotExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+					sawFlag = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(sawFlag).To(BeTrue())
+			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
+		})
+
+		It("should not pass csi_driver_install_enabled when the gate is disabled", func() {
+			name := "storage-test-csi-install-flag-disabled"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+
+			var sawFlag bool
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					Expect(provisioning.AAPExtraVarsFromContext(ctx)).To(BeNil())
+					sawFlag = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(sawFlag).To(BeTrue())
 		})
 	})
 
@@ -4846,6 +5014,49 @@ var _ = Describe("Storage Controller", func() {
 			Expect(updatedCO.Status.ClusterStorageJobs).To(HaveLen(1))
 			Expect(updatedCO.Status.ClusterStorageJobs[0].ConfigVersion).NotTo(BeEmpty(),
 				"CaaS provision jobs must record the resolved tier catalog version")
+		})
+
+		// Pins the guarantee documented on StorageReconciler.VMaaSCSIDriverInstallEnabled:
+		// the gate wraps only the Tenant storage-dispatch contexts, so the
+		// ClusterOrder/CaaS dispatch never carries csi_driver_install_enabled —
+		// its playbook path never runs the install role.
+		It("never passes csi_driver_install_enabled on the CaaS dispatch path", func() {
+			tenantName := "caas-no-csi-flag"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			createCaaSTierHubSecret(tenantName)
+			co := createReadyClusterOrderFor(tenantName, "caas-no-csi-flag-co")
+			// Without a kubeconfig the controller only records
+			// KubeConfigNotAvailable; the fixture makes the dispatch launch.
+			createCaaSKubeconfig(co, "no-csi-flag")
+
+			var caasExtraVars map[string]any
+			sawCaaSTrigger := false
+			clusterProvider := &mockProvisioningProvider{
+				name: "caas-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					if _, ok := resource.(*v1alpha1.ClusterOrder); ok {
+						caasExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+						sawCaaSTrigger = true
+					}
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := newCaaSTierReconciler(clusterProvider)
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			// The finalizer proves the CaaS stage processed the order; the
+			// Pending mock job leaves ClusterStorageReady unset, so the full
+			// expectCaaSTriggered assertion does not apply here.
+			updatedCO := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(sawCaaSTrigger).To(BeTrue(), "the CaaS dispatch must have triggered its provider")
+			Expect(caasExtraVars).NotTo(HaveKey("csi_driver_install_enabled"),
+				"the ClusterOrder/CaaS dispatch context must never carry csi_driver_install_enabled")
 		})
 
 		It("should trigger CaaS provisioning when VMaaS StorageClasses are ambiguous", func() {

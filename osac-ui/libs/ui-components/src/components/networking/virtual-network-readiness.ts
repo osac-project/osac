@@ -1,6 +1,6 @@
 import type { VirtualNetwork } from '@osac/types';
 
-import { isDefaultNetworkingResource } from '../../api/v1/networking';
+import { isDefaultNetworkingResource } from './networking';
 
 /**
  * Tenant defaults live in the tenant's default project (`""`), so a default

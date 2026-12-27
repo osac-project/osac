@@ -24,6 +24,10 @@ import {
 } from '../gen/ai_grid/v1/model_type_pb';
 import { modelObject, modelsOf, subscriptionUsing } from './connectModels';
 import { viewHref } from '../pages/models/modelUtils';
+import { toModelView } from '../pages/models/modelView';
+import { ModelClustersTable } from '../pages/models/ModelClustersTable';
+import { parseApiRouting } from '../plugin/apiRouting';
+import { PluginRoutingContext } from '../plugin/pluginRoutingContext';
 import { deferred, renderAt, findVisible } from './render';
 // The routes load these pages lazily; loaded here, their import does not run inside a test's findBy.
 import '../pages/models/ModelDetailsPage';
@@ -271,6 +275,20 @@ it('leaves Delete to the backend when the subscriptions fail to load, and keeps 
   );
   expect(screen.getByTestId('delete-deployment-modal')).toBeVisible();
   expect(models.models.some((m) => m.id === 'widget')).toBe(true);
+});
+
+it('keeps placement names and adds site information only for unique matches', async () => {
+  const service = new MockConsoleService();
+  const [first, second] = service.clusters;
+  service.clusters = [...service.clusters, { ...first, siteName: 'Another site', region: 'another-region' }];
+  modelsOf(service).placementClusters = async () => [first.name, second.name];
+  const user = userEvent.setup();
+  renderAt('/models/deploy', service);
+  await fillModel(user);
+  await user.click(await screen.findByRole('combobox', { name: 'Clusters' }));
+
+  expect(await screen.findByRole('option', { name: first.name })).toBeVisible();
+  expect(screen.getByRole('option', { name: optionName(second.name) })).toHaveTextContent(second.siteName ?? '');
 });
 
 it('keeps the wizard usable after a cluster-list failure and retries', async () => {
@@ -2835,6 +2853,33 @@ describe('each cluster of a placed model (status.clusters, proposal P13)', () =>
       expect(await screen.findByRole('heading', { name: /^Edit / })).toBeVisible();
     },
   );
+
+  it('links model placement to a unique registration and leaves ambiguous names as text', () => {
+    const service = partial();
+    const model = toModelView(modelsOf(service).find('mistral-7b-instruct'));
+    const [first, second] = service.clusters;
+    render(
+      <MemoryRouter>
+        <PluginRoutingContext.Provider value={parseApiRouting('{"clusters":"fulfillment"}')}>
+          <ModelClustersTable
+            model={model}
+            clusters={[
+              { ...first, registration: { id: 'id-a', monitoringClaims: {} } },
+              { ...first, registration: { id: 'id-b', monitoringClaims: {} } },
+              { ...second, registration: { id: 'id-c', monitoringClaims: {} } },
+            ]}
+          />
+        </PluginRoutingContext.Provider>
+      </MemoryRouter>,
+    );
+    const table = screen.getByRole('grid', { name: 'Clusters of Mistral 7B Instruct' });
+    expect(within(table).getByText(first.name)).toBeVisible();
+    expect(within(table).queryByRole('link', { name: first.name })).not.toBeInTheDocument();
+    expect(within(table).getByRole('link', { name: second.name })).toHaveAttribute(
+      'href',
+      '/clusters/id-c?clusterSource=fulfillment',
+    );
+  });
 
   it('lists the same clusters on the model page', async () => {
     renderAt('/models/mistral-7b-instruct', partial());

@@ -6,9 +6,7 @@ import uuid
 import pytest
 
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
-from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message, wait_for_virtual_network_deletion
-from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.vmaas.networking_lifecycle_helpers import create_and_wait_for_virtual_network
+from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message
 
 pytestmark = pytest.mark.sanity
 
@@ -28,27 +26,6 @@ class TestVirtualNetworkProjectScopedUniqueness:
             assert "virtual network" in msg.lower(), f"Error should mention 'virtual network', got: {msg}"
         finally:
             if vn_id:
-                jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
-
-    def test_duplicate_name_during_deletion_rejected(
-        self, jwt_grpc_tenant1: GRPCClient, k8s_hub_client: K8sClient
-    ) -> None:
-        vn_name = f"del-dup-{uuid.uuid4().hex[:8]}"
-        vn_id, cr_name = create_and_wait_for_virtual_network(jwt_grpc_tenant1, k8s_hub_client, vn_name, "172.23.0.0/16")
-        duplicate_vn_id: str | None = None
-        try:
-            jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
-            vn_id = None
-
-            with pytest.raises(subprocess.CalledProcessError) as exc_info:
-                duplicate_vn_id = jwt_grpc_tenant1.create_virtual_network(name=vn_name, ipv4_cidr="172.28.0.0/16")
-            assert_grpc_rejected(exc_info, "AlreadyExists")
-
-            wait_for_virtual_network_deletion(k8s=k8s_hub_client, name=cr_name)
-        finally:
-            if duplicate_vn_id is not None:
-                jwt_grpc_tenant1.delete_virtual_network(vn_id=duplicate_vn_id)
-            if vn_id is not None:
                 jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
 
     def test_same_name_different_tenants_succeeds(

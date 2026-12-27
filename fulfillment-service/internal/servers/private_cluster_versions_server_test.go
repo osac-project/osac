@@ -299,10 +299,11 @@ var _ = Describe("Private cluster versions server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
 				Id: cv.GetId(),
 			}.Build())
 			Expect(err).To(HaveOccurred())
+			Expect(deleteResponse).To(BeNil())
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
@@ -999,7 +1000,11 @@ var _ = Describe("Private cluster versions server", func() {
 				Expect(first.GetObject().GetSpec().GetIsDefault()).To(BeTrue())
 
 				// Create second version as default:
-				second, err := server.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
+				actorContext := auth.ContextWithAuthenticationMethod(
+					auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-version-actor", Tenant: auth.SystemTenant}),
+					"serviceaccount",
+				)
+				second, err := server.Create(actorContext, privatev1.ClusterVersionsCreateRequest_builder{
 					Object: privatev1.ClusterVersion_builder{
 						Metadata: privatev1.Metadata_builder{Name: "default-second"}.Build(),
 						Spec: privatev1.ClusterVersionSpec_builder{
@@ -1012,6 +1017,13 @@ var _ = Describe("Private cluster versions server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(second.GetObject().GetSpec().GetIsDefault()).To(BeTrue())
+				var actor []byte
+				Expect(suiteTx.QueryRow(ctx, `
+					select actor from changes
+					where "table" = 'cluster_versions' and op = 'UPDATE' and data->>'id' = $1
+					order by id desc limit 1
+				`, first.GetObject().GetId()).Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(`{"service_account":{"name":"cluster-version-actor","tenant":"system"}}`))
 
 				// Verify first is no longer default:
 				getResponse, err := server.Get(ctx, privatev1.ClusterVersionsGetRequest_builder{

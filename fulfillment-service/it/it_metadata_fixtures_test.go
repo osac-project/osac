@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -798,11 +799,7 @@ func (f *computeInstanceMetadataFixture) updateMetadata(
 
 func mergeMetadataValues(existing, updates map[string]string) map[string]string {
 	result := make(map[string]string, len(existing)+len(updates))
-	for key, value := range existing {
-		result[key] = value
-	}
-	for key, value := range updates {
-		result[key] = value
-	}
+	maps.Copy(result, existing)
+	maps.Copy(result, updates)
 	return result
 }

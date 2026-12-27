@@ -119,7 +119,7 @@ func agentInstalled(agent *unstructured.Unstructured) bool {
 
 	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
 	for _, rawCondition := range conditions {
-		condition, ok := rawCondition.(map[string]interface{})
+		condition, ok := rawCondition.(map[string]any)
 		if !ok {
 			continue
 		}

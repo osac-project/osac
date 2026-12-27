@@ -22,7 +22,6 @@ import (
 
 	v1alpha1 "github.com/osac-project/osac/bare-metal-fulfillment-operator/api/v1alpha1"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/management"
-	"k8s.io/utils/ptr"
 )
 
 type secureBootAdmissionCase struct {
@@ -53,49 +52,49 @@ var secureBootAdmissionCases = []secureBootAdmissionCase{
 		name:         "disabled resolves false on unsupported provider",
 		policy:       v1alpha1.SecureBootDisabled,
 		support:      management.SecureBootSupportUnsupported,
-		wantDecision: ptr.To(false),
+		wantDecision: new(false),
 	},
 	{
 		name:         "disabled resolves false on request-only provider",
 		policy:       v1alpha1.SecureBootDisabled,
 		support:      management.SecureBootSupportRequestOnly,
-		wantDecision: ptr.To(false),
+		wantDecision: new(false),
 	},
 	{
 		name:         "disabled resolves false on fail-closed provider",
 		policy:       v1alpha1.SecureBootDisabled,
 		support:      management.SecureBootSupportFailClosed,
-		wantDecision: ptr.To(false),
+		wantDecision: new(false),
 	},
 	{
 		name:         "preferred falls back to false on unsupported provider",
 		policy:       v1alpha1.SecureBootPreferred,
 		support:      management.SecureBootSupportUnsupported,
-		wantDecision: ptr.To(false),
+		wantDecision: new(false),
 	},
 	{
 		name:         "preferred falls back to false on unknown provider capability",
 		policy:       v1alpha1.SecureBootPreferred,
 		support:      management.SecureBootSupport(255),
-		wantDecision: ptr.To(false),
+		wantDecision: new(false),
 	},
 	{
 		name:         "preferred resolves true on request-only provider",
 		policy:       v1alpha1.SecureBootPreferred,
 		support:      management.SecureBootSupportRequestOnly,
-		wantDecision: ptr.To(true),
+		wantDecision: new(true),
 	},
 	{
 		name:         "preferred resolves true on fail-closed provider",
 		policy:       v1alpha1.SecureBootPreferred,
 		support:      management.SecureBootSupportFailClosed,
-		wantDecision: ptr.To(true),
+		wantDecision: new(true),
 	},
 	{
 		name:         "required resolves true on fail-closed provider",
 		policy:       v1alpha1.SecureBootRequired,
 		support:      management.SecureBootSupportFailClosed,
-		wantDecision: ptr.To(true),
+		wantDecision: new(true),
 	},
 	{
 		name:       "required rejected without decision on request-only provider",

@@ -115,9 +115,18 @@ func deleteProject(ctx context.Context, client privatev1.ProjectsClient, id stri
 			if signalErr != nil && !isGRPCCode(signalErr, grpccodes.NotFound) {
 				g.Expect(signalErr).ToNot(HaveOccurred())
 			}
-			_, err := client.Get(ctx, privatev1.ProjectsGetRequest_builder{
+			response, err := client.Get(ctx, privatev1.ProjectsGetRequest_builder{
 				Id: id,
 			}.Build())
+			if err == nil {
+				project := response.GetObject()
+				metadata := project.GetMetadata()
+				g.Expect(err).To(HaveOccurred(),
+					"project %q still exists: state=%s status_message=%q deletion_timestamp=%v finalizers=%v",
+					id, project.GetStatus().GetState(), project.GetStatus().GetMessage(),
+					metadata.GetDeletionTimestamp(), metadata.GetFinalizers())
+				return
+			}
 			g.Expect(err).To(HaveOccurred())
 			status, ok := grpcstatus.FromError(err)
 			g.Expect(ok).To(BeTrue())

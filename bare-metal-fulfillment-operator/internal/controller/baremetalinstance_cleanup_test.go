@@ -25,7 +25,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -51,12 +50,10 @@ var _ = Describe("BareMetalInstance network cleanup ownership", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		bmi = &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "test-bmi-ownership-",
-				Namespace:    "default",
-				Labels:       map[string]string{"osac.openshift.io/baremetalinstance-uuid": "ownership-test-id"},
-				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer},
-			},
+			GenerateName: "test-bmi-ownership-",
+			Namespace:    "default",
+			Labels:       map[string]string{"osac.openshift.io/baremetalinstance-uuid": "ownership-test-id"},
+			Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID: "host-ownership",
 				HostClass:      "test-class",
@@ -70,14 +67,14 @@ var _ = Describe("BareMetalInstance network cleanup ownership", func() {
 			"osac.openshift.io/auto-created-for": "ownership-test-id",
 		}
 		eip = &opv1alpha1.ExternalIP{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "test-eip-ownership-", Namespace: bmi.Namespace, Labels: labels},
-			Spec:       opv1alpha1.ExternalIPSpec{Pool: "test-pool"},
+			GenerateName: "test-eip-ownership-", Namespace: bmi.Namespace, Labels: labels,
+			Spec: opv1alpha1.ExternalIPSpec{Pool: "test-pool"},
 		}
 		Expect(k8sClient.Create(ctx, eip)).To(Succeed())
 		id := "ownership-test-id"
 		attachment = &opv1alpha1.ExternalIPAttachment{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "test-eia-ownership-", Namespace: bmi.Namespace, Labels: labels},
-			Spec:       opv1alpha1.ExternalIPAttachmentSpec{ExternalIP: eip.Name, BaremetalInstance: &id},
+			GenerateName: "test-eia-ownership-", Namespace: bmi.Namespace, Labels: labels,
+			Spec: opv1alpha1.ExternalIPAttachmentSpec{ExternalIP: eip.Name, BaremetalInstance: &id},
 		}
 		Expect(k8sClient.Create(ctx, attachment)).To(Succeed())
 		unassigned = false

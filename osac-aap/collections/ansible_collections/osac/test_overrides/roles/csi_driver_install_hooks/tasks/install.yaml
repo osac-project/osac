@@ -9,7 +9,9 @@
       {{ ansible_date_time.iso8601 }} | csi_driver_install |
       providers={{ csi_driver_install_tiers | map(attribute='provider') | sort | list | to_json }} |
       local-storage-class={{ (csi_driver_install_lvms_storage_class_enabled | default(false) | bool)
-        and not (csi_driver_install_skip_lvms_storage_class | default(false) | bool) }}
+        and not (csi_driver_install_skip_lvms_storage_class | default(false) | bool) }} |
+      fulfillment-configured={{ (csi_driver_install_fulfillment_endpoint | default('') | length > 0)
+        and (csi_driver_install_fulfillment_issuer_url | default('') | length > 0) }}
     create: true
     mode: "0600"
 

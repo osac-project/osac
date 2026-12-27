@@ -91,8 +91,7 @@ func isAuthError(err error) bool {
 	if gophercloud.ResponseCodeIs(err, http.StatusUnauthorized) {
 		return true
 	}
-	var errReauth *gophercloud.ErrUnableToReauthenticate
-	if errors.As(err, &errReauth) {
+	if _, ok := errors.AsType[*gophercloud.ErrUnableToReauthenticate](err); ok {
 		return true
 	}
 	var errAfterReauth *gophercloud.ErrErrorAfterReauthentication

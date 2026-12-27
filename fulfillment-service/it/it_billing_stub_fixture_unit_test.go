@@ -23,7 +23,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -58,7 +57,7 @@ func TestBillingStubSetupConflict(t *testing.T) {
 			key := billingDeploymentKey()
 			replicas := int32(1)
 			deployment := &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, UID: "deployment", Generation: 1},
+				Name: key.Name, Namespace: key.Namespace, UID: "deployment", Generation: 1,
 				Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{
 					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: billingStubContainer, Image: "original"}}},
 				}},
@@ -67,13 +66,12 @@ func TestBillingStubSetupConflict(t *testing.T) {
 			patch := &billingStubPatch{
 				target:  billingStubGRPC,
 				owner:   "fixture-run",
-				volumes: []corev1.Volume{{Name: "stub", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}}},
+				volumes: []corev1.Volume{{Name: "stub", Secret: &corev1.SecretVolumeSource{SecretName: secretName}}},
 				mounts:  []corev1.VolumeMount{{Name: "stub", MountPath: "/stub", ReadOnly: true}},
 				command: []string{"--billing-provider=m360"},
 			}
-			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-				Name: secretName, Namespace: key.Namespace, UID: "secret", Annotations: map[string]string{billingStubOwner: patch.owner},
-			}}
+			secret := &corev1.Secret{
+				Name: secretName, Namespace: key.Namespace, UID: "secret", Annotations: map[string]string{billingStubOwner: patch.owner}}
 			base := fake.NewClientBuilder().WithObjects(deployment, secret).Build()
 			remaining, updates := tc.conflicts, 0
 			kube := interceptor.NewClient(base, interceptor.Funcs{
@@ -131,7 +129,7 @@ func TestBillingStubFixtureTargetsEventPublisher(t *testing.T) {
 	replicas := int32(1)
 	newDeployment := func(target billingStubTarget) *appsv1.Deployment {
 		return &appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{Name: target.name, Namespace: billingStubNamespace, UID: types.UID(target.name), Generation: 1},
+			Name: target.name, Namespace: billingStubNamespace, UID: types.UID(target.name), Generation: 1,
 			Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: target.container, Image: "original"}}},
 			}},
@@ -199,7 +197,7 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 			name: "retains the Secret if an unrelated init container references it after restore",
 			alter: func(d *appsv1.Deployment) {
 				d.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "init", EnvFrom: []corev1.EnvFromSource{{
-					SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}},
+					SecretRef: &corev1.SecretEnvSource{Name: secretName},
 				}}}}
 			},
 			fault: "still references the Secret",
@@ -215,7 +213,7 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 			key := billingDeploymentKey()
 			replicas := int32(1)
 			deployment := &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, UID: "deployment", Generation: 1},
+				Name: key.Name, Namespace: key.Namespace, UID: "deployment", Generation: 1,
 				Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{
 					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: billingStubContainer, Image: "original"}}},
 				}},
@@ -224,7 +222,7 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 			patch := billingStubPatch{
 				target:  billingStubGRPC,
 				owner:   "fixture-run",
-				volumes: []corev1.Volume{{Name: "stub", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}}},
+				volumes: []corev1.Volume{{Name: "stub", Secret: &corev1.SecretVolumeSource{SecretName: secretName}}},
 				mounts:  []corev1.VolumeMount{{Name: "stub", MountPath: "/stub", ReadOnly: true}},
 				command: []string{"--billing-provider=m360"},
 			}
@@ -236,9 +234,8 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 			if tc.alter != nil {
 				tc.alter(deployment)
 			}
-			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-				Name: secretName, Namespace: key.Namespace, UID: "secret", Annotations: map[string]string{billingStubOwner: patch.owner},
-			}}
+			secret := &corev1.Secret{
+				Name: secretName, Namespace: key.Namespace, UID: "secret", Annotations: map[string]string{billingStubOwner: patch.owner}}
 			base := fake.NewClientBuilder().WithObjects(deployment, secret).Build()
 			var updates, deletes int
 			var pendingUpdate *appsv1.Deployment

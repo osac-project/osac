@@ -79,9 +79,8 @@ var _ = Describe("Tenant compute infrastructure readiness", func() {
 		return nil
 	}
 	object := func(phase osacv1alpha1.TenantPhaseType) *osacv1alpha1.Tenant {
-		return &osacv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
-			Name: "tenant-a", Namespace: "hub-ns", Labels: map[string]string{labels.TenantID: "api-id"},
-		}, Status: osacv1alpha1.TenantStatus{Phase: phase}}
+		return &osacv1alpha1.Tenant{
+			Name: "tenant-a", Namespace: "hub-ns", Labels: map[string]string{labels.TenantID: "api-id"}, Status: osacv1alpha1.TenantStatus{Phase: phase}}
 	}
 	BeforeEach(func() {
 		ctx = context.Background()

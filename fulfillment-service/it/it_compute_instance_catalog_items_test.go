@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc"
@@ -220,6 +221,50 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 	})
 
 	Context("Provisioning and field governance", func() {
+		It("allows a tenant admin to change boot disk size when the protected SSH key is unchanged", func(ctx context.Context) {
+			tenant, tenantAdminConn := createCatalogItemTenantAdminFixture(ctx)
+			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, tenant)
+			item := createPrivateComputeInstanceCatalogItemFixture(ctx, publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
+						Locked: publicv1.SecretReference_builder{Id: sshKeySecret, Project: auth.SystemProjectName}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+
+			publicCatalogItems := publicv1.NewComputeInstanceCatalogItemsClient(tenantAdminConn)
+			_, err := publicCatalogItems.Update(ctx,
+				publicv1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+					Object: publicv1.ComputeInstanceCatalogItem_builder{
+						Id: item.GetId(),
+						Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+							BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+								SizeGib: publicv1.Int32FieldPolicy_builder{
+									Editable: publicv1.EditableInt32Field_builder{DefaultValue: new(int32(40))}.Build(),
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: catalogItemUpdateMask("fields.boot_disk.size_gib"),
+				}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			storedPublic, err := publicCatalogItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storedPublic.GetObject().GetFields().GetBootDisk().GetSizeGib().GetEditable().GetDefaultValue()).
+				To(Equal(int32(40)), "the boot-disk update must be persisted")
+
+			storedPrivate, err := privatev1.NewComputeInstanceCatalogItemsClient(tool.InternalView().AdminConn()).Get(ctx,
+				privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(storedPrivate.GetObject().GetFields().GetSshKey().GetLocked(), item.GetFields().GetSshKey().GetLocked())).
+				To(BeTrue(), "the protected SSH-key reference must remain unchanged")
+		})
+
 		It("materializes typed policies before Template defaults and persists explicit scalar presence", func(ctx context.Context) {
 			By("creating a tenant catalog item that fixes some VM settings and lets users choose others")
 			network := createNetworkFixture(ctx, usersGroup, "")
@@ -654,24 +699,21 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			By("publishing a catalog item that sets the VM's SSH key")
 			network := createNetworkFixture(ctx, usersGroup, "")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-			sshKeySecret := createCatalogItemSecretFixture(
-				ctx,
-				usersGroup,
-				privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-				map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
-			)
-			item := createComputeInstanceCatalogItemFixture(
-				ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-					Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
-					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
-					Published: true,
-					Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
-						SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
-							Locked: publicv1.SecretReference_builder{Id: sshKeySecret}.Build(),
-						}.Build(),
+			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, usersGroup)
+			catalogItem := publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
+						Locked: publicv1.SecretReference_builder{Id: sshKeySecret, Project: auth.SystemProjectName}.Build(),
 					}.Build(),
 				}.Build(),
-			)
+			}.Build()
+			_, err := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn()).Create(ctx,
+				publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: catalogItem}.Build())
+			expectCatalogItemStatusCode(err, codes.NotFound)
+			item := createPrivateComputeInstanceCatalogItemFixture(ctx, catalogItem)
 
 			By("creating a VM through REST with a subnet in the request")
 			body, err := json.Marshal(map[string]any{
@@ -712,7 +754,13 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			spec := stored.GetObject().GetSpec()
 			Expect(spec.GetTemplate().GetId()).To(Equal(template))
 			Expect(spec.GetCatalogItem().GetId()).To(Equal(item.GetId()))
-			Expect(spec.GetSshKey().GetId()).To(Equal(sshKeySecret))
+			Expect(spec.HasSshKey()).To(BeTrue(), "public reads must retain the configured SSH-key indicator")
+			Expect(spec.GetSshKey().GetId()).To(BeEmpty(), "public reads must redact protected Secret references")
+			privateStored, err := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn()).Get(
+				ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build(),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(privateStored.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
 			Expect(spec.GetNetworkAttachments()).To(HaveLen(1))
 			Expect(spec.GetNetworkAttachments()[0].GetSubnet().GetId()).To(Equal(network.subnetID))
 		})

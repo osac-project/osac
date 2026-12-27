@@ -33,16 +33,21 @@ func (absentProjectionClient) GetBareMetalInstance(context.Context, string) (*pr
 func observeWorkerFixture(workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList, exists func(string) bool) ([]v1alpha1.WorkerStatus, []string) {
 	GinkgoHelper()
 	// Match the Agent fixture (namespace osac, cluster-order label "order").
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}, Status: v1alpha1.ClusterOrderStatus{Workers: append([]v1alpha1.WorkerStatus(nil), workers...)}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", Status: v1alpha1.ClusterOrderStatus{Workers: append([]v1alpha1.WorkerStatus(nil), workers...)}}
 	var bmis []*privatev1.BareMetalInstance
 	for _, w := range workers {
 		if w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.ID != "" && exists(w.Instance.ID) {
 			bmis = append(bmis, ownedBMIFixture(co, w.Instance.Name, w.Instance.ID))
 		}
 	}
-	observed := indexWorkerBMIs(bmis)
-	observed.agents = agents
 	r := &Reconciler{fulfillment: absentProjectionClient{}, recorder: events.NewFakeRecorder(10)}
+	observed := indexWorkerBMIs(r, bmis)
+	for _, w := range workers {
+		if w.Kind == v1alpha1.WorkerKindComputeInstance {
+			observed.instances[w.Kind] = indexWorkerInstances(computeWorkerClient{fulfillment: r.fulfillment}, nil)
+		}
+	}
+	observed.agents = agents
 	workers, err := r.observeExistingWorkers(context.Background(), co, "tenant", observed)
 	Expect(err).NotTo(HaveOccurred())
 	var removed []string
@@ -55,15 +60,15 @@ func observeWorkerFixture(workers []v1alpha1.WorkerStatus, agents *unstructured.
 }
 
 var _ = It("prefers an established worker label over MAC fallback", func() {
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	worker := newWorkerStatus("standard", "standard", "worker", "bmi-0", workerPhaseWaitingForAgent)
-	resolver := func(context.Context, string) []string { return []string{"aa"} }
+	macs := map[string][]string{worker.Name: {"aa"}}
 
 	// An established worker-name label wins even when the inventory MAC differs.
 	labeled := agentPhaseFixture("worker", false)
 	labeled.SetUID("uid-labeled")
-	_ = unstructured.SetNestedSlice(labeled.Object, []interface{}{
-		map[string]interface{}{"macAddress": "ff"},
+	_ = unstructured.SetNestedSlice(labeled.Object, []any{
+		map[string]any{"macAddress": "ff"},
 	}, "status", "inventory", "interfaces")
 	association := associateEstablishedAgent([]unstructured.Unstructured{*labeled}, co, "worker")
 	Expect(association.state).To(Equal(agentEstablished), "established label not preferred: %+v", association)
@@ -78,18 +83,18 @@ var _ = It("prefers an established worker label over MAC fallback", func() {
 	// initial-discovery evidence and must never override another worker's label.
 	unbound := agentPhaseFixture("", false)
 	unbound.SetUID("uid-unbound")
-	_ = unstructured.SetNestedSlice(unbound.Object, []interface{}{
-		map[string]interface{}{"macAddress": "aa"},
+	_ = unstructured.SetNestedSlice(unbound.Object, []any{
+		map[string]any{"macAddress": "aa"},
 	}, "status", "inventory", "interfaces")
 	if association := associateEstablishedAgent([]unstructured.Unstructured{*unbound}, co, "worker"); association.state != agentAbsent {
 		Fail(fmt.Sprintf("MAC fallback authorized an established binding: %+v", association))
 	}
 	other := agentPhaseFixture("other-worker", false)
 	other.SetUID("uid-other")
-	_ = unstructured.SetNestedSlice(other.Object, []interface{}{
-		map[string]interface{}{"macAddress": "aa"},
+	_ = unstructured.SetNestedSlice(other.Object, []any{
+		map[string]any{"macAddress": "aa"},
 	}, "status", "inventory", "interfaces")
-	associations := matchUnboundAgents(context.Background(), co, []unstructured.Unstructured{*other}, []v1alpha1.WorkerStatus{worker}, resolver)
+	associations := matchUnboundAgents(co, []unstructured.Unstructured{*other}, []v1alpha1.WorkerStatus{worker}, macs)
 	if association, ok := associations["worker"]; ok {
 		Fail(fmt.Sprintf("used another worker's Agent as a MAC fallback: %+v", association))
 	}
@@ -105,7 +110,7 @@ var _ = Describe("worker phase mapping", func() {
 			if tt.name != "nil" {
 				a = agentPhaseFixture(tt.label, tt.installed)
 				if tt.condition != "" {
-					_ = unstructured.SetNestedSlice(a.Object, []interface{}{map[string]interface{}{"type": "Installed", "status": tt.condition}}, "status", "conditions")
+					_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"type": "Installed", "status": tt.condition}}, "status", "conditions")
 				}
 			}
 			if got := deriveWorkerPhase(a, "worker"); got != tt.want {
@@ -149,7 +154,7 @@ var _ = Describe("Worker phase and history preservation", func() {
 			if tt.agent {
 				a := agentPhaseFixture("worker", tt.installed)
 				if tt.condition != "" {
-					_ = unstructured.SetNestedSlice(a.Object, []interface{}{map[string]interface{}{"type": "Installed", "status": tt.condition}}, "status", "conditions")
+					_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"type": "Installed", "status": tt.condition}}, "status", "conditions")
 				}
 				agents.Items = append(agents.Items, *a)
 			}
@@ -210,13 +215,13 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
 	created := time.Date(2024, 5, 1, 10, 0, 0, 0, time.UTC)
 
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	bmi := ownedBMIFixture(co, "worker", "id")
 	bmi.GetMetadata().SetCreationTimestamp(timestamppb.New(created))
 	legacy := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	legacy.AttemptStartedAt = nil
 	co.Status.Workers = []v1alpha1.WorkerStatus{legacy}
-	observed := indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi})
+	observed := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi})
 	observed.agents = &unstructured.UnstructuredList{}
 	got, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
 	Expect(err).NotTo(HaveOccurred())
@@ -225,7 +230,7 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 
 	// Persisted once: another observation with the field already set must keep it.
 	co.Status.Workers = got
-	observed = indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi})
+	observed = indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi})
 	observed.agents = &unstructured.UnstructuredList{}
 	again, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
 	Expect(err).NotTo(HaveOccurred())
@@ -233,11 +238,11 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 	Expect(again[0].AttemptStartedAt.Equal(got[0].AttemptStartedAt)).To(BeTrue(), "backfill refreshed an already persisted attempt origin")
 
 	// No usable BMI clock: one observation-time origin is still durable.
-	noclock := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	noclock := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	noclockWorker := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	noclockWorker.AttemptStartedAt = nil
 	noclock.Status.Workers = []v1alpha1.WorkerStatus{noclockWorker}
-	fallbackObs := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(noclock, "worker", "id")})
+	fallbackObs := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(noclock, "worker", "id")})
 	fallbackObs.agents = &unstructured.UnstructuredList{}
 	fallback, err := r.observeExistingWorkers(ctx, noclock, "tenant", fallbackObs)
 	Expect(err).NotTo(HaveOccurred())
@@ -245,7 +250,7 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 })
 
 var _ = It("observes mixed worker kinds and leaves empty input unchanged", func() {
-	workers := []v1alpha1.WorkerStatus{newWorkerStatus("standard", "standard", "waiting", "id-0", workerPhaseProvisioning), newWorkerStatus("standard", "standard", "installed", "id-1", workerPhaseProvisioning), newWorkerStatus("standard", "standard", "missing", "id-2", workerPhaseReady), {Name: "vm", Kind: "VirtualMachine", Phase: "Running"}}
+	workers := []v1alpha1.WorkerStatus{newWorkerStatus("standard", "standard", "waiting", "id-0", workerPhaseProvisioning), newWorkerStatus("standard", "standard", "installed", "id-1", workerPhaseProvisioning), newWorkerStatus("standard", "standard", "missing", "id-2", workerPhaseReady), {Name: "vm", Kind: v1alpha1.WorkerKindComputeInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "vm"}, Phase: workerPhaseProvisioning}}
 	workers[1].Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "agent-uid"}
 	workers[1].Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "agent-uid"}
 	agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agentPhaseFixture("installed", true)}}

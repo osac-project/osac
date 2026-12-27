@@ -16,7 +16,7 @@ control planes can run on a given set of hardware, achiving better density and
 resource utilization.
 
 The cluster fulfillment workflow follows the general pattern described in the
-[main architecture document](README.md#workflow), with specific implementations
+[main architecture document](README.md#fulfillment), with specific implementations
 for cluster provisioning:
 
 1. A cluster request is submitted to the Fulfillment Service API
@@ -39,6 +39,9 @@ lifecycle operations:
 - `Update`: Modify cluster configuration
 - `Delete`: Request cluster deletion
 - `Signal`: Indicate that something changed and may require reconciliation (gRPC only, no HTTP endpoint)
+- `ReserveOrderName`: Permanently reserve a new ClusterOrder name for one create attempt (gRPC only)
+- `SyncOrderNameActivity`: Record which reserved order name, if any, was observed in Kubernetes (gRPC only)
+- `OrderNameInventory`: Read or complete the one-time ClusterOrder name inventory for this installation (gRPC only)
 
 **Cluster Request Model** (`proto/private/osac/private/v1/cluster_type.proto`):
 
@@ -51,7 +54,9 @@ A cluster request includes:
     `virtual_machine.instance_type` (InstanceType virtual-machine profile)
 
 Specify node sets in your request, or use a catalog item that provides them. Cluster templates do
-not supply node sets. Bare-metal workers must use BareMetalInstanceTypes from the shared tenant.
+not supply node sets. All node sets in one cluster must use the same worker kind: a request
+cannot mix bare-metal and virtual-machine node sets. Bare-metal workers must use
+BareMetalInstanceTypes from the shared tenant.
 When attaching a network, each selected bare-metal type must have a fabric port.
 
 **Public API Operations** (`proto/public/osac/public/v1/clusters_service.proto`):
@@ -62,18 +67,26 @@ The public API exposes tenant-facing operations at `/api/fulfillment/v1/clusters
 - `Create`: Create a new cluster
 - `Update`: Modify cluster configuration (partial updates via `FieldMask`)
 - `Delete`: Delete a cluster
-- `GetKubeconfig` / `GetKubeconfigViaHttp`: Retrieve the admin kubeconfig for a provisioned cluster (gRPC returns a string field; HTTP variant at `/api/fulfillment/v1/clusters/{id}/kubeconfig` returns YAML directly with `application/yaml` content type)
-- `GetPassword` / `GetPasswordViaHttp`: Retrieve the admin password for a provisioned cluster (gRPC returns a string field; HTTP variant at `/api/fulfillment/v1/clusters/{id}/password` returns plain text)
+
+The admin kubeconfig and kubeadmin password are exposed through Secret
+references. Cluster status carries `kubeconfig_secret` and `password_secret`
+(system-populated after provisioning), and the referenced Secrets can be
+retrieved through the Secrets API at `/api/fulfillment/v1/secrets/{id}`.
 
 The public API uses CEL-based filtering for List operations and supports optimistic locking on Update via the `lock` field.
 
 **Cluster Status**:
 
 The cluster status provides real-time information about the deployment:
-- `state`: Overall cluster state (PROGRESSING, READY, FAILED)
-- `conditions`: Detailed conditions tracking specific aspects of the cluster (PROGRESSING, READY, FAILED, DEGRADED)
+- `state`: Overall cluster state (PROGRESSING, READY, FAILED, DELETING, DELETE_FAILED)
+- `conditions`: Detailed conditions tracking specific aspects of the cluster (PROGRESSING,
+  READY, FAILED, DEGRADED, CONTROL_PLANE_AVAILABLE, WORKERS_READY,
+  WORKER_PROVISIONING_FAILED, WORKER_PROVISIONING_BLOCKED, UPGRADE_ADMISSIBLE,
+  WORKER_SECURITY_GROUPS_UNFILTERED)
 - `api_url`: Kubernetes API endpoint for the provisioned cluster
 - `console_url`: OpenShift web console URL
+- `kubeconfig_secret` / `password_secret`: References to the Secrets holding the admin
+  kubeconfig and kubeadmin password, populated after provisioning
 - `node_sets`: Current status of node sets (may differ from spec when changes are in progress)
 - `hub`: The Management Cluster ID where the cluster is hosted (private API only)
 
@@ -83,7 +96,10 @@ The Fulfillment Service implements a scheduling algorithm to select an
 appropriate Management Cluster for each request
 (`fulfillment-service/internal/controllers/cluster/cluster_reconciler_function.go`):
 
-1. **Hub Selection**: Currently uses random selection from available Management Clusters. Future enhancements may consider:
+1. **Hub Selection**: If the cluster requests network attachments, the Fulfillment Service
+   resolves the canonical networking hub for those attachments instead of choosing freely.
+   Otherwise it randomly selects from available Management Clusters when no hub has been
+   selected for the cluster yet. Future enhancements may consider:
    - Capacity and resource availability
    - Geographic or availability zone preferences
    - Load balancing across hubs
@@ -118,8 +134,10 @@ Cluster that reconciles ClusterOrder resources
 The ClusterOrder CRD spec defines:
 - `templateID`: Identifies which cluster template to use
 - `templateParameters`: JSON-encoded string of template-specific parameters
-- `nodeRequests`: Array of node request objects, each with `bareMetal.instanceType` (selected
-  BareMetalInstanceType name) and `numberOfNodes` (count)
+- `nodeRequests`: Array of node request objects, each with `numberOfNodes` (count) and either
+  `bareMetal.instanceType` (selected BareMetalInstanceType name) or
+  `virtualMachine.instanceType`; virtual-machine worker provisioning is pending
+  (see [Worker Node Provisioning](#worker-node-provisioning))
 - `pullSecret`: Credentials for container image repositories (optional, defaults to provider's)
 - `sshKey.id`: Canonical fulfillment Secret ID of the cluster's registered SSH
   public key (optional, immutable, and defaults to the provider's). Key material
@@ -132,7 +150,10 @@ The ClusterOrder CRD status tracks:
 - `phase`: Overall state (Progressing, Failed, Ready, Deleting)
 - `conditions`: Detailed conditions (Accepted, Progressing, ControlPlaneAvailable, Available)
 - `clusterReference`: References to the created namespace, HostedCluster, ServiceAccount, and RoleBinding
-- `jobs`: Chronological history of provision and deprovision operations with job state, timestamps, and error details
+- `provisioningJobs`: Chronological history of provision and deprovision operations with job state, timestamps, and error details
+- `clusterStorageJobs`, `addOnOperatorJobs`, `csiInstallJobs`: Job histories for storage,
+  add-on operator and CSI driver installation
+- `jobs`: Cluster Fabric Manager and guest endpoint networking tasks
 - `desiredConfigVersion`: Hash of the current spec used to detect changes that require re-provisioning
 
 **Reconciliation Loop**:
@@ -142,7 +163,9 @@ When a ClusterOrder is created or updated, the controller performs these steps:
 1. **Status Initialization**: Sets the phase to "Progressing" and initializes status conditions
 
 2. **Infrastructure Preparation**: Creates prerequisite Kubernetes objects:
-   - **Namespace**: A dedicated namespace for the cluster (named after the cluster ID)
+   - **Namespace**: A dedicated namespace for the cluster (named
+     `{ClusterOrder-namespace}-{ClusterOrder-name}` and labelled with the ClusterOrder
+     name; AAP playbooks locate it through that label)
    - **ServiceAccount**: Identity for cluster-related automation
    - **RoleBindings**: RBAC permissions for the service account to manage cluster resources
 
@@ -188,7 +211,9 @@ The main cluster creation workflow consists of these phases:
 
 2. **Template Execution**:
    - Dynamically includes the selected cluster template's `install` tasks
-   - Templates are Ansible roles located at a file path specified in the `osac_template_collections` variable
+   - Templates are Ansible roles published from the collections listed in the
+     `osac_template_collections` variable (default `osac.templates`); the playbook includes
+     the selected role by its template ID
    - Each template provides a standardized interface while allowing customization of the underlying implementation
 
 3. **Cluster Infrastructure Creation**:
@@ -204,7 +229,7 @@ provisioned. Each template:
 - Accepts standardized parameters (defined via role argument validation)
 - Can customize cluster configuration, pre-installed software, and infrastructure details
 - Implements an `install.yaml` tasks file that performs the provisioning
-- Implements a `postinstall.yaml` tasks file that performs tasks such as cluster configuration or software installation
+- Implements a `post_install.yaml` tasks file that performs tasks such as cluster configuration or software installation
 - Implements a `delete.yaml` tasks file that deletes resources associated with the cluster
 
 **Template Metadata**:
@@ -213,7 +238,9 @@ Each template defines metadata that helps users understand the template and its
 requirements:
 - `title`: Human-readable name
 - `description`: Explanation of what the template provides
-- `parameters`: Provisioning inputs and defaults, without node sets or hardware selections
+- `parameters`: Definitions of the provisioning inputs the template accepts, if any, without
+  node sets or hardware selections; a template with no tunable parameters can omit them and
+  may instead define `spec_defaults` supplying default cluster-spec values
 
 CSPs can create custom templates to offer differentiated cluster configurations, such as:
 - Clusters with specific software pre-installed (monitoring, security tools, etc.)
@@ -247,8 +274,8 @@ for policy semantics and reference scopes.
 **APIs:**
 
 Catalog items are managed through both private and public APIs:
-- **Private API** (`fulfillment-service/proto/private/osac/private/v1/cluster_catalog_items_service.proto`): Full CRUD operations for admins, including tenant scoping and publication controls
-- **Public API** (`fulfillment-service/proto/public/osac/public/v1/cluster_catalog_items_service.proto`): Read-only access for end users (List, Get) filtered to published items
+- **Private API** (`proto/private/osac/private/v1/cluster_catalog_items_service.proto`): Full CRUD operations for admins, including tenant scoping and publication controls
+- **Public API** (`proto/public/osac/public/v1/cluster_catalog_items_service.proto`): Read-only access for end users (List, Get) filtered to published items
 
 **Relationship to Templates:**
 
@@ -334,11 +361,26 @@ Cluster status flows through multiple levels:
 - `ControlPlaneAvailable`: The cluster control plane is ready
 - `Available`: The cluster is available
 
+Additional conditions track storage, add-on operators, CSI driver, fulfillment trust,
+management publication, external endpoint, cluster teardown and worker SecurityGroup status.
+Conditions owned by the storage, add-on operator and CSI reconcilers do not gate
+`Phase=Ready` on their own.
+
 **Fulfillment Service Condition Types** (gRPC/REST API):
 - `PROGRESSING`: The cluster is not completely ready yet
 - `READY`: The cluster is ready to use
 - `FAILED`: The cluster is unusable
 - `DEGRADED`: The cluster is degraded (e.g., unable to allocate requested nodes)
+- `WORKER_PROVISIONING_FAILED`: Provisioning of one or more worker nodes failed; automatic
+  retries may still be in progress and the cluster as a whole may remain usable
+- `WORKER_PROVISIONING_BLOCKED`: Worker provisioning cannot proceed because an infrastructure
+  prerequisite is not ready (for example the provisioning environment or the required RHCOS
+  image); Cloud Infrastructure Admin intervention is required
+- `CONTROL_PLANE_AVAILABLE`: The tenant cluster control plane is available
+- `WORKERS_READY`: Every requested node set is ready
+- `UPGRADE_ADMISSIBLE`: A new cluster upgrade request may be admitted
+- `WORKER_SECURITY_GROUPS_UNFILTERED`: Informational: the provider does not filter
+  worker-port SecurityGroups, so physical worker traffic is unfiltered
 
 ## Cluster Deletion
 
@@ -411,16 +453,22 @@ classes from durable status only.
 
 | Situation | Clock | Bound | Result | Host replaced |
 | --- | --- | --- | --- | --- |
-| No Agent observed | `registrationDeadline`, derived from management publication, network handoff and API DNS publication | 30m | `Failed` / `AgentRegistrationTimeout` | yes |
+| No Agent observed | `registrationDeadline`, derived from management publication, network handoff and API DNS publication | configurable, default 45m | `Failed` / `AgentRegistrationTimeout` | yes |
 | Agent observed, a binding prerequisite is unmet | none | none | stays `WaitingForAgent`, `WorkersStalled=True` with `BindingPrerequisiteUnmet:<reason>` | no |
-| Prerequisites never observable | `attemptStartedAt` | 60m | stays `WaitingForAgent`, `WorkersStalled=True` with `PrerequisitesNotObservable` | no |
+| Prerequisites never observable | `attemptStartedAt` | same as the configured window, default 45m | stays `WaitingForAgent`, `WorkersStalled=True` with `PrerequisitesNotObservable` | no |
 
 The registration deadline therefore starts only after the prerequisites are
 observable, and no clock is derived from the parent ClusterOrder's age or a
 failure timestamp, so a worker added to an old order and a retry attempt each get
 their full interval. Once recorded, the deadline is monotonic: a later
 prerequisite regression does not stop it counting. Non-CaaS (legacy) orders keep
-the single 30m window from `attemptStartedAt`.
+the single window from `attemptStartedAt`. The window defaults to 45 minutes
+and is configured through the OSAC operator's
+`OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT` environment variable,
+exposed by the operator Helm chart as `agentRegistration.timeout`, so physical
+profiles whose Metal3 inspection, provisioning and boot exceed the default can
+get a longer window. The cap for never-observable prerequisites is the
+same window and is not configurable separately.
 
 An observed Agent keeps the host because management publication, API DNS,
 network proof and NMState are cluster-side gates that another host cannot
@@ -501,7 +549,8 @@ The cluster fulfillment system is designed for scale:
 
 **Horizontal Scaling**:
 - Additional Management Clusters can be added to increase total capacity
-- The Fulfillment Service load balances across available Management Clusters
+- The Fulfillment Service selects a hub per cluster: clusters with network attachments are
+  pinned to the canonical networking hub, while others are placed randomly
 - Each Management Cluster operates independently
 
 ## Customization and Extension

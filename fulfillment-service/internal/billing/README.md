@@ -91,8 +91,9 @@ account fields, `correlation_id`, scalar `tenant_id`/`billing_account_id`, and
 this amendment; it used the flat scalar fields and does not parse against this API. REST and CLI
 structured output use the nested snake-case field names.
 
-The billing schema is a forward-only set with no down migrations, numbered after main's last migration
-(159). Migration 160 creates `billing_accounts` with the standard envelope, provider-identity and name
+The numbers below refer to the original billing migration sequence. For new changes, follow
+[Adding a migration](../database/README.md#adding-a-migration).
+Migration 160 creates `billing_accounts` with the standard envelope, provider-identity and name
 uniqueness indexes, and validation triggers. Migration 161 creates `tenant_billing_assignments` with JSON
 current-interval uniqueness, validation and reference triggers, and history protection. Neither table
 has a foreign key on the tenant, and the account reference is checked by trigger. Migration 162

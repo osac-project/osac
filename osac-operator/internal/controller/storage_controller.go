@@ -129,6 +129,14 @@ type StorageReconciler struct {
 	// launches no cluster storage job for a ClusterOrder until its
 	// CSIDriverReady condition is True.
 	CSIInstallEnabled bool
+	// VMaaSCSIDriverInstallEnabled reports whether the Tenant storage-dispatch AAP
+	// jobs receive the csi_driver_install_enabled extra var, which makes the
+	// osac.service.csi_driver_install role install the OSAC CSI driver during
+	// tenant onboarding. Stage 1 (backend provisioning) and the Tenant call
+	// site of Stage 2 (cluster storage) both carry the flag; the
+	// ClusterOrder/CaaS call site never does, because its playbook path never
+	// runs the install role.
+	VMaaSCSIDriverInstallEnabled bool
 	// VASTNFSSecretsClient resolves the tenant's VAST NFS configuration bundle.
 	// It is separate from SecretsClient because backend password resolution only
 	// needs Get, while the tenant bundle lookup requires a bounded List followed
@@ -309,6 +317,22 @@ func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, 
 	return written, err
 }
 
+// withVMaaSCSIDriverInstallEnabled returns ctx carrying the
+// csi_driver_install_enabled AAP extra var when the tenant-dispatch CSI
+// driver install gate is enabled. The AAP provider merges the context's
+// extra vars into the job launch payload as top-level variables, which is
+// what playbook_osac_create_tenant_storage_backend.yml and the Tenant call
+// site of playbook_osac_create_tenant_cluster_storage.yml read. The role's
+// own convergence pre-check makes repeated launches safe.
+func (r *StorageReconciler) withVMaaSCSIDriverInstallEnabled(ctx context.Context) context.Context {
+	if !r.VMaaSCSIDriverInstallEnabled {
+		return ctx
+	}
+	return provisioning.WithAAPExtraVars(ctx, map[string]any{
+		"csi_driver_install_enabled": true,
+	})
+}
+
 // handleBackendReadinessWithVASTNFS evaluates backend readiness and updates
 // StorageBackendReady. It returns (hubSecretReady, result, stop, error):
 //   - hubSecretReady: whether the hub Secret exists (needed for Stage 2 retry logic)
@@ -374,11 +398,11 @@ func (r *StorageReconciler) handleBackendReadinessWithVASTNFS(
 		// provisioning job. Exclude them and their otherwise-unused backend
 		// connections so the job only receives inputs it can provision.
 		backendTiers := tiersWithoutDelegatedVASTNFS(tierDefinitions, delegatedBackends)
-		backendCtx := withStorageCatalogForTiers(
+		backendCtx := r.withVMaaSCSIDriverInstallEnabled(withStorageCatalogForTiers(
 			ctx,
 			backendTiers,
 			delegatedBackendIDsNotUsedByTiers(backendTiers, delegatedBackends),
-		)
+		))
 		provResult, provErr := r.handleBackendProvisioning(backendCtx, tenant)
 		return false, provResult, true, provErr
 	case backendRegistered:
@@ -475,10 +499,10 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	}()
 	vmaasTiers := tiersWithoutDelegatedVASTNFS(osacTiers, vastNFSPreparations.DelegatedBackends)
 	caasTiers := tiersWithReadyVASTNFSPreparation(osacTiers, vastNFSPreparations.UnreadyBackends)
-	vmaasCtx := withStorageCatalogForTiers(
+	vmaasCtx := r.withVMaaSCSIDriverInstallEnabled(withStorageCatalogForTiers(
 		ctx, vmaasTiers,
 		delegatedBackendIDsNotUsedByTiers(vmaasTiers, vastNFSPreparations.DelegatedBackends),
-	)
+	))
 	// Keep prepared NFS tiers in the Stage 2 catalog so AAP can create their
 	// StorageClasses, but do not send their unused backend-admin connections.
 	// If that backend also serves another tier, retain its connection for that
@@ -831,6 +855,14 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 
 		provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
 		provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTiers)
+		// Tenant deletion can tear down guest storage while the ClusterOrder is still active.
+		provCtx = provisioning.WithAAPExtraVars(provCtx, map[string]any{
+			"osac_storage_tenant": map[string]any{
+				fieldMetadata: map[string]string{
+					fieldName: tenant.Name, fieldNamespace: tenant.Namespace, "uid": string(tenant.UID),
+				},
+			},
+		})
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
 			&provisioning.State{
@@ -1376,7 +1408,7 @@ func (r *StorageReconciler) handleBackendProvisioning(ctx context.Context, tenan
 	}
 	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.StorageBackendJobs, v1alpha1.JobTypeProvision)
-	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed &&
+	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
 		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {
 		ctrllog.FromContext(ctx).Info("latest backend provision job failed, waiting for external trigger to retry",
 			"message", latestJob.Message)
@@ -1388,7 +1420,7 @@ func (r *StorageReconciler) handleBackendProvisioning(ctx context.Context, tenan
 			Jobs:                 &tenant.Status.StorageBackendJobs,
 			DesiredConfigVersion: desiredVersion,
 		},
-		r.MaxJobHistory, r.StatusPollInterval, nil,
+		r.MaxJobHistory, r.StatusPollInterval, &provisioning.PollCallbacks{RetryHubLookupFailures: true},
 		func() bool {
 			return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.Client,
 				client.ObjectKeyFromObject(tenant), &v1alpha1.Tenant{},
@@ -1416,7 +1448,7 @@ func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context
 	}
 	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.ClusterStorageJobs, v1alpha1.JobTypeProvision)
-	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed &&
+	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
 		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {
 		if hubSecretReady {
 			// Hub Secret exists: the storage backend is provisioned. Requeue
@@ -1436,7 +1468,7 @@ func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context
 			Jobs:                 &tenant.Status.ClusterStorageJobs,
 			DesiredConfigVersion: desiredVersion,
 		},
-		r.MaxJobHistory, r.StatusPollInterval, nil,
+		r.MaxJobHistory, r.StatusPollInterval, &provisioning.PollCallbacks{RetryHubLookupFailures: true},
 		func() bool {
 			return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.Client,
 				client.ObjectKeyFromObject(tenant), &v1alpha1.Tenant{},

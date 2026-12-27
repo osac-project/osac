@@ -48,10 +48,7 @@ func (f *fakeVolumesClient) List(_ context.Context, req *publicv1.VolumesListReq
 	f.requestedOffsets = append(f.requestedOffsets, offset)
 
 	total := int32(len(f.allVolumes))
-	end := offset + f.pageSize
-	if end > total {
-		end = total
-	}
+	end := min(offset+f.pageSize, total)
 
 	page := f.allVolumes[offset:end]
 	return publicv1.VolumesListResponse_builder{

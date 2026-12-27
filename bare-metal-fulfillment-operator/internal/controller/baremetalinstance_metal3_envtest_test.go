@@ -55,11 +55,9 @@ func createMetal3BMH(name string, labels map[string]string, opStatus metal3api.O
 		labels = map[string]string{}
 	}
 	bmh := &metal3api.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: metal3TestNS,
-			Labels:    labels,
-		},
+		Name:      name,
+		Namespace: metal3TestNS,
+		Labels:    labels,
 	}
 	ExpectWithOffset(1, k8sClient.Create(ctx, bmh)).To(Succeed())
 
@@ -73,10 +71,8 @@ func createMetal3BMH(name string, labels map[string]string, opStatus metal3api.O
 	// name/namespace as the BMH), so create it — without NIC data FindFreeHost
 	// skips the host.
 	hd := &metal3api.HardwareData{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: metal3TestNS,
-		},
+		Name:      name,
+		Namespace: metal3TestNS,
 		Spec: metal3api.HardwareDataSpec{
 			HardwareDetails: &metal3api.HardwareDetails{
 				NIC: []metal3api.NIC{{MAC: "aa:bb:cc:dd:ee:01"}},
@@ -106,7 +102,7 @@ func getBMH(name string) *metal3api.BareMetalHost { return getBMHInNS(metal3Test
 func cleanupBMI(name string) { cleanupBMIInNS(metal3TestNS, name) }
 
 func cleanupBMH(name string) {
-	hd := &metal3api.HardwareData{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS}}
+	hd := &metal3api.HardwareData{Name: name, Namespace: metal3TestNS}
 	ExpectWithOffset(1, client.IgnoreNotFound(k8sClient.Delete(ctx, hd))).NotTo(HaveOccurred())
 
 	cleanupBMHInNS(metal3TestNS, name)
@@ -116,7 +112,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 	var ns *corev1.Namespace
 
 	BeforeEach(func() {
-		ns = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metal3TestNS}}
+		ns = &corev1.Namespace{Name: metal3TestNS}
 		err := k8sClient.Create(ctx, ns)
 		if err != nil && client.IgnoreAlreadyExists(err) != nil {
 			Fail("failed to create test namespace: " + err.Error())
@@ -182,7 +178,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 		for _, testCase := range cases {
 			name := "attachment-contract-" + testCase.name
 			instance := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+				Name: name, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
 					TemplateID:         shared.OsacNoopTemplate,
@@ -203,7 +199,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 	It("rejects removing spec to bypass network attachment immutability", func() {
 		const name = "attachment-contract-remove-spec"
 		instance := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+			Name: name, Namespace: metal3TestNS,
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
 				TemplateID:         shared.OsacNoopTemplate,
@@ -221,7 +217,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 
 	It("rejects two attachments and allows lifecycle, status, and metadata updates", func() {
 		invalid := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{Name: "attachment-contract-two", Namespace: metal3TestNS},
+			Name: "attachment-contract-two", Namespace: metal3TestNS,
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				Selector:   v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
 				TemplateID: shared.OsacNoopTemplate,
@@ -237,7 +233,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 
 		const name = "attachment-contract-lifecycle-update"
 		instance := &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+			Name: name, Namespace: metal3TestNS,
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
 				TemplateID:         shared.OsacNoopTemplate,
@@ -273,7 +269,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "gpu-node"},
@@ -314,7 +310,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateInspecting)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "gpu-node"},
@@ -348,7 +344,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "gpu-node"},
@@ -377,7 +373,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 
 		It("allocates a BMH whose referenced BMC credential Secret already exists", func() {
 			secret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "existing-bmc-credentials", Namespace: metal3TestNS},
+				Name: "existing-bmc-credentials", Namespace: metal3TestNS,
 				Data: map[string][]byte{
 					"username": []byte("test-user"),
 					"password": []byte("test-value"),
@@ -395,7 +391,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			Expect(k8sClient.Update(ctx, bmh)).To(Succeed())
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "gpu-node"},
@@ -444,7 +440,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "retry-node"},
@@ -494,7 +490,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "retry-node"},
@@ -554,7 +550,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "compute"},
@@ -607,7 +603,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "compute"},
@@ -639,7 +635,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "compute"},
@@ -705,7 +701,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "error-node"},
@@ -730,7 +726,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			Expect(k8sClient.Status().Update(ctx, bmh)).To(Succeed())
 
 			_, err := reconciler.Reconcile(ctx, ctrl.Request{
-				NamespacedName: types.NamespacedName{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 			})
 			Expect(err).To(HaveOccurred())
 
@@ -763,7 +759,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{
@@ -816,7 +812,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			// makes the Update fail. Reconcile must surface the error (→ requeue)
 			// and leave the phase un-Failed.
 			_, err = reconciler.Reconcile(ctx, ctrl.Request{
-				NamespacedName: types.NamespacedName{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 			})
 			Expect(err).To(HaveOccurred())
 			Expect(apierrors.IsConflict(err)).To(BeTrue())
@@ -849,7 +845,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			}, metal3api.OperationalStatusOK, metal3api.StateAvailable)
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": "storage"},
@@ -901,7 +897,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 
 			It("should set Failed phase and requeue", func() {
 				bmi := &v1alpha1.BareMetalInstance{
-					ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+					Name: bmiName, Namespace: metal3TestNS,
 					Spec: v1alpha1.BareMetalInstanceSpec{
 						Selector: v1alpha1.HostSelectorSpec{
 							HostSelector: map[string]string{"type": "nonexistent-type"},
@@ -946,7 +942,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 				Expect(k8sClient.Update(ctx, bmh)).To(Succeed())
 
 				bmi := &v1alpha1.BareMetalInstance{
-					ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+					Name: bmiName, Namespace: metal3TestNS,
 					Spec: v1alpha1.BareMetalInstanceSpec{
 						Selector: v1alpha1.HostSelectorSpec{
 							HostSelector: map[string]string{"type": "contested"},
@@ -1025,7 +1021,7 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			_ = bmh
 
 			bmi := &v1alpha1.BareMetalInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: bmiName, Namespace: metal3TestNS},
+				Name: bmiName, Namespace: metal3TestNS,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"osac.openshift.io/host-type": "gpu-node"},

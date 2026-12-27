@@ -118,10 +118,8 @@ var _ = Describe("AAPProvider", func() {
 
 			It("preserves projected disk and user data references after a failed launch and retry", func() {
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 					Spec: v1alpha1.ComputeInstanceSpec{
 						UserDataFulfillmentSecretRef: &v1alpha1.FulfillmentSecretReference{ID: "user-data-id"},
 						DiskVolumeIDs: map[string]string{
@@ -182,10 +180,8 @@ var _ = Describe("AAPProvider", func() {
 
 			It("should launch workflow template and return job ID", func() {
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 				}
 				result, err := provider.TriggerProvision(ctx, instance)
 				Expect(err).NotTo(HaveOccurred())
@@ -208,7 +204,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-resource", Namespace: "default"},
+				Name: "test-resource", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -240,10 +236,8 @@ var _ = Describe("AAPProvider", func() {
 				})
 
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 				}
 				result, err := provider.TriggerProvision(ctx, instance)
 				Expect(err).NotTo(HaveOccurred())
@@ -259,10 +253,8 @@ var _ = Describe("AAPProvider", func() {
 				}
 
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 				}
 				result, err := provider.TriggerProvision(ctx, instance)
 				Expect(err).NotTo(HaveOccurred())
@@ -277,10 +269,8 @@ var _ = Describe("AAPProvider", func() {
 
 			It("should return error", func() {
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 				}
 				_, err := provider.TriggerProvision(ctx, instance)
 				Expect(err).To(HaveOccurred())
@@ -298,10 +288,8 @@ var _ = Describe("AAPProvider", func() {
 
 			It("should return error", func() {
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 				}
 				_, err := provider.TriggerProvision(ctx, instance)
 				Expect(err).To(HaveOccurred())
@@ -322,10 +310,8 @@ var _ = Describe("AAPProvider", func() {
 
 			It("should return error", func() {
 				instance := &v1alpha1.ComputeInstance{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-resource",
-						Namespace: "default",
-					},
+					Name:      "test-resource",
+					Namespace: "default",
 				}
 				_, err := provider.TriggerProvision(ctx, instance)
 				Expect(err).To(HaveOccurred())
@@ -346,7 +332,7 @@ var _ = Describe("AAPProvider", func() {
 				return &aap.LaunchJobTemplateResponse{JobID: 123}, nil
 			}
 
-			resource := &v1alpha1.ComputeInstance{ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "tenant"}}
+			resource := &v1alpha1.ComputeInstance{Name: "vm", Namespace: "tenant"}
 			inherited := map[string]any{"l2_vni": 14, "l3_vni": 11}
 			result, err := provider.TriggerProvisionWithExtraVars(ctx, resource, inherited)
 
@@ -365,7 +351,7 @@ var _ = Describe("AAPProvider", func() {
 				return &aap.LaunchJobTemplateResponse{JobID: 123}, nil
 			}
 
-			resource := &v1alpha1.ComputeInstance{ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "tenant"}}
+			resource := &v1alpha1.ComputeInstance{Name: "vm", Namespace: "tenant"}
 			inherited := map[string]any{"osac_job_vars": map[string]any{"source": "fabric"}}
 			_, err := provider.TriggerProvisionWithExtraVars(ctx, resource, inherited)
 
@@ -395,7 +381,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			order := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-order", Namespace: "default"},
+				Name: "test-order", Namespace: "default",
 			}
 			result, err := provider.TriggerProvision(ctx, order)
 			Expect(err).NotTo(HaveOccurred())
@@ -739,10 +725,8 @@ var _ = Describe("AAPProvider", func() {
 		BeforeEach(func() {
 			provisionJobs = nil
 			instance = &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-instance",
-					Namespace: "default",
-				},
+				Name:      "test-instance",
+				Namespace: "default",
 			}
 		})
 
@@ -990,7 +974,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			vnet := &v1alpha1.VirtualNetwork{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-vnet", Namespace: "default"},
+				Name: "test-vnet", Namespace: "default",
 			}
 			vnet.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("VirtualNetwork"))
 
@@ -1010,7 +994,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			subnet := &v1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-subnet", Namespace: "default"},
+				Name: "test-subnet", Namespace: "default",
 			}
 			subnet.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("Subnet"))
 
@@ -1030,7 +1014,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			sg := &v1alpha1.SecurityGroup{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-sg", Namespace: "default"},
+				Name: "test-sg", Namespace: "default",
 			}
 			sg.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("SecurityGroup"))
 
@@ -1045,7 +1029,7 @@ var _ = Describe("AAPProvider", func() {
 				return &aap.Template{ID: 1, Name: templateName, Type: aap.TemplateTypeJob}, nil
 			}
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -1055,7 +1039,7 @@ var _ = Describe("AAPProvider", func() {
 
 		It("should return error when the resource's Kind cannot be determined", func() {
 			configMap := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, configMap)
 			Expect(err).To(HaveOccurred())
@@ -1079,7 +1063,7 @@ var _ = Describe("AAPProvider", func() {
 		// Patch, have an empty TypeMeta. Playbooks still need the kind.
 		It("sends apiVersion and kind for a ClusterOrder whose TypeMeta is empty", func() {
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+				Name: "test-cluster-order", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, clusterOrder)
 			Expect(err).NotTo(HaveOccurred())
@@ -1089,7 +1073,7 @@ var _ = Describe("AAPProvider", func() {
 
 		It("sends apiVersion and kind for a Tenant whose TypeMeta is empty", func() {
 			tenant := &v1alpha1.Tenant{
-				ObjectMeta: metav1.ObjectMeta{Name: "acme", Namespace: "osac-tenants"},
+				Name: "acme", Namespace: "osac-tenants",
 			}
 			_, err := provider.TriggerProvision(ctx, tenant)
 			Expect(err).NotTo(HaveOccurred())
@@ -1099,8 +1083,8 @@ var _ = Describe("AAPProvider", func() {
 
 		It("sends apiVersion and kind on deprovision for a resource whose TypeMeta is empty", func() {
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
-				Status:     v1alpha1.ClusterOrderStatus{Phase: v1alpha1.ClusterOrderPhaseReady},
+				Name: "test-cluster-order", Namespace: "default",
+				Status: v1alpha1.ClusterOrderStatus{Phase: v1alpha1.ClusterOrderPhaseReady},
 			}
 			_, err := provider.TriggerDeprovision(ctx, clusterOrder, nil)
 			Expect(err).NotTo(HaveOccurred())
@@ -1109,7 +1093,7 @@ var _ = Describe("AAPProvider", func() {
 
 		It("leaves the caller's object unchanged", func() {
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+				Name: "test-cluster-order", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, clusterOrder)
 			Expect(err).NotTo(HaveOccurred())
@@ -1127,7 +1111,7 @@ var _ = Describe("AAPProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			configMap := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "default"},
+				Name: "settings", Namespace: "default",
 			}
 			_, err = configured.TriggerProvision(ctx, configMap)
 			Expect(err).NotTo(HaveOccurred())
@@ -1137,7 +1121,7 @@ var _ = Describe("AAPProvider", func() {
 
 		It("keeps a TypeMeta the caller already set", func() {
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+				Name: "test-cluster-order", Namespace: "default",
 			}
 			clusterOrder.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ClusterOrder"))
 			_, err := provider.TriggerProvision(ctx, clusterOrder)
@@ -1160,10 +1144,8 @@ var _ = Describe("AAPProvider", func() {
 
 		It("should trigger provision for ClusterOrder", func() {
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-order",
-					Namespace: "default",
-				},
+				Name:      "test-cluster-order",
+				Namespace: "default",
 				Spec: v1alpha1.ClusterOrderSpec{
 					TemplateID: "cluster-template",
 				},
@@ -1176,10 +1158,8 @@ var _ = Describe("AAPProvider", func() {
 
 		It("should trigger deprovision for ClusterOrder", func() {
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-order",
-					Namespace: "default",
-				},
+				Name:      "test-cluster-order",
+				Namespace: "default",
 				Status: v1alpha1.ClusterOrderStatus{
 					Phase: v1alpha1.ClusterOrderPhaseReady,
 				},
@@ -1198,10 +1178,8 @@ var _ = Describe("AAPProvider", func() {
 				}, nil
 			}
 			clusterOrder := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-order",
-					Namespace: "default",
-				},
+				Name:      "test-cluster-order",
+				Namespace: "default",
 			}
 			status, err := provider.GetProvisionStatus(ctx, clusterOrder, "42")
 			Expect(err).NotTo(HaveOccurred())
@@ -1230,7 +1208,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -1244,7 +1222,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -1269,7 +1247,7 @@ var _ = Describe("AAPProvider", func() {
 				return &aap.LaunchJobTemplateResponse{JobID: 101}, nil
 			}
 
-			_, err := provider.TriggerProvision(ctx, &v1alpha1.FabricDomain{ObjectMeta: metav1.ObjectMeta{Name: "fd", Namespace: "default"}})
+			_, err := provider.TriggerProvision(ctx, &v1alpha1.FabricDomain{Name: "fd", Namespace: "default"})
 			Expect(err).NotTo(HaveOccurred())
 		})
 
@@ -1284,7 +1262,7 @@ var _ = Describe("AAPProvider", func() {
 				return &aap.LaunchJobTemplateResponse{JobID: 102}, nil
 			}
 
-			_, err := provider.TriggerProvision(ctx, &v1alpha1.FabricDomain{ObjectMeta: metav1.ObjectMeta{Name: "fd", Namespace: "default"}})
+			_, err := provider.TriggerProvision(ctx, &v1alpha1.FabricDomain{Name: "fd", Namespace: "default"})
 			Expect(err).NotTo(HaveOccurred())
 		})
 	})
@@ -1344,7 +1322,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -1358,7 +1336,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -1393,7 +1371,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -1407,7 +1385,7 @@ var _ = Describe("AAPProvider", func() {
 			}
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())

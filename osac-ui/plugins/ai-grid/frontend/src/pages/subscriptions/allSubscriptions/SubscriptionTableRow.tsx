@@ -24,6 +24,7 @@ import {
   isDeleting,
   modelRefsOf,
   readyConditionOf,
+  subscriptionPhaseOf,
   type OrganizationRef,
 } from '../subscriptionText';
 import { OrganizationName } from '../OrganizationName';
@@ -32,6 +33,7 @@ import type { SubscriptionColumn } from './columns';
 import { ExpandedGroupsPanel } from './ExpandedGroupsPanel';
 import type { ModelsState } from './ExpandedModelsPanel';
 import { ExpandedModelsPanel } from './ExpandedModelsPanel';
+import { useSharedCatalogSource } from '../subscriptionReadTransport';
 
 type Props = {
   subscription: Subscription;
@@ -57,7 +59,8 @@ export const SubscriptionTableRow: React.FC<Props> = ({
 }) => {
   const navigate = useNavigate();
   const state = { returnTo: createPath(useLocation()) };
-  const { subscriptionsPath } = useCatalogPages();
+  const { subscriptionsPath, modelViewPath } = useCatalogPages();
+  const sharedCatalog = useSharedCatalogSource();
   const [expanded, setExpanded] = useState<Panel>();
   const groups = groupsOf(subscription);
   const modelRefs = modelRefsOf(subscription);
@@ -127,7 +130,11 @@ export const SubscriptionTableRow: React.FC<Props> = ({
           <OrganizationName organization={organization} />
         </Td>
         <Td dataLabel={columns[2].label}>
-          <PhaseLabel phase={subscription.status?.phase} statusMessage={ready.statusMessage} reason={ready.reason} />
+          <PhaseLabel
+            phase={subscriptionPhaseOf(subscription)}
+            statusMessage={ready.statusMessage}
+            reason={ready.reason}
+          />
         </Td>
         {expandCell('groups', 3, groups.length)}
         {expandCell('models', 4, modelRefs.length)}
@@ -173,7 +180,12 @@ export const SubscriptionTableRow: React.FC<Props> = ({
         <Td colSpan={columns.length + (canWrite ? 1 : 0)}>
           <ExpandableRowContent>
             {expanded === 'models' && (
-              <ExpandedModelsPanel modelRefs={modelRefs} models={models} modelsState={modelsState} />
+              <ExpandedModelsPanel
+                modelRefs={modelRefs}
+                models={models}
+                modelsState={modelsState}
+                modelViewPath={sharedCatalog ? modelViewPath : undefined}
+              />
             )}
           </ExpandableRowContent>
         </Td>

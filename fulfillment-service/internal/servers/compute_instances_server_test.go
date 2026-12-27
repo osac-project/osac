@@ -456,6 +456,53 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		}
 
+		It("round-trips explicit none through public JSON, storage, and updates", func() {
+			createTemplate("general.small")
+			By("decoding an explicit empty source from a public JSON object")
+			object := &publicv1.ComputeInstance{}
+			Expect(protojson.Unmarshal([]byte(`{
+				"metadata": {"name": "explicit-none"},
+				"spec": {
+					"template": {"id": "general.small"},
+					"user_data_source": {},
+					"network_attachments": [{"subnet": {"id": "test-subnet"}}]
+				}
+			}`), object)).To(Succeed())
+			By("creating through the public-to-private mapping")
+			created, err := server.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{Object: object}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(created.GetObject().GetSpec().HasUserDataSource()).To(BeTrue())
+			Expect(created.GetObject().GetSpec().GetUserDataSource().HasInline()).To(BeFalse())
+			Expect(created.GetObject().GetSpec().GetUserDataSource().HasSecret()).To(BeFalse())
+
+			By("retaining explicit none when selecting the source in an update")
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id:   created.GetObject().GetId(),
+					Spec: publicv1.ComputeInstanceSpec_builder{UserDataSource: &publicv1.UserDataSource{}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			By("updating an unrelated field without resupplying the source")
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id:       created.GetObject().GetId(),
+					Metadata: publicv1.Metadata_builder{Labels: map[string]string{"example": "retained"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			By("reading back and serializing the persisted empty message")
+			stored, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("example", "retained"))
+			data, err := protojson.Marshal(stored.GetObject().GetSpec().GetUserDataSource())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().HasUserDataSource()).To(BeTrue())
+			Expect(data).To(MatchJSON(`{}`))
+		})
+
 		It("Creates object", func() {
 			// Create a template first
 			createTemplate("general.small")
@@ -485,7 +532,9 @@ var _ = Describe("Compute instances server", func() {
 						},
 					}.Build(),
 					Status: publicv1.ComputeInstanceStatus_builder{
-						State: publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						State:   publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						Cluster: publicv1.ClusterLocalReference_builder{Id: "not-the-owner"}.Build(),
+						NodeSet: proto.String("workers"),
 						LastProvisioningFailure: publicv1.ComputeInstanceProvisioningFailure_builder{
 							Reason:  publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
 							Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: timestamppb.Now(),
@@ -518,6 +567,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(object.GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED))
 			Expect(object.GetStatus().GetComputeNetworkAttachmentStatuses()).To(BeEmpty())
 			Expect(object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(object.GetStatus().HasCluster()).To(BeFalse())
+			Expect(object.GetStatus().HasNodeSet()).To(BeFalse())
 			Expect(object.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
 		})
 
@@ -1368,6 +1419,8 @@ var _ = Describe("Compute instances server", func() {
 				Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 				Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.10"))
 			},
+			Entry("Rejects the worker cluster", "status.cluster", "status.cluster is output-only"),
+			Entry("Rejects the worker node set", "status.node_set", "status.node_set is output-only"),
 			Entry("Rejects the whole status", "status", "status is output-only"),
 			Entry("Rejects the state", "status.state", "status.state is output-only"),
 			Entry("Rejects the state transition time", "status.state_transition_time", "status.state_transition_time is output-only"),
@@ -1495,6 +1548,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
+			cluster := seedClusterInProject("")
+
 			// Test the private list with both a complete observation and a MAC before IP discovery.
 			interfaces := []*privatev1.ComputeInstanceInterfaceStatus{
 				privatev1.ComputeInstanceInterfaceStatus_builder{
@@ -1513,6 +1568,8 @@ var _ = Describe("Compute instances server", func() {
 					Status: privatev1.ComputeInstanceStatus_builder{
 						State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
 						StateTransitionTime: feedbackTime,
+						Cluster:             privatev1.ClusterLocalReference_builder{Id: cluster.GetId()}.Build(),
+						NodeSet:             new("workers"),
 						Interfaces:          interfaces,
 						ComputeNetworkAttachmentStatuses: []*privatev1.ComputeNetworkAttachmentStatus{
 							privatev1.ComputeNetworkAttachmentStatus_builder{
@@ -1526,6 +1583,7 @@ var _ = Describe("Compute instances server", func() {
 					Paths: []string{
 						"status.state", "status.state_transition_time",
 						"status.compute_network_attachment_statuses", "status.interfaces",
+						"status.cluster", "status.node_set",
 					},
 				},
 			}.Build())
@@ -1554,6 +1612,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.11"))
 			Expect(statusObject.ProtoReflect().Descriptor().Fields().ByName("internal_ip_address")).To(BeNil())
+			Expect(statusObject.GetCluster().GetId()).To(Equal(cluster.GetId()))
+			Expect(statusObject.GetNodeSet()).To(Equal("workers"))
 			Expect(statusObject.GetInterfaces()).To(HaveLen(len(interfaces)))
 			for i, iface := range interfaces {
 				observed := statusObject.GetInterfaces()[i]
@@ -2926,8 +2986,7 @@ var _ = Describe("Compute instances server", func() {
 				_, instance := createWindowsInstance()
 				before := storedInstance(instance.GetId())
 
-				// An empty source fails the oneof rule during the generic mask
-				// merge, before the immutability check sees it.
+				// Explicit none cannot remove an existing immutable Secret reference.
 				_, err := updateSource(instance.GetId(), &publicv1.UserDataSource{})
 				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 				Expect(proto.Equal(storedInstance(instance.GetId()), before)).To(BeTrue())

@@ -14,7 +14,7 @@ import { useFormikContext } from 'formik';
 
 import { ClusterVersions, Projects } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
+import { CLUSTER_VERSION_ACTIVE_LIST_FILTER } from '@osac/ui-components/components/Cluster/cluster-versions';
 import {
   fullProjectPathToQueryFilter,
   getProjectName,

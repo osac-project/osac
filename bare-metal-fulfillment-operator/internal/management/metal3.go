@@ -162,8 +162,8 @@ func (m *Metal3Client) SetPowerState(ctx context.Context, hostID string, target 
 		return nil
 	}
 
-	patch, err := json.Marshal(map[string]interface{}{
-		"spec": map[string]interface{}{
+	patch, err := json.Marshal(map[string]any{
+		"spec": map[string]any{
 			"online": desiredOnline,
 		},
 	})

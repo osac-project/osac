@@ -102,13 +102,13 @@ global:
   # has no default. The installer's NetworkClass step creates the NetworkClass
   # from these values; none of them can change after installation.
   networking:
-    # Kubernetes-only installation settings: an empty fabricManager with
-    # k8sManager: k8s_only. Not available yet - standalone manager resolution
-    # (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the
-    # chart rejects this section. A Kubernetes-only ExternalIP is a MetalLB
-    # Service, so the exposed surface is protocol and port pairs, not an
+    # Kubernetes-only profile settings: an empty fabricManager with
+    # k8sManager: k8s_only. That pair is the only selector, and the chart
+    # rejects BMaaS and CaaS in this profile. A Kubernetes-only ExternalIP is a
+    # MetalLB Service, so its exposed surface is protocol and port pairs, not an
     # address mapping; a Netris ExternalIP forwards every port its
-    # SecurityGroups allow.
+    # SecurityGroups allow. The list defaults to TCP/22. Tenant network
+    # provisioning in this profile lands with OSAC-7849.
     # kubernetesOnly:
     #   externalIPProtocolPorts:
     #     - protocol: TCP
@@ -191,6 +191,8 @@ operator:
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
     pullPolicy: IfNotPresent
   replicaCount: 1
+  # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
+  hostAliases: []
   resources:
     limits:
       cpu: 500m
@@ -215,6 +217,10 @@ operator:
     pending: "10m"
     controlPlane: "40m"
     nodePoolPerNode: "20m"
+  # How long a bare-metal worker may wait for its agent to register before
+  # the operator fails it (Go duration).
+  agentRegistration:
+    timeout: "45m"
   fulfillment:
     serverAddress: "fulfillment-internal-api:8001"
     credentials:
@@ -239,6 +245,10 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  # Pass csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs so
+  # the OSAC CSI driver is installed during tenant onboarding.
+  vmaasCsiDriverInstall:
+    enabled: false
   vendorCSI:
     tls:
       caBundle:
@@ -258,6 +268,16 @@ operator:
 service:
   enabled: true
   variant: openshift
+  aiGrid:
+    git:
+      # Set the catalog URL when enabling Models API writes. Create the token
+      # Secret separately in the OSAC namespace for private HTTPS repositories.
+      url: ""
+      branch: main
+      readMaxAge: 10s
+      token:
+        secretName: ""
+        secretKey: token
   controller:
     # Enable full synchronization in fulfillment controllers.
     sync: true
@@ -328,6 +348,19 @@ service:
     enabled: true
     topicRetention: "-1s"
   audit:
+    producer:
+      enabled: true
+      kafka:
+        connection:
+        - secret:
+            name: fulfillment-audit-producer-kafka
+            items:
+            - key: brokers
+              param: brokers
+            - key: user
+              param: user
+            - key: password
+              param: password
     consumer:
       enabled: true
       database:
@@ -481,6 +514,16 @@ aap:
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
+  # OSAC CSI charts the storage and CSI install jobs deploy. The release
+  # pipeline stamps the version and its registry; set the refs for a mirror.
+  # Those jobs fail while a version they need is empty.
+  csiCharts:
+    driver:
+      ref: oci://ghcr.io/osac-project/charts/csi-driver
+      version: ""
+    backends:
+      ref: oci://ghcr.io/osac-project/charts/csi-backends
+      version: ""
   instanceGroups:
     clusterFulfillment:
       enabled: false

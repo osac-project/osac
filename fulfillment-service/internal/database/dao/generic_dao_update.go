@@ -355,8 +355,6 @@ func (r *UpdateResponse[O]) GetObject() O {
 // Update creates and returns a new update request.
 func (d *GenericDAO[O]) Update() *UpdateRequest[O] {
 	return &UpdateRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

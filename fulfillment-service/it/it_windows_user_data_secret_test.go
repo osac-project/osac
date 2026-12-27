@@ -459,7 +459,7 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 			// A body field from this instance proves body logging was enabled.
 			loggedResponses := map[string]bool{}
 			loggedRejections := map[string]int{}
-			for _, line := range strings.Split(logs.String(), "\n") {
+			for line := range strings.SplitSeq(logs.String(), "\n") {
 				var entry struct {
 					Msg      string
 					Method   string

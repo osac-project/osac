@@ -241,7 +241,7 @@ func (c *OpenStackClient) AssignHost(ctx context.Context, inventoryHostID string
 		initOpts = append(initOpts, nodes.UpdateOperation{
 			Op:    nodes.AddOp,
 			Path:  "/extra/osac_labels",
-			Value: map[string]interface{}{},
+			Value: map[string]any{},
 		})
 		_, err = nodes.Update(ctx, c.client, inventoryHostID, initOpts).Extract()
 		if err != nil {
@@ -352,7 +352,7 @@ func escapeJSONPointerToken(s string) string {
 // getNestedLabel retrieves a label value from node.Extra["osac_labels"][labelKey]
 // Returns the value as a string and a boolean indicating if it was found
 func getNestedLabel(node *nodes.Node, labelKey string) (string, bool) {
-	if labelsMap, ok := node.Extra["osac_labels"].(map[string]interface{}); ok {
+	if labelsMap, ok := node.Extra["osac_labels"].(map[string]any); ok {
 		if value, ok := labelsMap[labelKey].(string); ok {
 			return value, true
 		}
@@ -416,7 +416,7 @@ func nodeMatchesLabels(node *nodes.Node, matchExpressions map[string]string) boo
 		return true
 	}
 
-	labelsMap, ok := node.Extra["osac_labels"].(map[string]interface{})
+	labelsMap, ok := node.Extra["osac_labels"].(map[string]any)
 	if !ok {
 		return false
 	}

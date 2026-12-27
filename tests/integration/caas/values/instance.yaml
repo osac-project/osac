@@ -29,7 +29,7 @@ operator:
     statusPollInterval: 2s
   controllers:
     computeInstance: true
-    storage: false
+    storage: true
     volume: false
   consoleProxy:
     disabled: true

@@ -146,6 +146,31 @@ spec:
           {{ end }}
           {{ end }}
           {{ end }}
+      {{- if .Values.audit.producer.enabled }}
+      - name: audit-kafka
+        projected:
+          sources:{{ if not .Values.audit.producer.kafka.connection }} []{{ end }}
+          {{- range .Values.audit.producer.kafka.connection }}
+          {{- if .configMap }}
+          - configMap:
+              name: {{ .configMap.name }}
+              items:
+              {{- range .configMap.items }}
+              - key: {{ .key }}
+                path: {{ .param }}
+              {{- end }}
+          {{- end }}
+          {{- if .secret }}
+          - secret:
+              name: {{ .secret.name }}
+              items:
+              {{- range .secret.items }}
+              - key: {{ .key }}
+                path: {{ .param }}
+              {{- end }}
+          {{- end }}
+          {{- end }}
+      {{- end }}
       {{- if $billingProvider }}
       - name: billing
         secret:
@@ -170,6 +195,15 @@ spec:
       - name: grpc-server
         image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
+        env:
+        {{- if .Values.aiGrid.git.url }}
+        - name: AI_GRID_GIT_URL
+          value: {{ .Values.aiGrid.git.url | quote }}
+        {{- end }}
+        - name: AI_GRID_GIT_BRANCH
+          value: {{ .Values.aiGrid.git.branch | quote }}
+        - name: AI_GRID_GIT_READ_MAX_AGE
+          value: {{ .Values.aiGrid.git.readMaxAge | quote }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -193,6 +227,11 @@ spec:
         - name: kafka
           mountPath: /etc/fulfillment-grpc-server/kafka
           readOnly: true
+        {{- if .Values.audit.producer.enabled }}
+        - name: audit-kafka
+          mountPath: /etc/fulfillment-grpc-server/audit-kafka
+          readOnly: true
+        {{- end }}
         {{- if $billingProvider }}
         - name: billing
           mountPath: /etc/fulfillment-grpc-server/billing
@@ -233,6 +272,10 @@ spec:
         - --ca-file=/etc/fulfillment-grpc-server/tls/cas
         - --db-url-file=/etc/fulfillment-grpc-server/db
         - --kafka-properties-file=/etc/fulfillment-grpc-server/kafka
+        - --audit-producer-enabled={{ .Values.audit.producer.enabled }}
+        {{- if .Values.audit.producer.enabled }}
+        - --audit-kafka-properties-file=/etc/fulfillment-grpc-server/audit-kafka
+        {{- end }}
         - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
         - --grpc-listener-address=0.0.0.0:8000
         - --grpc-listener-tls-crt=/etc/fulfillment-grpc-server/tls/tls.crt

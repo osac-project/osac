@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"time"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -373,9 +374,9 @@ var _ = Describe("newServer", func() {
 				Annotations: &mcp.ToolAnnotations{
 					Title:           name,
 					ReadOnlyHint:    false,
-					DestructiveHint: toolAnnotationBool(true),
+					DestructiveHint: new(true),
 					IdempotentHint:  false,
-					OpenWorldHint:   toolAnnotationBool(true),
+					OpenWorldHint:   new(true),
 				},
 				InputSchema:  compatibleToolSchema[DeleteComputeInstanceInput](),
 				OutputSchema: compatibleToolSchema[DeleteComputeInstanceOutput](),
@@ -407,9 +408,9 @@ var _ = Describe("newServer", func() {
 				Annotations: &mcp.ToolAnnotations{
 					Title:           "Delete",
 					ReadOnlyHint:    false,
-					DestructiveHint: toolAnnotationBool(true),
+					DestructiveHint: new(true),
 					IdempotentHint:  false,
-					OpenWorldHint:   toolAnnotationBool(true),
+					OpenWorldHint:   new(true),
 				},
 				InputSchema:  compatibleToolSchema[DeleteComputeInstanceInput](),
 				OutputSchema: compatibleToolSchema[DeleteComputeInstanceOutput](),
@@ -433,7 +434,7 @@ var _ = Describe("newServer", func() {
 				tool.Annotations.ReadOnlyHint = true
 			}),
 			Entry("destructive write marked non-destructive", func(tool *mcp.Tool) {
-				tool.Annotations.DestructiveHint = toolAnnotationBool(false)
+				tool.Annotations.DestructiveHint = new(false)
 			}),
 			Entry("missing input schema", func(tool *mcp.Tool) {
 				tool.InputSchema = nil
@@ -482,10 +483,8 @@ func hasMultiTypeSchema(value any) bool {
 			}
 		}
 	case []any:
-		for _, child := range typed {
-			if hasMultiTypeSchema(child) {
-				return true
-			}
+		if slices.ContainsFunc(typed, hasMultiTypeSchema) {
+			return true
 		}
 	}
 	return false

@@ -377,8 +377,7 @@ func (c *VaultLifecycleClient) mountEngine(ctx context.Context, client *vaultapi
 // Provider response bodies can contain sensitive data. Report the operation and
 // HTTP status without including the body or request credentials.
 func mountProvisioningError(operation, engine, tenantName string, err error) error {
-	var response *vaultapi.ResponseError
-	if errors.As(err, &response) {
+	if response, ok := errors.AsType[*vaultapi.ResponseError](err); ok {
 		return fmt.Errorf("failed to %s %s for tenant %q (HTTP %d); verify lifecycle mount permissions and backend availability", operation, engine, tenantName, response.StatusCode)
 	}
 	return fmt.Errorf("failed to %s %s for tenant %q; verify backend connectivity and TLS configuration", operation, engine, tenantName)

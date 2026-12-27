@@ -17,6 +17,7 @@ import {
 } from './submit';
 import type { TenantValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
+import type { TenantBillingCreationWarningData } from '../DetailsPage/TenantBillingCreationWarning';
 
 interface TenantSubmitOptions {
   context: TenantBillingSubmitContext;
@@ -32,7 +33,7 @@ export const useTenantSubmit = ({
   getBillingState,
 }: TenantSubmitOptions) => {
   const { t } = useTranslation();
-  const [billingLinkError, setBillingLinkError] = useState<string>();
+  const [billingLinkWarning, setBillingLinkWarning] = useState<TenantBillingCreationWarningData>();
   const createBillingAssignment = useCreateResource(TenantBillingAssignments, {
     invalidate: [BillingAccounts],
   });
@@ -59,7 +60,7 @@ export const useTenantSubmit = ({
     values: TenantValues,
     confirmedAssignment?: TenantBillingAssignment,
   ): Promise<TenantBillingSubmitOutcome | undefined> => {
-    setBillingLinkError(undefined);
+    setBillingLinkWarning(undefined);
     try {
       const outcome = await submitTenantWizard(
         {
@@ -77,7 +78,7 @@ export const useTenantSubmit = ({
         { values, confirmedAssignment },
       );
       if (outcome.kind === 'link-error') {
-        setBillingLinkError(outcome.message);
+        setBillingLinkWarning(outcome.warning);
       }
       return outcome;
     } catch {
@@ -86,5 +87,5 @@ export const useTenantSubmit = ({
     }
   };
 
-  return { submit, billingLinkError, createError, updateError, handleErrorReset };
+  return { submit, billingLinkWarning, createError, updateError, handleErrorReset };
 };

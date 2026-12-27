@@ -199,8 +199,7 @@ func removeKeycloakContainer(tool, name string) error {
 		}
 		// Some CLI versions exit successfully with no output when the name is absent.
 		missing := err == nil
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			diagnostic := string(exitErr.Stderr)
 			missing = strings.Contains(diagnostic, "No such container: "+name) ||
 				strings.Contains(diagnostic, "no container with ID or name "+fmt.Sprintf("%q", name)+" found")

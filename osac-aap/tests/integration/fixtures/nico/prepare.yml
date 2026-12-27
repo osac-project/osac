@@ -1,0 +1,16 @@
+---
+- name: Prepare a NICo Operating System
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Run the Operating System preparation role
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: prepare_nico_operating_system
+
+    - name: Record the prepared Operating System ID
+      ansible.builtin.copy:
+        dest: "{{ prepared_id_file }}"
+        content: "{{ nico_operating_system_id }}"
+        mode: '0600'

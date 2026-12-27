@@ -15,6 +15,7 @@ package grpcserver
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -24,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/IBM/sarama"
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -46,6 +48,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -53,10 +56,12 @@ import (
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/metrics"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
@@ -69,6 +74,8 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+const auditTopicPrefix = "osac.audit."
 
 // userIDResolver implements auth.UserIDResolver by querying the users DAO.
 type userIDResolver struct {
@@ -108,6 +115,18 @@ func Cmd() *cobra.Command {
 	network.AddListenerFlags(flags, network.MetricsListenerName, network.DefaultMetricsAddress)
 	database.AddFlags(flags)
 	kafka.AddFlags(flags)
+	flags.BoolVar(
+		&runner.args.auditProducerEnabled,
+		"audit-producer-enabled",
+		true,
+		"Enable API audit capture and Kafka publication.",
+	)
+	flags.StringVar(
+		&runner.args.auditKafkaPropertiesFile,
+		"audit-kafka-properties-file",
+		"",
+		"File or directory containing Kafka brokers, user and password for the dedicated audit publisher identity.",
+	)
 	flags.StringVar(
 		&runner.args.authType,
 		"grpc-authn-type",
@@ -238,7 +257,9 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs: comma separated canonical IPv4 CIDRs that the "+
 			"provider's infrastructure uses.",
 	)
+	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	billing.AddFlags(flags)
+	pricing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
 	runner.args.services = services.RegisterFlags(flags)
@@ -258,6 +279,8 @@ type runnerContext struct {
 	args   struct {
 		caFiles                  []string
 		kafkaTopicPrefix         string
+		auditKafkaPropertiesFile string
+		auditProducerEnabled     bool
 		authType                 string
 		externalAuthAddress      string
 		trustedTokenIssuers      []string
@@ -275,6 +298,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		subscriptionNamespace         string
 	}
 }
 
@@ -284,6 +308,9 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.args.services.EnableAllIfNoneSet(cmd.Flags())
 	if err := c.args.services.Validate(); err != nil {
 		return fmt.Errorf("invalid service flags: %w", err)
+	}
+	if c.args.auditProducerEnabled && c.args.auditKafkaPropertiesFile == "" {
+		return errors.New("--audit-kafka-properties-file is required for the dedicated audit publisher identity")
 	}
 	aapSecretReaderIssuer, err := auth.ResolveAAPSecretReaderIssuer(
 		c.args.trustedTokenIssuers, c.args.aapSecretReaderIssuer,
@@ -304,6 +331,13 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
+	}
+	catalogOptions, err := pricing.LoadOptions(cmd.Flags())
+	if err != nil {
+		return fmt.Errorf("failed to load catalog pricing options: %w", err)
+	}
+	if err := modelcatalog.ValidateSubscriptionNamespace(c.args.subscriptionNamespace); err != nil {
+		return err
 	}
 	networkingSettings := servers.NetworkingSettings{
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
@@ -437,6 +471,17 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	kafkaConfig := kafkaTool.Config()
 	kafkaBrokers := kafkaTool.Brokers()
+	var auditKafkaTool kafka.Tool
+	if c.args.auditProducerEnabled {
+		auditKafkaTool, err = kafka.NewTool().
+			SetLogger(c.logger).
+			SetPropertiesFile(c.args.auditKafkaPropertiesFile).
+			SetCAPool(caPool).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create audit Kafka configuration: %w", err)
+		}
+	}
 
 	// Wait till the database is available:
 	dbTool, err := database.NewTool().
@@ -454,7 +499,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Run the migrations:
 	c.logger.InfoContext(ctx, "Running database migrations")
-	err = dbTool.Migrate(ctx, math.MaxUint)
+	err = dbTool.Migrate(ctx, math.MaxInt64)
 	if err != nil {
 		return err
 	}
@@ -738,6 +783,84 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create disabled-service handler: %w", err)
 	}
 
+	unaryInterceptors := []grpc.UnaryServerInterceptor{
+		panicInterceptor.UnaryServer,
+		metricsInterceptor.UnaryServer,
+		loggingInterceptor.UnaryServer,
+		validationInterceptor.UnaryServer,
+		txInterceptor.UnaryServer,
+		authnInterceptor.UnaryServer,
+	}
+	streamInterceptors := []grpc.StreamServerInterceptor{
+		panicInterceptor.StreamServer,
+		metricsInterceptor.StreamServer,
+		loggingInterceptor.StreamServer,
+		validationInterceptor.StreamServer,
+		authnInterceptor.StreamServer,
+	}
+	if c.args.auditProducerEnabled {
+		auditKafkaConfig := *auditKafkaTool.Config()
+		auditKafkaConfig.Admin.Timeout = 10 * time.Second
+		auditKafkaConfig.Producer.Return.Successes = true
+		auditSyncProducer, err := sarama.NewSyncProducer(auditKafkaTool.Brokers(), &auditKafkaConfig)
+		if err != nil {
+			return fmt.Errorf("failed to create audit Kafka producer: %w", err)
+		}
+		auditProducer, ok := auditSyncProducer.(sarama.SyncProducerContext)
+		if !ok {
+			_ = auditSyncProducer.Close()
+			return errors.New("audit Kafka producer does not support context-bounded sends")
+		}
+		auditAdmin, err := sarama.NewClusterAdmin(auditKafkaTool.Brokers(), &auditKafkaConfig)
+		if err != nil {
+			_ = auditSyncProducer.Close()
+			return fmt.Errorf("failed to create audit Kafka admin: %w", err)
+		}
+		auditPublisher, err := audit.NewPublisher().
+			SetLogger(c.logger).
+			SetProducer(auditProducer).
+			SetAdmin(auditAdmin).
+			SetTopicPrefix(auditTopicPrefix).
+			SetQueueCapacity(1024).
+			SetRetryCount(3).
+			SetRetryDelay(100 * time.Millisecond).
+			SetRetryCap(time.Second).
+			SetDrainTimeout(10 * time.Second).
+			Build()
+		if err != nil {
+			_ = auditAdmin.Close()
+			_ = auditSyncProducer.Close()
+			return fmt.Errorf("failed to create audit publisher: %w", err)
+		}
+		auditInterceptor, err := audit.NewInterceptor().SetPublisher(auditPublisher).Build()
+		if err != nil {
+			_ = auditPublisher.Close()
+			_ = auditSyncProducer.Close()
+			_ = auditAdmin.Close()
+			return fmt.Errorf("failed to create audit interceptors: %w", err)
+		}
+		unaryInterceptors = append(unaryInterceptors, auditInterceptor.UnaryServer)
+		streamInterceptors = append(streamInterceptors, auditInterceptor.StreamServer)
+		shutdown.AddFunction("audit Kafka clients", 1, func(context.Context) error {
+			return stderrors.Join(auditSyncProducer.Close(), auditAdmin.Close())
+		})
+		shutdown.AddFunction("audit publisher", 0, func(context.Context) error {
+			return auditPublisher.Close()
+		})
+	}
+	unaryInterceptors = append(unaryInterceptors,
+		jitProvisioningInterceptor.BootstrapUnaryServer,
+		authzInterceptor.UnaryServer,
+		jitProvisioningInterceptor.UnaryServer,
+		billingAvailabilityInterceptor,
+		referenceValidator.UnaryServer,
+	)
+	streamInterceptors = append(streamInterceptors,
+		authzInterceptor.StreamServer,
+		jitProvisioningInterceptor.StreamServer,
+		referenceValidator.StreamServer,
+	)
+
 	// Create the gRPC server:
 	c.logger.InfoContext(ctx, "Creating gRPC server")
 	grpcServer := grpc.NewServer(
@@ -750,29 +873,8 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			PermitWithoutStream: true,
 		}),
 		grpc.InTapHandle(disabledServiceHandler),
-		grpc.ChainUnaryInterceptor(
-			panicInterceptor.UnaryServer,
-			metricsInterceptor.UnaryServer,
-			loggingInterceptor.UnaryServer,
-			validationInterceptor.UnaryServer,
-			txInterceptor.UnaryServer,
-			authnInterceptor.UnaryServer,
-			jitProvisioningInterceptor.BootstrapUnaryServer,
-			authzInterceptor.UnaryServer,
-			jitProvisioningInterceptor.UnaryServer,
-			billingAvailabilityInterceptor,
-			referenceValidator.UnaryServer,
-		),
-		grpc.ChainStreamInterceptor(
-			panicInterceptor.StreamServer,
-			metricsInterceptor.StreamServer,
-			loggingInterceptor.StreamServer,
-			validationInterceptor.StreamServer,
-			authnInterceptor.StreamServer,
-			authzInterceptor.StreamServer,
-			jitProvisioningInterceptor.StreamServer,
-			referenceValidator.StreamServer,
-		),
+		grpc.ChainUnaryInterceptor(unaryInterceptors...),
+		grpc.ChainStreamInterceptor(streamInterceptors...),
 	)
 	shutdown.AddGrpcServer(network.GrpcListenerName, 0, grpcServer)
 
@@ -928,6 +1030,8 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		TenancyLogic:              tenancyLogic,
 		ControllerOAuthIssuer:     controllerOAuthIssuer,
 		MetricsRegisterer:         metricsRegisterer,
+		BillingProvider:           billingProvider,
+		CatalogOptions:            catalogOptions,
 		HubScheme:                 hubScheme,
 		SecretStore:               secretStore,
 		TierResolver:              tierResolver,
@@ -937,6 +1041,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		Services:                  c.args.services,
 		NetworkingSettings:        networkingSettings,
 		QuotaDefaultLimitScanner:  quotaDefaultLimitScanner,
+		SubscriptionNamespace:     c.args.subscriptionNamespace,
 	})
 	if err != nil {
 		return err

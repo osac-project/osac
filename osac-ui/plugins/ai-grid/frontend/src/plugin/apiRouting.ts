@@ -1,5 +1,6 @@
 import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
 import { unconfirmedWriteBlock, type WriteSubject } from '../notifications/writeText';
+import { mixedModelDeletionReason } from '../pages/models/modelReadTransport';
 import { z } from '../validation/zod';
 
 const service = z.enum(['provider', 'fulfillment']).default('provider');
@@ -20,11 +21,19 @@ export const groupForWrite = { model: 'models', subscription: 'subscriptions', c
 export const writesArePaused = (routing: ApiRouting, group: Group) =>
   routing.writesPaused.includes(group) || (group === 'subscriptions' && routing.models !== routing.subscriptions);
 
+export const publicSubscriptionsWritable = (routing: ApiRouting) =>
+  import.meta.env.DEV &&
+  routing.subscriptions === 'fulfillment' &&
+  routing.models === 'fulfillment' &&
+  routing.tenants === 'fulfillment' &&
+  !writesArePaused(routing, 'subscriptions');
+
 const rpcGroup: Readonly<Record<string, Group | undefined>> = {
   Tenants: 'tenants',
   Models: 'models',
   Subscriptions: 'subscriptions',
   Clusters: 'clusters',
+  WorkloadClusters: 'clusters',
 };
 
 export const guardApiRouting =
@@ -38,11 +47,19 @@ export const guardApiRouting =
       }
       const read = request.method.name.startsWith('Get') || request.method.name.startsWith('List');
       if (!read) {
+        if (group === 'models' && request.method.name === 'Delete' && routing.models !== routing.subscriptions) {
+          throw new ConnectError(mixedModelDeletionReason, Code.FailedPrecondition);
+        }
         // Model and subscription writes check before starting their own pending record in submitWrite.
         if (group === 'clusters' && hasUnconfirmedWrite?.('cluster')) {
           throw new ConnectError(unconfirmedWriteBlock('cluster'), Code.FailedPrecondition);
         }
-        if (writesArePaused(routing, group) || service === 'fulfillment') {
+        const publicWrite =
+          import.meta.env.DEV &&
+          (group === 'models' || (group === 'subscriptions' && publicSubscriptionsWritable(routing))) &&
+          ['Create', 'Update', 'Delete'].includes(request.method.name);
+        const clusterUpdate = group === 'clusters' && request.method.name === 'Update';
+        if (writesArePaused(routing, group) || (service === 'fulfillment' && !publicWrite && !clusterUpdate)) {
           throw new ConnectError(`Writes to ${group} are paused.`, Code.FailedPrecondition);
         }
       }
@@ -61,17 +78,14 @@ export const parseApiRouting = (config: string | undefined): ApiRouting => {
   if (!result.success) {
     throw new Error('Check the resource groups, API sources, and paused writes in the API routing configuration.');
   }
-  const { tenants, models, subscriptions, clusters, tenantOrganizationIds } = result.data;
-  if (
-    [subscriptions, clusters].includes('fulfillment') ||
-    ([tenants, models].includes('fulfillment') && !import.meta.env.DEV)
-  ) {
+  const { tenants, models, subscriptions, tenantOrganizationIds } = result.data;
+  if ([tenants, models, subscriptions].includes('fulfillment') && !import.meta.env.DEV) {
     throw new Error('The selected Fulfillment APIs are unavailable for this deployment.');
   }
   if (tenants === 'fulfillment') {
     const organizationIds = Object.values(tenantOrganizationIds);
     if (!organizationIds.length || new Set(organizationIds).size !== organizationIds.length) {
-      throw new Error('Configure a one-to-one OSAC tenant and organization mapping for the tenant fixture.');
+      throw new Error('Configure a one-to-one mapping between OSAC tenant IDs and AI grid organization IDs.');
     }
   }
   return result.data;

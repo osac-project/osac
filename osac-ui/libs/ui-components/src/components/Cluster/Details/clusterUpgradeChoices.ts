@@ -30,18 +30,13 @@ export const resolveClusterUpgradeChoices = (
   configuredVersion: ClusterVersion | undefined,
   candidateCatalog: readonly ClusterVersion[],
   t: TFunction,
-  sourceVersion = configuredVersion?.spec?.version,
 ): ClusterUpgradeChoiceResult => {
   if (!configuredVersion) {
     return blocked(t('The configured cluster version could not be found.'));
   }
-  const configured = parseStrictSemVer(configuredVersion.spec?.version);
-  if (!configured) {
-    return blocked(t('The configured cluster version is invalid.'));
-  }
-  const source = parseStrictSemVer(sourceVersion);
+  const source = parseStrictSemVer(configuredVersion.spec?.version);
   if (!source) {
-    return blocked(t('Upgrade eligibility is unavailable.'));
+    return blocked(t('The configured cluster version is invalid.'));
   }
 
   const eligible: { target: ClusterVersion; version: SemVer }[] = [];
@@ -49,13 +44,14 @@ export const resolveClusterUpgradeChoices = (
   for (const target of candidateCatalog) {
     const spec = target.spec;
     if (
+      target.id === configuredVersion.id ||
       spec?.enabled !== true ||
       (spec.state !== ClusterVersionState.ACTIVE && spec.state !== ClusterVersionState.DEPRECATED)
     ) {
       continue;
     }
     const targetVersion = parseStrictSemVer(spec.version);
-    if (!targetVersion || !gt(targetVersion, source) || compare(targetVersion, configured) === 0) {
+    if (!targetVersion || !gt(targetVersion, source)) {
       continue;
     }
     if (

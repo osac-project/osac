@@ -429,9 +429,11 @@ func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) err
 		if dep.Status.ObservedGeneration >= dep.Generation &&
 			dep.Status.UpdatedReplicas == desired &&
 			dep.Status.ReadyReplicas == desired {
-			// The status doesn't count pods that are terminating, so look at the pods themselves:
+			// The status doesn't count pods that are terminating, so look at the pods themselves, without the
+			// ones that have finished, for example because they were evicted:
 			pods, err := t.kubeClientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 				LabelSelector: metav1.FormatLabelSelector(dep.Spec.Selector),
+				FieldSelector: "status.phase!=Failed,status.phase!=Succeeded",
 			})
 			if err != nil {
 				return fmt.Errorf("list pods of deployment %s/%s during rollout wait: %w", namespace, name, err)

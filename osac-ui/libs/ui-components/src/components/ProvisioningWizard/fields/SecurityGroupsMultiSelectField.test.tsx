@@ -4,7 +4,7 @@ import { Formik, useFormikContext } from 'formik';
 import { describe, expect, it } from 'vitest';
 import * as yup from 'yup';
 
-import { SecurityGroupSchema, SecurityGroupState } from '@osac/types';
+import { SecurityGroupSchema, SecurityGroupState, type VirtualNetwork } from '@osac/types';
 
 import SecurityGroupsMultiSelectField from './SecurityGroupsMultiSelectField';
 import { tIdentity } from '../../../test-utils/i18n';
@@ -57,19 +57,30 @@ const baseValues = (overrides: Partial<TestValues> = {}): TestValues => ({
   ...overrides,
 });
 
-const TestFormContent = ({ changeProject = 'project-c' }: { changeProject?: string }) => {
+const TestFormContent = () => {
   const { values, setFieldValue, submitForm } = useFormikContext<TestValues>();
   return (
     <>
       <SecurityGroupsMultiSelectField
         name="securityGroups"
         virtualNetworkName="virtualNetwork"
-        project={values.metadata.project}
         isRequired
       />
       <output aria-label="selected security groups">{JSON.stringify(values.securityGroups)}</output>
-      <button type="button" onClick={() => void setFieldValue('metadata.project', changeProject)}>
-        Change project
+      <button
+        type="button"
+        onClick={() => {
+          void setFieldValue('virtualNetwork', { id: '', name: '' });
+          void setFieldValue('securityGroups', []);
+        }}
+      >
+        Clear network
+      </button>
+      <button
+        type="button"
+        onClick={() => void setFieldValue('virtualNetwork', { id: 'vn-1', name: 'vn-prod' })}
+      >
+        Restore network
       </button>
       <button type="button" onClick={() => void submitForm()}>
         Submit
@@ -81,12 +92,14 @@ const TestFormContent = ({ changeProject = 'project-c' }: { changeProject?: stri
 const renderField = ({
   values = baseValues(),
   securityGroups,
+  virtualNetworks,
   transportOverrides,
   validationSchema,
   showErrors = false,
 }: {
   values?: TestValues;
   securityGroups?: ReturnType<typeof makeGroup>[];
+  virtualNetworks?: VirtualNetwork[];
   transportOverrides?: RenderWithProvidersOptions['transportOverrides'];
   validationSchema?: yup.AnyObjectSchema;
   showErrors?: boolean;
@@ -103,7 +116,7 @@ const renderField = ({
   );
   return renderWithProviders(
     showErrors ? <FieldValidationProvider showErrors>{form}</FieldValidationProvider> : form,
-    { apiFixtures: { securityGroups }, transportOverrides },
+    { apiFixtures: { securityGroups, virtualNetworks }, transportOverrides },
   );
 };
 
@@ -111,9 +124,10 @@ const selectedGroups = () => screen.getByLabelText('selected security groups');
 
 const securityGroupControl = () => screen.getByLabelText(/^Security groups/);
 
-const securityGroupToggle = () => {
+const securityGroupToggle = (): HTMLElement => {
   const control = securityGroupControl();
-  return control.closest('.pf-v6-c-menu-toggle') ?? control;
+  const root = control.closest('.pf-v6-c-menu-toggle');
+  return root instanceof HTMLElement ? root : control;
 };
 
 describe('SecurityGroupsMultiSelectField', () => {
@@ -138,13 +152,29 @@ describe('SecurityGroupsMultiSelectField', () => {
     expect(selectedGroups()).toHaveTextContent('[]');
   });
 
-  it('auto-selects the sole eligible group and scopes the query to the selected project', async () => {
+  it('explains when no ready security groups exist for the network', async () => {
+    renderField({ securityGroups: [] });
+
+    expect(
+      await screen.findByText(
+        'Create a security group for the selected virtual network first, then return to this step.',
+      ),
+    ).toBeInTheDocument();
+    expect(securityGroupToggle().closest('.pf-v6-c-menu-toggle')).toHaveClass('pf-m-disabled');
+  });
+
+  it('auto-selects the sole eligible group and scopes the query to the selected network only', async () => {
     const filters: string[] = [];
     renderField({
       securityGroups: [
         makeGroup({ id: 'sg-only', name: 'sole-group', project: 'project-a' }),
         makeGroup({ id: 'sg-pending', name: 'pending-group', project: 'project-a', ready: false }),
-        makeGroup({ id: 'sg-other', name: 'other-project', project: 'project-b' }),
+        makeGroup({
+          id: 'sg-other-network',
+          name: 'other-network-group',
+          project: 'project-a',
+          virtualNetwork: 'vn-2',
+        }),
       ],
       transportOverrides: {
         onSecurityGroupList: (req) => filters.push((req as { filter?: string }).filter ?? ''),
@@ -155,10 +185,40 @@ describe('SecurityGroupsMultiSelectField', () => {
       expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
     );
     expect(securityGroupToggle()).not.toHaveAttribute('aria-invalid', 'true');
-    expect(filters.at(-1)).toContain('this.spec.virtual_network.id == "vn-1"');
-    expect(filters.at(-1)).toContain('this.metadata.project == "project-a"');
-    expect(filters.at(-1)).toContain(
-      'this.metadata.project == "" && this.metadata.labels["osac.openshift.io/default"] == "true"',
+    expect(filters.at(-1)).toBe(
+      `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
+    );
+  });
+
+  it('re-applies sole-group auto-selection when returning to a previous scope', async () => {
+    const { user } = renderField({
+      values: baseValues({
+        securityGroups: [{ id: 'sg-only', name: 'sole-group' }],
+      }),
+      securityGroups: [
+        makeGroup({ id: 'sg-only', name: 'sole-group', project: 'project-a' }),
+        makeGroup({
+          id: 'sg-other-network',
+          name: 'other-network-group',
+          project: 'project-a',
+          virtualNetwork: 'vn-2',
+        }),
+      ],
+    });
+
+    await waitFor(() =>
+      expect(securityGroupToggle().closest('.pf-v6-c-menu-toggle')).not.toHaveClass(
+        'pf-m-disabled',
+      ),
+    );
+    expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]');
+
+    await user.click(screen.getByRole('button', { name: 'Clear network' }));
+    await waitFor(() => expect(selectedGroups()).toHaveTextContent('[]'));
+
+    await user.click(screen.getByRole('button', { name: 'Restore network' }));
+    await waitFor(() =>
+      expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
     );
   });
 
@@ -216,7 +276,7 @@ describe('SecurityGroupsMultiSelectField', () => {
     expect(selectedGroups()).toHaveTextContent('[]');
   });
 
-  it('filters options by selected project and tenant default, then reapplies scope on project change', async () => {
+  it('offers every ready group attached to the selected network regardless of project', async () => {
     const { user } = renderField({
       securityGroups: [
         makeGroup({ id: 'sg-a', name: 'team-a-group', project: 'project-a' }),
@@ -227,8 +287,13 @@ describe('SecurityGroupsMultiSelectField', () => {
           defaultLabel: true,
         }),
         makeGroup({ id: 'sg-b', name: 'team-b-group', project: 'project-b' }),
-        makeGroup({ id: 'sg-root', name: 'root-group', project: '' }),
         makeGroup({ id: 'sg-pending', name: 'pending-group', project: 'project-a', ready: false }),
+        makeGroup({
+          id: 'sg-other-network',
+          name: 'other-network-group',
+          project: 'project-a',
+          virtualNetwork: 'vn-2',
+        }),
       ],
     });
 
@@ -240,19 +305,11 @@ describe('SecurityGroupsMultiSelectField', () => {
     await user.click(securityGroupControl());
     expect(await screen.findByRole('option', { name: 'team-a-group' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'tenant-default-group' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'team-b-group' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'root-group' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'team-b-group' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'pending-group' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'other-network-group' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('option', { name: 'team-a-group' }));
-    expect(selectedGroups()).toHaveTextContent('[{"id":"sg-a","name":"team-a-group"}]');
-
-    await user.click(screen.getByRole('button', { name: 'Change project' }));
-
-    await waitFor(() =>
-      expect(selectedGroups()).toHaveTextContent(
-        '[{"id":"sg-default","name":"tenant-default-group"}]',
-      ),
-    );
+    await user.click(screen.getByRole('option', { name: 'team-b-group' }));
+    expect(selectedGroups()).toHaveTextContent('[{"id":"sg-b","name":"team-b-group"}]');
   });
 });

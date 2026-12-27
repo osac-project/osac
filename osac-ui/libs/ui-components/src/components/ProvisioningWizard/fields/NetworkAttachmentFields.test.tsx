@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Formik } from 'formik';
+import { Formik, useFormikContext } from 'formik';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -56,6 +56,15 @@ const renderFields = (initialValues?: TestFormValues, isDisabled = false) =>
     </Formik>,
   );
 
+const NetworkAttachmentValues = () => {
+  const { values } = useFormikContext<TestFormValues>();
+  return (
+    <output aria-label="network attachment values">
+      {JSON.stringify(values.spec.networkAttachment.value)}
+    </output>
+  );
+};
+
 describe('NetworkAttachmentFields', () => {
   it('renders the shared network cards and external IP switch', () => {
     renderFields();
@@ -85,6 +94,240 @@ describe('NetworkAttachmentFields', () => {
     expect(screen.getByText('Subnet')).toBeInTheDocument();
     expect(screen.getByText('Security groups')).toBeInTheDocument();
     expect(screen.getByText('Security groups').closest('label')).toHaveTextContent('*');
+  });
+
+  it('explains when no ready subnets or security groups exist for the network', async () => {
+    const initialValues = emptyTestValues(false);
+    initialValues.spec.networkAttachment.value.virtualNetwork = {
+      id: 'vn-empty',
+      name: 'batz-test',
+    };
+    renderWithProviders(
+      <Formik initialValues={initialValues} onSubmit={() => undefined}>
+        <NetworkFields
+          networkAttachmentName="spec.networkAttachment"
+          externalIpAttachmentName="spec.autoExternalIpAttachment"
+        />
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-empty',
+              metadata: { name: 'batz-test' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+        },
+      },
+    );
+
+    expect(
+      await screen.findByText(
+        'Create a subnet in the selected virtual network first, then return to this step.',
+      ),
+    ).toBeInTheDocument();
+    expectResourceSelectDisabled(/^Subnet/);
+
+    expect(
+      await screen.findByText(
+        'Create a security group for the selected virtual network first, then return to this step.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Security groups').closest('.pf-v6-c-menu-toggle')).toHaveClass(
+      'pf-m-disabled',
+    );
+  });
+
+  it('clears the selected subnet and security groups when the virtual network changes', async () => {
+    const initialValues = emptyTestValues(false);
+    initialValues.spec.networkAttachment.value = {
+      useDefaultNetwork: false,
+      virtualNetwork: { id: 'vn-1', name: 'vn-prod' },
+      subnet: { id: 'subnet-1', name: 'subnet-a' },
+      securityGroups: [{ id: 'sg-1', name: 'sg-web' }],
+    };
+    const { user } = renderWithProviders(
+      <Formik initialValues={initialValues} onSubmit={() => undefined}>
+        <>
+          <NetworkFields
+            networkAttachmentName="spec.networkAttachment"
+            externalIpAttachmentName="spec.autoExternalIpAttachment"
+          />
+          <NetworkAttachmentValues />
+        </>
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-1',
+              metadata: { name: 'vn-prod' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+            create(VirtualNetworkSchema, {
+              id: 'vn-2',
+              metadata: { name: 'vn-dev' },
+              spec: { ipv4Cidr: '10.1.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          subnets: [
+            create(SubnetSchema, {
+              id: 'subnet-1',
+              metadata: { name: 'subnet-a' },
+              spec: { virtualNetwork: { id: 'vn-1', name: 'vn-prod' }, ipv4Cidr: '10.0.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+            create(SubnetSchema, {
+              id: 'subnet-1b',
+              metadata: { name: 'subnet-b' },
+              spec: { virtualNetwork: { id: 'vn-1', name: 'vn-prod' }, ipv4Cidr: '10.0.2.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+            create(SubnetSchema, {
+              id: 'subnet-2',
+              metadata: { name: 'subnet-c' },
+              spec: { virtualNetwork: { id: 'vn-2', name: 'vn-dev' }, ipv4Cidr: '10.1.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+            create(SubnetSchema, {
+              id: 'subnet-2b',
+              metadata: { name: 'subnet-d' },
+              spec: { virtualNetwork: { id: 'vn-2', name: 'vn-dev' }, ipv4Cidr: '10.1.2.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-1',
+              metadata: { name: 'sg-web', project: '' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-1b',
+              metadata: { name: 'sg-db', project: '' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-2',
+              metadata: { name: 'sg-dev-web', project: '' },
+              spec: { virtualNetwork: { id: 'vn-2' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-2b',
+              metadata: { name: 'sg-dev-db', project: '' },
+              spec: { virtualNetwork: { id: 'vn-2' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+      },
+    );
+
+    await waitFor(() =>
+      expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue('vn-prod'),
+    );
+    await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue('subnet-a'));
+    expect(screen.getByText('sg-web')).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText(/^Virtual network/));
+    await user.click(await screen.findByRole('option', { name: 'vn-dev' }));
+
+    await waitFor(() => {
+      const value = JSON.parse(
+        screen.getByLabelText('network attachment values').textContent ?? '{}',
+      ) as NetworkAttachmentFormFields;
+      expect(value.virtualNetwork).toEqual({ id: 'vn-2', name: 'vn-dev' });
+      expect(value.subnet).toEqual({ id: '', name: '' });
+      expect(value.securityGroups).toEqual([]);
+    });
+    await waitFor(() =>
+      expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue('vn-dev'),
+    );
+    expect(screen.queryByText('sg-web')).not.toBeInTheDocument();
+    await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue(''));
+  });
+
+  it('clears the selected virtual network when the project changes', async () => {
+    const initialValues = emptyTestValues(false);
+    initialValues.metadata.project = 'project-a';
+    initialValues.spec.networkAttachment.value = {
+      useDefaultNetwork: false,
+      virtualNetwork: { id: 'vn-1', name: 'vn-prod' },
+      subnet: { id: 'subnet-1', name: 'subnet-a' },
+      securityGroups: [{ id: 'sg-1', name: 'sg-web' }],
+    };
+    const ChangeProjectButton = () => {
+      const { setFieldValue } = useFormikContext<TestFormValues>();
+      return (
+        <button type="button" onClick={() => void setFieldValue('metadata.project', 'project-b')}>
+          Change project
+        </button>
+      );
+    };
+    const { user } = renderWithProviders(
+      <Formik initialValues={initialValues} onSubmit={() => undefined}>
+        <>
+          <NetworkFields
+            networkAttachmentName="spec.networkAttachment"
+            externalIpAttachmentName="spec.autoExternalIpAttachment"
+          />
+          <NetworkAttachmentValues />
+          <ChangeProjectButton />
+        </>
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-1',
+              metadata: { name: 'vn-prod', project: 'project-a' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          subnets: [
+            create(SubnetSchema, {
+              id: 'subnet-1',
+              metadata: { name: 'subnet-a' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ipv4Cidr: '10.0.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-1',
+              metadata: { name: 'sg-web', project: 'project-a' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+      },
+    );
+
+    await waitFor(() =>
+      expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue('vn-prod'),
+    );
+    expect(screen.getByText('sg-web')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Change project' }));
+
+    await waitFor(() => {
+      const value = JSON.parse(
+        screen.getByLabelText('network attachment values').textContent ?? '{}',
+      ) as NetworkAttachmentFormFields;
+      expect(value.virtualNetwork).toEqual({ id: '', name: '' });
+      expect(value.subnet).toEqual({ id: '', name: '' });
+      expect(value.securityGroups).toEqual([]);
+    });
+    await waitFor(() => expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue(''));
   });
 
   it('hides pickers when switching back to tenant default', async () => {

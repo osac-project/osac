@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Alert, Button, FormGroup } from '@patternfly/react-core';
+import { useMemo } from 'react';
+import { Alert, Button, Content, FormGroup } from '@patternfly/react-core';
 import { MultiTypeaheadSelect, type MultiTypeaheadSelectOption } from '@patternfly/react-templates';
 import { useField } from 'formik';
 
 import { SecurityGroups } from '@osac/types';
 
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
+import { useSecurityGroupSelection } from './useSecurityGroupSelection';
 import { useListResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getVisibleFieldError } from '../../Form/fieldError';
@@ -16,14 +17,12 @@ import { securityGroupFilterForVirtualNetworkList } from '../../networking/netwo
 
 interface SecurityGroupsMultiSelectFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;
-  project?: string;
   isRequired?: boolean;
 }
 
 const SecurityGroupsMultiSelectField = ({
   name,
   virtualNetworkName,
-  project = '',
   isRequired = false,
   isDisabled = false,
 }: SecurityGroupsMultiSelectFieldProps) => {
@@ -35,7 +34,7 @@ const SecurityGroupsMultiSelectField = ({
   const virtualNetworkId = virtualNetwork.value?.id ?? '';
 
   const securityGroupFilter = virtualNetworkId
-    ? securityGroupFilterForVirtualNetworkList(virtualNetworkId, project)
+    ? securityGroupFilterForVirtualNetworkList(virtualNetworkId)
     : undefined;
   const {
     data: securityGroupsData,
@@ -49,96 +48,26 @@ const SecurityGroupsMultiSelectField = ({
 
   const securityGroups = useMemo(() => securityGroupsData?.items ?? [], [securityGroupsData]);
   const selectedSecurityGroups = useMemo(() => sgField.value ?? [], [sgField.value]);
-
-  const selectionScope = `${project}\u0000${virtualNetworkId}`;
-  const previousScopeRef = useRef(selectionScope);
-  const selectionHandledRef = useRef(false);
-  const userInteractedRef = useRef(false);
-  const autoSelectedRef = useRef<{ scope: string; id: string } | null>(null);
-
-  // Auto-select only when exactly one eligible group is available once per
-  // project + virtual-network scope. With several eligible groups the user must
-  // choose; existing valid selections are preserved, stale selections after a
-  // scope change are pruned, and an explicit user clear is never overridden.
-  useEffect(() => {
-    if (previousScopeRef.current !== selectionScope) {
-      previousScopeRef.current = selectionScope;
-      selectionHandledRef.current = false;
-      userInteractedRef.current = false;
-      autoSelectedRef.current = null;
-    }
-    const autoSelected = autoSelectedRef.current;
-    if (
-      selectionHandledRef.current &&
-      autoSelected?.scope === selectionScope &&
-      !userInteractedRef.current &&
-      selectedSecurityGroups.length === 0
-    ) {
-      // The selected virtual network clears security groups while the new
-      // scope loads. If that externally clears an automatic sole selection
-      // before the user has interacted with this field, consider it again.
-      selectionHandledRef.current = false;
-      autoSelectedRef.current = null;
-    }
-    if (
-      isDisabled ||
-      !virtualNetworkId ||
-      securityGroupsLoading ||
-      securityGroupsFetching ||
-      securityGroupsError ||
-      !securityGroupsData ||
-      selectionHandledRef.current
-    ) {
-      return;
-    }
-
-    const availableGroups = new Map(securityGroups.map((group) => [group.id, group]));
-    const keptSelections = selectedSecurityGroups
-      .filter((group) => availableGroups.has(group.id))
-      .map((group) => ({
-        id: group.id,
-        name: availableGroups.get(group.id)?.metadata?.name ?? group.name ?? group.id,
-      }));
-    if (keptSelections.length > 0) {
-      selectionHandledRef.current = true;
-      if (keptSelections.length !== selectedSecurityGroups.length) {
-        void sgHelpers.setValue(keptSelections, true);
-      }
-      return;
-    }
-
-    const soleGroup = securityGroups.length === 1 ? securityGroups[0] : undefined;
-    if (soleGroup) {
-      selectionHandledRef.current = true;
-      autoSelectedRef.current = { scope: selectionScope, id: soleGroup.id };
-      void sgHelpers.setValue(
-        [{ id: soleGroup.id, name: soleGroup.metadata?.name ?? soleGroup.id }],
-        true,
-      );
-      return;
-    }
-
-    if (selectedSecurityGroups.length > 0) {
-      selectionHandledRef.current = true;
-      void sgHelpers.setValue([], true);
-      return;
-    }
-
-    if (securityGroups.length > 1) {
-      selectionHandledRef.current = true;
-    }
-  }, [
-    isDisabled,
+  const securityGroupListLoading =
+    Boolean(virtualNetworkId) && (securityGroupsLoading || securityGroupsFetching);
+  const securityGroupListEmpty =
+    Boolean(virtualNetworkId) &&
+    !securityGroupsLoading &&
+    !securityGroupsFetching &&
+    !securityGroupsError &&
+    Boolean(securityGroupsData) &&
+    securityGroups.length === 0;
+  const selectionScope = virtualNetworkId;
+  useSecurityGroupSelection({
+    scope: selectionScope,
     securityGroups,
-    securityGroupsData,
-    securityGroupsError,
-    securityGroupsFetching,
-    securityGroupsLoading,
     selectedSecurityGroups,
-    selectionScope,
-    sgHelpers,
-    virtualNetworkId,
-  ]);
+    isDisabled,
+    isLoading: securityGroupsLoading || securityGroupsFetching,
+    hasError: Boolean(securityGroupsError),
+    hasData: Boolean(securityGroupsData),
+    setValue: sgHelpers.setValue,
+  });
 
   const securityGroupOptions = useMemo(
     () =>
@@ -164,9 +93,6 @@ const SecurityGroupsMultiSelectField = ({
     [securityGroupOptions, selectedSgIds],
   );
 
-  const securityGroupListLoading =
-    Boolean(virtualNetworkId) && (securityGroupsLoading || securityGroupsFetching);
-
   return (
     <>
       {securityGroupsError ? (
@@ -182,16 +108,25 @@ const SecurityGroupsMultiSelectField = ({
           </Button>
         </Alert>
       ) : null}
+      {securityGroupListEmpty ? (
+        <Alert variant="warning" isInline title={t('No ready security groups')}>
+          <Content component="p">
+            {t(
+              'Create a security group for the selected virtual network first, then return to this step.',
+            )}
+          </Content>
+        </Alert>
+      ) : null}
       <FormGroup label={t('Security groups')} fieldId={name} isRequired={isRequired}>
         <MultiTypeaheadSelect
           id={name}
           initialOptions={sgMultiSelectOptions}
           placeholder={securityGroupListLoading ? t('Loading...') : t('Select security groups')}
-          isDisabled={isDisabled || !virtualNetworkId || securityGroupListLoading}
+          isDisabled={
+            isDisabled || !virtualNetworkId || securityGroupListLoading || securityGroupListEmpty
+          }
           noOptionsFoundMessage={(filter) => t('No options found for "{{filter}}"', { filter })}
           onSelectionChange={async (_event, selections) => {
-            userInteractedRef.current = true;
-            autoSelectedRef.current = null;
             const newValues: ResourceSelectValue[] = (selections as string[]).map((id) => {
               const option = securityGroupOptions.find((group) => group.value === id);
               return { id, name: option?.label ?? id };
@@ -207,7 +142,8 @@ const SecurityGroupsMultiSelectField = ({
           toggleProps={{
             id: name,
             'aria-label': t('Security groups'),
-            isDisabled: isDisabled || !virtualNetworkId || securityGroupListLoading,
+            isDisabled:
+              isDisabled || !virtualNetworkId || securityGroupListLoading || securityGroupListEmpty,
             isFullWidth: true,
             status: fieldError ? 'danger' : undefined,
             'aria-invalid': fieldError ? true : undefined,

@@ -110,7 +110,7 @@ describe('BareMetalNetworkingStep', () => {
     expect(screen.getByRole('switch', { name: 'Auto-attach external IP' })).not.toBeChecked();
   });
 
-  it('auto-selects the sole eligible security group for a custom network', async () => {
+  it('scopes custom networks to the selected project and auto-selects a sole eligible security group', async () => {
     const { user } = renderWithProviders(
       <Formik initialValues={createEmptyBareMetalInstanceValues()} onSubmit={() => undefined}>
         <BareMetalNetworkingStep />
@@ -120,8 +120,14 @@ describe('BareMetalNetworkingStep', () => {
           virtualNetworks: [
             create(VirtualNetworkSchema, {
               id: 'vn-1',
-              metadata: { name: 'vn-prod' },
+              metadata: { name: 'vn-prod', project: '' },
               spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+            create(VirtualNetworkSchema, {
+              id: 'vn-other',
+              metadata: { name: 'other-project-network', project: 'project-b' },
+              spec: { ipv4Cidr: '10.1.0.0/16' },
               status: { state: VirtualNetworkState.READY },
             }),
           ],
@@ -135,7 +141,7 @@ describe('BareMetalNetworkingStep', () => {
             create(SecurityGroupSchema, {
               id: 'sg-other',
               metadata: { name: 'other-project-group', project: 'project-b' },
-              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              spec: { virtualNetwork: { id: 'vn-other' }, ingress: [], egress: [] },
               status: { state: SecurityGroupState.READY },
             }),
           ],
@@ -145,7 +151,9 @@ describe('BareMetalNetworkingStep', () => {
 
     await user.click(screen.getByRole('radio', { name: /Custom network/ }));
     await user.click(screen.getByLabelText(/^Virtual network/));
-    await user.click(await screen.findByRole('option', { name: 'vn-prod' }));
+    expect(await screen.findByRole('option', { name: 'vn-prod' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'other-project-network' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'vn-prod' }));
 
     await waitFor(() => expect(screen.getByText('sole-group')).toBeInTheDocument());
     expect(screen.queryByText('other-project-group')).not.toBeInTheDocument();

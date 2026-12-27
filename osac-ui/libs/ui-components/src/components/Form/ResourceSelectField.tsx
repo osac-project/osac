@@ -150,6 +150,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   const controlDisabled = isDisabled || isLoading || listFailed || (listEmpty && !createOption);
   const effectivePlaceholder = isLoading ? loadingPlaceholder : placeholder;
   const validated = error ? 'error' : 'default';
+
   const createLabel = createOption?.label;
 
   const typeaheadOptions = useMemo<TypeaheadSelectOption[]>(() => {

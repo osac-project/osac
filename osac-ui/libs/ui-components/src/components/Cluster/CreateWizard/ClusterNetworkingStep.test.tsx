@@ -250,7 +250,7 @@ describe('ClusterNetworkingStep', () => {
     );
   });
 
-  it('scopes custom-network security groups to the selected project and auto-selects a sole eligible group', async () => {
+  it('scopes custom networks to the selected project and auto-selects a sole eligible group', async () => {
     const values = createEmptyClusterValues();
     values.metadata.project = 'project-a';
     const { user } = renderWithProviders(
@@ -266,7 +266,19 @@ describe('ClusterNetworkingStep', () => {
       </Formik>,
       {
         apiFixtures: {
-          virtualNetworks,
+          virtualNetworks: [
+            virtualNetworks[0],
+            create(VirtualNetworkSchema, {
+              id: 'vn-isolated',
+              metadata: { name: 'isolated', project: 'project-a' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+            create(VirtualNetworkSchema, {
+              id: 'vn-other',
+              metadata: { name: 'other-project-network', project: 'project-b' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
           subnets,
           securityGroups: [
             create(SecurityGroupSchema, {
@@ -278,7 +290,7 @@ describe('ClusterNetworkingStep', () => {
             create(SecurityGroupSchema, {
               id: 'sg-project-b',
               metadata: { name: 'project-b-group', project: 'project-b' },
-              spec: { virtualNetwork: { id: 'vn-isolated' }, ingress: [], egress: [] },
+              spec: { virtualNetwork: { id: 'vn-other' }, ingress: [], egress: [] },
               status: { state: SecurityGroupState.READY },
             }),
           ],
@@ -288,7 +300,9 @@ describe('ClusterNetworkingStep', () => {
 
     await user.click(screen.getByRole('radio', { name: /Custom network/ }));
     await user.click(screen.getByLabelText(/^Virtual network/));
-    await user.click(await screen.findByRole('option', { name: 'isolated' }));
+    expect(await screen.findByRole('option', { name: 'isolated' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'other-project-network' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'isolated' }));
 
     await waitFor(() =>
       expect(screen.getByLabelText('selected security groups')).toHaveTextContent(

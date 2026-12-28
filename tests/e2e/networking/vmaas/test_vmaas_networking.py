@@ -2009,7 +2009,9 @@ class TestVmaasNetworking:
         k8s_virt_client: K8sClient,
         netris_tenants: dict[str, dict[str, Any]],
         netris_external_path: dict[str, Any],
+        netris_billing: BackgroundJobs,
     ) -> None:
+        netris_billing.wait()  # a run of selected tests can skip test_12c, whose job attaches to the VMs
         _teardown_leaves_nothing(
             tenants=netris_tenants,
             external=netris_external_path,

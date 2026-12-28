@@ -34,6 +34,11 @@ concurrency:
 permissions:
   contents: read
 
+# Only this pull request or queue entry could read a cache saved here, and such
+# copies push the caches of main out of the repository's limit. Jobs restore the
+# caches that the push and scheduled runs save on main.
+cache-mode: read
+
 jobs:
   plan:
     name: Plan
@@ -167,6 +172,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/check-generated-code.yaml
 
+  check-go-modules:
+    name: Check Go modules
+    needs: plan
+    if: contains(needs.plan.outputs.changed, '|go-modules|')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-go-modules.yaml
+
   check-pull-request:
     name: Check fulfillment-service
     needs: plan
@@ -296,6 +309,7 @@ jobs:
       - dependency-review
       - ansible-lint
       - check-generated-code
+      - check-go-modules
       - check-pull-request
       - darwin-keychain-tests
       - helm-lint

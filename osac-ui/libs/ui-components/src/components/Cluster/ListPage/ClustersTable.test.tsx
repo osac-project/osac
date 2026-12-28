@@ -131,7 +131,30 @@ describe('ClustersTable observed versions', () => {
     },
   );
 
-  it.each([ClusterUpgradeState.TIMED_OUT, ClusterUpgradeState.SUCCEEDED])(
+  it.each([
+    { observed: '4.17.0', label: 'OpenShift 4.17.0 → 4.18.0' },
+    { observed: '4.18.0', label: 'OpenShift 4.18.0' },
+    { observed: '', label: '— → 4.18.0' },
+  ])(
+    'shows a timeout warning and the target when observed is "$observed"',
+    ({ observed, label }) => {
+      renderTable([
+        makeCluster('c-timed-out', 'desired-4.18', observed, [
+          makeAttempt(ClusterUpgradeState.TIMED_OUT),
+          makeAttempt(ClusterUpgradeState.PROGRESSING, '4.16.0'),
+        ]),
+      ]);
+      const row = clusterRow('c-timed-out');
+      expect(row.getByText(label)).toBeInTheDocument();
+      expect(row.getByText('Upgrade timed out').closest('.pf-v6-c-label')).toHaveClass(
+        'pf-m-warning',
+      );
+      expect(row.queryByText('Upgrade in progress')).not.toBeInTheDocument();
+      expect(row.queryByText('Active')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([ClusterUpgradeState.SUCCEEDED, ClusterUpgradeState.UNSPECIFIED])(
     'uses the latest cluster state and hides the transition in state %s',
     (state) => {
       renderTable(

@@ -1,0 +1,95 @@
+---
+# Kubernetes delete_subnet: stop exposing the Subnet's network and remove what is
+# left of its policies, then remove the network, the bridge mapping and the
+# L2VNI with its bridge, each only after the one that uses it is gone.
+- name: Run openperouter_evpn delete_subnet
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Read the objects of the Subnet
+      ansible.builtin.include_tasks: _read.yaml
+
+    # Normally there are none, and no exposed namespace either:
+    # delete_network_attachment removes them.
+    - name: Read the policies of the Subnet
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: k8s.cni.cncf.io/v1beta1
+        kind: MultiNetworkPolicy
+        label_selectors:
+          - osac.openshift.io/owner-kind=subnet
+          - "osac.openshift.io/owner-id={{ openperouter_evpn.resource_id }}"
+      register: _openperouter_evpn_policies
+
+    - name: Find those of someone else
+      ansible.builtin.set_fact:
+        _openperouter_evpn_foreign: >-
+          {{ _openperouter_evpn_policies.resources | osac.templates.openperouter_evpn_foreign(openperouter_evpn.objects.L2VNI) }}
+
+    - name: Stop on a policy of someone else
+      when: _openperouter_evpn_foreign is not none
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop: "{{ _openperouter_evpn_foreign }}"
+
+    - name: Read the namespaces that still expose the network
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: v1
+        kind: Namespace
+        label_selectors: ["subnet.osac.openshift.io/{{ openperouter_evpn.resource_id }}"]
+      register: _openperouter_evpn_namespaces
+
+    - name: Stop exposing the network in them
+      kubernetes.core.k8s_json_patch:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: v1
+        kind: Namespace
+        name: "{{ item.metadata.name }}"
+        patch:
+          - op: remove
+            path: "/metadata/labels/subnet.osac.openshift.io~1{{ openperouter_evpn.resource_id }}"
+      loop: "{{ _openperouter_evpn_namespaces.resources }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: Remove the policies
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        openperouter_evpn_object: "{{ _policy }}"
+      loop: "{{ _openperouter_evpn_policies.resources }}"
+      loop_control:
+        loop_var: _policy
+        label: "{{ _policy.metadata.namespace }}/{{ _policy.metadata.name }}"
+
+    - name: Remove the network
+      when: openperouter_evpn_live.found.ClusterUserDefinedNetwork is not none
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        openperouter_evpn_object: "{{ openperouter_evpn_live.found.ClusterUserDefinedNetwork }}"
+
+    # Without a policy, nodes can still have the mapping as long as the L2VNI exists.
+    - name: Stop when NMState cannot remove the bridge mapping
+      when: openperouter_evpn_live.found.L2VNI is not none and not openperouter_evpn_live.served.NodeNetworkConfigurationPolicy
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop:
+          message: >-
+            NMState is not installed on cluster {{ openperouter_evpn.cluster_id }}, so the bridge mapping of
+            Subnet {{ openperouter_evpn.resource_id }} cannot be removed
+          retryable: true
+
+    - name: Remove the bridge mapping
+      when: openperouter_evpn_live.found.NodeNetworkConfigurationPolicy is not none or openperouter_evpn_live.found.L2VNI is not none
+      ansible.builtin.include_tasks: _unmap.yaml
+
+    - name: Remove the L2VNI
+      when: openperouter_evpn_live.found.L2VNI is not none
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        openperouter_evpn_object: "{{ openperouter_evpn_live.found.L2VNI }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

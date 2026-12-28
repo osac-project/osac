@@ -7,9 +7,9 @@ import { SecurityGroups } from '@osac/types';
 
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
 import { useListResource } from '../../../api/use-resource';
-import { securityGroupFilterForVirtualNetworkList } from '../../../api/v1/networking';
 import { useTranslation } from '../../../hooks/useTranslation';
 import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
+import { securityGroupFilterForVirtualNetworkList } from '../../networking/networking';
 
 interface SecurityGroupsMultiSelectFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;

@@ -7,7 +7,7 @@ import {
 } from '@osac/types';
 import { BareMetalInstanceTypes, ClusterVersions, InstanceTypes } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { diskImageListRequestFilter } from '@osac/ui-components/api/v1/disk-image';
+import { diskImageListRequestFilter } from '@osac/ui-components/components/DiskImage/disk-image';
 
 export interface CatalogItemResourceLookups {
   diskImages: DiskImage[];

@@ -70,7 +70,10 @@ type NetworkingHubReader interface {
 
 // NetworkingHub is the stable Hub selection and the already-resolved client.
 type NetworkingHub struct {
-	ID        string
+	ID string
+	// Name is the Hub record's name, the registered cluster name the operator
+	// receives as cluster.id. It is empty when only the identifier is known.
+	Name      string
 	Namespace string
 	Client    clnt.Client
 }
@@ -398,9 +401,9 @@ func (r *networkingHubResolver) resolveCanonicalHub(
 	}
 
 	return NetworkingHubResolution{
-		ID: hubID, Namespace: entry.Namespace, Client: entry.Client,
-		HubID: hubID,
-		State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+		NetworkingHub: NetworkingHub{ID: hubID, Name: entry.Name, Namespace: entry.Namespace, Client: entry.Client},
+		HubID:         hubID,
+		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 	}, nil
 }
 

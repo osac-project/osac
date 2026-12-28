@@ -1012,10 +1012,35 @@ func (c *Client) linkIdentityProviderToOrganization(ctx context.Context, tenantN
 
 	// The body is just the alias as a JSON string (Keycloak expects "alias" not {"alias": "value"})
 	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, path, alias)
-	if err != nil {
+	if err != nil && !isConflictError(err) {
 		return fmt.Errorf("failed to link identity provider to organization: %w", err)
 	}
-	defer response.Body.Close()
+	if response != nil {
+		defer response.Body.Close()
+	}
+
+	// Keycloak 26.8 defaults newly created links to unmanaged membership. OSAC
+	// requires brokered users to become members of their tenant organization.
+	linkPath := fmt.Sprintf("%s/%s", path, url.PathEscape(alias))
+	linkSettings := map[string]any{
+		"autoMembership": true,
+		"membershipType": "MANAGED",
+	}
+	linkResponse, err := c.httpClient.DoRequest(ctx, http.MethodPut, linkPath, linkSettings)
+	if err != nil {
+		return fmt.Errorf("failed to configure identity provider organization membership: %w", err)
+	}
+	defer func() {
+		if err := linkResponse.Body.Close(); err != nil {
+			c.logger.WarnContext(
+				ctx,
+				"Failed to close identity provider organization membership response body",
+				slog.String("organization", tenantName),
+				slog.String("alias", alias),
+				slog.Any("error", err),
+			)
+		}
+	}()
 
 	return nil
 }

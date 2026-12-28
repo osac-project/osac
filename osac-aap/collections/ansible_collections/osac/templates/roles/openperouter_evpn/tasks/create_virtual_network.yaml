@@ -1,0 +1,35 @@
+---
+# Kubernetes create_virtual_network: the VirtualNetwork's OpenPERouter L3VNI,
+# a VRF on every VM-capable node joined to the VirtualNetwork's IP-VRF.
+- name: Run openperouter_evpn create_virtual_network
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Check the cluster prerequisites
+      ansible.builtin.include_tasks: _prerequisites.yaml
+      vars:
+        openperouter_evpn_checks: all
+
+    - name: Check an existing L3VNI
+      ansible.builtin.include_tasks: _check.yaml
+
+    - name: Create the L3VNI
+      ansible.builtin.include_tasks: _create.yaml
+      vars:
+        openperouter_evpn_kinds: [L3VNI]
+
+    - name: Wait for OpenPERouter
+      ansible.builtin.include_tasks: _wait_router.yaml
+      vars:
+        openperouter_evpn_vni: "{{ openperouter_evpn.objects.L3VNI }}"
+
+    - name: Stop when a node cannot apply the L3VNI
+      when: _openperouter_evpn_router_state.error is not none
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop: "{{ _openperouter_evpn_router_state.error }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

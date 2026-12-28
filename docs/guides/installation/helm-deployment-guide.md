@@ -55,7 +55,7 @@ permissions, before installing the platform chart.
 |-------------|---------|
 | OpenShift | 4.17+ with cluster-admin access |
 | CLI tools | `oc`, Helm 4 for Kubernetes versions it supports; Helm 3.17.x or 3.18.x for OpenShift 4.17 (Kubernetes 1.30), `git` |
-| External Keycloak with tenant identity providers | Keycloak 26.6.0 or later. Earlier versions do not apply OSAC's hide-on-unresolved-organization setting. The bundled chart uses 26.6.4. See the [Keycloak version requirement](../keycloak-configuration.md#keycloak-version-requirement). |
+| External Keycloak with tenant identity providers | Keycloak 26.8.0 or later. Earlier versions do not apply OSAC's hide-on-unresolved-organization setting. The bundled chart uses 26.8.4. See the [Keycloak version requirement](../keycloak-configuration.md#keycloak-version-requirement). |
 | Network | Outbound access to github.com, ghcr.io, quay.io, and registry.redhat.io. Building the `osac-infra` dependency also requires Helm workstation access to topolvm.github.io and netbox-community.github.io. |
 | AAP license | Subscription manifest (`license.zip`) from [Red Hat Customer Portal](https://access.redhat.com/) |
 
@@ -108,8 +108,11 @@ finalize the deployment:
 
 | Hook | Weight | What it does |
 |------|--------|-------------|
+| `seed-cluster-versions` | 10 | Optionally seeds shared DiskImages and ClusterVersions |
 | `osac-publish-templates` | 20 | Publishes cluster templates (CaaS, MaaS), compute instance templates (VMaaS), bare-metal instance templates, and add-on operators (CaaS) to the fulfillment catalog |
-| `seed-cluster-versions` | 30 | Optionally seeds shared DiskImages and ClusterVersions |
+
+`seed-cluster-versions` runs before `osac-publish-templates` so referenced
+ClusterVersions are available when templates are published.
 
 **Template publishing** (`osac-publish-templates`): An init container
 waits for the fulfillment REST gateway to be healthy (up to 600s),
@@ -137,6 +140,8 @@ aap:
 ### Seeding ClusterVersions
 
 Set `clusterVersions.enabled: true` to add cluster versions during installation.
+The hook also requires `global.services.caas.enabled: true`; ClusterVersions are
+CaaS catalog resources and are not seeded for BMaaS-only or VMaaS-only installs.
 Set `image` to the OpenShift release image and `diskImage` to a compatible Red
 Hat Enterprise Linux CoreOS (RHCOS) boot disk for the workers. A version marked
 `default: true` requires a `diskImage`.
@@ -875,7 +880,7 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `keycloak.route.publicIngress` | Changes the Keycloak route from `passthrough` to `reencrypt` for clusters with publicly trusted ingress certificates. See [Infrastructure Configuration](#infrastructure-configuration). | `false` |
 | `keycloak.uiUrl` | Browser-facing OSAC UI URL registered for the `osac-ui` client's redirect URIs, `rootUrl`, and `webOrigins`. Required on OpenShift when bundled Keycloak and the UI are enabled; set it to the UI Route, `https://osac-ui-<namespace>.<cluster-domain>`. The default targets the kind `dev-full` UI, so an unset value makes login fail with `Invalid parameter: redirect_uri`. See [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris). | `http://ui.osac.localhost:8080` |
 | `keycloak.realmOverwrite` | Re-imports the realm definition on upgrade. | `true` |
-| `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.6.4` |
+| `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.8.4` |
 | `keycloak.images.postgres` | Keycloak database image. | `postgresql-18-c10s` |
 | `osacNamespace` | Namespace that the `osac` platform release uses. `osac-infra` stamps cross-namespace resources with it. Set it to your namespace. | `osac` |
 | `bundledPostgres.enabled` | Deploys bundled PostgreSQL for development and evaluation. It is not intended for production. | `false` |

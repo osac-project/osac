@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import {
   Alert,
   Content,
@@ -14,6 +15,8 @@ import { useFormikContext } from 'formik';
 import type { Tenant, TenantBillingAssignment } from '@osac/types/private';
 
 import { useTranslation } from '../../../../hooks/useTranslation';
+import type { TenantBillingCreationWarningData } from '../../DetailsPage/TenantBillingCreationWarning';
+import { tenantDetailsPath } from '../../routes';
 import type { TenantBillingValidationMode } from '../validation';
 import { TenantValues, isBillingStepModified } from '../values';
 
@@ -24,8 +27,7 @@ interface TenantReviewStepProps {
   providerName?: string;
   currentAssignment?: TenantBillingAssignment;
   billingChoiceUnavailable?: boolean;
-  /** Set when the save must stay on this step because the billing ID was lost. */
-  billingLinkError?: string;
+  billingLinkWarning?: TenantBillingCreationWarningData;
 }
 
 const TenantReviewStep = ({
@@ -35,13 +37,16 @@ const TenantReviewStep = ({
   providerName,
   currentAssignment,
   billingChoiceUnavailable = false,
-  billingLinkError,
+  billingLinkWarning,
 }: TenantReviewStepProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<TenantValues>();
   const externalBillingId = values.externalBillingId;
   const additionalDomains = values.additionalDomains.filter(Boolean);
   const linksBilling = billingMode === 'configured' && values.billingChoice === 'link';
+  const billingAccountLabel = providerName
+    ? t('{{provider}} billing account', { provider: providerName })
+    : t('Billing account');
 
   if (tenant) {
     const changes: Array<{ label: string; before: string; after: string }> = [];
@@ -75,9 +80,9 @@ const TenantReviewStep = ({
       }
       if (currentAssignment && values.billingAccountId !== initialValues.billingAccountId) {
         changes.push({
-          label: t('Billing'),
-          before: `${providerName ?? ''} — ${initialValues.billingAccountName}`,
-          after: `${providerName ?? ''} — ${values.billingAccountName}`,
+          label: billingAccountLabel,
+          before: initialValues.billingAccountName || '—',
+          after: values.billingAccountName || '—',
         });
       } else if (
         !currentAssignment &&
@@ -94,25 +99,58 @@ const TenantReviewStep = ({
         (values.billingChoice !== initialValues.billingChoice ||
           values.billingAccountId !== initialValues.billingAccountId)
       ) {
-        changes.push({
-          label: t('Billing'),
-          before:
-            initialValues.billingChoice === 'link'
-              ? t('Link a billing account now')
-              : t('Set up billing later'),
-          after: linksBilling
-            ? `${providerName ?? ''} — ${values.billingAccountName}`
-            : t('Set up billing later'),
-        });
+        if (linksBilling && values.billingAccountId) {
+          changes.push({
+            label: billingAccountLabel,
+            before: initialValues.billingAccountName || '—',
+            after: values.billingAccountName || '—',
+          });
+        } else {
+          changes.push({
+            label: t('Billing'),
+            before:
+              initialValues.billingChoice === 'later'
+                ? t('Set up billing later')
+                : initialValues.billingAccountName || '—',
+            after: values.billingChoice === 'later' ? t('Set up billing later') : '—',
+          });
+        }
       }
     }
 
+    const hasBillingChoiceChange = changes.some(
+      ({ label }) => label === billingAccountLabel || label === t('Billing'),
+    );
+    const hasExternalBillingIdChange = changes.some(
+      ({ label }) => label === t('External billing ID'),
+    );
+
     return (
       <Stack hasGutter>
-        {billingLinkError && (
+        {billingLinkWarning && (
           <StackItem>
             <Alert variant="danger" isInline title={t('Billing account not linked')}>
-              {billingLinkError}
+              {billingLinkWarning.unrestoredExternalBillingId && (
+                <p>
+                  {t('The external billing ID {{billingId}} was not restored.', {
+                    billingId: billingLinkWarning.unrestoredExternalBillingId,
+                  })}
+                </p>
+              )}
+              <p>{billingLinkWarning.message}</p>
+              <p>
+                {t(
+                  'Retry Save to link the account again, or go back to Billing and choose Set up billing later to keep the external billing ID.',
+                )}
+              </p>
+              {tenant && (
+                <Link
+                  to={tenantDetailsPath(tenant.id)}
+                  state={{ billingCreationWarning: billingLinkWarning }}
+                >
+                  {t('View tenant details')}
+                </Link>
+              )}
             </Alert>
           </StackItem>
         )}
@@ -149,7 +187,7 @@ const TenantReviewStep = ({
             </DescriptionList>
           )}
         </StackItem>
-        {billingMode !== 'legacy' && (
+        {billingMode !== 'legacy' && (!hasBillingChoiceChange || billingChoiceUnavailable) && (
           <>
             <StackItem>
               <Title headingLevel="h3" size="md">
@@ -178,12 +216,14 @@ const TenantReviewStep = ({
                     ) : (
                       <>
                         {t('Set up billing later')}
-                        {externalBillingId && !billingChoiceUnavailable && (
-                          <>
-                            <br />
-                            {t('External billing ID')}: {externalBillingId}
-                          </>
-                        )}
+                        {externalBillingId &&
+                          !billingChoiceUnavailable &&
+                          !hasExternalBillingIdChange && (
+                            <>
+                              <br />
+                              {t('External billing ID')}: {externalBillingId}
+                            </>
+                          )}
                       </>
                     )}
                   </DescriptionListDescription>

@@ -51,7 +51,7 @@ const clusterWith = (
   create(ClusterSchema, {
     id: 'cluster-1',
     metadata: { name: 'cluster-one' },
-    spec: { addOnOperators: references },
+    spec: { addOnOperators: { items: references } },
     status: { addOnOperators: statuses },
   });
 

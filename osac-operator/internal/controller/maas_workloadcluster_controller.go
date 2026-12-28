@@ -278,6 +278,9 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 	if err := r.ensureInformerWithSearch(registration, secretVersion, kubeconfigDigest, remote, search, searchEndpoint); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
+	if err := r.reportCatalogApplications(ctx, registration.Name, remote); err != nil {
+		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
+	}
 	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
 }
 

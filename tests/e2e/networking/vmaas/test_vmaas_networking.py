@@ -5,7 +5,8 @@ One ordered module, four phases:
 - A and B (test_00..08): connectivity, isolation, DNS and SecurityGroup enforcement. No external path.
 - C (test_09..13): NATGateway egress and ExternalIP ingress for two tenants. Normal E2E preflights the
   lab-host route to the pool; conformance relies on the actual ExternalIP SSH probes. test_12b..12d bill an
-  ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter.
+  ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter. They
+  mostly wait for heartbeats, so two run beside another test (`netris_billing`): 12d beside 12, 12c beside 12b.
 - D (test_14): one teardown test, ordered stages, that must leave nothing behind.
 
 Setup runs the independent resources at the same time (`stack.run_parallel`), but a child never starts
@@ -32,6 +33,7 @@ from uuid import uuid4
 import pytest
 
 from tests.e2e.core import failure_report
+from tests.e2e.core.background import BackgroundJobs
 from tests.e2e.core.conformance import child_cleaner, finish, mark_kept, track_automatic
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
@@ -73,6 +75,10 @@ H = stack.EXTERNAL_PATH_HINT
 _ALL = {"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}
 _TCP_22 = {"protocol": "PROTOCOL_TCP", "port_from": 22, "port_to": 22, "ipv4_cidr": "0.0.0.0/0"}
 _LISTENER_PORTS = (8080, 8081)
+
+_BILL_EXTERNAL_IP_DELETION = "ExternalIP billing through deletion"
+_BILL_EXTERNAL_IP_REATTACH = "ExternalIP attach, detach and reattach billing"
+_BILL_NAT_GATEWAY = "NATGateway billing"
 
 
 def _tcp(port: int, cidr: str = "0.0.0.0/0") -> dict[str, Any]:
@@ -588,11 +594,11 @@ def _teardown_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_clien
     )
 
 
-# The most ExternalIPs the serial tests hold at once. test_09 holds the tenant1 NAT address; test_10 adds a
-# manual one, which test_11 releases; test_12 adds an automatic one for its own lifetime; test_13 holds the
-# tenant1 and tenant2 NAT addresses and tenant2's attached one. That last state is the peak: 3. (With the
-# removed tenant2 automatic-address test it was 4.) The billing tests run before test_13 for this reason: each
-# adds one address to the tenant1 NAT address, and tenant default ExternalIPs share this small pool.
+# The most ExternalIPs the tests hold at once. test_09 holds the tenant1 NAT address; test_10 adds a manual one,
+# which test_11 releases; test_12 adds an automatic one and the NATGateway billing beside it another: 3. The two
+# ExternalIP billing tests add one each: 3. test_13 holds the tenant1 and tenant2 NAT addresses and tenant2's
+# attached one: 3. Tenant default ExternalIPs share this small pool (a /29 has six addresses), so nothing runs
+# beside test_13, and only one billing test runs beside test_12.
 _EXTERNAL_IP_PEAK = 3
 
 
@@ -739,25 +745,24 @@ def netris_external_path(
         _raise_cleanup_errors(errors)
 
 
-@pytest.fixture
-def billing_project(grpc: GRPCClient) -> Iterator[str]:
+@contextlib.contextmanager
+def _billing_project(grpc: GRPCClient) -> Iterator[str]:
     """A project the billed ExternalIP is attributed to, so the project dimension is a real attribution check."""
     name = f"netris-vm-billing-{uuid4().hex[:8]}"
     project_id = grpc.create_project(name=name)
-    yield name
-    with contextlib.suppress(Exception):
-        grpc.delete_project(project_id=project_id)
+    try:
+        yield name
+    finally:
+        with contextlib.suppress(Exception):
+            grpc.delete_project(project_id=project_id)
 
 
-@pytest.fixture
-def billing_external_ip(
-    grpc: GRPCClient, k8s_hub_client: K8sClient, netris_external_path: dict[str, Any], billing_project: str
+@contextlib.contextmanager
+def _billing_external_ip(
+    grpc: GRPCClient, k8s_hub_client: K8sClient, pool: dict[str, Any], project: str
 ) -> Iterator[tuple[str, str]]:
-    """An ALLOCATED ExternalIP in `billing_project`, as (id, CR name). It is removed even when the test fails."""
-    pool = netris_external_path["pool"]
-    ip_id = grpc.create_external_ip(
-        name=f"netris-vm-billing-{uuid4().hex[:8]}", pool=pool["id"], project=billing_project
-    )
+    """An ALLOCATED ExternalIP in `project`, as (id, CR name). It is removed even when the check fails."""
+    ip_id = grpc.create_external_ip(name=f"netris-vm-billing-{uuid4().hex[:8]}", pool=pool["id"], project=project)
     pool.setdefault("suite_eip_ids", set()).add(ip_id)
     try:
         cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=ip_id)
@@ -771,15 +776,84 @@ def billing_external_ip(
         teardown_external_ip(grpc, k8s_hub_client, ip_id, "billing")
 
 
-@pytest.fixture
-def billing_attachments(
-    grpc: GRPCClient, k8s_hub_client: K8sClient, billing_external_ip: tuple[str, str]
-) -> Iterator[list[str]]:
-    """Attachments of `billing_external_ip`. One left by a failed test blocks the ExternalIP and the VM deletion."""
+@contextlib.contextmanager
+def _billing_attachments(grpc: GRPCClient, k8s_hub_client: K8sClient) -> Iterator[list[str]]:
+    """Attachments of the billed ExternalIP. One left by a failed check blocks the ExternalIP and the VM deletion."""
     attachments: list[str] = []
-    yield attachments
-    for attachment_id in attachments:
-        _teardown_ingress_record({"label": "billing", "client": grpc, "attachment_id": attachment_id}, k8s_hub_client)
+    try:
+        yield attachments
+    finally:
+        for attachment_id in attachments:
+            _teardown_ingress_record(
+                {"label": "billing", "client": grpc, "attachment_id": attachment_id}, k8s_hub_client
+            )
+
+
+@pytest.fixture(scope="module")
+def netris_billing(
+    billing_collector: Callable[[], contextlib.AbstractContextManager[MeteringCollector]] | str,
+    grpc: GRPCClient,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    netris_vm_network: dict[str, Any],
+    netris_external_path: dict[str, Any],
+) -> Iterator[BackgroundJobs]:
+    """The billing checks, each with a collector of its own, to run beside other tests.
+
+    Its finalizer runs before those of the networks and the external path, so no check outlives what it uses.
+    """
+    if isinstance(billing_collector, str):
+        with BackgroundJobs({}, skip_reason=billing_collector) as jobs:
+            yield jobs
+        return
+    pool = netris_external_path["pool"]
+
+    def external_ip_deletion() -> None:
+        with billing_collector() as metering:
+            billing.external_ip_bills_allocation_through_deletion(
+                metering=metering, grpc=grpc, private_grpc=private_grpc, k8s_hub_client=k8s_hub_client, pool=pool
+            )
+
+    def external_ip_reattach() -> None:
+        with (
+            billing_collector() as metering,
+            _billing_project(grpc) as project,
+            _billing_external_ip(grpc, k8s_hub_client, pool, project) as external_ip,
+            _billing_attachments(grpc, k8s_hub_client) as attachments,
+        ):
+            billing.external_ip_attach_detach_reattach(
+                metering=metering,
+                pool_id=pool["id"],
+                external_ip=external_ip,
+                ci1_uuid=netris_vm_network["vm_a1"]["id"],
+                ci2_uuid=netris_vm_network["vm_a2"]["id"],
+                attachments=attachments,
+                grpc=grpc,
+                private_grpc=private_grpc,
+                k8s_hub_client=k8s_hub_client,
+                ip_project=project,
+            )
+
+    def nat_gateway() -> None:
+        # Network b: test_09 and test_13 hold the NATGateways of network a and of tenant2.
+        with billing_collector() as metering:
+            billing.nat_gateway_bills_allocation(
+                metering=metering,
+                grpc=grpc,
+                k8s_hub_client=k8s_hub_client,
+                virtual_network=netris_vm_network["network_b"]["vnet_name"],
+                virtual_network_id=netris_vm_network["network_b"]["vnet_id"],
+                pool=pool,
+            )
+
+    with BackgroundJobs(
+        {
+            _BILL_EXTERNAL_IP_DELETION: external_ip_deletion,
+            _BILL_EXTERNAL_IP_REATTACH: external_ip_reattach,
+            _BILL_NAT_GATEWAY: nat_gateway,
+        }
+    ) as jobs:
+        yield jobs
 
 
 def _drop_nat(client: GRPCClient, k8s_hub_client: K8sClient, network: dict[str, str]) -> None:
@@ -1837,10 +1911,12 @@ class TestVmaasNetworking:
         net_test_run_id: str,
         netris_vm_network: dict[str, Any],
         netris_external_path: dict[str, Any],
+        netris_billing: BackgroundJobs,
         default_instance_type: str,
         default_disk_image: str,
         default_storage_tier: str,
     ) -> None:
+        netris_billing.start(_BILL_NAT_GATEWAY)  # test_12d reads the result
         _assert_auto_external_ip_lifecycle(
             tenant=netris_vm_network,
             network=netris_vm_network["network_a"],
@@ -1859,66 +1935,17 @@ class TestVmaasNetworking:
         )
 
     @pytest.mark.conformance_non_blocking
-    def test_12b_external_ip_bills_allocation_through_deletion(
-        self,
-        billing_metering: MeteringCollector,
-        grpc: GRPCClient,
-        private_grpc: GRPCClient,
-        k8s_hub_client: K8sClient,
-        netris_external_path: dict[str, Any],
-    ) -> None:
-        billing.external_ip_bills_allocation_through_deletion(
-            metering=billing_metering,
-            grpc=grpc,
-            private_grpc=private_grpc,
-            k8s_hub_client=k8s_hub_client,
-            pool=netris_external_path["pool"],
-        )
+    def test_12d_nat_gateway_billing(self, netris_billing: BackgroundJobs) -> None:
+        netris_billing.result(_BILL_NAT_GATEWAY)
 
     @pytest.mark.conformance_non_blocking
-    def test_12c_external_ip_attach_detach_reattach_billing(
-        self,
-        billing_metering: MeteringCollector,
-        billing_external_ip: tuple[str, str],
-        billing_attachments: list[str],
-        billing_project: str,
-        grpc: GRPCClient,
-        private_grpc: GRPCClient,
-        k8s_hub_client: K8sClient,
-        netris_vm_network: dict[str, Any],
-        netris_external_path: dict[str, Any],
-    ) -> None:
-        billing.external_ip_attach_detach_reattach(
-            metering=billing_metering,
-            pool_id=netris_external_path["pool"]["id"],
-            external_ip=billing_external_ip,
-            ci1_uuid=netris_vm_network["vm_a1"]["id"],
-            ci2_uuid=netris_vm_network["vm_a2"]["id"],
-            attachments=billing_attachments,
-            grpc=grpc,
-            private_grpc=private_grpc,
-            k8s_hub_client=k8s_hub_client,
-            ip_project=billing_project,
-        )
+    def test_12b_external_ip_bills_allocation_through_deletion(self, netris_billing: BackgroundJobs) -> None:
+        netris_billing.start(_BILL_EXTERNAL_IP_REATTACH)  # test_12c reads the result
+        netris_billing.result(_BILL_EXTERNAL_IP_DELETION)
 
     @pytest.mark.conformance_non_blocking
-    def test_12d_nat_gateway_billing(
-        self,
-        billing_metering: MeteringCollector,
-        grpc: GRPCClient,
-        k8s_hub_client: K8sClient,
-        netris_vm_network: dict[str, Any],
-        netris_external_path: dict[str, Any],
-    ) -> None:
-        # Network b: test_09 and test_13 hold the NATGateways of network a and of tenant2.
-        billing.nat_gateway_bills_allocation(
-            metering=billing_metering,
-            grpc=grpc,
-            k8s_hub_client=k8s_hub_client,
-            virtual_network=netris_vm_network["network_b"]["vnet_name"],
-            virtual_network_id=netris_vm_network["network_b"]["vnet_id"],
-            pool=netris_external_path["pool"],
-        )
+    def test_12c_external_ip_attach_detach_reattach_billing(self, netris_billing: BackgroundJobs) -> None:
+        netris_billing.result(_BILL_EXTERNAL_IP_REATTACH)
 
     def test_13_tenant2_nat_egress_and_ingress(
         self,

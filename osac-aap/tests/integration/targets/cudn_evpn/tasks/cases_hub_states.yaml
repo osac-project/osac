@@ -20,6 +20,39 @@
     sft_job: "{{ lookup('ansible.builtin.vars', ce_step.job) }}"
 
 # ------------------------------------------------------------- the namespace
+- name: Hub states - a baseline policy with someone else's labels
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: networking.k8s.io/v1
+          kind: NetworkPolicy
+          name: osac-baseline-deny
+          ns: "{{ ce_hub_h }}"
+          patch: [{op: replace, path: /metadata/labels, value: {admin: made-by-hand}}]
+- name: Hub states - create_virtual_network refuses it as final
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: h-ns-foreign-baseline
+    sft_expect: final
+    sft_message_search: "NetworkPolicy osac-baseline-deny in .* exists without this VirtualNetwork's owner labels"
+    ce_task: create_virtual_network
+    ce_vn_id: "{{ ce_id.vn_h }}"
+    sft_job: "{{ ce_vn_job }}"
+- name: Hub states - read the foreign baseline policy
+  ansible.builtin.include_tasks: read.yaml
+  vars: {ce_api: networking.k8s.io/v1, ce_kind: NetworkPolicy, ce_name: osac-baseline-deny, ce_ns: "{{ ce_hub_h }}"}
+- name: Hub states - the foreign baseline policy is untouched
+  ansible.builtin.assert:
+    that: "ce_obj.metadata.labels == {'admin': 'made-by-hand'}"
+    quiet: true
+- name: Hub states - remove it, so the next rerun creates the baseline again
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: absent
+        def: {apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: osac-baseline-deny, namespace: "{{ ce_hub_h }}"}}
+
 - name: Hub states - lose the namespace annotations
   ansible.builtin.include_tasks: hub.yaml
   vars:
@@ -30,21 +63,25 @@
           name: "{{ ce_hub_h }}"
           patch:
             - {op: remove, path: /metadata/annotations/osac.openshift.io~1owner-reference}
+            - {op: remove, path: /metadata/labels/osac.openshift.io~1k8s-manager}
 
-- name: Hub states - a rerun restores the annotations
+- name: Hub states - a rerun restores the annotation and the label
   ansible.builtin.include_tasks: run_task.yaml
   vars:
     sft_label: h-ns-restore-annotations
     sft_expect: success
     ce_task: create_virtual_network
     ce_vn_id: "{{ ce_id.vn_h }}"
-    sft_job: "{{ ce_vn_job }}"
+    # The operator sends no vm_services yet (OSAC-8999).
+    sft_job: "{{ ce_vn_job | dict2items | rejectattr('key', 'equalto', 'vm_services') | items2dict }}"
 - name: Hub states - read the namespace
   ansible.builtin.include_tasks: read.yaml
   vars: {ce_api: v1, ce_kind: Namespace, ce_name: "{{ ce_hub_h }}"}
-- name: Hub states - the annotation is back
+- name: Hub states - the annotation and the label are back
   ansible.builtin.assert:
-    that: ce_obj.metadata.annotations['osac.openshift.io/owner-reference'] == 'VirtualNetwork/vn-' ~ ce_id.vn_h[:8]
+    that:
+      - ce_obj.metadata.annotations['osac.openshift.io/owner-reference'] == 'VirtualNetwork/vn-' ~ ce_id.vn_h[:8]
+      - ce_obj.metadata.labels['osac.openshift.io/k8s-manager'] == 'cudn_evpn'
     quiet: true
 
 - name: Hub states - a namespace with the owner labels but without the primary-network label
@@ -86,6 +123,45 @@
     ce_sg_id: "{{ ce_id.sg_h }}"
     ce_vm_id: "{{ ce_id.vm_h }}"
     sft_job: "{{ lookup('ansible.builtin.vars', ce_step.job) }}"
+
+- name: Hub states - a namespace with every owner label but another manager
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: patched
+        def:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "osac-vn-{{ ce_id.vn3 }}"
+            labels:
+              k8s.ovn.org/primary-user-defined-network: ""
+              osac.openshift.io/tenant: "{{ sft_tenant }}"
+              osac.openshift.io/owner-kind: virtualnetwork
+              osac.openshift.io/owner-id: "{{ ce_id.vn3 }}"
+              osac.openshift.io/k8s-manager: another_manager
+- name: Hub states - create_virtual_network refuses it and delete_virtual_network leaves it
+  ansible.builtin.include_tasks: run_task.yaml
+  loop:
+    - {label: h-ns-other-manager-create, task: create_virtual_network, expect: final, search: "already exists without this VirtualNetwork's owner labels"}
+    - {label: h-ns-other-manager-delete, task: delete_virtual_network, expect: success, search: ""}
+  loop_control: {loop_var: ce_step}
+  vars:
+    sft_label: "{{ ce_step.label }}"
+    sft_expect: "{{ ce_step.expect }}"
+    sft_message_search: "{{ ce_step.search }}"
+    ce_task: "{{ ce_step.task }}"
+    ce_vn_id: "{{ ce_id.vn3 }}"
+    sft_job: "{{ ce_vn_job }}"
+- name: Hub states - read the namespace of the other manager
+  ansible.builtin.include_tasks: read.yaml
+  vars: {ce_api: v1, ce_kind: Namespace, ce_name: "osac-vn-{{ ce_id.vn3 }}"}
+- name: Hub states - it is untouched
+  ansible.builtin.assert:
+    that:
+      - ce_obj.metadata.deletionTimestamp is not defined
+      - ce_obj.metadata.labels['osac.openshift.io/k8s-manager'] == 'another_manager'
+    quiet: true
 
 - name: Hub states - a VirtualNetwork namespace held in deletion by a finalizer
   ansible.builtin.include_tasks: run_task.yaml
@@ -227,7 +303,8 @@
     ce_task: create_subnet
     ce_vn_id: "{{ ce_id.vn_h }}"
     ce_subnet_id: "{{ ce_id.s_h }}"
-    sft_job: "{{ ce_subnet_job }}"
+    # The operator sends no vm_services yet (OSAC-8999).
+    sft_job: "{{ ce_subnet_job | dict2items | rejectattr('key', 'equalto', 'vm_services') | items2dict }}"
 - name: Hub states - read the hub network again
   ansible.builtin.include_tasks: read.yaml
   vars: {ce_api: k8s.ovn.org/v1, ce_kind: ClusterUserDefinedNetwork, ce_name: "{{ ce_hub_h }}"}
@@ -370,6 +447,31 @@
     ce_vn_id: "{{ ce_id.vn_h }}"
     ce_subnet_id: "{{ ce_id.s_h }}"
     sft_job: "{{ ce_subnet_job }}"
+- name: Hub states - give that network this tenant's labels but another manager
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          name: "{{ ce_hub_h }}"
+          patch:
+            - {op: replace, path: /metadata/labels/osac.openshift.io~1tenant, value: "{{ sft_tenant }}"}
+            - {op: add, path: /metadata/labels/osac.openshift.io~1k8s-manager, value: another_manager}
+- name: Hub states - create_subnet refuses the network of another manager and delete_subnet leaves it
+  ansible.builtin.include_tasks: run_task.yaml
+  loop:
+    - {label: h-create-other-manager, task: create_subnet, expect: final, search: "A cluster administrator must remove it"}
+    - {label: h-delete-other-manager, task: delete_subnet, expect: success, search: ""}
+  loop_control: {loop_var: ce_step}
+  vars:
+    sft_label: "{{ ce_step.label }}"
+    sft_expect: "{{ ce_step.expect }}"
+    sft_message_search: "{{ ce_step.search }}"
+    ce_task: "{{ ce_step.task }}"
+    ce_vn_id: "{{ ce_id.vn_h }}"
+    ce_subnet_id: "{{ ce_id.s_h }}"
+    sft_job: "{{ ce_subnet_job }}"
 - name: Hub states - read the network of the other tenant
   ansible.builtin.include_tasks: read.yaml
   vars: {ce_api: k8s.ovn.org/v1, ce_kind: ClusterUserDefinedNetwork, ce_name: "{{ ce_hub_h }}"}
@@ -440,4 +542,60 @@
       - ce_obj | length > 0
       - "ce_obj.metadata.labels == {'admin': 'made-by-hand'}"
       - ce_obj.spec.podSelector == {}
+    quiet: true
+
+- name: Hub states - give that policy every owner label but another manager, and bind the VM
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: networking.k8s.io/v1
+          kind: NetworkPolicy
+          name: "osac-sg-{{ ce_id.sg_f }}"
+          ns: "{{ ce_hub_h }}"
+          patch:
+            - op: replace
+              path: /metadata/labels
+              value:
+                osac.openshift.io/tenant: "{{ sft_tenant }}"
+                osac.openshift.io/virtualnetwork-id: "{{ ce_id.vn_h }}"
+                osac.openshift.io/owner-kind: securitygroup
+                osac.openshift.io/owner-id: "{{ ce_id.sg_f }}"
+                osac.openshift.io/k8s-manager: another_manager
+            - op: replace
+              path: /spec/podSelector
+              value: {matchExpressions: [{key: osac.openshift.io/compute-instance-id, operator: In, values: ["{{ ce_id.vm_h }}"]}]}
+- name: Hub states - read the policy of the other manager
+  ansible.builtin.include_tasks: read.yaml
+  vars: {ce_api: networking.k8s.io/v1, ce_kind: NetworkPolicy, ce_name: "osac-sg-{{ ce_id.sg_f }}", ce_ns: "{{ ce_hub_h }}"}
+- name: Hub states - keep it to compare
+  ansible.builtin.set_fact:
+    ce_other_policy: "{{ ce_obj }}"
+- name: Hub states - the creates refuse it and the deletes leave it
+  ansible.builtin.include_tasks: run_task.yaml
+  loop:
+    - {label: h-sg-other-manager, task: create_security_group, job: ce_sg_job, expect: final, search: "exists without this SecurityGroup's owner labels"}
+    - {label: h-attach-other-manager, task: apply_network_attachment, job: ce_attach_job,
+       expect: final, search: "exists without\\s+SecurityGroup .*'s owner labels"}
+    - {label: h-detach-other-manager, task: delete_network_attachment, job: ce_attach_job, expect: success, search: ""}
+    - {label: h-sg-delete-other-manager, task: delete_security_group, job: ce_sg_job, expect: success, search: ""}
+  loop_control: {loop_var: ce_step}
+  vars:
+    sft_label: "{{ ce_step.label }}"
+    sft_expect: "{{ ce_step.expect }}"
+    sft_message_search: "{{ ce_step.search }}"
+    ce_task: "{{ ce_step.task }}"
+    ce_vn_id: "{{ ce_id.vn_h }}"
+    ce_subnet_id: "{{ ce_id.s_h }}"
+    ce_sg_id: "{{ ce_id.sg_f }}"
+    ce_vm_id: "{{ ce_id.vm_h }}"
+    sft_job: "{{ lookup('ansible.builtin.vars', ce_step.job) }}"
+- name: Hub states - read the policy of the other manager again
+  ansible.builtin.include_tasks: read.yaml
+  vars: {ce_api: networking.k8s.io/v1, ce_kind: NetworkPolicy, ce_name: "osac-sg-{{ ce_id.sg_f }}", ce_ns: "{{ ce_hub_h }}"}
+- name: Hub states - no task wrote to it
+  ansible.builtin.assert:
+    that:
+      - ce_obj.metadata.uid == ce_other_policy.metadata.uid
+      - ce_obj.metadata.resourceVersion == ce_other_policy.metadata.resourceVersion
     quiet: true

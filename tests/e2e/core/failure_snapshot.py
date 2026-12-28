@@ -384,6 +384,8 @@ def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
             "initialization",
         ),
         "NodePool": ("conditions", "replicas", "version", "nodesInfo"),
+        "VirtualMachine": ("conditions", "printableStatus", "ready"),
+        "VirtualMachineInstance": ("conditions", "phase", "phaseTransitionTimestamps", "reason"),
         "Node": ("conditions", "addresses", "capacity", "allocatable", "nodeInfo"),
         "Pod": (
             "phase",
@@ -487,6 +489,27 @@ def _pod_logs(
                     record_error(directory, filename, f"{type(exc).__name__}: {exc}")
                 if window.deadline is not None and time.monotonic() >= window.deadline:
                     return
+
+
+def kubevirt_vm_source(k8s: K8sClient, namespace: str, name: str) -> SourceFn:
+    """Capture a single VM and its launcher logs before teardown."""
+
+    def source(directory: Path, window: Window) -> None:
+        def command(*args: str) -> str:
+            return run(*k8s.base_args(), *args, timeout=window.timeout())
+
+        ns = ("-n", namespace)
+        _collect_state(directory, "vm", command, "vm", name, *ns)
+        vmi = _collect_state(directory, "vmi", command, "vmi", name, *ns)
+        _collect_state(
+            directory, "vm-events", command, "events", *ns, "--field-selector", f"involvedObject.name={name}"
+        )
+        if uid := vmi.get("metadata", {}).get("uid"):
+            selector = f"kubevirt.io=virt-launcher,kubevirt.io/created-by={uid}"
+            pods = _collect_state(directory, "virt-launcher", command, "pods", *ns, "-l", selector)
+            _pod_logs(directory, "virt-launcher", namespace, pods, command, window)
+
+    return source
 
 
 def _hosted_references(orders: dict[str, Any]) -> list[tuple[str, str]]:

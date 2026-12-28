@@ -21,6 +21,11 @@
 #   - apply_network_attachment / delete_network_attachment: bind and unbind the
 #     VM by its ID, return the VM namespace; an attachment on a Subnet that does
 #     not own the hub network is final;
+#   - objects of the secondary-role manager in the VirtualNetwork namespace (a
+#     subnet.osac.openshift.io/<Subnet ID> label and a MultiNetworkPolicy)
+#     survive every task, and a rerun restores a lost label of cudn_evpn next
+#     to them; only delete_virtual_network, which removes the namespace, ends
+#     them (TC-R3-03);
 #   - deletes run in order, remove only objects with their owner labels, and
 #     succeed when the object is absent or was never created;
 #   - cases_hub_states.yaml: every state the hub can show (a VTEP or a network
@@ -82,10 +87,12 @@
       metadata: {name: web, namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
       spec: "{{ ce_sg_spec }}"
     # Task inputs, shaped as osac-operator input.go and the unit tests.
+    ce_vm_services: {dhcp: kubernetes, default_route: true}
     ce_vn_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
       resource: "{{ ce_vn_snapshot }}"
+      vm_services: "{{ ce_vm_services }}"
     ce_subnet_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
@@ -93,6 +100,7 @@
       virtual_network: "{{ ce_vn_snapshot }}"
       ipam: "{{ ce_ipam }}"
       network_segment: {type: evpn, l2_vni: "{{ ce_l2 }}"}
+      vm_services: "{{ ce_vm_services }}"
     ce_sg_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
@@ -116,9 +124,11 @@
       subnet: "{{ ce_subnet_snapshot }}"
       ipam: "{{ ce_ipam }}"
       network_segment: {type: evpn, l2_vni: "{{ ce_l2 }}"}
+      vm_services: "{{ ce_vm_services }}"
     ce_crds:
-      - {kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks}
-      - {kind: VTEP, plural: vteps}
+      - {kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks, group: k8s.ovn.org, version: v1, scope: Cluster}
+      - {kind: VTEP, plural: vteps, group: k8s.ovn.org, version: v1, scope: Cluster}
+      - {kind: MultiNetworkPolicy, plural: multi-networkpolicies, group: k8s.cni.cncf.io, version: v1beta1, scope: Namespaced}
     ce_ns_policies: /apis/networking.k8s.io/v1/namespaces/*/networkpolicies
     ce_cudns: /apis/k8s.ovn.org/v1/clusteruserdefinednetworks
     # cases_api_faults.yaml: the job, the request that fails and the error.
@@ -158,7 +168,7 @@
       kubernetes.core.k8s_info:
         api_version: apiextensions.k8s.io/v1
         kind: CustomResourceDefinition
-        name: "{{ item.plural }}.k8s.ovn.org"
+        name: "{{ item.plural }}.{{ item.group }}"
       loop: "{{ ce_crds }}"
       register: _ce_existing_crds
 
@@ -166,8 +176,8 @@
       ansible.builtin.assert:
         that: _ce_existing_crds.results | map(attribute='resources') | map('length') | sum == 0
         fail_msg: >-
-          The CRDs clusteruserdefinednetworks.k8s.ovn.org or vteps.k8s.ovn.org already exist on this
-          cluster. This target installs and then deletes fake versions of them, so it refuses to run
+          The CRDs clusteruserdefinednetworks.k8s.ovn.org, vteps.k8s.ovn.org or
+          multi-networkpolicies.k8s.cni.cncf.io already exist on this cluster. This target installs and then deletes fake versions of them, so it refuses to run
           against a cluster that has real or leftover ones; remove them or use a clean Kind cluster.
         quiet: true
 
@@ -195,6 +205,7 @@
         ce_id: >-
           {{ dict(ce_names | zip(ce_names | map('regex_replace', '^', sft.run ~ '-') | map('to_uuid'))) }}
         ce_hub: "osac-vn-{{ ('vn1' | regex_replace('^', sft.run ~ '-')) | to_uuid }}"
+        ce_foreign_label: "subnet.osac.openshift.io/{{ ('s_never' | regex_replace('^', sft.run ~ '-')) | to_uuid }}"
       vars:
         ce_names: [vn1, vn2, vn3, vn_h, vn_p, vn_t, vn_n, vn_never, s1, s2, s3, s_h, s_t, s_n, s_never,
                    sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h]
@@ -234,13 +245,13 @@
               apiVersion: apiextensions.k8s.io/v1
               kind: CustomResourceDefinition
               metadata:
-                name: "{{ item.plural }}.k8s.ovn.org"
+                name: "{{ item.plural }}.{{ item.group }}"
               spec:
-                group: k8s.ovn.org
-                scope: Cluster
+                group: "{{ item.group }}"
+                scope: "{{ item.scope }}"
                 names: {kind: "{{ item.kind }}", plural: "{{ item.plural }}", singular: "{{ item.kind | lower }}"}
                 versions:
-                  - name: v1
+                  - name: "{{ item.version }}"
                     served: true
                     storage: true
                     schema:
@@ -300,6 +311,51 @@
         - name: Keep the policy to compare reruns
           ansible.builtin.set_fact:
             ce_baseline_before: "{{ ce_obj }}"
+
+        # ------------ the secondary-role manager's objects in the namespace
+        - name: Add the objects of the secondary-role manager to the namespace
+          ansible.builtin.include_tasks: hub.yaml
+          vars:
+            ce_hub_steps:
+              - state: patched
+                def: {apiVersion: v1, kind: Namespace, metadata: {name: "{{ ce_hub }}", labels: "{{ {ce_foreign_label: 'kept'} }}"}}
+              - def:
+                  apiVersion: k8s.cni.cncf.io/v1beta1
+                  kind: MultiNetworkPolicy
+                  metadata:
+                    name: "osac-baseline-deny-{{ ce_id.s_never }}"
+                    namespace: "{{ ce_hub }}"
+                    labels:
+                      osac.openshift.io/tenant: "{{ sft_tenant }}"
+                      osac.openshift.io/owner-kind: subnet
+                      osac.openshift.io/owner-id: "{{ ce_id.s_never }}"
+                      osac.openshift.io/k8s-manager: openperouter_evpn
+                  spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+        - name: Read the namespace with the foreign label
+          ansible.builtin.include_tasks: read.yaml
+          vars: {ce_api: v1, ce_kind: Namespace, ce_name: "{{ ce_hub }}"}
+        - name: Keep the namespace with the foreign label to compare reruns
+          ansible.builtin.set_fact:
+            ce_ns_before: "{{ ce_obj }}"
+        - name: Read the MultiNetworkPolicy
+          ansible.builtin.include_tasks: read.yaml
+          vars: &ce_foreign_policy
+            ce_api: k8s.cni.cncf.io/v1beta1
+            ce_kind: MultiNetworkPolicy
+            ce_name: "osac-baseline-deny-{{ ce_id.s_never }}"
+            ce_ns: "{{ ce_hub }}"
+        - name: Keep the MultiNetworkPolicy to compare
+          ansible.builtin.set_fact:
+            ce_mnp_before: "{{ ce_obj }}"
+        - name: Lose a label of cudn_evpn, which the rerun must restore
+          ansible.builtin.include_tasks: hub.yaml
+          vars:
+            ce_hub_steps:
+              - json:
+                  api: v1
+                  kind: Namespace
+                  name: "{{ ce_hub }}"
+                  patch: [{op: remove, path: /metadata/labels/osac.openshift.io~1virtualnetwork-id}]
 
         - name: Rerun create_virtual_network
           ansible.builtin.include_tasks: run_task.yaml
@@ -515,9 +571,10 @@
         - name: Read the namespace after the reruns
           ansible.builtin.include_tasks: read.yaml
           vars: {ce_api: v1, ce_kind: Namespace, ce_name: "{{ ce_hub }}"}
-        - name: Check the namespace was not recreated or rewritten
+        - name: Check the namespace got its own label back and kept the rest
           ansible.builtin.assert:
             that:
+              - ce_obj.metadata.labels[ce_foreign_label] == 'kept'
               - ce_obj.metadata.uid == ce_ns_before.metadata.uid
               - ce_obj.metadata.labels == ce_ns_before.metadata.labels
               - ce_obj.metadata.annotations == ce_ns_before.metadata.annotations
@@ -791,6 +848,16 @@
             quiet: true
 
         # ------------------------------------------ delete_network_attachment
+        - name: Lose the manager label of the policy, which stays cudn_evpn's
+          ansible.builtin.include_tasks: hub.yaml
+          vars:
+            ce_hub_steps:
+              - json:
+                  api: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  name: "osac-sg-{{ ce_id.sg1 }}"
+                  ns: "{{ ce_hub }}"
+                  patch: [{op: remove, path: /metadata/labels/osac.openshift.io~1k8s-manager}]
         - name: Detach the first VM, twice
           ansible.builtin.include_tasks: run_task.yaml
           loop: [detach-vm1, detach-vm1-again]
@@ -909,6 +976,26 @@
               {{ {'delete_network_attachment': ce_attach_job, 'delete_security_group': ce_sg_job,
                   'delete_subnet': ce_subnet_job, 'delete_virtual_network': ce_vn_job}[ce_never.task] }}
 
+        # Every task but delete_virtual_network ran on this namespace by now.
+        - name: Read the namespace before its delete
+          ansible.builtin.include_tasks: read.yaml
+          vars: {ce_api: v1, ce_kind: Namespace, ce_name: "{{ ce_hub }}"}
+        - name: Check no task changed the namespace labels
+          ansible.builtin.assert:
+            that: ce_obj.metadata.labels == ce_ns_before.metadata.labels
+            quiet: true
+        - name: Read the MultiNetworkPolicy before the namespace delete
+          ansible.builtin.include_tasks: read.yaml
+          vars: *ce_foreign_policy
+        - name: Check no task changed the MultiNetworkPolicy
+          ansible.builtin.assert:
+            that:
+              - ce_obj.metadata.uid == ce_mnp_before.metadata.uid
+              - ce_obj.metadata.resourceVersion == ce_mnp_before.metadata.resourceVersion
+              - ce_obj.metadata.labels == ce_mnp_before.metadata.labels
+              - ce_obj.spec == ce_mnp_before.spec
+            quiet: true
+
         - name: Delete the VirtualNetwork namespaces, twice
           ansible.builtin.include_tasks: run_task.yaml
           loop:
@@ -980,7 +1067,7 @@
             state: absent
             api_version: apiextensions.k8s.io/v1
             kind: CustomResourceDefinition
-            name: "{{ item.plural }}.k8s.ovn.org"
+            name: "{{ item.plural }}.{{ item.group }}"
             wait: true
           loop: "{{ ce_crds }}"
           failed_when: false

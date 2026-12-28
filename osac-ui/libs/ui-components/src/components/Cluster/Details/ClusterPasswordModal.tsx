@@ -12,9 +12,9 @@ import {
   StackItem,
 } from '@patternfly/react-core';
 
-import { useFetchClusterPassword } from '../../../api/v1/cluster';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
+import { useFetchClusterPassword } from '../cluster';
 
 interface ClusterPasswordModalProps {
   passwordSecretId: string;

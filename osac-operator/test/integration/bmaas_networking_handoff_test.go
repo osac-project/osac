@@ -154,6 +154,37 @@ var _ = Describe("BMaaS NetworkAttachment handoff on deployed controllers",
 			Expect(getAAPTemplatesByName(bmaasQueryTemplate)).To(HaveLen(1))
 		})
 
+		It("runs one physical attachment job at a time, also across an operator restart", func() {
+			fixtures := []bmaasFixture{newBMAASFixture("slot-a", "noop", "Always"), newBMAASFixture("slot-b", "noop", "Always")}
+			for _, fixture := range fixtures {
+				waitForBMAASHostAssignment(fixture)
+				waitForBMAASAttachment(fixture)
+			}
+			first := waitForAAPTemplate(bmaasApplyTemplate)
+			onlyFirst := func(g Gomega) {
+				jobs := getAAPTemplatesByNameWith(g, bmaasApplyTemplate)
+				g.Expect(jobs).To(HaveLen(1), "the second attachment must wait for the running job")
+				g.Expect(jobs[0].ID).To(Equal(first.ID))
+			}
+			// Longer than the interval at which a waiting task tries again.
+			Consistently(onlyFirst, 20*time.Second, time.Second).Should(Succeed())
+
+			By("restarting the operator while the first job runs")
+			restartCleanupManager()
+			Consistently(onlyFirst, 40*time.Second, time.Second).Should(Succeed())
+
+			By("completing the first job, which lets the second start")
+			completeAAPJob(first, "successful", nil)
+			Eventually(func(g Gomega) {
+				jobs := getAAPTemplatesByNameWith(g, bmaasApplyTemplate)
+				servers := make([]string, 0, len(jobs))
+				for _, job := range jobs {
+					servers = append(servers, job.Payload.ExtraVars.JobVars.Resource.ID)
+				}
+				g.Expect(servers).To(ConsistOf(fixtures[0].id, fixtures[1].id), "one apply job for each server")
+			}, readyTimeout, time.Second).Should(Succeed())
+		})
+
 		It("reports final Fabric apply failure on the BMF instance", func() {
 			fixture := newBMAASFixture("apply-failure", "noop", "Always")
 			waitForBMAASHostAssignment(fixture)

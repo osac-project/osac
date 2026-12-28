@@ -229,6 +229,12 @@ const getNetworkNav = (t: TFunction): NavRow => ({
       label: t('External IPs'),
       path: '/networking/external-ips',
     },
+    {
+      kind: 'link',
+      id: 'nat-gateways',
+      label: t('NAT gateways'),
+      path: '/networking/nat-gateways',
+    },
   ],
 });
 

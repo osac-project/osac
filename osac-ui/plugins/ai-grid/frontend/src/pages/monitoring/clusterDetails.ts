@@ -4,7 +4,6 @@
 // prints and which default to "N/A" until the host sets them.
 import type { DashboardResource } from '@perses-dev/client';
 import { DEFAULT_ALL_VALUE, type VariableValue } from '@perses-dev/spec';
-import type { ManagedCluster } from '../../gen/ai_grid/v1/managed_cluster_type_pb';
 
 /** The prefix odh-dashboard's isClusterDetailsVariable checks. */
 export const CLUSTER_DETAILS_PREFIX = 'CLUSTER_DETAILS_';
@@ -48,11 +47,6 @@ export const selectedCluster = (value: VariableValue | undefined): string | unde
 
 /** The clusters of Clusters/List by name, with their claims. */
 export type ClusterClaims = Map<string, Record<string, string>>;
-
-export const claimsByCluster = (items: ManagedCluster[]): ClusterClaims =>
-  new Map(
-    items.map((mc) => [mc.id, Object.fromEntries((mc.status?.clusterClaims ?? []).map((c) => [c.name, c.value]))]),
-  );
 
 /** What Clusters/List has answered, as the variables need it. */
 export type ClusterLookup = {

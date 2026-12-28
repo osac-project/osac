@@ -26,10 +26,13 @@ import {
 } from '@osac/types';
 
 import { useCreateResource, useGetResource, useListResource } from '../../api/use-resource';
-import { VIRTUAL_NETWORK_READY_LIST_FILTER, resourceDisplayName } from '../../api/v1/networking';
 import NameField from '../../components/Form/NameField';
 import OsacForm from '../../components/Form/OsacForm';
 import { SelectField } from '../../components/Form/SelectField';
+import {
+  VIRTUAL_NETWORK_READY_LIST_FILTER,
+  resourceDisplayName,
+} from '../../components/networking/networking';
 import {
   SECURITY_GROUPS_LIST_PATH,
   securityGroupDetailsPath,

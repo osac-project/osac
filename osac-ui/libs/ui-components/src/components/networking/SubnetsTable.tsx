@@ -5,11 +5,11 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { Subnet, VirtualNetwork } from '@osac/types';
 
+import { resourceDisplayName } from './networking';
 import { networkingResourceOrigin } from './networking-resource-origin';
 import NetworkingResourceOriginBadge from './NetworkingResourceOriginBadge';
 import { virtualNetworkDetailsPath } from './subnet-list-utils';
 import { SubnetStatusLabel } from './SubnetStatusLabel';
-import { resourceDisplayName } from '../../api/v1/networking';
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface SubnetsTableProps {

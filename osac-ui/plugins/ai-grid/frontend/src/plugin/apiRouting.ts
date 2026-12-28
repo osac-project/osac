@@ -33,6 +33,7 @@ const rpcGroup: Readonly<Record<string, Group | undefined>> = {
   Models: 'models',
   Subscriptions: 'subscriptions',
   Clusters: 'clusters',
+  WorkloadClusters: 'clusters',
 };
 
 export const guardApiRouting =
@@ -57,7 +58,8 @@ export const guardApiRouting =
           import.meta.env.DEV &&
           (group === 'models' || (group === 'subscriptions' && publicSubscriptionsWritable(routing))) &&
           ['Create', 'Update', 'Delete'].includes(request.method.name);
-        if (writesArePaused(routing, group) || (service === 'fulfillment' && !publicWrite)) {
+        const clusterUpdate = group === 'clusters' && request.method.name === 'Update';
+        if (writesArePaused(routing, group) || (service === 'fulfillment' && !publicWrite && !clusterUpdate)) {
           throw new ConnectError(`Writes to ${group} are paused.`, Code.FailedPrecondition);
         }
       }
@@ -76,11 +78,8 @@ export const parseApiRouting = (config: string | undefined): ApiRouting => {
   if (!result.success) {
     throw new Error('Check the resource groups, API sources, and paused writes in the API routing configuration.');
   }
-  const { tenants, models, subscriptions, clusters, tenantOrganizationIds } = result.data;
-  if (
-    clusters === 'fulfillment' ||
-    ([tenants, models, subscriptions].includes('fulfillment') && !import.meta.env.DEV)
-  ) {
+  const { tenants, models, subscriptions, tenantOrganizationIds } = result.data;
+  if ([tenants, models, subscriptions].includes('fulfillment') && !import.meta.env.DEV) {
     throw new Error('The selected Fulfillment APIs are unavailable for this deployment.');
   }
   if (tenants === 'fulfillment') {

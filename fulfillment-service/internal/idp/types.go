@@ -157,6 +157,7 @@ type keycloakIdentityProvider struct {
 	InternalID  string            `json:"internalId,omitempty"`
 	ProviderID  string            `json:"providerId"`
 	Enabled     bool              `json:"enabled"`
+	TrustEmail  bool              `json:"trustEmail,omitempty"`
 	Config      map[string]string `json:"config,omitempty"` // Provider-specific configuration
 }
 
@@ -334,6 +335,7 @@ func toKeycloakIdentityProvider(idpProvider *IdentityProvider) *keycloakIdentity
 		DisplayName: idpProvider.DisplayName,
 		ProviderID:  idpProvider.Type,
 		Enabled:     idpProvider.Enabled,
+		TrustEmail:  true,
 		Config:      config,
 	}
 }

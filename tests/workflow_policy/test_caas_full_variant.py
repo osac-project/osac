@@ -142,9 +142,10 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
     suites = {s.name: s for s in e2e_start.suites_of(policy)}
     for service in SERVICES:
         assert suites[f"{service}-full"].variant_of == service and suites[f"{service}-full"].tier == "full"
-    # The Netris suites are automatic too, for networking changes (their own filter).
+    # The Netris suites are automatic too, for networking changes (their own
+    # filter), and the Gateway API suite for ingress changes.
     automatic = [s.name for s in e2e_start.automatic(suites.values())]
-    assert automatic == ["vmaas", "caas", "bmaas", "bmaas-netris", "vmaas-netris"]
+    assert automatic == ["vmaas", "caas", "bmaas", "bmaas-netris", "vmaas-netris", "gatewayapi"]
 
 
 @pytest.mark.parametrize(
@@ -171,7 +172,7 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
             (*AGENTLESS_PR_FILES, "osac-aap/playbook_osac_network_task.yml"), NETRIS_SUITES, id="mixed-shared-aap"
         ),
         pytest.param(
-            ("osac-aap/tests/unit/test_network_task_wire_contract.py",), NETRIS_SUITES, id="shared-aap-unit-test"
+            ("osac-aap/tests/unit/test_network_task_wire_contract.py",), set(), id="shared-aap-unit-test"
         ),
         pytest.param(
             ("osac-aap/collections/ansible_collections/netris/controller/plugins/action/protected_uri.py",),
@@ -183,6 +184,31 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
             NETRIS_SUITES,
             id="netris-registration",
         ),
+        pytest.param(("fulfillment-service/internal/auth/default_tenancy_logic.go",), NETRIS_SUITES, id="shared-tenancy"),
+        pytest.param(("fulfillment-service/internal/database/dao/generic_dao_update.go",), NETRIS_SUITES, id="shared-dao"),
+        pytest.param(("osac-operator/pkg/provisioning/aap_provider.go",), NETRIS_SUITES, id="aap-launch"),
+        pytest.param(("fulfillment-service/internal/controllers/reconciler.go",), NETRIS_SUITES, id="shared-controllers"),
+        pytest.param(("osac-operator/internal/controller/feedback_controller.go",), NETRIS_SUITES, id="shared-operator"),
+        pytest.param(("osac-aap/collections/ansible_collections/osac/service/roles/lease/tasks/main.yaml",), NETRIS_SUITES, id="shared-aap"),
+        pytest.param(("fulfillment-service/internal/servers/compute_instances_server.go",), {"vmaas-netris"}, id="vm-api"),
+        pytest.param(("osac-operator/internal/controller/computeinstance_controller.go",), {"vmaas-netris"}, id="vm-controller"),
+        pytest.param(("osac-installer/charts/osac-infra/files/hooks/configure-evpn.sh",), {"vmaas-netris"}, id="evpn"),
+        pytest.param(
+            ("osac-installer/charts/osac/templates/networking/cudn-evpn-registration.yaml",),
+            {"vmaas-netris"},
+            id="cudn-evpn-registration",
+        ),
+        pytest.param(("tests/e2e/networking/vmaas/stack.py",), {"vmaas-netris"}, id="vmaas-tests"),
+        pytest.param(("fulfillment-service/internal/servers/baremetal_instances_server.go",), {"bmaas-netris"}, id="bm-api"),
+        pytest.param(("bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller.go",), {"bmaas-netris"}, id="bm-controller"),
+        pytest.param(("bare-metal-fulfillment-operator/internal/shared/shared.go",), {"bmaas-netris"}, id="bm-shared"),
+        pytest.param(("tests/e2e/networking/bmaas/bmi_ssh.py",), {"bmaas-netris"}, id="bmaas-tests"),
+        pytest.param(("bare-metal-fulfillment-operator/internal/inventory/nico.go",), set(), id="bm-other-backend"),
+        pytest.param(("fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go",), set(), id="vm-unit-test"),
+        pytest.param(("fulfillment-service/it/it_external_ip_test.go",), set(), id="networking-integration-test"),
+        pytest.param(("tests/e2e/conftest.py",), NETRIS_SUITES, id="lab-objects-setup"),
+        pytest.param(("osac-metering/schema/resource.go",), {"vmaas-netris"}, id="networking-billing"),
+        pytest.param(("tests/e2e/networking/stretched/test_shared_subnet_bmi_compute_instance.py",), set(), id="stretched-tests"),
     ],
 )
 def test_netris_suite_path_selection(files: tuple[str, ...], expected: set[str]) -> None:

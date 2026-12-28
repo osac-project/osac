@@ -1,0 +1,70 @@
+---
+# Stop, before anything is changed, when the cluster lacks a prerequisite.
+# Input: openperouter_evpn_checks, all or policy (only MultiNetworkPolicy).
+- name: Read the APIs the cluster serves
+  kubernetes.core.k8s_cluster_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+  register: _openperouter_evpn_cluster
+
+- name: Read the cluster network configuration
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: operator.openshift.io/v1
+    kind: Network
+    name: cluster
+  register: _openperouter_evpn_networks
+
+- name: Read what secondary interfaces need besides policy
+  when: openperouter_evpn_checks == 'all'
+  block:
+    - name: Read the mutating webhooks
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: admissionregistration.k8s.io/v1
+        kind: MutatingWebhookConfiguration
+      register: _openperouter_evpn_webhooks
+
+    - name: Read the VM-capable nodes
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: v1
+        kind: Node
+        label_selectors: ["kubevirt.io/schedulable=true"]
+      register: _openperouter_evpn_nodes
+
+    - name: Read the OpenPERouter underlays
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: network.openperouter.io/v1alpha1
+        kind: Underlay
+        namespace: "{{ openperouter_evpn_router_namespace }}"
+      register: _openperouter_evpn_underlays
+
+    - name: Read the OpenPERouter status of each node
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: network.openperouter.io/v1alpha1
+        kind: RouterNodeConfigurationStatus
+        namespace: "{{ openperouter_evpn_router_namespace }}"
+      register: _openperouter_evpn_statuses
+
+- name: Find the first unmet prerequisite
+  vars:
+    _state:
+      apis: "{{ _openperouter_evpn_cluster.apis }}"
+      networks: "{{ _openperouter_evpn_networks.resources }}"
+      webhooks: "{{ _openperouter_evpn_webhooks.resources | default([]) }}"
+      nodes: "{{ _openperouter_evpn_nodes.resources | default([]) }}"
+      underlays: "{{ _openperouter_evpn_underlays.resources | default([]) }}"
+      statuses: "{{ _openperouter_evpn_statuses.resources | default([]) }}"
+  ansible.builtin.set_fact:
+    _openperouter_evpn_unmet: >-
+      {{ _state | osac.templates.openperouter_evpn_prerequisites(openperouter_evpn.cluster_id, openperouter_evpn_checks) }}
+
+- name: Stop on an unmet prerequisite
+  when: _openperouter_evpn_unmet | length > 0
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop:
+      message: "{{ _openperouter_evpn_unmet }}"
+      retryable: true

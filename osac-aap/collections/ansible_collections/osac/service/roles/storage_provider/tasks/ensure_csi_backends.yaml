@@ -144,10 +144,19 @@
         _csi_backends_vast_protocol_values: >-
           {{ {'block': {'enabled': 'block' in _csi_backends_vast_protocols},
               'nfs': {'enabled': 'nfs' in _csi_backends_vast_protocols}} }}
+        # Without this a self-signed VMS provisions and then fails at attach: the chart
+        # verifies by default. Computed only when VAST_VALIDATE_CERTS is set, so a value
+        # already in the release is kept otherwise. The vast_storage role variable is
+        # not loaded yet at this point in the dispatch, so read its env var.
+        _csi_backends_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') }}"
+        _csi_backends_vast_config_values: >-
+          {{ {'config': {'verifySsl': _csi_backends_validate_certs | bool | ternary('true', 'false')}}
+             if _csi_backends_validate_certs | length > 0 else {} }}
         _csi_backends_computed_values: >-
           {{ {'namespace': storage_provider_csi_backends_namespace,
               'vast': {'enabled': 'vast' in _csi_backends_enabled_vendors}
                       | combine({'protocols': _csi_backends_vast_protocol_values}
+                                | combine(_csi_backends_vast_config_values)
                                 if 'vast' in _csi_backends_enabled_vendors else {}),
               'trident': {'enabled': 'trident' in _csi_backends_enabled_vendors},
               'pure': {'enabled': 'pure' in _csi_backends_enabled_vendors}} }}

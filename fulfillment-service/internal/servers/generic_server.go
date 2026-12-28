@@ -492,6 +492,11 @@ func (b *GenericServerBuilder[O]) findRequestAndResponse(service protoreflect.Se
 }
 
 func (s *GenericServer[O]) List(ctx context.Context, request any, response any) error {
+	return s.ListOrderedByID(ctx, request, response, false)
+}
+
+// ListOrderedByID lists objects in ID order and applies the requested direction.
+func (s *GenericServer[O]) ListOrderedByID(ctx context.Context, request any, response any, descending bool) error {
 	// Extract the request message:
 	type requestIface interface {
 		GetOffset() int32
@@ -513,7 +518,8 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 	// List the objects:
 	listRequest := s.dao.List().
 		SetFilter(filter).
-		SetOffset(requestMsg.GetOffset())
+		SetOffset(requestMsg.GetOffset()).
+		SetOrderByIDDescending(descending)
 	if requestMsg.HasLimit() {
 		listRequest.SetLimit(requestMsg.GetLimit())
 	}

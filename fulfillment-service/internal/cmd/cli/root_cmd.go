@@ -34,6 +34,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/label"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/login"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/logout"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/model"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/project"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/regenerate"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/scale"
@@ -112,11 +113,23 @@ func Root() (result *cobra.Command, err error) {
 	result.AddCommand(annotate.Cmd())
 	result.AddCommand(cani.Cmd())
 	result.AddCommand(console.Cmd())
-	result.AddCommand(create.Cmd())
-	result.AddCommand(delete.Cmd())
+	createCmd := create.Cmd()
+	createCmd.AddCommand(model.CreateCmd())
+	result.AddCommand(createCmd)
+	deleteCmd := delete.Cmd()
+	deleteCmd.AddCommand(model.DeleteCmd())
+	result.AddCommand(deleteCmd)
 	result.AddCommand(describe.Cmd())
-	result.AddCommand(edit.Cmd())
-	result.AddCommand(get.Cmd())
+	editCmd := edit.Cmd()
+	editCmd.AddCommand(model.EditCmd())
+	result.AddCommand(editCmd)
+	getCmd := get.Cmd()
+	getCmd.AddCommand(
+		model.ListCmd(),
+		model.GetCmd(),
+		model.PlacementClustersCmd(),
+	)
+	result.AddCommand(getCmd)
 	result.AddCommand(label.Cmd())
 	result.AddCommand(login.Cmd())
 	result.AddCommand(logout.Cmd())

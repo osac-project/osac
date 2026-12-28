@@ -7,14 +7,19 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
 )
+
+const bareMetalInstanceIDLabel = "osac.openshift.io/bare-metal-instance-id"
 
 // InventoryGroup supplies original hardware and a product selector for one active cluster.
 // Names identify fixture groups independently of Ginkgo processes.
@@ -64,7 +69,7 @@ func CheckInventoryReleased(ctx context.Context, environment *harness.Environmen
 			return fmt.Errorf("inventory host %s/%s was replaced", inventory.Namespace, configured.Name)
 		}
 
-		for _, label := range []string{"osac.openshift.io/bare-metal-instance-id", "osac.openshift.io/pool-id"} {
+		for _, label := range []string{bareMetalInstanceIDLabel, "osac.openshift.io/pool-id"} {
 			if _, present := host.GetLabels()[label]; present {
 				slog.DebugContext(ctx, "inventory release blocked by allocation label", "host", configured.Name, "label", label)
 				return fmt.Errorf("host %s retains allocation %s", configured.Name, label)
@@ -96,4 +101,38 @@ func CheckInventoryReleased(ctx context.Context, environment *harness.Environmen
 	}
 
 	return nil
+}
+
+// WaitBareMetalInstanceHostName returns the inventory host allocated to a BMI UID.
+func WaitBareMetalInstanceHostName(
+	ctx SpecContext,
+	environment *harness.Environment,
+	inventory harness.Inventory,
+	bmiUID string,
+) string {
+	GinkgoHelper()
+
+	var hostName string
+
+	Eventually(func(g Gomega) {
+		allocated := make([]string, 0, 1)
+
+		for _, configured := range inventory.Hosts {
+			host := &metal3v1.BareMetalHost{}
+			g.Expect(environment.Client.Get(ctx,
+				client.ObjectKey{Namespace: inventory.Namespace, Name: configured.Name}, host)).To(Succeed())
+
+			if host.Spec.ConsumerRef != nil && host.Spec.ConsumerRef.Name == bmiUID {
+				allocated = append(allocated, host.Name)
+			}
+		}
+
+		g.Expect(allocated).To(HaveLen(1), "one inventory host must be allocated to this BMI")
+
+		if len(allocated) == 1 {
+			hostName = allocated[0]
+		}
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
+
+	return hostName
 }

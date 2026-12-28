@@ -32,7 +32,7 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
-from tests.e2e.core.metering import MeteringCollector
+from tests.e2e.core.metering import MeteringCollector, metering_collector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
@@ -50,10 +50,20 @@ def default_storage_tier() -> str:
     return env("OSAC_STORAGE_TIER", "local")
 
 
+@pytest.fixture(scope="session")
+def default_storage_block_tier() -> str:
+    """Second installer-provided storage tier, the block one, when the lab has it.
+
+    Empty when the deployment registers only the reference tier (``OSAC_STORAGE_TIER``);
+    tests that need a block tier skip on it.
+    """
+    return env("OSAC_STORAGE_BLOCK_TIER", "")
+
+
 def _requires_serial_xdist(args: list[str]) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
-    CaaS, BMaaS regression/full, and enablement suites require ``-n 0``.
+    CaaS, BMaaS regression/full, enablement and VM storage suites require ``-n 0``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
@@ -71,6 +81,7 @@ def _requires_serial_xdist(args: list[str]) -> bool:
         or "/e2e/networking/" in (a + "/")
         or a.endswith("e2e/enablement")
         or "/e2e/enablement/" in (a + "/")
+        or "/e2e/storage/vmaas/" in (a + "/")
         for a in normalized
     )
 
@@ -195,8 +206,22 @@ def failure_snapshot_sources(private_grpc: GRPCClient, k8s_hub_client: K8sClient
         failure_snapshot.SOURCES.unregister(name)
 
 
-def _apply_manifest(manifest: str) -> None:
-    subprocess.run(["oc", "apply", "-f", "-"], input=manifest, text=True, capture_output=True, check=True, timeout=120)
+def _apply_manifest(manifest: str, *, attempts: int = 3) -> None:
+    """Apply a manifest that parallel workers apply at the same moment.
+
+    `oc apply` reads the object and then creates it, so when several workers find it missing, all but one fail
+    because it exists by then. Applying again finds the object.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            subprocess.run(
+                ["oc", "apply", "-f", "-"], input=manifest, text=True, capture_output=True, check=True, timeout=120
+            )
+            return
+        except subprocess.CalledProcessError as exc:
+            if attempt == attempts:
+                raise RuntimeError(f"oc apply failed {attempts} times: {exc.stderr.strip()}") from exc
+            time.sleep(2)
 
 
 def _set_quota_default(grpc: GRPCClient, dimension: str, *, value: int = QUOTA_DEFAULT_VALUE) -> str:
@@ -211,8 +236,11 @@ def _set_quota_default(grpc: GRPCClient, dimension: str, *, value: int = QUOTA_D
     )
 
 
-def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
-    """The dimensions the session seeds, including this installation's storage tier."""
+def _quota_default_dimensions(default_storage_tier: str, default_storage_block_tier: str = "") -> tuple[str, ...]:
+    """The dimensions the session seeds, including this installation's storage tiers."""
+    tiers = [f"storage.{default_storage_tier}.gib"]
+    if default_storage_block_tier and default_storage_block_tier != default_storage_tier:
+        tiers.append(f"storage.{default_storage_block_tier}.gib")
     return (
         # The fixed dimensions every suite's creates add to.
         "compute.vcpus",
@@ -226,8 +254,10 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
         # The bare-metal worker types the CaaS and storage suites create.
         "bare_metal.instances.ci-worker-bm",
         "bare_metal.instances.ci-worker-bm-gpu",
-        # The installer-provided storage tier the VM suites place volumes on.
-        f"storage.{default_storage_tier}.gib",
+        # The installer-provided storage tiers the VM suites place volumes on. Without a
+        # default a dimension has limit 0, so a create that asks for the other tier is refused
+        # before any provisioning happens.
+        *tiers,
         # The GPU resource the VMaaS GPU tests attach to their VMs.
         "compute.gpu.nvidia.com/gpu",
     )
@@ -260,7 +290,9 @@ def shared_storage(private_grpc: GRPCClient) -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, shared_storage: None) -> None:
+def quota_defaults(
+    private_grpc: GRPCClient, default_storage_tier: str, default_storage_block_tier: str, shared_storage: None
+) -> None:
     """Set generous default quota limits before the suite creates anything.
 
     Quota is enforced in the request path when the deployment enables it: a
@@ -285,7 +317,7 @@ def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, shared_s
     """
     if _conformance_target():
         return
-    for dimension in _quota_default_dimensions(default_storage_tier):
+    for dimension in _quota_default_dimensions(default_storage_tier, default_storage_block_tier):
         _set_quota_default(private_grpc, dimension)
 
 
@@ -309,10 +341,22 @@ def _private_grpc_for_hooks() -> GRPCClient:
     return GRPCClient(address=address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 
+def _quota_dimensions_from_env() -> tuple[str, ...]:
+    """The seeded dimensions, read from the same variables the fixture reads.
+
+    The session hooks run outside the fixture graph, so they cannot ask for
+    ``default_storage_tier``/``default_storage_block_tier``. They must still see
+    the same list: otherwise a dimension the fixture seeds is missing from the
+    snapshot, so a lab value for it is overwritten and never restored, and the
+    default this run created for it is never deleted.
+    """
+    return _quota_default_dimensions(env("OSAC_STORAGE_TIER", "local"), env("OSAC_STORAGE_BLOCK_TIER", ""))
+
+
 def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
     """The id and value of every seeded dimension's default that exists."""
     values: dict[str, tuple[str, int]] = {}
-    for dimension in _quota_default_dimensions(env("OSAC_STORAGE_TIER", "local")):
+    for dimension in _quota_dimensions_from_env():
         existing = grpc.get_quota_default(dimension=dimension)
         if existing is not None:
             values[dimension] = (str(existing["id"]), int((existing.get("spec") or {}).get("value") or 0))
@@ -321,7 +365,7 @@ def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
 
 def _restore_quota_defaults(grpc: GRPCClient, before: dict[str, tuple[str, int]]) -> None:
     """Delete the defaults the run created and put back the values it changed."""
-    for dimension in _quota_default_dimensions(env("OSAC_STORAGE_TIER", "local")):
+    for dimension in _quota_dimensions_from_env():
         current = grpc.get_quota_default(dimension=dimension)
         if dimension in before:
             value = before[dimension][1]
@@ -517,10 +561,13 @@ def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient
     token_file = _conformance_token_file()
     if token_file is None:
         service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
-        token = run(
-            "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
+        # OSAC-9416: long-running suites can outlive a token minted at fixture setup.
+        return GRPCClient(
+            address=fulfillment_private_address,
+            token_factory=lambda: run(
+                "oc", "create", "token", service_account, "-n", namespace, "--duration", "10m", "--as", "system:admin"
+            ),
         )
-        return GRPCClient(address=fulfillment_private_address, token=token)
     return GRPCClient(address=fulfillment_private_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 
@@ -1067,11 +1114,5 @@ def metering(metering_adapter_url: str, jwt_tenant: str) -> Iterator[MeteringCol
     aggregates every tenant's topics, so only the value catches an
     event published to the wrong tenant.
     """
-    collector = MeteringCollector(base_url=metering_adapter_url)
-    collector.with_tenant(jwt_tenant)
-    collector.start()
-    yield collector
-    try:
-        collector.verify()
-    finally:
-        collector.stop()
+    with metering_collector(metering_adapter_url, jwt_tenant) as collector:
+        yield collector

@@ -316,7 +316,7 @@ rejected if one is supplied.
 | `ssh_key` | Optional immutable reference to an SSH public key Secret |
 | `instance_type` | InstanceType reference defining CPU cores, memory, and optional GPUs |
 | `run_strategy` | VM run strategy (`COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS`, `COMPUTE_INSTANCE_RUN_STRATEGY_HALTED`) |
-| `user_data_source` | Inline cloud-init/ignition content or a user data Secret reference |
+| `user_data_source` | Inline user data or a user data Secret reference |
 | `disk_image` | DiskImage reference |
 | `boot_disk.size_gib` | Boot disk size in GiB |
 | `boot_disk.storage_tier` | StorageTier reference for the boot disk |
@@ -332,6 +332,14 @@ default leaves that value unconfigured. You can unpublish an item without
 changing its configuration even if its boot disk is undersized. Publishing it
 again checks the size. To correct an undersized configuration, increase the
 configured size or choose a compatible image.
+
+When creating a VM from a catalog item, omit `user_data_source` to inherit the catalog value,
+or send `spec.user_data_source: {}` in the API request or an `osac create -f` input file to
+request no user data. The empty message overrides an editable inline or Secret default;
+a locked field rejects the override. Inherited and caller-provided data are validated
+against the final disk image. The empty message is preserved in responses. On Update,
+`{}` can replace inline data; an existing Secret reference remains immutable. A catalog
+can use `locked: {}` to require no user data, or `editable: {default_value: {}}` to default to none.
 
 **BareMetalInstanceCatalogItem** policies:
 
@@ -410,7 +418,7 @@ Bare-metal selections use shared BareMetalInstanceTypes. A concrete catalog netw
 policy requires a fabric port on every catalog-selected bare-metal type; request-supplied attachments
 are checked against the effective map during cluster creation.
 
-Cluster add-on operator policies use the same complete-list semantics:
+Cluster add-on operator policies govern the complete list:
 
 ```yaml
 fields:
@@ -421,11 +429,30 @@ fields:
           tenant: shared
 ```
 
-The referenced operators must be published platform operators. A locked list is applied when the
-cluster is created and rejects a user-supplied list. An editable default is used when the user omits
-`--add-on-operator`; a nonempty user list replaces the default rather than merging with it. Operator
-dependencies are resolved automatically. Installation progress is available in the cluster's
-`status.add_on_operators` field.
+The referenced operators must be published platform operators. When the caller omits the
+selection, Create uses the locked list or editable default. An explicit selection replaces the
+editable default in full. A locked policy rejects any explicit selection, including an empty list.
+
+To select no operators, send `"add_on_operators": {"items": []}` in the cluster's `spec`. An explicit
+empty selection stays empty with an editable or unset policy. A nonempty `items` list is the complete
+selection. Repeated CLI `--add-on-operator` flags populate `items`. Without those flags, the CLI omits
+the selection so the catalog can supply it.
+
+The REST Create URL still accepts the cluster object directly. Clients that sent an array at
+`spec.add_on_operators` must send the object with `items` instead. This is an intentional API shape
+change. The protobuf wrapper uses field 18 and the former repeated field's tag 12 is reserved.
+
+Goose migration `20261223093825_wrap_cluster_add_on_operators` wraps existing selections in live
+and archived clusters and in pending cluster events. The
+[Goose cutover](../internal/database/README.md) requires a fresh database and rejects a legacy
+`public.schema_migrations` table. On an existing Goose database, stop Fulfillment processes running
+the previous selection format and take a database backup before applying this migration. Older
+readers expect arrays, and older writers can reintroduce arrays after the backfill. Reverting the
+Fulfillment binary leaves wrapped selections in storage. Returning to the old format requires
+restoring the pre-migration database.
+
+Operator dependencies are resolved automatically. Installation progress is available in the
+cluster's `status.add_on_operators` field.
 
 ### Template parameter policies
 

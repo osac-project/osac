@@ -434,7 +434,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return err
 		})
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant name is reserved by a previous deleted tenant"))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub."))
 		Expect(grpcstatus.Convert(err).Details()[0].(*errdetails.ErrorInfo).GetReason()).
 			To(Equal("TENANT_IDENTITY_RETAINED"))
 		// A never-used name remains eligible for normal onboarding.
@@ -908,7 +908,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return err
 		})
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant name is reserved by a previous deleted tenant"))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub."))
 		details := grpcstatus.Convert(err).Details()
 		Expect(details).To(HaveLen(1))
 		Expect(details[0].(*errdetails.ErrorInfo).GetReason()).To(Equal("TENANT_IDENTITY_RETAINED"))
@@ -1523,7 +1523,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return err
 		})
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant name is reserved by a previous deleted tenant"))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub."))
 		details := grpcstatus.Convert(err).Details()
 		Expect(details).To(HaveLen(1))
 		Expect(details[0].(*errdetails.ErrorInfo).GetReason()).To(Equal("TENANT_IDENTITY_RETAINED"))

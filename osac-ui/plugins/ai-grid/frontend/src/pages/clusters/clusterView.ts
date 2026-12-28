@@ -17,6 +17,14 @@ export type LocationSource = 'annotations' | 'cloud region' | 'none';
 /** A ManagedCluster as the Clusters pages and the map show it. */
 export type ClusterView = {
   name: string;
+  registration?: {
+    id: string;
+    hubId?: string;
+    observedLabels?: Record<string, string>;
+    reconciliation?: { status: string; reason: string; message: string };
+    provisioning?: string;
+    monitoringClaims: Record<string, string>;
+  };
   /** Ready, Unavailable or Unknown; Unknown for every other lifecycle state, which `state` names. */
   status: ClusterStatus;
   state?: ClusterState;
@@ -48,6 +56,7 @@ export type ClusterView = {
   gpuCapacity?: number;
   gpus?: ClusterGPUs;
   creationTimestamp?: string;
+  monitoringClaims?: Record<string, string>;
   /** The labels as read, sent back whole by Add and Remove. */
   labels: Record<string, string>;
   /** `metadata.version`, sent back with `lock` by Add and Remove. */
@@ -76,7 +85,7 @@ const CAPACITY_GPU = 'nvidia.com/gpu';
  * for the state ACM calls Offline, which the cluster's agent reports (for example, its API server is
  * down): the cluster may still be serving. A cluster the hub can't reach is UNKNOWN, so Unknown.
  */
-const states: Record<ManagedClusterState, { status: ClusterStatus; state?: ClusterState }> = {
+export const clusterStates: Record<ManagedClusterState, { status: ClusterStatus; state?: ClusterState }> = {
   [ManagedClusterState.UNSPECIFIED]: { status: 'Unknown' },
   [ManagedClusterState.READY]: { status: 'Ready' },
   [ManagedClusterState.OFFLINE]: { status: 'Unavailable' },
@@ -114,7 +123,7 @@ export const toClusterView = (mc: ManagedCluster): ClusterView => {
   const aiGridEnabled = status?.aiGridMember ?? false;
   const created = mc.metadata?.creationTimestamp;
   // A state added after this console was built reads as Unknown.
-  const { status: availability, state } = states[status?.state ?? ManagedClusterState.UNSPECIFIED] ?? {
+  const { status: availability, state } = clusterStates[status?.state ?? ManagedClusterState.UNSPECIFIED] ?? {
     status: 'Unknown',
   };
   return {
@@ -150,6 +159,25 @@ export const toClusterView = (mc: ManagedCluster): ClusterView => {
     gpus: status?.gpus,
     creationTimestamp: created && timestampDate(created).toISOString(),
     labels,
+    monitoringClaims: Object.fromEntries((status?.clusterClaims ?? []).map(({ name, value }) => [name, value])),
     version: mc.metadata?.version ?? 0,
   };
+};
+
+export const clusterId = (cluster: Pick<ClusterView, 'name' | 'registration'>) =>
+  cluster.registration?.id ?? cluster.name;
+
+export const clusterDisplayName = (cluster: Pick<ClusterView, 'name' | 'registration'>) =>
+  cluster.registration?.hubId ? `${cluster.name} (${cluster.registration.hubId})` : cluster.name;
+
+export const observedLabels = (cluster: ClusterView) =>
+  cluster.registration ? (cluster.registration.observedLabels ?? {}) : cluster.labels;
+
+/** Placement reports identify clusters only by name. A repeated name identifies no registration. */
+export const uniqueClustersByName = <T extends Pick<ClusterView, 'name'>>(clusters: readonly T[]) => {
+  const byName = new Map<string, T | undefined>();
+  for (const cluster of clusters) {
+    byName.set(cluster.name, byName.has(cluster.name) ? undefined : cluster);
+  }
+  return byName;
 };

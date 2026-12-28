@@ -1,0 +1,63 @@
+---
+# MultiNetworkPolicy shares the rule schema of NetworkPolicy, and Kind has only
+# the latter's real validation, so the mapped rules are written as one.
+- name: Map SecurityGroup rules
+  ansible.builtin.set_fact:
+    _ope_rules: "{{ _spec | osac.templates.openperouter_evpn_rules }}"
+    _ope_icmp: "{{ {'ingressRules': [{'protocol': 'icmp', 'sourceCidr': '10.0.0.0/8'}]} | osac.templates.openperouter_evpn_rules }}"
+  vars:
+    _spec:
+      ingressRules:
+        - {protocol: tcp, portFrom: 22, portTo: 22, sourceCidr: 10.0.0.0/16}
+        - {protocol: udp, portFrom: 5000, portTo: 5100, sourceCidr: 0.0.0.0/0}
+      egressRules:
+        - {protocol: all, destinationCidr: 10.0.0.0/16}
+
+- name: Write the mapped rules to the API server
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: {name: ope-mapped-rules, namespace: "{{ ope_namespace }}"}
+      spec:
+        podSelector: {}
+        policyTypes: [Ingress, Egress]
+        ingress: "{{ _ope_rules.ingress }}"
+        egress: "{{ _ope_rules.egress }}"
+  register: _ope_policy
+
+- name: Check the API server kept every rule
+  ansible.builtin.assert:
+    that:
+      - _ope_rules.error is none
+      - _ope_policy.result.spec.ingress == _ope_rules.ingress
+      - _ope_policy.result.spec.egress == _ope_rules.egress
+      - _ope_policy.result.spec.ingress | length == 2
+      - _ope_icmp.error.retryable is false
+      - _ope_icmp.ingress == []
+    quiet: true
+
+- name: Check the names, the excluded addresses and the policy annotations
+  vars:
+    _network: "osac-sn-{{ ope_id.subnet }}"
+    _layout: "{{ '10.0.1.0/24' | osac.templates.openperouter_evpn_exclude_subnets('10.0.1.1', ['10.0.1.0/25', '10.0.1.128/26']) }}"
+    _baseline:
+      metadata:
+        labels:
+          osac.openshift.io/owner-kind: subnet
+          osac.openshift.io/owner-id: "{{ ope_id.subnet }}"
+          osac.openshift.io/virtualnetwork-id: "{{ ope_id.vn }}"
+          osac.openshift.io/k8s-manager: openperouter_evpn
+        annotations:
+          osac.openshift.io/attached-compute-instances: "{{ none | osac.templates.openperouter_evpn_members([ope_id.vm]) | join(',') }}"
+  ansible.builtin.assert:
+    that:
+      - 16777215 | osac.templates.openperouter_evpn_bridge_name == 'br-hs-16777215'
+      - 16777215 | osac.templates.openperouter_evpn_vrf_name == 'osac-16777215'
+      - ope_id.subnet | osac.templates.openperouter_evpn_physical_network == _network
+      - _layout.error is none
+      - _layout.exclude_subnets == ['10.0.1.1/32', '10.0.1.192/26']
+      - "[_baseline] | osac.templates.openperouter_evpn_policy_for('ns', ope_id.vn, [ope_id.vm]) == 'ns/' ~ _network"
+      - ope_id.vm | osac.templates.openperouter_evpn_members([], [ope_id.vm]) == []
+    quiet: true

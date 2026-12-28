@@ -14,3 +14,6 @@ openperouter_evpn_ready_delay: 10
 # Wait until a deleted object is gone.
 openperouter_evpn_gone_retries: 60
 openperouter_evpn_gone_delay: 10
+
+# Write an object that other tasks change too again, after it changed since it was read.
+openperouter_evpn_conflict_retries: 5

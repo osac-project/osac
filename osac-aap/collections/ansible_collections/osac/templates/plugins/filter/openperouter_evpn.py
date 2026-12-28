@@ -8,7 +8,9 @@ reports any raised exception as a retryable failure.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import re
 from typing import Any
 
@@ -28,6 +30,7 @@ LABEL_OWNER_ID = "osac.openshift.io/owner-id"
 LABEL_MANAGER = "osac.openshift.io/k8s-manager"
 ANNOTATION_OWNER = "osac.openshift.io/owner-reference"
 ANNOTATION_ATTACHED = "osac.openshift.io/attached-compute-instances"
+ANNOTATION_RULES_HASH = "osac.openshift.io/rules-hash"
 
 # The webhook proves that the controller of the KubeVirt IPAM extensions is
 # installed; the cluster network operator can serve IPAMClaim without it.
@@ -149,10 +152,11 @@ def _addressing(job: dict) -> dict:
 def openperouter_evpn_plan(job: Any) -> dict:
     """The checked input of one task, or only ``error`` for an input OSAC never sends.
 
-    A VirtualNetwork or Subnet task also gets ``objects``, by kind and in the
+    All but the NetworkAttachment tasks also get ``objects``, by kind and in the
     order they are created: the manifests a create must find or make, or for a
     delete their identity, with the policy that removes the bridge mapping.
-    ``routing_domain`` identifies the L3VNI of a Subnet's VirtualNetwork.
+    ``routing_domain`` identifies the L3VNI of a Subnet's VirtualNetwork. The
+    ConfigMap of a SecurityGroup has no namespace: only the cluster knows it.
     """
     try:
         job = _mapping(job, "osac_job_vars")
@@ -177,6 +181,9 @@ def openperouter_evpn_plan(job: Any) -> dict:
         return {"error": _final(f"openperouter_evpn received an invalid task input: {exc}")}
     if addressing and addressing["error"]:
         return {"error": addressing["error"]}
+    rules = openperouter_evpn_rules(resource.get("spec")) if task == "create_security_group" else None
+    if rules and rules["error"]:
+        return {"error": rules["error"]}
     plan = {"error": None, "task": task, "cluster_id": cluster_id, "tenant": tenant,
             "resource_id": resource["id"], "vn_id": vn["id"]}
     metadata = _metadata(TASKS[task], resource["id"], name, tenant, vn["id"])
@@ -190,6 +197,8 @@ def openperouter_evpn_plan(job: Any) -> dict:
             "ClusterUserDefinedNetwork": _network(metadata, resource["id"], addressing),
         }
         plan["routing_domain"] = _l3vni(_metadata("VirtualNetwork", vn["id"], "", tenant, vn["id"]), None)
+    elif TASKS[task] == "SecurityGroup":
+        plan["objects"] = {"ConfigMap": _rules_map(metadata, rules)}
     return plan
 
 
@@ -302,14 +311,16 @@ def openperouter_evpn_physical_network(subnet_id: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Objects of a VirtualNetwork and a Subnet
+# Objects of a VirtualNetwork, a Subnet and a SecurityGroup
 # ---------------------------------------------------------------------------
 
 
+_PREFIXES = {"VirtualNetwork": "osac-vn-", "Subnet": "osac-sn-", "SecurityGroup": "osac-sg-", "NetworkAttachment": ""}
+
+
 def _metadata(kind: str, owner_id: str, cr_name: str, tenant: str, vn_id: str) -> dict:
-    prefix = "osac-vn-" if kind == "VirtualNetwork" else "osac-sn-"
     return {
-        "name": f"{prefix}{owner_id}",
+        "name": f"{_PREFIXES[kind]}{owner_id}",
         "labels": {LABEL_OWNER_KIND: kind.lower(), LABEL_OWNER_ID: owner_id, LABEL_TENANT: tenant,
                    LABEL_VN: vn_id, LABEL_MANAGER: MANAGER},
         "annotations": {LABEL_TENANT: tenant, ANNOTATION_OWNER: f"{kind}/{cr_name}"},
@@ -356,6 +367,15 @@ def _network(metadata: dict, subnet_id: str, addressing: dict | None) -> dict:
     }}
 
 
+def _rules_map(metadata: dict, rules: dict | None) -> dict:
+    """The ConfigMap with a SecurityGroup's mapped rules, as canonical JSON."""
+    out = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": metadata}
+    if not rules:
+        return out
+    text = json.dumps({key: rules[key] for key in ("ingress", "egress")}, sort_keys=True, separators=(",", ":"))
+    return out | {"data": {"rules": text, "hash": hashlib.sha256(text.encode()).hexdigest()}}
+
+
 # What a create compares on an object it finds. The API server fills in defaults
 # elsewhere in the spec, so the whole spec cannot be compared.
 _COMPARED = {
@@ -364,7 +384,10 @@ _COMPARED = {
     "NodeNetworkConfigurationPolicy": ("nodeSelector", "desiredState"),
     "ClusterUserDefinedNetwork": ("network.topology", *(f"network.localnet.{key}" for key in (
         "role", "physicalNetworkName", "subnets", "excludeSubnets", "ipam.mode", "ipam.lifecycle", "mtu"))),
+    "ConfigMap": (),
 }
+# What a create sets again, whole, on an object it finds.
+_REPLACED = ("spec.namespaceSelector", "data")
 
 
 def _get(value: Any, path: str) -> Any:
@@ -416,15 +439,16 @@ def openperouter_evpn_live(results: list[dict], objects: dict) -> dict:
 
 
 def _restore(live: dict, wanted: dict) -> list[dict]:
-    """The JSON patch that restores ownership metadata and the namespace selector, or []."""
+    """The JSON patch that sets ownership metadata and the replaced fields again, or []."""
     metadata, changes = live["metadata"], []
     for key in ("labels", "annotations"):
         merged = (metadata.get(key) or {}) | wanted["metadata"][key]
         if merged != metadata.get(key):
             changes.append({"op": "add", "path": f"/metadata/{key}", "value": merged})
-    selector = wanted["spec"].get("namespaceSelector")
-    if selector and live["spec"].get("namespaceSelector") != selector:
-        changes.append({"op": "add", "path": "/spec/namespaceSelector", "value": selector})
+    for path in _REPLACED:
+        value = _get(wanted, path)
+        if value and _get(live, path) != value:
+            changes.append({"op": "add", "path": f"/{path.replace('.', '/')}", "value": value})
     # The test makes the patch fail when the object changed since it was read.
     return changes and [{"op": "test", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]}, *changes]
 
@@ -629,6 +653,28 @@ def openperouter_evpn_rules(spec: Any) -> dict:
     return {"error": None, **mapped}
 
 
+def openperouter_evpn_rule_updates(copies: list[dict], rules_map: dict) -> list[dict]:
+    """The copies of a SecurityGroup that lack its rules, each with the JSON patch that sets them.
+
+    Attachments change the same copies, so a patch keeps their members and
+    ``policy-for``. It carries the resourceVersion that was read: the API server
+    answers 409 when the copy changed since then.
+    """
+    rules, updates = json.loads(rules_map["data"]["rules"]), []
+    for policy in copies:
+        metadata = policy["metadata"]
+        annotations = metadata.get("annotations") or {}
+        wanted = annotations | {ANNOTATION_RULES_HASH: rules_map["data"]["hash"]}
+        if annotations == wanted and all(policy["spec"].get(key) == value for key, value in rules.items()):
+            continue
+        updates.append({"namespace": metadata["namespace"], "name": metadata["name"], "patch": [
+            {"op": "replace", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]},
+            {"op": "add", "path": "/metadata/annotations", "value": wanted},
+            *({"op": "add", "path": f"/spec/{key}", "value": value} for key, value in rules.items()),
+        ]})
+    return updates
+
+
 def openperouter_evpn_members(current: str | list | None, add: list | None = None, remove: list | None = None) -> list[str]:
     """The sorted ComputeInstance IDs after a bind or unbind.
 
@@ -678,6 +724,7 @@ class FilterModule:
                 openperouter_evpn_first_error,
                 openperouter_evpn_exclude_subnets,
                 openperouter_evpn_rules,
+                openperouter_evpn_rule_updates,
                 openperouter_evpn_members,
                 openperouter_evpn_policy_for,
             )

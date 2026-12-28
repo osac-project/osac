@@ -4,7 +4,8 @@
 #   openperouter_evpn             the checked input (openperouter_evpn_plan)
 #   openperouter_evpn_kubeconfig  every kubernetes.core call must name it;
 #                                 without it a call reaches the job pod's own cluster
-#   openperouter_evpn_namespace   the OSAC namespace on the task's cluster
+#   openperouter_evpn_namespace   the OSAC namespace on the task's cluster; the
+#                                 rules ConfigMap of a SecurityGroup task is in it
 - name: Check the task input
   ansible.builtin.set_fact:
     openperouter_evpn: "{{ osac_job_vars | osac.templates.openperouter_evpn_plan }}"
@@ -51,3 +52,9 @@
         The kubeconfig of cluster {{ openperouter_evpn.cluster_id }} does not authenticate as the
         service account osac-remote-access
       retryable: true
+
+- name: Place the rules ConfigMap in the OSAC namespace
+  when: "'ConfigMap' in (openperouter_evpn.objects | default({}))"
+  ansible.builtin.set_fact:
+    openperouter_evpn: >-
+      {{ openperouter_evpn | combine({'objects': {'ConfigMap': {'metadata': {'namespace': openperouter_evpn_namespace}}}}, recursive=True) }}

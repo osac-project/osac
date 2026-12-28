@@ -6,10 +6,10 @@ VirtualNetworks on network type `evpn`. OSAC runs each task through
 `osac_result` or `osac_error` with `set_stats`. See the
 [manager design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md).
 
-**Not usable yet.** The SecurityGroup and NetworkAttachment tasks check their
-input, their cluster and the prerequisites below, and then succeed without
-creating or removing anything. No registration selects the role, and none may
-until they have their bodies.
+**Not usable yet.** The NetworkAttachment tasks check their input, their cluster
+and the prerequisites below, and then succeed without creating or removing
+anything. No registration selects the role, and none may until they have their
+bodies.
 
 ## What a task creates
 
@@ -19,10 +19,11 @@ until they have their bodies.
 | Subnet | `L2VNI` `osac-sn-<ID>` in `openperouter-system` | The Subnet's gateway in that VRF and the OVS bridge `br-hs-<l2_vni>` |
 | | `NodeNetworkConfigurationPolicy` `osac-sn-<ID>` | Maps the physical network `osac-sn-<ID>` to the bridge |
 | | `ClusterUserDefinedNetwork` `osac-sn-<ID>` | Localnet network for the namespaces labelled `subnet.osac.openshift.io/<ID>`. With `dhcp: kubernetes` it assigns the addresses of `overlay_ipv4_cidrs` except the gateway; with `dhcp: none` it assigns none |
+| SecurityGroup | `ConfigMap` `osac-sg-<ID>` in the OSAC namespace on the cluster | `rules`, the `ingress` and `egress` of a MultiNetworkPolicy as canonical JSON, and `hash`, their SHA-256 |
 
 - **Create** checks every object before it writes one. A foreign object with the
   name, or an owned one that differs from the input, is a final error and is not
-  changed. Missing ownership metadata and the namespace selector are restored.
+  changed; only the rules of a SecurityGroup may differ. Missing ownership metadata and the namespace selector are restored.
   `create_subnet` also needs the VirtualNetwork's own `L3VNI`, and creates the
   policy only once the `NodeNetworkState` of every VM-capable node has the bridge,
   because NMState rejects a mapping to a missing bridge and soon gives up on it.
@@ -33,6 +34,18 @@ until they have their bodies.
   does not try again until an administrator deletes the policy. A VNI with
   `ValidationFailed` is final. OpenPERouter reports only failures, so a node that
   has not seen a VNI yet looks ready.
+- **`create_security_group`** is also the rule update. It replaces the `data` of
+  the ConfigMap, then the rules and the annotation `osac.openshift.io/rules-hash`
+  of every MultiNetworkPolicy that names the group as its owner, in all
+  namespaces. Attachments make those copies, so a group without one needs no
+  Subnet, network or VM. Their members and `policy-for` are kept: a copy that
+  changed since it was read is read and written again, up to five times. When a
+  copy fails, the others still get the new rules and the error is retryable. A
+  policy that names the group but belongs to another manager, tenant or
+  VirtualNetwork is a final error, and then no copy is written.
+- **`delete_security_group`** removes the copies, then the ConfigMap. A ConfigMap
+  of someone else with the name, or a policy as above, is a final error and
+  nothing is removed.
 - **`delete_subnet`** removes leftover namespace labels and MultiNetworkPolicies,
   the network, the mapping, the policy and the `L2VNI`, in that order, each after
   the one before is gone. Deleting a policy leaves its mapping on the nodes, so
@@ -79,6 +92,7 @@ An input OSAC never sends fails as final. Every task checks its identity:
 | `network_segment.type` is `evpn` | `create_subnet`; `apply_network_attachment` when the input has a segment |
 | `network_segment.l2_vni` is a VNI | `create_subnet` |
 | The Subnet's CIDR, `ipam.gateway_ipv4` and, for `dhcp: kubernetes`, `ipam.overlay_ipv4_cidrs`; the addresses outside them fit in 25 `excludeSubnets` entries | `create_subnet` |
+| Every rule is `tcp`, `udp` with a port range, or `all`, for an IPv4 CIDR; `icmp` is refused | `create_security_group` |
 | The VirtualNetwork has `status.l3Vni` | `create_virtual_network`, `create_subnet` |
 
 ## Tests

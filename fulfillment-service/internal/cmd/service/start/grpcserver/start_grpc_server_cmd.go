@@ -804,6 +804,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		validationInterceptor.StreamServer,
 		authnInterceptor.StreamServer,
 	}
+	var delegatedAudit grpc.UnaryServerInterceptor
 	if c.args.auditProducerEnabled {
 		auditKafkaConfig := *auditKafkaTool.Config()
 		auditKafkaConfig.Admin.Timeout = 10 * time.Second
@@ -825,6 +826,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		auditPublisher, err := audit.NewPublisher().
 			SetLogger(c.logger).
 			SetProducer(auditProducer).
+			SetRegisterer(metricsRegisterer).
 			SetAdmin(auditAdmin).
 			SetTopicPrefix(auditTopicPrefix).
 			SetQueueCapacity(1024).
@@ -845,6 +847,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			_ = auditAdmin.Close()
 			return fmt.Errorf("failed to create audit interceptors: %w", err)
 		}
+		delegatedAudit = auditInterceptor.OnBehalfUnaryServer
 		unaryInterceptors = append(unaryInterceptors, auditInterceptor.UnaryServer)
 		streamInterceptors = append(streamInterceptors, auditInterceptor.StreamServer)
 		shutdown.AddFunction("audit Kafka clients", 1, func(context.Context) error {
@@ -1238,10 +1241,16 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			Roles:          evaluator,
 			VMs:            resourceServers.PublicComputeInstancesServer,
 		}
-		delegatedServer := grpc.NewServer(grpc.ChainUnaryInterceptor(
+		chain := []grpc.UnaryServerInterceptor{
 			panicInterceptor.UnaryServer, metricsInterceptor.UnaryServer,
 			validationInterceptor.UnaryServer, txInterceptor.UnaryServer, authnInterceptor.UnaryServer,
-		))
+		}
+		if delegatedAudit != nil {
+			chain = append(chain, delegatedAudit)
+		} else {
+			c.logger.WarnContext(ctx, "Delegated VM reads enabled without audit delivery")
+		}
+		delegatedServer := grpc.NewServer(grpc.ChainUnaryInterceptor(chain...))
 		if err := delegation.RegisterReads(delegatedServer, backend); err != nil {
 			return err
 		}
@@ -1251,7 +1260,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			return fmt.Errorf("creating delegated listener: %w", err)
 		}
 		shutdown.AddGrpcServer("delegated", 0, delegatedServer)
-		c.logger.WarnContext(ctx, "Serving delegated VM reads without audit delivery", slog.String("address", delegatedListener.Addr().String()))
+		c.logger.InfoContext(ctx, "Serving delegated VM reads", slog.String("address", delegatedListener.Addr().String()))
 		go func() {
 			if err := delegatedServer.Serve(delegatedListener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 				c.logger.ErrorContext(ctx, "Delegated gRPC server failed", slog.Any("error", err))

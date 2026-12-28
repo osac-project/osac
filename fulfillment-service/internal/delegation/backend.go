@@ -24,6 +24,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -97,6 +98,7 @@ func (b *Backend) authorizedProjects(ctx context.Context, tenant, fullMethod str
 	if account == nil || !scope.Designated || len(scope.ProjectIDs) == 0 {
 		return nil, nil
 	}
+	audit.SetOnBehalfTarget(ctx, account.Tenant, account.ID)
 	if b.Roles == nil {
 		return nil, unavailable
 	}

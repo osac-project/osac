@@ -108,7 +108,11 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	}
 
 	var from strings.Builder
-	fmt.Fprintf(&from, ` from %s`, r.dao.table)
+	source := r.dao.table
+	if source == "audit_records" && !r.visibility.IsTotal() {
+		source = tenantAuditRecords
+	}
+	fmt.Fprintf(&from, ` from %s`, source)
 	if r.sql.filter.Len() > 0 {
 		from.WriteString(` where `)
 		from.WriteString(r.sql.filter.String())
@@ -235,6 +239,32 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	}
 	return
 }
+
+// Present a tenant-safe relation to BOTH the count and page queries, including
+// CEL expressions. A delegated event is never an ordinary row for the caller's
+// home tenant, even when that tenant is also the target. Only a verified target
+// gets the completion. Project a small allowlist rather than redacting the actor
+// after filtering or exposing identifying metadata from the stored record.
+const tenantAuditRecords = `(
+	select id, name, creation_timestamp, deletion_timestamp, finalizers, creator,
+	       tenant, project, description, labels, annotations, version, data
+	from audit_records
+	where not (coalesce(data->'actor', '{}'::jsonb) ?| array['on_behalf', 'onBehalf'])
+	union all
+	select id, id, creation_timestamp, deletion_timestamp, '{}'::text[], '',
+	       data #>> '{actor,on_behalf,target_tenant}', ''::ltree, null::text,
+	       '{}'::jsonb, '{}'::jsonb, version,
+	       jsonb_build_object(
+	           'request_id', data->'request_id',
+	           'event_timestamp', data->'event_timestamp',
+	           'source', data->'source',
+	           'action', data->'action',
+	           'outcome', data->'outcome',
+	           'actor', jsonb_build_object('category', 'Cloud Provider Admin'))
+	from audit_records
+	where data #>> '{actor,on_behalf,target_tenant}' <> ''
+	  and data->>'outcome' <> 'PENDING'
+) as audit_records`
 
 // ListResponse represents the result of a list operation.
 type ListResponse[O Object] struct {

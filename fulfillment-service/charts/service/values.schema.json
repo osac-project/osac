@@ -4,7 +4,7 @@
   "properties": {
     "delegation": {
       "type": "object",
-      "description": "Delegated public VM reads. Requires a trusted provider group. Audit delivery is not yet available.",
+      "description": "Delegated public VM reads. Requires a trusted provider group. Enable the audit producer and consumer for history.",
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": true, "description": "Allow delegation when configured and VMaaS is enabled." },

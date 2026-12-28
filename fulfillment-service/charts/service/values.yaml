@@ -106,7 +106,7 @@ externalHostname:
 internalHostname:
 
 # Active with VMaaS and a configured provider-only group from auth.issuerUrl.
-# Do not use a tenant-controlled group. Delegated audit delivery is not yet available.
+# Do not use a tenant-controlled group. Enable the audit producer and consumer for history.
 delegation:
   enabled: true
   providerGroup: ""

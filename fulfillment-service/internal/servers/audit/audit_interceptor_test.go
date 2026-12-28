@@ -167,6 +167,8 @@ func TestMethodSelection(t *testing.T) {
 		status codes.Code
 		want   bool
 	}{
+		{method: publicv1.ComputeInstances_List_FullMethodName, status: codes.OK, want: false},
+		{method: publicv1.ComputeInstances_Get_FullMethodName, status: codes.OK, want: false},
 		{method: "/osac.public.v1.Clusters/Get", status: codes.OK, want: false},
 		{method: "/osac.public.v1.Clusters/Get", status: codes.PermissionDenied, want: true},
 		{method: "/osac.public.v1.Secrets/Get", status: codes.OK, want: true},

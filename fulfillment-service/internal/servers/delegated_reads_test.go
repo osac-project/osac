@@ -26,9 +26,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IBM/sarama"
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -37,6 +39,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -44,18 +47,44 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	test "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	v1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+// Only Kafka is substituted. Exercise the actual non-blocking publisher,
+// serialized message, consumer, database, authorization and List API.
+type delegatedAuditBroker chan *sarama.ConsumerMessage
+
+func (b delegatedAuditBroker) Close() error { return nil }
+
+func (b delegatedAuditBroker) CreateTopic(string, *sarama.TopicDetail, bool) error { return nil }
+
+func (b delegatedAuditBroker) SendMessageContext(ctx context.Context, m *sarama.ProducerMessage) (int32, int64, error) {
+	data, err := m.Value.Encode()
+	if err != nil {
+		return 0, 0, err
+	}
+	select {
+	case b <- &sarama.ConsumerMessage{Topic: m.Topic, Value: data}:
+		return 0, 0, nil
+	case <-ctx.Done():
+		return 0, 0, ctx.Err()
+	}
+}
+
 var _ = Describe("Delegated VM access with PostgreSQL", func() {
 	const issuer = "https://provider.example"
 	const group = "/provider-staff"
 	const client = "interactive"
 	var (
+		broker         delegatedAuditBroker
+		publisher      *audit.AsyncPublisher
+		registry       *prometheus.Registry
 		account        string
 		management     *grpc.ClientConn
 		conn           grpc.ClientConnInterface
@@ -111,6 +140,7 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 			seedUser(sub, auth.SystemTenant, auth.CloudProviderAdminRole)
 		}
 		seedUser("reader", testTenant, "tenant-reader")
+		seedUser("local-auditor", testTenant, auth.TenantAdminRole)
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
 
@@ -130,7 +160,16 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		Expect(err).NotTo(HaveOccurred())
 		tx, err := database.NewTxInterceptor().SetLogger(logger).SetManager(tm).Build()
 		Expect(err).NotTo(HaveOccurred())
-		dedicated := grpc.NewServer(grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer))
+		broker = make(delegatedAuditBroker, 64)
+		registry = prometheus.NewRegistry()
+		publisher, err = audit.NewPublisher().SetLogger(logger).SetRegisterer(registry).
+			SetAdmin(broker).SetProducer(broker).SetQueueCapacity(32).
+			SetRetryDelay(time.Millisecond).SetRetryCap(time.Millisecond).SetDrainTimeout(2 * time.Second).Build()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(publisher.Close)
+		capture, err := audit.NewInterceptor().SetPublisher(publisher).Build()
+		Expect(err).NotTo(HaveOccurred())
+		dedicated := grpc.NewServer(grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer, capture.OnBehalfUnaryServer))
 		Expect(delegation.RegisterReads(dedicated, &delegation.Backend{ProviderIssuer: issuer, ProviderGroup: group, HumanClientID: client, VMs: vm, Roles: evaluator})).To(Succeed())
 		dial := func(server *grpc.Server) *grpc.ClientConn {
 			l := bufconn.Listen(1 << 20)
@@ -164,6 +203,9 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		cert := test.LocalhostCertificate()
 		ordinary := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})), grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer, authorize.UnaryServer))
 		v1.RegisterRoleBindingsServer(ordinary, grantServer)
+		history, err := NewAuditRecordsServer().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		v1.RegisterAuditRecordsServer(ordinary, history)
 		privateBindings, err := NewPrivateRoleBindingsServer().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).SetPermissionCatalog(cat).SetAttributionLogic(attribution).Build()
 		Expect(err).NotTo(HaveOccurred())
 		privatev1.RegisterRoleBindingsServer(ordinary, privateBindings)
@@ -203,7 +245,7 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		setup("first", "--role", "compute-instance-viewer")
 		setup("second")
 		setup("second")
-		grants, err := bindings.List(grantor, v1.RoleBindingsListRequest_builder{Filter: new(`this.metadata.tenant == "test-tenant" && this.metadata.name != "reader"`)}.Build())
+		grants, err := bindings.List(grantor, v1.RoleBindingsListRequest_builder{Filter: new(`this.metadata.tenant == "test-tenant" && this.metadata.name != "reader" && this.metadata.name != "local-auditor"`)}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(grants.GetTotal()).To(Equal(int32(3)))
 		var id, roleID string
@@ -454,6 +496,126 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 	})
 
+	persistAudit := func() {
+		GinkgoHelper()
+		Expect(publisher.Close()).To(Succeed())
+		writer, err := dao.NewGenericDAO[*privatev1.AuditRecord]().SetLogger(logger).
+			SetTenancyLogic(auditTenancyLogic{}).Build()
+		Expect(err).NotTo(HaveOccurred())
+		processor := auditPartitionProcessor{logger: logger, txManager: tm, topicPrefix: "osac.audit.", recordDAO: writer}
+		for len(broker) > 0 {
+			msg := <-broker
+			Expect(msg.Topic).To(Equal("osac.audit." + testTenant))
+			Expect(processor.process(ctx, msg)).To(Succeed())
+		}
+	}
+
+	history := func(caller context.Context, filter string, offset, limit int32) *v1.AuditRecordsListResponse {
+		GinkgoHelper()
+		response, err := v1.NewAuditRecordsClient(management).List(caller, v1.AuditRecordsListRequest_builder{
+			Filter: &filter, Offset: &offset, Limit: &limit,
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		return response
+	}
+
+	It("publishes one pair per call and filters only the caller's permitted view", func() {
+		_, viewerID := setupGrants()
+		for _, caller := range []context.Context{p, q} {
+			_, err := compute.List(caller, &v1.ComputeInstancesListRequest{})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		_, revokeErr := bindings.Delete(grantor, v1.RoleBindingsDeleteRequest_builder{Id: viewerID}.Build())
+		Expect(revokeErr).NotTo(HaveOccurred())
+		_, err := compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		md, _ := metadata.FromOutgoingContext(p)
+		md.Set(delegation.TargetKey, "unverified")
+		_, err = compute.List(metadata.NewOutgoingContext(ctx, md), &v1.ComputeInstancesListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		persistAudit()
+
+		platform := history(grantor, "", 0, 10)
+		Expect(platform.GetTotal()).To(Equal(int32(8)))
+		actors := map[string]string{}
+		completions := map[string]string{}
+		var unverified string
+		for _, item := range platform.GetItems() {
+			who := item.GetActor().GetOnBehalf()
+			Expect(who.GetIssuer()).To(Equal(issuer))
+			Expect(who.GetUsername()).To(Equal(who.GetSubject()))
+			if item.GetOutcome() == "PENDING" {
+				Expect(who.GetTargetTenant()).To(BeEmpty())
+				actors[item.GetRequestId()] = who.GetSubject()
+				continue
+			}
+			completions[item.GetRequestId()] = who.GetSubject()
+			if who.GetTargetTenant() == "" {
+				unverified = item.GetRequestId()
+				Expect(who.GetEffectiveAccountId()).To(BeEmpty())
+				continue
+			}
+			Expect(who.GetTargetTenant()).To(Equal(testTenant))
+			Expect(who.GetEffectiveAccountId()).To(Equal(account))
+		}
+		Expect(actors).To(HaveLen(4))
+		Expect(completions).To(Equal(actors))
+		Expect(unverified).NotTo(BeEmpty())
+		tenant := login("local-auditor", group)
+		const byPerson = `this.actor.on_behalf.subject == "second"`
+		Expect(history(grantor, byPerson, 0, 0).GetTotal()).To(Equal(int32(2)))
+		Expect(history(tenant, byPerson, 0, 0).GetTotal()).To(BeZero())
+		Expect(history(tenant, `this.request_id == "`+unverified+`"`, 0, 1).GetTotal()).To(BeZero())
+		page := history(tenant, `this.actor.category == "Cloud Provider Admin"`, 1, 1)
+		Expect(page.GetTotal()).To(Equal(int32(3)))
+		Expect(page.GetItems()).To(HaveLen(1))
+		local := history(tenant, "", 0, 10)
+		Expect(local.GetTotal()).To(Equal(int32(3)))
+		var outcomes []string
+		for _, item := range local.GetItems() {
+			Expect(completions).To(HaveKey(item.GetRequestId()))
+			Expect(item.GetActor().GetCategory()).To(Equal("Cloud Provider Admin"))
+			Expect(item.GetMetadata().GetCreator()).To(BeEmpty())
+			outcomes = append(outcomes, item.GetOutcome())
+		}
+		Expect(outcomes).To(ConsistOf("OK", "OK", "PermissionDenied"))
+		raw, err := protojson.Marshal(local)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).NotTo(Or(ContainSubstring(issuer), ContainSubstring(account), ContainSubstring("first"), ContainSubstring("second")))
+	})
+
+	It("preserves allowed and denied outcomes while the shared audit queue is full", func() {
+		_, viewerID := setupGrants()
+		// Stall the fake broker and fill the publisher. Make room for the
+		// bounded drain before cleanup, even if an assertion fails.
+		for len(broker) < cap(broker) {
+			broker <- nil
+		}
+		defer func() {
+			for range cap(broker) {
+				<-broker
+			}
+		}()
+		event := auditTestRecord("filler", testTenant)
+		for publisher.Enqueue(event) {
+		}
+		drops := func() float64 {
+			metrics, err := registry.Gather()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(metrics).To(HaveLen(1))
+			return metrics[0].GetMetric()[0].GetCounter().GetValue()
+		}
+		before := drops()
+		page, err := compute.List(p, &v1.ComputeInstancesListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(Equal(int32(1)))
+		_, revokeErr := bindings.Delete(grantor, v1.RoleBindingsDeleteRequest_builder{Id: viewerID}.Build())
+		Expect(revokeErr).NotTo(HaveOccurred())
+		_, err = compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(drops()).To(BeNumerically(">=", before+3))
+	})
+
 	It("switches targets with one credential and rechecks the provider capability on every request", func() {
 		setup("first", "--role", "compute-instance-viewer")
 		setup("second")
@@ -528,5 +690,12 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		_, err = testPool.Exec(ctx, `delete from role_capabilities where capability='impersonate'`)
 		Expect(err).NotTo(HaveOccurred())
 		check(p, "")
+		persistAudit()
+		const successfulGet = `this.action == "/osac.public.v1.ComputeInstances/Get" && this.outcome == "OK"`
+		items := history(grantor, successfulGet, 0, 10).GetItems()
+		Expect(items).To(HaveLen(1))
+		Expect(items[0].GetActor().GetOnBehalf().GetTargetTenant()).To(Equal(target))
+		// The provider's home tenant must not see an operation in tenant-b.
+		Expect(history(login("local-auditor", group), successfulGet, 0, 0).GetTotal()).To(BeZero())
 	})
 })

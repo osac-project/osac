@@ -112,6 +112,40 @@ var _ = Describe("AuditRecordsServer", func() {
 		),
 	)
 
+	It("projects only verified completions for a target outside the caller's home tenant", func() {
+		_, err := suiteTx.Exec(ctx, `insert into audit_records
+			(id, name, tenant, creator, data) values
+			('response', 'response', 'home', 'alice',
+			 '{"request_id":"pair","outcome":"OK","action":"List","actor":{"on_behalf":{
+			   "target_tenant":"target","subject":"alice","effective_account_id":"support-id"}}}'),
+			('request', 'request', 'home', 'alice',
+			 '{"request_id":"pair","outcome":"PENDING","actor":{"on_behalf":{"subject":"alice"}}}')`)
+		Expect(err).NotTo(HaveOccurred())
+		server, err := NewAuditRecordsServer().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		list := func(tenant, filter string) *publicv1.AuditRecordsListResponse {
+			GinkgoHelper()
+			caller := auth.ContextWithSubject(ctx, &auth.Subject{User: "reader", Tenant: tenant})
+			page, err := server.List(caller, publicv1.AuditRecordsListRequest_builder{Filter: &filter}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return page
+		}
+		const byRequest = `this.request_id == "pair"`
+		Expect(list("home", byRequest).GetTotal()).To(BeZero())
+		Expect(list("other", byRequest).GetTotal()).To(BeZero())
+		Expect(list("target", `this.metadata.creator == "alice"`).GetTotal()).To(BeZero())
+		Expect(list("target", `this.actor.on_behalf.effective_account_id == "support-id"`).GetTotal()).To(BeZero())
+		page := list("target", byRequest)
+		Expect(page.GetTotal()).To(Equal(int32(1)))
+		Expect(page.GetItems()).To(HaveLen(1))
+		item := page.GetItems()[0]
+		Expect(item.GetId()).To(Equal("response"))
+		Expect(item.GetMetadata().GetTenant()).To(Equal("target"))
+		Expect(item.GetMetadata().GetCreator()).To(BeEmpty())
+		Expect(item.GetActor().GetCategory()).To(Equal("Cloud Provider Admin"))
+		Expect(item.GetActor().GetOnBehalf()).To(BeNil())
+	})
+
 	It("preserves an authorized actor without exposing system targets or another tenant's records", func() {
 		record := &privatev1.AuditRecord{}
 		record.SetActor(&privatev1.AuditActor{Subject: &privatev1.AuditActor_User{

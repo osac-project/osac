@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/IBM/sarama"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -149,6 +150,15 @@ func TestPublisherRetriesFailedSend(t *testing.T) {
 	require.Len(t, producer.messages, 2)
 }
 
+func TestPublisherCountsOnlyFinalDeliveryFailures(t *testing.T) {
+	producer := &fakeAuditProducer{sendErrs: []error{errors.New("transient"), errors.New("failed")}}
+	publisher := buildTestPublisher(t, producer, &fakeAuditAdmin{}, 1, 1)
+	require.True(t, publisher.Enqueue(testAuditRecord("tenant-a")))
+	require.NoError(t, publisher.Close())
+	require.Len(t, producer.messages, 2)
+	require.Equal(t, 1.0, testutil.ToFloat64(publisher.dropped))
+}
+
 func TestPublisherQueueDropsWhenFull(t *testing.T) {
 	producer := &fakeAuditProducer{entered: make(chan struct{}, 1), release: make(chan struct{})}
 	admin := &fakeAuditAdmin{}
@@ -164,6 +174,7 @@ func TestPublisherQueueDropsWhenFull(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	require.True(t, publisher.Enqueue(testAuditRecord("tenant-full")))
 	require.False(t, publisher.Enqueue(testAuditRecord("tenant-full")))
+	require.Equal(t, 1.0, testutil.ToFloat64(publisher.dropped))
 	close(producer.release)
 	require.NoError(t, publisher.Close())
 	require.Len(t, producer.messages, 2)

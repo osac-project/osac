@@ -15,7 +15,7 @@ sys.path.insert(0, str(FIXTURES))
 
 from fake_nico import (  # noqa: E402
     API_PATH, BMI_API_VERSION, BMI_NAME, CLAIM_LABEL, MACHINE,
-    bare_metal_instance, claimed_machine, definition, expected_payload, run_provisioning, serve_nico,
+    bare_metal_instance, claimed_machine, definition, expected_payload, run_cleanup, run_provisioning, serve_nico,
 )
 
 GROUP, VERSION = BMI_API_VERSION.split("/")
@@ -169,3 +169,27 @@ def test_live_bmi_change_during_image_preparation_prevents_create(tmp_path, clus
         assert "still holds the Machine claim" in result.stdout
         assert len(nico.definitions) == 1
         assert instance_requests(nico) == []
+
+
+def test_cleanup_retains_the_claim_for_bmf_after_sanitization(tmp_path, cluster):
+    _, objects, namespace, environment = cluster
+    bmi = create_bmi(objects, namespace)
+    uid = bmi["metadata"]["uid"]
+    args = GROUP, VERSION, namespace, "baremetalinstances", BMI_NAME
+    objects.patch_namespaced_custom_object(*args, {"metadata": {"finalizers": ["osac.openshift.io/test-cleanup"]}})
+    try:
+        with serve_nico(tmp_path / "provider") as nico:
+            nico.machines = [claimed_machine(uid=uid)]
+            result = run_provisioning(tmp_path / "create", nico, resource=bmi, environment=environment)
+            assert result.returncode == 0, result.stdout
+            objects.delete_namespaced_custom_object(*args)
+            deleting = objects.get_namespaced_custom_object(*args)
+            nico.sanitize_states = ["Cleaning", "Ready"]
+            for name in ("delete", "repeat"):
+                result = run_cleanup(tmp_path / name, nico, resource=deleting, environment=environment)
+                assert result.returncode == 0, result.stdout
+                assert not nico.instances and not nico.definitions
+                assert nico.machines[0]["labels"] == {CLAIM_LABEL: uid}
+                assert objects.get_namespaced_custom_object(*args)["spec"]["externalHostID"] == MACHINE
+    finally:
+        objects.patch_namespaced_custom_object(*args, {"metadata": {"finalizers": []}})

@@ -2,6 +2,7 @@
 supported_host_classes:
   - metal3
   - openstack
+  - nico
 
 nico_os_sync_retries: 60
 nico_os_sync_delay: 5
@@ -13,6 +14,9 @@ nico_org: "{{ lookup('ansible.builtin.env', 'NVIDIA_NICO_ORG') }}"
 nico_api_root: >-
   {{ nico_api_url | regex_replace('/+$', '') }}/v2/org/{{ nico_org | urlencode | replace('/', '%2F') }}/nico
 nico_request_timeout: 65
+nico_os_definitions_url: "{{ nico_api_root }}/operating-system"
+nico_os_name: "osac-bmi-{{ bare_metal_instance.metadata.uid }}"
+nico_instance_url: "{{ nico_api_root }}/instance/{{ nico_instance_id | urlencode | replace('/', '%2F') }}"
 nico_transient_http_statuses: "{{ [-1, 429] + (range(500, 600) | list) }}"
 nico_headers:
   Authorization: "Bearer {{ nico_token_response.json.access_token }}"

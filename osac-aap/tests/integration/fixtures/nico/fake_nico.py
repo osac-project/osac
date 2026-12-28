@@ -30,6 +30,7 @@ TEMPLATE = "19c9a389-8dc3-4192-813d-df848a8d3067"
 TENANT = "4048601a-b0f1-4073-b425-1fd6fac2c666"
 IMAGE_URL = "https://images.example.test/os.qcow2"
 CHECKSUM = "abcd" * 16
+CREATE_ATTEMPT = "osac.openshift.io/nico-create-attempt"
 CLAIM_LABEL = "osac.openshift.io/bmi-uid"
 VPC = "8436a7c2-d12e-4b8f-bcb9-7bc993ae4eae"
 NAMESPACE = "nico-test"
@@ -38,7 +39,7 @@ BMI_API_VERSION = "osac.openshift.io/v1alpha1"
 
 
 def claimed_machine(machine_id=MACHINE, uid=BMI_UID):
-    return {"id": machine_id, "siteId": SITE, "labels": {CLAIM_LABEL: uid}}
+    return {"id": machine_id, "siteId": SITE, "labels": {CLAIM_LABEL: uid}, "status": "Ready"}
 
 
 def expected_payload(uid=BMI_UID):
@@ -132,6 +133,7 @@ class FakeNico:
         self.instances = {}
         self.instance_create_outcome = None
         self.instance_statuses = []
+        self.sanitize_states = []
         self.instance_lock = threading.Lock()
         self.withhold_instance_association = False
         self.before_os_create = None
@@ -148,6 +150,7 @@ class FakeNico:
         for machine in self.machines:
             if machine["id"] == allocation["machineId"]:
                 machine["instanceId"] = allocation["id"]
+                machine["status"] = "InUse"
 
     @property
     def writes(self):
@@ -180,6 +183,12 @@ class FakeNico:
                 return 503, {"message": self.error_detail}
             if self.instances and self.machine_recovery_failures:
                 return self.machine_recovery_failures.pop(0), {"message": self.error_detail}
+            for machine in self.machines:
+                allocation = self.instances.get(machine.get("instanceId"), {})
+                if self.sanitize_states and (not allocation or allocation["status"] == "Terminating"):
+                    machine["status"] = self.sanitize_states.pop(0)
+                    if machine["status"] in ("Cleaning", "Ready"):
+                        self.instances.pop(machine.pop("instanceId", None), None)
             return 200, self.machines
         if method == "GET" and path == f"{API_PATH}/ipxe-template":
             return 200, [template for site in query.get("siteId", self.templates) for template in self.templates.get(site, [])]
@@ -211,6 +220,13 @@ class FakeNico:
                 if self.instance_create_outcome == "conflict":
                     return 409, {"message": self.error_detail}
                 return 201, result
+        if method == "DELETE" and path.startswith(f"{API_PATH}/instance/"):
+            allocation = self.instances.get(path.rsplit("/", 1)[1])
+            if allocation is not None:
+                allocation["status"] = "Terminating"
+                if not self.sanitize_states:
+                    self.sanitize_states = ["Ready"]
+                return 202, {}
         if method == "GET" and path.startswith(f"{API_PATH}/instance/"):
             allocation = self.instances.get(path.rsplit("/", 1)[1])
             if allocation is not None:
@@ -255,6 +271,12 @@ class FakeNico:
             if self.fail_create == "after":
                 return 500, {"message": self.error_detail}
             return 201, result
+        if method == "DELETE" and path.startswith(f"{API_PATH}/operating-system/"):
+            assert all(m["status"] == "Ready" and not m.get("instanceId") for m in self.machines)
+            for item in self.definitions:
+                if item["id"] == path.rsplit("/", 1)[1]:
+                    self.definitions.remove(item)
+                    return 202, {}
         if method == "GET" and path.startswith(f"{API_PATH}/operating-system/"):
             resource_id = path.rsplit("/", 1)[1]
             for item in self.definitions:
@@ -420,6 +442,14 @@ def run_preparation(directory, nico, *, uid=BMI_UID, machine=MACHINE, params=Non
 def run_provisioning(directory, nico, *, resource=None, environment=None, readiness_timeout=10):
     return run_playbook(directory, nico, AAP / "playbook_osac_create_bare_metal_instance.yml", {
         "osac_job_vars": {"resource": bare_metal_instance() if resource is None else resource},
+        "nico_instance_ready_timeout": readiness_timeout,
+        "nico_instance_poll_interval": 1,
+    }, environment)
+
+
+def run_cleanup(directory, nico, *, resource=None, environment=None, readiness_timeout=15):
+    return run_playbook(directory, nico, AAP / "playbook_osac_delete_bare_metal_instance.yml", {
+        "osac_job_vars": {"resource": resource or bare_metal_instance()},
         "nico_instance_ready_timeout": readiness_timeout,
         "nico_instance_poll_interval": 1,
     }, environment)

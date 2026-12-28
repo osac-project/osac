@@ -1,0 +1,22 @@
+---
+- name: Observe NICo state within the deadline
+  when:
+    - not nico_poll_finished
+    - nico_remaining_seconds > 0
+  block:
+    - name: Wait before polling NICo again
+      ansible.builtin.wait_for:
+        timeout: "{{ [nico_instance_poll_interval | int, nico_remaining_seconds] | min }}"
+      when: nico_poll_attempt > 0
+
+    - name: Renew NICo credentials when the token is near expiry
+      ansible.builtin.include_tasks: start_nico_session.yaml
+      vars:
+        nico_token_request_timeout: "{{ [10, nico_remaining_seconds] | min }}"
+      when:
+        - nico_remaining_seconds > 0
+        - now(utc=true).timestamp() >= nico_token_renew_at
+
+    - name: Check the current NICo state
+      ansible.builtin.include_tasks: "{{ nico_state_check }}"
+      when: nico_remaining_seconds > 0

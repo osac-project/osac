@@ -1,15 +1,6 @@
 ---
-- name: Find Operating Systems matching the BMI name
-  ansible.builtin.include_tasks: read_nico_list.yaml
-  vars:
-    nico_list_url: "{{ nico_os_definitions_url }}?{{ {'query': nico_os_name} | urlencode }}"
-    nico_list_headers: "{{ nico_headers }}"
-    nico_list_timeout: "{{ nico_request_timeout }}"
-
-- name: Select Operating Systems with the exact BMI name
-  ansible.builtin.set_fact:
-    nico_os_matches: >-
-      {{ nico_list_items | selectattr('name', 'equalto', nico_os_name) | list }}
+- name: Read the BMI Operating System definitions
+  ansible.builtin.include_tasks: list_nico_operating_systems.yaml
 
 - name: Initialize the Operating System match
   ansible.builtin.set_fact:

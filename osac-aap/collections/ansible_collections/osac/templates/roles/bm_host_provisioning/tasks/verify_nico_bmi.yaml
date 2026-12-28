@@ -25,7 +25,7 @@
       - nico_live_bmi.metadata.uid == bare_metal_instance.metadata.uid
       - nico_live_bmi.metadata.name == bare_metal_instance.metadata.name
       - nico_live_bmi.metadata.namespace == bare_metal_instance.metadata.namespace
-      - not nico_live_bmi.metadata.deletionTimestamp | default(false, true)
+      - (nico_live_bmi.metadata.deletionTimestamp | default('', true) | length > 0) == (nico_deleting | default(false))
       - nico_live_bmi.spec.hostClass == 'nico'
       - nico_live_bmi.spec.externalHostID == bare_metal_instance.spec.externalHostID
       - nico_create_key not in nico_annotations or nico_create_attempt == bare_metal_instance.spec.externalHostID

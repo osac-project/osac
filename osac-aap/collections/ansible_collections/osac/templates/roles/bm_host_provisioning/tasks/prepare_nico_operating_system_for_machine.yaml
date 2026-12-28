@@ -2,9 +2,7 @@
 - name: Prepare the claimed Machine's Operating System
   no_log: true
   vars:
-    nico_os_definitions_url: "{{ nico_api_root }}/operating-system"
     nico_os_site_id: "{{ nico_machine.siteId }}"
-    nico_os_name: "osac-bmi-{{ bare_metal_instance.metadata.uid }}"
     nico_os_parameters:
       - name: image_url
         value: "{{ template_params.imageURL }}"

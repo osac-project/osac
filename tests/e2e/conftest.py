@@ -847,6 +847,21 @@ def ensure_jwt_users(
         (_tenant_user(tenant_b, "user"), tenant_b),
         (_tenant_user(tenant_b, "admin"), tenant_b),
     ]:
+        # The realm identity comes FIRST: the user reconciler links
+        # keycloak_user_id by a realm lookup when the Users/Create event
+        # fires, and a not-found lookup never requeues (live-verified:
+        # two lookups before the realm user existed, then silence
+        # forever). The historical fixed names worked only because the
+        # realm import pre-seeded them. Creating the identity up front
+        # restores that contract: idempotent when it already exists.
+        realm_user_id = ensure_realm_user(
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            username=username,
+            email=f"{username}@e2e.invalid",
+        )
+        set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=realm_user_id, password=jwt_password)
+
         with contextlib.suppress(subprocess.CalledProcessError):
             private_grpc.call(
                 service=f"{PRIVATE_API}.Users/Create",
@@ -857,18 +872,6 @@ def ensure_jwt_users(
                     }
                 },
             )
-
-        # Random tenant names have no pre-seeded realm user (the realm import
-        # seeds only the historical fixed names): create the identity and set
-        # the ROPC password the token factories log in with. Idempotent when
-        # the service's own provisioning won the race.
-        realm_user_id = ensure_realm_user(
-            keycloak_url=keycloak_url,
-            admin_token=admin_token,
-            username=username,
-            email=f"{username}@e2e.invalid",
-        )
-        set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=realm_user_id, password=jwt_password)
 
         # The realm identity above is what JWT login needs. The service's
         # keycloak_user_id status link is waited for only where it is

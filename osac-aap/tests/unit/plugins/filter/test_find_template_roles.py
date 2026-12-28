@@ -8,8 +8,10 @@ import find_template_roles as filter_plugin
 
 from find_template_roles import (
     AddOnOperatorTemplate,
+    BaseTemplate,
     ClusterTemplate,
     ClusterTemplateSpecDefaults,
+    ComputeInstanceTemplate,
     ComputeInstanceTemplateSpecDefaults,
     Collection,
     FilterModule,
@@ -179,6 +181,17 @@ def _roles_dir_path() -> Path:
         / "templates"
         / "roles"
     )
+
+
+def _builtin_templates(template_type: type[BaseTemplate]) -> list[BaseTemplate]:
+    return [
+        template
+        for template in Collection(
+            parent_path=_roles_dir_path().parents[2],
+            name="osac.templates",
+        ).templates()
+        if isinstance(template, template_type)
+    ]
 
 
 def pytest_generate_tests(metafunc):
@@ -435,26 +448,10 @@ class TestMetadataTemplateTypes:
         assert metadata.catalog_source_namespace == "openshift-marketplace"
 
     def test_cluster_spec_defaults_serialize_current_api_fields(self):
-        defaults = ClusterTemplateSpecDefaults.model_validate(
-            {
-                "ssh_key": {
-                    "name": "shared-ssh-key",
-                    "project": "system",
-                    "shared": True,
-                    "tenant": "shared",
-                },
-                "network": {
-                    "pod_cidr": "10.128.0.0/14",
-                    "service_cidr": "172.30.0.0/16",
-                },
-                "version": {"name": "4-22-0"},
-                "pull_secret_secret": {"name": "shared-pull-secret"},
-            }
-        )
-
-        dumped = defaults.model_dump(mode="json", exclude_none=True)
-
-        assert dumped == {
+        input_data = {
+            "pull_secret": "legacy-pull-secret",
+            "ssh_public_key": "legacy-ssh-public-key",
+            "release_image": "legacy-release-image",
             "ssh_key": {
                 "name": "shared-ssh-key",
                 "project": "system",
@@ -468,6 +465,16 @@ class TestMetadataTemplateTypes:
             "version": {"name": "4-22-0"},
             "pull_secret_secret": {"name": "shared-pull-secret"},
         }
+        expected = {
+            key: value
+            for key, value in input_data.items()
+            if key not in {"pull_secret", "ssh_public_key", "release_image"}
+        }
+
+        defaults = ClusterTemplateSpecDefaults.model_validate(input_data)
+        dumped = defaults.model_dump(mode="json", exclude_none=True)
+
+        assert dumped == expected
         assert "pull_secret" not in dumped
         assert "ssh_public_key" not in dumped
         assert "release_image" not in dumped
@@ -475,11 +482,7 @@ class TestMetadataTemplateTypes:
     def test_builtin_cluster_templates_publish_version_default(self):
         templates = {
             template.name: template
-            for template in Collection(
-                parent_path=_roles_dir_path().parents[2],
-                name="osac.templates",
-            ).templates()
-            if isinstance(template, ClusterTemplate)
+            for template in _builtin_templates(ClusterTemplate)
         }
         expected_parameters = {
             "ocp_small": [],
@@ -520,6 +523,55 @@ class TestMetadataTemplateTypes:
             ]
             assert parameter_names == expected_names
 
+    def test_cluster_filter_serializes_publish_payload(self, monkeypatch):
+        templates = _builtin_templates(ClusterTemplate)
+        monkeypatch.setattr(
+            filter_plugin,
+            "find_template_roles",
+            lambda requested: iter(templates),
+        )
+
+        payloads = FilterModule().filters()["find_cluster_template_roles"](
+            ["osac.templates"]
+        )
+
+        assert len(payloads) == 4
+        assert {payload["id"] for payload in payloads} == {
+            "osac.templates.ocp_small",
+            "osac.templates.ocp_ci_small",
+            "osac.templates.ocp_4_20_small_nico",
+            "osac.templates.ocp_4_20_ai_maas",
+        }
+        for payload in payloads:
+            assert payload["spec_defaults"] == {
+                "version": {"name": "4-22-0"}
+            }
+            assert "template_type" not in payload
+            assert "release_image" not in payload["spec_defaults"]
+
+    def test_compute_instance_filter_serializes_publish_payload(self, monkeypatch):
+        templates = _builtin_templates(ComputeInstanceTemplate)
+        assert len(templates) == 1
+        monkeypatch.setattr(
+            filter_plugin,
+            "find_template_roles",
+            lambda requested: iter(templates),
+        )
+
+        payloads = FilterModule().filters()["find_compute_instance_template_roles"](
+            ["osac.templates"]
+        )
+
+        assert len(payloads) == 1
+        assert payloads[0]["id"] == "osac.templates.ocp_virt_vm"
+        assert payloads[0]["spec_defaults"] == {
+            "boot_disk": {"size_gib": 10},
+            "run_strategy": "COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS",
+        }
+        assert [
+            parameter["name"] for parameter in payloads[0]["parameters"]
+        ] == ["exposed_ports", "guest_os_family"]
+
     def test_cluster_pull_secret_reference_serialization(self):
         defaults = ClusterTemplateSpecDefaults.model_validate(
             {"pull_secret_secret": {"name": "shared-pull-secret"}}
@@ -551,11 +603,7 @@ class TestMetadataTemplateTypes:
     def test_cluster_template_capabilities_are_published_from_role_metadata(self):
         templates = {
             template.name: template
-            for template in Collection(
-                parent_path=_roles_dir_path().parents[2],
-                name="osac.templates",
-            ).templates()
-            if isinstance(template, ClusterTemplate)
+            for template in _builtin_templates(ClusterTemplate)
         }
 
         capability = "supports_automatic_caas_endpoints"

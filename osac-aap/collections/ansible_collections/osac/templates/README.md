@@ -69,7 +69,7 @@ The template does not provide worker defaults.
 
 **Cluster credentials:**
 - `spec_defaults.pull_secret_secret`: Reference to a platform-managed pull Secret
-- `ssh_public_key`: SSH public key for node access
+- `spec_defaults.ssh_key`: Reference to a platform-managed SSH-key Secret
 
 ### VM Templates
 
@@ -136,7 +136,14 @@ validation, and lifecycle management.
    spec_defaults:
      pull_secret_secret:
        name: shared-pull-secret
-     release_image: "quay.io/openshift-release-dev/ocp-release:4.17.0-multi"
+     ssh_key:
+       name: shared-ssh-key
+       tenant: shared
+     network:
+       pod_cidr: 10.128.0.0/14
+       service_cidr: 172.30.0.0/16
+     version:
+       name: 4-22-0
 
    parameters:
      - name: my_param
@@ -145,6 +152,14 @@ validation, and lifecycle management.
        type: string
        required: true
    ```
+
+   All `spec_defaults` fields are optional. `pull_secret_secret` and `ssh_key`
+   are Secret references, not inline secret data. Use `version.name` to
+   reference `ClusterVersion.metadata.name`: for example, `4-22-0` refers to a
+   ClusterVersion whose `spec.version` is `4.22.0`. Use `version.id` instead
+   when you want to reference the ClusterVersion by its canonical API ID.
+   Fulfillment resolves the release image from the selected ClusterVersion, so
+   `release_image` is no longer part of the template contract.
 
 3. Implement provisioning tasks in `roles/my_cluster_template/tasks/install.yaml`.
 

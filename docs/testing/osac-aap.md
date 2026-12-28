@@ -164,7 +164,9 @@ ingress reservation or release task.
 
 `make test` measures `roles/netris`, `roles/cudn_evpn`,
 `roles/openperouter_evpn` and their five plugins.
-`make role-coverage` runs the focused Unit/Kind targets on its own cluster;
+`make role-coverage` runs the focused Unit/Kind targets on its own cluster.
+CI runs it next to `make test-unit` and `make test-integration` (everything
+else); together they are the tests of `make test`.
 `make role-coverage-report` prints the report. The callback and reporter in
 `tests/coverage/` check task execution, both outcomes of each `when`, entered
 `rescue` blocks, and asserted fail classification/message; plugins require

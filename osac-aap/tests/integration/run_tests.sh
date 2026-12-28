@@ -192,7 +192,17 @@ else
   echo "WARNING: could not create lease test pod; lease tests may fail"
 fi
 
+ROLE_COVERAGE_TARGETS=()
+if [ "${SKIP_ROLE_COVERAGE_TARGETS:-}" = "true" ]; then
+  # shellcheck source=osac-aap/tests/coverage/role_targets.sh
+  . "${SCRIPT_DIR}/../coverage/role_targets.sh"
+fi
+
 for role in "${ROLE_TESTS[@]}"; do
+  if [[ " ${ROLE_COVERAGE_TARGETS[*]} " == *" ${role} "* ]]; then
+    echo "Skipping role: $role (make role-coverage runs it)"
+    continue
+  fi
   echo "----------------------------------------"
   echo "Testing role: $role"
   echo "----------------------------------------"

@@ -295,7 +295,8 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 		return ctrl.Result{}, nil
 	}
 
-	if bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && r.ProvisioningProvider == nil {
+	needsProvisioning := bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate
+	if needsProvisioning && r.ProvisioningProvider == nil {
 		log.Error(nil, "Provisioning provider not configured", "templateID", bareMetalInstance.Spec.TemplateID)
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
 		if bareMetalInstance.IsStatusConditionTrue(v1alpha1.HostConditionAllocated) {
@@ -317,8 +318,7 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 	}
 
 	if bareMetalInstance.Spec.HostClass == "" {
-		if bareMetalInstance.Spec.ExternalHostID == "" && bareMetalInstance.Spec.TemplateID != "" &&
-			bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && !r.checkImage(bareMetalInstance) {
+		if bareMetalInstance.Spec.ExternalHostID == "" && needsProvisioning && !r.checkImage(bareMetalInstance) {
 			return ctrl.Result{}, nil
 		}
 		return r.reconcileInventory(ctx, bareMetalInstance)

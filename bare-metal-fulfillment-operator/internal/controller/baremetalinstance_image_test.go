@@ -127,6 +127,8 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			},
 			Entry("a valid http-url image with a SHA-256 checksum passes",
 				httpURLParams(), ""),
+			Entry("a declared first-boot format allows an SSH key",
+				strings.Replace(httpURLParams(), "{", "{\"sshPublicKey\":\"fixture\",\"imageFirstBoot\":{\"format\":\"cloud-config\"},", 1), ""),
 			Entry("empty template parameters are rejected",
 				"", "no disk image was resolved for the instance"),
 			Entry("a registry source is rejected even with a tenant-supplied checksum",
@@ -168,10 +170,10 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			mockK8sClient.statusUpdateFunc = func(_ context.Context, _ client.Object, _ ...client.SubResourceUpdateOption) error { return nil }
 		})
 
-		It("rejects an incompatible image before reserving a Machine", func() {
+		DescribeTable("rejects an incompatible image before reserving a Machine", func(params string) {
 			bareMetalInstance.Spec.ExternalHostID = ""
 			bareMetalInstance.Spec.HostClass = ""
-			bareMetalInstance.Spec.TemplateParameters = registryParamsWithTenantChecksum()
+			bareMetalInstance.Spec.TemplateParameters = params
 			mockInvClient.findFreeHostFunc = func(context.Context, map[string]string) (*inventory.Host, error) {
 				Fail("invalid images cannot consume a host")
 				return nil, nil
@@ -181,7 +183,12 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseFailed))
 			Expect(bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionProvisionTemplateComplete).Reason).
 				To(Equal(v1alpha1.HostConditionReasonUnsupportedDiskImage))
-		})
+			Expect(triggerCalls).To(BeZero())
+		},
+			Entry("registry image", registryParamsWithTenantChecksum()),
+			Entry("SSH key without a first-boot declaration",
+				strings.Replace(httpURLParams(), "{", "{\"sshPublicKey\":\"fixture\",", 1)),
+		)
 
 		It("keeps polling a running job after a direct edit to the image", func() {
 			bareMetalInstance.Spec.TemplateParameters = registryParamsWithTenantChecksum()
@@ -345,16 +352,7 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			Expect(bareMetalInstance.Status.Hardware).NotTo(BeNil())
 			Expect(bareMetalInstance.Status.Hardware.NICs).To(HaveLen(1))
 			Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseReady))
-			for _, ct := range []v1alpha1.BareMetalInstanceConditionType{
-				v1alpha1.HostConditionNetworkAttachmentsReady,
-				v1alpha1.HostConditionNetworkHandoffComplete,
-				v1alpha1.HostConditionIPDiscoveryComplete,
-			} {
-				condition := bareMetalInstance.GetStatusCondition(ct)
-				Expect(condition).NotTo(BeNil())
-				Expect(condition.Status).To(Equal(metav1.ConditionTrue))
-				Expect(condition.Reason).To(Equal(v1alpha1.HostConditionReasonProvisioningDisabled))
-			}
+			expectNetworkingProvisioningDisabledConditions(bareMetalInstance)
 			Expect(bareMetalInstance.Status.NetworkAttachmentStatuses).To(BeEmpty())
 		})
 	})

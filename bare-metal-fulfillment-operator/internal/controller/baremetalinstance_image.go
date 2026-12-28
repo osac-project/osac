@@ -80,5 +80,11 @@ func validateHTTPImageParameters(templateParameters string) error {
 	if !sha256Pattern.MatchString(checksum) {
 		return fmt.Errorf("the resolved image checksum is not a valid SHA-256 digest")
 	}
+	if _, hasKey := params["sshPublicKey"]; hasKey {
+		boot, _ := params["imageFirstBoot"].(map[string]any)
+		if format, _ := boot["format"].(string); format == "" {
+			return fmt.Errorf("the disk image needs a first-boot format to install an SSH key")
+		}
+	}
 	return nil
 }

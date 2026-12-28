@@ -47,6 +47,21 @@ def test_a_failure_reaches_only_the_reader_of_the_result() -> None:
             jobs.result("nat")
 
 
+def test_wait_ends_started_jobs_starts_none_and_raises_nothing() -> None:
+    go, ran = threading.Event(), []
+
+    def job() -> None:
+        assert go.wait(10)
+        ran.append("nat")
+        raise ValueError("wrong meter")
+
+    with BackgroundJobs({"nat": job, "eip": lambda: ran.append("eip")}) as jobs:
+        jobs.start("nat")
+        threading.Timer(0.2, go.set).start()
+        jobs.wait()
+        assert ran == ["nat"]
+
+
 def test_leaving_waits_for_a_job_whose_result_nobody_read(caplog: pytest.LogCaptureFixture) -> None:
     cleaned = threading.Event()
 

@@ -3,6 +3,7 @@ package driver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -467,32 +468,50 @@ func existingVolumeController(clusterID string, existing *fulfillment.VolumeInfo
 
 func TestCreateVolume_AlreadyExistsOwnerComparison(t *testing.T) {
 	tests := []struct {
-		name          string
-		configured    string
-		stored        string
-		wantAdopted   bool
-		wantInMessage []string
+		name                 string
+		clusterID            string
+		storedClusterOwner   string
+		storedComputeOwnerID string
+		vmDisk               bool // flag-less controller: supply PVC params + the CI annotation
+		wantAdopted          bool
+		wantInMessage        []string
 	}{
-		{name: "same owner adopts", configured: "cluster-a", stored: "cluster-a", wantAdopted: true},
-		{name: "different owner refused", configured: "cluster-a", stored: "cluster-b",
+		{name: "same cluster owner adopts", clusterID: "cluster-a", storedClusterOwner: "cluster-a", wantAdopted: true},
+		{name: "different cluster owner refused", clusterID: "cluster-a", storedClusterOwner: "cluster-b",
 			wantInMessage: []string{`"cluster-a"`, `"cluster-b"`}},
-		{name: "stored without owner refused when a cluster is configured", configured: "cluster-a", stored: "",
+		{name: "stored without owner refused when a cluster is configured", clusterID: "cluster-a",
 			wantInMessage: []string{`"cluster-a"`, `""`}},
-		{name: "stored owner refused when no cluster is configured", configured: "", stored: "cluster-b",
-			wantInMessage: []string{`""`, `"cluster-b"`}},
-		{name: "both without owner adopts", configured: "", stored: "", wantAdopted: true},
+		{name: "same compute instance owner adopts", vmDisk: true, storedComputeOwnerID: "ci-abc", wantAdopted: true},
+		{name: "different compute instance owner refused", vmDisk: true, storedComputeOwnerID: "ci-other",
+			wantInMessage: []string{`"ci-other"`, `"ci-abc"`}},
+		{name: "vm disk retry against ownerless record refused", vmDisk: true,
+			wantInMessage: []string{`""`, `"ci-abc"`}},
+		{name: "vm disk retry against cluster-owned record refused", vmDisk: true, storedClusterOwner: "cluster-b",
+			wantInMessage: []string{`"cluster-b"`}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			existing := availableVolume("existing-vol", "pvc-123")
-			existing.OwnerClusterID = tc.stored
-			cs := existingVolumeController(tc.configured, existing)
+			existing.OwnerClusterID = tc.storedClusterOwner
+			existing.OwnerComputeInstanceID = tc.storedComputeOwnerID
 
-			resp, err := cs.CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+			var cs *ControllerServer
+			if tc.vmDisk {
+				cs = existingVMVolumeController(existing)
+			} else {
+				cs = existingVolumeController(tc.clusterID, existing)
+			}
+
+			req := &csi.CreateVolumeRequest{
 				Name:               "pvc-123",
 				VolumeCapabilities: defaultCaps(),
 				Parameters:         map[string]string{"tier": "gold", "tenant": "my-tenant"},
-			})
+			}
+			if tc.vmDisk {
+				req = vmDiskRequest("pvc-123", true)
+			}
+
+			resp, err := cs.CreateVolume(context.Background(), req)
 			if tc.wantAdopted {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -510,6 +529,27 @@ func TestCreateVolume_AlreadyExistsOwnerComparison(t *testing.T) {
 			}
 		})
 	}
+}
+
+// existingVMVolumeController is existingVolumeController for a VMaaS-target
+// controller: flag-less, with a PVC reader carrying the ci-abc owner
+// annotation that the retry request also resolves.
+func existingVMVolumeController(existing *fulfillment.VolumeInfo) *ControllerServer {
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			return nil, status.Error(codes.AlreadyExists, "already exists")
+		},
+		listVolumesFn: func(_ context.Context, _ fulfillment.ListVolumesParams) ([]*fulfillment.VolumeInfo, error) {
+			return []*fulfillment.VolumeInfo{existing}, nil
+		},
+	}
+	cs := NewControllerServer(vc, proxy.NewManager(nil), nil, "", WithPVCAnnotations(
+		func(_ context.Context, _, _ string) (map[string]string, error) {
+			return map[string]string{"osac.openshift.io/compute-instance-id": "ci-abc"}, nil
+		}))
+	cs.pollInitialInterval = 1 * time.Millisecond
+	cs.pollMaxInterval = 5 * time.Millisecond
+	return cs
 }
 
 func TestCreateVolume_AlreadyExistsWithDifferentProject(t *testing.T) {
@@ -1573,4 +1613,203 @@ func TestControllerPublishVolume_RoutingErrors(t *testing.T) {
 		VolumeContext:    map[string]string{"osac.backend": "netapp", "osac.volume-id": "v", "osac.protocol": "nfs"},
 	})
 	assertCode(t, err, codes.NotFound)
+}
+
+// --- VM disk scope resolution (Part 3) ---
+
+// newVMTestController returns a controller that is neither cluster-owned nor
+// tenant-pinned — the configuration of a driver serving a VMaaS target — with
+// the given PVC annotation fake.
+func newVMTestController(vc fulfillment.VolumeClient, annotations map[string]string, readErr error) *ControllerServer {
+	cs := NewControllerServer(vc, proxy.NewManager(nil), nil, "", WithPVCAnnotations(
+		func(_ context.Context, _, _ string) (map[string]string, error) {
+			return annotations, readErr
+		}))
+	cs.pollInitialInterval = 1 * time.Millisecond
+	cs.pollMaxInterval = 5 * time.Millisecond
+	return cs
+}
+
+// vmDiskRequest builds a CreateVolume request carrying the PVC coordinates
+// the csi-provisioner sidecar injects.
+func vmDiskRequest(name string, withPVCParams bool) *csi.CreateVolumeRequest {
+	params := map[string]string{"tier": "gold", "tenant": "my-tenant"}
+	if withPVCParams {
+		params["csi.storage.k8s.io/pvc/name"] = name
+		params["csi.storage.k8s.io/pvc/namespace"] = "vm-ns"
+	}
+	return &csi.CreateVolumeRequest{
+		Name:               name,
+		VolumeCapabilities: defaultCaps(),
+		Parameters:         params,
+		CapacityRange:      &csi.CapacityRange{RequiredBytes: 1024},
+	}
+}
+
+func TestCreateVolume_VMResolvesOwnerAndProjectFromPVC(t *testing.T) {
+	var gotParams fulfillment.CreateVolumeParams
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, params fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			gotParams = params
+			return availableVolume("vol-vm", "pvc-vm"), nil
+		},
+	}
+	cs := newVMTestController(vc, map[string]string{
+		"osac.openshift.io/project":             "proj-a",
+		"osac.openshift.io/compute-instance-id": "ci-abc",
+	}, nil)
+
+	if _, err := cs.CreateVolume(context.Background(), vmDiskRequest("pvc-vm", true)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotParams.ComputeInstanceID != "ci-abc" {
+		t.Errorf("ComputeInstanceID = %q, want ci-abc", gotParams.ComputeInstanceID)
+	}
+	if gotParams.Project != "proj-a" {
+		t.Errorf("Project = %q, want proj-a (from the PVC annotation, not the class parameter)", gotParams.Project)
+	}
+	if gotParams.ClusterID != "" {
+		t.Errorf("ClusterID = %q, want empty on a VMaaS target", gotParams.ClusterID)
+	}
+	if gotParams.Tenant != "my-tenant" {
+		t.Errorf("Tenant = %q, want my-tenant (still from the class parameter)", gotParams.Tenant)
+	}
+}
+
+func TestCreateVolume_VMMissingProjectAnnotationMeansDefaultProject(t *testing.T) {
+	var gotParams fulfillment.CreateVolumeParams
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, params fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			gotParams = params
+			return availableVolume("vol-vm", "pvc-vm"), nil
+		},
+	}
+	cs := newVMTestController(vc, map[string]string{
+		"osac.openshift.io/compute-instance-id": "ci-abc",
+	}, nil)
+
+	if _, err := cs.CreateVolume(context.Background(), vmDiskRequest("pvc-vm", true)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotParams.Project != "" {
+		t.Errorf("Project = %q, want empty (absent annotation is the tenant default project)", gotParams.Project)
+	}
+}
+
+func TestCreateVolume_VMMissingComputeInstanceAnnotationFails(t *testing.T) {
+	created := false
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			created = true
+			return availableVolume("vol-vm", "pvc-vm"), nil
+		},
+	}
+	cs := newVMTestController(vc, map[string]string{
+		"osac.openshift.io/project": "proj-a",
+	}, nil)
+
+	_, err := cs.CreateVolume(context.Background(), vmDiskRequest("pvc-vm", true))
+	assertCode(t, err, codes.InvalidArgument)
+	if !strings.Contains(err.Error(), "osac.openshift.io/compute-instance-id") {
+		t.Errorf("error does not name the missing annotation: %v", err)
+	}
+	if !strings.Contains(err.Error(), "vm-ns/pvc-vm") {
+		t.Errorf("error does not name the PVC: %v", err)
+	}
+	if created {
+		t.Errorf("volume was created despite the missing owner annotation")
+	}
+}
+
+func TestCreateVolume_VMMissingPVCParametersFails(t *testing.T) {
+	created := false
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			created = true
+			return availableVolume("vol-vm", "pvc-vm"), nil
+		},
+	}
+	cs := newVMTestController(vc, nil, nil)
+
+	_, err := cs.CreateVolume(context.Background(), vmDiskRequest("pvc-vm", false))
+	assertCode(t, err, codes.InvalidArgument)
+	if !strings.Contains(err.Error(), "csi.storage.k8s.io/pvc/name") {
+		t.Errorf("error does not name the missing parameters: %v", err)
+	}
+	if created {
+		t.Errorf("volume was created without PVC coordinates")
+	}
+}
+
+func TestCreateVolume_VMPVCReadFailureIsRetryable(t *testing.T) {
+	created := false
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			created = true
+			return availableVolume("vol-vm", "pvc-vm"), nil
+		},
+	}
+	cs := newVMTestController(vc, nil, errors.New("apiserver down"))
+
+	_, err := cs.CreateVolume(context.Background(), vmDiskRequest("pvc-vm", true))
+	assertCode(t, err, codes.Unavailable)
+	if !strings.Contains(err.Error(), "vm-ns/pvc-vm") {
+		t.Errorf("error does not name the PVC: %v", err)
+	}
+	if created {
+		t.Errorf("volume was created despite the PVC read failure")
+	}
+}
+
+func TestCreateVolume_ClusterScopedSkipsPVCResolution(t *testing.T) {
+	// The cluster-scoped reader fails the test if it is ever called: the
+	// CaaS deployments have no PVC annotations to read, and in hubController
+	// mode no PVC-read RBAC at all.
+	reader := WithPVCAnnotations(func(_ context.Context, _, _ string) (map[string]string, error) {
+		t.Error("cluster-scoped controller must not read PVC annotations")
+		return nil, errors.New("unexpected PVC read")
+	})
+	var gotParams fulfillment.CreateVolumeParams
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, params fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			gotParams = params
+			return availableVolume("vol-c", "pvc-c"), nil
+		},
+	}
+	cs := NewControllerServer(vc, proxy.NewManager(nil), nil, "test-cluster", reader)
+	cs.pollInitialInterval = 1 * time.Millisecond
+	cs.pollMaxInterval = 5 * time.Millisecond
+
+	// No PVC parameters at all — exactly what a CaaS deployment receives.
+	if _, err := cs.CreateVolume(context.Background(), vmDiskRequest("pvc-c", false)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotParams.ComputeInstanceID != "" {
+		t.Errorf("ComputeInstanceID = %q, want empty in cluster-scoped mode", gotParams.ComputeInstanceID)
+	}
+	if gotParams.ClusterID != "test-cluster" {
+		t.Errorf("ClusterID = %q, want test-cluster", gotParams.ClusterID)
+	}
+}
+
+func TestCreateVolume_TenantPinnedSkipsPVCResolution(t *testing.T) {
+	reader := WithTenant("tenant-b")
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			return availableVolume("vol-t", "pvc-t"), nil
+		},
+	}
+	cs := NewControllerServer(vc, proxy.NewManager(nil), nil, "", reader)
+	cs.readPVCAnnotations = func(_ context.Context, _, _ string) (map[string]string, error) {
+		t.Error("tenant-pinned controller must not read PVC annotations")
+		return nil, errors.New("unexpected PVC read")
+	}
+	cs.pollInitialInterval = 1 * time.Millisecond
+	cs.pollMaxInterval = 5 * time.Millisecond
+
+	req := vmDiskRequest("pvc-t", false)
+	req.Parameters["tenant"] = "tenant-b"
+	if _, err := cs.CreateVolume(context.Background(), req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }

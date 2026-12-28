@@ -111,6 +111,65 @@ describe('vmMatchesListFilter', () => {
     ).toBe(false);
   });
 
+  it('matches instance type and disk image names containing brackets', () => {
+    const bracketVm: VmListFilterableItem = {
+      metadata: { name: 'bracket-vm' },
+      spec: {
+        instanceType: { name: 'standard [2]' },
+        diskImage: { name: 'Fedora [x86_64]' },
+      },
+      status: { state: ComputeInstanceState.RUNNING },
+    };
+    expect(
+      vmMatchesListFilter(
+        bracketVm,
+        buildVmListFilter(undefined, { diskImages: ['Fedora [x86_64]'] }),
+      ),
+    ).toBe(true);
+    expect(
+      vmMatchesListFilter(vm, buildVmListFilter(undefined, { diskImages: ['Fedora [x86_64]'] })),
+    ).toBe(false);
+    expect(
+      vmMatchesListFilter(
+        bracketVm,
+        buildVmListFilter(undefined, { diskImages: [], instanceTypes: ['standard [2]'] }),
+      ),
+    ).toBe(true);
+    expect(
+      vmMatchesListFilter(
+        vm,
+        buildVmListFilter(undefined, { diskImages: [], instanceTypes: ['standard [2]'] }),
+      ),
+    ).toBe(false);
+  });
+
+  it('matches predicate-shaped search text literally without imposing filters', () => {
+    const predicateVm: VmListFilterableItem = {
+      id: 'vm-audit',
+      metadata: { name: 'this.status.state in [999]' },
+      spec: { instanceType: { name: 'standard-2' }, diskImage: { name: 'fedora-41' } },
+      status: { state: ComputeInstanceState.RUNNING },
+    };
+    expect(
+      vmMatchesListFilter(
+        predicateVm,
+        buildVmListFilter(undefined, {
+          diskImages: [],
+          search: 'this.status.state in [999]',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      vmMatchesListFilter(
+        vm,
+        buildVmListFilter(undefined, {
+          diskImages: [],
+          search: 'this.status.state in [999]',
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it('requires every combined clause to match', () => {
     const filter = buildVmListFilter(undefined, {
       diskImages: ['fedora-41'],

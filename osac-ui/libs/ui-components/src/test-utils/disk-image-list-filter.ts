@@ -21,15 +21,24 @@ const diskImageFilterTermsFromCel = (filter: string | undefined): DiskImageListF
   }
 
   const searchMatch = filter.match(/this\.metadata\.name\.contains\("((?:\\.|[^"\\])*)"\)/);
-  const guestOsMatch = filter.match(/this\.spec\.guest_os_family == (\d+)/);
-  const architectures = [...filter.matchAll(/(\d+) in this\.spec\.architecture/g)].map((match) =>
+  // Predicates are parsed outside quoted literals: search text is quoted, so
+  // predicate-shaped names must match literally without adding filters.
+  const withoutSearchClauses = filter.replace(
+    /this\.metadata\.name\.contains\("(?:\\.|[^"\\])*"\)/g,
+    '',
+  );
+  const withoutLiterals = withoutSearchClauses.replace(/"(?:\\.|[^"\\])*"/g, '');
+  const guestOsMatch = withoutLiterals.match(/this\.spec\.guest_os_family == (\d+)/);
+  const architectures = [...withoutLiterals.matchAll(/(\d+) in this\.spec\.architecture/g)].map(
+    (match) => Number(match[1]),
+  );
+  const scopeMatch = withoutSearchClauses.match(
+    /this\.metadata\.tenant (==|!=) "((?:\\.|[^"\\])*)"/,
+  );
+  const lifecycles = [...withoutLiterals.matchAll(/this\.spec\.lifecycle == (\d+)/g)].map((match) =>
     Number(match[1]),
   );
-  const scopeMatch = filter.match(/this\.metadata\.tenant (==|!=) "((?:\\.|[^"\\])*)"/);
-  const lifecycles = [...filter.matchAll(/this\.spec\.lifecycle == (\d+)/g)].map((match) =>
-    Number(match[1]),
-  );
-  const excludedMatch = filter.match(/this\.spec\.lifecycle != (\d+)/);
+  const excludedMatch = withoutLiterals.match(/this\.spec\.lifecycle != (\d+)/);
 
   return {
     ...(searchMatch ? { search: unescapeCelStringLiteral(searchMatch[1]) } : {}),

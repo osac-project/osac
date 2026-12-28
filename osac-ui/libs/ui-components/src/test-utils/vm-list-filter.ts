@@ -24,9 +24,21 @@ const vmFilterTermsFromCel = (filter: string | undefined): VmListFilterTerms => 
   }
 
   const searchMatch = filter.match(/this\.metadata\.name\.contains\("((?:\\.|[^"\\])*)"\)/);
-  const powerStatesMatch = filter.match(/this\.status\.state in \[([^\]]*)\]/);
-  const instanceTypesMatch = filter.match(/this\.spec\.instance_type\.name in \[([^\]]*)\]/);
-  const diskImagesMatch = filter.match(/this\.spec\.disk_image\.name in \[([^\]]*)\]/);
+  // Predicates are parsed outside quoted literals: search text is quoted, so
+  // predicate-shaped names must match literally without adding filters, and
+  // quoted names may contain the ] that ends an in-list capture.
+  const withoutSearchClauses = filter.replace(
+    /this\.(?:metadata\.name|id)\.contains\("(?:\\.|[^"\\])*"\)/g,
+    '',
+  );
+  const withoutLiterals = withoutSearchClauses.replace(/"(?:\\.|[^"\\])*"/g, '');
+  const powerStatesMatch = withoutLiterals.match(/this\.status\.state in \[([^\]]*)\]/);
+  const instanceTypesMatch = withoutSearchClauses.match(
+    /this\.spec\.instance_type\.name in \[((?:"(?:\\.|[^"\\])*"|[^"\]])*)\]/,
+  );
+  const diskImagesMatch = withoutSearchClauses.match(
+    /this\.spec\.disk_image\.name in \[((?:"(?:\\.|[^"\\])*"|[^"\]])*)\]/,
+  );
 
   return {
     ...(searchMatch ? { search: unescapeCelStringLiteral(searchMatch[1]) } : {}),

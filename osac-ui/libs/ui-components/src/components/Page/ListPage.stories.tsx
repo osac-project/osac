@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { create } from '@bufbuild/protobuf';
+import { clone, create } from '@bufbuild/protobuf';
 import { Page } from '@patternfly/react-core';
 import type { Meta, StoryObj } from '@storybook/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,6 +12,8 @@ import {
   ComputeInstanceState,
   DiskImageLifecycle,
   DiskImageSchema,
+  DiskImagesDeleteResponseSchema,
+  DiskImagesUpdateResponseSchema,
   GuestOSFamily,
   InstanceTypeSchema,
   InstanceTypeState,
@@ -25,6 +27,7 @@ import { VmListPage } from '../../pages/tenant/VmListPage';
 import type { UserRole } from '../../shellTypes';
 import {
   type MockApiFixtures,
+  type MockTransportOverrides,
   createMockConnectTransport,
 } from '../../test-utils/createMockConnectTransport';
 import DiskImageListPage from '../DiskImage/DiskImageListPage';
@@ -175,6 +178,7 @@ const adminTenants = [
 
 interface StoryProvidersProps {
   fixtures: MockApiFixtures;
+  overrides?: MockTransportOverrides;
   role: UserRole;
   username: string;
   tenantId: string;
@@ -182,8 +186,15 @@ interface StoryProvidersProps {
 }
 
 /** Story harness: mocked API, session, toasts and the PatternFly Page frame. */
-const StoryProviders = ({ fixtures, role, username, tenantId, children }: StoryProvidersProps) => {
-  const [transport] = useState(() => createMockConnectTransport(fixtures));
+const StoryProviders = ({
+  fixtures,
+  overrides,
+  role,
+  username,
+  tenantId,
+  children,
+}: StoryProvidersProps) => {
+  const [transport] = useState(() => createMockConnectTransport(fixtures, overrides));
   const [queryClient] = useState(() => {
     const client = new QueryClient({
       defaultOptions: {
@@ -220,16 +231,45 @@ const VmListStory = () => (
   </StoryProviders>
 );
 
-const DiskImageListStory = () => (
-  <StoryProviders
-    role="admin"
-    username="admin"
-    tenantId="shared"
-    fixtures={{ diskImages: adminDiskImages, tenants: adminTenants }}
-  >
-    <DiskImageListPage />
-  </StoryProviders>
-);
+const DiskImageListStory = () => {
+  const [{ fixtures, overrides }] = useState(() => {
+    const images = adminDiskImages.map((image) => clone(DiskImageSchema, image));
+    return {
+      fixtures: { diskImages: images, tenants: adminTenants } satisfies MockApiFixtures,
+      overrides: {
+        onDiskImageUpdate: (req) => {
+          const image = images.find((item) => item.id === req.object?.id);
+          const lifecycle = req.object?.spec?.lifecycle;
+          // Lifecycle actions send a partial update, so only the transitioned
+          // lifecycle is applied; the stored image keeps every other field.
+          if (image?.spec && lifecycle !== undefined) {
+            image.spec.lifecycle = lifecycle;
+          }
+          return create(DiskImagesUpdateResponseSchema, { object: image ?? req.object });
+        },
+        onDiskImageDelete: (req) => {
+          const index = images.findIndex((item) => item.id === req.id);
+          if (index !== -1) {
+            images.splice(index, 1);
+          }
+          return create(DiskImagesDeleteResponseSchema);
+        },
+      } satisfies MockTransportOverrides,
+    };
+  });
+
+  return (
+    <StoryProviders
+      role="admin"
+      username="admin"
+      tenantId="shared"
+      fixtures={fixtures}
+      overrides={overrides}
+    >
+      <DiskImageListPage />
+    </StoryProviders>
+  );
+};
 
 const meta = {
   title: 'ListPage',

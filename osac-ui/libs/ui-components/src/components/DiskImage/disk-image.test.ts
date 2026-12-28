@@ -195,6 +195,62 @@ describe('diskImageMatchesListFilter', () => {
     ).toBe(true);
   });
 
+  it('matches predicate-shaped search text literally without imposing filters', () => {
+    const lifecycleItem: DiskImageListFilterableItem = {
+      metadata: { name: 'this.spec.lifecycle == 999', tenant: 'shared' },
+      spec: { lifecycle: DiskImageLifecycle.AVAILABLE },
+    };
+    expect(
+      diskImageMatchesListFilter(
+        lifecycleItem,
+        diskImageListRequestFilter({ search: 'this.spec.lifecycle == 999' }),
+      ),
+    ).toBe(true);
+
+    const guestOsItem: DiskImageListFilterableItem = {
+      metadata: { name: 'this.spec.guest_os_family == 999', tenant: 'shared' },
+      spec: {
+        guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+        lifecycle: DiskImageLifecycle.AVAILABLE,
+      },
+    };
+    expect(
+      diskImageMatchesListFilter(
+        guestOsItem,
+        diskImageListRequestFilter({ search: 'this.spec.guest_os_family == 999' }),
+      ),
+    ).toBe(true);
+
+    const architectureItem: DiskImageListFilterableItem = {
+      metadata: { name: '999 in this.spec.architecture', tenant: 'shared' },
+      spec: { architecture: [Architecture.AMD64], lifecycle: DiskImageLifecycle.AVAILABLE },
+    };
+    expect(
+      diskImageMatchesListFilter(
+        architectureItem,
+        diskImageListRequestFilter({ search: '999 in this.spec.architecture' }),
+      ),
+    ).toBe(true);
+
+    const scopeItem: DiskImageListFilterableItem = {
+      metadata: { name: 'this.metadata.tenant == "shared"', tenant: 'shared' },
+      spec: { lifecycle: DiskImageLifecycle.AVAILABLE },
+    };
+    expect(
+      diskImageMatchesListFilter(
+        scopeItem,
+        diskImageListRequestFilter({ search: 'this.metadata.tenant == "shared"' }),
+      ),
+    ).toBe(true);
+
+    expect(
+      diskImageMatchesListFilter(
+        item,
+        diskImageListRequestFilter({ search: 'this.spec.lifecycle == 999' }),
+      ),
+    ).toBe(false);
+  });
+
   it('applies the default obsolete exclusion', () => {
     expect(diskImageMatchesListFilter(item, diskImageListRequestFilter({}))).toBe(true);
     const obsoleteItem = {

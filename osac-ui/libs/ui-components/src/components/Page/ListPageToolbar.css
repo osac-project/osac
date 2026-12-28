@@ -6,3 +6,14 @@
   flex-wrap: wrap;
   gap: var(--pf-t--global--spacer--md);
 }
+
+/* A long unbroken token pasted into a filter (a huge search term) grows the
+   applied-filter label without bound and pushes its own remove control
+   off-screen. PF v6 renders toolbar filter labels as .pf-v6-c-label whose
+   text is already nowrap+ellipsis but max-width:100% of an uncapped parent —
+   cap the label and the truncation chain holds. Found by the ui-qa GREEN run
+   (long-text-search-filter-chip); the first fix targeted .pf-v6-c-chip__text,
+   which PF v6 does not render here — measured, then corrected. */
+.list-page-toolbar .pf-v6-c-label {
+  max-width: 40ch;
+}

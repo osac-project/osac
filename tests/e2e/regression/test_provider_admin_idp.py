@@ -2,6 +2,8 @@
 
 The fixture registers a unique email domain on the system tenant and removes it
 during teardown. Run serially on a qualification hub with a system grantor.
+Set OSAC_PROVIDER_GRANTOR_CONFIG to the CLI configuration directory for a signed-in
+system grantor. Shared tenant setup continues to use its normal credentials.
 Keycloak HTTPS uses the configured CA bundle or the public CA from the installation.
 """
 
@@ -266,18 +268,40 @@ def _set_test_domain(client: GRPCClient, tenant_id: str, domain: str, *, add: bo
 
 
 @pytest.fixture
+def system_grantor(grpc: GRPCClient) -> GRPCClient:
+    """Use the selected grantor session for system operations on this hub."""
+    __tracebackhide__ = True
+    config_dir = os.getenv("OSAC_PROVIDER_GRANTOR_CONFIG")
+    if not config_dir:
+        return grpc
+    settings = json.loads((Path(config_dir) / "config.json").read_text())
+    address = settings.get("address", "")
+    endpoint = urlsplit(address if "://" in address else f"https://{address}")
+    target = urlsplit(f"//{grpc.address}")
+    if (
+        settings.get("private")
+        or endpoint.scheme != "https"
+        or (endpoint.hostname, endpoint.port or 443) != (target.hostname, target.port or 443)
+    ):
+        pytest.fail("The grantor CLI profile must use the qualification hub's public HTTPS endpoint")
+    return GRPCClient(
+        address=grpc.address, token_factory=lambda: run("osac", "--config", config_dir, "get", "token"), token_ttl=0.0
+    )
+
+
+@pytest.fixture
 def provider_realm(
     keycloak_url: str,
     keycloak_realm: str,
     keycloak_admin_password: str,
-    grpc: GRPCClient,
+    system_grantor: GRPCClient,
     private_grpc: GRPCClient,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[ProviderRealm]:
     __tracebackhide__ = True
     for service in ("IdentityProviders", "RoleBindings"):
-        if not _allowed_in_system(grpc, service, "Create"):
+        if not _allowed_in_system(system_grantor, service, "Create"):
             pytest.fail(f"The qualification grantor lacks {service}/Create in the system tenant")
     domain = f"qe-{uuid4().hex}.example.test"
     tenant = private_grpc.get_tenant_by_name(name="system")
@@ -387,7 +411,7 @@ def provider_realm(
             raise RuntimeError("Failed to create the fixture-owned OIDC client Secret") from None
         cleanup.callback(_delete_object, private_grpc, PRIVATE_API, WaitResourceKind.SECRET, secret_id)
         oidc = f"{realm.issuer}/protocol/openid-connect"
-        provider_id = grpc.create_resource(
+        provider_id = system_grantor.create_resource(
             "IdentityProvider",
             data={
                 "object": {
@@ -406,8 +430,10 @@ def provider_realm(
                 }
             },
         )
-        cleanup.callback(_delete_object, grpc, PUBLIC_API, WaitResourceKind.IDENTITY_PROVIDER, provider_id)
-        status = _ready(grpc, WaitResourceKind.IDENTITY_PROVIDER, provider_id, "phase", "IDENTITY_PROVIDER_PHASE_READY")
+        cleanup.callback(_delete_object, system_grantor, PUBLIC_API, WaitResourceKind.IDENTITY_PROVIDER, provider_id)
+        status = _ready(
+            system_grantor, WaitResourceKind.IDENTITY_PROVIDER, provider_id, "phase", "IDENTITY_PROVIDER_PHASE_READY"
+        )
         if not status.get("message", "").endswith(f"alias: {expected_alias}"):
             pytest.fail("Ready IdentityProvider did not report the registered callback alias")
         realm.alias = expected_alias
@@ -439,7 +465,7 @@ def provider_realm(
 
 
 def test_provider_user_gains_admin_access_after_role_assignment(
-    provider_realm: ProviderRealm, grpc: GRPCClient, private_grpc: GRPCClient, keycloak_client_id: str
+    provider_realm: ProviderRealm, system_grantor: GRPCClient, private_grpc: GRPCClient, keycloak_client_id: str
 ) -> None:
     __tracebackhide__ = True
     realm = provider_realm
@@ -452,7 +478,7 @@ def test_provider_user_gains_admin_access_after_role_assignment(
         username = claims.get("preferred_username") or claims.get("username")
         if username != realm.name or "system" not in claims.get("organization", {}):
             pytest.fail("Brokered login did not establish the expected system identity")
-        return GRPCClient(address=grpc.address, token=token), claims
+        return GRPCClient(address=system_grantor.address, token=token), claims
 
     user, claims = sign_in()
     if "cloud-provider-admin" in claims.get("realm_access", {}).get("roles", []):
@@ -482,7 +508,7 @@ def test_provider_user_gains_admin_access_after_role_assignment(
             resource_kind=WaitResourceKind.USER,
             resource_id=user_id,
         )
-        binding_id = grpc.create_resource(
+        binding_id = system_grantor.create_resource(
             "RoleBinding",
             data={
                 "object": {
@@ -491,8 +517,8 @@ def test_provider_user_gains_admin_access_after_role_assignment(
                 }
             },
         )
-        cleanup.callback(_delete_object, grpc, PUBLIC_API, WaitResourceKind.ROLE_BINDING, binding_id)
-        _ready(grpc, WaitResourceKind.ROLE_BINDING, binding_id, "state", "ROLE_BINDING_STATE_READY")
+        cleanup.callback(_delete_object, system_grantor, PUBLIC_API, WaitResourceKind.ROLE_BINDING, binding_id)
+        _ready(system_grantor, WaitResourceKind.ROLE_BINDING, binding_id, "state", "ROLE_BINDING_STATE_READY")
         promoted, fresh = sign_in()
         assert claims["sub"] == fresh["sub"], "Expected the same broker subject on the second login"
         assert "cloud-provider-admin" in fresh["realm_access"]["roles"], "Fresh session is missing the assigned role"

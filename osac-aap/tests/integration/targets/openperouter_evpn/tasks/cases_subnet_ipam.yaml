@@ -1,0 +1,37 @@
+---
+# The addresses OVN-Kubernetes may assign follow the Subnet's layout. The static
+# Subnet is in cases_subnet.yaml.
+- name: Create a Subnet with half of it for VMs, and one with a scattered layout
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _scattered: "{{ range(0, 200, 8) | map('regex_replace', '^(.+)$', '10.0.1.\\1/30') | list }}"
+    ope_batch:
+      - label: sn7-half
+        expect: success
+        job: >-
+          {{ ope_jobs.create_subnet | combine(ope_sn.sn7) | combine({'ipam': {
+               'gateway_ipv4': '10.0.1.1', 'overlay_ipv4_cidrs': ['10.0.1.0/25'], 'physical_ipv4_cidrs': ['10.0.1.128/26'],
+               'lb_vip_ipv4_cidrs': ['10.0.1.192/26']}}) }}
+      - label: sn8-scattered
+        expect: final
+        search: excludeSubnets entries; OVN-Kubernetes allows at most 25
+        job: >-
+          {{ ope_jobs.create_subnet | combine(ope_sn.sn8) | combine({'ipam': {
+               'gateway_ipv4': '10.0.1.1', 'overlay_ipv4_cidrs': _scattered}}) }}
+
+- name: Read the objects
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Check the network, and that nobody touched an IPAMClaim
+  vars:
+    _localnet: "{{ (ope_objects | selectattr('kind', 'equalto', 'ClusterUserDefinedNetwork')
+                    | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn7) | first).spec.network.localnet }}"
+  ansible.builtin.assert:
+    that:
+      - "_localnet.ipam == {'mode': 'Enabled', 'lifecycle': 'Persistent'}"
+      - _localnet.subnets == ['10.0.1.0/24']
+      - _localnet.excludeSubnets == ['10.0.1.1/32', '10.0.1.128/25']
+      - ope_objects | map(attribute='metadata.name') | select('equalto', 'osac-sn-' ~ ope_id.sn8) | length == 0
+      - ope_calls | map('last') | select('search', 'ipamclaims') | length == 0
+    fail_msg: "localnet: {{ _localnet }}"
+    quiet: true

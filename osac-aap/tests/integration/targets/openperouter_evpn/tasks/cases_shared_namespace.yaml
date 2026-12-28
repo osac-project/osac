@@ -1,0 +1,57 @@
+---
+# A secondary interface's objects live in the namespace cudn_evpn created. The
+# target can run cudn_evpn's real tasks, and its NetworkAttachmentDefinition
+# controller follows the namespace label of a Subnet.
+- name: Name the namespace and network
+  ansible.builtin.set_fact:
+    ope_vm_namespace: "osac-vn-{{ ope_id.primary_vn }}"
+    ope_network: "osac-sn-{{ ope_id.subnet }}"
+
+- name: Create the VTEP cudn_evpn needs
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: k8s.ovn.org/v1
+      kind: VTEP
+      metadata: {name: tenant-vtep}
+      status: {conditions: [{type: Accepted, status: "True", reason: Allocated}]}
+
+- name: Create the primary VirtualNetwork with cudn_evpn
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: cudn-evpn-vn
+        expect: success
+        env: {K8S_AUTH_KUBECONFIG: "{{ sft.root }}/clusters/{{ ope_cluster }}"}
+        job: >-
+          {{ ope_jobs.create_virtual_network | combine({
+               'manager': {'name': 'cudn_evpn', 'type': 'kubernetes', 'ansible_role': 'osac.templates.cudn_evpn'},
+               'resource': ope_vn | combine({'id': ope_id.primary_vn})}) }}
+
+- name: Create a Subnet's network that selects the Subnet's label
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: k8s.ovn.org/v1
+      kind: ClusterUserDefinedNetwork
+      metadata: {name: "{{ ope_network }}"}
+      spec: {namespaceSelector: {matchLabels: "{{ {'subnet.osac.openshift.io/' ~ ope_id.subnet: 'true'} }}"}}
+
+- name: Start the NetworkAttachmentDefinition controller
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ (playbook_dir ~ '/../files/nad_controller.py') | realpath }}"
+      - --kubeconfig
+      - "{{ sft.root }}/remote-access"
+  async: 3600
+  poll: 0
+  changed_when: false
+
+- name: Follow the namespace label
+  ansible.builtin.include_tasks: nad_follows_label.yaml
+  loop:
+    - {value: "true", nads: ["{{ ope_network }}"]}
+    - {value: null, nads: []}
+  loop_control:
+    loop_var: ope_step

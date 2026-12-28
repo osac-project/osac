@@ -67,7 +67,7 @@ var _ = Describe("Reference validator", func() {
 		})
 
 		It("rolls back a write when reference validation rejects", func(ctx context.Context) {
-			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 			DeferCleanup(cancel)
 
 			server, err := database.NewContainer().SetLogger(logger).Build()

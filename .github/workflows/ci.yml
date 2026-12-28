@@ -34,6 +34,11 @@ concurrency:
 permissions:
   contents: read
 
+# Only this pull request or queue entry could read a cache saved here, and such
+# copies push the caches of main out of the repository's limit. Jobs restore the
+# caches that the push and scheduled runs save on main.
+cache-mode: read
+
 jobs:
   plan:
     name: Plan

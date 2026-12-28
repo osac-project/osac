@@ -1258,11 +1258,17 @@ func (p *EventPublisher) prepareChange(ctx context.Context, tx pgx.Tx, change *e
 	return preparedChange{change: change, event: event, err: err}
 }
 
-// redactEvent removes from the event secrets that should not be written to Kafka.
+// redactEvent removes secrets and computed values that should not be written
+// to Kafka.
 func (p *EventPublisher) redactEvent(event *privatev1.Event) {
 	switch {
 	case event.HasSecret():
 		event.GetSecret().SetData(nil)
+	case event.HasTenant():
+		status := event.GetTenant().GetStatus()
+		if status != nil {
+			status.SetOnboarded(false)
+		}
 	case event.HasHub():
 		spec := event.GetHub().GetSpec()
 		if spec != nil {

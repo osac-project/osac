@@ -111,14 +111,17 @@ func (s *PrivateDocumentsServer) Get(ctx context.Context,
 func (s *PrivateDocumentsServer) Create(ctx context.Context,
 	request *privatev1.DocumentsCreateRequest) (*privatev1.DocumentsCreateResponse, error) {
 	var response *privatev1.DocumentsCreateResponse
-	err := s.generic.Create(ctx, request, &response)
+	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, prepareDocumentCandidate)
 	return response, err
 }
 
 func (s *PrivateDocumentsServer) Update(ctx context.Context,
 	request *privatev1.DocumentsUpdateRequest) (*privatev1.DocumentsUpdateResponse, error) {
 	var response *privatev1.DocumentsUpdateResponse
-	err := s.generic.Update(ctx, request, &response)
+	if err := normalizeDocumentUpdateRequest(request); err != nil {
+		return nil, err
+	}
+	err := s.generic.UpdateWithCandidatePreparation(ctx, request, &response, prepareDocumentCandidate)
 	return response, err
 }
 

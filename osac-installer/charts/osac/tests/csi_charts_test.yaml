@@ -67,3 +67,39 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "csiCharts"
+
+  - it: leaves out the csi-driver image by default
+    documentSelector: *storageConfigMap
+    asserts:
+      - notExists:
+          path: data.OSAC_CSI_DRIVER_IMAGE_REPOSITORY
+      - notExists:
+          path: data.OSAC_CSI_DRIVER_IMAGE_TAG
+
+  - it: gives both workers a csi-driver image override
+    set:
+      aap.csiCharts.driver.image.repository: localhost/component-7-pr
+      aap.csiCharts.driver.image.tag: "51497850584"
+      aap.csiCharts.driver.image.pullPolicy: IfNotPresent
+    asserts:
+      - equal:
+          path: data.OSAC_CSI_DRIVER_IMAGE_REPOSITORY
+          value: localhost/component-7-pr
+        documentSelector: *storageConfigMap
+      - equal:
+          path: data.OSAC_CSI_DRIVER_IMAGE_TAG
+          value: "51497850584"
+        documentSelector: *storageConfigMap
+      - equal:
+          path: data.OSAC_CSI_DRIVER_IMAGE_PULL_POLICY
+          value: IfNotPresent
+        documentSelector:
+          path: $[?(@.kind == "ConfigMap")].metadata.name
+          value: cluster-fulfillment-ig
+
+  - it: rejects an unknown csi-driver pull policy
+    set:
+      aap.csiCharts.driver.image.pullPolicy: Sometimes
+    asserts:
+      - failedTemplate:
+          errorPattern: "pullPolicy"

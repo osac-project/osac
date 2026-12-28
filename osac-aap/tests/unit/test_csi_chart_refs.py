@@ -89,3 +89,10 @@ def test_csi_driver_install_keeps_a_registry_override(tmp_path):
     value = resolve(tmp_path, "service/roles/csi_driver_install", "csi_driver_install_chart_ref", {},
                     extra={"csi_driver_install_chart_registry": "oci://localhost:5000/charts"})
     assert value == "oci://localhost:5000/charts/csi-driver"
+
+
+def test_csi_driver_install_image_leaves_out_empty_fields(tmp_path):
+    value = resolve(tmp_path, "service/roles/csi_driver_install", "csi_driver_install_image",
+                    {"OSAC_CSI_DRIVER_IMAGE_TAG": "sha-abc1234"})
+    assert value == {"tag": "sha-abc1234"}
+    assert resolve(tmp_path, "service/roles/csi_driver_install", "csi_driver_install_image", {}) == {}

@@ -276,9 +276,11 @@ var _ = Describe("Client conflict handling", func() {
 		serve := func(roleStatus int, roleBody string, mappingStatus int, mappingBody string) {
 			respond := func(status int, body string) http.HandlerFunc {
 				return func(w http.ResponseWriter, _ *http.Request) {
+					defer GinkgoRecover()
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(status)
-					_, _ = w.Write([]byte(body))
+					_, err := w.Write([]byte(body))
+					Expect(err).ToNot(HaveOccurred())
 				}
 			}
 			mux.HandleFunc("GET /admin/realms/osac/roles/my-role", respond(roleStatus, roleBody))

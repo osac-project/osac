@@ -8,7 +8,8 @@ from the OSAC installer. Before installing the `osac` Helm chart, prepare
 the broker access, credentials, and certificate trust described here, then
 continue with the [customer install guide](customer-install-guide.md).
 
-This guide covers the current chart's `service.kafka.connection` settings.
+This guide covers the current chart's `service.kafka.connection` settings
+and the separate [audit connections](#audit-logging).
 Check that your selected OSAC chart release provides them. The
 [Strimzi example](#example-using-strimzi) shows how to prepare an existing
 operator-managed Kafka cluster. Metering is always deployed, so also
@@ -162,7 +163,8 @@ service:
 `brokers`, `user`, and `password` are the three required connection
 parameters. The `key` fields identify data in the ConfigMap or Secret;
 `param` maps each key to the OSAC parameter. The same connection settings
-are supplied to the Fulfillment Service components that need Kafka.
+are supplied to the Fulfillment Service components that use event topics.
+Audit publication and consumption require separate connections below.
 
 Metering brings its own Kafka user and topics; add the settings and
 prerequisites from [Metering](#metering) alongside this base example.
@@ -291,6 +293,62 @@ The copied password is not synchronized automatically. After a Strimzi
 password rotation, repeat the copy and restart the affected OSAC deployments
 as described below. Refresh the combined CA bundle when the listener CA
 rotates.
+
+## Audit logging
+
+The platform chart enables audit publication and consumption by default.
+With `kafka.enabled: false`, provide two dedicated Kafka users and their
+connection Secrets; `service.kafka.connection` does not configure audit.
+Use the same TLS trust setup as above and grant:
+
+| Identity | Resource | Match | Operations |
+|----------|----------|-------|------------|
+| Publisher | Topic `osac.audit.` | Prefix | `Create`, `Write`, `Describe`, `DescribeConfigs` |
+| Publisher | Kafka cluster | Cluster-wide | `IdempotentWrite` |
+| Consumer | Topic `osac.audit.` | Prefix | `Read`, `Describe` |
+| Consumer | Group `osac.audit.fulfillment` | Literal | `Read`, `Describe` |
+
+Do not give the publisher audit-topic read or consumer-group permissions.
+Following step 2's Secret creation pattern, create
+`external-audit-producer` and `external-audit-consumer` in the OSAC namespace,
+each with `brokers`, `user`, and `password` keys for its own identity. Keep
+passwords out of values files. Merge these settings into `my-values.yaml`:
+
+```yaml
+service:
+  audit:
+    producer:
+      kafka:
+        connection:
+          - secret:
+              name: external-audit-producer
+              items:
+                - key: brokers
+                  param: brokers
+                - key: user
+                  param: user
+                - key: password
+                  param: password
+    consumer:
+      kafka:
+        connection:
+          - secret:
+              name: external-audit-consumer
+              items:
+                - key: brokers
+                  param: brokers
+                - key: user
+                  param: user
+                - key: password
+                  param: password
+```
+
+The publisher explicitly creates tenant audit topics; it does not depend on
+broker automatic topic creation. For delivery limits, retention defaults,
+and API verification, see [Audit logging](../../features/audit-logging.md)
+and [Managing audit records](../admin/audit-logging.md). After rotating audit
+credentials, restart `fulfillment-grpc-server` for the publisher and
+`fulfillment-audit-consumer` for the consumer.
 
 ## Metering
 

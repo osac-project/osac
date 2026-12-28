@@ -82,7 +82,10 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 		return err
 	}
 
-	nodePools := &hypershift.NodePoolReconciler{Client: mgr.GetClient(), APIReader: reader, Scope: scope}
+	nodePools := &hypershift.NodePoolReconciler{
+		Client: mgr.GetClient(), APIReader: reader, Scope: scope,
+		ReleaseVersions: releaseVersions(),
+	}
 	if err := nodePools.SetupWithManager(mgr); err != nil {
 		return err
 	}

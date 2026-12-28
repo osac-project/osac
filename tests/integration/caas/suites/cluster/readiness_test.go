@@ -20,6 +20,8 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
 // checkWorkerIdentities compares allocation identities at the readiness boundary.
@@ -83,12 +85,17 @@ func checkAgentInstalled(g Gomega, current *assistedv1.Agent) {
 	}
 }
 
-// checkNodePoolCapacity checks the original pool's independently published replica count.
+// checkNodePoolCapacity checks the original pool's version and available replicas.
 func (s *clusterFixture) checkNodePoolCapacity(ctx context.Context, g Gomega, want int32) {
 	GinkgoHelper()
 	pool := &hypershiftv1.NodePool{}
 	g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(s.nodePool), pool)).To(Succeed())
 	g.Expect(pool.UID).To(Equal(s.nodePool.UID))
+	g.Expect(pool.Status.Version).To(Equal(fixtures.ReleaseVersion), "NodePool must report the resolved release version")
+	g.Expect(pool.Status.Conditions).To(ContainElement(And(
+		HaveField("Type", "UpdatingVersion"), HaveField("Status", corev1.ConditionFalse),
+		HaveField("ObservedGeneration", pool.Generation),
+	)), "NodePool must report version convergence independently of installed capacity")
 	g.Expect(pool.Status.Conditions).To(ContainElement(And(
 		HaveField("Type", "Ready"), HaveField("ObservedGeneration", pool.Generation),
 		Not(HaveField("Status", corev1.ConditionUnknown)),

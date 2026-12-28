@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf';
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import {
   ComputeInstanceCatalogItemSchema,
   ComputeInstanceRunStrategy,
   type ComputeInstancesCreateRequest,
+  ComputeInstancesCreateRequestSchema,
   ComputeInstancesCreateResponseSchema,
   DiskImageSchema,
   GuestOSFamily,
@@ -159,6 +160,90 @@ describe('VmCreateWizard', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/vms/vm-new-1');
     });
   });
+
+  it.each(['none', 'replacement'] as const)(
+    'overrides the Linux catalog default after switching to Windows with user data: %s',
+    async (choice) => {
+      const catalogItem = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        fields: {
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          diskImage: {
+            behavior: {
+              case: 'editable',
+              value: { defaultValue: { id: DISK_IMAGE_ID, name: 'rhel-9' } },
+            },
+          },
+          userDataSource: {
+            behavior: {
+              case: 'editable',
+              value: {
+                defaultValue: { source: { case: 'secret', value: { name: 'linux-init' } } },
+              },
+            },
+          },
+        },
+      });
+      const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+        create(ComputeInstancesCreateResponseSchema, {
+          object: { id: 'new-vm', metadata: request.object?.metadata },
+        }),
+      );
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalogItem} onClosed={vi.fn()} />,
+        {
+          apiFixtures: {
+            diskImages: [
+              create(DiskImageSchema, {
+                id: DISK_IMAGE_ID,
+                metadata: { name: 'rhel-9' },
+                spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX },
+              }),
+              create(DiskImageSchema, {
+                id: 'windows-image',
+                metadata: { name: 'windows' },
+                spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS },
+              }),
+            ],
+          },
+          transportOverrides: { onComputeInstanceCreate },
+        },
+      );
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      const next = () => user.click(screen.getByRole('button', { name: 'Next' }));
+      await next();
+      await screen.findByRole('radio', { name: /^Linux/, checked: true });
+      await user.click(screen.getByRole('radio', { name: 'Microsoft Windows' }));
+      const picker = screen.getByRole('button', { name: /^Select the image reference/ });
+      await waitFor(() => expect(picker).toBeEnabled());
+      await user.click(picker);
+      await user.click(screen.getByRole('option', { name: 'windows' }));
+      for (let step = 0; step < 3; step += 1) {
+        await next();
+      }
+      if (choice === 'replacement') {
+        await user.type(screen.getByPlaceholderText('Paste Unattend.xml content'), '<unattend/>');
+      }
+      await next();
+      await screen.findByText(choice === 'none' ? 'Not configured' : 'Provided (hidden)');
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+      const json = toJson(
+        ComputeInstancesCreateRequestSchema,
+        onComputeInstanceCreate.mock.calls[0][0],
+        {
+          useProtoFieldName: true,
+        },
+      );
+      expect(json).toHaveProperty('object.spec.disk_image.id', 'windows-image');
+      expect(json).toHaveProperty(
+        'object.spec.user_data_source',
+        choice === 'none' ? {} : { inline: '<unattend/>' },
+      );
+    },
+  );
 
   it('submits a Windows user-data Secret selected through the existing wizard flow', async () => {
     const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>

@@ -44,7 +44,7 @@ export interface ComputeInstanceWizardValues {
     guestOsFamily: GuestOSFamily | undefined;
     diskImage: ProvisioningFieldValue<ResourceSelectValue>;
     instanceType: ProvisioningFieldValue<ResourceSelectValue>;
-    userData: UserDataSourceFormField;
+    userData: UserDataSourceFormField & { skipCatalogDefault?: boolean };
     bootDisk: {
       sizeGib: ProvisioningFieldValue<number | undefined>;
       storageTier: ProvisioningFieldValue<ResourceSelectValue>;

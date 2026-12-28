@@ -56,7 +56,7 @@ describe('VmConfigurationStep', () => {
     const { values } = form.current;
     expect(values.spec.userData.value).toEqual({ source: 'inline', inline: '', secret: '' });
     expect(screen.getByText('Not configured')).toBeInTheDocument();
-    expect(buildComputeInstanceCreatePayload(values).spec).not.toHaveProperty('userDataSource');
+    expect(buildComputeInstanceCreatePayload(values).spec?.userDataSource).toEqual({});
   });
 
   it.each([

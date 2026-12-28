@@ -24,8 +24,12 @@ export const VmConfigurationStep = () => {
             onGuestOsFamilyChange={() => {
               if (!values.spec.userData.locked) {
                 void setFieldValue(
-                  `${VM_USER_DATA_FORM_PATH}.value`,
-                  { source: 'inline', inline: '', secret: '' },
+                  VM_USER_DATA_FORM_PATH,
+                  {
+                    locked: false,
+                    skipCatalogDefault: true,
+                    value: { source: 'inline', inline: '', secret: '' },
+                  },
                   false,
                 );
               }

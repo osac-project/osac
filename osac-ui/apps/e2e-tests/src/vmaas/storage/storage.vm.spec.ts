@@ -15,7 +15,7 @@ import { assertStorageAccessDenied } from './storage_denial';
 import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
 import { storageBlockedReason, storagePrerequisitesBlocked } from './storage_prerequisites';
 import { StorageTenantFixture } from './storage_tenant_fixture';
-import { VmCreatePage } from '../../../../../libs/locators/vms';
+import { VmCreatePage, VmDetailsPage } from '../../../../../libs/locators/vms';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -25,9 +25,12 @@ import { selectOption } from '../../../../../libs/test-utils/src/general/form_co
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
 import { openCatalogPage } from '../../../../../libs/test-utils/src/main.page';
 import {
+  confirmVmDeletion,
   deleteVm,
   expectVmDetailsPage,
+  openVmDeleteDialog,
   openVmsPage,
+  waitForVmToBeDeleted,
   waitForVmToBeRunning,
 } from '../../../../../libs/test-utils/src/vms.page';
 
@@ -43,10 +46,13 @@ import {
  *   the disk lifecycle.
  * - TC-UI-04: six registered disks paginate.
  * - TC-UI-05: tenant B cannot reach tenant A's storage, and vice versa.
+ * - TC-UI-06: the delete confirmation states the attached-disk count, cancel
+ *   keeps the VM and its storage, and confirm removes the VM. The
+ *   zero-registered-volume variant stays Not run until the OSAC-9440
+ *   registration-pause fixture can safely hold a VM with no volumes.
  *
  * TC-UI-03 (empty and registration-pending states) is tracked under
- * OSAC-9419 and the delete disk-count warning (TC-UI-06) under OSAC-9390;
- * both stay out of this suite on purpose.
+ * OSAC-9419 and stays out of this suite on purpose.
  *
  * Every test provisions its own tenant, Keycloak user, SSH key and VM via
  * StorageTenantFixture. afterEach deletes the run's VMs in reverse creation
@@ -71,6 +77,7 @@ interface VmOwnership {
   project?: string;
   path: string;
   submitted: boolean;
+  state?: 'create-pending' | 'created' | 'deleted';
 }
 
 let ownership: VmOwnership[] = [];
@@ -148,6 +155,7 @@ const recordVm = async (
   state: 'create-pending' | 'created' | 'deleted',
   initial = false,
 ): Promise<void> => {
+  record.state = state;
   const { vmName, vmId, tenant, expectedTenant, project } = record;
   const contents = JSON.stringify({ vmName, vmId, tenant, expectedTenant, project, state });
   if (initial) {
@@ -165,6 +173,11 @@ const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
     if (record.submitted) {
       throw new Error(`VM creation outcome is uncertain; inspect ${record.path} before cleanup.`);
     }
+    return;
+  }
+  if (record.state === 'deleted') {
+    // The scenario itself deleted this VM and confirmed its absence; the
+    // journal already records the completed deletion.
     return;
   }
   const { vmId, vmName, tenant, expectedTenant, project } = record;
@@ -272,7 +285,13 @@ const checkRegisteredStorage = async (
   page: Page,
   additionalDisks: number,
   config: StorageConfig = configured(),
-): Promise<{ vmName: string; vmId: string; tenant: string; volumeIds: string[] }> => {
+): Promise<{
+  vmName: string;
+  vmId: string;
+  tenant: string;
+  volumeIds: string[];
+  volumeNames: string[];
+}> => {
   // One run-owned VM with `additionalDisks` extra disks. The returned facts
   // (name, ID, tenant, volume IDs) are what the isolation test later treats
   // as private to this tenant.
@@ -499,6 +518,9 @@ const checkRegisteredStorage = async (
       vmId,
       tenant: owned.tenant,
       volumeIds: entries.map(({ volumeId }) => volumeId ?? ''),
+      volumeNames: volumes.map(
+        ({ entry, volume }) => volume.metadata?.name || entry.volumeId || '',
+      ),
     };
   }
 };
@@ -521,7 +543,20 @@ test('TC-UI-01, TC-UI-02 Show registered VM disks and read-only storage help', a
 test('TC-UI-04 Paginate six registered VM disks', async ({ page, browser }) => {
   test.setTimeout(lifecycleTimeout * 2);
   const config = await prepareConfig(browser, page, configured());
-  await checkRegisteredStorage(page, 5, config);
+  const registered = await checkRegisteredStorage(page, 5, config);
+  // Cross-check the delete-confirmation disk count with a different number of
+  // registered disks (TC-UI-06 verifies the full dialog journey with two):
+  // the count must follow status.volumes, so six disks warn about six.
+  const help = page.getByRole('dialog', { name: 'Storage', exact: true });
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+  await openVmDeleteDialog(page, registered.vmName);
+  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+  await expect(deleteDialog.getByText(...VmDetailsPage.deleteWarning)).toHaveText(
+    'This also permanently deletes 6 attached disks. This action cannot be undone.',
+  );
+  await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(deleteDialog).toBeHidden();
 });
 
 // TC-UI-05: provision two tenants, each with its own user, SSH key and VM.
@@ -670,4 +705,55 @@ test('TC-UI-05 Keep registered VM storage isolated between tenants', async ({ pa
     checkIsolation(secondPage, second, first));
   await test.step('tenant A cannot access tenant B storage', () =>
     checkIsolation(page, first, second));
+});
+
+// TC-UI-06: on a run-owned VM with two registered disks, the delete
+// confirmation states the permanent-deletion disk count, cancel leaves the VM
+// and its storage visible, and confirm removes the VM from the tenant's list.
+// The warning lists the count only, never individual disks. The
+// zero-registered-volume variant is Not run: a safe fixture that can hold a VM
+// without volumes arrives with the OSAC-9440 registration-pause fixture.
+test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) => {
+  test.setTimeout(lifecycleTimeout * 2);
+  const config = await prepareConfig(browser, page, configured());
+  const registered = await checkRegisteredStorage(page, 1, config);
+  if (registered.volumeIds.length !== 2) {
+    throw new Error('TC-UI-06 requires exactly two registered disks.');
+  }
+  // The storage check leaves the Storage help popover open.
+  const help = page.getByRole('dialog', { name: 'Storage', exact: true });
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+
+  // Open the delete confirmation and inspect the count-only warning.
+  await openVmDeleteDialog(page, registered.vmName);
+  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+  await expect(deleteDialog.locator(...VmDetailsPage.deleteTitle)).toContainText(
+    `Delete ${registered.vmName}?`,
+  );
+  const warning = deleteDialog.getByText(...VmDetailsPage.deleteWarning);
+  await expect(warning).toHaveText(
+    'This also permanently deletes 2 attached disks. This action cannot be undone.',
+  );
+  for (const name of registered.volumeNames) {
+    await expect(deleteDialog.getByText(name, { exact: true })).toHaveCount(0);
+  }
+
+  // Cancel leaves the VM and its registered storage visible.
+  await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(deleteDialog).toBeHidden();
+  await expectVmDetailsPage(page, registered.vmName);
+  await expect(page.getByRole('heading', { name: 'Storage (2)' })).toBeVisible();
+  await expect(page.getByRole('grid', { name: 'Virtual machine volumes' })).toBeVisible();
+
+  // Reopen and confirm: the VM leaves the tenant's list.
+  await openVmDeleteDialog(page, registered.vmName);
+  await confirmVmDeletion(page, registered.vmName);
+  await waitForVmToBeDeleted(page, registered.vmName);
+  const record = ownership.find((candidate) => candidate.vmId === registered.vmId);
+  if (!record) {
+    throw new Error('The deleted VM has no ownership journal record.');
+  }
+  // The scenario completed this deletion; afterEach must not retry it.
+  await recordVm(record, 'deleted');
 });

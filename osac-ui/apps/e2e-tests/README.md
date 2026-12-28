@@ -406,9 +406,11 @@ UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request
 ## VM storage suite
 
 The `vmaas-storage` project checks registered disk details, read-only help,
-pagination, and tenant isolation against a deployed UI and public API.
-Empty and registration-pending states are tracked separately under OSAC-9419;
-the delete disk-count warning is tracked under OSAC-9390.
+pagination, tenant isolation, and the delete-confirmation disk-count warning
+(TC-UI-06) against a deployed UI and public API. Empty and
+registration-pending states are tracked separately under OSAC-9419. The
+zero-registered-volume delete-confirmation check is Not run until the
+OSAC-9440 registration-pause fixture can safely hold a VM without volumes.
 
 Run only on an authorized deployment with a ready LVMS tier, the `ocp-virt-vm`
 template, VM provisioning, quota and capacity. Automatic setup creates uniquely

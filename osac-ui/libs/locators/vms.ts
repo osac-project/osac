@@ -7,10 +7,13 @@ type VmsLocator =
       role:
         | 'button'
         | 'checkbox'
+        | 'columnheader'
+        | 'dialog'
         | 'grid'
         | 'heading'
         | 'link'
         | 'radio'
+        | 'radiogroup'
         | 'switch'
         | 'term'
         | 'textbox',
@@ -28,10 +31,28 @@ export const VmsMainPage = {
   vmNameCell: ['td[data-label="Name"]'],
   vmStatusCell: ['td[data-label="Status"]'],
   listView: id('list-view'),
+  nameFilter: ['textbox', { name: 'Filter virtual machines by name', exact: true }],
   emptyState: ['No virtual machines found'],
   filteredEmptyState: ['No virtual machines are available yet.'],
   noMatchingState: ['No virtual machines match your filters'],
   errorState: ['heading', { name: 'An error occurred', exact: true }],
+} as const satisfies Record<string, VmsLocator>;
+
+/**
+ * The read-only Storage section of the VM details page. The heading count is
+ * dynamic (`Storage (N)`), so it is built by the page helpers that know N,
+ * not by a static tuple here.
+ */
+export const VmStorageSection = {
+  volumesGrid: ['grid', { name: 'Virtual machine volumes', exact: true }],
+  conditionsGrid: ['grid', { name: 'Virtual machine conditions', exact: true }],
+  actionsColumn: ['columnheader', { name: 'Actions', exact: true }],
+  bootDiskLabel: ['Boot disk'],
+  helpButton: ['button', { name: 'Storage help', exact: true }],
+  helpDialog: ['dialog', { name: 'Storage', exact: true }],
+  pagination: ['.osac-vm-detail-table-pagination'],
+  nextPage: ['button', { name: 'Go to next page', exact: true }],
+  previousPage: ['button', { name: 'Go to previous page', exact: true }],
 } as const satisfies Record<string, VmsLocator>;
 
 export const VmDetailsPage = {
@@ -68,6 +89,7 @@ export const VmCreatePage = {
   additionalDiskSize: ['input[id^="vm-additional-disk-"][id$="-size"]'],
   useTenantDefaultNetwork: id('spec.networking.networkAttachment.value-choice-default'),
   autoExternalIp: id('spec.networking.autoExternalIpAttachment.value'),
+  guestOsRadiogroup: ['radiogroup', { name: 'Select guest operating system', exact: true }],
   sshPublicKey: id('spec-sshKey-value'),
   cloudInit: id('inline-user-data'),
   next: ['button', { name: 'Next', exact: true }],

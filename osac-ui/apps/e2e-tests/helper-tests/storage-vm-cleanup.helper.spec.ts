@@ -91,6 +91,7 @@ const ownedVm = async (page: Page): Promise<VmOwnership> => {
     project: '',
     path: path.join(journalDirectory, `${vmName}-ownership.json`),
     submitted: true,
+    state: 'create-pending',
   };
   await recordVm(record, 'created', true);
   return record;

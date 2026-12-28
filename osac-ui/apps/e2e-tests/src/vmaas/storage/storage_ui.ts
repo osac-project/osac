@@ -1,0 +1,114 @@
+import { type Page, expect } from '@playwright/test';
+
+import type { VolumeRecord } from './storage_vm_ownership';
+import { VmCreatePage, VmStorageSection } from '../../../../../libs/locators/vms';
+
+/**
+ * Page helpers for the read-only Storage section of the VM details page and
+ * for the wizard's guest-OS card. One helper per user-visible behavior, each
+ * asserting its own outcome, so the spec reads like the manual test case.
+ */
+
+/**
+ * The Storage section heading counts the registered disks (`Storage (N)`),
+ * so it cannot be a static locator tuple. The section that owns the volumes
+ * table is the heading's grandparent, which is how the pager and the absent
+ * add/edit controls are scoped to this section and no other.
+ */
+const storageSection = (page: Page, diskCount: number) => {
+  const heading = page.getByRole('heading', { name: `Storage (${diskCount})` });
+  return { heading, section: heading.locator('..').locator('..') };
+};
+
+/** Select the Linux guest-OS card on the wizard's disk-image step. */
+export const selectLinuxGuestOs = async (page: Page): Promise<void> => {
+  // PatternFly renders each guest-OS family as a radio card inside the
+  // radiogroup; the card, not the radio input, is the accessible click target.
+  const linuxCard = page
+    .getByRole(...VmCreatePage.guestOsRadiogroup)
+    .locator('.pf-v6-c-card')
+    .filter({ hasText: 'Linux-based guest operating systems' });
+  await linuxCard.locator('label.pf-v6-c-radio__label').click();
+  await expect(linuxCard.getByText('Selected', { exact: true })).toBeVisible();
+};
+
+/** A registered volume as the UI must show it: name, size, tier, boot flag. */
+export interface RegisteredVolumeRow {
+  entry: { diskKey?: string; volumeId?: string };
+  volume: VolumeRecord;
+  sizeGib: string;
+  storageTier: string;
+}
+
+/**
+ * Assert one page of the volumes table against the API records: exactly the
+ * given rows, each showing its volume name, `sizeGib` GiB, its storage tier,
+ * and a Boot disk label only on the boot row.
+ */
+const expectVolumeRows = async (page: Page, volumes: RegisteredVolumeRow[]): Promise<void> => {
+  const table = page.getByRole(...VmStorageSection.volumesGrid);
+  await expect(table.getByRole('row')).toHaveCount(volumes.length + 1);
+  for (const { entry, volume, sizeGib, storageTier } of volumes) {
+    const row = table.getByRole('row').filter({
+      has: page.getByText(volume.metadata?.name || entry.volumeId || '', { exact: true }),
+    });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText(`${sizeGib} GiB`, { exact: true })).toBeVisible();
+    await expect(row.getByText(storageTier, { exact: true })).toBeVisible();
+    await expect(row.getByText(...VmStorageSection.bootDiskLabel)).toHaveCount(
+      entry.diskKey === 'boot' ? 1 : 0,
+    );
+  }
+};
+
+/**
+ * Assert the whole Storage section for the registered volumes:
+ *
+ * - the heading counts every disk,
+ * - the table matches the API records page by page (five rows per page, so
+ *   six disks paginate and five do not — TC-UI-04),
+ * - no Actions column and no add/edit/copy controls (TC-UI-02 read-only),
+ * - the pager steps through every disk exactly once when present.
+ */
+export const expectStorageSection = async (
+  page: Page,
+  volumes: RegisteredVolumeRow[],
+): Promise<void> => {
+  const { heading, section } = storageSection(page, volumes.length);
+  await expect(heading).toBeVisible();
+  await expectVolumeRows(page, volumes.slice(0, 5));
+  await expect(page.getByRole(...VmStorageSection.actionsColumn)).toHaveCount(0);
+  await expect(section.getByRole('button', { name: /^(add|edit|copy)\b/i })).toHaveCount(0);
+  const pagination = section.locator(...VmStorageSection.pagination);
+  if (volumes.length > 5) {
+    await expect(pagination).toBeVisible();
+    await pagination.getByRole(...VmStorageSection.nextPage).click();
+    await expectVolumeRows(page, volumes.slice(5));
+    await pagination.getByRole(...VmStorageSection.previousPage).click();
+    await expectVolumeRows(page, volumes.slice(0, 5));
+  } else {
+    await expect(pagination).toHaveCount(0);
+  }
+  // The conditions table below the disks proves the details page itself is
+  // intact; a broken section must fail here, not in a later test.
+  await expect(page.getByRole(...VmStorageSection.conditionsGrid)).toBeVisible();
+};
+
+/**
+ * Open the Storage help dialog and assert it explains the read-only disk
+ * lifecycle (TC-UI-02). The dialog is left open; the caller closes it.
+ */
+export const openStorageHelp = async (page: Page): Promise<void> => {
+  await page.getByRole(...VmStorageSection.helpButton).click();
+  const help = page.getByRole(...VmStorageSection.helpDialog);
+  await expect(help).toContainText('Disks come from virtual machine create');
+  await expect(help).toContainText('You cannot add disks on this page after create');
+  await expect(help).toContainText('Attached disks are deleted with the virtual machine');
+};
+
+/** Close the Storage help dialog with Escape, if it is open. */
+export const closeStorageHelp = async (page: Page): Promise<void> => {
+  const help = page.getByRole(...VmStorageSection.helpDialog);
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+};

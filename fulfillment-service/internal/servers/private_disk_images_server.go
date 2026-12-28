@@ -52,8 +52,9 @@ const diskImageMinimumBootVolumeSizePath = "spec.minimum_boot_volume_size_gib"
 type PrivateDiskImagesServer struct {
 	privatev1.UnimplementedDiskImagesServer
 
-	logger  *slog.Logger
-	generic *GenericServer[*privatev1.DiskImage]
+	logger     *slog.Logger
+	generic    *GenericServer[*privatev1.DiskImage]
+	secretsDao *dao.GenericDAO[*privatev1.Secret]
 }
 
 func NewPrivateDiskImagesServer() *PrivateDiskImagesServerBuilder {
@@ -110,22 +111,43 @@ func (b *PrivateDiskImagesServerBuilder) Build() (result *PrivateDiskImagesServe
 		return
 	}
 
+	secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
+		SetLogger(b.logger).
+		SetTenancyLogic(b.tenancyLogic).
+		SetMetricsRegisterer(b.metricsRegisterer).
+		Build()
+	if err != nil {
+		return
+	}
+
 	result = &PrivateDiskImagesServer{
-		logger:  b.logger,
-		generic: generic,
+		logger:     b.logger,
+		generic:    generic,
+		secretsDao: secretsDao,
 	}
 	return
 }
 
 func (s *PrivateDiskImagesServer) List(ctx context.Context,
 	request *privatev1.DiskImagesListRequest) (response *privatev1.DiskImagesListResponse, err error) {
+	if err = rejectDiskImagePullSecretFilter(request.GetFilter()); err != nil {
+		return
+	}
 	err = s.generic.List(ctx, request, &response)
+	if err != nil {
+		return
+	}
+	redactDiskImagePullSecrets(ctx, s.logger, s.secretsDao, response.GetItems())
 	return
 }
 
 func (s *PrivateDiskImagesServer) Get(ctx context.Context,
 	request *privatev1.DiskImagesGetRequest) (response *privatev1.DiskImagesGetResponse, err error) {
 	err = s.generic.Get(ctx, request, &response)
+	if err != nil {
+		return
+	}
+	redactDiskImagePullSecret(ctx, s.logger, s.secretsDao, response.GetObject())
 	return
 }
 
@@ -162,8 +184,12 @@ func (s *PrivateDiskImagesServer) Create(ctx context.Context,
 	}
 
 	var response *privatev1.DiskImagesCreateResponse
-	err := s.generic.Create(ctx, request, &response)
-	return response, err
+	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.prepareDiskImagePullSecret)
+	if err != nil {
+		return nil, err
+	}
+	redactDiskImagePullSecret(ctx, s.logger, s.secretsDao, response.GetObject())
+	return response, nil
 }
 
 func validateDiskImageHTTPURL(ref string) error {
@@ -203,16 +229,20 @@ func (s *PrivateDiskImagesServer) Update(ctx context.Context,
 	getRequest := &privatev1.DiskImagesGetRequest{}
 	getRequest.SetId(id)
 	var getResponse *privatev1.DiskImagesGetResponse
+	// Use the DAO-backed get (without redaction) so merge/clear logic sees the
+	// stored pull_secret even when the caller cannot discover it.
 	err = s.generic.Get(ctx, getRequest, &getResponse)
 	if err != nil {
 		return
 	}
-
 	existing := getResponse.GetObject()
 
 	merged := cloneDiskImage(existing)
 	mask := request.GetUpdateMask()
-	applyDiskImageUpdate(merged, request.GetObject(), mask)
+	err = applyDiskImageUpdate(merged, request.GetObject(), mask)
+	if err != nil {
+		return
+	}
 
 	err = validateDiskImageImmutability(merged, existing, request)
 	if err != nil {
@@ -239,8 +269,31 @@ func (s *PrivateDiskImagesServer) Update(ctx context.Context,
 	request.SetObject(merged)
 	request.GetObject().GetMetadata().SetVersion(clientVersion)
 
-	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.validateArchitectureUpdate)
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.prepareDiskImageUpdate)
+	if err != nil {
+		return
+	}
+	redactDiskImagePullSecret(ctx, s.logger, s.secretsDao, response.GetObject())
 	return
+}
+
+func (s *PrivateDiskImagesServer) prepareDiskImagePullSecret(
+	ctx context.Context, _, candidate *privatev1.DiskImage,
+) error {
+	return resolveAndCanonicalizeDiskImagePullSecret(ctx, s.secretsDao, candidate)
+}
+
+func (s *PrivateDiskImagesServer) prepareDiskImageUpdate(
+	ctx context.Context, current, candidate *privatev1.DiskImage,
+) error {
+	// An unchanged reference was validated when it was set. Re-resolving it
+	// applies caller visibility to a value the caller did not supply.
+	if !proto.Equal(current.GetSpec().GetPullSecret(), candidate.GetSpec().GetPullSecret()) {
+		if err := resolveAndCanonicalizeDiskImagePullSecret(ctx, s.secretsDao, candidate); err != nil {
+			return err
+		}
+	}
+	return s.validateArchitectureUpdate(ctx, current, candidate)
 }
 
 // validateArchitectureUpdate runs on the final candidate while GenericServer holds the image
@@ -292,7 +345,7 @@ func cloneDiskImage(di *privatev1.DiskImage) *privatev1.DiskImage {
 	return proto.Clone(di).(*privatev1.DiskImage)
 }
 
-func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.FieldMask) {
+func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.FieldMask) error {
 	if mask == nil || len(mask.GetPaths()) == 0 {
 		proto.Merge(base, update)
 		// proto.Merge appends repeated fields instead of replacing them.
@@ -300,54 +353,101 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 		if update.GetSpec() != nil && len(update.GetSpec().GetArchitecture()) > 0 {
 			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
 		}
-		return
+		// proto.Merge merges SecretReference field-by-field, which can keep a
+		// stored id when the update only supplies a name. Replace the whole
+		// reference whenever the update sets pull_secret.
+		if update.GetSpec() != nil && update.GetSpec().GetPullSecret() != nil {
+			replaceDiskImagePullSecret(base, update.GetSpec().GetPullSecret())
+		}
+		return nil
 	}
 	for _, path := range mask.GetPaths() {
 		switch path {
-		case "spec":
-			base.SetSpec(proto.Clone(update.GetSpec()).(*privatev1.DiskImageSpec))
 		case "metadata.labels":
 			base.GetMetadata().SetLabels(maps.Clone(update.GetMetadata().GetLabels()))
 		case "metadata.annotations":
 			base.GetMetadata().SetAnnotations(maps.Clone(update.GetMetadata().GetAnnotations()))
-		case "spec.lifecycle":
-			base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
-		case "spec.architecture":
-			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
-		case "spec.sha256_digest":
-			if spec := base.GetSpec(); spec != nil {
-				if update.GetSpec().HasSha256Digest() {
-					spec.SetSha256Digest(update.GetSpec().GetSha256Digest())
-				} else {
-					spec.ClearSha256Digest()
-				}
+		default:
+			if applyMaskedDiskImageSpecUpdate(base, update, path) {
+				continue
 			}
-		case "spec.uefi_secure_boot_compatible":
-			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
-		case diskImageMinimumBootVolumeSizePath:
-			if update.GetSpec().HasMinimumBootVolumeSizeGib() {
-				base.GetSpec().SetMinimumBootVolumeSizeGib(update.GetSpec().GetMinimumBootVolumeSizeGib())
-			} else if base.GetSpec() != nil {
-				base.GetSpec().ClearMinimumBootVolumeSizeGib()
+			if strings.HasPrefix(path, "spec.pull_secret.") {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"update_mask path %q is not supported; use 'spec.pull_secret'", path)
 			}
-		case "spec.deprecation":
-			base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
-		case "spec.deprecation.deprecation_timestamp":
-			dep := base.GetSpec().GetDeprecation()
-			if dep == nil {
-				dep = &privatev1.DiskImageDeprecation{}
-				base.GetSpec().SetDeprecation(dep)
-			}
-			dep.SetDeprecationTimestamp(update.GetSpec().GetDeprecation().GetDeprecationTimestamp())
-		case "spec.deprecation.obsolescence_timestamp":
-			dep := base.GetSpec().GetDeprecation()
-			if dep == nil {
-				dep = &privatev1.DiskImageDeprecation{}
-				base.GetSpec().SetDeprecation(dep)
-			}
-			dep.SetObsolescenceTimestamp(update.GetSpec().GetDeprecation().GetObsolescenceTimestamp())
 		}
 	}
+	return nil
+}
+
+// applyMaskedDiskImageSpecUpdate applies update-mask paths owned by DiskImageSpec.
+// It returns true when it recognizes the path.
+func applyMaskedDiskImageSpecUpdate(base, update *privatev1.DiskImage, path string) bool {
+	switch path {
+	case "spec":
+		// Parent "spec" replaces the whole Spec. A redacted Get omits pull_secret;
+		// re-applying that Spec must not wipe a reference the caller did not clear.
+		preservedPullSecret := base.GetSpec().GetPullSecret()
+		base.SetSpec(proto.Clone(update.GetSpec()).(*privatev1.DiskImageSpec))
+		if update.GetSpec() == nil || update.GetSpec().GetPullSecret() == nil {
+			if preservedPullSecret != nil {
+				if base.GetSpec() == nil {
+					base.SetSpec(&privatev1.DiskImageSpec{})
+				}
+				base.GetSpec().SetPullSecret(proto.Clone(preservedPullSecret).(*privatev1.SecretReference))
+			}
+		}
+	case "spec.lifecycle":
+		base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
+	case "spec.architecture":
+		base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
+	case "spec.sha256_digest":
+		if spec := base.GetSpec(); spec != nil {
+			if update.GetSpec().HasSha256Digest() {
+				spec.SetSha256Digest(update.GetSpec().GetSha256Digest())
+			} else {
+				spec.ClearSha256Digest()
+			}
+		}
+	case "spec.uefi_secure_boot_compatible":
+		base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
+	case diskImageMinimumBootVolumeSizePath:
+		if update.GetSpec().HasMinimumBootVolumeSizeGib() {
+			base.GetSpec().SetMinimumBootVolumeSizeGib(update.GetSpec().GetMinimumBootVolumeSizeGib())
+		} else if base.GetSpec() != nil {
+			base.GetSpec().ClearMinimumBootVolumeSizeGib()
+		}
+	case "spec.deprecation":
+		base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
+	case "spec.deprecation.deprecation_timestamp":
+		deprecation := ensureDiskImageDeprecation(base)
+		deprecation.SetDeprecationTimestamp(update.GetSpec().GetDeprecation().GetDeprecationTimestamp())
+	case "spec.deprecation.obsolescence_timestamp":
+		deprecation := ensureDiskImageDeprecation(base)
+		deprecation.SetObsolescenceTimestamp(update.GetSpec().GetDeprecation().GetObsolescenceTimestamp())
+	case "spec.pull_secret":
+		replaceDiskImagePullSecret(base, update.GetSpec().GetPullSecret())
+	default:
+		return false
+	}
+	return true
+}
+
+func ensureDiskImageDeprecation(image *privatev1.DiskImage) *privatev1.DiskImageDeprecation {
+	deprecation := image.GetSpec().GetDeprecation()
+	if deprecation == nil {
+		deprecation = &privatev1.DiskImageDeprecation{}
+		image.GetSpec().SetDeprecation(deprecation)
+	}
+	return deprecation
+}
+
+func replaceDiskImagePullSecret(base *privatev1.DiskImage, ref *privatev1.SecretReference) {
+	if isEmptySecretReference(ref) {
+		base.GetSpec().ClearPullSecret()
+		return
+	}
+	base.GetSpec().SetPullSecret(proto.Clone(ref).(*privatev1.SecretReference))
 }
 
 func validateDiskImageImmutability(merged, existing *privatev1.DiskImage, request *privatev1.DiskImagesUpdateRequest) error {

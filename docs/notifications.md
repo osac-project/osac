@@ -51,7 +51,8 @@ this.spec.state == 1
 Bulk mode has no single object, so the optimistic-concurrency `lock` does not
 apply, and the update mask must name `spec.state`.
 
-For `Delete`, every matching row is deleted and `count` reports how many went.
+For `Delete`, every matching row is deleted and archived the way a one-by-one
+dismissal is, and `count` reports how many went.
 Dismiss is a delete — the state enum has no "dismissed" state — so the drawer
 clears a filtered view with one call:
 

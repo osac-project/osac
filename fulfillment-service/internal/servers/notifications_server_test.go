@@ -640,6 +640,19 @@ var _ = Describe("Notifications server", func() {
 				Expect(exists(ctx, own.GetId())).To(BeFalse())
 				Expect(exists(ctx, ownOther.GetId())).To(BeTrue())
 				Expect(privateExists(stranger.GetId())).To(BeTrue())
+
+				// The dismissed row is archived the way a one-by-one dismissal
+				// is; the rows left alone are not archived at all:
+				archived := func(id string) int {
+					var count int
+					Expect(suiteTx.QueryRow(ctx,
+						`select count(*) from archived_notifications where id = $1`, id).
+						Scan(&count)).To(Succeed())
+					return count
+				}
+				Expect(archived(own.GetId())).To(Equal(1))
+				Expect(archived(ownOther.GetId())).To(BeZero())
+				Expect(archived(stranger.GetId())).To(BeZero())
 			})
 
 			It("Rejects an invalid filter", func() {

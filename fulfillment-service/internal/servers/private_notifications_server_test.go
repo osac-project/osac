@@ -136,6 +136,13 @@ var _ = Describe("Private notifications server", func() {
 
 			_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: createdID}.Build())
 			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			// The single-object delete archives the row; the bulk delete must match it:
+			var archived int
+			Expect(suiteTx.QueryRow(ctx,
+				`select count(*) from archived_notifications where id = $1`, createdID).
+				Scan(&archived)).To(Succeed())
+			Expect(archived).To(Equal(1))
 		})
 
 		DescribeTable("Creates inbox notifications for every event-driven kind",
@@ -432,6 +439,16 @@ var _ = Describe("Private notifications server", func() {
 				return err == nil
 			}
 
+			// archivedCount returns how many archived rows carry the id, the
+			// way the single-object delete tests assert archiving.
+			archivedCount := func(id string) int {
+				var count int
+				Expect(suiteTx.QueryRow(ctx,
+					`select count(*) from archived_notifications where id = $1`, id).
+					Scan(&count)).To(Succeed())
+				return count
+			}
+
 			bulkDelete := func(filter string) *privatev1.NotificationsDeleteResponse {
 				deleted, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
 					Filter: new(filter),
@@ -459,8 +476,39 @@ var _ = Describe("Private notifications server", func() {
 
 				for _, id := range ownIDs {
 					Expect(exists(id)).To(BeFalse())
+					// Each dismissed row is archived, the way a one-by-one
+					// dismissal archives it:
+					Expect(archivedCount(id)).To(Equal(1))
 				}
+				// The archived copy carries the dismissal time, like the
+				// single-object delete's archived copy:
+				var deletionSet bool
+				Expect(suiteTx.QueryRow(ctx,
+					`select deletion_timestamp <> 'epoch' from archived_notifications where id = $1`,
+					ownIDs[0]).Scan(&deletionSet)).To(Succeed())
+				Expect(deletionSet).To(BeTrue())
 				Expect(exists(other.GetObject().GetId())).To(BeTrue())
+				// A row the filter does not match is neither deleted nor archived:
+				Expect(archivedCount(other.GetObject().GetId())).To(BeZero())
+			})
+
+			It("Leaves finalizer-protected rows in place", func() {
+				created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObject("user-1", "bulk-del-finalizer"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				id := created.GetObject().GetId()
+				_, err = suiteTx.Exec(ctx,
+					`update notifications set finalizers = '{osac.example/protect}' where id = $1`, id)
+				Expect(err).ToNot(HaveOccurred())
+
+				// A row with finalizers is not removable — the single-object
+				// delete leaves it in place, deleting — so the bulk delete
+				// skips it instead of stranding it outside the archive:
+				deleted := bulkDelete(`this.spec.recipient_id == "user-1"`)
+				Expect(deleted.GetCount()).To(Equal(int32(0)))
+				Expect(exists(id)).To(BeTrue())
+				Expect(archivedCount(id)).To(BeZero())
 			})
 
 			It("Reports zero when nothing matches", func() {

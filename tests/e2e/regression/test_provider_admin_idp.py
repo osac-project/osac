@@ -4,8 +4,8 @@ The fixture registers a unique email domain on the system tenant and removes it
 during teardown. Run serially on a qualification hub with a system grantor.
 For unattended runs, mount the authorized grantor's client-id and client-secret
 files in /run/secrets/osac/provider-grantor or set OSAC_PROVIDER_GRANTOR_CREDENTIALS_DIR.
-OSAC_PROVIDER_GRANTOR_CONFIG selects an existing CLI session instead. Shared tenant
-setup continues to use its normal credentials.
+OSAC_PROVIDER_GRANTOR_CONFIG selects an existing CLI session instead. This module
+provisions its own provider identity in the system tenant.
 Keycloak HTTPS uses the configured CA bundle or the public CA from the installation.
 """
 
@@ -331,6 +331,8 @@ def system_grantor(grpc: GRPCClient, provider_keycloak_url: str, keycloak_realm:
             address=grpc.address, token_factory=lambda: _grantor_access_token(mount, token_url), token_ttl=0.0
         )
     if not config_dir:
+        if not (os.getenv("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE") or os.getenv("OSAC_JWT_USERNAME")):
+            pytest.fail("No system grantor configured: mount its client-id and client-secret or select its CLI profile")
         return grpc
     settings = json.loads((Path(config_dir) / "config.json").read_text())
     address = settings.get("address", "")
@@ -347,7 +349,7 @@ def system_grantor(grpc: GRPCClient, provider_keycloak_url: str, keycloak_realm:
     )
 
 
-@pytest.fixture
+@pytest.fixture(name="tenant_environment")
 def provider_realm(
     provider_keycloak_url: str,
     keycloak_realm: str,
@@ -503,10 +505,10 @@ def provider_realm(
 
 
 def test_provider_user_gains_admin_access_after_role_assignment(
-    provider_realm: ProviderRealm, system_grantor: GRPCClient, private_grpc: GRPCClient, keycloak_client_id: str
+    tenant_environment: ProviderRealm, system_grantor: GRPCClient, private_grpc: GRPCClient, keycloak_client_id: str
 ) -> None:
     __tracebackhide__ = True
-    realm = provider_realm
+    realm = tenant_environment
 
     def sign_in() -> tuple[GRPCClient, dict[str, Any]]:
         __tracebackhide__ = True

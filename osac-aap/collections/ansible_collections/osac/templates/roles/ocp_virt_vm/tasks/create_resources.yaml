@@ -97,10 +97,6 @@
 - name: Set DataVolume annotations
   ansible.builtin.set_fact:
     vm_data_volume_annotations: >-
-      {{ {'osac.openshift.io/compute-instance-ref': vm_compute_instance_ref | to_json} }}
-  vars:
-    vm_compute_instance_id: "{{ default_vm_labels.get('osac.openshift.io/compute-instance-id', '') }}"
-    vm_compute_instance_ref: >-
       {{
         {
           'osac.openshift.io/tenant': compute_instance.metadata.annotations['osac.openshift.io/tenant'],
@@ -108,6 +104,8 @@
         }
         | combine({'osac.openshift.io/compute-instance-id': vm_compute_instance_id} if vm_compute_instance_id else {})
       }}
+  vars:
+    vm_compute_instance_id: "{{ default_vm_labels.get('osac.openshift.io/compute-instance-id', '') }}"
 
 # Root disk DV is created without `apply` because CDI mutates registry-source DVs
 # (adds pullMethod, binding annotations) after creation. Using apply on day-2 would

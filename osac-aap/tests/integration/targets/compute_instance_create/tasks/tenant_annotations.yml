@@ -141,16 +141,12 @@
               - disk_2_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
               - "'osac.openshift.io/owner-reference' not in disk_2_data_volume.resources[0].metadata.annotations"
 
-        - name: Verify the ComputeInstance reference on each DataVolume
+        - name: Verify tenant, project and ComputeInstance annotations on each DataVolume
           ansible.builtin.assert:
             that:
-              - "'osac.openshift.io/tenant' not in item.metadata.annotations"
-              - item.metadata.annotations['osac.openshift.io/compute-instance-ref'] | from_json == expected_compute_instance_ref
-          vars:
-            expected_compute_instance_ref:
-              osac.openshift.io/compute-instance-id: 3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12
-              osac.openshift.io/project: test-project
-              osac.openshift.io/tenant: test-tenant
+              - item.metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
+              - item.metadata.annotations['osac.openshift.io/project'] == 'test-project'
+              - item.metadata.annotations['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
           loop: "{{ root_data_volume.resources + disk_1_data_volume.resources + disk_2_data_volume.resources }}"
           loop_control:
             label: "{{ item.metadata.name }}"

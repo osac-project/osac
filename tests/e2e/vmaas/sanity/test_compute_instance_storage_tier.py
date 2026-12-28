@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import subprocess
 from typing import Any
 
@@ -166,8 +165,11 @@ def test_compute_instance_multiple_disks_different_tiers(
         vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
         assert vm_namespace, f"ComputeInstance {ci_name} has no VM namespace"
         tenant_annotation = "osac.openshift.io/tenant"
-        tenant = cr.get("metadata", {}).get("annotations", {}).get(tenant_annotation)
+        project_annotation = "osac.openshift.io/project"
+        ci_annotations = cr.get("metadata", {}).get("annotations", {})
+        tenant = ci_annotations.get(tenant_annotation)
         assert tenant, f"ComputeInstance {ci_name} has no tenant annotation"
+        project = ci_annotations.get(project_annotation, "")
 
         vm = k8s_virt_client.get_json(resource="virtualmachine", name=ci_name, namespace=vm_namespace)
         vmi = k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=ci_name)
@@ -187,9 +189,10 @@ def test_compute_instance_multiple_disks_different_tiers(
             assert volume["spec"]["computeInstance"]["id"] == uuid
 
             dv = k8s_virt_client.get_json(resource="datavolume", name=dv_name, namespace=vm_namespace)
-            compute_instance_ref = json.loads(dv["metadata"]["annotations"]["osac.openshift.io/compute-instance-ref"])
-            assert compute_instance_ref[tenant_annotation] == tenant, f"DataVolume {dv_name} tenant mismatch"
-            assert compute_instance_ref["osac.openshift.io/compute-instance-id"] == uuid
+            dv_annotations = dv["metadata"]["annotations"]
+            assert dv_annotations[tenant_annotation] == tenant, f"DataVolume {dv_name} tenant annotation mismatch"
+            assert dv_annotations[project_annotation] == project, f"DataVolume {dv_name} project annotation mismatch"
+            assert dv_annotations["osac.openshift.io/compute-instance-id"] == uuid
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
         if ci_name is not None:

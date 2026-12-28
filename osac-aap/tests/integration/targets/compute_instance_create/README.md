@@ -22,8 +22,8 @@ with a no-op. No AAP server, operator, CDI/KubeVirt controllers, LVMS provisione
 Trident, NetApp, PVC binding or guest I/O is exercised.
 
 `tenant_annotations` checks the tenant annotation on the persisted VM and its
-VMI template. It also checks the ComputeInstance ID label and the JSON reference
-with the ComputeInstance ID, project and tenant on each DataVolume.
+VMI template. It also checks the ComputeInstance ID label and the tenant,
+project and ComputeInstance ID annotations on each DataVolume.
 `tenant_annotation_validation` verifies that resource creation
 rejects missing or empty tenant annotations before contacting Kubernetes.
 

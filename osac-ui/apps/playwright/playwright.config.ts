@@ -267,9 +267,7 @@ export default defineConfig({
       workers: 1,
       retries: 0,
       use: { ...devices['Desktop Chrome'], actionTimeout: 30_000, trace: 'off', video: 'off' },
-      dependencies: allFullFlowsProjectRequested
-        ? ['vmaas-storage-prerequisites', 'vmaas_full_happy_basic', 'vmaas-full-resize']
-        : ['vmaas-storage-prerequisites'],
+      dependencies: ['vmaas-storage-prerequisites'],
     },
     {
       name: 'vm-flow-teardown',

@@ -264,18 +264,18 @@ last successful bootstrap run.
 {{/*
 Fingerprint of everything the config-as-code playbook reads, except the inputs
 that are only known at run time (see bootstrapIdentityScript): the project
-content, the subscription manifest Secret and the external Fulfillment reader
-Secret/ConfigMap. Here: the rendered templates that become the config-as-code
-secrets and the instance groups, plus the images the run uses. Bump algorithm=
-whenever the inputs or the way they are folded in change, so existing markers
-stop matching.
+content, the subscription manifest Secret, the external Fulfillment reader
+Secret/ConfigMap, and the parent-rendered NICo credentials Secret. Here: the
+rendered templates that become the config-as-code secrets and the instance
+groups, plus the images the run uses. Bump algorithm= whenever the inputs or
+the way they are folded in change, so existing markers stop matching.
 */}}
 {{- define "osac-aap.bootstrapInputsHash" -}}
 {{- $config := printf "%s\n---\n%s\n---\n%s"
   (include (print $.Template.BasePath "/config-as-code-secret.yaml") .)
   (include (print $.Template.BasePath "/config-as-code-manifest.yaml") .)
   (include (print $.Template.BasePath "/instance-groups.yaml") .) -}}
-{{- $images := printf "algorithm=v3\nbootstrap=%s\nee=%s\neePull=%s"
+{{- $images := printf "algorithm=v4\nbootstrap=%s\nee=%s\neePull=%s"
   .Values.bootstrap.image
   (.Values.configAsCode.eeImage | default "")
   (.Values.configAsCode.eeImagePull | default "") -}}
@@ -283,9 +283,8 @@ stop matching.
 {{- end }}
 
 {{/*
-Fingerprints the bootstrap inputs before the playbook runs and decides whether
-the run can be skipped. Writes the fingerprint to /state/identity for the
-bootstrap container, and /state/skip when the playbook can be skipped.
+Fingerprint the project and manifest. The worker adds its NICo environment
+before comparing with the last successful bootstrap.
 */}}
 {{- define "osac-aap.bootstrapIdentityScript" -}}
 set -eu
@@ -341,9 +340,8 @@ fi
 # recorded identity always describes the reader configure actually applied;
 # a rotated reader fails the next comparison, and configure re-runs.
 reader_fingerprint=$(printf '%s\0%s\0%s\0' "${OSAC_AAP_SECRET_READER_CLIENT_SECRET:-}" "${OSAC_AAP_SECRET_READER_ISSUER_URL:-}" "${OSAC_AAP_SECRET_READER_API_URL:-}" | sha256sum | cut -d' ' -f1)
-identity=$(printf '%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" "reader:${reader_fingerprint}" | sha256sum | cut -d' ' -f1)
-printf '%s' "${identity}" > /state/identity
-echo "Bootstrap identity ${identity}"
+printf '%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" \
+  "manifest:${manifest_fingerprint}" "reader:${reader_fingerprint}" | sha256sum | cut -d' ' -f1 > /state/identity
 if [ "${FORCE_RUN}" = "true" ]; then
   echo "Cannot prove the subscription manifest is unchanged: running."
   exit 0
@@ -352,27 +350,19 @@ if [ "${BOOTSTRAP_SKIP_WHEN_UNCHANGED}" != "true" ]; then
   echo "bootstrap.skipWhenUnchanged is off: running."
   exit 0
 fi
-marker=""
 if [ -r /marker/identity ]; then
-  marker=$(cat /marker/identity)
+  cat /marker/identity > /state/previous
 fi
-if [ -n "${marker}" ] && [ "${marker}" = "${identity}" ]; then
-  echo "Inputs unchanged since the last successful run ${marker}: skipping."
-  : > /state/skip
-  exit 0
-fi
-echo "Inputs changed since the last successful run ${marker:-none}: running."
 {{- end }}
 
-{{/*
-Bootstrap container entrypoint: honour the skip decision, clear the recorded
-identity (so a failed run cannot match the stale marker), run the playbook and
-record the fingerprint of what was applied. Recording after the playbook is
-what makes the next identical upgrade skippable.
-*/}}
+{{/* A Secret may rotate between the init container and the worker. */}}
 {{- define "osac-aap.bootstrapRunScript" -}}
 set -eu
-if [ -f /state/skip ]; then
+base=$(cat /state/identity)
+identity=$(printf '%s\0' "${base}" "${OSAC_AAP_NICO_ENABLED:-}" "${OSAC_AAP_NICO_API_URL:-}" \
+  "${OSAC_AAP_NICO_ORG:-}" "${OSAC_AAP_NICO_TOKEN_URL:-}" "${OSAC_AAP_NICO_CLIENT_ID:-}" \
+  "${OSAC_AAP_NICO_CLIENT_SECRET:-}" | sha256sum | cut -d' ' -f1)
+if [ -s /state/previous ] && [ "$(cat /state/previous)" = "${identity}" ]; then
   echo "Bootstrap inputs unchanged: nothing to apply."
   exit 0
 fi
@@ -383,7 +373,6 @@ echo "Clearing the recorded bootstrap identity before applying."
 oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \
   --type=merge -p '{"data":{"identity":""}}'
 ansible-playbook -e aap_bootstrap=true osac.config_as_code.subscription osac.config_as_code.configure
-identity=$(cat /state/identity)
 echo "Recording bootstrap identity ${identity}"
 oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \
   --type=merge -p "{\"data\":{\"identity\":\"${identity}\"}}" ||

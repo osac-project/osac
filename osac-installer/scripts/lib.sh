@@ -318,7 +318,9 @@ reject_gatewayapi_object_assign() {
         arg="${ARGV[$i]}"
         # Both spellings reach Helm: --set=key=value and --set key=value.
         # --set-json carries one JSON value; the others accept
-        # comma-separated assignments, with \, escaping a literal comma.
+        # comma-separated assignments, with backslash pairing as in
+        # Helm's --set parser (\, is a literal comma, \\ a literal
+        # backslash).
         case "${arg}" in
             --set=*|--set-string=*|--set-json=*|--set-file=*|--set-literal=*)
                 kind="${arg%%=*}"
@@ -343,16 +345,31 @@ reject_gatewayapi_object_assign() {
             # the first '=' as a literal value (commas included).
             set -- "${assignments}"
         else
-            # Split on unescaped commas; a backslash-escaped comma stays
-            # part of its assignment. Empty segments (from a trailing or
-            # doubled comma) are skipped below.
-            local parts=() seg="" k c
+            # Split on commas with Helm's backslash pairing: a backslash
+            # run of odd length before a comma escapes it (one
+            # assignment, literal comma); an even-length run is pairs of
+            # literal backslashes, so the comma still separates
+            # assignments. Empty segments (from a trailing or doubled
+            # comma) are skipped below.
+            local parts=() seg="" k c run
             assignments="${assignments},"
             for ((k = 0; k < ${#assignments}; k++)); do
                 c="${assignments:k:1}"
-                if [[ "${c}" == "\\" && "${assignments:k+1:1}" == "," ]]; then
-                    seg+=","
-                    k=$((k + 1))
+                if [[ "${c}" == "\\" ]]; then
+                    run=1
+                    while [[ "${assignments:k+run:1}" == "\\" ]]; do
+                        run=$((run + 1))
+                    done
+                    if ((run % 2 == 1)) \
+                       && [[ "${assignments:k+run:1}" == "," ]]; then
+                        # Odd run: the last backslash escapes the comma,
+                        # keeping everything in the current assignment.
+                        seg+="${assignments:k:run}"
+                        k=$((k + run))
+                    else
+                        seg+="${assignments:k:run}"
+                        k=$((k + run - 1))
+                    fi
                 elif [[ "${c}" == "," ]]; then
                     parts+=("${seg}")
                     seg=""

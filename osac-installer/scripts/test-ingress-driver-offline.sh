@@ -13,6 +13,10 @@
 #  2  bridge failure      -> make install-osac fails with the bridge error
 #                            even though helm succeeded
 #  3  --set driver        -> rejected (INGRESS_DRIVER is the only source)
+#  3c backslash pair      -> comma after an escaped backslash still
+#                            splits assignments for the guard, like Helm
+#  3d escaped comma       -> odd backslash run keeps one assignment,
+#                            allowed when its key is unrelated
 #  4  gatewayAddress      -> rejected with the installer bridge enabled
 #  5  GatewayClass missing-> fails fast with the install-infra pointer,
 #                            helm never runs
@@ -285,6 +289,28 @@ if ! ok "$rc" && log_has "$WORK/s3b" "set the ingress driver with INGRESS_DRIVER
    && { [ ! -f "$WORK/s3b/logs/helm.log" ] || helm_not "$WORK/s3b" "upgrade --install"; }; then
   pass "3b comma-joined driver override rejected"
 else fail "3b comma-joined driver override rejected (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3c
+# Helm consumes a backslash pair as one literal backslash, so a comma
+# after an even-length run still separates assignments. Quoted
+# EXTRA_HELM_ARGS preserve both backslashes, and the unquoted escaped
+# dot dodges the Makefile substring check: without run-aware splitting
+# the guard absorbs the comma into the first assignment and the second
+# one flips the shared-ingress gate behind the installer's back.
+rc=$(run_make "$WORK/s3c" -- install-osac EXTRA_HELM_ARGS="--set 'service.aiGrid.git.branch=release\\\\,'service.ingress.gatewayapi\\.internalSharedIngress=true")
+if ! ok "$rc" && log_has "$WORK/s3c" "EXTRA_HELM_ARGS cannot assign" \
+   && { [ ! -f "$WORK/s3c/logs/helm.log" ] || helm_not "$WORK/s3c" "upgrade --install"; }; then
+  pass "3c backslash-pair comma split exposes hidden gatewayapi override"
+else fail "3c backslash-pair comma split exposes hidden gatewayapi override (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3d
+# An odd-length backslash run escapes the comma for Helm too, so the
+# assignment stays one and an unrelated key with a literal comma in its
+# value remains allowed.
+rc=$(run_make "$WORK/s3d" -- install-osac EXTRA_HELM_ARGS="--set 'service.aiGrid.git.branch=release\\,patch'")
+if ok "$rc"; then
+  pass "3d odd-run escaped comma stays one allowed assignment"
+else fail "3d odd-run escaped comma stays one allowed assignment (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 4
 rc=$(run_make "$WORK/s4" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set service.ingress.gatewayapi.gatewayAddress=1.2.3.4")

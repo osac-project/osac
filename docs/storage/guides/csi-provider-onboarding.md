@@ -594,10 +594,12 @@ this list is a complete contribution, regardless of how it is sliced:
   `operator.vendorCSI` and `global.fulfillmentTrust` values.
 - The VAST controller serves a single plugin per process; separate protocols
   need separate deployments rather than reconfiguring one.
-- `VendorCreateVolumeRequest` carries only `Name`, `Backend`, `SizeGiB` and
-  `AccessMode`; providers needing CSI-level `parameters`, `secrets` or
-  `fs_type` require extending that struct or sourcing the values from the
-  resolved backend/tier configuration.
+- `VendorCreateVolumeRequest` carries `Name`, `UID`, `Provider`, `Tenant`,
+  `Tier`, `SizeGiB`, `AccessMode`, `Protocol`, `Topology`, `VendorContext`
+  and protocol-specific settings (`NFS *VendorNFSParams`, `VASTNFSConfig`);
+  providers needing further CSI-level `parameters`, `secrets` or `fs_type`
+  extend the struct or source values from resolved backend/tier
+  configuration, as `VendorNFSParams` already does.
 - Nothing compares the csi-driver chart's default `controller.vendorControllers`
   string with the operator/installer's empty map; the chart default currently
   advertises a `netapp` endpoint whose provisioner does not exist (`pure`

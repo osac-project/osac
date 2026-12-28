@@ -169,7 +169,7 @@ def test_compute_instance_multiple_disks_different_tiers(
         ci_annotations = cr.get("metadata", {}).get("annotations", {})
         tenant = ci_annotations.get(tenant_annotation)
         assert tenant, f"ComputeInstance {ci_name} has no tenant annotation"
-        project = ci_annotations.get(project_annotation, "")
+        project = ci_annotations.get(project_annotation) or None
 
         vm = k8s_virt_client.get_json(resource="virtualmachine", name=ci_name, namespace=vm_namespace)
         vmi = k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=ci_name)
@@ -191,7 +191,7 @@ def test_compute_instance_multiple_disks_different_tiers(
             dv = k8s_virt_client.get_json(resource="datavolume", name=dv_name, namespace=vm_namespace)
             dv_annotations = dv["metadata"]["annotations"]
             assert dv_annotations[tenant_annotation] == tenant, f"DataVolume {dv_name} tenant annotation mismatch"
-            assert dv_annotations[project_annotation] == project, f"DataVolume {dv_name} project annotation mismatch"
+            assert dv_annotations.get(project_annotation) == project, f"DataVolume {dv_name} project mismatch"
             assert dv_annotations["osac.openshift.io/compute-instance-id"] == uuid
     finally:
         grpc.delete_compute_instance(ci_id=uuid)

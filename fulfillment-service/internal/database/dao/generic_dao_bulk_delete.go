@@ -28,8 +28,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
-// BulkDeleteRequest represents a request to delete every object matching a CEL filter, using a
-// single SQL delete.
+// BulkDeleteRequest represents a request to delete every object matching a CEL filter, archiving
+// each removed row the way the single-object delete does.
 type BulkDeleteRequest[O Object] struct {
 	request[O]
 	filter string
@@ -82,15 +82,73 @@ func (r *BulkDeleteRequest[O]) do(ctx context.Context) (response *BulkDeleteResp
 	r.sql.filter.WriteString(`(`)
 	r.sql.filter.WriteString(filter)
 	r.sql.filter.WriteString(`)`)
+	// A row that carries finalizers is not removable — the single-object delete leaves it in
+	// place, deleting — so the bulk delete skips it instead of stranding it outside the archive.
+	r.sql.filter.WriteString(` and finalizers = '{}'`)
 
-	// Build the SQL statement. Like the single-object delete it doesn't check any version: bulk mode
-	// has no single version to compare. It removes the rows outright instead of archiving them: the
-	// change triggers still record every deleted row.
+	// Build the SQL statement. Like the single-object delete it doesn't check any version: bulk
+	// mode has no single version to compare. One statement does per matching row what
+	// DeleteRequest does: `deleted` removes the row, and the insert stores it in the archive
+	// table exactly the way archive() writes it — same columns, and the deletion-timestamp
+	// transform of the single-object soft delete. The change triggers still record every removed
+	// row, and the number of archived rows is the number of removed rows.
 	var buffer strings.Builder
-	fmt.Fprintf(&buffer, `delete from %s`, r.dao.table)
-	if r.sql.filter.Len() > 0 {
-		fmt.Fprintf(&buffer, ` where %s`, r.sql.filter.String())
-	}
+	fmt.Fprintf(
+		&buffer,
+		`
+		with deleted as (
+			delete from %s
+			where %s
+			returning
+				id,
+				name,
+				creation_timestamp,
+				deletion_timestamp,
+				creator,
+				tenant,
+				project,
+				description,
+				labels,
+				annotations,
+				version,
+				data
+		)
+		insert into archived_%s (
+			id,
+			name,
+			creation_timestamp,
+			deletion_timestamp,
+			creator,
+			tenant,
+			project,
+			description,
+			labels,
+			annotations,
+			version,
+			data
+		)
+		select
+			id,
+			name,
+			creation_timestamp,
+			case
+				when deletion_timestamp = 'epoch' then now()
+				else deletion_timestamp
+			end,
+			creator,
+			tenant,
+			project,
+			description,
+			labels,
+			annotations,
+			version,
+			data
+		from deleted
+		`,
+		r.dao.table,
+		r.sql.filter.String(),
+		r.dao.table,
+	)
 
 	// Run the SQL statement:
 	sql := buffer.String()
@@ -125,8 +183,9 @@ func (r *BulkDeleteRequest[O]) do(ctx context.Context) (response *BulkDeleteResp
 	return
 }
 
-// translateError translates raw PostgreSQL errors into domain-specific error types. A bulk delete
-// can still hit the in-use triggers and the foreign keys that protect the single-object delete.
+// translateError translates raw PostgreSQL errors into domain-specific error types. The archive
+// insert can hit the same in-use triggers and foreign keys as the single-object delete's archive
+// step, and the delete can hit a deadlock.
 func (r *BulkDeleteRequest[O]) translateError(ctx context.Context, err error) error {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {

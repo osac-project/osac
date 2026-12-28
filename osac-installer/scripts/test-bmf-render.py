@@ -282,10 +282,10 @@ def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
                 "--set", "global.gatewayapi.gatewayClassName=openshift-default",
                 "--set", "global.gatewayapi.gatewayNamespace=openshift-ingress",
                 "--set", "global.gatewayapi.internalGateway.gatewayClassName=private-eg",
-                "--set", "global.gatewayapi.internalGateway.name=osac-gateway-internal-osac",
+                "--set", "global.gatewayapi.internalGateway.name=osac-internal-gateway-osac",
                 "--set-string", "secretAPI.url=",
             ],
-            "https://osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443",
+            "https://osac-internal-gateway-osac-private-eg.openshift-ingress.svc:443",
         ),
         # Shared mode keeps the public dial even with a private class set:
         # a selectorless private Service would leave the client stranded.
@@ -297,7 +297,7 @@ def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
                 "--set", "global.gatewayapi.gatewayClassName=openshift-default",
                 "--set", "global.gatewayapi.gatewayNamespace=openshift-ingress",
                 "--set", "global.gatewayapi.internalGateway.gatewayClassName=private-eg",
-                "--set", "global.gatewayapi.internalGateway.name=osac-gateway-internal-osac",
+                "--set", "global.gatewayapi.internalGateway.name=osac-internal-gateway-osac",
                 "--set", "global.gatewayapi.internalSharedIngress=true",
                 "--set-string", "secretAPI.url=",
             ],

@@ -68,7 +68,7 @@ uses the chart's own nonempty default URL and never reaches here. */ -}}
 {{- else if eq $driver "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
 {{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
-{{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- $name := $igw.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
 {{- $dns := $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
 {{- printf "https://%s" $dns -}}
 {{- else -}}

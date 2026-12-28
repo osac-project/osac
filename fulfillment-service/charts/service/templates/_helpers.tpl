@@ -219,7 +219,7 @@ release namespace in the name so two gatewayapi releases cannot fight over
 the same object, mirroring fulfillment-api.gatewayName.
 */}}
 {{- define "fulfillment-internal-gateway.name" -}}
-{{- .Values.ingress.gatewayapi.internalGateway.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- .Values.ingress.gatewayapi.internalGateway.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
 {{- end -}}
 
 {{/*

@@ -39,7 +39,7 @@ for Gateway controllers that name their Service differently.
 {{- else if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
 {{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
-{{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- $name := $igw.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
 {{- $dns := $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
 {{- printf "https://%s" $dns -}}
 {{- else -}}

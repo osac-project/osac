@@ -156,7 +156,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].command[15]
-          value: "--grpc-server-address=osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443"
+          value: "--grpc-server-address=osac-internal-gateway-osac-private-eg.openshift-ingress.svc:443"
 
   - it: dials the private Gateway Service in split mode (mcp-server)
     set:
@@ -167,7 +167,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].command[11]
-          value: "--grpc-server-address=osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443"
+          value: "--grpc-server-address=osac-internal-gateway-osac-private-eg.openshift-ingress.svc:443"
 
   - it: dials the private Gateway Service in split mode (rest-gateway)
     set:
@@ -178,7 +178,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].command[11]
-          value: "--grpc-server-address=osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443"
+          value: "--grpc-server-address=osac-internal-gateway-osac-private-eg.openshift-ingress.svc:443"
 
   - it: carries the private Gateway Service host in the certificate SANs
     set:
@@ -190,4 +190,4 @@ tests:
     asserts:
       - contains:
           path: spec.dnsNames
-          content: osac-gateway-internal-osac-private-eg.openshift-ingress.svc
+          content: osac-internal-gateway-osac-private-eg.openshift-ingress.svc

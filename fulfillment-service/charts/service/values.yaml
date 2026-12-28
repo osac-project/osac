@@ -156,7 +156,7 @@ ingress:
       # openshift-default class: a private Gateway on the public class is
       # silently reachable from outside the provider network.
       gatewayClassName: ""
-      # Gateway name. Empty defaults to osac-gateway-internal-<release-namespace>.
+      # Gateway name. Empty defaults to osac-internal-gateway-<release-namespace>.
       name: ""
       # In-cluster "host:port" of the private Gateway's Service, which
       # in-cluster callers (controller, REST gateway, MCP server, UI proxy)

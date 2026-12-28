@@ -344,7 +344,7 @@ service:
       # gatewayapi installs (the service chart fails rendering without it):
       # it must be a GatewayClass whose load balancer is unreachable from
       # outside the provider network, and must differ from the public class.
-      # Empty name defaults to osac-gateway-internal-<release-namespace>.
+      # Empty name defaults to osac-internal-gateway-<release-namespace>.
       internalGateway:
         gatewayClassName: ""
         name: ""

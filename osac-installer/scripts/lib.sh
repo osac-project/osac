@@ -371,6 +371,13 @@ reject_gatewayapi_object_assign() {
             # must land on the same rule as gatewayapi.internalSharedIngress).
             key="${key//\\/}"
             case "${key}" in
+                # The ingress driver selects the topology; the Makefile
+                # literal check misses escaped keys, so reject it here
+                # (after the normalization above).
+                service.ingress.driver)
+                    echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} (including escaped keys): set the ingress driver with INGRESS_DRIVER" >&2
+                    return 1
+                    ;;
                 # The installer owns the whole gatewayapi subtree: assigning
                 # any of these objects or their subkeys through
                 # EXTRA_HELM_ARGS applies after the driver arguments and

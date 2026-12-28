@@ -139,7 +139,7 @@ land here. */ -}}
 {{- else if eq $driver "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
 {{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
-{{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- $name := $igw.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
 {{- $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
 {{- else -}}
 {{- $gw := .Values.global.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}

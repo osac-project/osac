@@ -384,7 +384,7 @@ tests:
       # Private Gateway serves the internal hostname and its own Service.
       - equal:
           path: metadata.name
-          value: osac-gateway-internal-osac
+          value: osac-internal-gateway-osac
         documentIndex: 1
       - equal:
           path: spec.gatewayClassName
@@ -400,7 +400,7 @@ tests:
         documentIndex: 1
       - equal:
           path: spec.listeners[1].hostname
-          value: osac-gateway-internal-osac-private-eg.openshift-ingress.svc
+          value: osac-internal-gateway-osac-private-eg.openshift-ingress.svc
         documentIndex: 1
 
   - it: keeps the public Gateway free of private-API hostnames in split mode
@@ -420,21 +420,25 @@ tests:
         documentIndex: 0
       - notContains:
           path: spec.listeners
+          any: true
           content:
             hostname: fulfillment-internal-api.ci.example.com
         documentIndex: 0
       - notContains:
           path: spec.listeners
+          any: true
           content:
-            hostname: osac-gateway-internal-osac-private-eg.openshift-ingress.svc
+            hostname: osac-internal-gateway-osac-private-eg.openshift-ingress.svc
         documentIndex: 0
       - notContains:
           path: spec.listeners
+          any: true
           content:
             hostname: fulfillment-internal-api
         documentIndex: 0
       - notContains:
           path: spec.listeners
+          any: true
           content:
             hostname: fulfillment-internal-api.osac.svc.cluster.local
         documentIndex: 0
@@ -455,7 +459,7 @@ tests:
           count: 1
       - equal:
           path: spec.parentRefs[0].name
-          value: osac-gateway-internal-osac
+          value: osac-internal-gateway-osac
       - equal:
           path: spec.parentRefs[0].sectionName
           value: internal
@@ -495,13 +499,13 @@ tests:
           count: 1
       - equal:
           path: spec.parentRefs[0].name
-          value: osac-gateway-internal-osac
+          value: osac-internal-gateway-osac
       - equal:
           path: spec.parentRefs[0].sectionName
           value: gw-svc
       - equal:
           path: spec.hostnames[0]
-          value: osac-gateway-internal-osac-private-eg.openshift-ingress.svc
+          value: osac-internal-gateway-osac-private-eg.openshift-ingress.svc
 
   - it: carries the Gateway Service SANs on the frontend certificate
     set:

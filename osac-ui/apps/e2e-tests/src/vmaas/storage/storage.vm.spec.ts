@@ -18,17 +18,18 @@ import {
   computeApi,
   deleteOwnedVm,
   findVm,
-  readVm,
   recordVm,
   takeVmOwnerships,
   volumeApi,
 } from './storage_vm_ownership';
 import { VmDetailsPage, VmStorageSection, VmsMainPage } from '../../../../../libs/locators/vms';
+import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
-import { openVmsPage } from '../../../../../libs/test-utils/src/vms.page';
 import {
   confirmVmDeletion,
+  expectVmDetailsPage,
   openVmDeleteDialog,
+  openVmsPage,
   waitForVmToBeDeleted,
 } from '../../../../../libs/test-utils/src/vms.page';
 
@@ -259,12 +260,13 @@ test('TC-UI-05 Keep registered storage isolated between tenants', async ({ page,
     throw new Error('Isolation requires resources in two distinct tenants.');
   }
 
-  // Run the isolation matrix once per direction.
-  await testStep(flow, 'Verify the first tenant sees only its own storage', () =>
-    checkIsolation(page, first, second),
-  );
+  // Both directions, in the original order: the second tenant views the
+  // first, then the first views the second.
   await testStep(flow, 'Verify the second tenant sees only its own storage', () =>
     checkIsolation(secondPage, second, first),
+  );
+  await testStep(flow, 'Verify the first tenant sees only its own storage', () =>
+    checkIsolation(page, first, second),
   );
 });
 
@@ -361,39 +363,27 @@ const checkIsolation = async (
       foreign.volumeIds[0],
     ]);
 
-    // Layer 4 — own storage keeps working: the viewer's own VM still reads
-    // through the same session, proving denials did not break the tenant.
-    const ownVm = await readVm(viewer, own.vmId);
-    expect(ownVm.id).toBe(own.vmId);
-    const ownVolume = await viewer.evaluate(
-      async ({ path, id }) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 30_000);
-        try {
-          const response = await fetch(path, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-            body: JSON.stringify({ id }),
-            signal: controller.signal,
-          });
-          return { status: response.status, body: await response.text() };
-        } finally {
-          clearTimeout(timer);
-        }
-      },
-      { path: new URL(`${volumeApi}/Get`, viewer.url()).href, id: own.volumeIds[0] },
-    );
-    expect(ownVolume.status).toBe(200);
-    const ownVolumeRecord = JSON.parse(ownVolume.body) as { object?: VolumeRecord };
-    expect(ownVolumeRecord.object?.id).toBe(own.volumeIds[0]);
-
-    // Passive layer verdict: every captured body is now final.
-    const leaks = (await Promise.all(captured)).filter(Boolean);
-    if (leaks.length > 0) {
-      throw new Error('A tenant-session response mentioned foreign storage identifiers.');
+    // Layer 4 — positive control: the same tenant must still read its own
+    // Volume and see its own VM details page with its volumes table, proving
+    // the denials did not break the tenant's own access.
+    const ownVolume = await connectPost<{ object?: VolumeRecord }>(viewer, `${volumeApi}/Get`, {
+      id: own.volumeIds[0],
+    });
+    if (ownVolume.object?.id !== own.volumeIds[0]) {
+      throw new Error('The tenant could not read its own Volume.');
     }
+    await viewer.goto(`/vms/${encodeURIComponent(own.vmId)}`);
+    await expectVmDetailsPage(viewer, own.vmName);
+    await expect(viewer.getByRole(...VmStorageSection.volumesGrid)).toBeVisible();
   } finally {
+    // Stop capturing before awaiting the recorded bodies: every promise in
+    // `captured` must resolve before the listener is removed.
     viewer.off('response', captureResponse);
+  }
+  // Passive layer verdict: every captured body is final; one that could not
+  // be read counted as a leak, and any foreign identifier fails the test.
+  if ((await Promise.all(captured)).some(Boolean)) {
+    throw new Error('A tenant response could not be inspected or exposed another tenant’s data.');
   }
 };
 

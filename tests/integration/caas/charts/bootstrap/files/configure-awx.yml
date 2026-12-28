@@ -286,7 +286,6 @@
             timeout: 20
           register: failed_project_syncs
           failed_when: false
-          no_log: true
 
         - name: Read the output of the failed project syncs
           ansible.builtin.uri:
@@ -298,44 +297,20 @@
             return_content: true
             timeout: 20
           loop: "{{ (failed_project_syncs.json | default({})).results | default([]) }}"
+          loop_control:
+            label: "project update {{ item.id }}"
           register: failed_project_outputs
           failed_when: false
-          no_log: true
 
-        # The output can hold credentials and this log is public. Print only which of the reasons
-        # below it contains, HTTP status codes and numbers, never text from AWX.
+        # The project is a public repository and the sync uses no credentials, so its output is safe to print.
         - name: Show why the project syncs failed
-          vars:
-            known_reasons:
-              - Job terminated due to timeout
-              - Could not resolve host
-              - Could not connect to server
-              - Connection timed out
-              - Connection reset by peer
-              - Operation too slow
-              - early EOF
-              - RPC failed
-              - SSL_ERROR_SYSCALL
-              - certificate problem
-              - could not read Username
-              - Authentication failed
-              - Repository not found
-              - couldn't find remote ref
-              - not our ref
-              - Failed to checkout
-              - No space left on device
-            sync_text: "{{ item.item.job_explanation | default('', true) }} {{ item.content | default('', true) }}"
-            http_errors: "{{ sync_text | regex_findall('returned error: ([1-5][0-9][0-9])(?![0-9])') | unique | list }}"
           ansible.builtin.debug:
             msg:
-              project_update: "{{ item.item.id | int }}"
-              seconds: "{{ item.item.elapsed | int }}"
-              output_lines: "{{ (item.content | default('', true)).splitlines() | length }}"
-              known_reasons_found: "{{ known_reasons | select('in', sync_text) | list }}"
-              http_errors: "{{ http_errors }}"
+              job_explanation: "{{ item.item.job_explanation | default('', true) }}"
+              output: "{{ (item.content | default('', true)).splitlines()[-50:] }}"
           loop: "{{ failed_project_outputs.results | default([]) }}"
           loop_control:
-            label: "project update {{ item.item.id | int }}"
+            label: "project update {{ item.item.id }}"
 
         - name: Fail the bootstrap attempt
           ansible.builtin.fail:

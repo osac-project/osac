@@ -109,6 +109,9 @@ const (
 	ReasonNoOp = "NoOp"
 	// ReasonControlPlaneUnavailable indicates the hosted control plane is unavailable.
 	ReasonControlPlaneUnavailable = "ControlPlaneUnavailable"
+	// ReasonWorkersJoining indicates worker nodes are still joining the cluster.
+	// It is the False reason for WORKERS_READY, not a PROGRESSING stage.
+	ReasonWorkersJoining = "WorkersJoining"
 	// ReasonSSHKeyResolutionPending indicates the cluster's registered SSH-key
 	// Secret could not be resolved. Provisioning remains held while the
 	// referenced Secret or Fulfillment endpoint is unavailable.

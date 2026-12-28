@@ -1542,7 +1542,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			// provisioning stage, so its reason must win over the furthest stage
 			// reached and carry the image and failure to the tenant.
 			setCRCondition(osacv1alpha1.ConditionProgressing, metav1.ConditionTrue,
-				osacv1alpha1.ReasonPreparingInfrastructure, "Preparing Infrastructure")
+				osacv1alpha1.ConditionControlPlaneCreated, "Control Plane Created")
 			setCRCondition(osacv1alpha1.ConditionControlPlaneCreated, metav1.ConditionTrue,
 				osacv1alpha1.ReasonAsExpected, "control plane created")
 			setCRCondition(registryAccessReadyCondition, metav1.ConditionFalse,
@@ -1562,7 +1562,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 
 		It("should keep the furthest stage when the management image pull is not blocking", func() {
 			setCRCondition(osacv1alpha1.ConditionProgressing, metav1.ConditionTrue,
-				osacv1alpha1.ReasonPreparingInfrastructure, "Preparing Infrastructure")
+				osacv1alpha1.ConditionControlPlaneCreated, "Control Plane Created")
 			setCRCondition(osacv1alpha1.ConditionControlPlaneCreated, metav1.ConditionTrue,
 				osacv1alpha1.ReasonAsExpected, "control plane created")
 			setCRCondition(registryAccessReadyCondition, metav1.ConditionTrue,
@@ -1572,7 +1572,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 
 			progressing := findRemoteCondition(privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING)
 			Expect(progressing).NotTo(BeNil())
-			Expect(progressing.GetReason()).To(Equal(osacv1alpha1.ReasonPreparingInfrastructure))
+			Expect(progressing.GetReason()).To(Equal(osacv1alpha1.ConditionControlPlaneCreated))
 		})
 
 		It("should not create a PROGRESSING condition from a stage when Progressing itself is absent", func() {

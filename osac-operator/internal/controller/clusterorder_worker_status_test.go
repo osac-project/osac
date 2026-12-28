@@ -180,9 +180,11 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 			co.Status.DesiredWorkers = p32(1)
 			co.Status.CurrentWorkers = p32(1)
 			co.Status.ReadyWorkers = p32(0)
-			co.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
-				"Workers Joining", v1alpha1.ReasonWorkersJoining)
 			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			co.SetStatusCondition(v1alpha1.ConditionAccepted, metav1.ConditionTrue, "", v1alpha1.ReasonInitialized)
+			co.SetStatusCondition(v1alpha1.ConditionControlPlaneAvailable, metav1.ConditionTrue, "", v1alpha1.ReasonAsExpected)
+			co.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
+				"Control Plane Available", v1alpha1.ConditionControlPlaneAvailable)
 			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
 
 			r := &ClusterOrderReconciler{Client: k8sClient, apiReader: k8sClient, Scheme: k8sClient.Scheme()}
@@ -203,7 +205,7 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 			progressing := apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionProgressing)
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
-			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonWorkersJoining))
+			Expect(progressing.Reason).To(Equal(v1alpha1.ConditionControlPlaneAvailable))
 		})
 
 		It("patchStatusWithRetry preserves the fresh worker failure condition", func() {

@@ -1620,8 +1620,7 @@ def wait_for_security_group_update(*, grpc: GRPCClient, sg_id: str) -> None:
 
     poll_until(
         fn=_status,
-        until=lambda value: value[0] == _SECURITY_GROUP_READY_STATE
-        and value[1] == _SECURITY_GROUP_SUCCEEDED_REASON,
+        until=lambda value: value[0] == _SECURITY_GROUP_READY_STATE and value[1] == _SECURITY_GROUP_SUCCEEDED_REASON,
         retries=60,
         delay=5,
         description=f"SecurityGroup {sg_id} rule update applied",

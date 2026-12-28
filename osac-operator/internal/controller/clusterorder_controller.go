@@ -484,8 +484,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 				"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
 		}
 		if workerPending {
-			latest.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
-				humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
+			r.advanceProgressingStage(latest)
 		}
 		if equality.Semantic.DeepEqual(base.Status, latest.Status) {
 			return nil
@@ -855,7 +854,7 @@ func (r *ClusterOrderReconciler) handleUpdateWithClusterLookup(
 	} else if instance.Status.Phase != v1alpha1.ClusterOrderPhaseFailed &&
 		instance.Status.Phase != v1alpha1.ClusterOrderPhaseDeleting {
 		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
-		r.setProgressingStage(instance, v1alpha1.ReasonControlPlaneStarting)
+		r.setProgressingStageUnknown(instance)
 	}
 
 	// If provision job needs polling, requeue for status updates.
@@ -1048,11 +1047,14 @@ func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 	}
 	if !hostedClusterControlPlaneIsAvailable(hostedCluster) || !hostedClusterIsReady(hostedCluster) {
 		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
-		r.setProgressingStage(instance, deriveProvisioningSubStage(hostedCluster))
+		if hostedClusterSignalsAreUnavailable(hostedCluster) {
+			r.setProgressingStageUnknown(instance)
+		} else {
+			r.advanceProgressingStage(instance)
+		}
 		return
 	}
 
-	instance.SetStatusCondition(v1alpha1.ConditionClusterAvailable, metav1.ConditionTrue, "", v1alpha1.ReasonAsExpected)
 	if requiresEndpointLifecycle && r.Engine != nil && r.Engine.ProvisioningEnabled() &&
 		!apimeta.IsStatusConditionTrue(instance.Status.Conditions, string(v1alpha1.ClusterOrderConditionEndpointsReady)) &&
 		!r.clusterOrderHasTransientEndpointProbeFailure(instance, priorPhase) {
@@ -1062,15 +1064,17 @@ func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 		return
 	}
 
-	if instance.HasBareMetalNodeSet() && !bareMetalWorkersReady(instance) {
-		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
-		instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
-			humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
+	if instance.HasBareMetalNodeSet() {
+		if !bareMetalWorkersReady(instance) {
+			setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
+			r.advanceProgressingStage(instance)
+			return
+		}
+		instance.SetStatusCondition(v1alpha1.ConditionClusterAvailable, metav1.ConditionTrue, "", v1alpha1.ReasonAsExpected)
+		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseReady)
+		instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
 		return
 	}
-
-	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseReady)
-	instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
 }
 
 func (r *ClusterOrderReconciler) endpointProbeFailureGracePeriod() time.Duration {
@@ -1125,7 +1129,7 @@ const stageUnknownMessage = "Provisioning stage unknown: HostedCluster signals a
 // HyperShift has published any condition. An empty condition set is not evidence that
 // provisioning is at an early stage -- it is evidence that the stage cannot be read.
 func hostedClusterSignalsAreUnavailable(hc *hypershiftv1beta1.HostedCluster) bool {
-	return len(hc.Status.Conditions) == 0
+	return hc == nil || len(hc.Status.Conditions) == 0
 }
 
 // setProgressingStageUnknown overrides the current stage reason while the provider signals
@@ -1788,8 +1792,7 @@ func (r *ClusterOrderReconciler) provisioningCallbacks(instance *v1alpha1.Cluste
 				return
 			}
 			if instance.HasBareMetalNodeSet() && !bareMetalWorkersReady(instance) {
-				instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
-					humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
+				r.advanceProgressingStage(instance)
 				return
 			}
 			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)

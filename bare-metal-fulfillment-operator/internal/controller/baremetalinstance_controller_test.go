@@ -2410,7 +2410,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 					Expect(bareMetalInstance.Status.ProvisioningJobs).To(HaveLen(1), "deletion must retain the create job ID so a later reconcile can clean it up")
 				})
 
-				It("completes release without any power action when networking is not provisioned", func() {
+				It("skips the offboard power-off when networking is not provisioned", func() {
 					bareMetalInstance.Spec.TemplateID = shared.OsacNoopTemplate
 					mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
 						return &management.PowerStatus{State: management.PowerOn}, nil

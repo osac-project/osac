@@ -13,6 +13,8 @@ describe('SecretValueField', () => {
     const user = userEvent.setup();
     const entry = createSecretDataEntry('token', encodeSecretValue('  original  '));
     const initialValues: SecretValues = {
+      targetTenant: { id: '', name: '' },
+      targetProject: { id: '', name: '' },
       metadata: { name: '', project: '' },
       type: SecretType.OPAQUE,
       data: [entry],
@@ -50,6 +52,8 @@ describe('SecretValueField', () => {
     const user = userEvent.setup();
     const entry = createSecretDataEntry('token', new Uint8Array());
     const initialValues: SecretValues = {
+      targetTenant: { id: '', name: '' },
+      targetProject: { id: '', name: '' },
       metadata: { name: '', project: '' },
       type: SecretType.OPAQUE,
       data: [entry],

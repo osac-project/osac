@@ -1,10 +1,17 @@
 import { Secret, SecretType } from '@osac/types';
+import {
+  type ResourceSelectValue,
+  emptyResourceSelectValue,
+} from '@osac/ui-components/components/Form/ResourceSelectField';
 
 import { TYPE_FILTER_TO_ENUM, type TypeFilterValue } from '../utils';
 
 export const SECRET_FILE_MAX_BYTES = 1024 * 1024;
+export const ROOT_SECRET_PROJECT_ID = '__secret_root_project__';
 
 export interface SecretValues {
+  targetTenant: ResourceSelectValue;
+  targetProject: ResourceSelectValue;
   metadata: {
     project: string;
     name: string;
@@ -63,6 +70,8 @@ export const defaultDataForType = (type: SecretType): SecretDataEntry[] => {
 };
 
 const getDefaultValues = (type: SecretType): SecretValues => ({
+  targetTenant: emptyResourceSelectValue(),
+  targetProject: emptyResourceSelectValue(),
   metadata: {
     name: '',
     project: '',
@@ -118,10 +127,18 @@ export const getSecretValues = (
 
   const type = secret.type === SecretType.UNSPECIFIED ? SecretType.OPAQUE : secret.type;
   const dataEntries = getDataEntries(secret.data);
+  const project = secret.metadata?.project || '';
+  const tenant = secret.metadata?.tenant || '';
 
   return {
+    targetTenant: { id: tenant, name: '' },
+    targetProject: project
+      ? { id: project, name: project }
+      : tenant
+        ? { id: ROOT_SECRET_PROJECT_ID, name: '' }
+        : emptyResourceSelectValue(),
     metadata: {
-      project: secret.metadata?.project || '',
+      project,
       name: secret.metadata?.name || '',
     },
     type,

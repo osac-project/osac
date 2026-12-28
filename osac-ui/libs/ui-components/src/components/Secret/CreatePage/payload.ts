@@ -1,6 +1,10 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
 
 import { SecretSchema } from '@osac/types';
+import {
+  SecretSchema as PrivateSecretSchema,
+  SecretType as PrivateSecretType,
+} from '@osac/types/private';
 
 import type { SecretDataEntry, SecretValues } from './values';
 
@@ -26,8 +30,26 @@ export const buildSecretCreatePayload = (
   data: buildSecretData(values.data),
 });
 
+export const buildPrivateSecretCreatePayload = (
+  values: SecretValues,
+): MessageInitShape<typeof PrivateSecretSchema> => ({
+  metadata: {
+    name: values.metadata.name,
+    tenant: values.targetTenant.id,
+    project: values.metadata.project,
+  },
+  type: values.type as PrivateSecretType,
+  data: buildSecretData(values.data),
+});
+
 export const buildSecretUpdatePayload = (
   values: SecretValues,
 ): MessageInitShape<typeof SecretSchema> => ({
+  data: buildSecretData(values.data),
+});
+
+export const buildPrivateSecretUpdatePayload = (
+  values: SecretValues,
+): MessageInitShape<typeof PrivateSecretSchema> => ({
   data: buildSecretData(values.data),
 });

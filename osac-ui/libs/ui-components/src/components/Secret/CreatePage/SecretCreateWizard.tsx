@@ -15,15 +15,22 @@ import {
 } from '@patternfly/react-core';
 import { Formik } from 'formik';
 
-import { Secret, Secrets } from '@osac/types';
+import { Secrets as PublicSecrets, Secret } from '@osac/types';
+import { Secrets as PrivateSecrets } from '@osac/types/private';
 import {
   useCreateResource,
   useGetResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { buildSecretCreatePayload, buildSecretUpdatePayload } from './payload';
+import {
+  buildPrivateSecretCreatePayload,
+  buildPrivateSecretUpdatePayload,
+  buildSecretCreatePayload,
+  buildSecretUpdatePayload,
+} from './payload';
 import SecretDataStep from './steps/SecretDataStep';
 import SecretGeneralStep from './steps/SecretGeneralStep';
 import SecretReviewStep from './steps/SecretReviewStep';
@@ -33,7 +40,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { FieldValidationProvider } from '../../Form/FieldValidationContext';
 import LeaveFormConfirmation from '../../Form/LeaveFormConfirmation';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
-import { isTypeFilterValue } from '../utils';
+import { isTypeFilterValue, privateSecretToPublicSecret } from '../utils';
 
 type SecretCreateWizardSteps = 'general' | 'data' | 'review';
 
@@ -43,27 +50,41 @@ interface SecretCreateWizardProps {
 
 const SecretCreateWizard = ({ secret }: SecretCreateWizardProps) => {
   const { t } = useTranslation();
+  const { role } = useSession();
+  const isAdmin = role === 'admin';
   const [searchParams] = useSearchParams();
 
   const typeParam = searchParams.get('type');
 
   const navigate = useNavigate();
   const {
-    mutateAsync: createAsync,
-    error: createErr,
-    reset: resetCreate,
-  } = useCreateResource(Secrets);
+    mutateAsync: createPublicAsync,
+    error: createPublicError,
+    reset: resetPublicCreate,
+  } = useCreateResource(PublicSecrets);
   const {
-    mutateAsync: updateAsync,
-    error: updateErr,
-    reset: resetUpdate,
-  } = useUpdateResource(Secrets);
+    mutateAsync: updatePublicAsync,
+    error: updatePublicError,
+    reset: resetPublicUpdate,
+  } = useUpdateResource(PublicSecrets);
+  const {
+    mutateAsync: createPrivateAsync,
+    error: createPrivateError,
+    reset: resetPrivateCreate,
+  } = useCreateResource(PrivateSecrets);
+  const {
+    mutateAsync: updatePrivateAsync,
+    error: updatePrivateError,
+    reset: resetPrivateUpdate,
+  } = useUpdateResource(PrivateSecrets);
   const [currentStep, setCurrentStep] = useState<SecretCreateWizardSteps>('general');
 
   const handleErrorReset = useCallback(() => {
-    resetCreate();
-    resetUpdate();
-  }, [resetCreate, resetUpdate]);
+    resetPublicCreate();
+    resetPublicUpdate();
+    resetPrivateCreate();
+    resetPrivateUpdate();
+  }, [resetPrivateCreate, resetPrivateUpdate, resetPublicCreate, resetPublicUpdate]);
 
   const initialValues = useMemo(
     () => getSecretValues(typeParam && isTypeFilterValue(typeParam) ? typeParam : null, secret),
@@ -75,16 +96,32 @@ const SecretCreateWizard = ({ secret }: SecretCreateWizardProps) => {
   const onSubmit = async (values: SecretValues) => {
     try {
       if (secret) {
-        await updateAsync({
-          object: {
-            id: secret.id,
-            ...buildSecretUpdatePayload(values),
-          },
-        });
+        if (isAdmin) {
+          await updatePrivateAsync({
+            object: {
+              id: secret.id,
+              ...buildPrivateSecretUpdatePayload(values),
+            },
+          });
+        } else {
+          await updatePublicAsync({
+            object: {
+              id: secret.id,
+              ...buildSecretUpdatePayload(values),
+            },
+          });
+        }
         navigate(`/secrets/${secret.id}`);
       } else {
-        const resp = await createAsync({ object: buildSecretCreatePayload(values) });
-        navigate(resp.object?.id ? `/secrets/${resp.object.id}` : '/secrets');
+        if (isAdmin) {
+          const resp = await createPrivateAsync({
+            object: buildPrivateSecretCreatePayload(values),
+          });
+          navigate(resp.object?.id ? `/secrets/${resp.object.id}` : '/secrets');
+        } else {
+          const resp = await createPublicAsync({ object: buildSecretCreatePayload(values) });
+          navigate(resp.object?.id ? `/secrets/${resp.object.id}` : '/secrets');
+        }
       }
     } catch {
       // nothing to do, tanstack handles the error
@@ -94,7 +131,7 @@ const SecretCreateWizard = ({ secret }: SecretCreateWizardProps) => {
   return (
     <Formik<SecretValues>
       initialValues={initialValues}
-      validationSchema={getSecretValidationSchema(t, !!secret)}
+      validationSchema={getSecretValidationSchema(t, !!secret, isAdmin)}
       onSubmit={onSubmit}
     >
       <>
@@ -135,7 +172,11 @@ const SecretCreateWizard = ({ secret }: SecretCreateWizardProps) => {
                   onCancel={() => navigate('/secrets')}
                   stepHasErrors={secretStepHasErrors}
                   isEdit={!!secret}
-                  error={createErr || updateErr}
+                  error={
+                    isAdmin
+                      ? createPrivateError || updatePrivateError
+                      : createPublicError || updatePublicError
+                  }
                   onErrorReset={handleErrorReset}
                 />
               }
@@ -163,12 +204,25 @@ const SecretCreateWizard = ({ secret }: SecretCreateWizardProps) => {
 const SecretCreatePage = () => {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
-
-  const { data, isLoading, error } = useGetResource(
-    Secrets,
+  const { role } = useSession();
+  const publicSecretQuery = useGetResource(
+    PublicSecrets,
     { id: id ?? '' },
-    { enabled: Boolean(id) },
+    { enabled: Boolean(id) && role !== 'admin' },
   );
+  const privateSecretQuery = useGetResource(
+    PrivateSecrets,
+    { id: id ?? '' },
+    { enabled: Boolean(id) && role === 'admin' },
+  );
+  const isLoading = role === 'admin' ? privateSecretQuery.isLoading : publicSecretQuery.isLoading;
+  const error = role === 'admin' ? privateSecretQuery.error : publicSecretQuery.error;
+  const secret =
+    role === 'admin'
+      ? privateSecretQuery.data?.object
+        ? privateSecretToPublicSecret(privateSecretQuery.data.object)
+        : undefined
+      : publicSecretQuery.data?.object;
 
   if (isLoading) {
     return (
@@ -186,7 +240,7 @@ const SecretCreatePage = () => {
     );
   }
 
-  return <SecretCreateWizard secret={data?.object} />;
+  return <SecretCreateWizard secret={secret} />;
 };
 
 export default SecretCreatePage;

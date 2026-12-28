@@ -46,8 +46,16 @@ const getEntrySchema = (t: TFunction, required: boolean) =>
     value: getValueSchema(t, required),
   });
 
-export const getSecretValidationSchema = (t: TFunction, _isEdit: boolean) =>
+export const getSecretValidationSchema = (t: TFunction, isEdit: boolean, isAdmin = false) =>
   Yup.object({
+    targetTenant:
+      isAdmin && !isEdit
+        ? Yup.object({ id: Yup.string().required(t('Tenant is required')) })
+        : Yup.object().notRequired(),
+    targetProject:
+      isAdmin && !isEdit
+        ? Yup.object({ id: Yup.string().required(t('Project is required')) })
+        : Yup.object().notRequired(),
     metadata: Yup.object({
       name: resourceNameSchema(t),
     }),
@@ -158,7 +166,12 @@ export const secretStepHasErrors = (
 ): boolean => {
   switch (stepId) {
     case 'general':
-      return Boolean(errors.metadata?.name || errors.metadata?.project);
+      return Boolean(
+        errors.metadata?.name ||
+        errors.metadata?.project ||
+        errors.targetTenant ||
+        errors.targetProject,
+      );
     case 'data':
       return Boolean(errors.type || errors.data);
     default:

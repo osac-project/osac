@@ -23,8 +23,10 @@ import { EyeIcon } from '@patternfly/react-icons/dist/esm/icons/eye-icon';
 import { EyeSlashIcon } from '@patternfly/react-icons/dist/esm/icons/eye-slash-icon';
 import { LockIcon } from '@patternfly/react-icons/dist/esm/icons/lock-icon';
 
-import { Secret, SecretType, Secrets } from '@osac/types';
+import { Secrets as PublicSecrets, Secret, SecretType } from '@osac/types';
+import { Secrets as PrivateSecrets } from '@osac/types/private';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import SecretDetailsActionButtons from './SecretDetailsActionButtons';
@@ -32,7 +34,7 @@ import { Timestamp } from '../../Primitives/Timestamp';
 import { ResourceDetailHeader } from '../../Resource/ResourceDetailHeader';
 import ResourceDetailsPage from '../../Resource/ResourceDetailsPage';
 import { decodeSecretValue, getDataEntries } from '../CreatePage/values';
-import { downloadSecretBytes, getSecretType } from '../utils';
+import { downloadSecretBytes, getSecretType, privateSecretToPublicSecret } from '../utils';
 
 interface SecretDetailsPageContentProps {
   secret: Secret;
@@ -40,6 +42,7 @@ interface SecretDetailsPageContentProps {
 
 const SecretDetailsPageContent = ({ secret }: SecretDetailsPageContentProps) => {
   const { t } = useTranslation();
+  const { role } = useSession();
   const [showValues, setShowValues] = useState(false);
   const secretName = secret.metadata?.name || secret.id;
   const dataEntries = getDataEntries(secret.data);
@@ -88,6 +91,14 @@ const SecretDetailsPageContent = ({ secret }: SecretDetailsPageContentProps) => 
               </StackItem>
               <StackItem>
                 <DescriptionList>
+                  {role === 'admin' && secret.metadata?.tenant && (
+                    <DescriptionListGroup>
+                      <DescriptionListTerm>{t('Tenant')}</DescriptionListTerm>
+                      <DescriptionListDescription>
+                        {secret.metadata.tenant}
+                      </DescriptionListDescription>
+                    </DescriptionListGroup>
+                  )}
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
                     <DescriptionListDescription>
@@ -195,11 +206,26 @@ const SecretDetailsPageContent = ({ secret }: SecretDetailsPageContentProps) => 
 const SecretDetailsPage = () => {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
-  const { data, isLoading, error, refetch } = useGetResource(
-    Secrets,
+  const { role } = useSession();
+  const publicSecretQuery = useGetResource(
+    PublicSecrets,
     { id: id ?? '' },
-    { enabled: Boolean(id) },
+    { enabled: Boolean(id) && role !== 'admin' },
   );
+  const privateSecretQuery = useGetResource(
+    PrivateSecrets,
+    { id: id ?? '' },
+    { enabled: Boolean(id) && role === 'admin' },
+  );
+  const data =
+    role === 'admin'
+      ? privateSecretQuery.data?.object
+        ? { object: privateSecretToPublicSecret(privateSecretQuery.data.object) }
+        : undefined
+      : publicSecretQuery.data;
+  const isLoading = role === 'admin' ? privateSecretQuery.isLoading : publicSecretQuery.isLoading;
+  const error = role === 'admin' ? privateSecretQuery.error : publicSecretQuery.error;
+  const refetch = role === 'admin' ? privateSecretQuery.refetch : publicSecretQuery.refetch;
 
   return (
     <ResourceDetailsPage

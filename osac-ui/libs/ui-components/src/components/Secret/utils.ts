@@ -1,6 +1,34 @@
+import { create } from '@bufbuild/protobuf';
 import type { TFunction } from 'i18next';
 
-import { SecretType } from '@osac/types';
+import {
+  type Secret as PublicSecret,
+  SecretSchema as PublicSecretSchema,
+  SecretType as PublicSecretType,
+  SecretType,
+} from '@osac/types';
+import { type Secret as PrivateSecret } from '@osac/types/private';
+
+export const privateSecretToPublicSecret = (secret: PrivateSecret): PublicSecret =>
+  create(PublicSecretSchema, {
+    id: secret.id,
+    metadata: secret.metadata
+      ? {
+          creationTimestamp: secret.metadata.creationTimestamp,
+          deletionTimestamp: secret.metadata.deletionTimestamp,
+          creator: secret.metadata.creator,
+          tenant: secret.metadata.tenant,
+          name: secret.metadata.name,
+          labels: secret.metadata.labels,
+          annotations: secret.metadata.annotations,
+          version: secret.metadata.version,
+          project: secret.metadata.project,
+          description: secret.metadata.description,
+        }
+      : undefined,
+    data: secret.data,
+    type: secret.type as PublicSecretType,
+  });
 
 export const TYPE_FILTER_VALUES = [
   'kubeconfig',

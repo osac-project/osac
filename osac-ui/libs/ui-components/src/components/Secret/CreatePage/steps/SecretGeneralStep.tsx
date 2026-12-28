@@ -6,6 +6,7 @@ import ProjectField from '@osac/ui-components/components/Form/ProjectField';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 
 import { useTranslation } from '../../../../hooks/useTranslation';
+import SecretTargetScopeFields from '../SecretTargetScopeFields';
 
 interface SecretGeneralStepProps {
   isEdit: boolean;
@@ -24,7 +25,11 @@ const SecretGeneralStep = ({ isEdit }: SecretGeneralStepProps) => {
       </StackItem>
       <StackItem>
         <OsacForm>
-          {role !== 'admin' && <ProjectField isDisabled={isEdit} />}
+          {role === 'admin' ? (
+            <SecretTargetScopeFields isEdit={isEdit} />
+          ) : (
+            <ProjectField isDisabled={isEdit} />
+          )}
           <NameField isDisabled={isEdit} />
         </OsacForm>
       </StackItem>

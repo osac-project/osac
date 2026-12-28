@@ -3,7 +3,20 @@ import { createRouterTransport } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ProjectSchema, Projects, SecretSchema, SecretType, Secrets } from '@osac/types';
+import {
+  ProjectSchema,
+  Projects,
+  Secrets as PublicSecrets,
+  SecretSchema,
+  SecretType,
+} from '@osac/types';
+import {
+  SecretSchema as PrivateSecretSchema,
+  SecretType as PrivateSecretType,
+  Secrets as PrivateSecrets,
+  TenantSchema as PrivateTenantSchema,
+  Tenants as PrivateTenants,
+} from '@osac/types/private';
 import { wrapWithAuthInterceptor } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
@@ -29,7 +42,7 @@ const createTransport = (items = [pullSecret]) => {
 
   const transport = wrapWithAuthInterceptor(
     createRouterTransport((router) => {
-      router.service(Secrets, {
+      router.service(PublicSecrets, {
         list: (req) => {
           listFilter = req.filter;
           return { items: req.filter ? [] : items, total: items.length };
@@ -135,14 +148,62 @@ describe('SecretListPage', () => {
     expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
   });
 
-  it('limits administrators to shared and system tenants and hides the project filter', async () => {
-    const { transport, getListFilter } = createTransport();
+  it('lists an admin owner system project through the private Secrets service', async () => {
+    const tenant = create(PrivateTenantSchema, {
+      id: 'tenant-a',
+      metadata: { name: 'Tenant A' },
+    });
+    const secret = create(PrivateSecretSchema, {
+      id: 'admin-secret',
+      metadata: { name: 'admin-secret', tenant: 'tenant-a', project: 'system' },
+      type: PrivateSecretType.OPAQUE,
+    });
+    let listFilter: string | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          list: (request) => {
+            listFilter = request.filter;
+            return { items: [secret], total: 1, size: 1 };
+          },
+        });
+        router.service(PrivateTenants, {
+          list: () => ({ items: [tenant], total: 1, size: 1 }),
+        });
+      }),
+    );
+    renderWithProviders(<SecretListPage />, {
+      transport,
+      session: { role: 'admin' },
+      routerEntries: ['/?tenant=tenant-a'],
+    });
+
+    await waitFor(() => {
+      expect(listFilter).toBe(
+        'this.metadata.tenant == "tenant-a" && this.metadata.project == "system"',
+      );
+      expect(screen.getByRole('link', { name: 'admin-secret' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('Tenant A')).toBeInTheDocument();
+  });
+
+  it('lists shared and system tenant Secrets through the private service by default', async () => {
+    let listFilter: string | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          list: (request) => {
+            listFilter = request.filter;
+            return { items: [], total: 0, size: 0 };
+          },
+        });
+        router.service(PrivateTenants, { list: () => ({ items: [], total: 0 }) });
+      }),
+    );
     renderWithProviders(<SecretListPage />, { transport, session: { role: 'admin' } });
 
     await waitFor(() => {
-      expect(getListFilter()).toBe('this.metadata.tenant in ["shared", "system"]');
+      expect(listFilter).toBe('this.metadata.tenant in ["shared", "system"]');
     });
-
-    expect(screen.queryByRole('button', { name: 'Project' })).not.toBeInTheDocument();
   });
 });

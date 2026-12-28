@@ -9,6 +9,8 @@ import { tIdentity as t } from '../../../test-utils/i18n';
 const emptyEntry = (key: string) => ({ key, value: new Uint8Array() });
 
 const validValues = {
+  targetTenant: { id: '', name: '' },
+  targetProject: { id: '', name: '' },
   metadata: { name: 'my-secret', project: 'my-project' },
   type: SecretType.OPAQUE,
   data: [{ key: 'username', value: new TextEncoder().encode('admin') }],
@@ -16,6 +18,24 @@ const validValues = {
 
 describe('getSecretValidationSchema', () => {
   const schema = getSecretValidationSchema(t, false);
+
+  it('requires an owner and system project for admin creation', async () => {
+    const adminSchema = getSecretValidationSchema(t, false, true);
+    await expect(
+      adminSchema.isValid({
+        ...validValues,
+        targetTenant: { id: '', name: '' },
+        targetProject: { id: '', name: '' },
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      adminSchema.isValid({
+        ...validValues,
+        targetTenant: { id: 'tenant-a', name: 'Tenant A' },
+        targetProject: { id: 'system', name: 'system' },
+      }),
+    ).resolves.toBe(true);
+  });
 
   it('accepts unique secret keys', async () => {
     await expect(

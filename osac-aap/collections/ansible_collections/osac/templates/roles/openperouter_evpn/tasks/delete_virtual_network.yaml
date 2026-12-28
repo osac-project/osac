@@ -1,0 +1,10 @@
+---
+# Kubernetes delete_virtual_network: checks the input and the cluster identity; it removes nothing yet.
+- name: Run openperouter_evpn delete_virtual_network
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

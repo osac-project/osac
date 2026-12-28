@@ -1,0 +1,15 @@
+---
+# playbook_osac_network_task.yml unchanged, with the per-cluster kubeconfigs read
+# from a directory of the test. The generic playbook refuses every extra var and
+# the role's vars/main.yml holds the directory, so it is set here as a fact, which
+# wins over role vars.
+- name: Point the role at the kubeconfigs of the test
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set the kubeconfig directory
+      ansible.builtin.set_fact:
+        openperouter_evpn_clusters_dir: "{{ lookup('ansible.builtin.env', 'OPE_CLUSTERS_DIR') }}"
+
+- name: Run the generic playbook
+  ansible.builtin.import_playbook: ../../../../../playbook_osac_network_task.yml

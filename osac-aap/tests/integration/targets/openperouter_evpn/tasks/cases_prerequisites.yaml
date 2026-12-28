@@ -1,0 +1,155 @@
+---
+- name: Run every delete task on a cluster without any prerequisite
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: bare-vn-delete, expect: success, job: "{{ ope_jobs.delete_virtual_network }}"}
+      - {label: bare-subnet-delete, expect: success, job: "{{ ope_jobs.delete_subnet }}"}
+      - {label: bare-sg-delete, expect: success, job: "{{ ope_jobs.delete_security_group }}"}
+      - {label: bare-detach, expect: success, job: "{{ ope_jobs.delete_network_attachment }}"}
+
+- name: Check the deletes changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: bare-deletes, ope_reviews: 4}
+
+- name: Prepare the cluster
+  ansible.builtin.include_tasks: prepare_cluster.yaml
+
+- name: Run every task that checks the prerequisites on the prepared cluster
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: ready-vn, expect: success, job: "{{ ope_jobs.create_virtual_network }}"}
+      - {label: ready-subnet, expect: success, job: "{{ ope_jobs.create_subnet }}"}
+      - {label: ready-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment }}"}
+      - {label: ready-sg, expect: success, job: "{{ ope_jobs.create_security_group }}"}
+
+- name: Check they changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: ready, ope_reviews: 4}
+
+- name: Check every task found the OSAC namespace of the cluster
+  ansible.builtin.assert:
+    that: item is search('"openperouter_evpn_namespace":\s*"' ~ ope_namespace ~ '"')
+    quiet: true
+  loop: "{{ ope_outputs }}"
+  loop_control: {label: "{{ ope_namespace }}"}
+
+- name: Run the tasks of a static Subnet on the prepared cluster
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _static: {vm_services: {dhcp: none, default_route: false}}
+    ope_batch:
+      - {label: ready-static-subnet, expect: success, job: "{{ ope_jobs.create_subnet | combine(_static) }}"}
+      - {label: ready-static-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment | combine(_static) }}"}
+
+- name: Refuse to run this target on the cluster it is now using
+  ansible.builtin.include_tasks: refuse_used_cluster.yaml
+
+- name: Break each prerequisite in turn
+  vars:
+    _crd: {apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition}
+    _webhook: {apiVersion: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration}
+    _router: {apiVersion: network.openperouter.io/v1alpha1, kind: RouterNodeConfigurationStatus}
+    _underlay: {apiVersion: network.openperouter.io/v1alpha1, kind: Underlay}
+    _network: {apiVersion: operator.openshift.io/v1, kind: Network, metadata: {name: cluster}}
+    _cudn: "ClusterUserDefinedNetwork is not available on cluster {{ ope_cluster }}"
+    _ipam: "KubeVirt IPAM extensions are not installed on cluster {{ ope_cluster }}"
+    _mac: "KubeMacPool does not assign VM MAC addresses on cluster {{ ope_cluster }}"
+    _openpe: "OpenPERouter is not installed on cluster {{ ope_cluster }}"
+    _not_ready: "OpenPERouter underlay is not ready on cluster {{ ope_cluster }}: node "
+    _nmstate: "NMState is not installed on cluster {{ ope_cluster }}"
+    _policy: "MultiNetworkPolicy is not enabled on cluster {{ ope_cluster }}"
+    _cases:
+      - label: no-cudn-api
+        error: "{{ _cudn }}"
+        break: [{state: absent, def: "{{ _crd | combine({'metadata': {'name': 'clusteruserdefinednetworks.k8s.ovn.org'}}) }}"}]
+        gone: [ClusterUserDefinedNetwork]
+        retry: true
+      - label: no-ipamclaim-api
+        error: "{{ _ipam }}"
+        break: [{state: absent, def: "{{ _crd | combine({'metadata': {'name': 'ipamclaims.k8s.cni.cncf.io'}}) }}"}]
+        gone: [IPAMClaim]
+      - label: no-ipam-controller
+        error: "{{ _ipam }}"
+        break: [{state: absent, def: "{{ _webhook | combine({'metadata': {'name': 'ope-ipam-extensions'}}) }}"}]
+        retry: true
+      - label: no-kubemacpool
+        error: "{{ _mac }}"
+        break: [{state: absent, def: "{{ _webhook | combine({'metadata': {'name': 'ope-kubemacpool'}}) }}"}]
+        retry: true
+      - label: kubemacpool-opt-in
+        error: "{{ _mac }}"
+        break:
+          - json:
+              api: admissionregistration.k8s.io/v1
+              kind: MutatingWebhookConfiguration
+              name: ope-kubemacpool
+              patch:
+                - op: replace
+                  path: /webhooks/0/namespaceSelector
+                  value: {matchExpressions: [{key: mutatevirtualmachines.kubemacpool.io, operator: In, values: [allocate]}]}
+      - label: no-l3vni-api
+        error: "{{ _openpe }}"
+        break: [{state: absent, def: "{{ _crd | combine({'metadata': {'name': 'l3vnis.network.openperouter.io'}}) }}"}]
+        gone: [L3VNI]
+        retry: true
+      - label: no-underlay
+        error: "{{ _not_ready }}ope-node-a"
+        break:
+          - {state: absent, def: "{{ _underlay | combine({'metadata': {'name': 'osac-secondary-ope-node-a', 'namespace': 'openperouter-system'}}) }}"}
+          - {state: absent, def: "{{ _underlay | combine({'metadata': {'name': 'osac-secondary-ope-node-b', 'namespace': 'openperouter-system'}}) }}"}
+        retry: true
+      - label: one-node-without-underlay
+        error: "{{ _not_ready }}ope-node-b"
+        break:
+          - {state: absent, def: "{{ _underlay | combine({'metadata': {'name': 'osac-secondary-ope-node-b', 'namespace': 'openperouter-system'}}) }}"}
+          # An Underlay outside OpenPERouter's namespace has no effect.
+          - def: "{{ _underlay | combine({'metadata': {'name': 'elsewhere', 'namespace': ope_namespace}, 'spec': {'asn': 64512}}) }}"
+      - label: underlay-failed
+        error: "{{ _not_ready }}ope-node-a"
+        break:
+          - state: patched
+            def: >-
+              {{ _router | combine({'metadata': {'name': 'ope-node-a', 'namespace': 'openperouter-system'},
+                                    'status': {'conditions': [{'type': 'Ready', 'status': 'False', 'reason': 'UnderlayFailed'}]}}) }}
+      - label: underlay-in-failed-resources
+        error: "{{ _not_ready }}ope-node-b"
+        break:
+          - state: patched
+            def: >-
+              {{ _router | combine({'metadata': {'name': 'ope-node-b', 'namespace': 'openperouter-system'},
+                                    'status': {'failedResources': [{'kind': 'Underlay', 'name': 'osac-secondary-ope-node-b',
+                                                                    'reason': 'ValidationFailed', 'message': 'injected'}]}}) }}
+      - label: no-router-status
+        error: "{{ _not_ready }}ope-node-b"
+        break:
+          - {state: absent, def: "{{ _router | combine({'metadata': {'name': 'ope-node-b', 'namespace': 'openperouter-system'}}) }}"}
+      - label: no-nmstate-api
+        error: "{{ _nmstate }}"
+        break: [{state: absent, def: "{{ _crd | combine({'metadata': {'name': 'nodenetworkconfigurationpolicies.nmstate.io'}}) }}"}]
+        gone: [NodeNetworkConfigurationPolicy]
+        retry: true
+      - label: no-multinetworkpolicy-api
+        error: "{{ _policy }}"
+        policy_error: "{{ _policy }}"
+        break: [{state: absent, def: "{{ _crd | combine({'metadata': {'name': 'multi-networkpolicies.k8s.cni.cncf.io'}}) }}"}]
+        gone: [MultiNetworkPolicy]
+      - label: multinetworkpolicy-off
+        error: "{{ _policy }}"
+        policy_error: "{{ _policy }}"
+        break: [{state: patched, def: "{{ _network | combine({'spec': {'useMultiNetworkPolicy': false}}) }}"}]
+        retry: true
+      - label: two-broken
+        error: "{{ _not_ready }}ope-node-b"
+        policy_error: "{{ _policy }}"
+        break:
+          - {state: absent, def: "{{ _router | combine({'metadata': {'name': 'ope-node-b', 'namespace': 'openperouter-system'}}) }}"}
+          - {state: patched, def: "{{ _network | combine({'spec': {'useMultiNetworkPolicy': false}}) }}"}
+  # A shared CRD the cluster had before is not this target's to remove.
+  when: ope_case.gone | default([]) | difference(ope_crds | map(attribute='kind')) | length == 0
+  ansible.builtin.include_tasks: prerequisite_case.yaml
+  loop: "{{ _cases }}"
+  loop_control:
+    loop_var: ope_case
+    label: "{{ ope_case.label }}"

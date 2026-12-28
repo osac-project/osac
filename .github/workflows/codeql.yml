@@ -7,6 +7,9 @@ on:
   # Invoked as a parallel "box" by nightly-build.yaml.
   workflow_call:
 
+# See ci.yml: only runs on main save caches.
+cache-mode: read
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})

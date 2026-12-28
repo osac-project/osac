@@ -1,0 +1,233 @@
+---
+# openperouter_evpn, the OSAC Kubernetes Manager for secondary VM interfaces
+# (osac.templates.openperouter_evpn). Every case runs manager tasks through
+# playbook_osac_network_task.yml in child ansible-playbook processes, against the
+# real Kind API server. Fixture CRDs accept any spec and status, this play writes
+# the objects and statuses OpenPERouter, NMState and KubeVirt would, and
+# files/nad_controller.py plays OVN-Kubernetes' NetworkAttachmentDefinitions.
+# The jobs reach the API server through fixtures/kube/fault_proxy.py, whose
+# request log is the audit that a refused task changed nothing. Checks:
+#   - cases_inputs.yaml: invalid inputs, the kubeconfig of cluster.id, the identity
+#     behind it, and an API failure;
+#   - cases_prerequisites.yaml: every prerequisite missing or broken, their order,
+#     the restore and retry, and deletes on an unprepared cluster;
+#   - cases_filters.yaml: the filters no task uses yet, through Ansible, with the
+#     mapped rules accepted by the real API server as a NetworkPolicy;
+#   - cases_shared_namespace.yaml: the fixtures cudn_evpn needs, and the
+#     NetworkAttachmentDefinition controller.
+# It proves nothing about OpenPERouter, NMState, KubeVirt or OVN-Kubernetes.
+- name: The openperouter_evpn Kubernetes Manager
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ope_cluster: vm-cluster-1
+    sft_child_env:
+      ANSIBLE_STDOUT_CALLBACK: ansible.posix.json
+      ANSIBLE_SHOW_CUSTOM_STATS: "true"
+      ANSIBLE_COLLECTIONS_PATH: "./vendor:./collections:/usr/share/ansible/collections"
+      ANSIBLE_PYTHON_INTERPRETER: "{{ ansible_playbook_python }}"
+      ANSIBLE_LOCALHOST_WARNING: "False"
+      ANSIBLE_INVENTORY_UNPARSED_WARNING: "False"
+      OPE_CLUSTERS_DIR: "{{ sft.root }}/clusters"
+      # A call that does not name the kubeconfig of cluster.id must fail.
+      K8S_AUTH_KUBECONFIG: "{{ sft.root }}/no-default-kubeconfig"
+      KUBECONFIG: "{{ sft.root }}/no-default-kubeconfig"
+
+    # Task inputs, shaped as the network manager contract gives them.
+    ope_hub: {namespace: osac-networking, uid: 0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b}
+    ope_vn:
+      kind: VirtualNetwork
+      id: "{{ ope_id.vn }}"
+      metadata: "{{ ope_hub | combine({'name': 'vn-secondary'}) }}"
+      spec: {ipv4Cidr: 10.0.0.0/16}
+      status: {l3Vni: 20100}
+    ope_subnet:
+      kind: Subnet
+      id: "{{ ope_id.subnet }}"
+      metadata: "{{ ope_hub | combine({'name': 'subnet-secondary'}) }}"
+      spec: {ipv4Cidr: 10.0.1.0/24}
+    ope_common:
+      manager: {name: openperouter_evpn, type: kubernetes, ansible_role: osac.templates.openperouter_evpn}
+      tenant: "{{ ope_id.tenant }}"
+      cluster: {id: "{{ ope_cluster }}"}
+      vm_services: {dhcp: kubernetes, default_route: false}
+    ope_vn_job: "{{ ope_common | combine({'resource': ope_vn}) }}"
+    ope_subnet_job: >-
+      {{ ope_common | combine({
+           'resource': ope_subnet, 'virtual_network': ope_vn, 'network_segment': {'type': 'evpn', 'l2_vni': 10100},
+           'ipam': {'gateway_ipv4': '10.0.1.1', 'overlay_ipv4_cidrs': ['10.0.1.0/25', '10.0.1.128/26'],
+                    'physical_ipv4_cidrs': ['10.0.1.192/26'], 'lb_vip_ipv4_cidrs': []}}) }}
+    ope_sg_job: >-
+      {{ ope_common | combine({
+           'virtual_network': ope_vn,
+           'resource': {'kind': 'SecurityGroup', 'id': ope_id.sg, 'metadata': ope_hub | combine({'name': 'web'}),
+                        'spec': {'ingressRules': [{'protocol': 'tcp', 'portFrom': 22, 'portTo': 22, 'sourceCidr': '10.0.0.0/16'}],
+                                 'egressRules': []}}}) }}
+    ope_attach_job: >-
+      {{ ope_subnet_job | combine({
+           'resource': {'kind': 'NetworkAttachment', 'id': ope_id.vm, 'metadata': ope_hub | combine({'name': 'na-1'})},
+           'subnet': ope_subnet, 'target': {'kind': 'ComputeInstance', 'id': ope_id.vm},
+           'network_attachment': {'subnet': ope_id.subnet, 'interface': {'type': 'overlay', 'name': 'net1'},
+                                  'security_group_ids': [ope_id.sg], 'vm_namespace': 'osac-vn-' ~ ope_id.primary_vn}}) }}
+    ope_jobs:
+      create_virtual_network: "{{ ope_vn_job | combine({'task': 'create_virtual_network'}) }}"
+      delete_virtual_network: "{{ ope_vn_job | combine({'task': 'delete_virtual_network'}) }}"
+      create_subnet: "{{ ope_subnet_job | combine({'task': 'create_subnet'}) }}"
+      delete_subnet: "{{ ope_subnet_job | combine({'task': 'delete_subnet'}) }}"
+      create_security_group: "{{ ope_sg_job | combine({'task': 'create_security_group'}) }}"
+      delete_security_group: "{{ ope_sg_job | combine({'task': 'delete_security_group'}) }}"
+      apply_network_attachment: "{{ ope_attach_job | combine({'task': 'apply_network_attachment'}) }}"
+      delete_network_attachment: "{{ ope_attach_job | combine({'task': 'delete_network_attachment'}) }}"
+
+    # A real cluster has some of `refused`, so the target never touches one.
+    ope_refused_crds:
+      - {group: network.openperouter.io, version: v1alpha1, kind: L3VNI, plural: l3vnis, scope: Namespaced}
+      - {group: network.openperouter.io, version: v1alpha1, kind: L2VNI, plural: l2vnis, scope: Namespaced}
+      - {group: network.openperouter.io, version: v1alpha1, kind: Underlay, plural: underlays, scope: Namespaced}
+      - {group: network.openperouter.io, version: v1alpha1, kind: RouterNodeConfigurationStatus,
+         plural: routernodeconfigurationstatuses, scope: Namespaced}
+      - {group: nmstate.io, version: v1, kind: NodeNetworkConfigurationPolicy, plural: nodenetworkconfigurationpolicies, scope: Cluster}
+      - {group: nmstate.io, version: v1beta1, kind: NodeNetworkConfigurationEnactment,
+         plural: nodenetworkconfigurationenactments, scope: Cluster}
+      - {group: k8s.cni.cncf.io, version: v1alpha1, kind: IPAMClaim, plural: ipamclaims, scope: Namespaced}
+      - {group: operator.openshift.io, version: v1, kind: Network, plural: networks, scope: Cluster}
+    # Used as they are when the cluster has them, and then left in place.
+    ope_shared_crds:
+      - {group: k8s.ovn.org, version: v1, kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks, scope: Cluster}
+      - {group: k8s.ovn.org, version: v1, kind: VTEP, plural: vteps, scope: Cluster}
+      - {group: k8s.cni.cncf.io, version: v1beta1, kind: MultiNetworkPolicy, plural: multi-networkpolicies, scope: Namespaced}
+      - {group: k8s.cni.cncf.io, version: v1, kind: NetworkAttachmentDefinition, plural: network-attachment-definitions, scope: Namespaced}
+    ope_crd_manifests: "{{ lookup('ansible.builtin.template', '../files/crds.yaml.j2') | from_yaml }}"
+
+    ope_nodes: [ope-node-a, ope-node-b]
+    ope_mac_selector: {matchExpressions: [{key: mutatevirtualmachines.kubemacpool.io, operator: NotIn, values: [ignore]}]}
+    # Nodes and namespaces, which no case changes.
+    ope_base_objects:
+      - {apiVersion: v1, kind: Namespace, metadata: {name: openperouter-system}}
+      - &node
+        apiVersion: v1
+        kind: Node
+        metadata: {name: ope-node-a, labels: {kubevirt.io/schedulable: "true", kubernetes.io/hostname: ope-node-a}}
+      - <<: *node
+        metadata: {name: ope-node-b, labels: {kubevirt.io/schedulable: "true", kubernetes.io/hostname: ope-node-b}}
+    ope_prerequisites: "{{ lookup('ansible.builtin.template', '../files/prerequisites.yaml.j2') | from_yaml }}"
+  tasks:
+    - name: Look for objects this target would replace
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name | default(omit) }}"
+      loop:
+        - {api: apiextensions.k8s.io/v1, kind: CustomResourceDefinition}
+        - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration}
+        - {api: v1, kind: Namespace, name: openperouter-system}
+        - {api: v1, kind: Node, name: ope-node-a}
+        - {api: v1, kind: Node, name: ope-node-b}
+        - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-kubemacpool}
+        - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-ipam-extensions}
+        - {api: k8s.ovn.org/v1, kind: VTEP, name: tenant-vtep}
+      register: _ope_existing
+
+    - name: Refuse a cluster that already has them
+      vars:
+        _crds: "{{ _ope_existing.results[0].resources | map(attribute='metadata.name') }}"
+        _refused: "{{ ope_refused_crds | map(attribute='plural') | zip(ope_refused_crds | map(attribute='group')) | map('join', '.') }}"
+        _named: "{{ _ope_existing.results[2:] | map(attribute='resources') | flatten | map(attribute='metadata.name') }}"
+        _webhooks: "{{ _ope_existing.results[1].resources | map(attribute='webhooks', default=[]) | flatten | map(attribute='name') }}"
+      ansible.builtin.assert:
+        that:
+          - _crds | intersect(_refused) | length == 0
+          - _webhooks | intersect(['mutatevirtualmachines.kubemacpool.io', 'ipam-claims.k8s.cni.cncf.io']) | length == 0
+          - _named | length == 0
+        fail_msg: >-
+          This cluster already has {{ (_crds | intersect(_refused) + _named) | join(', ') }} or the webhook of
+          KubeMacPool or of the KubeVirt IPAM extensions. This target installs and then deletes
+          fixture versions of them, so it refuses to run against real or leftover ones; use a clean Kind cluster.
+        quiet: true
+
+    - name: Stop when only the refusal is under test
+      when: ope_preflight_only | default(false) | bool
+      ansible.builtin.meta: end_play
+
+    - name: Prepare a working directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -openperouter-evpn
+      register: _ope_tmp
+
+    - name: Record the run
+      vars:
+        _run: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=8) }}"
+        _names: [tenant, vn, primary_vn, subnet, sg, vm]
+        _shared: "{{ ope_shared_crds | map(attribute='plural') | zip(ope_shared_crds | map(attribute='group')) | map('join', '.') }}"
+        _crds: "{{ _ope_existing.results[0].resources | map(attribute='metadata.name') }}"
+      ansible.builtin.set_fact:
+        ope_id: "{{ dict(_names | zip(_names | map('regex_replace', '^', _run ~ '-') | map('to_uuid'))) }}"
+        ope_namespace: "ope-osac-{{ _run }}"
+        ope_crds: >-
+          {{ ope_refused_crds + (_shared | zip(ope_shared_crds) | rejectattr(0, 'in', _crds) | map(attribute=1) | list) }}
+        sft:
+          root: "{{ _ope_tmp.path }}"
+          repo: "{{ (playbook_dir ~ '/../../../../..') | realpath }}"
+          kubeconfig: >-
+            {{ lookup('ansible.builtin.env', 'K8S_AUTH_KUBECONFIG')
+               | default(lookup('ansible.builtin.env', 'KUBECONFIG'), true)
+               | default('~/.kube/config', true) | expanduser }}
+
+    - name: Run the cases
+      block:
+        - name: Create the OSAC namespace and its remote access account
+          ansible.builtin.include_tasks: connect.yaml
+
+        - name: Refuse bad inputs and credentials
+          ansible.builtin.include_tasks: cases_inputs.yaml
+
+        - name: Check the cluster prerequisites
+          ansible.builtin.include_tasks: cases_prerequisites.yaml
+
+        - name: Use the filters as task files do
+          ansible.builtin.include_tasks: cases_filters.yaml
+
+        - name: Share a namespace with cudn_evpn
+          ansible.builtin.include_tasks: cases_shared_namespace.yaml
+
+      always:
+        - name: Stop the fixture processes
+          ansible.builtin.command:
+            argv: [pkill, -f, "--", "--kubeconfig {{ sft.root }}/"]
+          failed_when: false
+          changed_when: false
+
+        - name: Remove the fixture objects
+          kubernetes.core.k8s:
+            state: absent
+            api_version: "{{ item.api | default('v1') }}"
+            kind: "{{ item.kind }}"
+            name: "{{ item.name }}"
+            wait: true
+          loop:
+            - {kind: Namespace, name: "osac-vn-{{ ope_id.primary_vn }}"}
+            - {kind: Namespace, name: "{{ ope_namespace }}"}
+            - {kind: Namespace, name: openperouter-system}
+            - {kind: Node, name: ope-node-a}
+            - {kind: Node, name: ope-node-b}
+            - {api: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, name: "{{ ope_namespace }}"}
+            - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-kubemacpool}
+            - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-ipam-extensions}
+            - {api: k8s.ovn.org/v1, kind: VTEP, name: tenant-vtep}
+            - {api: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork, name: "osac-sn-{{ ope_id.subnet }}"}
+          failed_when: false
+
+        - name: Remove the fixture CRDs this target installed
+          kubernetes.core.k8s:
+            state: absent
+            definition: "{{ ope_crd_manifests }}"
+            wait: true
+          failed_when: false
+
+        - name: Remove the working directory
+          ansible.builtin.file:
+            path: "{{ sft.root }}"
+            state: absent
+          failed_when: false

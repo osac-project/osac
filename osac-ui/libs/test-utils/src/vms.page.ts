@@ -435,9 +435,7 @@ export const confirmVmDeletion = async (page: Page, name: string): Promise<void>
   await confirmDetailDeletion(
     deleteDialog,
     deleteDialog.locator(...VmDetailsPage.deleteTitle),
-    deleteDialog.getByText(
-      /^(?:This permanently deletes the compute instance|This also permanently deletes \d+ attached disks?)\. This action cannot be undone\.$/,
-    ),
+    deleteDialog.getByText(...VmDetailsPage.deleteWarning),
     deleteDialog.getByRole(...VmDetailsPage.deleteButton),
     name,
   );

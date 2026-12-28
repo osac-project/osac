@@ -1,0 +1,86 @@
+---
+# The OSAC namespace of the fixture cluster, the kubeconfig of its
+# osac-remote-access account, and the proxy the jobs reach the cluster through.
+- name: Create the OSAC namespace and its service accounts
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      - {apiVersion: v1, kind: Namespace, metadata: {name: "{{ ope_namespace }}"}}
+      - {apiVersion: v1, kind: ServiceAccount, metadata: {name: osac-remote-access, namespace: "{{ ope_namespace }}"}}
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata: {name: "{{ ope_namespace }}"}
+        roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+        subjects: [{kind: ServiceAccount, name: osac-remote-access, namespace: "{{ ope_namespace }}"}]
+      - apiVersion: v1
+        kind: Secret
+        type: kubernetes.io/service-account-token
+        metadata:
+          name: osac-remote-access
+          namespace: "{{ ope_namespace }}"
+          annotations: {kubernetes.io/service-account.name: osac-remote-access}
+
+- name: Wait for the token of the remote access account
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: osac-remote-access
+    namespace: "{{ ope_namespace }}"
+  register: _ope_token
+  until: _ope_token.resources | selectattr('data.token', 'defined') | length > 0
+  retries: 30
+  delay: 1
+  no_log: true
+
+- name: Create the kubeconfig directory of the jobs
+  ansible.builtin.file:
+    path: "{{ sft.root }}/clusters"
+    state: directory
+    mode: "0700"
+
+- name: Write the kubeconfig of the remote access account
+  vars:
+    _admin: "{{ lookup('ansible.builtin.file', sft.kubeconfig) | from_yaml }}"
+    _context: "{{ (_admin.contexts | selectattr('name', 'equalto', _admin['current-context']) | first).context }}"
+  ansible.builtin.copy:
+    dest: "{{ sft.root }}/remote-access"
+    mode: "0600"
+    content: >-
+      {{ {'apiVersion': 'v1', 'kind': 'Config', 'current-context': 'c',
+          'clusters': [{'name': 'c', 'cluster': (_admin.clusters | selectattr('name', 'equalto', _context.cluster) | first).cluster}],
+          'contexts': [{'name': 'c', 'context': {'cluster': 'c', 'user': 'c'}}],
+          'users': [{'name': 'c', 'user': {'token': _ope_token.resources[0].data.token | b64decode}}]} | to_json }}
+  no_log: true
+
+- name: Give another cluster the administrator's kubeconfig
+  ansible.builtin.copy:
+    src: "{{ sft.kubeconfig }}"
+    dest: "{{ sft.root }}/clusters/wrong-identity"
+    mode: "0600"
+
+- name: Start the proxy
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ (playbook_dir ~ '/../../../fixtures/kube/fault_proxy.py') | realpath }}"
+      - --kubeconfig
+      - "{{ sft.root }}/remote-access"
+      - --port-file
+      - "{{ sft.root }}/proxy-port"
+      - --out-kubeconfig
+      - "{{ sft.root }}/clusters/{{ ope_cluster }}"
+  async: 3600
+  poll: 0
+  changed_when: false
+
+- name: Wait for the proxy port
+  ansible.builtin.slurp:
+    src: "{{ sft.root }}/proxy-port"
+  register: _ope_port
+  until: _ope_port is succeeded
+  retries: 30
+  delay: 1
+
+- name: Record the proxy
+  ansible.builtin.set_fact:
+    ce_proxy: {url: "http://127.0.0.1:{{ _ope_port.content | b64decode | trim }}"}

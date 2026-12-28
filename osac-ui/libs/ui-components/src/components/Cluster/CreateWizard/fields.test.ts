@@ -151,3 +151,51 @@ describe('getInitialFormValues — network attachment', () => {
     });
   });
 });
+
+describe('getInitialFormValues — add-on operators', () => {
+  it('keeps the complete locked catalog list read-only', () => {
+    const values = getInitialFormValues(
+      create(ClusterCatalogItemSchema, {
+        ...clusterCatalogItemInit,
+        fields: {
+          addOnOperators: {
+            behavior: {
+              case: 'locked',
+              value: { items: [{ id: 'gpu', name: 'gpu', tenant: 'shared', project: 'platform' }] },
+            },
+          },
+        },
+      }),
+    );
+
+    expect(values.spec.addOnOperators).toEqual({
+      locked: true,
+      value: [{ id: 'gpu', name: 'gpu', tenant: 'shared', project: 'platform' }],
+    });
+  });
+
+  it('starts editable lists with defaults and an unset policy empty and editable', () => {
+    const editable = getInitialFormValues(
+      create(ClusterCatalogItemSchema, {
+        ...clusterCatalogItemInit,
+        fields: {
+          addOnOperators: {
+            behavior: {
+              case: 'editable',
+              value: { defaultValue: { items: [{ id: 'gpu', name: 'gpu' }] } },
+            },
+          },
+        },
+      }),
+    );
+
+    expect(editable.spec.addOnOperators).toEqual({
+      locked: false,
+      value: [{ id: 'gpu', name: 'gpu', tenant: '', project: '' }],
+    });
+    expect(getInitialFormValues(clusterCatalogItem).spec.addOnOperators).toEqual({
+      locked: false,
+      value: [],
+    });
+  });
+});

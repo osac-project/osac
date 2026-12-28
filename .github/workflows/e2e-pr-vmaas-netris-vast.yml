@@ -1,6 +1,6 @@
 ---
 # The storage tests on a VMaaS Netris lab with the VAST appliance, as a run of its own: only
-# test_vmaas_networking_storage.py, over the tenant SNAT path. Started with `/test vmaas-netris-vast` or its checkbox. It works
+# tests/e2e/storage/vmaas/, over the tenant SNAT path. Started with `/test vmaas-netris-vast` or its checkbox. It works
 # like e2e-pr-vmaas-netris.yml, whose comments explain the inputs, `verify` and the run name.
 name: E2E VMaaS Netris VAST PR suite
 run-name: "E2E suite · vmaas-netris-vast · #${{ inputs.pr-number }} · ${{ inputs.sha }}"

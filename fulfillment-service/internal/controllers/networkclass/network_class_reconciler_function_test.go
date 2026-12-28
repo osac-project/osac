@@ -200,6 +200,7 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(object.Annotations).To(HaveKeyWithValue(labels.VMCluster, "hub-a"))
 		Expect(object.Spec.FabricManager).To(Equal("netris"))
 		Expect(object.Spec.K8sManager).To(Equal("cudn"))
+		Expect(object.Spec.SecondaryK8sManager).To(BeEmpty())
 		Expect(object.Spec.AddressPlan).To(Equal(osacv1alpha1.SubnetAddressPlan{Overlay: 12, Fabric: 2, LBVIP: 2}))
 		Expect(object.Spec.Defaults.VirtualNetworkIPv4CIDR).To(Equal("10.0.0.0/16"))
 		Expect(object.Spec.Defaults.SubnetIPv4CIDR).To(Equal("10.0.0.0/24"))
@@ -207,6 +208,26 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(object.Spec.Defaults.IngressRules[0].SourceCIDR).To(Equal("10.0.0.0/16"))
 		Expect(object.Spec.EastWestCapabilities).ToNot(BeNil())
 		Expect(object.Spec.EastWestCapabilities.SupportsEastWestEthernet).To(BeTrue())
+	})
+
+	It("creates the NetworkClass CR with the secondary Kubernetes Manager", func() {
+		kube := newKubeClient()
+		reconcile, err := NewFunction().
+			SetLogger(logger).
+			SetResolver(&fakeNetworkClassHubResolver{result: readyResolution(kube)}).
+			SetNetworkClassesClient(&fakeNetworkClassStatusClient{}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		networkClass := fullNetworkClass()
+		networkClass.SetSecondaryK8SManager("openperouter_evpn")
+
+		Expect(reconcile(context.Background(), networkClass)).To(Succeed())
+
+		list := &osacv1alpha1.NetworkClassList{}
+		Expect(kube.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		Expect(list.Items[0].Spec.K8sManager).To(Equal("cudn"))
+		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
 	})
 
 	It("updates only the address plan of an existing CR", func() {
@@ -220,6 +241,7 @@ var _ = Describe("NetworkClass reconciler", func() {
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 		networkClass := fullNetworkClass()
+		networkClass.SetSecondaryK8SManager("openperouter_evpn")
 		Expect(reconcile(context.Background(), networkClass)).To(Succeed())
 
 		networkClass.GetSpec().GetAddressPlan().SetOverlay(0.5)
@@ -231,6 +253,7 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(kube.List(context.Background(), list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
 		Expect(list.Items[0].Spec.AddressPlan).To(Equal(osacv1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4}))
+		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
 	})
 
 	It("deletes the CR and waits for it before removing the finalizer", func() {

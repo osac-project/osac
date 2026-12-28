@@ -54,7 +54,9 @@ type NotificationsClient interface {
 	// Updates an event-driven inbox item. Only spec.state is mutable. With a
 	// filter, the masked change applies to every matching notification.
 	Update(ctx context.Context, in *NotificationsUpdateRequest, opts ...grpc.CallOption) (*NotificationsUpdateResponse, error)
-	// Deletes the caller's inbox item or an announcement per role rules.
+	// Deletes the caller's inbox item or an announcement per role rules. With a
+	// filter, every matching notification within the caller's visibility is
+	// deleted in one call.
 	Delete(ctx context.Context, in *NotificationsDeleteRequest, opts ...grpc.CallOption) (*NotificationsDeleteResponse, error)
 }
 
@@ -131,7 +133,9 @@ type NotificationsServer interface {
 	// Updates an event-driven inbox item. Only spec.state is mutable. With a
 	// filter, the masked change applies to every matching notification.
 	Update(context.Context, *NotificationsUpdateRequest) (*NotificationsUpdateResponse, error)
-	// Deletes the caller's inbox item or an announcement per role rules.
+	// Deletes the caller's inbox item or an announcement per role rules. With a
+	// filter, every matching notification within the caller's visibility is
+	// deleted in one call.
 	Delete(context.Context, *NotificationsDeleteRequest) (*NotificationsDeleteResponse, error)
 	mustEmbedUnimplementedNotificationsServer()
 }

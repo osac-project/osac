@@ -179,8 +179,8 @@ func (s *NotificationsServer) List(ctx context.Context,
 // the caller's own rows. Regular users see only what is addressed to them, including their
 // announcement copies; master announcements are management records, so each admin class sees only
 // the scope it manages — platform admins the platform masters, tenant admins the tenant masters,
-// with tenancy isolation keeping tenant admins inside their tenants. List and bulk Update share
-// it, so a caller can bulk-update only what they could list.
+// with tenancy isolation keeping tenant admins inside their tenants. List and the bulk Update and
+// Delete share it, so a caller can bulk-change only what they could list.
 func (s *NotificationsServer) visibilityFilterForCaller(ctx context.Context, userFilter string) (string, error) {
 	if userFilter != "" {
 		if err := validateCELSyntax(userFilter); err != nil {
@@ -478,9 +478,13 @@ func (s *NotificationsServer) bulkUpdate(ctx context.Context,
 	return
 }
 
-// Delete deletes a notification by id.
+// Delete deletes a notification by id, or every notification the filter matches inside the
+// caller's visibility, reporting the deleted count.
 func (s *NotificationsServer) Delete(ctx context.Context,
 	request *publicv1.NotificationsDeleteRequest) (response *publicv1.NotificationsDeleteResponse, err error) {
+	if request.GetFilter() != "" {
+		return s.bulkDelete(ctx, request)
+	}
 	id := request.GetId()
 	if id == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
@@ -504,6 +508,28 @@ func (s *NotificationsServer) Delete(ctx context.Context,
 	}
 
 	response = &publicv1.NotificationsDeleteResponse{}
+	return
+}
+
+// bulkDelete deletes every notification the filter matches inside the caller's visibility, and
+// reports the deleted count. There is no single object to authorize: the composed filter keeps the
+// request inside the rows the caller could list, and the private path reports how many rows went.
+func (s *NotificationsServer) bulkDelete(ctx context.Context,
+	request *publicv1.NotificationsDeleteRequest) (response *publicv1.NotificationsDeleteResponse, err error) {
+	filter, err := s.visibilityFilterForCaller(ctx, request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+
+	privateRequest := &privatev1.NotificationsDeleteRequest{}
+	privateRequest.SetFilter(filter)
+	privateResponse, err := s.delegate.Delete(ctx, privateRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	response = &publicv1.NotificationsDeleteResponse{}
+	response.SetCount(privateResponse.GetCount())
 	return
 }
 

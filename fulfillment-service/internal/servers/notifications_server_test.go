@@ -128,6 +128,30 @@ var _ = Describe("Notifications server", func() {
 			}.Build()
 		}
 
+		inboxWithType := func(recipient, typeValue, eventID string) *privatev1.Notification {
+			return privatev1.Notification_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: "inbox-" + recipient + "-" + eventID,
+				}.Build(),
+				Spec: privatev1.NotificationSpec_builder{
+					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+					Type:        typeValue,
+					Source:      "osac-fulfillment",
+					RecipientId: recipient,
+					Title:       "Resource ready",
+				}.Build(),
+			}.Build()
+		}
+
+		createInbox := func(recipient, typeValue, eventID string) *privatev1.Notification {
+			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: inboxWithType(recipient, typeValue, eventID),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return created.GetObject()
+		}
+
 		It("Creates a tenant announcement", func() {
 			response, err := server.Create(tenantAdminContext(), publicv1.NotificationsCreateRequest_builder{
 				Object: publicv1.Notification_builder{
@@ -400,30 +424,6 @@ var _ = Describe("Notifications server", func() {
 		})
 
 		Describe("Bulk update", func() {
-			inboxWithType := func(recipient, typeValue, eventID string) *privatev1.Notification {
-				return privatev1.Notification_builder{
-					Metadata: privatev1.Metadata_builder{
-						Name: "inbox-" + recipient + "-" + eventID,
-					}.Build(),
-					Spec: privatev1.NotificationSpec_builder{
-						Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
-						Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:        typeValue,
-						Source:      "osac-fulfillment",
-						RecipientId: recipient,
-						Title:       "Resource ready",
-					}.Build(),
-				}.Build()
-			}
-
-			createInbox := func(recipient, typeValue, eventID string) *privatev1.Notification {
-				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
-					Object: inboxWithType(recipient, typeValue, eventID),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				return created.GetObject()
-			}
-
 			stateOf := func(context context.Context, id string) publicv1.NotificationState {
 				fetched, err := server.Get(context, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
 				Expect(err).ToNot(HaveOccurred())
@@ -604,6 +604,129 @@ var _ = Describe("Notifications server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(updated.GetObject().GetId()).To(Equal(created.GetId()))
 				Expect(updated.GetCount()).To(Equal(int32(0)))
+			})
+		})
+
+		Describe("Bulk delete", func() {
+			exists := func(context context.Context, id string) bool {
+				_, err := server.Get(context, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
+				return err == nil
+			}
+
+			// privateExists reads through the private API, for rows the caller
+			// of the public API must not see.
+			privateExists := func(id string) bool {
+				_, err := privateServer.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: id}.Build())
+				return err == nil
+			}
+
+			bulkDismiss := func(context context.Context, filter string) *publicv1.NotificationsDeleteResponse {
+				deleted, err := server.Delete(context, publicv1.NotificationsDeleteRequest_builder{
+					Filter: new(filter),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return deleted
+			}
+
+			It("Dismisses only the caller's matching rows and reports the count", func() {
+				const matchingType = "osac.notification.event.resource_created"
+				const otherType = "osac.notification.event.resource_ready"
+				own := createInbox(callerUser, matchingType, "bulk-del-mine-a")
+				ownOther := createInbox(callerUser, otherType, "bulk-del-mine-b")
+				stranger := createInbox("other-user", matchingType, "bulk-del-stranger")
+
+				deleted := bulkDismiss(ctx, fmt.Sprintf("this.spec.type == %q", matchingType))
+				Expect(deleted.GetCount()).To(Equal(int32(1)))
+				Expect(exists(ctx, own.GetId())).To(BeFalse())
+				Expect(exists(ctx, ownOther.GetId())).To(BeTrue())
+				Expect(privateExists(stranger.GetId())).To(BeTrue())
+			})
+
+			It("Rejects an invalid filter", func() {
+				_, err := server.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{
+					Filter: new(`true) || (true`),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(ContainSubstring("invalid filter"))
+			})
+
+			It("Keeps rows outside the caller's visibility untouched", func() {
+				createTenant("bulk-del-cross-tenant")
+				visible := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-del-visible")
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "inbox-user-1-bulk-del-cross",
+							Tenant: "bulk-del-cross-tenant",
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+							Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:        "osac.notification.event.resource_created",
+							Source:      "osac-fulfillment",
+							RecipientId: callerUser,
+							Title:       "Resource ready",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				hidden := created.GetObject()
+
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedVisibility, err := auth.NewVisibility().
+					AddVisibleTenants(testTenant).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(restrictedVisibility, nil).AnyTimes()
+				restrictedServer, err := NewNotificationsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				deleted, err := restrictedServer.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{
+					Filter: new(`this.spec.recipient_id == "` + callerUser + `"`),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(deleted.GetCount()).To(Equal(int32(1)))
+				Expect(privateExists(visible.GetId())).To(BeFalse())
+				Expect(privateExists(hidden.GetId())).To(BeTrue())
+			})
+
+			It("Leaves master announcements untouched for tenant admins", func() {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: "bulk-del-admin-master"}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:    "Maintenance",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				master := created.GetObject()
+				own := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-del-admin-own")
+
+				deleted := bulkDismiss(tenantAdminContext(), `true`)
+				Expect(deleted.GetCount()).To(Equal(int32(1)))
+				Expect(exists(tenantAdminContext(), own.GetId())).To(BeFalse())
+				Expect(exists(tenantAdminContext(), master.GetId())).To(BeTrue())
+			})
+
+			It("Keeps the single-object delete returning an empty response", func() {
+				created := createInbox(callerUser, "osac.notification.event.resource_created", "bulk-del-single")
+
+				deleted, err := server.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{
+					Id: created.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(deleted.GetCount()).To(Equal(int32(0)))
+				Expect(exists(ctx, created.GetId())).To(BeFalse())
 			})
 		})
 

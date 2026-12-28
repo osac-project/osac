@@ -32,13 +32,16 @@ Severity carries meaning, not urgency theater:
 An inbox row starts `state = UNREAD`. Reading sets `state = READ`. Dismissing
 deletes the row. Both act on the row's recipient only.
 
-## Bulk updates
+## Bulk operations
 
-The UI marks a whole inbox read in one call: `Update` accepts an optional CEL
-`filter`. When it is set, the masked change — only `spec.state` is mutable —
-applies to every notification the filter matches inside the caller's
-visibility, in one SQL update. The response reports the number of updated
-rows in `count` and carries no object.
+The UI marks a whole inbox read, and the drawer's clear-all dismisses a whole
+view, in one call: `Update` and `Delete` accept an optional CEL `filter`. When
+it is set, the operation applies to every notification the filter matches
+inside the caller's visibility, in one SQL statement.
+
+For `Update`, the masked change — only `spec.state` is mutable — applies to
+every matching row. The response reports the number of updated rows in `count`
+and carries no object.
 
 ```cel
 // Mark everything not opened yet:
@@ -46,15 +49,27 @@ this.spec.state == 1
 ```
 
 Bulk mode has no single object, so the optimistic-concurrency `lock` does not
-apply, and the update mask must name `spec.state`. The filter runs under the
-same visibility rules as List: a regular user updates only their own rows,
-including their announcement copies, and each admin class only the scope it
-manages. Master announcements never match — like the single-object update,
-they do not support update. Rows outside the caller's visibility are neither
-counted nor touched.
+apply, and the update mask must name `spec.state`.
 
-Without a filter, `Update` behaves exactly as before: one object by `id`,
-`lock` honored, the updated object returned.
+For `Delete`, every matching row is deleted and `count` reports how many went.
+Dismiss is a delete — the state enum has no "dismissed" state — so the drawer
+clears a filtered view with one call:
+
+```cel
+// Clear everything not opened yet:
+this.spec.state == 1
+```
+
+Both operations run under the same visibility rules as List: a regular user
+touches only their own rows, including their announcement copies, and each
+admin class only the scope it manages. Master announcements never match —
+like the single-object update, they do not support update, and only the
+single-object delete may remove them, because it also removes their copies;
+a bulk delete leaves a master and its copies alone until the master itself is
+deleted. Rows outside the caller's visibility are neither counted nor touched.
+
+Without a filter, `Update` and `Delete` behave exactly as before: one object
+by `id`, `lock` honored, the updated object returned.
 
 ## Who gets what
 

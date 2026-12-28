@@ -537,8 +537,9 @@ func (s *PrivateNotificationsServer) bulkUpdate(ctx context.Context,
 }
 
 // masterAnnouncementFilter is the CEL predicate that matches master announcements: announcement
-// rows without a recipient. Bulk updates exclude them, the same rows the single-object update
-// refuses with 'announcements do not support update'.
+// rows without a recipient. Bulk operations exclude them: the single-object update refuses them
+// with 'announcements do not support update', and only the single-object delete, which removes
+// their copies with them, may delete them.
 func masterAnnouncementFilter() string {
 	return fmt.Sprintf(
 		"this.spec.kind == %d && this.spec.recipient_id == \"\"",
@@ -546,10 +547,15 @@ func masterAnnouncementFilter() string {
 	)
 }
 
-// Delete deletes a notification by id. A master announcement takes every copy
-// of it with it, in the same transaction, so no reader is left a dangling row.
+// Delete deletes a notification by id, or every notification the filter matches inside the
+// caller's visibility. A master announcement takes every copy of it with it, in the same
+// transaction, so no reader is left a dangling row. In bulk mode master announcements never match:
+// their copies survive until the master itself is deleted.
 func (s *PrivateNotificationsServer) Delete(ctx context.Context,
 	request *privatev1.NotificationsDeleteRequest) (response *privatev1.NotificationsDeleteResponse, err error) {
+	if request.GetFilter() != "" {
+		return s.bulkDelete(ctx, request)
+	}
 	if request.GetId() == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
 	}
@@ -605,6 +611,31 @@ func (s *PrivateNotificationsServer) deleteAnnouncementCopies(ctx context.Contex
 		}
 	}
 	return nil
+}
+
+// bulkDelete deletes every notification the filter matches inside the caller's visibility, in one
+// delete. Master announcements never match: only the single-object delete may remove them, because
+// it also removes their copies, so a bulk delete leaves both alone. The response reports the number
+// of deleted rows.
+func (s *PrivateNotificationsServer) bulkDelete(ctx context.Context,
+	request *privatev1.NotificationsDeleteRequest) (response *privatev1.NotificationsDeleteResponse, err error) {
+	// The composition below wraps the caller's filter in parentheses; a
+	// syntactically broken expression could otherwise break out of them and
+	// change the meaning of the whole filter, so parse it first.
+	if err := validateCELSyntax(request.GetFilter()); err != nil {
+		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
+	}
+	filter := fmt.Sprintf("(%s) && !(%s)", request.GetFilter(), masterAnnouncementFilter())
+	bulkResponse, err := s.generic.dao.BulkDelete().
+		SetFilter(filter).
+		Do(ctx)
+	if err != nil {
+		return nil, ConvertDAOErrorToGRPC(err, "delete", "")
+	}
+
+	response = &privatev1.NotificationsDeleteResponse{}
+	response.SetCount(bulkResponse.GetCount())
+	return
 }
 
 // Signal indicates that reconciliation may be required.

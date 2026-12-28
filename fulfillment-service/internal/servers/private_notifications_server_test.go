@@ -426,6 +426,159 @@ var _ = Describe("Private notifications server", func() {
 			})
 		})
 
+		Describe("Bulk delete", func() {
+			exists := func(id string) bool {
+				_, err := server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: id}.Build())
+				return err == nil
+			}
+
+			bulkDelete := func(filter string) *privatev1.NotificationsDeleteResponse {
+				deleted, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+					Filter: new(filter),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return deleted
+			}
+
+			It("Deletes every matching notification and reports the count", func() {
+				ownIDs := make([]string, 0, 3)
+				for _, eventID := range []string{"bulk-del-a", "bulk-del-b", "bulk-del-c"} {
+					created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+						Object: inboxObject("user-1", eventID),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					ownIDs = append(ownIDs, created.GetObject().GetId())
+				}
+				other, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObject("user-2", "bulk-del-other"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				deleted := bulkDelete(`this.spec.recipient_id == "user-1"`)
+				Expect(deleted.GetCount()).To(Equal(int32(3)))
+
+				for _, id := range ownIDs {
+					Expect(exists(id)).To(BeFalse())
+				}
+				Expect(exists(other.GetObject().GetId())).To(BeTrue())
+			})
+
+			It("Reports zero when nothing matches", func() {
+				created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObject("user-1", "bulk-del-zero"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				deleted := bulkDelete(`this.spec.recipient_id == "nobody"`)
+				Expect(deleted.GetCount()).To(Equal(int32(0)))
+				Expect(exists(created.GetObject().GetId())).To(BeTrue())
+			})
+
+			It("Rejects an invalid filter", func() {
+				_, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+					Filter: new(`true) || (true`),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			})
+
+			It("Leaves master announcements untouched", func() {
+				master, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: announcementObject(
+						privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "bulk-del-master"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				deleted := bulkDelete(`true`)
+				Expect(deleted.GetCount()).To(Equal(int32(0)))
+				Expect(exists(master.GetObject().GetId())).To(BeTrue())
+			})
+
+			It("Keeps master copies alive until the master itself is deleted", func() {
+				_, err := suiteTx.Exec(ctx,
+					`insert into users (id, name, tenant, data)
+					values ($1, $1, $2, jsonb_build_object('spec',
+					jsonb_build_object('username', $3::text)))`,
+					"bulk-del-user-a", testTenant, "alice")
+				Expect(err).ToNot(HaveOccurred())
+				master, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: announcementObject(
+						privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "bulk-del-master-copy"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				copyCount := func() int {
+					var count int
+					Expect(suiteTx.QueryRow(ctx, `
+						select count(*) from notifications
+						where deletion_timestamp = 'epoch'
+						  and data -> 'spec' -> 'source_announcement' ->> 'id' = $1`,
+						master.GetObject().GetId()).Scan(&count)).To(Succeed())
+					return count
+				}
+				Expect(copyCount()).To(Equal(1))
+
+				// The filter matches masters only, and the master-exclusion
+				// clause must keep the master — and with it the copy — alive:
+				deleted := bulkDelete(`this.spec.recipient_id == ""`)
+				Expect(deleted.GetCount()).To(Equal(int32(0)))
+				Expect(exists(master.GetObject().GetId())).To(BeTrue())
+				Expect(copyCount()).To(Equal(1))
+
+				// Only deleting the master removes the copy:
+				_, err = server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+					Id: master.GetObject().GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(copyCount()).To(Equal(0))
+			})
+
+			It("Keeps rows outside the caller's visibility untouched", func() {
+				createTenant("bulk-del-other-tenant")
+				visible, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObject("user-1", "bulk-del-visible"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				hidden, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "inbox-user-1-bulk-del-hidden",
+							Tenant: "bulk-del-other-tenant",
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+							Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:        "osac.notification.event.resource_created",
+							Source:      "osac-fulfillment",
+							RecipientId: "user-1",
+							Title:       "Resource ready",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedVisibility, err := auth.NewVisibility().
+					AddVisibleTenants(testTenant).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(restrictedVisibility, nil).AnyTimes()
+				restrictedServer, err := NewPrivateNotificationsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				deleted, err := restrictedServer.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+					Filter: new(`this.spec.recipient_id == "user-1"`),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(deleted.GetCount()).To(Equal(int32(1)))
+				Expect(exists(visible.GetObject().GetId())).To(BeFalse())
+				Expect(exists(hidden.GetObject().GetId())).To(BeTrue())
+			})
+		})
+
 		It("Creates tenant announcements and rejects announcement updates", func() {
 			created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 				Object: announcementObject(

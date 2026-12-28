@@ -57,7 +57,8 @@ curl --fail-with-body --silent --show-error --get \
 ```
 
 The response contains `items`, `size`, and `total`. Increase `offset` to read
-further pages. To correlate a call's events, replace the filter with
+further pages. Pages are not a stable snapshot: late-arriving records can be
+missed or repeated between requests. To correlate a call's events, filter by
 `this.request_id == 'REQUEST_ID'`, substituting a returned request ID.
 See [Filter expressions](../../../fulfillment-service/docs/FILTER.md) for CEL
 syntax. The API provides List only, not Get, Create, Update, or Delete.

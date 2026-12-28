@@ -2,8 +2,10 @@
 
 The Fulfillment Service records selected public and private API calls. Each
 captured call produces a `PENDING` request event and a response event with the
-gRPC status, such as `OK` or `PermissionDenied`, correlated by `request_id`.
-An `OK` outcome means the API call succeeded, not that provisioning finished.
+handler's gRPC status, such as `OK` or `PermissionDenied`, correlated by
+`request_id`. An `OK` outcome means the handler returned without error, not
+that the transaction committed or provisioning finished. A later commit
+failure can still return an error to the caller.
 
 ## Captured activity
 
@@ -14,8 +16,10 @@ An `OK` outcome means the API call succeeded, not that provisioning finished.
   reaching the audit interceptor.
 
 Successful ordinary GET calls, health checks, and gRPC reflection are excluded.
-Authentication and validation run before capture; requests rejected there,
-including invalid bearer tokens, do not produce audit records.
+Authentication and request schema validation run before capture; requests
+rejected there, including invalid bearer tokens, do not produce audit records.
+Authorization and reference validation run after capture, so rejected mutations
+are still recorded.
 
 Records contain an event timestamp, API method, outcome, owning tenant, actor
 snapshot, and a target reference when available. They do not contain request or

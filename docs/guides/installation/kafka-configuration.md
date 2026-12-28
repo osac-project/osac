@@ -405,12 +405,15 @@ requirements, and include that broker's CA in
 
 ## Verify and maintain the connection
 
-After installation, check the Fulfillment Service deployments and logs:
+After installation, check the Fulfillment Service deployments and logs.
+If `service.audit.consumer.enabled` is false, omit the audit consumer from
+these checks and restarts.
 
 ```bash
 oc rollout status deployment/fulfillment-event-publisher -n "$NS" --timeout=5m
 oc rollout status deployment/fulfillment-grpc-server -n "$NS" --timeout=5m
 oc rollout status deployment/fulfillment-controller -n "$NS" --timeout=5m
+oc rollout status deployment/fulfillment-audit-consumer -n "$NS" --timeout=5m
 oc logs deployment/fulfillment-event-publisher -n "$NS" --tail=100
 oc logs deployment/fulfillment-grpc-server -n "$NS" --tail=100
 ```
@@ -432,14 +435,15 @@ group permissions.
 | New event topics never appear | Automatic topic creation enabled, or topics provisioned in advance; `Create` permission and valid replication defaults. |
 | Metering waits for credentials | Correct Kafka namespace and cluster label, User Operator readiness, and permission to read its password Secret. |
 
-After updating credentials or broker settings, restart the Fulfillment
-Service deployments so all processes load the new connection configuration:
+After updating credentials, broker settings, or broker CA certificates, restart
+the Fulfillment Service deployments so all processes load the changes:
 
 ```bash
 oc rollout restart -n "$NS" \
   deployment/fulfillment-event-publisher \
   deployment/fulfillment-grpc-server \
-  deployment/fulfillment-controller
+  deployment/fulfillment-controller \
+  deployment/fulfillment-audit-consumer
 ```
 
 Wait for each rollout to finish using the commands above. If metering or

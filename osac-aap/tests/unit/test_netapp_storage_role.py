@@ -1168,6 +1168,9 @@ case "$*" in
   "run python -c import sys; print(sys.executable)")
     printf '%s\\n' {shlex.quote(str(python_stub))}
     ;;
+  "run --group development pytest {tmp_path}/targets/nico_bmaas/test_provision.py")
+    [ "$OSAC_NICO_TEST_KUBECONFIG" = "{tmp_path}/kubeconfig-osac-test" ]
+    ;;
   "run ansible-playbook "*targets/netapp_storage_provider/tasks/main.yml*)
     [ "$ANSIBLE_STRATEGY" = netapp_tbc_diagnostics ] || exit 90
     [ "$ANSIBLE_STRATEGY_PLUGINS" = "{tmp_path}/strategy_plugins" ] || exit 91

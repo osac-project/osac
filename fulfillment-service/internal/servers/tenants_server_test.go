@@ -233,7 +233,7 @@ var _ = Describe("Public tenants server", func() {
 			Expect(publicList.GetItems()).To(HaveLen(1))
 			Expect(publicList.GetItems()[0].GetStatus().GetOnboarded()).To(BeFalse())
 
-			privateGet, err := privateServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			privateGet, err := privateServer.Get(controllerContext(ctx), privatev1.TenantsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			privateStatus := privateGet.GetObject().GetStatus()
 			Expect(privateStatus.GetOnboarded()).To(BeFalse())

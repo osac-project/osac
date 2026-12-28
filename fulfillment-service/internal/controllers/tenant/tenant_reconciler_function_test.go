@@ -2402,15 +2402,6 @@ var _ = Describe("Default networking readiness", func() {
 		return nil
 	}
 
-	findVaultCondition := func(tenant *privatev1.Tenant) *privatev1.TenantCondition {
-		for _, c := range tenant.GetStatus().GetConditions() {
-			if c.GetType() == privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY {
-				return c
-			}
-		}
-		return nil
-	}
-
 	newSyncedTenant := func(name string) *privatev1.Tenant {
 		return privatev1.Tenant_builder{
 			Id: name,
@@ -2498,7 +2489,10 @@ var _ = Describe("Default networking readiness", func() {
 		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
 		Expect(cond.GetMessage()).To(Equal("Default networking resources are pending"))
 
-		vault := findVaultCondition(tenant)
+		vault := findOnboardingCondition(
+			tenant.GetStatus().GetConditions(),
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+		)
 		Expect(vault).ToNot(BeNil())
 		Expect(vault.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(vault.GetReason()).To(Equal("SecretStorageProvisioningPending"))

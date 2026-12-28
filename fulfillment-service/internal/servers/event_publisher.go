@@ -1265,10 +1265,9 @@ func (p *EventPublisher) redactEvent(event *privatev1.Event) {
 	case event.HasSecret():
 		event.GetSecret().SetData(nil)
 	case event.HasTenant():
-		status := event.GetTenant().GetStatus()
-		if status != nil {
-			status.SetOnboarded(false)
-		}
+		event.GetTenant().SetStatus(
+			privatev1.TenantStatus_builder{Onboarded: false}.Build(),
+		)
 	case event.HasHub():
 		spec := event.GetHub().GetSpec()
 		if spec != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/IBM/sarama"
+	"google.golang.org/protobuf/proto"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -50,18 +51,36 @@ func (a *retentionAdmin) DescribeConfig(resource sarama.ConfigResource) ([]saram
 	return []sarama.ConfigEntry{{Name: "retention.ms", Value: a.retention}}, nil
 }
 
-func TestRedactEventClearsComputedTenantOnboarding(t *testing.T) {
+func TestRedactEventKeepsTenantEventsNotificationOnly(t *testing.T) {
+	privateMessage := "private failure detail"
+	conditionMessage := "https://backend.example.test/response?token=secret-token"
 	publisher := &EventPublisher{logger: slog.Default()}
 	event := privatev1.Event_builder{
 		Tenant: privatev1.Tenant_builder{
-			Status: privatev1.TenantStatus_builder{Onboarded: true}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				Onboarded:        true,
+				State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+				Message:          &privateMessage,
+				IdpTenantName:    "idp-tenant",
+				BreakGlassUserId: "breakglass-user",
+				Conditions: []*privatev1.TenantCondition{
+					privatev1.TenantCondition_builder{
+						Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+						Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+						Reason:  new("UnrecognizedReason"),
+						Message: &conditionMessage,
+					}.Build(),
+				},
+			}.Build(),
 		}.Build(),
 	}.Build()
 
 	publisher.redactEvent(event)
 
-	if event.GetTenant().GetStatus().GetOnboarded() {
-		t.Fatal("Tenant events must not carry the computed onboarding aggregate")
+	status := event.GetTenant().GetStatus()
+	want := privatev1.TenantStatus_builder{Onboarded: false}.Build()
+	if !proto.Equal(status, want) {
+		t.Fatalf("Tenant event status must contain only onboarded=false, got %v", status)
 	}
 }
 

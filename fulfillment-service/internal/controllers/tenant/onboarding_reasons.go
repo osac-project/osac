@@ -31,250 +31,154 @@ type OnboardingReasonDefinition struct {
 	Message string
 }
 
+func newOnboardingReason(
+	reason string,
+	state OnboardingComponentState,
+	message string,
+) OnboardingReasonDefinition {
+	return OnboardingReasonDefinition{
+		Reason:  reason,
+		State:   state,
+		Message: message,
+	}
+}
+
 var onboardingReasons = map[OnboardingReasonKey]OnboardingReasonDefinition{
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "AllResourcesReady",
-	}: {
-		Reason:  "AllResourcesReady",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Default networking resources are ready",
-	},
+	}: newOnboardingReason("AllResourcesReady", OnboardingComponentStateSucceeded, "Default networking resources are ready"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "ReservedTenant",
-	}: {
-		Reason:  "ReservedTenant",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Reserved tenants do not require default networking",
-	},
+	}: newOnboardingReason("ReservedTenant", OnboardingComponentStateSucceeded, "Reserved tenants do not require default networking"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "ProvisioningDisabled",
-	}: {
-		Reason:  "ProvisioningDisabled",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Default networking is ready; provider extras are disabled",
-	},
+	}: newOnboardingReason("ProvisioningDisabled", OnboardingComponentStateSucceeded, "Default networking is ready; provider extras are disabled"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "ResourcesPending",
-	}: {
-		Reason:  "ResourcesPending",
-		State:   OnboardingComponentStateInProgress,
-		Message: "Default networking resources are pending",
-	},
+	}: newOnboardingReason("ResourcesPending", OnboardingComponentStateInProgress, "Default networking resources are pending"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "ResourceFailed",
-	}: {
-		Reason:  "ResourceFailed",
-		State:   OnboardingComponentStateFailed,
-		Message: "Default networking resources failed",
-	},
+	}: newOnboardingReason("ResourceFailed", OnboardingComponentStateFailed, "Default networking resources failed"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "Deleting",
-	}: {
-		Reason:  "Deleting",
-		State:   OnboardingComponentStateFailed,
-		Message: "Default networking resources are being deleted",
-	},
+	}: newOnboardingReason("Deleting", OnboardingComponentStateFailed, "Default networking resources are being deleted"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "Found",
-	}: {
-		Reason:  "StorageReady",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Workload storage onboarding completed successfully",
-	},
+	}: newOnboardingReason("StorageReady", OnboardingComponentStateSucceeded, "Workload storage onboarding completed successfully"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "StorageReady",
-	}: {
-		Reason:  "StorageReady",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Workload storage onboarding completed successfully",
-	},
+	}: newOnboardingReason("StorageReady", OnboardingComponentStateSucceeded, "Workload storage onboarding completed successfully"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "StorageReadyPending",
-	}: {
-		Reason:  "StorageReadyPending",
-		State:   OnboardingComponentStateInProgress,
-		Message: "Waiting for workload storage onboarding to complete",
-	},
+	}: newOnboardingReason("StorageReadyPending", OnboardingComponentStateInProgress, "Waiting for workload storage onboarding to complete"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "NotFound",
-	}: {
-		Reason:  "StorageResourcesMissing",
-		State:   OnboardingComponentStateFailed,
-		Message: "Required workload storage resources are missing",
-	},
+	}: newOnboardingReason("StorageResourcesMissing", OnboardingComponentStateFailed, "Required workload storage resources are missing"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "MultipleFound",
-	}: {
-		Reason:  "StorageResourcesAmbiguous",
-		State:   OnboardingComponentStateFailed,
-		Message: "Multiple matching workload storage resources were found",
-	},
+	}: newOnboardingReason("StorageResourcesAmbiguous", OnboardingComponentStateFailed, "Multiple matching workload storage resources were found"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "StorageResourcesMissing",
-	}: {
-		Reason:  "StorageResourcesMissing",
-		State:   OnboardingComponentStateFailed,
-		Message: "Required workload storage resources are missing",
-	},
+	}: newOnboardingReason("StorageResourcesMissing", OnboardingComponentStateFailed, "Required workload storage resources are missing"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "StorageResourcesAmbiguous",
-	}: {
-		Reason:  "StorageResourcesAmbiguous",
-		State:   OnboardingComponentStateFailed,
-		Message: "Multiple matching workload storage resources were found",
-	},
+	}: newOnboardingReason("StorageResourcesAmbiguous", OnboardingComponentStateFailed, "Multiple matching workload storage resources were found"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
 		Reason:        "StorageReadyStatusUnknown",
-	}: {
-		Reason:  "StorageReadyStatusUnknown",
-		State:   OnboardingComponentStateFailed,
-		Message: "Workload storage onboarding status is unknown",
-	},
+	}: newOnboardingReason("StorageReadyStatusUnknown", OnboardingComponentStateFailed, "Workload storage onboarding status is unknown"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
 		Reason:        "StorageReadyStatusAmbiguous",
-	}: {
-		Reason:  "StorageReadyStatusAmbiguous",
-		State:   OnboardingComponentStateFailed,
-		Message: "Multiple hubs report workload storage onboarding status",
-	},
+	}: newOnboardingReason("StorageReadyStatusAmbiguous", OnboardingComponentStateFailed, "Multiple hubs report workload storage onboarding status"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "NamespaceReady",
-	}: {
-		Reason:  "SecretStorageReady",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Secret storage is ready",
-	},
+	}: newOnboardingReason("SecretStorageReady", OnboardingComponentStateSucceeded, "Secret storage is ready"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "SecretStorageReady",
-	}: {
-		Reason:  "SecretStorageReady",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Secret storage is ready",
-	},
+	}: newOnboardingReason("SecretStorageReady", OnboardingComponentStateSucceeded, "Secret storage is ready"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "VaultProvisioningPending",
-	}: {
-		Reason:  "SecretStorageProvisioningPending",
-		State:   OnboardingComponentStateInProgress,
-		Message: "Secret storage provisioning is pending",
-	},
+	}: newOnboardingReason("SecretStorageProvisioningPending", OnboardingComponentStateInProgress, "Secret storage provisioning is pending"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "ProvisionFailed",
-	}: {
-		Reason:  "SecretStorageProvisionFailed",
-		State:   OnboardingComponentStateFailed,
-		Message: "Failed to provision the tenant secret store",
-	},
+	}: newOnboardingReason("SecretStorageProvisionFailed", OnboardingComponentStateFailed, "Failed to provision the tenant secret store"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "SecretStorageProvisioningPending",
-	}: {
-		Reason:  "SecretStorageProvisioningPending",
-		State:   OnboardingComponentStateInProgress,
-		Message: "Secret storage provisioning is pending",
-	},
+	}: newOnboardingReason("SecretStorageProvisioningPending", OnboardingComponentStateInProgress, "Secret storage provisioning is pending"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "SecretStorageProvisionFailed",
-	}: {
-		Reason:  "SecretStorageProvisionFailed",
-		State:   OnboardingComponentStateFailed,
-		Message: "Failed to provision the tenant secret store",
-	},
+	}: newOnboardingReason("SecretStorageProvisionFailed", OnboardingComponentStateFailed, "Failed to provision the tenant secret store"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 		Reason:        "CredentialsReady",
-	}: {
-		Reason:  "CredentialsReady",
-		State:   OnboardingComponentStateSucceeded,
-		Message: "Breakglass credentials are stored securely",
-	},
+	}: newOnboardingReason("CredentialsReady", OnboardingComponentStateSucceeded, "Breakglass credentials are stored securely"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "CredentialPersistencePending",
-	}: {
-		Reason:  "CredentialPersistencePending",
-		State:   OnboardingComponentStateInProgress,
-		Message: "Breakglass credential persistence is pending",
-	},
+	}: newOnboardingReason("CredentialPersistencePending", OnboardingComponentStateInProgress, "Breakglass credential persistence is pending"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "CredentialPersistenceFailed",
-	}: {
-		Reason:  "CredentialPersistenceFailed",
-		State:   OnboardingComponentStateFailed,
-		Message: "Failed to store breakglass credentials securely",
-	},
+	}: newOnboardingReason("CredentialPersistenceFailed", OnboardingComponentStateFailed, "Failed to store breakglass credentials securely"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
 		Reason:        "CredentialPersistenceStatusUnknown",
-	}: {
-		Reason:  "CredentialPersistenceStatusUnknown",
-		State:   OnboardingComponentStateFailed,
-		Message: "Breakglass credential status is unknown",
-	},
+	}: newOnboardingReason("CredentialPersistenceStatusUnknown", OnboardingComponentStateFailed, "Breakglass credential status is unknown"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		Reason:        "VaultPrerequisitePending",
-	}: {
-		Reason:  "VaultPrerequisitePending",
-		State:   OnboardingComponentStateInProgress,
-		Message: "Secret Storage must succeed before Breakglass",
-	},
+	}: newOnboardingReason("VaultPrerequisitePending", OnboardingComponentStateInProgress, "Secret Storage must succeed before Breakglass"),
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
 		Reason:        "VaultPrerequisiteFailed",
-	}: {
-		Reason:  "VaultPrerequisiteFailed",
-		State:   OnboardingComponentStateFailed,
-		Message: "Secret Storage did not succeed",
-	},
+	}: newOnboardingReason("VaultPrerequisiteFailed", OnboardingComponentStateFailed, "Secret Storage did not succeed"),
 }
 
 var syntheticOnboardingReasons = map[string]OnboardingReasonDefinition{

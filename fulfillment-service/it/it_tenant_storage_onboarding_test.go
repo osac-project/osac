@@ -30,6 +30,33 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+func setHubStorageOnboarding(
+	ctx context.Context,
+	tenants privatev1.TenantsClient,
+	tenant string,
+	status metav1.ConditionStatus,
+	reason, message string,
+	transition time.Time,
+) {
+	key := crclient.ObjectKey{Namespace: hubNamespace, Name: tenant}
+	Eventually(func(g Gomega) {
+		object := &osacv1alpha1.Tenant{}
+		g.Expect(tool.KubeClient().Get(ctx, key, object)).To(Succeed())
+		object.Status.Phase = osacv1alpha1.TenantPhaseReady
+		apiMeta.SetStatusCondition(&object.Status.Conditions, metav1.Condition{
+			Type:               string(osacv1alpha1.TenantConditionStorageReady),
+			Status:             status,
+			Reason:             reason,
+			Message:            message,
+			LastTransitionTime: metav1.NewTime(transition),
+		})
+		g.Expect(tool.KubeClient().Status().Update(ctx, object)).To(Succeed())
+	}, time.Minute, time.Second).Should(Succeed())
+
+	_, err := tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: tenant}.Build())
+	Expect(err).NotTo(HaveOccurred())
+}
+
 var _ = Describe("Tenant storage onboarding feedback", Label("area:storage"), func() {
 	It("projects and retains operator storage conditions through signaling and reads", func(ctx context.Context) {
 		const conditionType = privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY
@@ -86,18 +113,7 @@ var _ = Describe("Tenant storage onboarding feedback", Label("area:storage"), fu
 			reason := fmt.Sprintf("Operator%s", test.source)
 			message := fmt.Sprintf("Fixture reports storage onboarding %s", test.source)
 			transition := time.Now().UTC().Truncate(time.Second).Add(time.Duration(i-3) * time.Hour)
-			Eventually(func(g Gomega) {
-				object := &osacv1alpha1.Tenant{}
-				g.Expect(tool.KubeClient().Get(ctx, key, object)).To(Succeed())
-				object.Status.Phase = osacv1alpha1.TenantPhaseReady
-				apiMeta.SetStatusCondition(&object.Status.Conditions, metav1.Condition{
-					Type: string(osacv1alpha1.TenantConditionStorageReady), Status: test.source,
-					Reason: reason, Message: message, LastTransitionTime: metav1.NewTime(transition),
-				})
-				g.Expect(tool.KubeClient().Status().Update(ctx, object)).To(Succeed())
-			}, time.Minute, time.Second).Should(Succeed())
-			_, err := tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
-			Expect(err).NotTo(HaveOccurred())
+			setHubStorageOnboarding(ctx, tenants, name, test.source, reason, message, transition)
 			expectCondition(test.want, reason, message, transition, "InfrastructureReady")
 
 			By("Reading the persisted condition again through a fresh API request")
@@ -110,7 +126,7 @@ var _ = Describe("Tenant storage onboarding feedback", Label("area:storage"), fu
 				object.Status.Phase = osacv1alpha1.TenantPhaseProgressing
 				g.Expect(tool.KubeClient().Status().Update(ctx, object)).To(Succeed())
 			}, time.Minute, time.Second).Should(Succeed())
-			_, err = tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
+			_, err := tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			// A changed compute reason proves the later reconciliation ran, rather than reading the previous result.
 			expectCondition(test.want, reason, message, transition, "InfrastructurePending")

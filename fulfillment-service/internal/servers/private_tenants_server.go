@@ -38,12 +38,11 @@ import (
 const defaultRoleField = "spec.default_role"
 
 type PrivateTenantsServerBuilder struct {
-	logger              *slog.Logger
-	attributionLogic    auth.AttributionLogic
-	tenancyLogic        auth.TenancyLogic
-	metricsRegisterer   prometheus.Registerer
-	filterDesc          protoreflect.MessageDescriptor
-	onboardingProjector *tenantcontroller.TenantOnboardingStatusProjector
+	logger            *slog.Logger
+	attributionLogic  auth.AttributionLogic
+	tenancyLogic      auth.TenancyLogic
+	metricsRegisterer prometheus.Registerer
+	filterDesc        protoreflect.MessageDescriptor
 }
 
 var _ privatev1.TenantsServer = (*PrivateTenantsServer)(nil)
@@ -89,15 +88,6 @@ func (b *PrivateTenantsServerBuilder) SetMetricsRegisterer(value prometheus.Regi
 // expressions. This is optional. When unset, the descriptor of this server's own private message type is used.
 func (b *PrivateTenantsServerBuilder) SetFilterDesc(value protoreflect.MessageDescriptor) *PrivateTenantsServerBuilder {
 	b.filterDesc = value
-	return b
-}
-
-// SetOnboardingProjector sets the calculator used to project private
-// onboarding conditions for Cloud Provider Admin reads.
-func (b *PrivateTenantsServerBuilder) SetOnboardingProjector(
-	value *tenantcontroller.TenantOnboardingStatusProjector,
-) *PrivateTenantsServerBuilder {
-	b.onboardingProjector = value
 	return b
 }
 
@@ -159,10 +149,6 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 	if err != nil {
 		return
 	}
-	onboardingProjector := b.onboardingProjector
-	if onboardingProjector == nil {
-		onboardingProjector = tenantcontroller.NewTenantOnboardingStatusProjector()
-	}
 	result = &PrivateTenantsServer{
 		guards:              guards,
 		logger:              b.logger,
@@ -170,7 +156,7 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		dao:                 tenantsDao,
 		secretsDao:          secretsDao,
 		rolesDao:            rolesDao,
-		onboardingProjector: onboardingProjector,
+		onboardingProjector: tenantcontroller.NewTenantOnboardingStatusProjector(),
 	}
 	return
 }
@@ -219,7 +205,7 @@ func (s *PrivateTenantsServer) projectTenantForCaller(
 		projectedStatus.SetIdpTenantName(status.GetIdpTenantName())
 		projectedStatus.SetBreakGlassUserId(status.GetBreakGlassUserId())
 		projectedStatus.SetConditions(
-			s.onboardingProjector.ProjectConditions(projected, nil, time.Now()),
+			s.onboardingProjector.ProjectConditions(projected, time.Now()),
 		)
 	}
 	projected.SetStatus(projectedStatus)

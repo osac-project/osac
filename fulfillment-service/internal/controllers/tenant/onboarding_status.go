@@ -156,10 +156,9 @@ func (p *TenantOnboardingStatusProjector) Project(
 // ProjectConditions returns the four approved private onboarding conditions.
 func (p *TenantOnboardingStatusProjector) ProjectConditions(
 	tenant *privatev1.Tenant,
-	attempts map[OnboardingComponent]OnboardingAttemptEvidence,
 	now time.Time,
 ) []*privatev1.TenantCondition {
-	status := p.Project(tenant, attempts, now)
+	status := p.Project(tenant, nil, now)
 	var sourceConditions []*privatev1.TenantCondition
 	if tenant != nil {
 		sourceConditions = tenant.GetStatus().GetConditions()

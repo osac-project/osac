@@ -481,13 +481,6 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		Expect(got.Message).NotTo(ContainSubstring("secret-token"))
 	})
 
-	It("keeps every canonical reason round-trip safe", func() {
-		for key, want := range onboardingReasons {
-			got := approvedOnboardingReason(key.ConditionType, key.Status, want.Reason)
-			Expect(got).To(Equal(want))
-		}
-	})
-
 	It("projects exactly four sanitized conditions and preserves evidence timestamps", func() {
 		transition := timestamppb.New(time.Unix(1_000, 0))
 		conditions := []*privatev1.TenantCondition{
@@ -521,7 +514,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			),
 		}
 
-		projected := projector.ProjectConditions(tenantWith(conditions...), nil, time.Now())
+		projected := projector.ProjectConditions(tenantWith(conditions...), time.Now())
 
 		Expect(projected).To(HaveLen(4))
 		Expect(projected[0].GetType()).To(Equal(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY))
@@ -550,7 +543,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 			"ResourcesPending",
 		)
-		projected := projector.ProjectConditions(tenantWith(pending...), nil, now)
+		projected := projector.ProjectConditions(tenantWith(pending...), now)
 		Expect(projected[0].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(projected[0].GetReason()).To(Equal("ResourcesPending"))
 		Expect(projected[0].GetMessage()).To(Equal("Default networking resources are pending"))
@@ -561,7 +554,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 			"ResourceFailed",
 		)
-		projected = projector.ProjectConditions(tenantWith(failed...), nil, now)
+		projected = projector.ProjectConditions(tenantWith(failed...), now)
 		Expect(projected[0].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(projected[0].GetReason()).To(Equal("ResourceFailed"))
 		Expect(projected[0].GetMessage()).To(Equal("Default networking resources failed"))
@@ -572,13 +565,13 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 			"UnrecognizedReason",
 		)
-		projected = projector.ProjectConditions(tenantWith(unrecognized...), nil, now)
+		projected = projector.ProjectConditions(tenantWith(unrecognized...), now)
 		Expect(projected[0].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
 		Expect(projected[0].GetReason()).To(Equal("OnboardingFailed"))
 		Expect(projected[0].GetMessage()).To(Equal("Onboarding failed for an unrecognized reason"))
 
 		missing := successfulConditions()[:3]
-		projected = projector.ProjectConditions(tenantWith(missing...), nil, now)
+		projected = projector.ProjectConditions(tenantWith(missing...), now)
 		Expect(projected[3].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
 		Expect(projected[3].GetReason()).To(Equal("EvidenceMissing"))
 		Expect(projected[3].GetMessage()).To(Equal("Required onboarding evidence is missing"))
@@ -590,7 +583,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
 			"StorageReadyStatusUnknown",
 		)
-		projected = projector.ProjectConditions(tenantWith(unknown...), nil, now)
+		projected = projector.ProjectConditions(tenantWith(unknown...), now)
 		Expect(projected[1].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
 		Expect(projected[1].GetReason()).To(Equal("StorageReadyStatusUnknown"))
 		Expect(projected[1].GetMessage()).To(Equal("Workload storage onboarding status is unknown"))

@@ -471,7 +471,7 @@ def test_shared_ssh_key_reference_is_rejected(
             "boot_disk": {"size_gib": 20, "storage_tier": {"name": cli.default_storage_tier}},
             "network_attachments": [attachment],
             "run_strategy": "Always",
-            "ssh_key": {"name": key_name, "shared": True},
+            "ssh_key": {"name": key_name, "tenant": "shared"},
         }
         rejected_id = str(uuid4())
         observation = f"{rejected_name} (id={rejected_id})"
@@ -484,7 +484,7 @@ def test_shared_ssh_key_reference_is_rejected(
         except subprocess.CalledProcessError as exc:
             detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
             status = _rpc_status(detail)
-            if status != "invalidargument" or "ssh key reference must be tenant-scoped" not in detail:
+            if status != "notfound" or "ssh key secret was not found or is not visible" not in detail:
                 if status not in {
                     "alreadyexists",
                     "invalidargument",
@@ -510,7 +510,7 @@ def test_shared_ssh_key_reference_is_rejected(
         if _instances_named(jwt_cli_user, rejected_name):
             raise AssertionError("Rejected shared-key VM persisted")
 
-        spec["ssh_key"] = {"name": key_name, "shared": False}
+        spec["ssh_key"] = {"name": key_name}
         vm_uncertain.add(control_name)
         try:
             response = jwt_grpc_tenant1.call(
@@ -538,7 +538,7 @@ def test_shared_ssh_key_reference_is_rejected(
         _assert_rejected_instance_cr_absent(k8s_hub_client, rejected_id)
         vm_uncertain.remove(observation)
         reference = control["spec"]["sshKey"]
-        if reference.get("id") != key_id or reference.get("name") != key_name or reference.get("shared"):
+        if reference.get("id") != key_id or reference.get("name") != key_name or reference.get("tenant") != "tenant1":
             raise AssertionError("Control VM did not select the tenant-scoped key")
         cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=control_id)
         cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)

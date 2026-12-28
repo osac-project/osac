@@ -2901,9 +2901,9 @@ var _ = Describe("ClusterOrder Controller", func() {
 				}.Build(),
 				&stubSSHKeyClient{secretID: "key-id"}, false,
 			),
-			Entry("shared selector",
+			Entry("shared tenant selector",
 				privatev1.SecretReference_builder{
-					Id: "key-id", Name: "key", Project: "system", Shared: true,
+					Id: "key-id", Name: "key", Project: "system", Tenant: "shared",
 				}.Build(),
 				&stubSSHKeyClient{secretID: "key-id"}, false,
 			),

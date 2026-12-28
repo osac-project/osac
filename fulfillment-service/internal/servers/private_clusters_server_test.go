@@ -10746,8 +10746,8 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(object.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()))
 				Expect(object.GetSpec().GetSshKey().GetName()).To(Equal(secret.GetMetadata().GetName()))
-				Expect(object.GetSpec().GetSshKey().GetTenant()).To(BeEmpty())
-				Expect(object.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+				Expect(object.GetSpec().GetSshKey().GetTenant()).To(Equal(testTenant))
+				Expect(object.GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 				encoded, err := protojson.Marshal(object)
 				Expect(err).ToNot(HaveOccurred())
@@ -10823,9 +10823,9 @@ var _ = Describe("Private clusters server", func() {
 					map[string][]byte{"public_key": []byte(testSSHPublicKey)},
 				)
 
-				_, err := createCluster(privatev1.SecretReference_builder{Id: secret.GetId(), Shared: true}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must be tenant-scoped"))
+				_, err := createCluster(privatev1.SecretReference_builder{Id: secret.GetId(), Tenant: "shared"}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("not found or is not visible"))
 			})
 
 			It("rejects a cross-tenant SSH key Secret reference", func() {

@@ -461,6 +461,65 @@ var _ = Describe("Documents server", func() {
 		Expect(status.Code(getErr)).To(Equal(codes.NotFound))
 	})
 
+	It("rejects a stale locked variant update and succeeds after refreshing the version", func() {
+		seed := newTitleDocument("masked-stale-version", "en-US", map[string]string{
+			"en-US": "Guide",
+			"es-ES": "Guía",
+		})
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: seed,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		firstUpdate := newTitleDocument("masked-stale-version", "", map[string]string{
+			"en-US": "Updated guide",
+		})
+		firstUpdate.SetId(created.GetId())
+		firstResponse, firstErr := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: firstUpdate,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.variants.en-US"},
+			},
+		}.Build())
+		Expect(firstErr).ToNot(HaveOccurred())
+		fresh := firstResponse.GetObject()
+
+		staleUpdate := newTitleDocument("masked-stale-version", "", map[string]string{
+			"fr-FR": "Guide français",
+		})
+		staleUpdate.SetId(created.GetId())
+		staleUpdate.GetMetadata().SetVersion(created.GetMetadata().GetVersion())
+		_, staleErr := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: staleUpdate,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.variants.fr-FR"},
+			},
+			Lock: true,
+		}.Build())
+		Expect(status.Code(staleErr)).To(Equal(codes.Aborted))
+
+		retryUpdate := newTitleDocument("masked-stale-version", "", map[string]string{
+			"fr-FR": "Guide français",
+		})
+		retryUpdate.SetId(created.GetId())
+		retryUpdate.GetMetadata().SetVersion(fresh.GetMetadata().GetVersion())
+		retryResponse, retryErr := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: retryUpdate,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.variants.fr-FR"},
+			},
+			Lock: true,
+		}.Build())
+		Expect(retryErr).ToNot(HaveOccurred())
+		updated := retryResponse.GetObject()
+		Expect(updated.GetMetadata().GetVersion()).To(BeNumerically(">", fresh.GetMetadata().GetVersion()))
+		Expect(updated.GetSpec().GetVariants()).To(HaveLen(3))
+		Expect(updated.GetSpec().GetVariants()["en-US"].GetTitle()).To(Equal("Updated guide"))
+		Expect(updated.GetSpec().GetVariants()["es-ES"].GetTitle()).To(Equal("Guía"))
+		Expect(updated.GetSpec().GetVariants()["fr-FR"].GetTitle()).To(Equal("Guide français"))
+	})
+
 	It("accepts a single-language document", func() {
 		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
 			Object: newDocumentWith("single-language", ptr("de-CH"), map[string]*privatev1.DocumentVariant{

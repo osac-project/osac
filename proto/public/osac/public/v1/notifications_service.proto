@@ -87,9 +87,17 @@ message NotificationsUpdateResponse {
 
 message NotificationsDeleteRequest {
   string id = 1;
+
+  // CEL expression selecting which notifications to delete. When set, every
+  // notification matching the filter within the caller's visibility is
+  // deleted, and the response reports the deleted count.
+  optional string filter = 2;
 }
 
-message NotificationsDeleteResponse {}
+message NotificationsDeleteResponse {
+  // Number of notifications deleted when the request sets `filter`. Unset otherwise.
+  int32 count = 1;
+}
 
 // Manages durable inbox notifications and announcements.
 service Notifications {
@@ -125,7 +133,9 @@ service Notifications {
     };
   }
 
-  // Deletes the caller's inbox item or an announcement per role rules.
+  // Deletes the caller's inbox item or an announcement per role rules. With a
+  // filter, every matching notification within the caller's visibility is
+  // deleted in one call.
   rpc Delete(NotificationsDeleteRequest) returns (NotificationsDeleteResponse) {
     option (google.api.http) = {delete: "/api/fulfillment/v1/notifications/{id}"};
   }

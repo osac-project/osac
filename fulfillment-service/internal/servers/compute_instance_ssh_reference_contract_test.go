@@ -159,6 +159,33 @@ var _ = Describe("ComputeInstance SSH reference scope", func() {
 		Expect(status.Convert(err).Message()).To(ContainSubstring("ssh_key is immutable"))
 	})
 
+	DescribeTable("compares immutable SSH key references by effective tenant",
+		func(existingTenant, candidateTenant string, expectedCode codes.Code) {
+			reference := func(tenant string) string {
+				if tenant == "" {
+					return `{"id":"key-id","name":"key-name","project":"apps"}`
+				}
+				return fmt.Sprintf(`{"id":"key-id","name":"key-name","tenant":%q,"project":"apps"}`, tenant)
+			}
+
+			current, err := computeInstanceWithSSHKey(testTenant, reference(existingTenant))
+			Expect(err).NotTo(HaveOccurred())
+			candidate, err := computeInstanceWithSSHKey(testTenant, reference(candidateTenant))
+			Expect(err).NotTo(HaveOccurred())
+
+			err = validateComputeInstanceImmutability(current, candidate, &fieldmaskpb.FieldMask{Paths: []string{"spec.ssh_key"}})
+			if expectedCode == codes.OK {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			Expect(status.Code(err)).To(Equal(expectedCode))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("ssh_key is immutable"))
+		},
+		Entry("treats omitted tenant and explicit owner tenant as equivalent", "", testTenant, codes.OK),
+		Entry("treats explicit owner tenant and omitted tenant as equivalent", testTenant, "", codes.OK),
+		Entry("rejects a tenant change with the same ID, name, and project", testTenant, testTenant+"-other", codes.InvalidArgument),
+	)
+
 	It("decodes stored ID/name-only references with owner tenant scope", func() {
 		instance, err := computeInstanceWithSSHKey(testTenant, `{"id":"legacy-id","name":"legacy-name"}`)
 		Expect(err).NotTo(HaveOccurred())

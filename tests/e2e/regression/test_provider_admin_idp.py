@@ -1,9 +1,8 @@
 """Qualify provider sign-in using a second realm on the deployed Keycloak.
 
-Set OSAC_PROVIDER_IDP_TEST_DOMAIN to a domain already registered on the system
-tenant. The public grpc fixture needs an authorized system grantor. The runner
-and broker must trust the Keycloak HTTPS certificate (REQUESTS_CA_BUNDLE is
-supported). Run this module serially against the qualification installation.
+The fixture registers a unique email domain on the system tenant and removes it
+during teardown. Run serially on a qualification hub with a system grantor.
+Keycloak HTTPS uses the configured CA bundle or the public CA from the installation.
 """
 
 from __future__ import annotations
@@ -17,8 +16,10 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
+from uuid import uuid4
 
 import pytest
 import requests
@@ -26,16 +27,10 @@ import requests
 from tests.e2e.core.conformance import finish, grpc_status
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import fulfillment_users_for_username, unique_name
-from tests.e2e.core.runner import CommandFailed, poll_until
+from tests.e2e.core.runner import CommandFailed, poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
-pytestmark = [
-    pytest.mark.regression,
-    pytest.mark.iam,
-    pytest.mark.skipif(
-        not os.getenv("OSAC_PROVIDER_IDP_TEST_DOMAIN"), reason="requires a registered system test domain"
-    ),
-]
+pytestmark = [pytest.mark.regression, pytest.mark.iam]
 
 
 def _request(
@@ -220,15 +215,74 @@ def _ready(client: GRPCClient, kind: WaitResourceKind, identity: str, key: str, 
     )
 
 
+def _set_test_domain(client: GRPCClient, tenant_id: str, domain: str, *, add: bool) -> None:
+    def update() -> bool:
+        tenant = client.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})["object"]
+        domains = tenant.get("spec", {}).get("domains", [])
+        if (domain in domains) == add:
+            return True
+        updated = [*domains, domain] if add else [entry for entry in domains if entry != domain]
+        try:
+            client.call(
+                service=f"{PRIVATE_API}.Tenants/Update",
+                data={
+                    "object": {
+                        "id": tenant_id,
+                        "metadata": {"version": tenant["metadata"]["version"]},
+                        "spec": {"domains": updated},
+                    },
+                    "updateMask": {"paths": ["spec.domains"]},
+                    "lock": True,
+                },
+            )
+        except CommandFailed as exc:
+            if grpc_status(exc, "Aborted"):
+                return False
+            raise
+        return True
+
+    poll_until(
+        fn=update,
+        until=bool,
+        retries=8,
+        delay=1,
+        description="Update fixture email domain",
+        resource_kind=WaitResourceKind.TENANT,
+        resource_id=tenant_id,
+    )
+
+
 @pytest.fixture
 def provider_realm(
-    keycloak_url: str, keycloak_realm: str, keycloak_admin_password: str, grpc: GRPCClient, private_grpc: GRPCClient
+    keycloak_url: str,
+    keycloak_realm: str,
+    keycloak_admin_password: str,
+    grpc: GRPCClient,
+    private_grpc: GRPCClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[ProviderRealm]:
     __tracebackhide__ = True
-    domain = os.environ["OSAC_PROVIDER_IDP_TEST_DOMAIN"]
+    domain = f"qe-{uuid4().hex}.example.test"
     tenant = private_grpc.get_tenant_by_name(name="system")
-    if not tenant or domain not in tenant.get("spec", {}).get("domains", []):
-        pytest.fail("Qualification domain must already be registered on the system tenant")
+    if not tenant or domain in tenant.get("spec", {}).get("domains", []):
+        pytest.fail("Expected an existing system tenant and an unused fixture email domain")
+    if not os.getenv("REQUESTS_CA_BUNDLE") and not os.getenv("CURL_CA_BUNDLE"):
+        bundle = run(
+            "kubectl",
+            "get",
+            "configmap",
+            "ca-bundle",
+            "-n",
+            os.getenv("OSAC_KEYCLOAK_NAMESPACE", "keycloak"),
+            "--ignore-not-found",
+            "-o",
+            r"jsonpath={.data.bundle\.pem}",
+        )
+        if bundle:
+            bundle_file = tmp_path / "keycloak-ca.pem"
+            bundle_file.write_text(bundle + "\n")
+            monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(bundle_file))
     base = keycloak_url.rstrip("/")
     if not base.startswith("https://"):
         pytest.fail("The deployed Keycloak issuer requires HTTPS")
@@ -264,6 +318,9 @@ def provider_realm(
                 params=params,
             )
 
+        # Register cleanup first so a lost Update response cannot leave the domain behind.
+        cleanup.callback(_set_test_domain, private_grpc, tenant["id"], domain, add=False)
+        _set_test_domain(private_grpc, tenant["id"], domain, add=True)
         created = admin(
             "POST",
             "",

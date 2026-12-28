@@ -198,10 +198,13 @@ modified rows as conflicts.
 
 ### Load into a local kind deployment
 
-Use the kubeconfig for your disposable OSAC deployment and set the context
-explicitly. Run these commands from `fulfillment-service/`. The pause command
-saves the replica counts on each installed worker Deployment, scales the
-workers to zero, and waits for their pods to exit.
+Set the context to `kind-` followed by the name of your disposable OSAC cluster
+as shown by `kind get clusters`. The commands get their credentials from the
+local kind provider. If you created the cluster with Podman, set
+`KIND_EXPERIMENTAL_PROVIDER=podman` before running them. Run the commands from
+`fulfillment-service/`. The pause command uses the installer’s default worker
+Deployment names. It saves their replica counts, scales the workers to zero,
+and waits for their pods to exit.
 
 ```bash
 context=kind-osac-dev

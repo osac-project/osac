@@ -8,11 +8,11 @@ import {
   securityGroupEditName,
 } from './security_group_test_data';
 import { SecurityGroupEditRulesModal } from '../../../../libs/locators/security_groups';
+import { countMatchingRequests } from '../../../../libs/test-utils/src/general/request_count';
 import { testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   SECURITY_GROUP_UPDATE_REQUEST,
   addRule,
-  countMatchingRequests,
   createSecurityGroup,
   expectRuleCounts,
   expectRulesReadOnly,

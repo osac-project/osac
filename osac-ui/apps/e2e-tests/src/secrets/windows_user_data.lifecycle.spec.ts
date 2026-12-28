@@ -3,11 +3,11 @@ import { expect, test } from '@playwright/test';
 import { loginForSecrets, resolveSecretIdentity } from './identity';
 import { forgetCreatedSecret, recordCreatedSecret } from './secret_run_state';
 import { windowsUserDataSecretName, windowsUserDataXml } from './secret_test_data';
+import { countMatchingRequests } from '../../../../libs/test-utils/src/general/request_count';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   SECRET_CREATE_REQUEST,
   backToSecretsList,
-  countMatchingRequests,
   createWindowsSecretByPaste,
   deleteSecretFromDetails,
   deleteSecretIfPresent,

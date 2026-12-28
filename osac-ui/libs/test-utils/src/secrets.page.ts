@@ -20,17 +20,6 @@ const SECRET_GET_PATH = '/api/fulfillment/osac.public.v1.Secrets/Get';
 const WINDOWS_USER_DATA_LABEL = 'Windows user data';
 const KEY_DELAY_MS = 50;
 
-/** Count requests matching a service pattern from now on; call the result later. */
-export const countMatchingRequests = (page: Page, pattern: RegExp): (() => number) => {
-  let count = 0;
-  page.on('request', (request) => {
-    if (pattern.test(request.url())) {
-      count += 1;
-    }
-  });
-  return () => count;
-};
-
 const secretTable = (page: Page) => page.getByRole(...SecretsPage.table);
 
 const secretRow = (page: Page, name: string) =>

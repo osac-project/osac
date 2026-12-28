@@ -40,7 +40,8 @@ unit tier gate for this component. The Playwright flows are manual: see
   deletes only records whose id still matches. Without a record it refuses to
   act, so a name collision cannot remove another run's External IP or pool. The
   Security group specs use
-  `/tmp/osac-security-group-state-<OSAC_E2E_INSTANCE>.json` the same way. Run
+  `/tmp/osac-security-group-state-<OSAC_E2E_INSTANCE>.json` and the Secret
+  journey uses `/tmp/osac-secret-state-<OSAC_E2E_INSTANCE>.json` the same way. Run
   one suite run per instance index, and clean up an interrupted run before
   starting another one.
 - **A suite-created pool can outlive the run.** When the tenant is onboarded

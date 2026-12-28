@@ -23,7 +23,14 @@ def main() -> None:
     params = module.params
     kind = params["kind"]
 
-    if kind == "Secret":
+    if kind == "ClusterOrder":
+        if os.environ.get("OSAC_TEST_ORDER_READ_ERROR") == "1":
+            module.fail_json(msg="fake hub transport failure")
+        if os.environ.get("OSAC_TEST_ORDER_DELETING") == "1":
+            resources = [{"metadata": {"uid": "endpoint-test-uid", "deletionTimestamp": "2026-12-09T00:00:00Z"}}]
+        else:
+            resources = [{"metadata": {"uid": "endpoint-test-uid"}}]
+    elif kind == "Secret":
         expected_namespace = os.environ["OSAC_TEST_HCP_NAMESPACE"]
         if params["namespace"] != expected_namespace:
             module.fail_json(msg="HostedControlPlane namespace was not bound from osac_job_vars")

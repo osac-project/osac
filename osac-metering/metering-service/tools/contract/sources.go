@@ -179,7 +179,7 @@ func revisionEffectiveAt(repoRoot, number string) (string, error) {
 	}
 	name := "name: " + rules.NamePrefix + number
 	inRevision := false
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case trimmed == "---":

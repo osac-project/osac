@@ -4,7 +4,7 @@ Copyright (c) 2025 Red Hat Inc.
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
 License. You may obtain a copy of the License at
 
-  http://www.apache.org/licenses/LICENSE-2.0
+    http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
 "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
@@ -14,144 +14,67 @@ language governing permissions and limitations under the License.
 package database
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io/fs"
 	"regexp"
-	"sort"
-	"strconv"
-	"strings"
+	"testing/fstest"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Migrations", func() {
-	It("All migrations have the '.up.sql' suffix", func() {
-		files, err := filepath.Glob("migrations/*.sql")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(files).ToNot(BeEmpty())
-		for _, file := range files {
-			Expect(file).To(HaveSuffix(".up.sql"))
-		}
+var _ = Describe("Migration catalog", func() {
+	It("has unique, valid migration versions", func() {
+		source, err := fs.Sub(migrationsFS, "migrations")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(checkCatalog(source)).To(Succeed())
 	})
 
-	It("Has no duplicate migration numbers", func() {
-		files, err := filepath.Glob("migrations/*.sql")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(files).ToNot(BeEmpty())
-
-		seen := map[int][]string{}
-		for _, file := range files {
-			base := filepath.Base(file)
-			parts := strings.SplitN(base, "_", 2)
-			if len(parts) < 2 {
-				continue
-			}
-			n, err := strconv.Atoi(parts[0])
-			Expect(err).ToNot(HaveOccurred(), "failed to parse migration number from %s", base)
-			seen[n] = append(seen[n], base)
+	It("rejects colliding timestamps and invalid calendar dates", func() {
+		source := fstest.MapFS{
+			"20261222110000_one.up.sql": {},
+			"20261222110000_two.up.sql": {},
 		}
-
-		var duplicates []string
-		keys := make([]int, 0, len(seen))
-		for k := range seen {
-			keys = append(keys, k)
-		}
-		sort.Ints(keys)
-		for _, key := range keys {
-			if len(seen[key]) > 1 {
-				duplicates = append(duplicates, fmt.Sprintf("%d: %v", key, seen[key]))
-			}
-		}
-		Expect(duplicates).To(BeEmpty(), "found duplicate migration numbers: %v", duplicates)
+		Expect(checkCatalog(source)).To(MatchError(ContainSubstring("share version")))
+		Expect(checkCatalog(fstest.MapFS{"1_old_number.up.sql": {}})).To(HaveOccurred())
+		Expect(checkCatalog(fstest.MapFS{"20260230110000_bad_date.up.sql": {}})).
+			To(MatchError(ContainSubstring("expected a YYYYMMDDHHMMSS UTC version")))
 	})
 
-	It("Has migration filenames that follow naming convention", func() {
-		files, err := filepath.Glob("migrations/*.sql")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(files).ToNot(BeEmpty())
-
-		pattern := regexp.MustCompile(`^(\d+)_[a-z][a-z0-9_]*[a-z0-9]\.up\.sql$`)
-		var violations []string
-		for _, file := range files {
-			base := filepath.Base(file)
-			if !pattern.MatchString(base) {
-				violations = append(violations, base)
-			}
-		}
-		Expect(violations).To(BeEmpty(), "migration filenames violate naming convention: %v", violations)
-	})
-
-	It("Has an up-to-date migrations hash", func() {
-		// Read the stored hash:
-		storedHashFile, err := filepath.Abs("migrations.sha256")
-		Expect(err).ToNot(HaveOccurred())
-		storedHashBytes, err := os.ReadFile(storedHashFile)
-		Expect(err).ToNot(HaveOccurred())
-		storedHashText := strings.TrimSpace(string(storedHashBytes))
-
-		// Get the names of the migration migrationFiles and sort them:
-		migrationFiles, err := filepath.Glob("migrations/*.up.sql")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(migrationFiles).ToNot(BeEmpty())
-		migrationNames := make([]string, len(migrationFiles))
-		for i, file := range migrationFiles {
-			migrationNames[i] = filepath.Base(file)
-		}
-		sort.Strings(migrationNames)
-
-		// Compute the SHA-256 hash of the migration file list:
-		computedHashSource := &bytes.Buffer{}
-		for _, migrationName := range migrationNames {
-			_, err := fmt.Fprintf(computedHashSource, "%s\n", migrationName)
-			Expect(err).ToNot(HaveOccurred())
-		}
-		computedHashBytes := sha256.Sum256(computedHashSource.Bytes())
-		computedHashText := fmt.Sprintf("%x", computedHashBytes)
-
-		// Compare the computed hash with the stored hash:
-		if computedHashText != storedHashText {
-			Fail(fmt.Sprintf(
-				"Database migrations hash in '%s' is outdated, run 'uv run dev.py update hashes' "+
-					"to update it",
-				storedHashFile,
-			))
-		}
-	})
-
-	It("Has no unexpected gaps in migration numbering", func() {
-		files, err := filepath.Glob("migrations/*.up.sql")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(files).ToNot(BeEmpty())
-
-		// 136-138 were merged with event-log metering and later reverted.
-		knownGaps := map[int]bool{18: true, 136: true, 137: true, 138: true}
-
-		present := map[int]bool{}
-		maxNum := 0
-		for _, file := range files {
-			base := filepath.Base(file)
-			parts := strings.SplitN(base, "_", 2)
-			if len(parts) < 2 {
-				continue
-			}
-			n, err := strconv.Atoi(parts[0])
-			Expect(err).ToNot(HaveOccurred(), "failed to parse migration number from %s", base)
-			present[n] = true
-			if n > maxNum {
-				maxNum = n
-			}
-		}
-
-		var gaps []int
-		for i := 0; i <= maxNum; i++ {
-			if !present[i] && !knownGaps[i] {
-				gaps = append(gaps, i)
-			}
-		}
-		Expect(gaps).To(BeEmpty(), "unexpected gaps in migration numbering: %v", gaps)
+	It("identifies migrations by version rather than description", func() {
+		Expect(checkCatalog(fstest.MapFS{
+			"20261222100000_refresh_roles.up.sql": {},
+			"20261222110000_refresh_roles.up.sql": {},
+		})).To(Succeed())
 	})
 })
+
+var migrationFilename = regexp.MustCompile(`^([0-9]{14})_[a-z][a-z0-9_]*[a-z0-9]\.up\.sql$`)
+
+// checkCatalog validates the names and numeric versions of the embedded migration files.
+func checkCatalog(source fs.FS) error {
+	files, err := fs.Glob(source, "*.sql")
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("empty migration catalog")
+	}
+	numbers := map[string]string{}
+	for _, file := range files {
+		parts := migrationFilename.FindStringSubmatch(file)
+		if parts == nil {
+			return fmt.Errorf("invalid migration filename: %s", file)
+		}
+		version := parts[1]
+		if _, err := time.Parse("20060102150405", version); err != nil {
+			return fmt.Errorf("%s: expected a YYYYMMDDHHMMSS UTC version: %w", file, err)
+		}
+		if previous, ok := numbers[version]; ok {
+			return fmt.Errorf("%s and %s share version %s", previous, file, version)
+		}
+		numbers[version] = file
+	}
+	return nil
+}

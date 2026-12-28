@@ -1,0 +1,102 @@
+---
+# Kubernetes create_subnet: the Subnet's OpenPERouter L2VNI with its gateway and
+# OVS bridge, the NMState policy that maps the bridge, and the Localnet network
+# that puts VM interfaces on it. No namespace is selected yet, so nothing is
+# attached.
+- name: Run openperouter_evpn create_subnet
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Check the cluster prerequisites
+      ansible.builtin.include_tasks: _prerequisites.yaml
+      vars:
+        openperouter_evpn_checks: all
+
+    - name: Read the L3VNI of the VirtualNetwork
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: "{{ openperouter_evpn.routing_domain.apiVersion }}"
+        kind: "{{ openperouter_evpn.routing_domain.kind }}"
+        name: "{{ openperouter_evpn.routing_domain.metadata.name }}"
+        namespace: "{{ openperouter_evpn.routing_domain.metadata.namespace }}"
+      register: _openperouter_evpn_domain
+
+    # No later task creates it again, so a retry cannot succeed.
+    - name: Stop without the routing domain
+      when: not (_openperouter_evpn_domain.resources | first | default({}) | osac.templates.openperouter_evpn_owned(openperouter_evpn.routing_domain))
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop:
+          message: >-
+            the routing domain of VirtualNetwork {{ openperouter_evpn.vn_id }} is missing or not owned by it on cluster {{ openperouter_evpn.cluster_id }}
+          retryable: false
+
+    - name: Check the existing objects
+      ansible.builtin.include_tasks: _check.yaml
+
+    - name: Create the L2VNI
+      ansible.builtin.include_tasks: _create.yaml
+      vars:
+        openperouter_evpn_kinds: [L2VNI]
+
+    # Also when the policy exists: it can stay Available after a node lost the bridge.
+    - name: Wait for the bridge before it is mapped
+      ansible.builtin.include_tasks: _wait_bridge.yaml
+
+    - name: Create the bridge mapping policy and the network
+      ansible.builtin.include_tasks: _create.yaml
+      vars:
+        openperouter_evpn_kinds: [NodeNetworkConfigurationPolicy, ClusterUserDefinedNetwork]
+
+    # Each wait ends without failing the task, so that an error no retry can fix
+    # is reported before one that a retry can.
+    - name: Wait for OVN-Kubernetes
+      vars:
+        _state: &state >-
+          {{ _openperouter_evpn_network.resources | default([])
+             | osac.templates.openperouter_evpn_network_state(openperouter_evpn.objects.ClusterUserDefinedNetwork) }}
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: k8s.ovn.org/v1
+        kind: ClusterUserDefinedNetwork
+        name: "{{ openperouter_evpn.objects.ClusterUserDefinedNetwork.metadata.name }}"
+      register: _openperouter_evpn_network
+      until: _state.done
+      retries: "{{ openperouter_evpn_ready_retries }}"
+      delay: "{{ openperouter_evpn_ready_delay }}"
+      ignore_errors: true
+
+    - name: Wait for NMState
+      ansible.builtin.include_tasks: _wait_policy.yaml
+
+    - name: Wait for OpenPERouter
+      ansible.builtin.include_tasks: _wait_router.yaml
+      vars:
+        openperouter_evpn_vni: "{{ openperouter_evpn.objects.L2VNI }}"
+
+    - name: Find what is not ready
+      vars:
+        _network_state: *state
+      ansible.builtin.set_fact:
+        _openperouter_evpn_not_ready: >-
+          {{ [_openperouter_evpn_router_state, _openperouter_evpn_policy_state, _network_state]
+             | osac.templates.openperouter_evpn_first_error }}
+
+    - name: Stop when an object is not ready
+      when: _openperouter_evpn_not_ready is not none
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop: "{{ _openperouter_evpn_not_ready }}"
+
+    - name: Report that VMs can use the Subnet
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_result:
+            compute_instance_supported: true
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

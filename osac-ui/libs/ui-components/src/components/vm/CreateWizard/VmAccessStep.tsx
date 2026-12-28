@@ -10,7 +10,7 @@ import {
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { GuestOSFamily } from '@osac/types';
+import { GuestOSFamily, SecretType } from '@osac/types';
 
 import {
   ComputeInstanceWizardValues,
@@ -89,6 +89,7 @@ const VmAccessStep = () => {
                 }
                 name={valueName}
                 projectName={values.metadata.project}
+                secretType={isLinux ? SecretType.USER_DATA : SecretType.WINDOWS_USER_DATA}
                 isDisabled={isDisabled}
               />
             )}

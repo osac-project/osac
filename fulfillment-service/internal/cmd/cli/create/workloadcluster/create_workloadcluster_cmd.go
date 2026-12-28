@@ -99,7 +99,7 @@ func parseTypes(value string) ([]privatev1.ClusterType, error) {
 	}
 	var result []privatev1.ClusterType
 	seen := make(map[privatev1.ClusterType]bool)
-	for _, item := range strings.Split(value, ",") {
+	for item := range strings.SplitSeq(value, ",") {
 		var clusterType privatev1.ClusterType
 		switch strings.ToLower(strings.TrimSpace(item)) {
 		case "maas-hub":

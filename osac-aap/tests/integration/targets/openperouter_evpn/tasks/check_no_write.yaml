@@ -1,0 +1,14 @@
+---
+# The jobs of the last batch only read: every request in the audit is a GET or
+# the SelfSubjectReview, which the API server answers and does not store.
+# Input: ope_label, ope_reviews (how many jobs got as far as the cluster).
+- name: "Check nothing was changed - {{ ope_label }}"
+  vars:
+    _reviews: "{{ ope_calls | select('equalto', ['POST', '/apis/authentication.k8s.io/v1/selfsubjectreviews']) }}"
+    _writes: "{{ ope_calls | rejectattr(0, 'equalto', 'GET') | difference(_reviews) }}"
+  ansible.builtin.assert:
+    that:
+      - _reviews | length == ope_reviews
+      - _writes | length == 0
+    fail_msg: "{{ ope_label }}: {{ _reviews | length }} reviews, writes: {{ _writes }}"
+    quiet: true

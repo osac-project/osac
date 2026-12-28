@@ -20,7 +20,10 @@ import DeleteResourceButton from '@osac/ui-components/components/Resource/Delete
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 
 import { useDeleteResource, useGetResource } from '../../api/use-resource';
-import { isDefaultNetworkingResource, resourceDisplayName } from '../../api/v1/networking';
+import {
+  isDefaultNetworkingResource,
+  resourceDisplayName,
+} from '../../components/networking/networking';
 import { SubnetStatusLabel } from '../../components/networking/SubnetStatusLabel';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';

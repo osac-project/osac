@@ -1,0 +1,18 @@
+---
+# Create the missing objects of these kinds. Input: openperouter_evpn_kinds.
+#
+# Server-side apply without force under the resource's own field manager: an
+# object someone created since the read, with another value in a field set here,
+# conflicts instead of being changed.
+- name: Create the missing objects
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: present
+    apply: true
+    server_side_apply:
+      field_manager: "openperouter-evpn-{{ openperouter_evpn.resource_id }}"
+      force_conflicts: false
+    definition: "{{ item }}"
+  loop: "{{ openperouter_evpn_missing | selectattr('kind', 'in', openperouter_evpn_kinds) }}"
+  loop_control:
+    label: "{{ item.kind }} {{ item.metadata.name }}"

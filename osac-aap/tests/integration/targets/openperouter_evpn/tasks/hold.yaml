@@ -1,0 +1,18 @@
+---
+# Tell files/status_controller.py which statuses not to make ready, instead of
+# what it was told before, and wait until a whole pass has used it: a pass that
+# started earlier could still write the old statuses.
+# Input: ope_holds, its holds file.
+- name: Write the holds of the status controller
+  ansible.builtin.copy:
+    dest: "{{ sft.root }}/holds.json"
+    mode: "0600"
+    content: "{{ ope_holds | to_json }}"
+
+- name: Wait until the status controller has used them
+  ansible.builtin.slurp:
+    src: "{{ sft.root }}/holds.json.used"
+  register: _ope_used
+  until: _ope_used is succeeded and _ope_used.content | b64decode | from_json == ope_holds
+  retries: 60
+  delay: 1

@@ -80,7 +80,8 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "are
 		Expect(netris.Data["name"]).To(Equal("netris"))
 		Expect(netris.Data["ansible_role"]).To(Equal("osac.templates.netris"))
 		Expect(netris.Data["network_types"]).To(Equal("evpn"))
-		Expect(netris.Data["capabilities"]).To(Equal("eastWestEthernet,security_group_icmp"))
+		Expect(netris.Data["capabilities"]).To(Equal(
+			"eastWestEthernet,security_group_icmp,security_group_physical_noop"))
 
 		By("checking the Kubernetes Manager registration that the osac chart renders for the profile")
 		cudn := &corev1.ConfigMap{}
@@ -99,6 +100,10 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "are
 			g.Expect(tool.KubeClient().List(ctx, list, crclient.InNamespace(hubNamespace),
 				crclient.MatchingLabels{labels.NetworkClassUuid: nc.GetId()})).To(Succeed())
 			g.Expect(list.Items).To(HaveLen(1), "NetworkClass CR of %s", nc.GetId())
+			spec := list.Items[0].Spec
+			g.Expect(spec.FabricManager).To(Equal(nc.GetFabricManager()))
+			g.Expect(spec.K8sManager).To(Equal(nc.GetK8SManager()))
+			g.Expect(spec.SecondaryK8sManager).To(Equal(nc.GetSecondaryK8SManager()))
 			status := list.Items[0].Status
 			fmt.Fprintf(GinkgoWriter, "NetworkClass CR status: %+v\n", status)
 			ready := meta.FindStatusCondition(status.Conditions, osacv1alpha1.NetworkConditionReady)

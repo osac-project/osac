@@ -179,13 +179,13 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		Architecture:  architectures,
 	}
 	if cmd.Flags().Changed("sha256-digest") {
-		spec.Sha256Digest = proto.String(c.sha256Digest)
+		spec.Sha256Digest = new(c.sha256Digest)
 	}
 	if cmd.Flags().Changed("uefi-secure-boot-compatible") {
-		spec.UefiSecureBootCompatible = proto.Bool(c.uefiSecureBootCompatible)
+		spec.UefiSecureBootCompatible = new(c.uefiSecureBootCompatible)
 	}
 	if cmd.Flags().Changed("minimum-boot-volume-size-gib") {
-		spec.MinimumBootVolumeSizeGib = proto.Int32(c.minimumBootVolumeSizeGiB)
+		spec.MinimumBootVolumeSizeGib = new(c.minimumBootVolumeSizeGiB)
 	}
 
 	diskImage := publicv1.DiskImage_builder{

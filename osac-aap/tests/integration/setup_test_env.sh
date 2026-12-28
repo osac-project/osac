@@ -63,12 +63,18 @@ cleanup_on_setup_failure() {
 }
 trap cleanup_on_setup_failure EXIT
 
+# Usage: apply_release_manifest URL [kubectl apply options]
 apply_release_manifest() {
-  local manifest="$1"
+  local url="$1" manifest
+  shift
   if [ -n "${OSAC_AAP_MANIFEST_DIR:-}" ]; then
-    manifest="${OSAC_AAP_MANIFEST_DIR}/${manifest##*/}"
+    kubectl apply "$@" -f "${OSAC_AAP_MANIFEST_DIR}/${url##*/}"
+    return
   fi
-  kubectl apply -f "$manifest"
+  manifest="$(mktemp)"
+  download_release_manifest "$url" "$manifest"
+  kubectl apply "$@" -f "$manifest"
+  rm -f "$manifest"
 }
 
 echo "=== Setting up test environment ==="
@@ -157,16 +163,14 @@ kubectl delete validatingwebhookconfigurations --all --ignore-not-found 2>/dev/n
 echo "KubeVirt and CDI deployments scaled down. CRs and CRDs remain available for testing."
 
 echo "Installing OLM CRDs..."
-kubectl apply -f https://github.com/operator-framework/operator-lifecycle-manager/releases/download/v0.25.0/crds.yaml 2>/dev/null || echo "OLM CRDs may already exist or URL changed"
-
-echo "Installing RHACM CRDs (ManagedCluster)..."
-kubectl apply -f https://raw.githubusercontent.com/stolostron/managedcluster-import-controller/main/deploy/crds/cluster.open-cluster-management.io_managedclusters.yaml 2>/dev/null || echo "RHACM CRDs may already exist or URL changed"
+# Server-side: the ClusterServiceVersion CRD is too large for client-side apply.
+apply_release_manifest "$OLM_CRDS_URL" --server-side
 
 echo "Installing HyperConverged CRD (OpenShift Virtualization / CNV)..."
-kubectl apply --server-side -f https://raw.githubusercontent.com/kubevirt/hyperconverged-cluster-operator/main/deploy/crds/hco00.crd.yaml 2>/dev/null || echo "HyperConverged CRD may already exist or URL changed"
+apply_release_manifest "$HCO_CRD_URL" --server-side
 
 echo "Waiting for HyperConverged CRD to be established..."
-kubectl wait --for=condition=Established crd/hyperconvergeds.hco.kubevirt.io --timeout=60s || echo "Timeout waiting for HyperConverged CRD"
+kubectl wait --for=condition=Established crd/hyperconvergeds.hco.kubevirt.io --timeout=60s
 
 # 3. Create test namespaces
 echo "Creating test namespaces..."
@@ -228,9 +232,9 @@ kubectl apply -f "${SCRIPT_DIR}/fixtures/computeinstance-with-gpu-test.yaml"
 # 5.1. Apply storage test fixtures and CRDs (conditional)
 if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
   echo "Installing VolumeSnapshot CRDs for storage tests..."
-  kubectl apply -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/v8.5.0/client/config/crd/snapshot.storage.k8s.io_volumesnapshotclasses.yaml 2>/dev/null || echo "VolumeSnapshotClass CRD may already exist"
-  kubectl apply -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/v8.5.0/client/config/crd/snapshot.storage.k8s.io_volumesnapshots.yaml 2>/dev/null || echo "VolumeSnapshot CRD may already exist"
-  kubectl apply -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/v8.5.0/client/config/crd/snapshot.storage.k8s.io_volumesnapshotcontents.yaml 2>/dev/null || echo "VolumeSnapshotContent CRD may already exist"
+  apply_release_manifest "$VOLUMESNAPSHOTCLASS_CRD_URL"
+  apply_release_manifest "$VOLUMESNAPSHOT_CRD_URL"
+  apply_release_manifest "$VOLUMESNAPSHOTCONTENT_CRD_URL"
 
   echo "Applying storage test fixtures..."
   kubectl apply -f "${SCRIPT_DIR}/fixtures/storage/" || true
@@ -443,7 +447,7 @@ ENVEOF
   # This whole section is best-effort: it must never abort the rest of setup. The
   # playbook wiring tests do not need the registry because they stub the Helm install.
   # Only Debian/Ubuntu's system trust store is supported today, matching CI. If setup
-  # is skipped, the role-level test uses the published osac-csi-driver/v0.0.1 chart.
+  # is skipped, the role-level test pulls the chart versions it pins from GHCR.
   if [ -d /usr/local/share/ca-certificates ]; then
     echo "Generating a local CA and server certificate for ${CSI_DRIVER_TEST_REGISTRY_HOST}..."
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
@@ -470,12 +474,20 @@ ENVEOF
 
     echo "Starting local OCI registry (TLS) on port ${CSI_DRIVER_TEST_REGISTRY_PORT}..."
     "${CSI_DRIVER_TEST_CONTAINER_TOOL}" rm -f osac-test-csi-registry > /dev/null 2>&1 || true
+    CSI_DRIVER_TEST_REGISTRY_IMAGE="ghcr.io/distribution/distribution:3"
+    for i in $(seq 1 5); do
+      if "${CSI_DRIVER_TEST_CONTAINER_TOOL}" pull -q "${CSI_DRIVER_TEST_REGISTRY_IMAGE}"; then
+        break
+      fi
+      echo "Pull ${i}/5 of ${CSI_DRIVER_TEST_REGISTRY_IMAGE} failed" >&2
+      sleep $((i * 5))
+    done
     "${CSI_DRIVER_TEST_CONTAINER_TOOL}" run -d --name osac-test-csi-registry \
       -p "127.0.0.1:${CSI_DRIVER_TEST_REGISTRY_PORT}:5000" \
       -v "${SCRIPT_DIR}/certs:/certs:ro" \
       -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/registry.pem \
       -e REGISTRY_HTTP_TLS_KEY=/certs/registry.key \
-      ghcr.io/distribution/distribution:3 > /dev/null
+      "${CSI_DRIVER_TEST_REGISTRY_IMAGE}" > /dev/null
 
     echo "Waiting for local OCI registry to be ready..."
     CSI_DRIVER_TEST_REGISTRY_READY="false"

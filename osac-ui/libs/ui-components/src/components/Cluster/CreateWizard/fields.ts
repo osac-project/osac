@@ -1,5 +1,10 @@
-import type { ClusterCatalogItem, ClusterNodeSetMapPolicy } from '@osac/types';
+import type {
+  AddOnOperatorReference,
+  ClusterCatalogItem,
+  ClusterNodeSetMapPolicy,
+} from '@osac/types';
 
+import type { OperatorReferenceValue } from '../../AddOnOperator/operatorSelection';
 import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 import {
@@ -32,6 +37,7 @@ export interface ClusterWizardValues {
     /** Selected ClusterVersion metadata.name (e.g. "4-17-0"); wrapped into spec.version at payload build. */
     versionName: ProvisioningFieldValue<string>;
     nodeSetRows: ProvisioningFieldValue<ClusterNodeSetRow[]>;
+    addOnOperators: ProvisioningFieldValue<OperatorReferenceValue[]>;
     network: {
       podCidr: ProvisioningFieldValue<string>;
       serviceCidr: ProvisioningFieldValue<string>;
@@ -80,6 +86,7 @@ export const createEmptyClusterValues = (): ClusterWizardValues => ({
     pullSecretSecret: provisioningFieldValue(''),
     versionName: provisioningFieldValue(''),
     nodeSetRows: provisioningFieldValue([createEmptyNodeSetRow()]),
+    addOnOperators: provisioningFieldValue([]),
     network: {
       podCidr: provisioningFieldValue(''),
       serviceCidr: provisioningFieldValue(''),
@@ -122,6 +129,20 @@ export const getInitialFormValues = (catalogItem?: ClusterCatalogItem): ClusterW
         return provisioningFieldValue(field.value.name ?? '', field.locked);
       })(),
       nodeSetRows: nodeSetRowsFromPolicy(fields?.nodeSets),
+      addOnOperators: (() => {
+        const field = getFieldFromCatalogItemPolicy<
+          { items: AddOnOperatorReference[] } | undefined
+        >(fields?.addOnOperators, undefined);
+        return provisioningFieldValue(
+          (field.value?.items ?? []).map(({ id, name, project, tenant }) => ({
+            id,
+            name,
+            project,
+            tenant,
+          })),
+          field.locked,
+        );
+      })(),
       network: {
         podCidr: getFieldFromCatalogItemPolicy(fields?.network?.podCidr, ''),
         serviceCidr: getFieldFromCatalogItemPolicy(fields?.network?.serviceCidr, ''),

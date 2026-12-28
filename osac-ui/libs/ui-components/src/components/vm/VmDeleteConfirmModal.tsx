@@ -14,11 +14,22 @@ const VmDeleteConfirmModal = ({ vm, onClose, onSuccess }: VmDeleteConfirmModalPr
   const { t } = useTranslation();
   const deleteVm = useDeleteResource(ComputeInstances);
   const name = vm.metadata?.name ?? vm.id;
+  const volumeCount = vm.status?.volumes?.length ?? 0;
+
+  const label =
+    volumeCount > 0 ? (
+      <>
+        {t('This also permanently deletes {{count}} attached disk.', { count: volumeCount })}{' '}
+        {t('This action cannot be undone.')}
+      </>
+    ) : (
+      t('This permanently deletes the compute instance. This action cannot be undone.')
+    );
 
   return (
     <DeleteResourceModal
       resourceName={name}
-      label={t('This permanently deletes the compute instance. This action cannot be undone.')}
+      label={label}
       errorLabel={t('Failed to delete compute instance')}
       onClose={onClose}
       onSuccess={onSuccess}

@@ -48,7 +48,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).ToNot(HaveOccurred())
 
 	// Create and start the database server:
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	DeferCleanup(cancel)
 	server, err = NewContainer().
 		SetLogger(logger).

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -23,9 +24,19 @@ _SSH_OPTS = [
     "StrictHostKeyChecking=no",
     "-o",
     "UserKnownHostsFile=/dev/null",
-    "-i",
-    "/root/.ssh/id_rsa",
 ]
+
+
+def _ssh_identity() -> str:
+    return os.environ.get("OSAC_BMI_SSH_IDENTITY", "/root/.ssh/id_rsa")
+
+
+def _ssh_user() -> str:
+    return os.environ.get("OSAC_BMI_SSH_USER", "fedora")
+
+
+def _ssh_opts() -> list[str]:
+    return [*_SSH_OPTS, "-i", _ssh_identity()]
 
 
 def _as_text(value: str | bytes | None) -> str:
@@ -74,7 +85,7 @@ def get_ssh_host(bmh_name: str, hosts: Mapping[str, str]) -> str:
 def ssh_bmi(ssh_host: str, command: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
-            ["ssh", *_SSH_OPTS, f"fedora@{ssh_host}", command],
+            ["ssh", *_ssh_opts(), f"{_ssh_user()}@{ssh_host}", command],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -93,7 +104,7 @@ def ssh_bmi(ssh_host: str, command: str, timeout: int = 30) -> subprocess.Comple
 def ssh_bmi_unchecked(ssh_host: str, command: str, timeout: int = 30) -> tuple[str, int]:
     try:
         result = subprocess.run(
-            ["ssh", *_SSH_OPTS, f"fedora@{ssh_host}", command],
+            ["ssh", *_ssh_opts(), f"{_ssh_user()}@{ssh_host}", command],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -225,8 +236,8 @@ def ssh_via_external_ip(external_ip: str, command: str = "hostname", timeout: in
         "-o",
         "UserKnownHostsFile=/dev/null",
         "-i",
-        "/root/.ssh/id_rsa",
-        f"fedora@{external_ip}",
+        _ssh_identity(),
+        f"{_ssh_user()}@{external_ip}",
         command,
     ]
     try:

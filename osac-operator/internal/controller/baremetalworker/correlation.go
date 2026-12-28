@@ -14,7 +14,6 @@ language governing permissions and limitations under the License.
 package baremetalworker
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -22,12 +21,6 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
-
-// MACResolver returns the allocated host NIC MACs for a BMI by its resource ID. The production
-// implementation (Reconciler.resolveHostMACs) reads them from the BMI's status.hardware.nics
-// field, populated by the inventory backend at allocation time (OSAC-4203). A BMI may report
-// multiple NICs; correlation matches an Agent to it if any NIC MAC matches.
-type MACResolver func(ctx context.Context, bmiID string) []string
 
 // agentAssociationState classifies how one worker's Agent was resolved from a complete scoped
 // observation. Only agentEstablished may authorize readiness or bound deletion; agentAbsent needs
@@ -126,8 +119,8 @@ func associateEstablishedAgent(agents []unstructured.Unstructured, co *v1alpha1.
 // already-labelled or already-bound Agent is never a MAC fallback. An incompatible candidate is
 // invalid evidence, not absence.
 func matchUnboundAgents(
-	ctx context.Context, co *v1alpha1.ClusterOrder, agents []unstructured.Unstructured,
-	workers []v1alpha1.WorkerStatus, hostMACs MACResolver,
+	co *v1alpha1.ClusterOrder, agents []unstructured.Unstructured,
+	workers []v1alpha1.WorkerStatus, workerMACs map[string][]string,
 ) map[string]agentAssociation {
 	result := make(map[string]agentAssociation)
 	type candidate struct {
@@ -140,8 +133,8 @@ func matchUnboundAgents(
 		if !eligibleForAgentObservation(*w) || w.Phase != workerPhaseWaitingForAgent {
 			continue
 		}
-		bmiMACs := hostMACs(ctx, w.Instance.ID)
-		if len(bmiMACs) == 0 {
+		macs := workerMACs[w.Name]
+		if len(macs) == 0 {
 			continue
 		}
 		var invalid error
@@ -154,7 +147,7 @@ func matchUnboundAgents(
 			if !agent.GetDeletionTimestamp().IsZero() {
 				continue // a terminating Agent cannot become a durable worker identity
 			}
-			if !macsIntersect(extractAgentMACs(agent), bmiMACs) {
+			if !macsIntersect(extractAgentMACs(agent), macs) {
 				continue
 			}
 			if err := agentBindingConflict(agent, co, w.Name); err != nil {
@@ -215,7 +208,7 @@ func extractAgentMACs(agent *unstructured.Unstructured) []string {
 	}
 	macs := make([]string, 0, len(interfaces))
 	for _, iface := range interfaces {
-		m, ok := iface.(map[string]interface{})
+		m, ok := iface.(map[string]any)
 		if !ok {
 			continue
 		}

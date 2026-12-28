@@ -15,8 +15,10 @@
   ansible.builtin.fail:
     msg: >-
       osac_csi_driver teardown_cluster_storage requires a guest-cluster admin_kubeconfig
-      (_remote_kubeconfig must be set). The OSAC CSI meta-driver is only deployed to
-      CaaS tenant clusters, not to the hub cluster.
+      (_remote_kubeconfig must be set). This entry point manages the OSAC CSI
+      meta-driver on guest clusters; the hub deployment is owned by the
+      osac.service.csi_driver_install role, which the tenant storage-dispatch
+      playbooks run during tenant onboarding.
   when: _remote_kubeconfig is not defined or _remote_kubeconfig | length == 0
 
 - name: Validate tenant_name is a valid DNS label

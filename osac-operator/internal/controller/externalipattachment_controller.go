@@ -135,7 +135,7 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 			if err != nil {
 				return ctrl.Result{}, fmt.Errorf("ExternalIPAttachment %s: %w", eipa.Name, err)
 			}
-			if err := r.syncComputeInstanceExternalIPAddress(ctx, *eipa.Spec.ComputeInstance, "", address); err != nil {
+			if err := r.syncComputeInstanceExternalIPAddress(ctx, eipa, "", address); err != nil {
 				return ctrl.Result{}, fmt.Errorf("failed to set ComputeInstance external IP address: %w", err)
 			}
 		}
@@ -156,19 +156,19 @@ func (r *ExternalIPAttachmentReconciler) resolveTargetPresence(
 	spec := eipa.Spec
 	switch {
 	case spec.ComputeInstance != nil:
-		obj, err := findByID(ctx, r.Client, &v1alpha1.ComputeInstanceList{}, "", kindComputeInstance, *spec.ComputeInstance)
+		obj, err := r.findTargetObject(ctx, eipa, &v1alpha1.ComputeInstanceList{}, kindComputeInstance, *spec.ComputeInstance)
 		if obj == nil || err != nil {
 			return attachmentTarget{}, err
 		}
 		return attachmentTarget{found: true, deleting: obj.(*v1alpha1.ComputeInstance).DeletionTimestamp != nil}, nil
 	case spec.BaremetalInstance != nil:
-		obj, err := findByID(ctx, r.Client, &bmfov1alpha1.BareMetalInstanceList{}, "", kindBareMetalInstance, *spec.BaremetalInstance)
+		obj, err := r.findTargetObject(ctx, eipa, &bmfov1alpha1.BareMetalInstanceList{}, kindBareMetalInstance, *spec.BaremetalInstance)
 		if obj == nil || err != nil {
 			return attachmentTarget{}, err
 		}
 		return attachmentTarget{found: true, deleting: obj.(*bmfov1alpha1.BareMetalInstance).DeletionTimestamp != nil}, nil
 	case spec.Cluster != nil:
-		obj, err := findByID(ctx, r.Client, &v1alpha1.ClusterOrderList{}, "", kindClusterOrder, *spec.Cluster)
+		obj, err := r.findTargetObject(ctx, eipa, &v1alpha1.ClusterOrderList{}, kindClusterOrder, *spec.Cluster)
 		if obj == nil || err != nil {
 			return attachmentTarget{}, err
 		}
@@ -176,6 +176,32 @@ func (r *ExternalIPAttachmentReconciler) resolveTargetPresence(
 	default:
 		return attachmentTarget{}, fmt.Errorf("ExternalIPAttachment %s has no target", eipa.Name)
 	}
+}
+
+// findTargetObject returns the target workload of an attachment when it is in
+// the attachment's namespace and carries the attachment's tenant annotation.
+// Every other target is reported as absent, exactly like an unknown API ID, so
+// the attachment never resolves or updates another tenant's workload.
+func (r *ExternalIPAttachmentReconciler) findTargetObject(
+	ctx context.Context,
+	eipa *v1alpha1.ExternalIPAttachment,
+	list client.ObjectList,
+	kind string,
+	id string,
+) (client.Object, error) {
+	namespace := eipa.GetNamespace()
+	tenant := eipa.GetAnnotations()[networktask.TenantAnnotation]
+	if namespace == "" || tenant == "" {
+		return nil, nil
+	}
+	obj, err := findByID(ctx, r.Client, list, namespace, kind, id)
+	if obj == nil || err != nil {
+		return nil, err
+	}
+	if obj.GetAnnotations()[networktask.TenantAnnotation] != tenant {
+		return nil, nil
+	}
+	return obj, nil
 }
 
 // destinationVars is the snake_case destination of the task input.
@@ -193,7 +219,7 @@ func (r *ExternalIPAttachmentReconciler) resolveTarget(ctx context.Context, eipa
 	spec := eipa.Spec
 	switch {
 	case spec.ComputeInstance != nil:
-		obj, err := findByID(ctx, r.Client, &v1alpha1.ComputeInstanceList{}, "", kindComputeInstance, *spec.ComputeInstance)
+		obj, err := r.findTargetObject(ctx, eipa, &v1alpha1.ComputeInstanceList{}, kindComputeInstance, *spec.ComputeInstance)
 		if obj == nil || err != nil {
 			return attachmentTarget{}, err
 		}
@@ -205,7 +231,7 @@ func (r *ExternalIPAttachmentReconciler) resolveTarget(ctx context.Context, eipa
 		return r.tenantDestination(ctx, eipa.Namespace, target,
 			ci.Status.ComputeNetworkAttachmentStatuses[0].IPAddress, ci.Spec.NetworkAttachments[0].SubnetRef)
 	case spec.BaremetalInstance != nil:
-		obj, err := findByID(ctx, r.Client, &bmfov1alpha1.BareMetalInstanceList{}, "", kindBareMetalInstance, *spec.BaremetalInstance)
+		obj, err := r.findTargetObject(ctx, eipa, &bmfov1alpha1.BareMetalInstanceList{}, kindBareMetalInstance, *spec.BaremetalInstance)
 		if obj == nil || err != nil {
 			return attachmentTarget{}, err
 		}
@@ -217,7 +243,7 @@ func (r *ExternalIPAttachmentReconciler) resolveTarget(ctx context.Context, eipa
 		return r.tenantDestination(ctx, eipa.Namespace, target,
 			bmi.Status.NetworkAttachmentStatuses[0].IPAddress, bmi.Spec.NetworkAttachments[0].SubnetRef)
 	case spec.Cluster != nil:
-		obj, err := findByID(ctx, r.Client, &v1alpha1.ClusterOrderList{}, "", kindClusterOrder, *spec.Cluster)
+		obj, err := r.findTargetObject(ctx, eipa, &v1alpha1.ClusterOrderList{}, kindClusterOrder, *spec.Cluster)
 		if obj == nil || err != nil {
 			return attachmentTarget{}, err
 		}
@@ -372,7 +398,7 @@ func (r *ExternalIPAttachmentReconciler) remove(ctx context.Context, eipa *v1alp
 	if err != nil {
 		return false, ctrl.Result{}, fmt.Errorf("ExternalIPAttachment %s: %w", eipa.Name, err)
 	}
-	if err := r.syncComputeInstanceExternalIPAddress(ctx, *eipa.Spec.ComputeInstance, address, ""); err != nil {
+	if err := r.syncComputeInstanceExternalIPAddress(ctx, eipa, address, ""); err != nil {
 		return false, ctrl.Result{}, fmt.Errorf("failed to clear ComputeInstance external IP address: %w", err)
 	}
 	return true, result, nil
@@ -395,12 +421,12 @@ func externalIPAddressFromTaskInput(input map[string]any) (string, error) {
 // address written by another attachment.
 func (r *ExternalIPAttachmentReconciler) syncComputeInstanceExternalIPAddress(
 	ctx context.Context,
-	computeInstanceID string,
+	eipa *v1alpha1.ExternalIPAttachment,
 	expectedAddress string,
 	address string,
 ) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		obj, err := findByID(ctx, r.Client, &v1alpha1.ComputeInstanceList{}, "", kindComputeInstance, computeInstanceID)
+		obj, err := r.findTargetObject(ctx, eipa, &v1alpha1.ComputeInstanceList{}, kindComputeInstance, *eipa.Spec.ComputeInstance)
 		if err != nil || obj == nil {
 			return err
 		}

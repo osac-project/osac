@@ -214,7 +214,7 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 	if err = database.CheckTenantIdentityReusable(ctx, name); err != nil {
 		if errors.Is(err, database.ErrTenantIdentityRetained) {
 			err = failedPreconditionWithReason(tenantIdentityRetainedReason,
-				"tenant name is reserved by a previous deleted tenant")
+				"Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub.")
 		} else {
 			err = grpcstatus.Error(grpccodes.Internal, "failed to check tenant identity")
 		}
@@ -427,11 +427,10 @@ func (s *PrivateTenantsServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.TenantsDeleteResponse{Object: object}
 	return
 }
 

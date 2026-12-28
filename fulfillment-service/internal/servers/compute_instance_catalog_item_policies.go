@@ -20,6 +20,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/computeinstancespec"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/utils"
@@ -34,6 +35,8 @@ import (
 func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ComputeInstanceCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
+	tenancyLogic auth.TenancyLogic,
 	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
 	diskImagesDao *dao.GenericDAO[*privatev1.DiskImage],
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
@@ -56,7 +59,7 @@ func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 		return nil, err
 	}
 	warnings = append(warnings, imageWarnings...)
-	if err := validateCatalogItemSSHKeyPolicy(ctx, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return nil, err
 	}
 	var validateInline func([]byte) error

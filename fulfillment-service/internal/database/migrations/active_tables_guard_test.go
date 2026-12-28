@@ -16,10 +16,7 @@ package migrations
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -31,28 +28,7 @@ var _ = Describe("Active object tables schema guard", Ordered, func() {
 	var guardConn *pgx.Conn
 
 	BeforeAll(func(ctx context.Context) {
-		migrationFiles, err := filepath.Glob("*.up.sql")
-		Expect(err).ToNot(HaveOccurred())
-
-		var latest uint
-		for _, file := range migrationFiles {
-			parts := strings.SplitN(file, "_", 2)
-			if len(parts) < 2 {
-				continue
-			}
-			n, err := strconv.ParseUint(parts[0], 10, 64)
-			if err != nil {
-				continue
-			}
-			if uint(n) > latest {
-				latest = uint(n)
-			}
-		}
-		Expect(latest).To(BeNumerically(">", 0))
-
-		guardDB, err := server.NewInstance().
-			SetVersion(latest).
-			Build()
+		guardDB, err := server.NewInstance().Build()
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(guardDB.Close)
 

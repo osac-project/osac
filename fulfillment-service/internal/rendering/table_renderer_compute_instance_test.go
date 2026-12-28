@@ -207,8 +207,8 @@ var _ = Describe("Compute instance provisioning columns", func() {
 
 	condition := func(kind publicv1.ComputeInstanceConditionType, status publicv1.ConditionStatus, reason string) *publicv1.ComputeInstanceCondition {
 		return publicv1.ComputeInstanceCondition_builder{
-			Type: kind, Status: status, Reason: proto.String(reason),
-			Message: proto.String("retrying after a failure"),
+			Type: kind, Status: status, Reason: new(reason),
+			Message: new("retrying after a failure"),
 		}.Build()
 	}
 	provisioned := publicv1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED

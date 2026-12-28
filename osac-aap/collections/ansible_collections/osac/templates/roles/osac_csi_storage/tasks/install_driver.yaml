@@ -35,8 +35,10 @@
   ansible.builtin.fail:
     msg: >-
       osac_csi_driver install_driver requires a guest-cluster admin_kubeconfig
-      (_remote_kubeconfig must be set).  The OSAC CSI meta-driver is only deployed to
-      CaaS tenant clusters, not to the hub cluster.
+      (_remote_kubeconfig must be set). This entry point installs the OSAC CSI
+      meta-driver on guest clusters; the hub deployment is owned by the
+      osac.service.csi_driver_install role, which the tenant storage-dispatch
+      playbooks run during tenant onboarding.
   when: _remote_kubeconfig is not defined or _remote_kubeconfig | length == 0
 
 - name: Ensure OSAC CSI driver namespace exists on guest cluster
@@ -60,6 +62,14 @@
 
 - name: Render OSAC CSI driver Helm values
   ansible.builtin.include_tasks: _render_driver_values.yaml
+
+- name: Check the csi-driver chart version
+  ansible.builtin.assert:
+    that: osac_csi_driver_chart_version | default('', true) | trim | length > 0
+    fail_msg: >-
+      No csi-driver chart version: set aap.csiCharts.driver.version, which sets
+      OSAC_CSI_DRIVER_CHART_VERSION on the job.
+    quiet: true
 
 - name: Deploy OSAC CSI driver via Helm on guest cluster
   kubernetes.core.helm:

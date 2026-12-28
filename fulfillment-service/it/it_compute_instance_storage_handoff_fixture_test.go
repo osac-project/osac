@@ -82,17 +82,15 @@ func installComputeStorageRecorder(ctx context.Context) {
 	GinkgoHelper()
 	objects := []crclient.Object{
 		&corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{Name: computeStorageRecorderName, Namespace: hubNamespace},
+			Name: computeStorageRecorderName, Namespace: hubNamespace,
 			Spec: corev1.ServiceSpec{
 				Selector: map[string]string{"app": computeStorageRecorderName},
 				Ports:    []corev1.ServicePort{{Name: "http", Port: 8080, TargetPort: intstr.FromInt32(8080)}},
 			},
 		},
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: computeStorageRecorderName, Namespace: hubNamespace,
-				Labels: map[string]string{"app": computeStorageRecorderName},
-			},
+			Name: computeStorageRecorderName, Namespace: hubNamespace,
+			Labels: map[string]string{"app": computeStorageRecorderName},
 			Spec: corev1.PodSpec{
 				AutomountServiceAccountToken: new(false),
 				SecurityContext: &corev1.PodSecurityContext{
@@ -111,13 +109,11 @@ func installComputeStorageRecorder(ctx context.Context) {
 						AllowPrivilegeEscalation: new(false), ReadOnlyRootFilesystem: new(true),
 						Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 					},
-					ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
-						HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8080)},
-					}},
+					ReadinessProbe: &corev1.Probe{
+						HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8080)}},
 				}},
-				Volumes: []corev1.Volume{{Name: "fixture", VolumeSource: corev1.VolumeSource{
-					EmptyDir: &corev1.EmptyDirVolumeSource{},
-				}}},
+				Volumes: []corev1.Volume{{Name: "fixture",
+					EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			},
 		},
 	}
@@ -186,8 +182,7 @@ func computeStorageRecorderErrorReason(err error) string {
 		metav1.StatusReasonServiceUnavailable:
 		return string(reason)
 	}
-	var networkError net.Error
-	if errors.As(err, &networkError) {
+	if networkError, ok := errors.AsType[net.Error](err); ok {
 		if networkError.Timeout() {
 			return "Timeout"
 		}
@@ -298,9 +293,9 @@ func newComputeStorageFixture(ctx context.Context) *computeStorageFixture {
 func (f *computeStorageFixture) addClass(ctx context.Context, tier int) {
 	GinkgoHelper()
 	sc := &storagev1.StorageClass{
-		ObjectMeta: metav1.ObjectMeta{Name: resourceFixtureName(), Labels: map[string]string{
+		Name: resourceFixtureName(), Labels: map[string]string{
 			"osac.openshift.io/tenant": "csp-managed", "osac.openshift.io/storage-tier": f.tierNames[tier],
-		}},
+		},
 		Provisioner: "csi.trident.netapp.io",
 	}
 	Expect(tool.KubeClient().Create(ctx, sc)).To(Succeed())
@@ -383,7 +378,7 @@ func setComputeStorageVMPhase(ctx context.Context, instance *osacv1alpha1.Comput
 	GinkgoHelper()
 	ref := instance.Status.VirtualMachineReference
 	Expect(ref).NotTo(BeNil())
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ref.Namespace}}
+	namespace := &corev1.Namespace{Name: ref.Namespace}
 	if err := tool.KubeClient().Create(ctx, namespace); err != nil {
 		Expect(apierrors.IsAlreadyExists(err)).To(BeTrue(), "create fixture workload namespace: %v", err)
 	}

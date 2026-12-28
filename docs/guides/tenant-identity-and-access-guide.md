@@ -231,6 +231,9 @@ Flow 0 OK: TENANT=osac-corp ADMIN=alice USER=bob
 On success, fulfillment creates a break-glass user and prints its password **once**.
 Save that password immediately — it is not available from later `get` calls.
 
+A deleted tenant’s name remains reserved on the same hub and cannot be reused.
+Choose a tenant name that has never been used on that hub.
+
 ```bash
 osac login --address "$OSAC" --insecure --private \
   --token-script "oc create token -n ${NS} admin"

@@ -12,17 +12,27 @@ directory="osac-metering/schema/versions"
 
 [[ -d "$directory" ]] || { echo "ERROR: $directory does not exist." >&2; exit 1; }
 
-# The most recent tag that ships the published schema files, by the tag's creation date
-# (the tagger date of an annotated tag, the commit date of a lightweight one). Mixed tag
-# families (osac/v*, osac-metering/v*) make version sort unreliable, so the newest tag wins.
+# The most recent release tag (osac/v*, osac-metering/v*) that ships the published schema
+# files and was cut from this checkout's history, by the tag's creation date (the tagger date
+# of an annotated tag, the commit date of a lightweight one). Moving tags such as graph-latest
+# and releases of other branches (a newer line's tag has schema files this branch lacks) are
+# no baseline. Release tags sit on a stamp commit whose parent is the source commit.
+# Mixed tag families make version sort unreliable, so the newest tag wins.
+stamp_subject='build: stamp chart versions and image tags for this run'
 latest_with_directory() {
-	local tag
+	local tag commit
 	while IFS= read -r tag; do
-		if git cat-file -e "$tag:$directory" 2>/dev/null; then
+		git cat-file -e "$tag:$directory" 2>/dev/null || continue
+		commit="$(git rev-parse "$tag^{commit}")"
+		if [[ "$(git log -1 --format=%s "$commit")" == "$stamp_subject" ]]; then
+			commit="$(git rev-parse "$commit^")"
+		fi
+		if git merge-base --is-ancestor "$commit" HEAD; then
 			echo "$tag"
 			return 0
 		fi
-	done < <(git for-each-ref 'refs/tags' --sort=-creatordate --format='%(refname:short)')
+	done < <(git for-each-ref 'refs/tags/osac/v[0-9]*' 'refs/tags/osac-metering/v[0-9]*' \
+		--sort=-creatordate --format='%(refname:short)')
 	return 0
 }
 

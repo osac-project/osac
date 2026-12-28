@@ -68,7 +68,49 @@ delete_playbook="${AAP_ROOT}/playbook_osac_delete_tenant_cluster_storage.yml"
 compute_fixture="fixtures/storage/compute-instance-storage-routing-test.yaml"
 compute_playbook="${AAP_ROOT}/playbook_osac_create_compute_instance.yml"
 
+prepare_compute_instance_fixture() {
+  cat <<EOF | kubectl --kubeconfig "${KUBECONFIG}" apply -f - >/dev/null
+apiVersion: osac.openshift.io/v1alpha1
+kind: ComputeInstance
+metadata:
+  name: ${ROUTING_TENANT_NAME}
+  namespace: osac-system
+  annotations:
+    osac.openshift.io/tenant: ${ROUTING_TENANT_NAME}
+spec:
+  templateID: osac.test_overrides.storage_target_routing
+  bootDisk:
+    sizeGiB: 1
+    storageTier: fast
+  image:
+    sourceType: registry
+    sourceRef: quay.io/containerdisks/fedora:latest
+  memoryGiB: 2
+  runStrategy: Halted
+  vcpus: 1
+EOF
+  ROUTING_COMPUTE_INSTANCE_UID="$(kubectl --kubeconfig "${KUBECONFIG}" get computeinstance "${ROUTING_TENANT_NAME}" -n osac-system -o jsonpath='{.metadata.uid}')"
+  if [ -z "${ROUTING_COMPUTE_INSTANCE_UID}" ]; then
+    echo "Failed to read the ComputeInstance fixture UID." >&2
+    exit 1
+  fi
+}
+
 run_ansible_playbook targets/storage_target_routing/tasks/cleanup.yml "${routing_vars[@]}"
+
+kubectl --kubeconfig "${KUBECONFIG}" create -f - >/dev/null <<EOF
+apiVersion: osac.openshift.io/v1alpha1
+kind: Tenant
+metadata:
+  name: ${ROUTING_TENANT_NAME}
+  namespace: osac-system
+  annotations:
+    osac.openshift.io/management-state: unmanaged
+spec: {}
+EOF
+ROUTING_TENANT_UID="$(kubectl --kubeconfig "${KUBECONFIG}" get tenant "${ROUTING_TENANT_NAME}" -n osac-system -o jsonpath='{.metadata.uid}')"
+test -n "${ROUTING_TENANT_UID}"
+routing_vars+=(-e "routing_test_tenant_uid=${ROUTING_TENANT_UID}")
 
 echo "Checking single-cluster Tenant provisioning and teardown..."
 run_without_remote_kubeconfig "${create_playbook}" \
@@ -106,35 +148,44 @@ run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
 run_ansible_playbook targets/storage_target_routing/tasks/cleanup.yml "${routing_vars[@]}"
 
 echo "Checking compute JIT provisioning with no remote kubeconfig..."
+prepare_compute_instance_fixture
 run_without_remote_kubeconfig "${compute_playbook}" \
-  -e "@${compute_fixture}" "${routing_vars[@]}"
+  -e "@${compute_fixture}" "${routing_vars[@]}" \
+  -e "routing_test_compute_instance_uid=${ROUTING_COMPUTE_INSTANCE_UID}"
 run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
   "${routing_vars[@]}" -e routing_test_management_count=1 -e routing_test_workload_count=0
 run_ansible_playbook targets/storage_target_routing/tasks/cleanup.yml "${routing_vars[@]}"
 
 echo "Checking compute JIT provisioning with an empty remote kubeconfig..."
+prepare_compute_instance_fixture
 OSAC_REMOTE_CLUSTER_KUBECONFIG="" run_ansible_playbook "${compute_playbook}" \
-  -e "@${compute_fixture}" "${routing_vars[@]}"
+  -e "@${compute_fixture}" "${routing_vars[@]}" \
+  -e "routing_test_compute_instance_uid=${ROUTING_COMPUTE_INSTANCE_UID}"
 run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
   "${routing_vars[@]}" -e routing_test_management_count=1 -e routing_test_workload_count=0
 run_ansible_playbook targets/storage_target_routing/tasks/cleanup.yml "${routing_vars[@]}"
 
 echo "Checking split-cluster compute JIT provisioning..."
+prepare_compute_instance_fixture
 OSAC_REMOTE_CLUSTER_KUBECONFIG="${TARGET_KUBECONFIG}" run_ansible_playbook "${compute_playbook}" \
-  -e "@${compute_fixture}" "${routing_vars[@]}"
+  -e "@${compute_fixture}" "${routing_vars[@]}" \
+  -e "routing_test_compute_instance_uid=${ROUTING_COMPUTE_INSTANCE_UID}"
 run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
   "${routing_vars[@]}" -e routing_test_management_count=0 -e routing_test_workload_count=1
 run_ansible_playbook targets/storage_target_routing/tasks/cleanup.yml "${routing_vars[@]}"
 
 echo "Checking compute JIT ignores a misplaced management StorageClass..."
 run_ansible_playbook targets/storage_target_routing/tasks/seed_management.yml "${routing_vars[@]}"
+prepare_compute_instance_fixture
 for attempt in 1 2; do
   echo "  Provisioning attempt ${attempt}"
   OSAC_REMOTE_CLUSTER_KUBECONFIG="${TARGET_KUBECONFIG}" run_ansible_playbook "${compute_playbook}" \
-    -e "@${compute_fixture}" "${routing_vars[@]}"
+    -e "@${compute_fixture}" "${routing_vars[@]}" \
+    -e "routing_test_compute_instance_uid=${ROUTING_COMPUTE_INSTANCE_UID}"
   run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
     "${routing_vars[@]}" -e routing_test_management_count=1 -e routing_test_workload_count=1
 done
+run_ansible_playbook targets/storage_target_routing/tasks/cleanup.yml "${routing_vars[@]}"
 test -s "${TARGET_KUBECONFIG}"
 
 echo "Storage target routing integration checks passed."

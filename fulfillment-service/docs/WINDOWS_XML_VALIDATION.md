@@ -51,6 +51,11 @@ unspecified images require `USER_DATA`. BareMetalInstances require `USER_DATA`.
 An unchanged selected reference receives the full type, tenant/project,
 non-shared, required-key, and size checks.
 
+ComputeInstance Create accepts `user_data_source: {}` to explicitly request no user data,
+including for Windows images. It overrides an editable catalog default and is distinct from
+`inline: ""`, which still fails Windows XML validation. Locked catalog fields reject this override.
+On Update, an empty message can replace inline data but cannot clear an existing Secret reference.
+
 Update validation runs on the candidate produced by applying the mask to the
 stored instance. Parent `spec`, exact `spec.user_data_source`, and child paths
 select the source. A private API request with a nil mask replaces the object;

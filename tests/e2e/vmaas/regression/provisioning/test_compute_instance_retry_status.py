@@ -34,7 +34,7 @@ from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import unique_name, wait_for_cr, wait_for_deletion, wait_for_grpc_removal
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import StuckState, poll_until, run
+from tests.e2e.core.runner import CommandFailed, StuckState, poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.regression
@@ -87,7 +87,13 @@ class Instance:
 
     def observe_job(self, expected: str) -> None:
         def job_summary() -> str:
-            status = self.hub.get_json(resource="computeinstance", name=self.cr).get("status", {})
+            try:
+                instance = self.hub.get_json(resource="computeinstance", name=self.cr)
+            except CommandFailed as exc:
+                if (exc.stderr or "").lstrip().startswith("Error from server (Timeout):"):
+                    return "Kubernetes API read timed out"
+                raise
+            status = instance.get("status", {})
             job = next((job for job in status.get("jobs", []) if job["task"] == "provision"), {})
             attempt, state = job.get("attempt", 0), job.get("state", "Missing")
             if state == "Failed":

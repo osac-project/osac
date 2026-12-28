@@ -56,7 +56,7 @@ func TestVASTNFSCSIOperator(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	ns, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "osac-vast-manager-"},
+		GenerateName: "osac-vast-manager-",
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +255,7 @@ func startVASTOperatorRecorder(t *testing.T, ctx context.Context, kube *kubernet
 		},
 	} {
 		if _, err := cms.Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: name}, Data: data,
+			Name: name, Data: data,
 		}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -263,12 +263,12 @@ func startVASTOperatorRecorder(t *testing.T, ctx context.Context, kube *kubernet
 	secrets := kube.CoreV1().Secrets(namespace)
 	for _, secret := range []*corev1.Secret{
 		{
-			ObjectMeta: metav1.ObjectMeta{Name: "fixture-tls"},
-			Type:       corev1.SecretTypeTLS,
-			Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
+			Name: "fixture-tls",
+			Type: corev1.SecretTypeTLS,
+			Data: map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
 		},
 		{
-			ObjectMeta: metav1.ObjectMeta{Name: "fulfillment-controller-credentials"},
+			Name: "fulfillment-controller-credentials",
 			StringData: map[string]string{
 				"client-id":     cspFixtureClientIdentifier,
 				"client-secret": cspFixtureClientCredentialValue,

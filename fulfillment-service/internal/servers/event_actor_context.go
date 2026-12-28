@@ -33,7 +33,7 @@ type eventUser struct {
 // eventActorFromContext supplies the transaction-local actor for a generic DAO mutation.
 func eventActorFromContext(ctx context.Context) (any, error) {
 	// Leave guest requests and in-process calls without an identity unattributed.
-	subject, _ := auth.SubjectPresent(ctx)
+	subject, _ := auth.SubjectFromContextOK(ctx)
 	method := auth.AuthenticationMethodFromContext(ctx)
 	if subject == auth.Guest {
 		return nil, nil
@@ -46,7 +46,7 @@ func eventActorFromContext(ctx context.Context) (any, error) {
 		return nil, nil
 	}
 
-	// Kubernetes service accounts use the subject name; JWT service-account names come from authorization.
+	// Kubernetes service accounts use the subject name; JWT service-account names come from authentication.
 	var accountName string
 	switch method {
 	case "serviceaccount":

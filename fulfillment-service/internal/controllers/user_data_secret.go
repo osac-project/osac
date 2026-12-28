@@ -20,7 +20,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -74,11 +73,9 @@ func EnsureUserDataSecret(ctx context.Context, request UserDataSecretRequest) er
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: request.Namespace,
-			Name:      request.Name,
-			Labels:    map[string]string{request.LabelKey: request.LabelValue},
-		},
+		Namespace: request.Namespace,
+		Name:      request.Name,
+		Labels:    map[string]string{request.LabelKey: request.LabelValue},
 		StringData: map[string]string{
 			UserDataSecretKey: userData,
 		},

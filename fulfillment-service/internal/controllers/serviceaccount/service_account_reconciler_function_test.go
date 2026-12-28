@@ -134,11 +134,11 @@ func secretListFilterValues(filter *string) (name, tenant string) {
 	if filter == nil {
 		return
 	}
-	for _, part := range strings.Split(*filter, " && ") {
+	for part := range strings.SplitSeq(*filter, " && ") {
 		for key, value := range map[string]*string{"name": &name, "tenant": &tenant} {
 			prefix := "this.metadata." + key + " == "
-			if strings.HasPrefix(part, prefix) {
-				*value, _ = strconv.Unquote(strings.TrimPrefix(part, prefix))
+			if after, ok := strings.CutPrefix(part, prefix); ok {
+				*value, _ = strconv.Unquote(after)
 			}
 		}
 	}

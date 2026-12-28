@@ -3,6 +3,7 @@ package fulfillment
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 
@@ -54,9 +55,7 @@ func (c *grpcVolumeClient) CreateVolume(ctx context.Context, params CreateVolume
 	spec.SetAccessMode(toProtoAccessMode(params.AccessMode))
 	if params.Topology != nil {
 		segments := make(map[string]string, len(params.Topology.Segments))
-		for key, value := range params.Topology.Segments {
-			segments[key] = value
-		}
+		maps.Copy(segments, params.Topology.Segments)
 		topology := &privatev1.VolumeTopology{}
 		topology.SetSegments(segments)
 		spec.SetTopology(topology)

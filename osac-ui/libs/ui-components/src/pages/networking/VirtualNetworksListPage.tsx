@@ -15,7 +15,10 @@ import {
 
 import { SecurityGroups, Subnets, VirtualNetworks } from '@osac/types';
 import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
-import { useNatGateways, virtualNetworksScopeFilter } from '@osac/ui-components/api/v1/networking';
+import {
+  useNatGateways,
+  virtualNetworksScopeFilter,
+} from '@osac/ui-components/components/networking/networking';
 import {
   STATE_FILTER_PARAM,
   VIRTUAL_NETWORK_STATE_FILTER_TO_ENUM,

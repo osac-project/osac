@@ -22,11 +22,11 @@ import (
 var _ = Describe("Heartbeat", func() {
 	Describe("HeartbeatDataFields", func() {
 		It("returns exactly the JSON field names of HeartbeatData in struct field order", func() {
-			typ := reflect.TypeOf(schema.HeartbeatData{})
+			typ := reflect.TypeFor[schema.HeartbeatData]()
 			var structFields []string
-			for i := range typ.NumField() {
-				tag := typ.Field(i).Tag.Get("json")
-				name := strings.Split(tag, ",")[0]
+			for field := range typ.Fields() {
+				tag := field.Tag.Get("json")
+				name, _, _ := strings.Cut(tag, ",")
 				if name == "usage" || name == "billing_dimensions" || name == "external_billing_account_id" {
 					continue
 				}

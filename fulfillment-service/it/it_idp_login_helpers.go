@@ -94,7 +94,7 @@ func (s *ExtRealmState) RealmName() string { return s.realmName }
 // The realm endpoints use the Keycloak Service's in-cluster port (8443), so Keycloak
 // can reach them during the broker token exchange. The test runner's port bridge maps
 // that same address to the dedicated Kind cluster's host port when the host port differs.
-func (t *Tool) CreateExtRealm(ctx context.Context) (*ExtRealmState, error) {
+func (t *Tool) CreateExtRealm(ctx context.Context, groupsClaim string) (*ExtRealmState, error) {
 	realmName := fmt.Sprintf("ext-%s", uuid.New())
 	clientID := "ext-client-" + uuid.New()
 	clientSecret := uuid.New()
@@ -146,6 +146,18 @@ func (t *Tool) CreateExtRealm(ctx context.Context) (*ExtRealmState, error) {
 		"redirectUris":        []string{"*"},
 		"enabled":             true,
 		"standardFlowEnabled": true,
+		"protocolMappers": []map[string]any{
+			{
+				"name":           "groups",
+				"protocol":       "openid-connect",
+				"protocolMapper": "oidc-group-membership-mapper",
+				"config": map[string]string{
+					"claim.name":     strings.ReplaceAll(groupsClaim, ".", `\.`),
+					"full.path":      "false",
+					"id.token.claim": "true",
+				},
+			},
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OIDC client in ext realm %q: %w", realmName, err)
@@ -299,8 +311,8 @@ func (t *Tool) EnsureKCTrustsClusterCA(ctx context.Context) error {
 	// Create the ConfigMap in the keycloak namespace (acts as both the CA source
 	// and the idempotency marker for future runs).
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: kcNamespace, Name: cmName},
-		Data:       map[string]string{caFilename: caPEM.String()},
+		Namespace: kcNamespace, Name: cmName,
+		Data: map[string]string{caFilename: caPEM.String()},
 	}
 	if err := t.kubeClient.Create(ctx, cm); err != nil {
 		return fmt.Errorf("create cluster-ca configmap in keycloak namespace: %w", err)
@@ -426,7 +438,9 @@ func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) err
 
 // Use the returned ID as the external subject when linking the user in the osac realm via
 // ProvisionOIDCUser.
-func (s *ExtRealmState) AddUser(ctx context.Context, username, password, email string) (userID string, err error) {
+func (s *ExtRealmState) AddUser(
+	ctx context.Context, username, password, email string, groups ...string,
+) (userID string, err error) {
 	// Create the user. requiredActions is explicitly cleared so KC does not trigger
 	// VERIFY_PROFILE or any other required-action interstitial during the OIDC flow.
 	code, body, err := s.tool.KeycloakAdminRequestForRealm(ctx, s.realmName, http.MethodPost, "/users",
@@ -438,6 +452,7 @@ func (s *ExtRealmState) AddUser(ctx context.Context, username, password, email s
 			"firstName":       username,
 			"lastName":        "ExtIdPTest",
 			"requiredActions": []string{},
+			"groups":          groups,
 		})
 	if err != nil {
 		return "", fmt.Errorf("failed to create user %q in ext realm %q: %w", username, s.realmName, err)
@@ -755,7 +770,7 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 	next := hop{method: http.MethodGet, rawURL: authURL}
 	var redirectLog []string
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		var bodyReader io.Reader
 		if next.form != nil {
 			bodyReader = strings.NewReader(next.form.Encode())

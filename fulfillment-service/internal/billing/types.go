@@ -60,6 +60,13 @@ func NewServiceRef(id string) ServiceRef { return ServiceRef{id: id} }
 // ID returns the native provider id.
 func (r ServiceRef) ID() string { return r.id }
 
+// Service is a provider service and its native reference. Name is safe for
+// provider-neutral responses; Ref is used only for adapter calls.
+type Service struct {
+	Ref  ServiceRef
+	Name string
+}
+
 type AccountState string
 
 const (

@@ -202,7 +202,7 @@ func renderWorkloadClusterRBAC(t *testing.T) (clusterRole, string, string) {
 	}
 	var role clusterRole
 	var binding, deploymentAccount string
-	for _, document := range strings.Split(string(rendered), "---") {
+	for document := range strings.SplitSeq(string(rendered), "---") {
 		var resource clusterRole
 		if err := yaml.Unmarshal([]byte(document), &resource); err != nil {
 			t.Fatal(err)

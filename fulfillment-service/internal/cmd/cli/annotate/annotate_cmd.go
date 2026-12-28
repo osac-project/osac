@@ -192,8 +192,8 @@ func (c *runnerContext) parseAnnotationOperation(text string) (operation annotat
 		}
 		return
 	}
-	if strings.HasSuffix(text, "-") {
-		key := strings.TrimSuffix(text, "-")
+	if before, ok0 := strings.CutSuffix(text, "-"); ok0 {
+		key := before
 		if key == "" {
 			err = fmt.Errorf("annotation name can't be empty in %q", text)
 			return

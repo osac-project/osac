@@ -74,19 +74,12 @@ service BareMetalInstanceTemplates {
   rpc List(BareMetalInstanceTemplatesListRequest) returns (BareMetalInstanceTemplatesListResponse) {
     option (google.api.http) = {
       get: "/api/fulfillment/v1/bare_metal_instance_templates"
-      additional_bindings {
-        get: "/api/fulfillment/v1/baremetal_instance_templates"
-      }
     };
   }
   rpc Get(BareMetalInstanceTemplatesGetRequest) returns (BareMetalInstanceTemplatesGetResponse) {
     option (google.api.http) = {
       get: "/api/fulfillment/v1/bare_metal_instance_templates/{id}"
       response_body: "object"
-      additional_bindings {
-        get: "/api/fulfillment/v1/baremetal_instance_templates/{id}"
-        response_body: "object"
-      }
     };
   }
   rpc Create(BareMetalInstanceTemplatesCreateRequest) returns (BareMetalInstanceTemplatesCreateResponse) {
@@ -94,11 +87,6 @@ service BareMetalInstanceTemplates {
       post: "/api/fulfillment/v1/bare_metal_instance_templates"
       body: "object"
       response_body: "object"
-      additional_bindings {
-        post: "/api/fulfillment/v1/baremetal_instance_templates"
-        body: "object"
-        response_body: "object"
-      }
     };
   }
   rpc Update(BareMetalInstanceTemplatesUpdateRequest) returns (BareMetalInstanceTemplatesUpdateResponse) {
@@ -106,21 +94,12 @@ service BareMetalInstanceTemplates {
       patch: "/api/fulfillment/v1/bare_metal_instance_templates/{object.id}"
       body: "object"
       response_body: "object"
-      additional_bindings {
-        patch: "/api/fulfillment/v1/baremetal_instance_templates/{object.id}"
-        body: "object"
-        response_body: "object"
-      }
     };
   }
   rpc Delete(BareMetalInstanceTemplatesDeleteRequest) returns (BareMetalInstanceTemplatesDeleteResponse) {
     option (google.api.http) = {
       delete: "/api/fulfillment/v1/bare_metal_instance_templates/{id}"
       response_body: "object"
-      additional_bindings {
-        delete: "/api/fulfillment/v1/baremetal_instance_templates/{id}"
-        response_body: "object"
-      }
     };
   }
 }

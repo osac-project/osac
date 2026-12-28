@@ -11,7 +11,7 @@ import {
   SecurityGroupCreatePage,
   SecurityGroupDeleteDialog,
   SecurityGroupDetailPage,
-  SecurityGroupEditRulesPage,
+  SecurityGroupEditRulesModal,
   SecurityGroupsPage,
   securityGroupRuleFieldId,
 } from '../../locators/security_groups';
@@ -179,8 +179,8 @@ const ruleSection = (page: Page, direction: 'inbound' | 'outbound', scope: 'crea
       : page.getByRole(...SecurityGroupCreatePage.outboundSection);
   }
   return direction === 'inbound'
-    ? page.getByRole(...SecurityGroupEditRulesPage.inboundSection)
-    : page.getByRole(...SecurityGroupEditRulesPage.outboundSection);
+    ? page.getByRole(...SecurityGroupEditRulesModal.inboundSection)
+    : page.getByRole(...SecurityGroupEditRulesModal.outboundSection);
 };
 
 export const addRule = async (
@@ -264,7 +264,6 @@ export const createSecurityGroup = async (
 };
 
 const ensureDetailsPage = async (page: Page, name: string): Promise<void> => {
-  await expect(page.getByRole(...SecurityGroupDetailPage.detailsTab)).toBeVisible();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
 };
 
@@ -276,18 +275,21 @@ export const openSecurityGroupDetails = async (page: Page, name: string): Promis
   await ensureDetailsPage(page, name);
 };
 
-/** Open the Rules tab and verify its read-only sections. */
-export const openRulesTab = async (page: Page): Promise<void> => {
-  await page.getByRole(...SecurityGroupDetailPage.rulesTab).click();
+/** Wait for the read-only rule cards of the single-page details view. */
+export const waitForRuleCards = async (page: Page): Promise<void> => {
   await expect(page.getByRole('heading', { name: /^Inbound rules \(\d+\)$/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Outbound rules \(\d+\)$/ })).toBeVisible();
 };
 
 export const expectRulesReadOnly = async (page: Page): Promise<void> => {
-  const panel = page.getByRole('tabpanel');
-  await expect(panel.getByRole('button', { name: 'Add rule', exact: true })).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  for (const label of ['Inbound rules', 'Outbound rules']) {
+    const card = page
+      .locator('.pf-v6-c-card')
+      .filter({ has: page.getByRole('heading', { name: new RegExp(`^${label} `) }) });
+    await expect(card.getByRole('button', { name: 'Add rule', exact: true })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  }
 };
 
 /** Verify the rule headings show the expected counts. */
@@ -304,18 +306,17 @@ export const expectRuleCounts = async (
   ).toBeVisible();
 };
 
-/** Open Edit rules from the group's Rules tab. */
-export const openEditRulesPage = async (page: Page): Promise<void> => {
-  await openRulesTab(page);
+/** Open the Edit rules modal from the group's details page. */
+export const openEditRulesModal = async (page: Page): Promise<void> => {
   await page.getByRole(...SecurityGroupDetailPage.editRules).click();
-  await expect(page.getByRole(...SecurityGroupEditRulesPage.pageTitle)).toBeVisible();
+  await expect(page.getByRole(...SecurityGroupEditRulesModal.dialog)).toBeVisible();
 };
 
 /** Save the rules and return the Update response. */
 export const saveRules = (page: Page) =>
   submitAndAwait(
     page,
-    () => page.getByRole(...SecurityGroupEditRulesPage.save).click(),
+    () => page.getByRole(...SecurityGroupEditRulesModal.save).click(),
     SECURITY_GROUP_UPDATE_REQUEST,
     'Saving security group rules',
   );

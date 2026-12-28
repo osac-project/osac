@@ -180,7 +180,7 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 			return "", grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
 		}
 	}
-	subject, ok := auth.SubjectPresent(ctx)
+	subject, ok := auth.SubjectFromContextOK(ctx)
 	if !ok {
 		return userFilter, nil
 	}
@@ -435,7 +435,7 @@ func (s *NotificationsServer) isRecipientVisible(ctx context.Context,
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
 		return true
 	}
-	subject, ok := auth.SubjectPresent(ctx)
+	subject, ok := auth.SubjectFromContextOK(ctx)
 	if !ok {
 		return false
 	}

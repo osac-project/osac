@@ -1427,9 +1427,10 @@ data:
 `data.capabilities`:
 
 - The value is comma-separated, with no spaces.
-- For a Fabric Manager in this deployment, the capability is `security_group_icmp`. A token that OSAC does not define for Fabric Managers fails the NetworkClass.
+- For a Fabric Manager in this deployment, the capabilities are `eastWestEthernet`, `security_group_icmp`, and `security_group_physical_noop`. A token that OSAC does not define for Fabric Managers fails the NetworkClass.
 - `security_group_icmp` means your `create_security_group` handles `icmp` rules. A documented no-op counts.
-- Acme declares it because its policy object enforces `icmp`. With `cudn_evpn` in the same NetworkClass, the derived result is still false ([ICMP](#icmp)).
+- `security_group_physical_noop` means physical SecurityGroup creation or attachment binding is a documented no-op, so physical worker traffic is unfiltered. OSAC then records `status.securityGroupPhysicalNoop=true` on the NetworkClass and the ClusterOrder reports the informational `WorkerSecurityGroupsUnfiltered` condition; it never claims filtering was applied.
+- Acme declares `security_group_icmp` because its policy object enforces `icmp`. With `cudn_evpn` in the same NetworkClass, the derived result is still false ([ICMP](#icmp)).
 - Leave the key out otherwise.
 
 Other rules:

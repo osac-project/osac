@@ -28,7 +28,9 @@ Engine, created in cmd/main.go with New, is shared by every controller.
     osac-<task>-<manager>-<API ID>-<attempt> in the AAP organization, launches
     the job template <prefix>-<task with dashes> with
     {osac_job_vars: Vars + {task, manager: {name, type, ansible_role}}} and
-    writes the jobID. A task outside the manager type's fixed set (FabricTasks,
+    writes the jobID. A Kubernetes Manager task whose reference records a
+    cluster also carries {cluster: {id}}, which selects that cluster's
+    credential. A task outside the manager type's fixed set (FabricTasks,
     KubernetesTasks) is rejected before any launch.
   - Tracking: Run reads the job and maps its end (contract §4.6, §4.7):
     successful runs the Request's AcceptFunc and marks the entry Succeeded in
@@ -54,6 +56,16 @@ Engine, created in cmd/main.go with New, is shared by every controller.
     becomes Cancelled, so that LaunchDue reports it. A caller that launches
     only after a check (a storage gate) asks LaunchDue first and then holds
     every Run it did not check for.
+  - Physical slot: with Request.PhysicalSlot (apply and delete of a physical
+    NetworkAttachment) at most one job runs at a time per Fabric Manager. Run
+    takes the Lease PhysicalLeaseName in the object's namespace before it writes
+    the Running entry, and releases it after the job's end is persisted. The
+    Lease guards the launch; the Running entries of the NetworkAttachments
+    decide whether a holder still runs, so a restart keeps the slot of a running
+    job and an unreleased Lease does not block others. Before the launch Run
+    checks that it still holds the Lease; an attempt that lost it launches no
+    job and becomes Retrying. A request that waits returns
+    Outcome.WaitingForSlot.
   - Deletion: no non-cleanup job starts while the object (or, with
     Request.TargetDeleting, its target) is being deleted. With
     Request.TargetDeleting a running non-cleanup job is cancelled in AAP and its

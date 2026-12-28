@@ -20,8 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 	gotesting "testing"
 
@@ -29,6 +28,7 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
+	"github.com/pressly/goose/v3"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -41,11 +41,12 @@ func TestMigrations(t *gotesting.T) {
 
 // Logger and database objects used by the tests:
 var (
-	logger *slog.Logger
-	server *database.Container
-	db     *database.Instance
-	tool   database.Tool
-	conn   *pgx.Conn
+	logger                            *slog.Logger
+	server                            *database.Container
+	db                                *database.Instance
+	tool                              database.Tool
+	conn                              *pgx.Conn
+	migrationVersion, previousVersion int64
 )
 
 var _ = BeforeSuite(func(ctx context.Context) {
@@ -92,8 +93,7 @@ func DescribeMigration(description string, body func()) bool {
 		// is created once per DescribeMigration group and then cloned for each spec, which is significantly
 		// faster than replaying all migrations from scratch for every spec.
 		var (
-			previousFile   string
-			previousNumber uint
+			previousNumber int64
 			templateDB     *database.Instance
 		)
 
@@ -106,38 +106,13 @@ func DescribeMigration(description string, body func()) bool {
 				migrationFile,
 			)
 
-			// Sort the migration files by their numeric prefix:
-			migrationFiles, err := filepath.Glob("*.up.sql")
-			Expect(err).ToNot(HaveOccurred())
-			migrationNumber := func(file string) uint {
-				parts := strings.SplitN(file, "_", 2)
-				Expect(len(parts)).To(
-					BeNumerically(">=", 2),
-					"Migration file '%s' doesn't follow the naming convention",
-				)
-				number, err := strconv.ParseUint(parts[0], 10, 64)
-				Expect(err).ToNot(HaveOccurred())
-				return uint(number)
-			}
-			sort.Slice(migrationFiles, func(i, j int) bool {
-				iNumber := migrationNumber(migrationFiles[i])
-				jNumber := migrationNumber(migrationFiles[j])
-				return iNumber < jNumber
-			})
-
-			// Find the migration inmediatly before the current one:
-			for _, currentFile := range migrationFiles {
-				if currentFile == migrationFile {
-					break
-				}
-				previousFile = currentFile
-			}
-			Expect(previousFile).ToNot(
-				BeEmpty(),
-				"No previous migration file found for '%s'",
-				migrationFile,
-			)
-			previousNumber = migrationNumber(previousFile)
+			// Glob sorts the fixed-width UTC versions in execution order.
+			files, err := filepath.Glob("*.up.sql")
+			Expect(err).NotTo(HaveOccurred())
+			index := slices.Index(files, migrationFile)
+			Expect(index).To(BeNumerically(">", 0), "no predecessor for %s", migrationFile)
+			previousNumber, err = goose.NumericComponent(files[index-1])
+			Expect(err).NotTo(HaveOccurred())
 
 			// Create a single database migrated to the previous version. This database is used as a
 			// template: each spec clones it instead of replaying all earlier migrations from scratch.
@@ -155,6 +130,9 @@ func DescribeMigration(description string, body func()) bool {
 
 		BeforeEach(func(ctx context.Context) {
 			var err error
+			migrationVersion, err = goose.NumericComponent(migrationFile)
+			Expect(err).NotTo(HaveOccurred())
+			previousVersion = previousNumber
 
 			// Clone the group template database instead of replaying all migrations from scratch.
 			// Each spec gets its own isolated copy so fixture data and migration side-effects

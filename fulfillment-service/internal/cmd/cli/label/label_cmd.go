@@ -182,8 +182,8 @@ func (c *runnerContext) parseLabelOperation(text string) (operation labelOperati
 		}
 		return
 	}
-	if strings.HasSuffix(text, "-") {
-		label := strings.TrimSuffix(text, "-")
+	if before, ok0 := strings.CutSuffix(text, "-"); ok0 {
+		label := before
 		if label == "" {
 			err = fmt.Errorf("label name can't be empty in %q", text)
 			return

@@ -25,7 +25,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/tools/clientcmd"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -66,6 +65,9 @@ type hubCache struct {
 }
 
 type HubEntry struct {
+	// Name is the Hub record's name: the registered cluster name that OSAC uses
+	// as cluster.id when a task targets this hub.
+	Name      string
 	Namespace string
 	Client    clnt.Client
 }
@@ -199,7 +201,7 @@ func (r *hubCache) create(ctx context.Context, id string, mapper meta.RESTMapper
 	if err != nil {
 		return
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
+	config, err := ParseHubRESTConfig(kubeconfig)
 	if err != nil {
 		return
 	}
@@ -211,6 +213,7 @@ func (r *hubCache) create(ctx context.Context, id string, mapper meta.RESTMapper
 		return
 	}
 	result = &HubEntry{
+		Name:      hub.GetMetadata().GetName(),
 		Namespace: hub.GetSpec().GetNamespace(),
 		Client:    client,
 	}

@@ -70,11 +70,9 @@ func (r networkAttachmentReadRecorder) Get(
 // iface of the BareMetalInstance with API ID bmiID.
 func newTestNetworkAttachment(namespace, bmiID, iface string, finalizers ...string) *opv1alpha1.NetworkAttachment {
 	return &opv1alpha1.NetworkAttachment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       opv1alpha1.NetworkAttachmentName(opv1alpha1.NetworkAttachmentTargetBareMetalInstance, bmiID, iface),
-			Namespace:  namespace,
-			Finalizers: finalizers,
-		},
+		Name:       opv1alpha1.NetworkAttachmentName(opv1alpha1.NetworkAttachmentTargetBareMetalInstance, bmiID, iface),
+		Namespace:  namespace,
+		Finalizers: finalizers,
 		Spec: opv1alpha1.NetworkAttachmentSpec{
 			Target: opv1alpha1.NetworkAttachmentTarget{Kind: opv1alpha1.NetworkAttachmentTargetBareMetalInstance, ID: bmiID},
 			Subnet: "subnet-1",
@@ -109,12 +107,10 @@ var _ = Describe("BareMetalInstance Networking", func() {
 
 	newBMI := func(attachments []v1alpha1.BareMetalNetworkAttachment) *v1alpha1.BareMetalInstance {
 		return &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "test-bmi-net-",
-				Namespace:    namespace,
-				Labels:       map[string]string{bareMetalInstanceIDLabel: bmiID},
-				Annotations:  map[string]string{tenantAnnotation: "tenant-1"},
-			},
+			GenerateName: "test-bmi-net-",
+			Namespace:    namespace,
+			Labels:       map[string]string{bareMetalInstanceIDLabel: bmiID},
+			Annotations:  map[string]string{tenantAnnotation: "tenant-1"},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				ExternalHostID:   "host-ns/host-123",
 				ExternalHostName: "host-123",

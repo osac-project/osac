@@ -26,7 +26,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -225,7 +224,7 @@ func cleanupBCMBMH(name string) { cleanupBMHInNS(bcmTestNS, name) }
 
 func createBCMBMI(name, resourceClass string) {
 	bmi := &v1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: bcmTestNS},
+		Name: name, Namespace: bcmTestNS,
 		Spec: v1alpha1.BareMetalInstanceSpec{
 			Selector: v1alpha1.HostSelectorSpec{
 				// The BCM backend matches selector keys against a device's

@@ -12,7 +12,9 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
+from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import (
@@ -49,6 +51,36 @@ def _stop(process: subprocess.Popen[str] | None) -> None:
     process.wait()
 
 
+def _address(url: str) -> str:
+    parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    host = parsed.hostname or ""
+    host = f"[{host}]" if ":" in host else host
+    return f"{host}:{port or (443 if parsed.scheme == 'https' else 80)}" if host else ""
+
+
+def _target_environment(config: Config) -> dict[str, str]:
+    """Map the common target keys to the variables the E2E fixtures already read."""
+    public_address = _address(config.target_public_api_url or config.target_api_url)
+    private_address = _address(config.target_api_url)
+    environment = {
+        "KUBECONFIG": str(config.target_kubeconfig),
+        "OSAC_NAMESPACE": config.target_namespace,
+        "OSAC_FULFILLMENT_ADDRESS": public_address,
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS": private_address,
+        "OSAC_CONFORMANCE_TARGET": "1",
+        "OSAC_CONFORMANCE_TOKEN_FILE": str(config.target_token_file),
+    }
+    if config.target_public_token_file is not None:
+        environment["OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE"] = str(config.target_public_token_file)
+    if config.target_tenant2_token_file is not None:
+        environment["OSAC_CONFORMANCE_TENANT2_TOKEN_FILE"] = str(config.target_tenant2_token_file)
+    return environment
+
+
 class PytestTestTree:
     def __init__(
         self,
@@ -71,9 +103,22 @@ class PytestTestTree:
         return env
 
     def _run_env(self, context: RunContext, results_path: Path) -> dict[str, str]:
-        env = self._env("OSAC_CONFORMANCE_RESULTS", results_path)
+        env = os.environ.copy()
+        # The optional token files are target-controlled. Drop inherited values
+        # so omitting a target key falls back to Keycloak instead of reusing a
+        # stale path from the parent environment.
+        env.pop("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE", None)
+        env.pop("OSAC_CONFORMANCE_TENANT2_TOKEN_FILE", None)
+        env.update(context.config.environment)
+        # Target-derived values are applied last: the hub and namespace the
+        # release check verified must be the ones the E2E fixtures use, even if
+        # a hand-built Config carries a conflicting environment entry.
+        # `load_config` also rejects these keys outright.
+        env.update(_target_environment(context.config))
+        env["OSAC_CONFORMANCE_RESULTS"] = str(results_path)
         env["OSAC_CONFORMANCE_RUN_ID"] = context.run_id
-        env["OSAC_CONFORMANCE_RESULTS_DIR"] = str(context.results_dir)
+        # The pytest child can run from a different working directory.
+        env["OSAC_CONFORMANCE_RESULTS_DIR"] = str(context.results_dir.resolve())
         env["OSAC_CONFORMANCE_CONFIG"] = str(context.config.path)
         if context.tenant:
             env["OSAC_CONFORMANCE_TENANT"] = context.tenant

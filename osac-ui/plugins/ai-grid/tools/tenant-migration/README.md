@@ -83,6 +83,38 @@ Record an inconclusive result as a hold. Do not record prompts, response bodies,
 tokens, authorization headers, customer details, or raw request logs in the
 release record.
 
+## Verify model identity and subscription delivery
+
+1. Record the deployed plugin, provider backend, Fulfillment service, MaaS
+   controller, and policy revisions. Compare the deployed public descriptors
+   with the plugin's pinned revision. Record the authorization policy and which
+   identity classes may read or mutate each API.
+2. As an authorized operator, export complete model lists from both services.
+   For each model in an affected subscription, record its provider ID, public
+   ID, and reference name and namespace. Verify that each service resolves it
+   to the same underlying registration and model artifact. A matching ID or
+   display name alone is insufficient. Check direct reads, list visibility, and
+   the subscriptions returned by each service for that model. Repeat the
+   visibility check with the identities authorized to administer the migration.
+3. Record mismatched IDs, missing references, and differences in visibility.
+   If independent selection would change the meaning of a reference, rehearse
+   switching Models and Subscriptions together. Hold both if the affected
+   references or customer mappings remain unverified.
+4. With writes enabled only in the approved test window, exercise a controlled
+   subscription create, edit, and delete. Capture the RPC destination, observed
+   version, policy and registration readiness, delivery state, and notification
+   route. Check edit readiness against the affected subscriber's inference,
+   because an Active report does not identify which edit reached ingress.
+   Repeat the access matrix above for existing subscriptions.
+5. Rehearse a write whose result is lost at the browser. Reload and restore
+   provider routing with writes paused. Verify the public watch uses the public
+   Get endpoint and verify the original call is the only mutation. Confirm
+   ambiguous results keep writes paused for the affected group.
+
+Local fixtures exercise the UI and RPC boundaries. The deployed model identity,
+inference entitlement, and policy checks remain pending until this rehearsal
+produces independent evidence.
+
 ## Release evidence
 
 Keep detailed source records in restricted storage. The release record uses
@@ -91,6 +123,8 @@ only non-identifying evidence references.
 | Evidence field | Record |
 | --- | --- |
 | Deployment and code revision | Approved environment alias, tested revision, and UTC run time |
+| Deployed versions and policy | Plugin, provider, public Fulfillment, MaaS controller, effective authorization policy and public contract revision |
+| Model identity and visibility | Sanitized comparison of both inventories and representative reference, detail, and reverse lookup results |
 | Mapping evidence | References to both authoritative inventories and the independent review, plus the checker report |
 | Configuration | Redacted references to the original, switched and restored routing snapshots |
 | Affected writes | Pause verified, outstanding operation reconciliation result, and source used |

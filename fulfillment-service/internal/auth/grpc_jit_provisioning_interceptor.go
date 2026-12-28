@@ -130,7 +130,7 @@ func (i *GrpcJitProvisioningInterceptor) provisionIfNeeded(ctx context.Context) 
 		return nil
 	}
 
-	// Get subject from context (set by authz interceptor)
+	// Get the authenticated identity from context.
 	subject := SubjectFromContext(ctx)
 	if subject == nil {
 		// No subject means anonymous or unauthenticated request - skip provisioning

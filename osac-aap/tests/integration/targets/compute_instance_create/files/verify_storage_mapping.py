@@ -94,13 +94,14 @@ class StorageMappingTests(unittest.TestCase):
                 "tenantReference": {"name": self.namespace, "namespace": self.namespace}
             },
         }
-        self.custom.create_namespaced_custom_object(
+        created_resource = self.custom.create_namespaced_custom_object(
             "osac.openshift.io",
             "v1alpha1",
             self.namespace,
             "computeinstances",
             self.resource,
         )
+        self.resource["metadata"]["uid"] = created_resource["metadata"]["uid"]
 
     def _cleanup(self) -> None:
         try:

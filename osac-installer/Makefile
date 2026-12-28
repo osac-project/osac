@@ -5,15 +5,23 @@
 #
 # Usage:
 # Every deployment target requires PLATFORM, PROFILE, and NS. No exceptions.
-#   make install         PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
+#   make install         PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
 #   make install-multicluster PLATFORM=openshift PROFILE=vmaas-ci NS=osac KUBECONFIG=... REMOTE_KUBECONFIG=...
 #   make prepare-remote-cluster NS=osac REMOTE_KUBECONFIG=...
-#   make uninstall       PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make install-infra   PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas
+#   make uninstall       PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make install-infra   PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas
+#
+# PROFILE=stg (openshift only) deploys the SNO staging environment. Secret values
+# (Keycloak URL, AAP base domains, etc.) live in gitignored overlays that must be
+# passed explicitly — do not omit them:
+#   make install-infra PLATFORM=openshift PROFILE=stg NS=osac \
+#     INFRA_VALUES_EXTRA="-f values/stg/infra-secrets.yaml"
+#   make install-osac  PLATFORM=openshift PROFILE=stg NS=osac \
+#     INSTANCE_VALUES_EXTRA="-f values/stg/instance-secrets.yaml"
 #
 # PROFILE=dev-full (kind only) is a superset of dev: it runs the same chart-based
 # control plane, then layers on the full local dev stack (KubeVirt/CDI/Multus, AWX,
@@ -185,10 +193,10 @@ ifeq ($(filter $(PLATFORM),kind openshift),)
 $(error PLATFORM=$(PLATFORM) is invalid; must be kind or openshift)
 endif
 ifndef PROFILE
-$(error PROFILE is required (dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci))
+$(error PROFILE is required (dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg))
 endif
-ifeq ($(filter $(PROFILE),dev dev-full vmaas-ci bmaas-ci bmaas-netbox-ci caas-ci full-ci),)
-$(error PROFILE=$(PROFILE) is invalid; must be dev, dev-full, vmaas-ci, bmaas-ci, bmaas-netbox-ci, caas-ci, or full-ci)
+ifeq ($(filter $(PROFILE),dev dev-full vmaas-ci bmaas-ci bmaas-netbox-ci caas-ci full-ci stg),)
+$(error PROFILE=$(PROFILE) is invalid; must be dev, dev-full, vmaas-ci, bmaas-ci, bmaas-netbox-ci, caas-ci, full-ci, or stg)
 endif
 ifndef NS
 $(error NS is required (namespace for OSAC instance, e.g. NS=osac))
@@ -430,6 +438,18 @@ endif
 # unconditional overlay.
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
 override INFRA_VALUES_EXTRA += -f values/vmaas-ci/multicluster-infra.yaml
+endif
+
+# A vmaas-ci source install runs the hub csi-driver from the checkout it
+# installs; a published chart (OSAC_CHART_OCI_REF) keeps its own stamped
+# aap.csiCharts. The file goes before the caller's INSTANCE_VALUES_EXTRA so a
+# caller's own csiCharts still wins; `override` applies it when
+# INSTANCE_VALUES_EXTRA is set on the command line, and $(value ...) keeps
+# the caller's text unexpanded for the freeze below.
+ifeq ($(PROFILE),vmaas-ci)
+ifeq ($(OSAC_CHART_OCI_REF),)
+override INSTANCE_VALUES_EXTRA := -f values/vmaas-ci/source-csi-driver.yaml $(value INSTANCE_VALUES_EXTRA)
+endif
 endif
 
 # Caller-supplied values lists are data, never command text. Freezing the
@@ -1642,7 +1662,7 @@ ifeq ($(PLATFORM),kind)
 endif
 	# Provisioning-enabled phase: the operator resolves NetworkClass manager
 	# registrations (chart-rendered netris and cudn_evpn), which
-	# it skips when provider networking is disabled. No AAP or networking CR is needed.
+	# it skips when provider networking is disabled. No AAP is needed.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
 	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
@@ -2006,6 +2026,9 @@ helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-ne
 		case "$${d%/}" in \
 			values/bmaas-netbox-ci) extra="--values values/bmaas-ci/infra.yaml";; \
 		esac; \
+		if [ -f "$$infra" ] && grep -q 'keycloakIssuerUrl: ""' "$$infra" 2>/dev/null; then \
+			extra="$$extra --set bundledVault.keycloakIssuerUrl=https://keycloak.example.com/realms/osac"; \
+		fi; \
 		[ -f "$$infra" ] && echo "Validating $$infra..." && \
 			helm template osac-deps $(DEPS_CHART) $$extra --values "$$infra" && \
 			helm template osac-infra $(INFRA_CHART) $$extra --values "$$infra"; \

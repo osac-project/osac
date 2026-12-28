@@ -2,11 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 
 import { type AddOnOperator, AddOnOperators } from '@osac/types';
 
-import {
-  type OperatorReferenceValue,
-  resolveOperatorDependency,
-  resolveOperatorReference,
-} from './operatorSelection';
+import { type OperatorReferenceValue, resolveOperatorReference } from './operatorSelection';
 import { cel } from '../../api/cel';
 import { useListResource } from '../../api/use-resource';
 
@@ -15,38 +11,16 @@ type LookupField = 'id' | 'metadata.name';
 
 const missingReferences = (
   operators: AddOnOperator[],
-  visible: AddOnOperator[],
   selected: OperatorReferenceValue[],
   checked: ReadonlySet<string>,
 ) => {
   const missing = new Map<string, { field: LookupField; value: string }>();
-  const visited = new Set<string>();
   const add = (field: LookupField, value: string) => {
     const key = `${field}:${value}`;
     if (!checked.has(key)) {
       missing.set(key, { field, value });
     }
   };
-  const visit = (operator: AddOnOperator) => {
-    if (visited.has(operator.id)) {
-      return;
-    }
-    visited.add(operator.id);
-    for (const dependency of operator.dependencies) {
-      const resolved = resolveOperatorDependency(operators, operator, dependency);
-      if (dependency.id) {
-        if (!resolved) {
-          add('id', dependency.id);
-        }
-      } else if (dependency.name) {
-        add('metadata.name', dependency.name);
-      }
-      if (resolved) {
-        visit(resolved);
-      }
-    }
-  };
-  visible.forEach(visit);
   for (const reference of selected) {
     const resolved = resolveOperatorReference(operators, reference);
     if (reference.id) {
@@ -55,9 +29,6 @@ const missingReferences = (
       }
     } else if (reference.name) {
       add('metadata.name', reference.name);
-    }
-    if (resolved) {
-      visit(resolved);
     }
   }
   return [...missing]
@@ -83,7 +54,7 @@ export const useOperatorSelectionMetadata = (
       [...cache.operators, ...visible].map((operator) => [operator.id, operator]),
     ).values(),
   ];
-  const references = enabled ? missingReferences(operators, visible, selected, cache.checked) : [];
+  const references = enabled ? missingReferences(operators, selected, cache.checked) : [];
   const ids = references.filter(({ field }) => field === 'id').map(({ value }) => value);
   const names = references
     .filter(({ field }) => field === 'metadata.name')

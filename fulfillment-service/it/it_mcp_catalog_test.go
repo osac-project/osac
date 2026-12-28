@@ -83,7 +83,7 @@ var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), f
 				Kind:    mcpserver.CatalogOfferingKindComputeInstance,
 				ID:      created.ID,
 				Version: initial.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Should not persist"),
+				Title:   new("Should not persist"),
 			},
 		)
 		Expect(err).To(HaveOccurred())
@@ -104,7 +104,7 @@ var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), f
 				Kind:    mcpserver.CatalogOfferingKindComputeInstance,
 				ID:      created.ID,
 				Version: afterDenial.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Updated offering"),
+				Title:   new("Updated offering"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -249,7 +249,7 @@ var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), f
 				Kind:    mcpserver.CatalogOfferingKindCluster,
 				ID:      clusterItem.GetId(),
 				Version: clusterItem.GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Stale cluster update"),
+				Title:   new("Stale cluster update"),
 			},
 		)
 		Expect(err).To(HaveOccurred())
@@ -297,7 +297,7 @@ var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), f
 				Kind:    mcpserver.CatalogOfferingKindCluster,
 				ID:      clusterItem.GetId(),
 				Version: clusterBefore.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Cluster retry succeeded"),
+				Title:   new("Cluster retry succeeded"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -427,7 +427,7 @@ var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), f
 				Kind:    mcpserver.CatalogOfferingKindBareMetalInstance,
 				ID:      bareMetalItem.GetId(),
 				Version: bareMetalItem.GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Stale bare metal update"),
+				Title:   new("Stale bare metal update"),
 			},
 		)
 		Expect(err).To(HaveOccurred())
@@ -475,7 +475,7 @@ var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), f
 				Kind:    mcpserver.CatalogOfferingKindBareMetalInstance,
 				ID:      bareMetalItem.GetId(),
 				Version: bareMetalBefore.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Bare metal retry succeeded"),
+				Title:   new("Bare metal retry succeeded"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -629,7 +629,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	updatedOwnOffering, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionB, "update_catalog_offering", mcpserver.UpdateCatalogOfferingInput{
 			Kind: kind, ID: createdB.ID, Version: ownOffering.Version,
-			Title: projectStringPointer("Tenant B updated offering"),
+			Title: new("Tenant B updated offering"),
 		},
 	)
 	Expect(err).ToNot(HaveOccurred())
@@ -666,7 +666,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	_, err = callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionB, "update_catalog_offering", mcpserver.UpdateCatalogOfferingInput{
 			Kind: kind, ID: createdA.ID, Version: foreignOffering.Version,
-			Title: projectStringPointer("Should not persist"),
+			Title: new("Should not persist"),
 		},
 	)
 	expectSafeMcpCatalogOfferingDenial(err, createdA.ID)

@@ -65,11 +65,12 @@ type AuthzDecision struct {
 	RestrictSharedVisibility bool
 	ManagedServiceAccount    bool
 	ServiceAccountName       string
-	// ServiceAccountID is the resource ID of the managed service account identified by
-	// authorization. It is empty for service accounts that aren't Fulfillment resources.
+	// ServiceAccountID is the resource ID of the authenticated managed service account.
+	// It is empty for service accounts that aren't Fulfillment resources.
 	ServiceAccountID string
 	// TenantGrants carries the current permissions used to validate delegated Role mutations.
-	TenantGrants map[string]*authz.Grants
+	TenantGrants                   map[string]*authz.Grants
+	AllowSystemRoleBindingMutation bool
 }
 
 // AuthContext holds verified token claims and authoritative request metadata.
@@ -119,7 +120,8 @@ func NormalizeProjectNameForAuthorization(name string) string {
 	return strings.ReplaceAll(name, ".", "/")
 }
 
-// AuthorizationEvaluator evaluates both RPCs and self-subject access reviews.
+// AuthorizationEvaluator evaluates RPCs and self-subject access reviews using
+// the authenticated subject in context.
 type AuthorizationEvaluator interface {
 	Evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error)
 }
@@ -303,6 +305,7 @@ type roleAssignment struct {
 }
 
 type authorizationSubject struct {
+	*Subject
 	decision            AuthzDecision
 	roles               []roleAssignment
 	usesUserAssignments bool
@@ -312,19 +315,40 @@ type authorizationSubject struct {
 // against the stored object. Requests without an ID use the supplied tenant.
 func (s *authorizationSubject) allowsTargetTenant(identity *AuthContext) bool {
 	return identity.ID != "" || identity.Tenant == "" || identity.Tenant == SharedTenant ||
-		slices.Contains(s.decision.SubjectTenants, "*") || slices.Contains(s.decision.SubjectTenants, identity.Tenant)
+		s.Tenants.Contains(identity.Tenant)
 }
 
-// Evaluate reads and expands all applicable Roles in the caller's transaction.
+// Evaluate checks the authenticated subject against the current Role permissions.
+// It preserves the caller identity and returns the current authorized tenant scope.
 func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, method string) (*AuthzDecision, error) {
 	if identity == nil || method == "" {
 		return nil, errors.New("authorization identity and method are mandatory")
 	}
-	subject, err := e.assignRoles(ctx, identity, method)
-	if err != nil {
+	caller, ok := SubjectFromContextOK(ctx)
+	if !ok || caller == nil {
+		return nil, errors.New("authenticated subject is mandatory")
+	}
+	subject := authorizationSubject{Subject: caller}
+	decision := &subject.decision
+	decision.SubjectUser = caller.User
+	decision.SubjectTenant = caller.Tenant
+	decision.PlatformScoped = caller.PlatformScoped
+	decision.SubjectHomeTenant = caller.HomeTenant
+	decision.ManagedServiceAccount = caller.ManagedServiceAccount
+	decision.ServiceAccountName = caller.ServiceAccountName
+	decision.ServiceAccountID = caller.ServiceAccountID
+	if caller.Tenants.Universal() {
+		decision.SubjectTenants = []string{"*"}
+	} else {
+		decision.SubjectTenants = caller.Tenants.Inclusions()
+		slices.Sort(decision.SubjectTenants)
+	}
+	if caller.User == "" {
+		return decision, nil
+	}
+	if err := e.assignRoles(ctx, &subject, identity, method); err != nil {
 		return nil, err
 	}
-	decision := &subject.decision
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}
@@ -351,7 +375,6 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 		}
 		expanded[key] = methods
 	}
-
 	target := strings.TrimPrefix(method, "/")
 	if subject.usesUserAssignments {
 		return subject.evaluateUserAssignments(identity, method, target, roles, expanded), nil
@@ -372,17 +395,17 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 ) *AuthzDecision {
 	decision := &s.decision
 	mutation := roleMutationMethods.Contains(method)
+	systemRoleBindingMutation := slices.Contains(s.decision.SubjectTenants, SystemTenant) &&
+		systemRoleBindingMutationMethods.Contains(method)
 	allowedTenants := make(map[string]struct{})
 	for _, assignment := range s.roles {
 		if !slices.Contains(expanded[assignment.key], target) || (assignment.limit.ID != "" && len(expanded[assignment.limit]) == 0) {
 			continue
 		}
-		platformAdmin := assignment.tenant == SystemTenant && IsBuiltInHumanRole(assignment.key, CloudProviderAdminRole)
-		providerIDP := !mutation && IsBuiltInHumanRole(assignment.key, CloudProviderIDPManagerRole)
-		if platformAdmin || providerIDP {
-			s.usePlatformScope("")
-			decision.Allowed = true
-			return decision
+		if privileged, handled := s.evaluatePrivilegedAssignment(
+			mutation, systemRoleBindingMutation, assignment, expanded,
+		); handled {
+			return privileged
 		}
 		allowedTenants[assignment.tenant] = struct{}{}
 		if IsBuiltInHumanRole(assignment.key, TenantAdminRole) {
@@ -402,11 +425,16 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 	if !decision.Allowed || !mutation {
 		return decision
 	}
-	if identity.Tenant == SystemTenant || identity.Tenant == SharedTenant {
+	if (identity.Tenant == SystemTenant || identity.Tenant == SharedTenant) &&
+		!decision.AllowSystemRoleBindingMutation {
 		decision.Allowed = false
 		return decision
 	}
-	decision.TenantGrants = make(map[string]*authz.Grants, len(allowedTenants))
+	previousGrants := decision.TenantGrants
+	decision.TenantGrants = make(map[string]*authz.Grants, len(allowedTenants)+1)
+	if systemGrant := previousGrants[SystemTenant]; systemGrant != nil {
+		decision.TenantGrants[SystemTenant] = systemGrant
+	}
 	for tenant := range allowedTenants {
 		if tenant == SystemTenant || tenant == SharedTenant {
 			continue
@@ -428,4 +456,30 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 		decision.TenantGrants[tenant] = grants
 	}
 	return decision
+}
+
+func (s *authorizationSubject) evaluatePrivilegedAssignment(
+	mutation, systemRoleBindingMutation bool,
+	assignment roleAssignment,
+	expanded map[authz.RoleKey][]string,
+) (*AuthzDecision, bool) {
+	platformAdmin := assignment.tenant == SystemTenant && IsBuiltInHumanRole(assignment.key, CloudProviderAdminRole)
+	providerIDP := (!mutation || (systemRoleBindingMutation && assignment.tenant == SystemTenant)) &&
+		IsBuiltInHumanRole(assignment.key, CloudProviderIDPManagerRole)
+	if !platformAdmin && !providerIDP {
+		return nil, false
+	}
+	if providerIDP && systemRoleBindingMutation && !platformAdmin {
+		s.decision.Allowed = true
+		s.decision.AllowSystemRoleBindingMutation = true
+		s.decision.TenantGrants = map[string]*authz.Grants{
+			SystemTenant: {Tenant: SystemTenant, Methods: expanded[assignment.key]},
+		}
+		return nil, false
+	}
+	s.decision.AllowSystemRoleBindingMutation = false
+	s.decision.TenantGrants = nil
+	s.usePlatformScope("")
+	s.decision.Allowed = true
+	return &s.decision, true
 }

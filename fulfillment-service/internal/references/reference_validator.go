@@ -297,7 +297,7 @@ func isCanonicalFieldMaskPath(path string, descriptor protoreflect.MessageDescri
 	}
 	mapKey := false
 	terminal := false
-	for _, segment := range strings.Split(path, ".") {
+	for segment := range strings.SplitSeq(path, ".") {
 		if segment == "" {
 			return false
 		}
@@ -723,8 +723,7 @@ func isStringField(fd protoreflect.FieldDescriptor) bool {
 func registerOrReuse[C prometheus.Collector](registerer prometheus.Registerer, c C) (C, error) {
 	err := registerer.Register(c)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			existing, ok := registered.ExistingCollector.(C)
 			if !ok {
 				var zero C

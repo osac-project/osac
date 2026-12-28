@@ -79,9 +79,8 @@ var _ = Describe("Tenant compute infrastructure readiness", func() {
 		return nil
 	}
 	object := func(phase osacv1alpha1.TenantPhaseType) *osacv1alpha1.Tenant {
-		return &osacv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
-			Name: "tenant-a", Namespace: "hub-ns", Labels: map[string]string{labels.TenantID: "api-id"},
-		}, Status: osacv1alpha1.TenantStatus{Phase: phase}}
+		return &osacv1alpha1.Tenant{
+			Name: "tenant-a", Namespace: "hub-ns", Labels: map[string]string{labels.TenantID: "api-id"}, Status: osacv1alpha1.TenantStatus{Phase: phase}}
 	}
 	BeforeEach(func() {
 		ctx = context.Background()
@@ -393,5 +392,26 @@ var _ = Describe("Tenant compute infrastructure readiness", func() {
 		Expect(err).To(MatchError("hub cache is mandatory"))
 		_, err = builder.SetHubCache(cache).Build()
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("stores the supplied onboarding projector", func() {
+		conn, err := grpc.NewClient("passthrough:///unused", grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+		manager, err := idp.NewTenantManager().SetLogger(logger).SetClient(idp.NewMockClientInterface(ctrl)).Build()
+		Expect(err).NotTo(HaveOccurred())
+		projector := NewTenantOnboardingStatusProjector()
+
+		result, err := NewFunction().
+			SetLogger(logger).
+			SetConnection(conn).
+			SetIdpManager(manager).
+			SetVaultLifecycle(vault.NewMockLifecycleClient(ctrl)).
+			SetHubCache(cache).
+			SetOnboardingStatusProjector(projector).
+			Build()
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.onboardingProjector).To(BeIdenticalTo(projector))
 	})
 })

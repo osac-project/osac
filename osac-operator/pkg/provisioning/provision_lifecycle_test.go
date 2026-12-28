@@ -449,8 +449,8 @@ var _ = ginkgo.Describe("PollJob output callbacks", func() {
 			},
 			getProvisionStatusWithExtraVarsFunc: func(context.Context, client.Object, string) (ProvisionStatusWithExtraVars, error) {
 				return ProvisionStatusWithExtraVars{
-					ProvisionStatus: ProvisionStatus{JobID: "job-1", State: v1alpha1.JobStateSucceeded},
-					ExtraVars:       map[string]any{"l2_vni": float64(4096)},
+					JobID: "job-1", State: v1alpha1.JobStateSucceeded,
+					ExtraVars: map[string]any{"l2_vni": float64(4096)},
 				}, nil
 			},
 		}
@@ -503,8 +503,8 @@ var _ = ginkgo.Describe("PollJob output callbacks", func() {
 			mockProvider: &mockProvider{},
 			getProvisionStatusWithExtraVarsFunc: func(context.Context, client.Object, string) (ProvisionStatusWithExtraVars, error) {
 				return ProvisionStatusWithExtraVars{
-					ProvisionStatus: ProvisionStatus{JobID: "job-1", State: v1alpha1.JobStateSucceeded},
-					ExtraVars:       map[string]any{"l2_vni": float64(1.5)},
+					JobID: "job-1", State: v1alpha1.JobStateSucceeded,
+					ExtraVars: map[string]any{"l2_vni": float64(1.5)},
 				}, nil
 			},
 		}
@@ -533,7 +533,7 @@ var _ = ginkgo.Describe("PollJob output callbacks", func() {
 			mockProvider: &mockProvider{},
 			getProvisionStatusWithExtraVarsFunc: func(context.Context, client.Object, string) (ProvisionStatusWithExtraVars, error) {
 				return ProvisionStatusWithExtraVars{
-					ProvisionStatus: ProvisionStatus{JobID: "job-1", State: v1alpha1.JobStateSucceeded},
+					JobID: "job-1", State: v1alpha1.JobStateSucceeded,
 				}, fmt.Errorf("failed to decode AAP job artifacts")
 			},
 		}
@@ -1149,4 +1149,41 @@ var _ = ginkgo.Describe("IsConfigApplied", func() {
 		}
 		Expect(IsConfigApplied(&jobs, "v1")).To(BeFalse())
 	})
+})
+
+var _ = ginkgo.Describe("tenant storage retry after a failed hub lookup", func() {
+	ginkgo.DescribeTable("retries only a retryable guard failure",
+		func(message string, retryable, wantRetry bool) {
+			provider := &mockProvider{getProvisionStatusFunc: func(context.Context, client.Object, string) (ProvisionStatus, error) {
+				return ProvisionStatus{
+					State: v1alpha1.JobStateFailed, Message: "failed",
+					Outputs: map[string]any{"osac_error": map[string]any{"message": message, "retryable": retryable}},
+				}, nil
+			}}
+			jobs := []v1alpha1.JobStatus{{
+				JobID: "initial", Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateRunning,
+				ConfigVersion: "v1", Timestamp: metav1.NewTime(time.Now().Add(-BackoffMaxDelay)),
+			}}
+			state := &State{Jobs: &jobs, DesiredConfigVersion: "v1"}
+			callbacks := &PollCallbacks{RetryHubLookupFailures: true}
+			tenant := &v1alpha1.Tenant{}
+			result, err := PollJob(ctx, provider, tenant, state, &jobs[0], time.Second, callbacks)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(jobs[0].State).To(Equal(v1alpha1.JobStateFailed))
+			Expect(IsRetryableHubLookupJob(&jobs[0])).To(Equal(wantRetry))
+			if wantRetry {
+				Expect(result.RequeueAfter).To(Equal(time.Second))
+				_, err = RunProvisioningLifecycle(ctx, provider, tenant, state, 5, time.Second, callbacks,
+					func() bool { return false }, nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(jobs).To(HaveLen(2))
+				Expect(jobs[1].State).To(Equal(v1alpha1.JobStatePending))
+			} else {
+				Expect(result.RequeueAfter).To(BeZero())
+			}
+		},
+		ginkgo.Entry("hub read failed", HubLookupFailureMessage, true, true),
+		ginkgo.Entry("terminal guard result", HubLookupFailureMessage, false, false),
+		ginkgo.Entry("failure after provisioning began", "provider operation failed", true, false),
+	)
 })

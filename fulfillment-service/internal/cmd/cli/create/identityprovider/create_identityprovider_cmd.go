@@ -157,22 +157,22 @@ func buildIdentityProvider(ctx context.Context, args identityProviderArgs) *publ
 		TokenUrl:          args.oidcTokenURL,
 		ClientId:          args.oidcClientID,
 		Issuer:            args.oidcIssuer,
-		ValidateSignature: proto.Bool(args.oidcValidateSignature),
+		ValidateSignature: new(args.oidcValidateSignature),
 		ClientSecretSecret: &publicv1.SecretLocalReference{
 			Name: args.oidcClientSecretName,
 		},
 	}
 	if args.oidcDefaultScopes != "" {
-		oidc.DefaultScopes = proto.String(args.oidcDefaultScopes)
+		oidc.DefaultScopes = new(args.oidcDefaultScopes)
 	}
 	if args.oidcUserInfoURL != "" {
-		oidc.UserInfoUrl = proto.String(args.oidcUserInfoURL)
+		oidc.UserInfoUrl = new(args.oidcUserInfoURL)
 	}
 	if args.oidcJWKSURL != "" {
-		oidc.JwksUrl = proto.String(args.oidcJWKSURL)
+		oidc.JwksUrl = new(args.oidcJWKSURL)
 	}
 	if args.oidcLogoutURL != "" {
-		oidc.LogoutUrl = proto.String(args.oidcLogoutURL)
+		oidc.LogoutUrl = new(args.oidcLogoutURL)
 	}
 
 	spec := publicv1.IdentityProviderSpec_builder{
@@ -181,7 +181,7 @@ func buildIdentityProvider(ctx context.Context, args identityProviderArgs) *publ
 		Oidc:    oidc.Build(),
 	}
 	if args.description != "" {
-		spec.Description = proto.String(args.description)
+		spec.Description = new(args.description)
 	}
 
 	return publicv1.IdentityProvider_builder{

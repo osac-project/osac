@@ -15,6 +15,7 @@ package auth
 
 import (
 	"context"
+	"maps"
 
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -50,9 +51,7 @@ var _ = Describe("Bootstrap cloud provider admin identity", func() {
 				"preferred_username": "alice", "groups": []any{"admins"},
 				"iss": broker, "aud": []any{Audience}, "sub": "keycloak-alice",
 			}
-			for name, value := range overrides {
-				claims[name] = value
-			}
+			maps.Copy(claims, overrides)
 			ctx := ContextWithToken(context.Background(), &jwt.Token{Claims: claims})
 			Expect(BootstrapAdminKeycloakID(ctx, broker, username)).To(Equal(wantID))
 		},

@@ -33,6 +33,9 @@ export const SubscriptionDetailsSection: React.FC<Props> = ({ subscription, auth
             { term: 'Description', value: descriptionOf(subscription) || undefined },
             { term: 'Resource name', value: subscription.id },
             { term: 'Organization', value: organization, 'data-testid': 'subscription-organization' },
+            ...(subscription.spec?.owner?.users.length
+              ? [{ term: 'Users', value: subscription.spec.owner.users.join(', ') }]
+              : []),
             { term: 'Priority', value: subscription.spec?.priority ?? 0, 'data-testid': 'subscription-priority' },
             {
               // The backend lists every policy covering one of the models, whichever groups it
@@ -55,6 +58,34 @@ export const SubscriptionDetailsSection: React.FC<Props> = ({ subscription, auth
                 </Stack>
               ) : undefined,
             },
+            ...(subscription.status?.tokenRateLimitStatuses.length
+              ? [
+                  {
+                    term: 'Token limit policies',
+                    value: (
+                      <Stack>
+                        {subscription.status.tokenRateLimitStatuses.map(
+                          ({ ref, model }) =>
+                            ref && (
+                              <Flex
+                                key={`${ref.namespace}/${ref.name}/${model}`}
+                                spaceItems={{ default: 'spaceItemsSm' }}
+                              >
+                                <span>{ref.name}</span>
+                                <span>{model}</span>
+                                <StatusLabel
+                                  isCompact
+                                  status={ref.ready ? 'Ready' : 'Not ready'}
+                                  reason={ref.message || ref.reason}
+                                />
+                              </Flex>
+                            ),
+                        )}
+                      </Stack>
+                    ),
+                  },
+                ]
+              : []),
             {
               // Git mode stamps no creation time yet (a backend gap), so this is often "—".
               term: 'Created',

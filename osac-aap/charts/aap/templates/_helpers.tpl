@@ -464,3 +464,24 @@ securityContext:
   capabilities:
     drop: ["ALL"]
 {{- end }}
+
+{{/*
+Job environment that names the OSAC CSI charts (csiCharts), for the instance
+groups whose jobs install them. Empty values are left out. Usage:
+  include "osac-aap.csiChartEnv" (dict "Values" .Values "backends" true)
+*/}}
+{{- define "osac-aap.csiChartEnv" -}}
+{{- $charts := .Values.csiCharts | default dict -}}
+{{- $driver := $charts.driver | default dict -}}
+{{- $env := dict "OSAC_CSI_DRIVER_CHART_REF" ($driver.ref | default "") "OSAC_CSI_DRIVER_CHART_VERSION" ($driver.version | default "") -}}
+{{- $image := $driver.image | default dict -}}
+{{- $_ := set $env "OSAC_CSI_DRIVER_IMAGE_REPOSITORY" ($image.repository | default "") -}}
+{{- $_ = set $env "OSAC_CSI_DRIVER_IMAGE_TAG" ($image.tag | default "") -}}
+{{- $_ = set $env "OSAC_CSI_DRIVER_IMAGE_PULL_POLICY" ($image.pullPolicy | default "") -}}
+{{- if .backends -}}
+{{- $backends := $charts.backends | default dict -}}
+{{- $_ := set $env "OSAC_CSI_BACKENDS_CHART_REF" ($backends.ref | default "") -}}
+{{- $_ = set $env "OSAC_CSI_BACKENDS_CHART_VERSION" ($backends.version | default "") -}}
+{{- end -}}
+{{- toYaml $env -}}
+{{- end }}

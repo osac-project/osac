@@ -21,7 +21,6 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -49,20 +48,16 @@ var _ = Describe("Hub secrets", Ordered, Label("secrets", "hub", "area:core"), f
 
 		// Create a Kubernetes Secret on the hub cluster for the hub fetcher to read.
 		k8sSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      k8sSecretName,
-			},
-			Data: k8sSecretData,
+			Namespace: hubNamespace,
+			Name:      k8sSecretName,
+			Data:      k8sSecretData,
 		}
 		err := tool.KubeClient().Create(ctx, k8sSecret)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func(ctx context.Context) {
 			_ = tool.KubeClient().Delete(ctx, &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      k8sSecretName,
-				},
+				Namespace: hubNamespace,
+				Name:      k8sSecretName,
 			})
 		})
 

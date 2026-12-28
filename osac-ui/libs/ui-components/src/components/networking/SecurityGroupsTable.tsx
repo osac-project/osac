@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { SecurityGroup, VirtualNetwork } from '@osac/types';
-import { resourceDisplayName } from '@osac/ui-components/api/v1/networking';
+import { resourceDisplayName } from '@osac/ui-components/components/networking/networking';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 
@@ -73,10 +73,10 @@ export const SecurityGroupsTable = ({
                 />
               </Td>
               <Td dataLabel={columnLabels.status}>
-                <SecurityGroupStatusLabel state={securityGroup.status?.state} />
+                <SecurityGroupStatusLabel securityGroup={securityGroup} />
               </Td>
               <Td dataLabel={columnLabels.project}>
-                {securityGroup.metadata?.project || t('Default')}
+                {securityGroup.metadata?.project || t('Root')}
               </Td>
               <Td dataLabel={columnLabels.virtualNetwork}>
                 {virtualNetworkId ? (

@@ -79,7 +79,7 @@ var _ = Describe("dedupCache", func() {
 	Describe("concurrent safety", func() {
 		It("handles concurrent add and contains without panics", func() {
 			var wg sync.WaitGroup
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				wg.Add(2)
 				id := "event-" + string(rune('0'+i%10))
 				go func() {

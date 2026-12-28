@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
@@ -123,13 +124,7 @@ func isPrivateAPICommand(cmd *cobra.Command) bool {
 // enabled, and hides subcommands annotated with api=private when it is not. This runs at
 // help-render time because PersistentPreRunE does not execute for --help.
 func hidePrivateSubcommands(c *cobra.Command) {
-	hasPrivate := false
-	for _, sub := range c.Commands() {
-		if isPrivateAPICommand(sub) {
-			hasPrivate = true
-			break
-		}
-	}
+	hasPrivate := slices.ContainsFunc(c.Commands(), isPrivateAPICommand)
 	if !hasPrivate {
 		return
 	}

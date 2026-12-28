@@ -61,17 +61,20 @@ make -C tests/integration/caas run
 ```
 
 `PROCS` defaults to four. Each Ginkgo process gets a separate inventory group
-containing two simulated hosts. Override `PROCS` to change the process count.
+containing two simulated hosts. The AgentlessNet profile maps four process
+groups, so keep `PROCS` at four or fewer when using that profile.
 
 **Run only one suite invocation at a time**, including `fixtures`. Do not load
 images, redeploy services, update Helm releases, or manually change simulator
 controls while tests are running.
 
-To list the selected tests without running them, use a single-process dry run:
+To list the selected tests without running them, invoke Ginkgo directly from
+the CaaS directory:
 
 ```bash
-make -C tests/integration/caas run PROCS=1 \
-  GINKGO_ARGS='--label-filter=caas-it --dry-run'
+cd tests/integration/caas
+ginkgo run --procs=1 --dry-run --label-filter=caas-it \
+  ./suites/cluster ./suites/networking ./suites/shared ./suites/bmaas
 ```
 
 ### Simulation profiles
@@ -99,9 +102,8 @@ make -C tests/integration/caas run LOG_LEVEL=debug
 `run` changes test logging. To change simulator logging, stop the tests and run
 `_deploy LOG_LEVEL=debug`. Valid levels are `debug`, `info`, `warn`, and `error`.
 
-For JSON or JUnit reports, pass report options through `GINKGO_ARGS`. Set
-`--output-dir` to an absolute path outside the source tree. For `--json-report`
-and `--junit-report`, use filenames without directories.
+Set `JUNIT_REPORT_DIR` to write one JUnit report per suite invocation. Use an
+absolute path outside the source tree.
 
 ## Configuration
 
@@ -114,7 +116,7 @@ and cleanup. Clients use the kubeconfig's current context.
 | `KUBECONFIG` | `~/.kube/<cluster-name>-kind.kubeconfig` | Absolute kubeconfig filename or colon-separated list of absolute filenames. |
 | `CONTAINER_TOOL` | `podman` | Image builds and the Kind provider. |
 | `PROCS` | `4` | Number of parallel Ginkgo processes. |
-| `GINKGO_ARGS` | `--label-filter=caas-it` | Test filters and report options. |
+| `GINKGO_LABEL_FILTER` | `caas-it` | Ginkgo label filter applied to every selected suite. |
 | `LOG_LEVEL` | `info` | Test logging; simulator logging when deploying. |
 | `PROJECT_URL` | Checkout's `origin` URL, or `https://github.com/osac-project/osac.git` if unavailable | Credential-free HTTPS repository URL accessible to the AWX bootstrap Job. |
 | `PROJECT_COMMIT` | Checkout's full HEAD revision | Full 40-character lowercase commit ID available from `PROJECT_URL`. |

@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { ExternalIP, ExternalIPPool } from '@osac/types';
-import type { ExternalIpAttachedTarget } from '@osac/ui-components/api/v1/external-ip-data';
 import ExternalIpPool from '@osac/ui-components/components/ExternalIp/Details/ExternalIpPool';
+import type { ExternalIpAttachedTarget } from '@osac/ui-components/components/ExternalIp/external-ip-data';
 
 import ExternalIpAttachedTo from './Details/ExternalIpAttachedTo';
 import ExternalIpStatusLabel from './Details/ExternalIpStatusLabel';

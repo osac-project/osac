@@ -28,7 +28,7 @@ export const file_osac_private_v1_provider_rate_card_item_type: GenFile = /*@__P
   fileDesc("CjJvc2FjL3ByaXZhdGUvdjEvcHJvdmlkZXJfcmF0ZV9jYXJkX2l0ZW1fdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIpsBCiVQcm92aWRlclJhdGVDYXJkSXRlbVJlc291cmNlQ29uZGl0aW9uEhoKCWRpbWVuc2lvbhgBIAEoCUIHukgEcgIQARJHCghvcGVyYXRvchgCIAEoDjIpLm9zYWMucHJpdmF0ZS52MS5CaWxsaW5nUmF0ZU1hdGNoT3BlcmF0b3JCCrpIB4IBBBABIAASDQoFdmFsdWUYAyABKAkiOAoYUHJvdmlkZXJSYXRlQ2FyZEl0ZW1SYXRlEg4KBmFtb3VudBgBIAEoCRIMCgR1bml0GAIgASgJIpgCChRQcm92aWRlclJhdGVDYXJkSXRlbRIYCgdzZXJ2aWNlGAEgASgJQge6SARyAhABEh4KDWN1cnJlbmN5X2NvZGUYAiABKAlCB7pIBHICEAESUwoTcmVzb3VyY2VfY29uZGl0aW9ucxgDIAMoCzI2Lm9zYWMucHJpdmF0ZS52MS5Qcm92aWRlclJhdGVDYXJkSXRlbVJlc291cmNlQ29uZGl0aW9uEjcKBHJhdGUYBCABKAsyKS5vc2FjLnByaXZhdGUudjEuUHJvdmlkZXJSYXRlQ2FyZEl0ZW1SYXRlEhwKFGNhdGFsb2dfaXRlbV9tYXRjaGVzGAUgAygJEhoKCWRpbWVuc2lvbhgGIAEoCUIHukgEcgIQASqUAQoYQmlsbGluZ1JhdGVNYXRjaE9wZXJhdG9yEisKJ0JJTExJTkdfUkFURV9NQVRDSF9PUEVSQVRPUl9VTlNQRUNJRklFRBAAEiMKH0JJTExJTkdfUkFURV9NQVRDSF9PUEVSQVRPUl9BTlkQARImCiJCSUxMSU5HX1JBVEVfTUFUQ0hfT1BFUkFUT1JfRVFVQUxTEAJCFoq1GBIIARIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi]);
 
 /**
- * One match condition on a provider rate-card row.
+ * One match condition on a provider rate-card item.
  *
  * @generated from message osac.private.v1.ProviderRateCardItemResourceCondition
  */
@@ -90,7 +90,7 @@ export const ProviderRateCardItemRateSchema: GenMessage<ProviderRateCardItemRate
   messageDesc(file_osac_private_v1_provider_rate_card_item_type, 1);
 
 /**
- * A provider-neutral, currency-specific rate-card row. Never carries a provider rule id, rate-card id, service id,
+ * A provider-neutral, currency-specific rate-card item. It never carries a provider rule id, rate-card id, service id,
  * native account id or raw provider payload.
  *
  * @generated from message osac.private.v1.ProviderRateCardItem
@@ -104,14 +104,15 @@ export type ProviderRateCardItem = Message<"osac.private.v1.ProviderRateCardItem
   service: string;
 
   /**
-   * Provider-owned currency value of rate.amount, preserved without case normalization or an OSAC currency list.
+   * Currency of rate.amount, as the provider reports it. OSAC does not change its case or check it against an OSAC
+   * list.
    *
    * @generated from field: string currency_code = 2;
    */
   currencyCode: string;
 
   /**
-   * Match conditions for this rate; all conditions on a row apply together. Empty means the row matches every
+   * Match conditions for this rate; all conditions apply together. Empty means the rate applies to every
    * configuration of the service.
    *
    * @generated from field: repeated osac.private.v1.ProviderRateCardItemResourceCondition resource_conditions = 3;
@@ -126,15 +127,15 @@ export type ProviderRateCardItem = Message<"osac.private.v1.ProviderRateCardItem
   /**
    * OSAC catalog item names this rule can price for at least one configuration a tenant can request from that
    * item. The rule's conditions alone decide this list; its `dimension` does not narrow it. Empty means no catalog
-   * item offers a configuration the conditions accept, which is still a valid row.
+   * item offers a configuration the conditions accept, which is still a valid rate-card item.
    *
    * @generated from field: repeated string catalog_item_matches = 5;
    */
   catalogItemMatches: string[];
 
   /**
-   * Metered dimension this row prices, using the same names as CatalogPricingInputs and
-   * resource_conditions[].dimension (for example `instance_type`). Always set: rows whose priced attribute has no
+   * Metered dimension this rate prices, using the same names as CatalogPricingInputs and
+   * resource_conditions[].dimension (for example `instance_type`). Always set: items whose priced attribute has no
    * OSAC name are never listed.
    *
    * @generated from field: string dimension = 6;

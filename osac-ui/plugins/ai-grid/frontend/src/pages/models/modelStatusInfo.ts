@@ -101,6 +101,7 @@ export const statusOpens = (state: StateWord): boolean =>
 
 /** The order the Status column sorts by: the rollout from saved to ready, then the rest (stateRank). */
 const stateOrder: StateWord[] = [
+  'Pending',
   'Saved to Git',
   'Syncing',
   'Synced',

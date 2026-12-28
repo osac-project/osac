@@ -187,9 +187,9 @@ var _ = Describe("REST gateway", func() {
 		}
 		shortLivedClient["clientId"] = testClientName
 		shortLivedClient["name"] = "Fulfillment expired-token integration test"
-		attributes, ok := shortLivedClient["attributes"].(map[string]interface{})
+		attributes, ok := shortLivedClient["attributes"].(map[string]any)
 		if !ok {
-			attributes = make(map[string]interface{})
+			attributes = make(map[string]any)
 			shortLivedClient["attributes"] = attributes
 		}
 		attributes["access.token.lifespan"] = "1"

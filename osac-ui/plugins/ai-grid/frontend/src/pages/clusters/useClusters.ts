@@ -1,7 +1,10 @@
-import { useCallback, useMemo, useRef } from 'react';
-import type { UseQueryResult } from '@tanstack/react-query';
-import { createClient, type Client } from '@connectrpc/connect';
-import { useQuery as useConnectQuery, useTransport } from '@connectrpc/connect-query';
+import { useCallback, useContext, useMemo, useRef } from 'react';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { Code, ConnectError, createClient, type Client } from '@connectrpc/connect';
+import { createQueryOptions, useTransport } from '@connectrpc/connect-query';
+import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
+import { editTarget, membershipTarget } from './changeMembership';
+import type { WriteTarget } from '../../notifications/writeText';
 import type { GridMembership } from '../../api/clusters';
 import { toServiceError } from '../../api/connect/errors';
 import { useConsoleSession } from '../../context/useConsoleSession';
@@ -11,7 +14,10 @@ import {
   type ClustersListResponse,
 } from '../../gen/ai_grid/v1/clusters_service_pb';
 import { get, list } from '../../gen/ai_grid/v1/clusters_service-Clusters_connectquery';
-import { LABEL_ENABLED, LABEL_LOCATION, LABEL_ROLE, toClusterView, type ClusterView } from './clusterView';
+import { FulfillmentTransportContext } from '../../plugin/fulfillmentTransport';
+import { usePluginRouting } from '../../plugin/pluginRoutingContext';
+import { fulfillmentClustersKey, getSpoke, listSpokes, updateSpokeLabels } from './fulfillmentClusters';
+import { clusterId, LABEL_ENABLED, LABEL_LOCATION, LABEL_ROLE, toClusterView, type ClusterView } from './clusterView';
 
 /** The pages poll as useServiceData does. */
 const POLL_MS = 30_000;
@@ -127,16 +133,149 @@ export const useLoadOptions = <T>(
   return { refetchInterval: sessionEnded ? (false as const) : refetchInterval, retry: false };
 };
 
-const clusterViews = (answer: ClustersListResponse | undefined) => answer?.items.map(toClusterView) ?? [];
-const clusterView = (answer: ClustersGetResponse | undefined) => answer?.object && toClusterView(answer.object);
+export const useFulfillmentClusters = () => usePluginRouting()?.clusters === 'fulfillment';
 
-/** Every ManagedCluster from Clusters/List. */
-export const useClusterList = (): Loaded<ClusterView[]> =>
-  useLoaded(useConnectQuery(list, {}, useLoadOptions()), clusterViews);
+const useClusterSource = () => ({
+  routesToFulfillment: useFulfillmentClusters(),
+  fulfillment: useContext(FulfillmentTransportContext),
+  provider: useTransport(),
+});
 
-/** One cluster from Clusters/Get. */
-export const useCluster = (name: string): Loaded<ClusterView | undefined> =>
-  useLoaded(useConnectQuery(get, { id: name }, useLoadOptions()), clusterView);
+const missingFulfillmentTransport = () =>
+  new ConnectError(
+    'Fulfillment cluster routing is configured, but its connection is unavailable.',
+    Code.FailedPrecondition,
+  );
+
+const emptyClusters: ClusterView[] = [];
+type ClusterListAnswer = ClustersListResponse | ClusterView[];
+type ClusterAnswer = ClustersGetResponse | ClusterView;
+const clusterViews = (answer: ClusterListAnswer | undefined) =>
+  Array.isArray(answer) ? answer : (answer?.items.map(toClusterView) ?? emptyClusters);
+const clusterView = (answer: ClusterAnswer | undefined) =>
+  answer && ('name' in answer ? answer : answer.object && toClusterView(answer.object));
+
+const denyCachedAccess = <T>(loaded: Loaded<T>, error: Error | null, empty: T): Loaded<T> => {
+  if (error) {
+    const code = ConnectError.from(error).code;
+    if (code === Code.Unauthenticated || code === Code.PermissionDenied) {
+      return { ...loaded, data: empty, updatedAt: undefined, error: toServiceError(error) };
+    }
+  }
+  return loaded;
+};
+
+export const useClusterList = (enabled = true): Loaded<ClusterView[]> => {
+  const { routesToFulfillment, fulfillment: transport, provider: providerTransport } = useClusterSource();
+  const { user } = useConsoleSession();
+  const provider = createQueryOptions(list, {}, { transport: providerTransport });
+  const options = useLoadOptions<ClusterListAnswer>();
+  const query = useQuery<ClusterListAnswer>({
+    ...(routesToFulfillment
+      ? {
+          queryKey: [...fulfillmentClustersKey, user?.username, 'list'],
+          queryFn: ({ signal }) => {
+            if (!transport) throw missingFulfillmentTransport();
+            return listSpokes(transport, signal);
+          },
+        }
+      : {
+          ...provider,
+          queryFn: (context) => provider.queryFn({ ...context, queryKey: provider.queryKey }),
+        }),
+    ...options,
+    enabled: enabled && (!routesToFulfillment || !!transport),
+  });
+  const spokeList = useLoaded(query, clusterViews);
+  if (!routesToFulfillment) return spokeList;
+  if (!transport && enabled) {
+    return {
+      ...spokeList,
+      data: emptyClusters,
+      updatedAt: undefined,
+      loaded: true,
+      error: toServiceError(missingFulfillmentTransport()),
+    };
+  }
+  return denyCachedAccess(spokeList, query.error, emptyClusters);
+};
+
+/** A registration ID, or a legacy ACM name that identifies exactly one registration. */
+export const useCluster = ({
+  name,
+  registrationId,
+}: {
+  name: string;
+  registrationId?: string;
+}): Loaded<ClusterView | undefined> => {
+  const { routesToFulfillment, fulfillment: transport, provider: providerTransport } = useClusterSource();
+  const { user } = useConsoleSession();
+  const provider = createQueryOptions(get, { id: name }, { transport: providerTransport });
+  const options = useLoadOptions<ClusterAnswer>();
+  const query = useQuery<ClusterAnswer>({
+    ...(routesToFulfillment
+      ? {
+          queryKey: [...fulfillmentClustersKey, user?.username, 'route', name, registrationId],
+          queryFn: async ({ signal, client, queryKey }) => {
+            if (!transport) throw missingFulfillmentTransport();
+            if (registrationId) return getSpoke(transport, registrationId, signal);
+            const previous = client.getQueryData<ClusterView>(queryKey);
+            const previousId = previous?.registration?.id;
+            const matches = (await listSpokes(transport, signal)).filter((cluster) => cluster.name === name);
+            if (matches.length > 1) {
+              throw new ConnectError(
+                'This cluster name matches more than one hub. Select the cluster from Grid clusters.',
+                Code.FailedPrecondition,
+              );
+            }
+            if (!matches.length && previousId && previousId !== name) {
+              throw new ConnectError('Cluster registration not found.', Code.NotFound);
+            }
+            const resolvedId = matches.length ? clusterId(matches[0]) : name;
+            if (previousId && previousId !== resolvedId) {
+              throw new ConnectError(
+                'This cluster name now points to a different registration. Select the cluster from Grid clusters.',
+                Code.FailedPrecondition,
+              );
+            }
+            const resolved = await getSpoke(transport, resolvedId, signal);
+            if (matches.length && resolved.name !== name) {
+              throw new ConnectError('Cluster registration not found.', Code.NotFound);
+            }
+            return resolved;
+          },
+          refetchOnWindowFocus: !!registrationId,
+          refetchOnReconnect: !!registrationId,
+        }
+      : {
+          ...provider,
+          queryFn: (context) => provider.queryFn({ ...context, queryKey: provider.queryKey }),
+        }),
+    ...options,
+    refetchInterval: routesToFulfillment && !registrationId ? false : options.refetchInterval,
+    enabled: !routesToFulfillment || !!transport,
+  });
+  const spoke = useLoaded(query, clusterView);
+  if (!routesToFulfillment) return spoke;
+  if (!transport) {
+    return {
+      ...spoke,
+      data: undefined,
+      updatedAt: undefined,
+      loaded: true,
+      error: toServiceError(missingFulfillmentTransport()),
+    };
+  }
+  const legacy = !registrationId;
+  const code = query.error && ConnectError.from(query.error).code;
+  if (code === Code.NotFound || code === Code.FailedPrecondition || code === Code.DataLoss || (legacy && spoke.error)) {
+    return { ...spoke, data: undefined, updatedAt: undefined };
+  }
+  if (legacy && (!spoke.fresh || spoke.isFetching)) {
+    return { ...spoke, data: undefined, updatedAt: undefined, loaded: false };
+  }
+  return denyCachedAccess(spoke, query.error, undefined);
+};
 
 /** The cluster as the backend has it now, for the dialog after a conflict. */
 const loadCluster = async (client: Client<typeof Clusters>, name: string): Promise<ClusterView | undefined> => {
@@ -173,10 +312,10 @@ const writeLabels = async (
 
 /** What Add to AI grid, Remove from AI grid and Edit write, and how a page loads one cluster again. */
 export type MembershipWrites = {
-  enrollCluster: (cluster: ClusterView, membership: GridMembership) => Promise<ClusterView>;
+  enrollCluster: (cluster: ClusterView, membership: GridMembership) => Promise<ClusterView | undefined>;
   removeClusterFromGrid: (cluster: ClusterView) => Promise<ClusterView>;
   /** Writes the labels Edit built (gridSettings.ts, labelsUpdate). */
-  updateLabels: (cluster: ClusterView, labels: Record<string, string>) => Promise<ClusterView>;
+  updateLabels: (cluster: ClusterView, labels: Record<string, string>) => Promise<ClusterView | undefined>;
   loadCluster: (name: string) => Promise<ClusterView | undefined>;
 };
 
@@ -186,24 +325,49 @@ export type MembershipWrites = {
  * the location label, and the role of a cluster without one.
  */
 export const useMembershipWrites = (): MembershipWrites => {
-  const transport = useTransport();
+  const { provider: transport, routesToFulfillment, fulfillment } = useClusterSource();
+  const { submitWrite } = useBackgroundWrites();
   return useMemo(() => {
     const client = createClient(Clusters, transport);
+    const update = async (cluster: ClusterView, labels: Record<string, string>, target: WriteTarget) => {
+      if (!routesToFulfillment) return writeLabels(client, cluster, labels);
+      if (!fulfillment) throw toServiceError(missingFulfillmentTransport());
+      try {
+        let result: ClusterView | undefined;
+        const outcome = await submitWrite({ ...target, version: cluster.version }, async () => {
+          result = await updateSpokeLabels(fulfillment, cluster, labels);
+        });
+        return outcome === 'done' ? result : undefined;
+      } catch (error) {
+        throw toServiceError(error);
+      }
+    };
     return {
-      enrollCluster: (cluster, { location, role }) =>
-        writeLabels(client, cluster, {
-          ...cluster.labels,
-          [LABEL_ENABLED]: 'true',
-          [LABEL_ROLE]: role,
-          [LABEL_LOCATION]: location,
-        }),
+      enrollCluster: (cluster, membership) =>
+        update(
+          cluster,
+          {
+            ...cluster.labels,
+            [LABEL_ENABLED]: 'true',
+            [LABEL_ROLE]: membership.role,
+            [LABEL_LOCATION]: membership.location,
+          },
+          membershipTarget(cluster, membership),
+        ),
       removeClusterFromGrid: (cluster) => {
+        if (routesToFulfillment)
+          throw new Error('Removing a registration from the AI grid is unavailable through Fulfillment.');
+
         const labels = { ...cluster.labels };
         delete labels[LABEL_ENABLED];
         return writeLabels(client, cluster, labels);
       },
-      updateLabels: (cluster, labels) => writeLabels(client, cluster, labels),
-      loadCluster: (name) => loadCluster(client, name),
+      updateLabels: (cluster, labels) => update(cluster, labels, editTarget(cluster, labels)),
+      loadCluster: async (name) => {
+        if (!routesToFulfillment) return loadCluster(client, name);
+        if (!fulfillment) throw toServiceError(missingFulfillmentTransport());
+        return getSpoke(fulfillment, name);
+      },
     };
-  }, [transport]);
+  }, [transport, routesToFulfillment, fulfillment, submitWrite]);
 };

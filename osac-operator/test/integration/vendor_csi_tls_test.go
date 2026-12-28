@@ -88,7 +88,7 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 	defer cancel()
 	namespace, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "osac-vast-tls-test-"},
+		GenerateName: "osac-vast-tls-test-",
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -155,9 +155,9 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	firstCA, firstCert, firstKey := newVendorFixtureCertificate(t, serviceDNS)
 	secrets := kube.CoreV1().Secrets(namespace.Name)
 	secret, err := secrets.Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: vastTLSSecret},
-		Type:       corev1.SecretTypeTLS,
-		Data:       map[string][]byte{corev1.TLSCertKey: firstCert, corev1.TLSPrivateKeyKey: firstKey},
+		Name: vastTLSSecret,
+		Type: corev1.SecretTypeTLS,
+		Data: map[string][]byte{corev1.TLSCertKey: firstCert, corev1.TLSPrivateKeyKey: firstKey},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -185,10 +185,8 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	}
 	firstIdentity := podIdentity()
 	probePod, err := pods.Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   "csi-identity-probe",
-			Labels: map[string]string{vastNFSClientLabel: "true"},
-		},
+		Name:   "csi-identity-probe",
+		Labels: map[string]string{vastNFSClientLabel: "true"},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
 				Name:    "probe",

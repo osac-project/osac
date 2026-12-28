@@ -8,6 +8,11 @@ export type ModelDraft = {
   description: string;
   modelUri: string;
   replicas: string;
+  runtime?: string;
+  autoscale?: boolean;
+  minReplicas?: string;
+  maxReplicas?: string;
+  triggers?: string;
   hardwareId?: string;
   image?: string;
   cpu?: string;
@@ -28,7 +33,10 @@ export const isModelDraft = (value: unknown): value is ModelDraft => {
   const d = value as Record<string, unknown>;
   return (
     ['displayName', 'name', 'description', 'modelUri', 'replicas'].every((k) => isString(d[k])) &&
-    ['hardwareId', 'image', 'cpu', 'memory', 'accelerators'].every((k) => isOptionalString(d[k])) &&
+    ['hardwareId', 'image', 'cpu', 'memory', 'accelerators', 'runtime', 'minReplicas', 'maxReplicas', 'triggers'].every(
+      (k) => isOptionalString(d[k]),
+    ) &&
+    (d.autoscale === undefined || typeof d.autoscale === 'boolean') &&
     typeof d.runtimeArgsEnabled === 'boolean' &&
     isStrings(d.runtimeArgs) &&
     isStrings(d.clusters)

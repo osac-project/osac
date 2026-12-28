@@ -43,6 +43,17 @@ var _ = Describe("Service account management authorization", func() {
 			"iss": testRoleIssuer, "sub": role,
 		})
 		ctx := ContextWithToken(context.Background(), token)
+		subject, err := resolveSubject(&AuthContext{
+			AuthMethod: "jwt", Username: username, Organization: []any{"tenant-a"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		if subject == nil {
+			subject = &Subject{}
+		}
+		if admin {
+			subject.Tenant, subject.Tenants = SystemTenant, AllTenants
+		}
+		ctx = ContextWithSubject(ctx, subject)
 		for _, api := range []string{"public", "private"} {
 			for _, method := range []string{"Create", "Get", "List", "Update", "Delete"} {
 				for _, id := range []string{"d3c4e3db-95b8-481d-8b5c-963da477da12", "missing"} {

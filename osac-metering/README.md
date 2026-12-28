@@ -113,9 +113,9 @@ when billing through M360, one adapter route.
    The publisher derives its table-to-payload mapping from this oneof.
 3. **Map the table.** Add the proto message to `meteringTables` in
    `fulfillment-service/internal/database/metering.go`.
-4. **Attach the triggers.** Write a fulfillment migration that attaches the
-   source-contract triggers and the outbox trigger to the resource's table;
-   copy the most recent metering migration as the pattern. `CheckSchema` fails
+4. **Attach the triggers.** Follow the [fulfillment migration guide](../fulfillment-service/internal/database/README.md#adding-a-migration)
+   to add the SQL and its test. Use an existing metering migration as the SQL pattern to attach
+   the source-contract triggers and the outbox trigger to the resource's table. `CheckSchema` fails
    the service at startup when a mapped table has no triggers, and the drift
    test (`metering_drift_test.go` in the migrations package) fails when the
    triggers disagree with the annotations.

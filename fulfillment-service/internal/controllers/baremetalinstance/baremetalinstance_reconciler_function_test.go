@@ -68,9 +68,45 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 			}.Build()}.Build(), nil)
 
 		key, err := controllers.ResolveSSHKey(context.Background(), secrets,
-			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build())
+			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build(), "tenant-a")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(key).To(Equal(testSSHPublicKeyMaterial))
+	})
+
+	It("uses the consuming tenant when resolving a protected key", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		secrets := NewMockSecretsClient(ctrl)
+		listCall := secrets.EXPECT().List(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+				Expect(request.GetFilter()).To(Equal(`this.metadata.tenant == "tenant-a" && this.metadata.project == "system" && this.metadata.name == "login"`))
+				return &privatev1.SecretsListResponse{
+					Size: 1, Total: 1,
+					Items: []*privatev1.Secret{privatev1.Secret_builder{
+						Id:       "secret-id",
+						Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-a", Project: "system"}.Build(),
+					}.Build()},
+				}, nil
+			})
+		getCall := secrets.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: "secret-id"}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id: "secret-id", Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-a", Project: "system"}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHPublicKeyMaterial)},
+			}.Build()}.Build(), nil)
+		gomock.InOrder(listCall, getCall)
+
+		instanceTask := &task{
+			r: &function{secretsClient: secrets},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					SshKey: privatev1.SecretReference_builder{Name: "login", Project: "system"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+		Expect(instanceTask.resolveSSHKey(context.Background(), nil)).To(Succeed())
+		Expect(instanceTask.sshPublicKey).To(Equal(testSSHPublicKeyMaterial))
 	})
 
 	DescribeTable("rejects unusable registered Secrets", func(secret *privatev1.Secret, expected string) {
@@ -80,7 +116,7 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 			Return(privatev1.SecretsGetResponse_builder{Object: secret}.Build(), nil)
 
 		_, err := controllers.ResolveSSHKey(context.Background(), secrets,
-			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build())
+			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build(), "tenant-a")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(expected))
 	},
@@ -117,7 +153,7 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 
 	It("classifies a reference without a canonical ID as permanently invalid", func() {
 		_, err := controllers.ResolveSSHKey(context.Background(), nil,
-			privatev1.SecretReference_builder{Name: "login"}.Build())
+			privatev1.SecretReference_builder{Name: "login"}.Build(), "tenant-a")
 		var resolutionErr *controllers.SSHKeyResolutionError
 		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
 		Expect(resolutionErr.Reason).To(Equal("SecretInvalid"))
@@ -332,12 +368,10 @@ var _ = Describe("run user-data failure handling", func() {
 
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.BareMetalInstanceUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.BareMetalInstanceUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -752,6 +786,8 @@ var _ = Describe("mutateBMI", func() {
 
 		osParam, err := anypb.New(wrapperspb.String("rhel9.4"))
 		Expect(err).ToNot(HaveOccurred())
+		secretParam, err := anypb.New(wrapperspb.String("template-secret"))
+		Expect(err).NotTo(HaveOccurred())
 
 		t := &task{
 			r: &function{
@@ -764,7 +800,7 @@ var _ = Describe("mutateBMI", func() {
 					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
-					TemplateParameters: map[string]*anypb.Any{"os_version": osParam},
+					TemplateParameters: map[string]*anypb.Any{"os_version": osParam, "userDataSecret": secretParam},
 				}.Build(),
 			}.Build(),
 		}
@@ -776,6 +812,7 @@ var _ = Describe("mutateBMI", func() {
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params["os_version"]).To(Equal("rhel9.4"))
+		Expect(params).To(HaveKeyWithValue("userDataSecret", "template-secret"))
 	})
 
 	It("should merge user template_parameters with system parameters", func() {
@@ -1539,6 +1576,70 @@ var _ = Describe("mutateBMI", func() {
 })
 
 var _ = Describe("update", func() {
+	It("projects the SSH key without staging explicitly empty user data", func() {
+		ctx := context.Background()
+		ctrl := gomock.NewController(GinkgoT())
+		secretParam, err := anypb.New(wrapperspb.String("template-secret"))
+		Expect(err).NotTo(HaveOccurred())
+		const (
+			hubID        = "hub-1"
+			hubNamespace = "test-ns"
+			sshKeyID     = "ssh-key"
+		)
+
+		hubClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).
+			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: hubClient}, nil)
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: sshKeyID}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id:   sshKeyID,
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHPublicKeyMaterial)},
+			}.Build()}.Build(), nil)
+
+		t := &task{
+			r: &function{
+				logger:                       logger,
+				hubCache:                     hubCache,
+				secretsClient:                secrets,
+				bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-empty-user-data",
+				Metadata: privatev1.Metadata_builder{
+					Tenant:     "test-tenant",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.BareMetalInstanceStatus_builder{Hub: hubID}.Build(),
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					SshKey:             privatev1.SecretReference_builder{Id: sshKeyID}.Build(),
+					UserDataSource:     &privatev1.UserDataSource{},
+					TemplateParameters: map[string]*anypb.Any{"userDataSecret": secretParam},
+				}.Build(),
+			}.Build(),
+		}
+
+		By("reconciling an instance with a registered SSH key and no selected user data source")
+		Expect(t.update(ctx)).To(Succeed())
+
+		By("checking what was written to the hub")
+		var instances bmfov1alpha1.BareMetalInstanceList
+		Expect(hubClient.List(ctx, &instances, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(instances.Items).To(HaveLen(1))
+		var params map[string]any
+		Expect(json.Unmarshal([]byte(instances.Items[0].Spec.TemplateParameters), &params)).To(Succeed())
+		Expect(params).To(HaveKeyWithValue("sshPublicKey", testSSHPublicKeyMaterial))
+		Expect(params).NotTo(HaveKey("userDataSecret"))
+
+		var stagedSecrets corev1.SecretList
+		Expect(hubClient.List(ctx, &stagedSecrets, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(stagedSecrets.Items).To(BeEmpty())
+	})
+
 	It("should preserve operator-managed spec fields when patching an existing CR", func() {
 		ctx := context.Background()
 
@@ -1549,14 +1650,12 @@ var _ = Describe("update", func() {
 		)
 
 		existingCR := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels: map[string]string{
-					labels.BareMetalInstanceUuid: bmiID,
-				},
-				Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels: map[string]string{
+				labels.BareMetalInstanceUuid: bmiID,
 			},
+			Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
 			Spec: bmfov1alpha1.BareMetalInstanceSpec{
 				TemplateID:     "osac.templates.default",
 				ExternalHostID: "host-42",
@@ -1972,6 +2071,55 @@ var _ = Describe("delete", func() {
 		Expect(condition.GetMessage()).ToNot(ContainSubstring("private provider diagnostic"))
 	})
 
+	DescribeTable("should retain only completed provisioning outcomes while deprovisioning is failing",
+		func(status privatev1.ConditionStatus, reason, message, expectedReason, expectedMessage string) {
+			cr := newBareMetalInstanceCR(bmiID, hubNamespace, crName, nil)
+			cr.Status.Phase = bmfov1alpha1.BareMetalInstancePhaseDeleting
+			cr.Status.Conditions = []metav1.Condition{{
+				Type:    string(bmfov1alpha1.HostConditionDeprovisionTemplateComplete),
+				Status:  metav1.ConditionFalse,
+				Reason:  bmfov1alpha1.HostConditionReasonTemplateFailed,
+				Message: "private provider diagnostic",
+			}}
+			fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(cr).Build()
+			hubCache := controllers.NewMockHubCache(ctrl)
+			hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
+				Namespace: hubNamespace, Client: fakeClient,
+			}, nil)
+
+			t := newTaskForDelete(bmiID, hubID, hubCache)
+			t.updateCondition(
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				status, reason, message)
+
+			Expect(t.delete(ctx)).To(MatchError("kubernetes bare metal instance deletion is still in progress"))
+
+			condition := findProtoCondition(t.bareMetalInstance,
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED)
+			Expect(condition).ToNot(BeNil())
+			Expect(condition.GetStatus()).To(Equal(status))
+			Expect(condition.GetReason()).To(Equal(expectedReason))
+			Expect(condition.GetMessage()).To(Equal(expectedMessage))
+		},
+		Entry("clears host allocation progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageHostAllocation), messageStepHostAllocation, "", ""),
+		Entry("clears retrying provisioning progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageProvisioning), messageStepProvisioningRetrying, "", ""),
+		Entry("clears network setup progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageNetworkSetup), messageStepNetworkSetupAttachment, "", ""),
+		Entry("preserves a terminal provisioning failure",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.FailureProvisionJob), messageFailureProvisionJob,
+			string(bmfov1alpha1.FailureProvisionJob), messageFailureProvisionJob),
+		Entry("preserves successful provisioning",
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			string(bmfov1alpha1.StateProvisioned), messageProvisioned,
+			string(bmfov1alpha1.StateProvisioned), messageProvisioned),
+	)
+
 	It("should remove finalizer when no hub is assigned", func() {
 		bmi := privatev1.BareMetalInstance_builder{
 			Id: bmiID,
@@ -2009,11 +2157,9 @@ var _ = Describe("ensureUserDataSecret", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		owner = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      crName,
-				UID:       crUID,
-			},
+			Namespace: hubNamespace,
+			Name:      crName,
+			UID:       crUID,
 		}
 	})
 
@@ -2101,7 +2247,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix},
+			Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix,
 			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
@@ -2277,13 +2423,11 @@ var _ = Describe("syncStatus", func() {
 			hubNamespace = "hub-ns"
 		)
 		operatorObject := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
-			},
-			Spec:   bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
-			Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
+			Spec:      bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
+			Status:    bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
 		}
 		fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(operatorObject).Build()
 		ctrl := gomock.NewController(GinkgoT())
@@ -2531,7 +2675,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{
@@ -2555,7 +2699,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{

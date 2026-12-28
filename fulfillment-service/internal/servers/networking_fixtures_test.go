@@ -53,7 +53,13 @@ func newAdminTenancy() *auth.MockTenancyLogic {
 // controllerContext returns the suite context as seen by the fulfillment controller service account.
 func controllerContext(ctx context.Context) context.Context {
 	const username = "service-account-osac-controller"
-	ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: username})
+	ctx = auth.ContextWithAuthenticationMethod(
+		auth.ContextWithSubject(ctx, &auth.Subject{
+			User: username, Tenant: auth.SystemTenant, PlatformScoped: true,
+			HomeTenant: auth.SystemTenant, Tenants: auth.AllTenants, ServiceAccountName: username,
+		}),
+		"jwt",
+	)
 	return auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": username, "azp": "osac-controller"}})
 }
 

@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
@@ -451,6 +452,130 @@ var _ = Describe("Public external IPs server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			_, err = poolsServer.Get(ctx, privatev1.ExternalIPPoolsGetRequest_builder{Id: poolID}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(codes.NotFound))
+		})
+	})
+
+	Describe("DNS history visibility", func() {
+		var (
+			publicServer  *ExternalIPsServer
+			externalIPDao *dao.GenericDAO[*privatev1.ExternalIP]
+			poolID        string
+		)
+
+		sentinelAttempt := func(allocationID string) *privatev1.ExternalIPDNSAttempt {
+			return privatev1.ExternalIPDNSAttempt_builder{
+				DnsIntentRevision: 7,
+				Tenant:            testTenant,
+				Address:           "192.0.2.77",
+				Domain:            "domain-sentinel",
+				Backend:           "backend-sentinel",
+				Authority:         "authority-sentinel",
+				View:              "view-sentinel",
+				Zone:              "zone-sentinel",
+				Writer:            "writer-sentinel",
+				Hub:               "hub-sentinel",
+				Fqdn:              "sentinel.k4m7s.access.example.com",
+				LegacyTxtName:     "external-dns-sentinel.k4m7s.access.example.com",
+				TypedTxtName:      "external-dns-a-sentinel.k4m7s.access.example.com",
+				ServiceNamespace:  "osac-dns-sentinel",
+				ServiceName:       "svc-sentinel",
+				ServiceUid:        proto.String("sentinel-uid"),
+				CommitTime:        timestamppb.New(time.Date(2026, 4, 1, 8, 0, 0, 0, time.UTC)),
+				ObserveTime:       timestamppb.New(time.Date(2026, 4, 1, 8, 5, 0, 0, time.UTC)),
+				OutcomeTime:       timestamppb.New(time.Date(2026, 4, 1, 8, 5, 0, 0, time.UTC)),
+				Outcome:           privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED,
+				SafeReason:        "sentinel reason never visible to tenants",
+				AllocationId:      allocationID,
+			}.Build()
+		}
+
+		expectNoSentinels := func(message proto.Message) {
+			wire, err := proto.Marshal(message)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(wire)).ToNot(ContainSubstring("sentinel"))
+			Expect(string(wire)).ToNot(ContainSubstring("192.0.2.77"))
+		}
+
+		BeforeEach(func() {
+			var err error
+			publicServer, err = NewExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			externalIPDao, err = dao.NewGenericDAO[*privatev1.ExternalIP]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			poolResp, err := poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+				Metadata: privatev1.Metadata_builder{Name: "test-pool", Tenant: auth.SharedTenant}.Build(),
+				Spec:     privatev1.ExternalIPPoolSpec_builder{Cidrs: []string{"10.0.0.0/24"}}.Build(),
+				Status: privatev1.ExternalIPPoolStatus_builder{
+					State:     privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
+					Total:     100,
+					Allocated: 0,
+					Available: 100,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			poolID = poolResp.GetObject().GetId()
+		})
+
+		It("keeps DNS history out of public reads", func() {
+			createResp, err := publicServer.Create(ctx, publicv1.ExternalIPsCreateRequest_builder{
+				Object: publicv1.ExternalIP_builder{
+					Metadata: publicv1.Metadata_builder{Name: "test-eip", Tenant: testTenant}.Build(),
+					Spec:     publicv1.ExternalIPSpec_builder{Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID}.Build()}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			objectID := createResp.GetObject().GetId()
+
+			privateRow, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			privateObject := privateRow.GetObject()
+			privateObject.GetStatus().SetAddress("192.0.2.30")
+			privateObject.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+				sentinelAttempt(objectID),
+			})
+			_, err = externalIPDao.Update().SetObject(privateObject).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			stored, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			storedAttempts := stored.GetObject().GetStatus().GetDnsAttempts()
+			Expect(storedAttempts).To(HaveLen(1))
+			Expect(proto.Equal(storedAttempts[0], sentinelAttempt(objectID))).To(BeTrue())
+
+			getResp, err := publicServer.Get(ctx, publicv1.ExternalIPsGetRequest_builder{
+				Id: objectID,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResp.GetObject().GetId()).To(Equal(objectID))
+			Expect(getResp.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.30"))
+			Expect(getResp.GetObject().GetStatus().GetAttached()).To(BeFalse())
+			expectNoSentinels(getResp.GetObject())
+
+			listResp, err := publicServer.List(ctx, publicv1.ExternalIPsListRequest_builder{}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			var listed bool
+			for _, item := range listResp.GetItems() {
+				if item.GetId() == objectID {
+					listed = true
+					Expect(item.GetStatus().GetAddress()).To(Equal("192.0.2.30"))
+				}
+			}
+			Expect(listed).To(BeTrue(), "authorized public response must contain the allocation")
+			expectNoSentinels(listResp)
 		})
 	})
 })

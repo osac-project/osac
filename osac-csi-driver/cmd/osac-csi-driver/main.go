@@ -392,8 +392,8 @@ func parseBackendMap(s string) (map[string]string, error) {
 		return result, nil
 	}
 
-	pairs := strings.Split(s, ",")
-	for _, pair := range pairs {
+	pairs := strings.SplitSeq(s, ",")
+	for pair := range pairs {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue

@@ -141,7 +141,7 @@ var _ = Describe("CascadeDeleteAll", func() {
 	It("drains a listing larger than one page in a single pass", func() {
 		const total = 205
 		items := make([]*privatev1.Project, 0, total)
-		for i := 0; i < total; i++ {
+		for i := range total {
 			items = append(items, cascadeTestProject(fmt.Sprintf("item-%03d", i), false))
 		}
 		var deleted []string
@@ -150,10 +150,7 @@ var _ = Describe("CascadeDeleteAll", func() {
 				// The whole listing drains before the first deletion, so one pass
 				// covers a tenant with more rows than a page:
 				Expect(deleted).To(BeEmpty())
-				end := offset + limit
-				if end > total {
-					end = total
-				}
+				end := min(offset+limit, total)
 				return items[offset:end], total, nil
 			},
 			Delete: func(_ context.Context, id string) error {

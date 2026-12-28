@@ -4,6 +4,17 @@ import { Code, ConnectError, type Transport, createRouterTransport } from '@conn
 import type {
   ComputeInstance,
   ComputeInstancesListRequest,
+  QuotaDefaultLimit,
+  QuotaDefaultLimitsListRequest,
+  QuotaLimit,
+  QuotaLimitRequest,
+  QuotaLimitRequestsCreateRequest,
+  QuotaLimitRequestsDeleteRequest,
+  QuotaLimitRequestsListRequest,
+  QuotaLimitRequestsUpdateRequest,
+  QuotaLimitsListRequest,
+  QuotaUsageGetRequest,
+  QuotaUsageReport,
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
@@ -58,6 +69,10 @@ import {
   ExternalIPAttachmentsDeleteResponse,
   ExternalIPsCreateRequest,
   ExternalIPsCreateResponse,
+  ExternalIPsDeleteRequest,
+  ExternalIPsDeleteResponse,
+  ExternalIPsGetRequest,
+  ExternalIPsGetResponse,
   ExternalIPsListRequest,
   IdentityProvider,
   IdentityProvidersCreateRequest,
@@ -80,6 +95,17 @@ import {
   StorageTier as PublicStorageTier,
   StorageTiersGetRequest as PublicStorageTiersGetRequest,
   StorageTiersListRequest as PublicStorageTiersListRequest,
+  QuotaDefaultLimits,
+  QuotaDefaultLimitsListResponseSchema,
+  QuotaLimitRequests,
+  QuotaLimitRequestsCreateResponseSchema,
+  QuotaLimitRequestsDeleteResponseSchema,
+  QuotaLimitRequestsListResponseSchema,
+  QuotaLimitRequestsUpdateResponseSchema,
+  QuotaLimits,
+  QuotaLimitsListResponseSchema,
+  QuotaUsage,
+  QuotaUsageGetResponseSchema,
   Role,
   RoleBinding,
   Secret,
@@ -222,6 +248,8 @@ import type {
   TenantBillingAssignmentsUpdateRequest,
   TenantsCreateRequest,
   TenantsCreateResponse,
+  TenantsDeleteRequest,
+  TenantsDeleteResponse,
   TenantsListRequest,
   TenantsUpdateRequest,
   TenantsUpdateResponse,
@@ -304,6 +332,10 @@ export type MockApiFixtures = {
   externalIps?: ExternalIP[];
   externalIpAttachments?: ExternalIPAttachment[];
   volumes?: Volume[];
+  quotaDefaultLimits?: QuotaDefaultLimit[];
+  quotaLimits?: QuotaLimit[];
+  quotaLimitRequests?: QuotaLimitRequest[];
+  quotaUsageReports?: Record<string, QuotaUsageReport>;
 };
 
 export const wrapWithAuthInterceptor = (transport: Transport): Transport => {
@@ -695,6 +727,7 @@ export type MockTransportOverrides = {
   ) => IdentityProvidersUpdateResponse;
   onTenantCreate?: (req: TenantsCreateRequest) => TenantsCreateResponse;
   onTenantUpdate?: (req: TenantsUpdateRequest) => TenantsUpdateResponse;
+  onTenantDelete?: (req: TenantsDeleteRequest) => TenantsDeleteResponse;
   onTenantList?: (
     req: TenantsListRequest,
   ) =>
@@ -838,6 +871,12 @@ export type MockTransportOverrides = {
   onExternalIpCreate?: (
     req: ExternalIPsCreateRequest,
   ) => ExternalIPsCreateResponse | Promise<ExternalIPsCreateResponse>;
+  onExternalIpGet?: (
+    req: ExternalIPsGetRequest,
+  ) => ExternalIPsGetResponse | Promise<ExternalIPsGetResponse>;
+  onExternalIpDelete?: (
+    req: ExternalIPsDeleteRequest,
+  ) => ExternalIPsDeleteResponse | Promise<ExternalIPsDeleteResponse>;
   onExternalIpAttachmentCreate?: (
     req: ExternalIPAttachmentsCreateRequest,
   ) => ExternalIPAttachmentsCreateResponse | Promise<ExternalIPAttachmentsCreateResponse>;
@@ -850,6 +889,41 @@ export type MockTransportOverrides = {
     req: VolumesCreateRequest,
   ) => VolumesCreateResponse | Promise<VolumesCreateResponse>;
   onVolumeDelete?: (req: VolumesDeleteRequest) => VolumesDeleteResponse;
+  onQuotaDefaultLimitsList?: (
+    req: QuotaDefaultLimitsListRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaDefaultLimitsListResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaDefaultLimitsListResponseSchema>>;
+  onQuotaLimitsList?: (
+    req: QuotaLimitsListRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaLimitsListResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaLimitsListResponseSchema>>;
+  onQuotaLimitRequestsList?: (
+    req: QuotaLimitRequestsListRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaLimitRequestsListResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaLimitRequestsListResponseSchema>>;
+  onQuotaLimitRequestsCreate?: (
+    req: QuotaLimitRequestsCreateRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaLimitRequestsCreateResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaLimitRequestsCreateResponseSchema>>;
+  onQuotaLimitRequestsUpdate?: (
+    req: QuotaLimitRequestsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaLimitRequestsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaLimitRequestsUpdateResponseSchema>>;
+  onQuotaLimitRequestsDelete?: (
+    req: QuotaLimitRequestsDeleteRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaLimitRequestsDeleteResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaLimitRequestsDeleteResponseSchema>>;
+  onQuotaUsageGet?: (
+    req: QuotaUsageGetRequest,
+  ) =>
+    | MessageInitShape<typeof QuotaUsageGetResponseSchema>
+    | Promise<MessageInitShape<typeof QuotaUsageGetResponseSchema>>;
 };
 
 export const createMockConnectTransport = (
@@ -897,11 +971,49 @@ export const createMockConnectTransport = (
   const externalIps = [...(fixtures.externalIps ?? [])];
   const externalIpAttachments = [...(fixtures.externalIpAttachments ?? [])];
   const volumes = [...(fixtures.volumes ?? [])];
+  const quotaDefaultLimits = [...(fixtures.quotaDefaultLimits ?? [])];
+  const quotaLimits = [...(fixtures.quotaLimits ?? [])];
+  const quotaLimitRequests = [...(fixtures.quotaLimitRequests ?? [])];
+  const quotaUsageReports = fixtures.quotaUsageReports ?? {};
 
   return wrapWithAuthInterceptor(
     createRouterTransport((router) => {
       router.service(Capabilities, {
         get: () => ({ enabledServices }),
+      });
+
+      router.service(QuotaDefaultLimits, {
+        list: (req) =>
+          overrides.onQuotaDefaultLimitsList?.(req) ?? {
+            items: quotaDefaultLimits,
+            size: quotaDefaultLimits.length,
+            total: quotaDefaultLimits.length,
+          },
+      });
+
+      router.service(QuotaLimits, {
+        list: (req) =>
+          overrides.onQuotaLimitsList?.(req) ?? {
+            items: quotaLimits,
+            size: quotaLimits.length,
+            total: quotaLimits.length,
+          },
+      });
+
+      router.service(QuotaLimitRequests, {
+        list: (req) =>
+          overrides.onQuotaLimitRequestsList?.(req) ?? {
+            items: quotaLimitRequests,
+            size: quotaLimitRequests.length,
+            total: quotaLimitRequests.length,
+          },
+        create: (req) => overrides.onQuotaLimitRequestsCreate?.(req) ?? { object: req.object },
+        update: (req) => overrides.onQuotaLimitRequestsUpdate?.(req) ?? { object: req.object },
+        delete: (req) => overrides.onQuotaLimitRequestsDelete?.(req) ?? {},
+      });
+
+      router.service(QuotaUsage, {
+        get: (req) => overrides.onQuotaUsageGet?.(req) ?? { report: quotaUsageReports[req.tenant] },
       });
 
       router.service(BillingProviderStatuses, {
@@ -1698,7 +1810,7 @@ export const createMockConnectTransport = (
         },
         update: (req) =>
           overrides.onTenantUpdate?.(req) ?? ({ object: req.object } as TenantsUpdateResponse),
-        delete: () => ({}),
+        delete: (req) => overrides.onTenantDelete?.(req) ?? {},
       });
 
       router.service(Clusters, {
@@ -1779,13 +1891,18 @@ export const createMockConnectTransport = (
       router.service(NATGateways, {
         list: (req) => {
           overrides.onNatGatewayList?.(req);
+          const items = natGateways.filter(
+            (item) =>
+              matchesVirtualNetworkScopeFilter(req.filter, item.spec?.virtualNetwork?.id) &&
+              matchesSpecExternalIpIdInFilter(req.filter, item.spec?.externalIp?.id) &&
+              matchesNameContainsFilter(req.filter, item.metadata?.name) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project),
+          );
           return {
-            items: natGateways.filter(
-              (item) =>
-                matchesVirtualNetworkScopeFilter(req.filter, item.spec?.virtualNetwork?.id) &&
-                matchesSpecExternalIpIdInFilter(req.filter, item.spec?.externalIp?.id),
-            ),
-          } satisfies Pick<NATGatewaysListResponse, 'items'>;
+            items,
+            size: items.length,
+            total: items.length,
+          } satisfies Pick<NATGatewaysListResponse, 'items' | 'size' | 'total'>;
         },
         get: (req) => ({
           object: natGateways.find((item) => item.id === req.id),
@@ -1823,7 +1940,8 @@ export const createMockConnectTransport = (
                 req.filter,
                 item.status?.state,
                 item.status?.attached,
-              ),
+              ) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project),
           );
           return {
             items: req.limit === 0 ? [] : items,
@@ -1831,9 +1949,14 @@ export const createMockConnectTransport = (
             total: items.length,
           };
         },
-        get: (req) => ({
-          object: externalIps.find((item) => item.id === req.id),
-        }),
+        get: (req) => {
+          if (overrides.onExternalIpGet) {
+            return overrides.onExternalIpGet(req);
+          }
+          return {
+            object: externalIps.find((item) => item.id === req.id),
+          };
+        },
         create: (req) => {
           if (overrides.onExternalIpCreate) {
             return overrides.onExternalIpCreate(req);
@@ -1846,6 +1969,9 @@ export const createMockConnectTransport = (
           return { object: created };
         },
         delete: (req) => {
+          if (overrides.onExternalIpDelete) {
+            return overrides.onExternalIpDelete(req);
+          }
           const index = externalIps.findIndex((item) => item.id === req.id);
           if (index >= 0) {
             externalIps.splice(index, 1);

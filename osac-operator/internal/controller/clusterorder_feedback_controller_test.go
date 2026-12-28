@@ -78,6 +78,18 @@ func (m *mockClustersClient) Create(_ context.Context, _ *privatev1.ClustersCrea
 	return nil, errors.New("not implemented")
 }
 
+func (m *mockClustersClient) ReserveOrderName(_ context.Context, _ *privatev1.ClustersReserveOrderNameRequest, _ ...grpc.CallOption) (*privatev1.ClustersReserveOrderNameResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (m *mockClustersClient) SyncOrderNameActivity(_ context.Context, _ *privatev1.ClustersSyncOrderNameActivityRequest, _ ...grpc.CallOption) (*privatev1.ClustersSyncOrderNameActivityResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (m *mockClustersClient) OrderNameInventory(_ context.Context, _ *privatev1.ClustersOrderNameInventoryRequest, _ ...grpc.CallOption) (*privatev1.ClustersOrderNameInventoryResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
 func (m *mockClustersClient) Delete(_ context.Context, _ *privatev1.ClustersDeleteRequest, _ ...grpc.CallOption) (*privatev1.ClustersDeleteResponse, error) {
 	return nil, errors.New("not implemented")
 }
@@ -149,6 +161,33 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(k8sClient.Create(testCtx, namespace)).To(Succeed())
 		}
 	})
+
+	DescribeTable("syncs the console URL according to ingress ownership",
+		func(markerAware bool, phase osacv1alpha1.ClusterOrderPhaseType, consoleURL, expected string) {
+			order := &osacv1alpha1.ClusterOrder{Status: osacv1alpha1.ClusterOrderStatus{
+				Phase: phase, ConsoleURL: consoleURL,
+			}}
+			if markerAware {
+				order.Status.IngressDNS = &osacv1alpha1.ClusterEndpointDNSStatus{Phase: dnsPublished}
+			}
+			remote := newClusterGetResponse().GetObject()
+			remote.GetStatus().SetConsoleUrl("https://old-console.example.test")
+			hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Name: "guest"}}
+			hc.Spec.DNS.BaseDomain = "example.test"
+
+			syncClusterOrderURLs(order, remote, hc)
+
+			Expect(remote.GetStatus().GetConsoleUrl()).To(Equal(expected))
+		},
+		Entry("clears a withdrawn marker URL while Ready", true, osacv1alpha1.ClusterOrderPhaseReady, "", ""),
+		Entry("clears a withdrawn marker URL after leaving Ready", true, osacv1alpha1.ClusterOrderPhaseProgressing, "", ""),
+		Entry("copies an explicit marker URL", true, osacv1alpha1.ClusterOrderPhaseReady,
+			"https://published-console.example.test", "https://published-console.example.test"),
+		Entry("derives a legacy URL while Ready", false, osacv1alpha1.ClusterOrderPhaseReady,
+			"", "https://console-openshift-console.apps.guest.example.test"),
+		Entry("retains the legacy URL after leaving Ready", false, osacv1alpha1.ClusterOrderPhaseProgressing,
+			"", "https://old-console.example.test"),
+	)
 
 	Context("state transition time feedback", func() {
 		remoteWithState := func(state privatev1.ClusterState, transitionTime *timestamppb.Timestamp) *privatev1.Cluster {
@@ -1334,6 +1373,34 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		})
 
+		It("should publish WorkerSecurityGroupsUnfiltered with the fixed message", func() {
+			setCRCondition(string(osacv1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+				metav1.ConditionTrue, "ProviderPhysicalSecurityGroupNoop", "hub-internal text")
+
+			reconcileOnce()
+			Expect(mockClient.updateCalled).To(BeTrue())
+
+			condition := findRemoteCondition(
+				privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)
+			Expect(condition).NotTo(BeNil())
+			Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+			Expect(condition.GetReason()).To(Equal("ProviderPhysicalSecurityGroupNoop"))
+			Expect(condition.GetMessage()).To(Equal("The provider does not filter worker-port SecurityGroups."))
+		})
+
+		It("should remove a stale WorkerSecurityGroupsUnfiltered condition when it no longer applies", func() {
+			stale := findClusterCondition(mockClient.getResponse.Object,
+				privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)
+			stale.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_TRUE)
+			stale.SetReason("ProviderPhysicalSecurityGroupNoop")
+			stale.SetMessage("The provider does not filter worker-port SecurityGroups.")
+
+			reconcileOnce()
+			Expect(mockClient.updateCalled).To(BeTrue())
+			Expect(findRemoteCondition(
+				privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)).To(BeNil())
+		})
+
 		It("should take PROGRESSING status from Progressing and forward its sub-stage reason to proto", func() {
 			// The resource controller sets Accepted=True and Progressing with a sub-stage
 			// reason. PROGRESSING's status comes from Progressing (the installation-status
@@ -1735,6 +1802,8 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			string(osacv1alpha1.ClusterOrderConditionFulfillmentTrustReady),
 			string(osacv1alpha1.ClusterOrderConditionManagementPublicationReady),
 			string(osacv1alpha1.ClusterOrderConditionEndpointsReady),
+			string(osacv1alpha1.ClusterOrderConditionClusterTeardownReady),
+			string(osacv1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
 			osacv1alpha1.ConditionProgressing,
 			osacv1alpha1.ConditionDeleting,
 		}

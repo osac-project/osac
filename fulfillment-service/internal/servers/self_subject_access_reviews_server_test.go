@@ -549,6 +549,9 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 					},
 				}
 				testCtx := auth.ContextWithToken(ctx, token)
+				testCtx = auth.ContextWithSubject(testCtx, &auth.Subject{
+					User: "project-viewer", Tenant: "my-tenant", Tenants: collections.NewSet("my-tenant"),
+				})
 
 				request := privatev1.SelfSubjectAccessReviewsCreateRequest_builder{
 					Object: privatev1.SelfSubjectAccessReview_builder{

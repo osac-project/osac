@@ -18,6 +18,7 @@ export const SECRET_DELETE_REQUEST = /\/api\/fulfillment\/[\w.]*\.Secrets\/Delet
 const SECRET_GET_PATH = '/api/fulfillment/osac.public.v1.Secrets/Get';
 
 const WINDOWS_USER_DATA_LABEL = 'Windows user data';
+const KEY_DELAY_MS = 50;
 
 /** Count requests matching a service pattern from now on; call the result later. */
 export const countMatchingRequests = (page: Page, pattern: RegExp): (() => number) => {
@@ -134,8 +135,11 @@ export const createWindowsSecretByPaste = async (
   await option.click();
 
   await expect(page.getByRole(...SecretCreateWizard.enterValueRadio)).toBeChecked();
-  // Real keyboard input, not a value setter: the field validates and trims as the user types.
-  await page.getByRole(...SecretCreateWizard.windowsUserDataValue).pressSequentially(params.xml);
+  const valueField = page.getByRole(...SecretCreateWizard.windowsUserDataValue);
+  await valueField.pressSequentially(params.xml, { delay: KEY_DELAY_MS });
+  // Fail fast with a clear reason instead of waiting on a disabled Next button.
+  await expect(valueField).toHaveValue(params.xml, { timeout: 15_000 });
+  await expect(page.getByRole(...SecretCreateWizard.next)).toBeEnabled({ timeout: 15_000 });
   await page.getByRole(...SecretCreateWizard.next).click();
 
   // Review step: the data is reported as set and never echoed back.

@@ -139,6 +139,9 @@ class FakeNico:
         self.before_os_create = None
         self.before_instance_create = None
         self.machine_recovery_failures = []
+        self.tenant_id = TENANT
+        self.os_read_failures = []
+        self.retry_after = None
         self.fail_machine_read_after_os_preparation = False
         self.token_lifetimes = []
         self.token_expires_at = None
@@ -193,7 +196,7 @@ class FakeNico:
         if method == "GET" and path == f"{API_PATH}/ipxe-template":
             return 200, [template for site in query.get("siteId", self.templates) for template in self.templates.get(site, [])]
         if method == "GET" and path == f"{API_PATH}/tenant/current":
-            return 200, {"id": TENANT, "org": "test-org"}
+            return 200, {"id": self.tenant_id, "org": "test-org"}
         if method == "GET" and path == f"{API_PATH}/vpc":
             return 200, self.vpcs
         if method == "POST" and path == f"{API_PATH}/instance":
@@ -278,6 +281,8 @@ class FakeNico:
                     self.definitions.remove(item)
                     return 202, {}
         if method == "GET" and path.startswith(f"{API_PATH}/operating-system/"):
+            if self.os_read_failures:
+                return self.os_read_failures.pop(0), {"message": self.error_detail}
             resource_id = path.rsplit("/", 1)[1]
             for item in self.definitions:
                 if item["id"] == resource_id:
@@ -378,6 +383,8 @@ def serve_nico(directory, kube=None):
                 self.close_connection = True
                 return
             self.send_response(status)
+            if status == 429 and nico.retry_after is not None:
+                self.send_header("Retry-After", str(nico.retry_after))
             if isinstance(response, list):
                 page_number = int(query.get("pageNumber", ["1"])[0])
                 page_size = int(query.get("pageSize", ["20"])[0])
@@ -450,6 +457,7 @@ def run_provisioning(directory, nico, *, resource=None, environment=None, readin
 def run_cleanup(directory, nico, *, resource=None, environment=None, readiness_timeout=15):
     return run_playbook(directory, nico, AAP / "playbook_osac_delete_bare_metal_instance.yml", {
         "osac_job_vars": {"resource": resource or bare_metal_instance()},
+        "nico_os_delete_timeout": readiness_timeout,
         "nico_instance_ready_timeout": readiness_timeout,
         "nico_instance_poll_interval": 1,
     }, environment)

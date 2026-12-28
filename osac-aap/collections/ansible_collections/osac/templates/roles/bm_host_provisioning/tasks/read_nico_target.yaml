@@ -14,6 +14,11 @@
     headers: "{{ nico_headers }}"
   register: nico_tenant
 
+# Published Operating Systems have no tenant.
+- name: Require a tenant ID for ownership checks
+  ansible.builtin.assert:
+    that: nico_tenant.json.id | default('', true) | length > 0
+
 - name: Record the NICo Machine association
   ansible.builtin.set_fact:
     nico_instance_site_id: "{{ nico_machine.siteId }}"

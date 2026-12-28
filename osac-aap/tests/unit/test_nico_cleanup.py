@@ -86,6 +86,17 @@ def test_preserves_the_os_when_cleanup_is_unsafe(tmp_path, cleanup, change):
     assert not nico.writes
 
 
+def test_missing_tenant_id_cannot_authorize_deleting_a_published_os(tmp_path, cleanup):
+    nico, _ = cleanup
+    nico.tenant_id = None
+    nico.definitions[0]["tenantId"] = None
+
+    result = run_cleanup(tmp_path / "job", nico)
+
+    assert result.returncode != 0
+    assert not nico.writes
+
+
 def test_timeout_during_sanitization_retains_the_os_until_retry(tmp_path, cleanup):
     nico, kube = cleanup
     kube.bmi["metadata"]["annotations"][CREATE_ATTEMPT] = MACHINE
@@ -117,3 +128,18 @@ def test_resumes_partial_cleanup(tmp_path, cleanup, state):
     assert result.returncode == 0, result.stdout
     assert len(nico.writes) == (1 if state in ["os-only", "terminating"] else 0)
     assert bool(nico.definitions) == (state == "published")
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_waits_for_os_deletion_after_a_transient_read(tmp_path, cleanup, status):
+    nico, _ = cleanup
+    nico.os_read_failures = [status]
+    nico.retry_after = 120
+    path = f"{API_PATH}/operating-system/{nico.definitions[0]['id']}"
+
+    result = run_cleanup(tmp_path / "job", nico, readiness_timeout=6 if status == 429 else 30)
+
+    assert (result.returncode == 0) == (status == 503), result.stdout
+    methods = [method for method, url, _, _ in nico.calls if url == path]
+    assert methods == (["DELETE", "GET"] if status == 429 else ["DELETE", "GET", "GET"])
+    assert nico.error_detail not in result.stdout

@@ -33,11 +33,14 @@
       when: nico_definition.status not in ['Deleting', 'Terminating']
 
     - name: Wait for Operating System deletion to finish
-      ansible.builtin.uri:
-        url: "{{ nico_definition_url }}"
-        headers: "{{ nico_headers }}"
-        status_code: [200, 404]
-      register: nico_os_remaining
-      until: nico_os_remaining.status == 404 or nico_os_remaining.status not in [200] + nico_transient_http_statuses
-      retries: "{{ nico_os_sync_retries }}"
-      delay: "{{ nico_os_sync_delay }}"
+      ansible.builtin.include_tasks: poll_nico_state.yaml
+      vars:
+        nico_state_check: poll_nico_os_deleted.yaml
+        nico_poll_timeout: "{{ nico_os_delete_timeout }}"
+        nico_last_read: "{{ nico_os_remaining }}"
+        nico_poll_finished: "{{ nico_os_remaining.status | default(-1) == 404 }}"
+      when: nico_os_delete.status | default(0) != 404
+
+    - name: Verify NICo removed the Operating System
+      ansible.builtin.assert:
+        that: nico_os_delete.status | default(0) == 404 or nico_os_remaining.status | default(-1) == 404

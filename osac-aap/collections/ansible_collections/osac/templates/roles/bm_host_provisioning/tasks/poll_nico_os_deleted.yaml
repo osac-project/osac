@@ -1,0 +1,12 @@
+---
+- name: Observe the deleted Operating System
+  ansible.builtin.uri:
+    url: "{{ nico_definition_url }}"
+    headers: "{{ nico_headers }}"
+    timeout: "{{ nico_poll_request_timeout }}"
+    status_code: [200, 404]
+  register: nico_os_remaining
+  until: nico_os_remaining.status | default(-1) != 200 or nico_window_ended
+  retries: "{{ nico_poll_attempts }}"
+  delay: "{{ nico_instance_poll_interval }}"
+  failed_when: nico_os_remaining.status | default(-1) not in [200, 404] + nico_transient_http_statuses

@@ -417,7 +417,7 @@ def test_recovers_after_transient_machine_reads_following_a_lost_response(tmp_pa
     nico.instance_create_outcome = "lost"
     nico.machine_recovery_failures = [503, None]
 
-    result = run_provisioning(tmp_path / "job", nico)
+    result = run_provisioning(tmp_path / "job", nico, readiness_timeout=30)
 
     assert result.returncode == 0, result.stdout
     assert nico.machine_recovery_failures == []

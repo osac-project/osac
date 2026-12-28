@@ -144,6 +144,12 @@ func (s *PrivateDiskImagesServer) Create(ctx context.Context,
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_type' is required")
 	}
 
+	if spec.HasFirstBoot() {
+		if err := s.generic.validator.Validate(spec.GetFirstBoot()); err != nil {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.first_boot' is invalid: %s", err)
+		}
+	}
+
 	if spec.GetLifecycle() == privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_UNSPECIFIED {
 		spec.SetLifecycle(privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE)
 	}
@@ -351,6 +357,10 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 }
 
 func validateDiskImageImmutability(merged, existing *privatev1.DiskImage, request *privatev1.DiskImagesUpdateRequest) error {
+	firstBoot := merged.GetSpec().GetFirstBoot()
+	if mask := request.GetUpdateMask(); len(mask.GetPaths()) > 0 && updateIncludesField(mask, "spec.first_boot", "spec.firstBoot") {
+		firstBoot = request.GetObject().GetSpec().GetFirstBoot()
+	}
 	minimumSpec, existingSpec := merged.GetSpec(), existing.GetSpec()
 	explicitClear := false
 	// Check the minimum supplied under any spelling accepted by the mask compiler.
@@ -362,6 +372,9 @@ func validateDiskImageImmutability(merged, existing *privatev1.DiskImage, reques
 			minimumSpec = request.GetObject().GetSpec()
 			explicitClear = !minimumSpec.HasMinimumBootVolumeSizeGib()
 		}
+	}
+	if !proto.Equal(firstBoot, existingSpec.GetFirstBoot()) {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.first_boot' is immutable")
 	}
 	if explicitClear ||
 		minimumSpec.HasMinimumBootVolumeSizeGib() != existingSpec.HasMinimumBootVolumeSizeGib() ||

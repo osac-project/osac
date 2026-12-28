@@ -28,6 +28,21 @@
   ansible.builtin.include_tasks: read_nico_user_data.yaml
   when: template_params.userDataSecret is defined
 
+- name: Add the registered SSH key to guest configuration
+  when: template_params.sshPublicKey is defined
+  block:
+    - name: Verify the image declares a supported first-boot format and version
+      ansible.builtin.assert:
+        that: template_params.imageFirstBoot | default({}) | osac.templates.supported_first_boot
+
+    - name: Merge the key into compatible first-boot data for the guest account
+      ansible.builtin.set_fact:
+        nico_user_data_fields:
+          userData: >-
+            {{ nico_user_data_fields.userData | default('')
+               | osac.templates.first_boot_with_ssh_key(template_params.imageFirstBoot, template_params.sshPublicKey)
+               | string }}
+
 - name: Prepare and sync the Operating System
   ansible.builtin.include_tasks: prepare_nico_operating_system_for_machine.yaml
 

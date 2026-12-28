@@ -336,9 +336,14 @@ class FakeKube:
                 return 200, self.secrets[path]
         return 404, {"apiVersion": "v1", "kind": "Status", "status": "Failure", "reason": "NotFound", "code": 404}
 
-    def add_secret(self, name, data, namespace=NAMESPACE):
+    def add_secret(self, name, data, namespace=NAMESPACE, owner=BMI_UID):
+        reference = {
+            "apiVersion": BMI_API_VERSION, "kind": "BareMetalInstance", "name": BMI_NAME,
+            "uid": owner, "controller": True,
+        }
         self.secrets[f"/api/v1/namespaces/{namespace}/secrets/{name}"] = {
-            "kind": "Secret", "apiVersion": "v1", "metadata": {"namespace": namespace, "name": name}, "data": data,
+            "kind": "Secret", "apiVersion": "v1", "data": data,
+            "metadata": {"namespace": namespace, "name": name, "ownerReferences": [reference]},
         }
 
 

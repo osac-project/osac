@@ -163,6 +163,30 @@ var _ = Describe("Create diskimage request", func() {
 			[]string{"--uefi-secure-boot-compatible=false"}, true, false),
 	)
 
+	It("registers an optional first-boot declaration", func() {
+		Expect(createSpec("quay.io/test:v1").HasFirstBoot()).To(BeFalse())
+		cloud := createSpec("quay.io/test:v1", "--first-boot-format", "cloud-config").GetFirstBoot()
+		Expect(cloud.GetFormat()).To(Equal(publicv1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_CLOUD_CONFIG))
+		Expect(cloud.HasVersion()).To(BeFalse())
+		ignition := createSpec("quay.io/test:v1", "--first-boot-format", "ignition", "--first-boot-version", "3.5.0").GetFirstBoot()
+		Expect(ignition.GetFormat()).To(Equal(publicv1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION))
+		Expect(ignition.GetVersion()).To(Equal("3.5.0"))
+	})
+
+	DescribeTable("rejects incompatible first-boot options before sending a request", func(args []string) {
+		Expect(runCreate("quay.io/test:v1", args...)).To(HaveOccurred())
+		Expect(createRequests).To(BeEmpty())
+	},
+		Entry("unknown format", []string{"--first-boot-format", "yaml"}),
+		Entry("missing version", []string{"--first-boot-format", "ignition"}),
+		Entry("extra version", []string{"--first-boot-format", "cloud-config", "--first-boot-version", "3.5.0"}),
+	)
+
+	It("rejects a first-boot version without a format", func() {
+		Expect(runCreate("quay.io/test:v1", "--first-boot-version", "3.5.0")).To(MatchError(ContainSubstring("first-boot-format")))
+		Expect(createRequests).To(BeEmpty())
+	})
+
 	It("sends the selected HTTP URL source and digest", func() {
 		const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		const sourceRef = "https://images.example.com/fedora.qcow2"

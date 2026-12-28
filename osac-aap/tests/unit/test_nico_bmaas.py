@@ -1,8 +1,10 @@
 import base64
+import json
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "integration/fixtures/nico"
@@ -302,16 +304,14 @@ def instance_posts(nico):
     return [body for method, path, _, body in nico.writes if method == "POST" and path == INSTANCE_PATH]
 
 
-@pytest.mark.parametrize("user_data, ssh_public_key", [
-    (None, "ignored-key"),
-    (' {"ignition":{"version":"3.2.0"},"passwd":{"users":[{"name":"core","sshAuthorizedKeys":["caller-key"]}]}}\n\n', "first-key"),
-    (' {"ignition":{"version":"3.2.0"},"passwd":{"users":[{"name":"core","sshAuthorizedKeys":["caller-key"]}]}}\n\n', "other-key"),
-    ("#cloud-config\nssh_authorized_keys:\n  - caller-key\nwrite_files:\n  - content: '{{ literal }} é'\n\n", "ignored-key"),
-    ("", "ignored-key"),
+@pytest.mark.parametrize("user_data", [
+    None, "", '{"ignition":{"version":"3.4.0"}}', '#!/bin/sh\necho pass-through\n',
+    ' {"ignition":{"version":"3.2.0"},"passwd":{"users":[{"name":"core","sshAuthorizedKeys":["caller-key"]}]}}\n\n',
+    "#cloud-config\nssh_authorized_keys:\n  - caller-key\nwrite_files:\n  - content: '{{ literal }} é'\n\n",
 ])
-def test_provisions_the_claimed_machine_with_opaque_user_data(tmp_path, provisioning, user_data, ssh_public_key):
+def test_provisions_the_claimed_machine_with_opaque_user_data(tmp_path, provisioning, user_data):
     nico, kube = provisioning
-    params = {"sshPublicKey": ssh_public_key, "vpcId": "ignore-tenant-vpc", "tenantId": "ignore-tenant-id"}
+    params = {"vpcId": "ignore-tenant-vpc", "tenantId": "ignore-tenant-id"}
     if user_data is not None:
         params["userDataSecret"] = "boot-data"
         kube.add_secret("boot-data", {"userdata": base64.b64encode(user_data.encode()).decode()})
@@ -338,9 +338,86 @@ def test_provisions_the_claimed_machine_with_opaque_user_data(tmp_path, provisio
     assert [query["pageNumber"] for query in queries] == [["1"], ["2"]]
     assert all(query["siteId"] == [SITE] for query in queries)
     assert sum(method == "GET" and path.startswith(f"{INSTANCE_PATH}/") for method, path, _, _ in nico.calls) >= 2
-    assert all(protected not in result.stdout for protected in (nico.secret, nico.token, "caller-key", ssh_public_key))
+    assert all(protected not in result.stdout for protected in (nico.secret, nico.token, "caller-key"))
     if user_data is None:
         assert not any("/secrets" in path for _, path in kube.calls)
+
+
+CLOUD = {"format": "cloud-config"}
+IGNITION = {"format": "ignition", "version": "3.5.0"}
+KEY = "ssh-ed25519 registered example"
+
+
+@pytest.mark.parametrize("declaration", [CLOUD, IGNITION])
+def test_delivers_a_registered_key_without_a_secret(tmp_path, provisioning, declaration):
+    nico, kube = provisioning
+    kube.bmi = bare_metal_instance({"imageFirstBoot": declaration, "sshPublicKey": KEY})
+    nico.templates[SITE].append({
+        "id": "ignition-template", "name": "qcow-ignition",
+        "requiredParams": ["image_url", "image_sha", "ignition_url"],
+    })
+
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+    assert result.returncode == 0, result.stdout
+    assert KEY not in result.stdout
+    [request] = instance_posts(nico)
+    [definition] = nico.definitions
+    if declaration == CLOUD:
+        assert yaml.safe_load(request["userData"]) == {"ssh_authorized_keys": [KEY]}
+        assert definition["ipxeTemplateId"] == TEMPLATE
+    else:
+        assert json.loads(request["userData"])["passwd"]["users"] == [{"name": "core", "sshAuthorizedKeys": [KEY]}]
+        assert definition["ipxeTemplateId"] == "ignition-template"
+        assert definition["ipxeTemplateParameters"][-1] == {
+            "name": "ignition_url", "value": "${tenant-cloudinit-url}/user-data",
+        }
+    assert "sshKeyGroupIds" not in request
+
+
+def test_merges_literal_ignition_data_without_rewriting_the_secret(tmp_path, provisioning):
+    nico, kube = provisioning
+    nico.templates[SITE].append({
+        "id": "ignition-template", "name": "qcow-ignition",
+        "requiredParams": ["image_url", "image_sha", "ignition_url"],
+    })
+    data = {"ignition": {"version": "3.5.0"}, "passwd": {"users": [
+        {"name": "core", "sshAuthorizedKeys": ["caller-key"], "gecos": "{{ literal }} é"},
+    ]}}
+    original = base64.b64encode(json.dumps(data).encode()).decode()
+    kube.add_secret("boot", {"userdata": original})
+    kube.bmi = bare_metal_instance({"userDataSecret": "boot", "sshPublicKey": KEY, "imageFirstBoot": IGNITION})
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+
+    assert result.returncode == 0, result.stdout
+    [request] = instance_posts(nico)
+    data["passwd"]["users"][0]["sshAuthorizedKeys"].append(KEY)
+    assert json.loads(request["userData"]) == data
+    [secret] = kube.secrets.values()
+    assert secret["data"]["userdata"] == original
+    assert all(value not in result.stdout for value in (KEY, "caller-key", original))
+
+
+@pytest.mark.parametrize("declaration, reason", [
+    ({}, "first-boot format"),
+    ({"format": "ignition", "version": "3.0.0"}, "first-boot format"),
+    (IGNITION, "Ignition delivery"),
+])
+def test_rejects_unsupported_guest_key_delivery(tmp_path, provisioning, declaration, reason):
+    nico, kube = provisioning
+    kube.bmi = bare_metal_instance({"imageFirstBoot": declaration, "sshPublicKey": KEY})
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+    assert result.returncode != 0
+    assert reason in result.stdout and KEY not in result.stdout
+    assert not nico.definitions and not instance_posts(nico)
+
+
+def test_requires_user_data_projected_for_the_current_bmi(tmp_path, provisioning):
+    nico, kube = provisioning
+    kube.add_secret("other-boot", {"userdata": "eA=="}, owner=SECOND_BMI)
+    kube.bmi = bare_metal_instance({"userDataSecret": "other-boot"})
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+    assert result.returncode != 0
+    assert not nico.definitions and not instance_posts(nico)
 
 
 @pytest.mark.parametrize("vpcs", [

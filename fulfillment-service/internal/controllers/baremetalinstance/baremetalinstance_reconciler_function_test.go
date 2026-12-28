@@ -1057,6 +1057,10 @@ var _ = Describe("mutateBMI", func() {
 						SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
 						SourceRef:    sourceRef,
 						Sha256Digest: new(digest),
+						FirstBoot: privatev1.DiskImageFirstBoot_builder{
+							Format:  privatev1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION,
+							Version: new("3.5.0"),
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build(), nil)
@@ -1079,6 +1083,7 @@ var _ = Describe("mutateBMI", func() {
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
+						"imageFirstBoot":  userImageParam,
 						"imageURL":        userImageParam,
 						"imageChecksum":   userImageParam,
 						"checksumType":    userImageParam,
@@ -1100,6 +1105,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(params["imageChecksum"]).To(Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"))
 		Expect(params["checksumType"]).To(Equal("sha256"))
 		Expect(params["imageSourceType"]).To(Equal("http-url"))
+		Expect(params["imageFirstBoot"]).To(Equal(map[string]any{"format": "ignition", "version": "3.5.0"}))
 	})
 
 	It("should set imageSourceType to registry for registry disk images", func() {
@@ -1132,7 +1138,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:        &privatev1.BareMetalInstanceCatalogItemReference{Id: "catalog-1"},
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam},
+					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam, "imageFirstBoot": userSourceTypeParam},
 					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
@@ -1146,6 +1152,7 @@ var _ = Describe("mutateBMI", func() {
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params["imageURL"]).To(Equal("quay.io/containerdisks/fedora:latest"))
+		Expect(params).NotTo(HaveKey("imageFirstBoot"))
 		Expect(params["imageSourceType"]).To(Equal("registry"),
 			"registry disk images must announce their source type so the AAP role normalizes the oci:// prefix and skips the checksum branch (OSAC-8743)")
 		Expect(params).ToNot(HaveKey("imageChecksum"))

@@ -3,13 +3,15 @@
   no_log: true
   vars:
     nico_os_site_id: "{{ nico_machine.siteId }}"
+    nico_os_ignition: "{{ template_params.imageFirstBoot.format | default('') == 'ignition' }}"
+    nico_os_template: "{{ 'qcow-ignition' if nico_os_ignition else 'qcow-image' }}"
     nico_os_parameters:
       - name: image_url
         value: "{{ template_params.imageURL }}"
       - name: image_sha
         value: "{{ template_params.imageChecksum | lower }}"
-      - name: ds
-        value: 'nocloud-net;s=${tenant-cloudinit-url}'
+      - name: "{{ 'ignition_url' if nico_os_ignition else 'ds' }}"
+        value: "{{ '${tenant-cloudinit-url}/user-data' if nico_os_ignition else 'nocloud-net;s=${tenant-cloudinit-url}' }}"
     nico_os_sorted_parameters: "{{ nico_os_parameters | sort(attribute='name') }}"
   module_defaults:
     ansible.builtin.uri:
@@ -28,10 +30,20 @@
       vars:
         nico_list_url: "{{ nico_api_root }}/ipxe-template?{{ {'siteId': nico_os_site_id} | urlencode }}"
 
-    - name: Select site templates named qcow-image
+    - name: Select the site template for the image
       ansible.builtin.set_fact:
         nico_os_template_matches: >-
-          {{ nico_list_items | selectattr('name', 'equalto', 'qcow-image') | list }}
+          {{ nico_list_items | selectattr('name', 'equalto', nico_os_template) | list }}
+
+    - name: Verify the site supports Ignition delivery from the tenant user-data URL
+      when: nico_os_ignition
+      ansible.builtin.assert:
+        that:
+          - nico_os_template_matches | length == 1
+          - nico_os_template_matches[0].requiredArtifacts | default([]) | length == 0
+          - >-
+            nico_os_template_matches[0].requiredParams | default([]) | sort
+            == ['ignition_url', 'image_sha', 'image_url']
 
     - name: Verify the site image template
       ansible.builtin.assert:

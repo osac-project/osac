@@ -1306,6 +1306,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		}
 	}
 
+	// Only the registered image can declare its delivery format.
+	delete(params, "imageFirstBoot")
 	// Only a resolved HTTP DiskImage can opt in to URL-based provisioning.
 	if params["imageSourceType"] == "http-url" {
 		delete(params, "imageSourceType")
@@ -1326,15 +1328,7 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		if diErr != nil {
 			return fmt.Errorf("failed to resolve disk image '%s': %w", diskImageKey, diErr)
 		}
-		imageSpec := diResp.GetObject().GetSpec()
-		params["imageURL"] = imageSpec.GetSourceRef()
-		if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
-			params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
-			params["checksumType"] = "sha256"
-			params["imageSourceType"] = "http-url"
-		} else if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_REGISTRY {
-			params["imageSourceType"] = "registry"
-		}
+		setDiskImageParameters(params, diResp.GetObject().GetSpec())
 	}
 	if len(params) > 0 {
 		paramsJSON, err := json.Marshal(params)
@@ -1377,6 +1371,24 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 	object.Spec.NetworkAttachments = networkAttachments
 
 	return nil
+}
+
+func setDiskImageParameters(params map[string]any, imageSpec *privatev1.DiskImageSpec) {
+	params["imageURL"] = imageSpec.GetSourceRef()
+	if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
+		params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
+		params["checksumType"] = "sha256"
+		params["imageSourceType"] = "http-url"
+	} else if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_REGISTRY {
+		params["imageSourceType"] = "registry"
+	}
+	boot := imageSpec.GetFirstBoot()
+	switch boot.GetFormat() {
+	case privatev1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_CLOUD_CONFIG:
+		params["imageFirstBoot"] = map[string]string{"format": "cloud-config"}
+	case privatev1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION:
+		params["imageFirstBoot"] = map[string]string{"format": "ignition", "version": boot.GetVersion()}
+	}
 }
 
 func equalNetworkAttachments(left, right []bmfov1alpha1.BareMetalNetworkAttachment) bool {

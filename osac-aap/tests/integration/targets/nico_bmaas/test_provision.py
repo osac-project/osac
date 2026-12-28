@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+import yaml
 from kubernetes import client, config
 
 
@@ -57,15 +58,21 @@ def instance_requests(nico):
 def test_creates_and_resumes_an_instance_with_user_data(tmp_path, cluster):
     core, objects, namespace, environment = cluster
     user_data = "#cloud-config\nssh_authorized_keys:\n  - caller-key\n"
+    bmi = create_bmi(objects, namespace, {
+        "userDataSecret": "first-boot", "sshPublicKey": "ssh-ed25519 new-key",
+        "imageFirstBoot": {"format": "cloud-config"},
+    })
+    uid = bmi["metadata"]["uid"]
+    owner = client.V1OwnerReference(
+        api_version=BMI_API_VERSION, kind="BareMetalInstance", name=BMI_NAME, uid=uid, controller=True,
+    )
     core.create_namespaced_secret(
         namespace,
         client.V1Secret(
-            metadata=client.V1ObjectMeta(name="first-boot"),
+            metadata=client.V1ObjectMeta(name="first-boot", owner_references=[owner], annotations=bmi["metadata"]["annotations"]),
             data={"userdata": base64.b64encode(user_data.encode()).decode()},
         ),
     )
-    bmi = create_bmi(objects, namespace, {"userDataSecret": "first-boot", "sshPublicKey": "ignored-key"})
-    uid = bmi["metadata"]["uid"]
     with serve_nico(tmp_path / "provider") as nico:
         nico.machines = [claimed_machine(uid=uid)]
         nico.instance_statuses = ["Provisioning", "Ready"]
@@ -75,7 +82,9 @@ def test_creates_and_resumes_an_instance_with_user_data(tmp_path, cluster):
 
         assert result.returncode == retry.returncode == 0, result.stdout + retry.stdout
         [request] = instance_requests(nico)
-        assert request["userData"] == user_data
+        assert yaml.safe_load(request["userData"])["ssh_authorized_keys"] == ["caller-key", "ssh-ed25519 new-key"]
+        original = core.read_namespaced_secret("first-boot", namespace)
+        assert base64.b64decode(original.data["userdata"]).decode() == user_data
         assert request["machineId"] == MACHINE
         assert request["labels"] == {CLAIM_LABEL: uid}
         assert request["machineLabelSelector"] == {CLAIM_LABEL: uid}

@@ -19,12 +19,18 @@
     that:
       - nico_user_data_secret.resources | length == 1
       - nico_user_data_secret.resources[0].metadata.namespace == bare_metal_instance.metadata.namespace
+      - >-
+        nico_user_data_secret.resources[0].metadata.ownerReferences | default([])
+        | selectattr('uid', 'equalto', bare_metal_instance.metadata.uid)
+        | selectattr('kind', 'equalto', 'BareMetalInstance')
+        | selectattr('controller', 'defined') | selectattr('controller', 'sameas', true)
+        | list | length == 1
       - nico_user_data_secret.resources[0].data.userdata | default(none) is string
 
 - name: Decode the user data Secret
   ansible.builtin.set_fact:
     nico_user_data_fields:
-      userData: "{{ nico_user_data_secret.resources[0].data.userdata | b64decode }}"
+      userData: "{{ nico_user_data_secret.resources[0].data.userdata | b64decode | string }}"
 
 - name: Verify user data is valid UTF-8
   ansible.builtin.assert:

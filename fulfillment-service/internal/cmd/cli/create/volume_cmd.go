@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -28,7 +29,7 @@ func volumeCmd() *cobra.Command {
 	input := &volumeInput{}
 	result := &cobra.Command{
 		Use:                   "volume",
-		Aliases:               []string{"volumes", string(proto.MessageName((*publicv1.Volume)(nil)))},
+		Aliases:               []string{"volumes", string(lookup.PublicVolumeType)},
 		Short:                 createVolumeShortHelp,
 		Long:                  createVolumeLongHelp,
 		DisableFlagsInUseLine: true,

@@ -18,12 +18,15 @@ import (
 	"context"
 	"fmt"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // PublicVolumeType identifies the tenant-facing Volume resource.
-const PublicVolumeType = "osac.public.v1.Volume"
+var PublicVolumeType = proto.MessageName((*publicv1.Volume)(nil))
 
 // ListFunc fetches up to limit objects matching the given CEL filter.
 type ListFunc[T any] func(filter string, limit int32) ([]T, error)

@@ -200,10 +200,6 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if publicVolume && c.args.format == outputFormatTable && len(objects) > 0 {
-		return c.renderVolumes(objects)
-	}
-
 	// Render the items:
 	var render func(context.Context, []proto.Message) error
 	switch c.args.format {

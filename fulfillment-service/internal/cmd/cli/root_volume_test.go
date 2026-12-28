@@ -60,6 +60,31 @@ var _ = Describe("Volume CLI", func() {
 		Entry("default table output", []string{"get", "volumes"}, "SIZE (GiB)"),
 	)
 
+	It("renders the shared public Volume table with both owner kinds", func() {
+		var calls atomic.Int32
+		output, err := executeRootWithRPC(true, func(path string, _, response proto.Message) error {
+			calls.Add(1)
+			Expect(path).To(Equal(listRPC))
+			return protojson.Unmarshal([]byte(`{
+				"items":[
+					{"id":"vol-vm","metadata":{"name":"data"},"spec":{"storageTier":"gold","sizeGib":"100",
+						"accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_ONCE","computeInstance":{"id":"ci-1"}},
+						"status":{"state":"VOLUME_STATE_AVAILABLE"}},
+					{"id":"vol-cluster","metadata":{"name":"shared","deletionTimestamp":"2026-01-01T00:00:00Z"},
+						"spec":{"storageTier":"silver","sizeGib":"20","accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_MANY",
+							"cluster":{"id":"cluster-1"}},"status":{"state":"VOLUME_STATE_DELETING"}},
+					{"id":"vol-unowned"}
+				],"size":3,"total":3
+			}`), response)
+		}, "get", "osac.public.v1.Volume")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Load()).To(Equal(int32(1)))
+		Expect(output).To(MatchRegexp(`(?m)^ID +DELETING +NAME +STORAGE TIER +SIZE \(GiB\) +ACCESS MODE +STATE +OWNER$`))
+		Expect(output).To(MatchRegexp(`(?m)^vol-vm +- +data +gold +100 +READ_WRITE_ONCE +AVAILABLE +COMPUTE_INSTANCE/ci-1$`))
+		Expect(output).To(MatchRegexp(`(?m)^vol-cluster +Yes +shared +silver +20 +READ_WRITE_MANY +DELETING +CLUSTER/cluster-1$`))
+		Expect(output).To(MatchRegexp(`(?m)^vol-unowned +- +- +- +- +UNSPECIFIED +UNSPECIFIED +-$`))
+	})
+
 	DescribeTable("resolves a named volume using public List",
 		func(args []string, private bool, expected string) {
 			var calls atomic.Int32
@@ -78,7 +103,7 @@ var _ = Describe("Volume CLI", func() {
 		Entry("public qualified resource and JSON", []string{"get", "osac.public.v1.Volume", "first", "-o", "json"}, true, `"size_gib": "10"`),
 	)
 
-	It("creates a public Volume with flags, tenant and project even when private types are enabled", func() {
+	DescribeTable("creates a public Volume with flags, tenant and project even when private types are enabled", func(resource string) {
 		var calls atomic.Int32
 		output, err := executeRootWithRPC(true, func(path string, request, response proto.Message) error {
 			calls.Add(1)
@@ -91,11 +116,14 @@ var _ = Describe("Volume CLI", func() {
 				"spec":{"storageTier":"gold","sizeGib":"40","accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_MANY"}
 			}`))
 			return protojson.Unmarshal([]byte(`{"object":{"id":"new-id","metadata":{"name":"demo"}}}`), response)
-		}, "create", "volume", "-n", "demo", "--storage-tier", "gold", "--size-gib=40", "--access-mode", "rwx")
+		}, "create", resource, "-n", "demo", "--storage-tier", "gold", "--size-gib=40", "--access-mode", "rwx")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(calls.Load()).To(Equal(int32(1)))
 		Expect(output).To(Equal("Created volume with name 'demo' and identifier 'new-id'.\n"))
-	})
+	},
+		Entry("short resource", "volume"),
+		Entry("public qualified alias", "osac.public.v1.Volume"),
+	)
 
 	DescribeTable("deletes by resolved ID over the public API",
 		func(args []string, private bool) {

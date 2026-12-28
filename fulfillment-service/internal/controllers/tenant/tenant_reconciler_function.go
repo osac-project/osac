@@ -786,9 +786,9 @@ func (t *task) delete(ctx context.Context) error {
 		if err := t.r.defaultNetwork.Delete(ctx, t.tenant.GetMetadata().GetName()); err != nil {
 			wrapped := fmt.Errorf("failed to delete default networking: %w", err)
 			if errors.Is(err, defaultnetworking.ErrResourcesDeleting) {
-				t.updateCondition(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-					privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "Deleting",
-					"Deleting the default networking resources: "+strings.Join(t.remainingDefaults(ctx), ", "))
+				t.updateOnboardingCondition(
+					privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "Deleting")
 				return controllers.RequeueAtInterval(wrapped, defaultRetryTimeout)
 			}
 			return wrapped
@@ -1214,12 +1214,20 @@ func (t *task) setConditionDefault(conditionType privatev1.TenantConditionType) 
 			return
 		}
 	}
-	conditions := t.tenant.GetStatus().GetConditions()
-	conditions = append(conditions, privatev1.TenantCondition_builder{
-		Type:   conditionType,
-		Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-	}.Build())
-	t.tenant.GetStatus().SetConditions(conditions)
+	t.updateOnboardingCondition(
+		conditionType,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+		pendingOnboardingReason(conditionType),
+	)
+}
+
+func (t *task) updateOnboardingCondition(
+	conditionType privatev1.TenantConditionType,
+	status privatev1.ConditionStatus,
+	reason string,
+) {
+	definition := approvedOnboardingReason(conditionType, status, reason)
+	t.updateCondition(conditionType, status, definition.Reason, definition.Message)
 }
 
 func (t *task) updateCondition(conditionType privatev1.TenantConditionType, status privatev1.ConditionStatus,
@@ -1278,13 +1286,13 @@ func (t *task) ensureVaultNamespace(ctx context.Context) error {
 			slog.String("error_code", code.String()),
 		)
 
-		t.updateCondition(condType, privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-			"ProvisionFailed", "Failed to provision vault namespace ("+code.String()+")")
+		t.updateOnboardingCondition(
+			condType, privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "ProvisionFailed")
 		return nil
 	}
 
-	t.updateCondition(condType, privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-		"NamespaceReady", "Vault namespace provisioned successfully")
+	t.updateOnboardingCondition(
+		condType, privatev1.ConditionStatus_CONDITION_STATUS_TRUE, "NamespaceReady")
 
 	t.r.logger.DebugContext(ctx, "Vault namespace provisioned for tenant",
 		slog.String("tenant_id", t.tenant.GetId()),
@@ -1362,8 +1370,8 @@ func (t *task) checkDefaultNetworkingReadiness(ctx context.Context) error {
 	condType := privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY
 
 	if tenantName == auth.SystemTenant || tenantName == auth.SharedTenant {
-		t.updateCondition(condType, privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-			"ReservedTenant", "Reserved tenants do not require default networking")
+		t.updateOnboardingCondition(
+			condType, privatev1.ConditionStatus_CONDITION_STATUS_TRUE, "ReservedTenant")
 		return nil
 	}
 	if t.r.virtualNetworksClient == nil {
@@ -1415,30 +1423,33 @@ func (t *task) checkDefaultNetworkingReadiness(ctx context.Context) error {
 		t.setPending(message)
 		return nil
 	}
-	reason, message := "AllResourcesReady", "All default networking resources are ready"
+	reason := "AllResourcesReady"
 	if !t.r.provisioningEnabled {
 		reason = "ProvisioningDisabled"
-		message = "The default VirtualNetwork, Subnet and SecurityGroup are ready; provider networking is " +
-			"disabled, so there is no default ExternalIP or NATGateway"
 	}
 	if !t.isConditionTrue(condType) {
 		t.r.logger.InfoContext(ctx, "DefaultNetworkingReady", slog.String("tenant", tenantName),
 			slog.String("reason", reason))
 	}
-	t.updateCondition(condType, privatev1.ConditionStatus_CONDITION_STATUS_TRUE, reason, message)
+	t.updateOnboardingCondition(condType, privatev1.ConditionStatus_CONDITION_STATUS_TRUE, reason)
 	return nil
 }
 
 func (t *task) setPending(message string) {
-	t.updateCondition(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "ResourcesPending", message)
+	t.r.logger.Info("DefaultNetworkingPending",
+		slog.String("tenant", t.tenant.GetMetadata().GetName()),
+		slog.String("message", message))
+	t.updateOnboardingCondition(
+		privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "ResourcesPending")
 }
 
 func (t *task) setFailed(message string) {
 	t.r.logger.Error("DefaultNetworkingFailed", slog.String("tenant", t.tenant.GetMetadata().GetName()),
 		slog.String("message", message))
-	t.updateCondition(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "ResourceFailed", message)
+	t.updateOnboardingCondition(
+		privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "ResourceFailed")
 }
 
 // listDefaultResources returns the required default resources of the tenant, including the missing ones.
@@ -1518,46 +1529,6 @@ func (t *task) listDefaultResources(ctx context.Context) ([]defaultResource, err
 	}
 	result = append(result, resource)
 	return result, nil
-}
-
-// remainingDefaults names the default networking resources of a tenant that is being deleted that still exist.
-func (t *task) remainingDefaults(ctx context.Context) []string {
-	if t.r.virtualNetworksClient == nil {
-		return nil
-	}
-	filter := fmt.Sprintf("%s && this.metadata.tenant == %q", defaultLabelFilter, t.tenant.GetMetadata().GetName())
-	var names []string
-	if response, err := t.r.natGatewaysClient.List(ctx,
-		privatev1.NATGatewaysListRequest_builder{Filter: new(filter)}.Build()); err == nil {
-		for _, item := range response.GetItems() {
-			names = append(names, "NATGateway/"+item.GetMetadata().GetName())
-		}
-	}
-	if response, err := t.r.externalIPsClient.List(ctx,
-		privatev1.ExternalIPsListRequest_builder{Filter: new(filter)}.Build()); err == nil {
-		for _, item := range response.GetItems() {
-			names = append(names, "ExternalIP/"+item.GetMetadata().GetName())
-		}
-	}
-	if response, err := t.r.subnetsClient.List(ctx,
-		privatev1.SubnetsListRequest_builder{Filter: new(filter)}.Build()); err == nil {
-		for _, item := range response.GetItems() {
-			names = append(names, "Subnet/"+item.GetMetadata().GetName())
-		}
-	}
-	if response, err := t.r.securityGroupsClient.List(ctx,
-		privatev1.SecurityGroupsListRequest_builder{Filter: new(filter)}.Build()); err == nil {
-		for _, item := range response.GetItems() {
-			names = append(names, "SecurityGroup/"+item.GetMetadata().GetName())
-		}
-	}
-	if response, err := t.r.virtualNetworksClient.List(ctx,
-		privatev1.VirtualNetworksListRequest_builder{Filter: new(filter)}.Build()); err == nil {
-		for _, item := range response.GetItems() {
-			names = append(names, "VirtualNetwork/"+item.GetMetadata().GetName())
-		}
-	}
-	return names
 }
 
 // activeNetworkClass returns the deployment NetworkClass, or nil when there is none.

@@ -153,6 +153,59 @@ func (p *TenantOnboardingStatusProjector) Project(
 	}
 }
 
+// ProjectConditions returns the four approved private onboarding conditions.
+func (p *TenantOnboardingStatusProjector) ProjectConditions(
+	tenant *privatev1.Tenant,
+	attempts map[OnboardingComponent]OnboardingAttemptEvidence,
+	now time.Time,
+) []*privatev1.TenantCondition {
+	status := p.Project(tenant, attempts, now)
+	var sourceConditions []*privatev1.TenantCondition
+	if tenant != nil {
+		sourceConditions = tenant.GetStatus().GetConditions()
+	}
+
+	projected := make([]*privatev1.TenantCondition, 0, len(onboardingComponents))
+	for i, definition := range onboardingComponents {
+		source := findOnboardingCondition(sourceConditions, definition.conditionType)
+		component := status.Components[i]
+		conditionStatus := projectedConditionStatus(source, component.State)
+		transition := source.GetLastTransitionTime()
+		if source == nil {
+			transition = timestamppb.New(now)
+		}
+		projected = append(projected, privatev1.TenantCondition_builder{
+			Type:               definition.conditionType,
+			Status:             conditionStatus,
+			Reason:             new(string),
+			Message:            new(string),
+			LastTransitionTime: transition,
+		}.Build())
+		*projected[i].Reason = component.Reason
+		*projected[i].Message = component.Message
+	}
+	return projected
+}
+
+func projectedConditionStatus(
+	source *privatev1.TenantCondition,
+	state OnboardingComponentState,
+) privatev1.ConditionStatus {
+	switch state {
+	case OnboardingComponentStateSucceeded:
+		return privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+	case OnboardingComponentStateInProgress:
+		return privatev1.ConditionStatus_CONDITION_STATUS_FALSE
+	case OnboardingComponentStateFailed:
+		if source != nil && source.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
+			return source.GetStatus()
+		}
+		return privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED
+	default:
+		return privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED
+	}
+}
+
 func breakglassPrerequisiteState(
 	secretStorageState OnboardingComponentState,
 ) (OnboardingComponentState, string, string) {
@@ -190,6 +243,15 @@ func applyBreakglassPrerequisite(components []OnboardingComponentStatus) {
 	components[breakglassIndex].Message = message
 }
 
+func pendingOnboardingReason(conditionType privatev1.TenantConditionType) string {
+	for _, definition := range onboardingComponents {
+		if definition.conditionType == conditionType {
+			return definition.pendingReason
+		}
+	}
+	return ""
+}
+
 func findOnboardingCondition(
 	conditions []*privatev1.TenantCondition,
 	conditionType privatev1.TenantConditionType,
@@ -209,24 +271,27 @@ func projectOnboardingComponent(
 	now time.Time,
 ) (OnboardingComponentState, string, string) {
 	if condition == nil {
-		return OnboardingComponentStateFailed, "EvidenceMissing", "Required onboarding evidence is missing"
+		definition := syntheticOnboardingReason("EvidenceMissing")
+		return definition.State, definition.Reason, definition.Message
 	}
 	if attempt.Active && attempt.Deadline != nil && !attempt.Deadline.AsTime().After(now) {
-		return OnboardingComponentStateFailed, "AttemptExpired", "Onboarding attempt validity deadline passed"
+		definition := syntheticOnboardingReason("AttemptExpired")
+		return definition.State, definition.Reason, definition.Message
 	}
-	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
-		return OnboardingComponentStateSucceeded, condition.GetReason(), condition.GetMessage()
+	reason := condition.GetReason()
+	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_FALSE && reason == "" {
+		reason = definition.pendingReason
 	}
-	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED {
-		return OnboardingComponentStateFailed, condition.GetReason(), condition.GetMessage()
+	if attempt.Active && condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_FALSE {
+		definition := syntheticOnboardingReason("AttemptActive")
+		return definition.State, definition.Reason, definition.Message
 	}
-	if attempt.Active {
-		return OnboardingComponentStateInProgress, "AttemptActive", "Onboarding attempt is active"
-	}
-	if reason := condition.GetReason(); reason == "" || reason == definition.pendingReason {
-		return OnboardingComponentStateInProgress, condition.GetReason(), condition.GetMessage()
-	}
-	return OnboardingComponentStateFailed, condition.GetReason(), condition.GetMessage()
+	approved := approvedOnboardingReason(
+		definition.conditionType,
+		condition.GetStatus(),
+		reason,
+	)
+	return approved.State, approved.Reason, approved.Message
 }
 
 func aggregateOnboardingComponents(

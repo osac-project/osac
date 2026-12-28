@@ -64,19 +64,33 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		}
 		return nil
 	}
-	object := func(status metav1.ConditionStatus) *osacv1alpha1.Tenant {
+	objectWithReason := func(
+		status metav1.ConditionStatus,
+		reason string,
+		message string,
+	) *osacv1alpha1.Tenant {
 		return &osacv1alpha1.Tenant{
 			Name: "tenant-a", Namespace: "hub-ns", Generation: 8,
 			Labels: map[string]string{labels.TenantID: "api-id"},
 			Status: osacv1alpha1.TenantStatus{
 				Phase: osacv1alpha1.TenantPhaseReady,
 				Conditions: []metav1.Condition{{
-					Type: sourceType, Status: status, Reason: "OperatorEvidence",
-					Message: "Operator supplied storage result", ObservedGeneration: 3,
+					Type: sourceType, Status: status, Reason: reason,
+					Message: message, ObservedGeneration: 3,
 					LastTransitionTime: metav1.NewTime(transition),
 				}},
 			},
 		}
+	}
+	object := func(status metav1.ConditionStatus) *osacv1alpha1.Tenant {
+		reason, message := "Found", "Storage onboarding completed"
+		switch status {
+		case metav1.ConditionFalse:
+			reason, message = "NotFound", "Storage resources are missing"
+		case metav1.ConditionUnknown:
+			reason, message = "StorageReadyStatusUnknown", "Storage status is unknown"
+		}
+		return objectWithReason(status, reason, message)
 	}
 	BeforeEach(func() {
 		ctx = context.Background()
@@ -94,8 +108,14 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 			Status: privatev1.TenantStatus_builder{
 				State: privatev1.TenantState_TENANT_STATE_FAILED,
 				Conditions: []*privatev1.TenantCondition{
-					privatev1.TenantCondition_builder{Type: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY, Status: complete}.Build(),
-					privatev1.TenantCondition_builder{Type: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY, Status: complete}.Build(),
+					privatev1.TenantCondition_builder{
+						Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+						Status: complete, Reason: new("NamespaceReady"),
+					}.Build(),
+					privatev1.TenantCondition_builder{
+						Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+						Status: complete, Reason: new("AllResourcesReady"),
+					}.Build(),
 				},
 			}.Build(),
 		}.Build()
@@ -164,13 +184,41 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		Expect(privateStatus.Fields().ByName("conditions").Number()).
 			To(Equal(protoreflect.FieldNumber(6)))
 	})
-	DescribeTable("copies the operator condition exactly", func(status metav1.ConditionStatus, want privatev1.ConditionStatus) {
-		observe(clientWith(object(status)))
-		c := check(want)
-		Expect(c.GetReason()).To(Equal("OperatorEvidence"))
-		Expect(c.GetMessage()).To(Equal("Operator supplied storage result"))
-		Expect(proto.Equal(c.GetLastTransitionTime(), timestamppb.New(transition))).To(BeTrue())
-	}, Entry("False", metav1.ConditionFalse, pending), Entry("Unknown", metav1.ConditionUnknown, unknown), Entry("latched True from an earlier generation", metav1.ConditionTrue, complete))
+	DescribeTable("maps operator evidence through the reason codebook",
+		func(
+			sourceStatus metav1.ConditionStatus,
+			wantStatus privatev1.ConditionStatus,
+			wantReason string,
+			wantMessage string,
+		) {
+			observe(clientWith(object(sourceStatus)))
+			c := check(wantStatus)
+			Expect(c.GetReason()).To(Equal(wantReason))
+			Expect(c.GetMessage()).To(Equal(wantMessage))
+			Expect(proto.Equal(c.GetLastTransitionTime(), timestamppb.New(transition))).To(BeTrue())
+		},
+		Entry(
+			"missing storage",
+			metav1.ConditionFalse,
+			pending,
+			"StorageResourcesMissing",
+			"Required workload storage resources are missing",
+		),
+		Entry(
+			"ambiguous storage",
+			metav1.ConditionUnknown,
+			unknown,
+			"StorageReadyStatusUnknown",
+			"Workload storage onboarding status is unknown",
+		),
+		Entry(
+			"completed storage",
+			metav1.ConditionTrue,
+			complete,
+			"StorageReady",
+			"Workload storage onboarding completed successfully",
+		),
+	)
 	DescribeTable("does not derive storage readiness from infrastructure readiness", func(phase osacv1alpha1.TenantPhaseType) {
 		cr := object(metav1.ConditionTrue)
 		cr.Status.Phase = phase
@@ -209,7 +257,7 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		reconciler.hubCache = nil
 		c := check(unknown)
 		Expect(c.GetReason()).To(Equal("StorageReadyStatusUnknown"))
-		Expect(c.GetMessage()).To(Equal("Operator storage onboarding status could not be observed"))
+		Expect(c.GetMessage()).To(Equal("Workload storage onboarding status is unknown"))
 		Expect(c.GetLastTransitionTime().AsTime()).To(BeTemporally(">", transition))
 
 		tenant = proto.Clone(tenants.updates[0].GetObject()).(*privatev1.Tenant)
@@ -218,6 +266,20 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		Expect(tenants.updates).To(BeEmpty())
 		Expect(proto.Equal(condition(tenant).GetLastTransitionTime(), c.GetLastTransitionTime())).To(BeTrue())
 	})
+
+	It("does not copy unsafe operator text", func() {
+		observe(clientWith(objectWithReason(
+			metav1.ConditionTrue,
+			"UnrecognizedReason",
+			"https://backend.example.test/response?token=secret-token",
+		)))
+		c := check(complete)
+		Expect(c.GetReason()).To(Equal("OnboardingFailed"))
+		Expect(c.GetMessage()).To(Equal("Onboarding failed for an unrecognized reason"))
+		Expect(c.GetMessage()).NotTo(ContainSubstring("backend.example.test"))
+		Expect(c.GetMessage()).NotTo(ContainSubstring("secret-token"))
+	})
+
 	It("uses the only reported storage condition across hubs", func() {
 		legacy := object(metav1.ConditionTrue)
 		legacy.Status.Conditions = nil
@@ -259,19 +321,18 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		observe(clientWith(cr))
 		check(want)
 	}, Entry("different ID", "label"), Entry("different namespace", "namespace"), Entry("mismatched name", "name"))
-	It("copies changed explanations and timestamps even when status stays True", func() {
+	It("preserves changed operator timestamps even when status stays True", func() {
 		observe(clientWith(object(metav1.ConditionTrue)))
 		check(complete)
 		tenant = proto.Clone(tenants.updates[0].GetObject()).(*privatev1.Tenant)
 		tenants.updates = nil
 		cr := object(metav1.ConditionTrue)
-		cr.Status.Conditions[0].Reason = "OperatorUpdated"
-		cr.Status.Conditions[0].Message = "Onboarding remains complete"
+		cr.Status.Conditions[0].Message = "New operator explanation"
 		cr.Status.Conditions[0].LastTransitionTime = metav1.NewTime(transition.Add(time.Hour))
 		observe(clientWith(cr))
 		c := check(complete)
-		Expect(c.GetReason()).To(Equal("OperatorUpdated"))
-		Expect(c.GetMessage()).To(Equal("Onboarding remains complete"))
+		Expect(c.GetReason()).To(Equal("StorageReady"))
+		Expect(c.GetMessage()).To(Equal("Workload storage onboarding completed successfully"))
 		Expect(c.GetLastTransitionTime().AsTime()).To(Equal(transition.Add(time.Hour)))
 	})
 	It("does not independently latch a previous completion", func() {
@@ -293,7 +354,7 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		tenant.GetStatus().SetConditions(append(tenant.GetStatus().GetConditions(),
 			privatev1.TenantCondition_builder{
 				Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
-				Status: complete,
+				Status: complete, Reason: new("CredentialsReady"),
 			}.Build(),
 		))
 		observe(clientWith(object(metav1.ConditionTrue)))

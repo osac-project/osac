@@ -27,19 +27,19 @@ func (t *task) projectStorageOnboardingCondition(sources []*metav1.Condition, in
 	}
 	switch {
 	case incomplete:
-		t.updateCondition(conditionType, privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
-			"StorageReadyStatusUnknown", "Operator storage onboarding status could not be observed")
+		t.updateOnboardingCondition(
+			conditionType, privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, "StorageReadyStatusUnknown")
 		return
 	case len(sources) == 0:
-		t.updateCondition(conditionType, privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-			"StorageReadyPending", "Waiting for the operator to report storage onboarding completion")
+		t.updateOnboardingCondition(
+			conditionType, privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "StorageReadyPending")
 		return
 	case len(sources) > 1:
 		// Sources are Tenant conditions reported by registered hubs.
 		// Each hub's operator reports readiness for its VMaaS workload target.
 		// Multiple hub reports have no aggregation policy here, so report Unknown.
-		t.updateCondition(conditionType, privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
-			"StorageReadyStatusAmbiguous", "Multiple hubs report storage onboarding status for this tenant")
+		t.updateOnboardingCondition(
+			conditionType, privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, "StorageReadyStatusAmbiguous")
 		return
 	}
 
@@ -55,10 +55,13 @@ func (t *task) projectStorageOnboardingCondition(sources []*metav1.Condition, in
 	if !source.LastTransitionTime.IsZero() {
 		transition = timestamppb.New(source.LastTransitionTime.Time)
 	}
+	definition := approvedOnboardingReason(conditionType, status, source.Reason)
 	condition := privatev1.TenantCondition_builder{
-		Type: conditionType, Status: status, Reason: &source.Reason,
-		Message: &source.Message, LastTransitionTime: transition,
+		Type: conditionType, Status: status, Reason: new(string), Message: new(string),
+		LastTransitionTime: transition,
 	}.Build()
+	*condition.Reason = definition.Reason
+	*condition.Message = definition.Message
 	conditions := t.tenant.GetStatus().GetConditions()
 	for i, previous := range conditions {
 		if previous.GetType() == conditionType {

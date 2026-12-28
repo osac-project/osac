@@ -126,6 +126,30 @@ make image-push   # Push container image
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
 | `--cluster-id` | (empty) | Fulfillment Cluster id recorded as the owner of every volume this driver creates; empty creates volumes with no owner |
 
+### Volume ownership and scope
+
+How the controller resolves a volume's owner is decided by its own
+configuration; the owner never comes from request parameters:
+
+- A **cluster-scoped** controller (`--cluster-id` or `--tenant` set — the
+  CaaS deployments) records its cluster as the owner, or no owner when only
+  `--tenant` is set. It never reads Kubernetes objects.
+- A **VMaaS-target** controller (neither flag set) records the owning
+  ComputeInstance resolved from the PVC's annotations. The AAP VM workflow
+  stamps them on the DataVolume and CDI copies them onto the PVC:
+
+  | Annotation | Meaning |
+  |---|---|
+  | `osac.openshift.io/compute-instance-id` | Fulfillment ComputeInstance id that owns the disk. **Required**: its absence fails `CreateVolume` — every PVC created against the VMaaS StorageClasses is a VM disk, so a missing annotation means the annotation chain broke |
+  | `osac.openshift.io/project` | Fulfillment project name. Absent is valid and means the tenant default project |
+
+  The tenant still comes from the StorageClass `tenant` parameter. The
+  csi-provisioner sidecar supplies the PVC coordinates
+  (`csi.storage.k8s.io/pvc/name` and `.../namespace`) via
+  `--extra-create-metadata`; the PVC is read from the cluster the driver
+  pod runs on. A crash retry adopts an existing volume only when its
+  recorded owner matches the request's resolved owner.
+
 The node DaemonSet supplies `NODE_NAME` from the Kubernetes downward API. The
 LVMS socket is routed through the existing vendor socket map and defaults to
 `/run/topolvm/csi-topolvm.sock`. An explicit `lvms` entry in `--vendor-sockets`

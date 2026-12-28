@@ -717,7 +717,7 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/fulfillment-service
-            version_build_arg: VERSION
+            version_arg: true
           - name: osac-aap
             component: osac-aap
             dir: osac-aap
@@ -750,7 +750,7 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-csi-driver
-            version_build_arg: VERSION
+            version_arg: true
           - name: osac-ui
             component: osac-ui
             dir: osac-ui
@@ -765,7 +765,6 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-conformance
-            version_build_arg: OSAC_RELEASE
     steps:
     - name: Checkout temporary branch
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -855,14 +854,21 @@ jobs:
         set -euo pipefail
         TAG="sha-${GITHUB_SHA:0:7}"
         if [[ "${{ matrix.component }}" == "conformance" ]]; then
-          # A retry rebuilds a different digest; the run-unique suffix keeps
-          # concurrent releases from the same commit from overwriting it.
-          TAG="${TAG}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Keyed by run ID, not attempt: concurrent releases from the same
+          # commit get different tags, while "Re-run failed jobs" (which
+          # increments the attempt but keeps the run ID) still finds the
+          # image the successful build attempt pushed. "Re-run all jobs"
+          # repushes this same tag with a fresh digest, which promotion
+          # handles via its signed-reuse check.
+          TAG="${TAG}-${GITHUB_RUN_ID}"
         fi
         IMG_REF="${{ matrix.image }}:${TAG}"
         BUILD_ARGS=("${IMAGE_VAR}=${IMG_REF}")
-        if [[ -n "${{ matrix.version_build_arg }}" ]]; then
-          BUILD_ARGS+=("${{ matrix.version_build_arg }}=${VERSION}")
+        if [[ "${{ matrix.version_arg }}" == "true" ]]; then
+          BUILD_ARGS+=("VERSION=${VERSION}")
+        fi
+        if [[ "${{ matrix.component }}" == "conformance" ]]; then
+          BUILD_ARGS+=("OSAC_RELEASE=${VERSION}")
         fi
         make -C "${{ matrix.dir }}" "${{ matrix.target }}" "${BUILD_ARGS[@]}"
         make -C "${{ matrix.dir }}" "${{ matrix.push_target }}" "${BUILD_ARGS[@]}"
@@ -1230,11 +1236,12 @@ jobs:
         stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
 
 
-    # The conformance row promotes the run-unique provisional tag built by
-    # build's own conformance matrix row. A full retry rebuilds a different
-    # digest, so an existing release tag is reused only when this reusable
-    # workflow signed its digest from the same source commit; the tag is
-    # never moved, and anything else is a conflict.
+    # The conformance row promotes the provisional tag built by build's own
+    # conformance matrix row (keyed by run ID, stable across re-run
+    # attempts). A full retry rebuilds a different digest, so an existing
+    # release tag is reused only when this reusable workflow signed its
+    # digest from the same source commit; the tag is never moved, and
+    # anything else is a conflict.
     - name: Promote conformance image to final version
       if: matrix.component == 'conformance'
       env:
@@ -1242,7 +1249,7 @@ jobs:
       run: |
         set -euo pipefail
         IMAGE_REPO="ghcr.io/osac-project/osac-conformance"
-        PROVISIONAL_TAG="sha-${GITHUB_SHA:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        PROVISIONAL_TAG="sha-${GITHUB_SHA:0:7}-${GITHUB_RUN_ID}"
         DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_REPO}:${PROVISIONAL_TAG}")
         FINAL_REF="${IMAGE_REPO}:${VERSION}"
         # A successful tag listing establishes absence without treating registry errors as missing tags.

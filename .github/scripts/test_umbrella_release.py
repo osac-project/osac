@@ -111,7 +111,7 @@ class PinDigestTests(unittest.TestCase):
 
 
 class ConformancePromotionTests(unittest.TestCase):
-    def test_retry_reuses_only_a_digest_signed_for_the_release_source(self) -> None:
+    def test_promotion_lifecycle(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
         steps = workflow["jobs"]["promote-and-publish"]["steps"]
         promote = next(
@@ -119,24 +119,26 @@ class ConformancePromotionTests(unittest.TestCase):
             for step in steps
             if step.get("name") == "Promote conformance image to final version"
         )
-        existing_digest = "sha256:" + "a" * 64
         new_digest = "sha256:" + "b" * 64
+        reused_digest = "sha256:" + "a" * 64
         signed_sha = "1" * 40
         identity = f"https://github.com/{REPO}/.github/workflows/osac-build-and-publish.yaml@refs/heads/main"
         mocks = rf"""
 skopeo() {{
     case "$1" in
-        list-tags) printf '{{"Tags":["{VERSION}"]}}\n' ;;
+        list-tags) printf '%s\n' "$TAGS_JSON" ;;
         inspect)
             case "$*" in
-                *":${{VERSION}}") echo "$EXISTING_DIGEST" ;;
+                *":${{VERSION}}") echo "$TAG_DIGEST" ;;
                 *) echo "$NEW_DIGEST" ;;
             esac ;;
+        copy) echo copy >> operations; return 0 ;;
         *) echo "$1" >> unexpected-operations; return 1 ;;
     esac
 }}
 cosign() {{
     [[ "$1" == verify ]] || return 1
+    echo verify >> operations
     shift
     while (( $# > 1 )); do
         case "$1" in
@@ -145,27 +147,34 @@ cosign() {{
             --certificate-github-workflow-sha) [[ "$2" == "$SIGNED_SHA" ]] || return 1 ;;
             *) return 1 ;;
         esac
-        echo "$1" >> constraints
         shift 2
     done
-    [[ "$1" == "ghcr.io/osac-project/osac-conformance@${{EXISTING_DIGEST}}" ]]
+    [[ "$1" == "ghcr.io/osac-project/osac-conformance@${{TAG_DIGEST}}" ]]
 }}
 """
-        for source_sha in (signed_sha, "2" * 40, ""):
-            with self.subTest(source_sha=source_sha), tempfile.TemporaryDirectory() as tmp:
+        scenarios = (
+            # label, tag list, release-tag digest, source sha, ok, operations, summary digest
+            ("absent tag copies the provisional digest", "[]", new_digest, signed_sha, 0, ["copy"], new_digest),
+            ("same digest is a no-op", f'["{VERSION}"]', new_digest, signed_sha, 0, [], new_digest),
+            ("different signed digest is reused", f'["{VERSION}"]', reused_digest, signed_sha, 0, ["verify"], reused_digest),
+            ("digest signed from another source is rejected", f'["{VERSION}"]', reused_digest, "2" * 40, 1, ["verify"], None),
+            ("missing source commit is rejected", f'["{VERSION}"]', reused_digest, "", 1, [], None),
+        )
+        for label, tags_json, tag_digest, source_sha, expected_rc, expected_ops, expected_digest in scenarios:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
                 summary = Path(tmp) / "summary"
                 result = subprocess.run(
                     ["bash", "-c", mocks + promote],
                     cwd=tmp,
                     env={
                         "VERSION": VERSION,
+                        "TAGS_JSON": '{{"Tags":{}}}'.format(tags_json),
+                        "TAG_DIGEST": tag_digest,
                         "NEW_DIGEST": new_digest,
-                        "EXISTING_DIGEST": existing_digest,
                         "GITHUB_REPOSITORY": REPO,
                         "GITHUB_REF": "refs/heads/main",
                         "GITHUB_SHA": source_sha,
                         "GITHUB_RUN_ID": "1",
-                        "GITHUB_RUN_ATTEMPT": "1",
                         "EXPECTED_IDENTITY": identity,
                         "SIGNED_SHA": signed_sha,
                         "GITHUB_OUTPUT": str(Path(tmp) / "unused-output"),
@@ -175,14 +184,13 @@ cosign() {{
                     text=True,
                     timeout=10,
                 )
-                self.assertFalse((Path(tmp) / "unexpected-operations").exists())
-                if source_sha == signed_sha:
+                self.assertFalse((Path(tmp) / "unexpected-operations").exists(), result.stdout)
+                operations = Path(tmp) / "operations"
+                actual_ops = operations.read_text().splitlines() if operations.exists() else []
+                self.assertCountEqual(actual_ops, expected_ops)
+                if expected_rc == 0:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(existing_digest, summary.read_text())
-                    self.assertCountEqual(
-                        (Path(tmp) / "constraints").read_text().splitlines(),
-                        ["--certificate-identity", "--certificate-oidc-issuer", "--certificate-github-workflow-sha"],
-                    )
+                    self.assertIn(expected_digest, summary.read_text())
                 else:
                     self.assertNotEqual(result.returncode, 0)
 

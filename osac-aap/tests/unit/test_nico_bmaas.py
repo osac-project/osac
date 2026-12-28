@@ -275,6 +275,15 @@ def test_requires_the_protected_credential_before_contacting_nico(tmp_path, nico
     assert nico.calls == []
 
 
+def test_encodes_reserved_characters_in_oauth_credentials(tmp_path, nico):
+    nico.secret += "/ +:&="
+    Path(nico.environment["NVIDIA_NICO_CLIENT_SECRET_FILE"]).write_text(nico.secret, encoding="utf-8")
+    result, os_id = run_preparation(tmp_path / "job", nico)
+    assert result.returncode == 0, result.stdout
+    assert os_id == nico.definitions[0]["id"]
+    assert nico.secret not in result.stdout
+
+
 def test_failed_token_exchange_keeps_the_provider_response_out_of_logs(tmp_path, nico):
     result, os_id = run_preparation(tmp_path / "job", nico, environment={"NVIDIA_NICO_CLIENT_ID": "wrong-client"})
     assert_failed(result, os_id, "Verify the worker token exchange")

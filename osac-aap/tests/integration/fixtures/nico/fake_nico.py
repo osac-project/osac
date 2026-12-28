@@ -15,7 +15,7 @@ import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote_plus, urlsplit
 
 import jsonpatch
 
@@ -157,7 +157,7 @@ class FakeNico:
         self.calls.append((method, path, query, body if path != "/oauth/token" else None))
         auth_bytes = (auth or "").encode()
         if path == "/oauth/token":
-            basic = base64.b64encode(f"test-client:{self.secret}".encode())
+            basic = base64.b64encode(f"test-client:{quote_plus(self.secret)}".encode())
             if (
                 method == "POST"
                 and hmac.compare_digest(auth_bytes, b"Basic " + basic)

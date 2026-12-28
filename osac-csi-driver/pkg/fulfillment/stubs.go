@@ -60,6 +60,8 @@ func (s *VolumeStub) CreateVolume(_ context.Context, params CreateVolumeParams) 
 		Protocol:       s.DefaultProtocol,
 		CapacityBytes:  size,
 		OwnerClusterID: params.ClusterID,
+
+		OwnerComputeInstanceID: params.ComputeInstanceID,
 	}
 	s.volumes[id] = vol
 	return vol, nil

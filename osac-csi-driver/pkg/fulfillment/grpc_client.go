@@ -63,9 +63,19 @@ func (c *grpcVolumeClient) CreateVolume(ctx context.Context, params CreateVolume
 
 	// A driver running for one cluster records that cluster as the volume's
 	// owner. The owner is immutable once stored. Without a cluster id the
-	// volume has no owner.
+	// volume has no cluster owner.
 	if params.ClusterID != "" {
 		spec.SetCluster(privatev1.ClusterLocalReference_builder{Id: params.ClusterID}.Build())
+	}
+
+	// A driver serving VM disks records the owning ComputeInstance on the
+	// volume. Like the cluster owner, it is immutable once stored. The owner
+	// is a proto oneof: the modes never set both, and if both ever were,
+	// the compute instance would win.
+	if params.ComputeInstanceID != "" {
+		spec.SetComputeInstance(privatev1.ComputeInstanceLocalReference_builder{
+			Id: params.ComputeInstanceID,
+		}.Build())
 	}
 
 	vol := &privatev1.Volume{}
@@ -205,6 +215,8 @@ func volumeToInfo(v *privatev1.Volume) *VolumeInfo {
 		Tenant:         v.GetMetadata().GetTenant(),
 		CapacityBytes:  gibToBytes(v.GetSpec().GetSizeGib()),
 		OwnerClusterID: v.GetSpec().GetCluster().GetId(),
+
+		OwnerComputeInstanceID: v.GetSpec().GetComputeInstance().GetId(),
 	}
 	if st := v.GetStatus(); st != nil {
 		info.State = fromProtoState(st.GetState())

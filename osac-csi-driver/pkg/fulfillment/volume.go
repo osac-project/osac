@@ -40,6 +40,10 @@ type VolumeInfo struct {
 	// OwnerClusterID is the id of the fulfillment Cluster that owns the volume
 	// (spec.owner.cluster.id), or empty when no cluster owns it.
 	OwnerClusterID string
+	// OwnerComputeInstanceID is the id of the fulfillment ComputeInstance
+	// that owns the volume (spec.owner.compute_instance.id), or empty when
+	// no compute instance owns it.
+	OwnerComputeInstanceID string
 }
 
 // VolumeTopology carries CSI-style placement segments for a volume request.
@@ -56,8 +60,14 @@ type CreateVolumeParams struct {
 	SizeBytes  int64
 	AccessMode string
 	ClusterID  string
-	PVCRef     string
-	Topology   *VolumeTopology
+	// ComputeInstanceID is the id of the fulfillment ComputeInstance that
+	// owns the volume (spec.owner.compute_instance.id), resolved from the
+	// PVC's annotations on a VMaaS target. Mutually exclusive with ClusterID
+	// in practice: cluster-scoped deployments set ClusterID, VM-disk
+	// deployments resolve the ComputeInstance per volume.
+	ComputeInstanceID string
+	PVCRef            string
+	Topology          *VolumeTopology
 }
 
 // ListVolumesParams are the filter parameters for listing volumes. Non-nil

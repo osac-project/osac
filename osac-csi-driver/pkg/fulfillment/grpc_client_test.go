@@ -216,6 +216,51 @@ func TestVolumeInfoMapsOwnerCluster(t *testing.T) {
 	}
 }
 
+func TestCreateVolumeSetsComputeInstanceOwner(t *testing.T) {
+	resp := &privatev1.VolumesCreateResponse{}
+	resp.SetObject(newTestVolume("vol-2b", "pvc-vm", privatev1.VolumeState_VOLUME_STATE_PENDING,
+		"vast", "", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1))
+	fake := &fakeVolumesClient{createResp: resp}
+	c := &grpcVolumeClient{client: fake}
+
+	_, err := c.CreateVolume(context.Background(), CreateVolumeParams{
+		Tenant: "t", Tier: "gold", SizeBytes: bytesPerGiB, AccessMode: "SINGLE_NODE_WRITER",
+		PVCRef: "pvc-vm", ComputeInstanceID: "ci-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateVolume returned error: %v", err)
+	}
+
+	spec := fake.createReq.GetObject().GetSpec()
+	if !spec.HasComputeInstance() {
+		t.Fatalf("spec.owner.compute_instance not set, want id ci-1")
+	}
+	if got := spec.GetComputeInstance().GetId(); got != "ci-1" {
+		t.Errorf("spec.owner.compute_instance.id = %q, want ci-1", got)
+	}
+	if got := spec.GetComputeInstance().GetName(); got != "" {
+		t.Errorf("spec.owner.compute_instance.name = %q, want empty", got)
+	}
+	if spec.HasCluster() {
+		t.Errorf("spec.owner.cluster set, want unset")
+	}
+}
+
+func TestVolumeInfoMapsOwnerComputeInstance(t *testing.T) {
+	owned := newTestVolume("vol-4b", "pvc-vm-o", privatev1.VolumeState_VOLUME_STATE_AVAILABLE,
+		"vast", "v-4b", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1)
+	owned.GetSpec().SetComputeInstance(privatev1.ComputeInstanceLocalReference_builder{Id: "ci-1"}.Build())
+	if got := volumeToInfo(owned).OwnerComputeInstanceID; got != "ci-1" {
+		t.Errorf("OwnerComputeInstanceID = %q, want ci-1", got)
+	}
+
+	unowned := newTestVolume("vol-5b", "pvc-vm-u", privatev1.VolumeState_VOLUME_STATE_AVAILABLE,
+		"vast", "v-5b", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1)
+	if got := volumeToInfo(unowned).OwnerComputeInstanceID; got != "" {
+		t.Errorf("OwnerComputeInstanceID = %q, want empty for a volume with no owner", got)
+	}
+}
+
 func TestCreateVolumePropagatesAlreadyExists(t *testing.T) {
 	fake := &fakeVolumesClient{createErr: status.Error(codes.AlreadyExists, "dup")}
 	c := &grpcVolumeClient{client: fake}

@@ -27,7 +27,6 @@
               "properties": {
                 "gatewayClassName": { "type": "string" },
                 "name": { "type": "string" },
-                "namespace": { "type": "string" },
                 "serviceDns": { "type": "string" }
               }
             },

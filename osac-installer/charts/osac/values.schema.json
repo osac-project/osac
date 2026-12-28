@@ -47,10 +47,6 @@
                   "description": "Private Gateway name; empty defaults to osac-gateway-internal-<release-namespace>",
                   "type": "string"
                 },
-                "namespace": {
-                  "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
-                  "type": "string"
-                },
                 "serviceDns": {
                   "description": "In-cluster host:port of the private Gateway Service; empty derives <name>-<class>.<namespace>.svc:443",
                   "type": "string"
@@ -1026,10 +1022,6 @@
                     },
                     "name": {
                       "description": "Private Gateway name; empty defaults to osac-gateway-internal-<release-namespace>",
-                      "type": "string"
-                    },
-                    "namespace": {
-                      "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
                       "type": "string"
                     },
                     "serviceDns": {

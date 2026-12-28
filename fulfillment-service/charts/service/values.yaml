@@ -158,10 +158,6 @@ ingress:
       gatewayClassName: ""
       # Gateway name. Empty defaults to osac-gateway-internal-<release-namespace>.
       name: ""
-      # Namespace of the private Gateway. Empty defaults to gatewayNamespace
-      # above, so both Gateways share the frontend TLS Secret; a different
-      # namespace gets its own copy of the Certificate.
-      namespace: ""
       # In-cluster "host:port" of the private Gateway's Service, which
       # in-cluster callers (controller, REST gateway, MCP server, UI proxy)
       # dial in split mode so their private-API traffic enters through the

@@ -14,7 +14,6 @@ global:
     internalGateway:
       gatewayClassName: ""
       name: ""
-      namespace: ""
       serviceDns: ""
     # Shared mode keeps the public-Gateway dial target even when
     # internalGateway is configured (shared mode renders no private

@@ -16,6 +16,9 @@ release:
   name: osac
   namespace: osac
 tests:
+  # Tests that set internalSharedIngress: true render the labs/single-network
+  # shape: the internal hostname stays on the public Gateway. Split mode
+  # (a private GatewayClass) is asserted in the split-mode tests below.
   - it: renders no gateway-api objects in envoy mode (default)
     set:
       service.ingress.driver: envoy
@@ -69,9 +72,6 @@ tests:
   - it: renders the Gateway in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
@@ -91,9 +91,6 @@ tests:
   - it: uses the release-qualified default Gateway name
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
@@ -105,9 +102,6 @@ tests:
   - it: honors an explicit gatewayName override
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.gatewayName: my-gateway
     templates:
@@ -120,9 +114,6 @@ tests:
   - it: drops the envoy selector on the api services in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/ingress-proxy/service.yaml
@@ -133,9 +124,6 @@ tests:
   - it: renders no envoy deployment in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/ingress-proxy/deployment.yaml
@@ -146,9 +134,6 @@ tests:
   - it: renders three BackendTLSPolicies in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
     templates:
@@ -160,9 +145,6 @@ tests:
   - it: references the namespace-qualified backend CA ConfigMap
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
     templates:
@@ -175,9 +157,6 @@ tests:
   - it: renders the backend CA Bundle from the ClusterIssuer secret
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.kind: ClusterIssuer
       service.certs.issuerRef.name: test-ca
@@ -196,9 +175,6 @@ tests:
   - it: renders no bridge slices without a gatewayAddress
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/bridge.yaml
@@ -209,9 +185,6 @@ tests:
   - it: renders bridge slices with a static gatewayAddress
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.gatewayAddress: 192.0.2.10
     templates:
@@ -226,9 +199,6 @@ tests:
   - it: derives IPv6 addressType from the gatewayAddress
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.gatewayAddress: "fd00::10"
     templates:
@@ -241,9 +211,6 @@ tests:
   - it: renders both HTTPRoutes in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/httproute-external.yaml
@@ -257,9 +224,6 @@ tests:
   - it: renders the second frontend Certificate into the gateway namespace
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
     templates:
@@ -274,16 +238,43 @@ tests:
           path: metadata.namespace
           value: openshift-ingress
 
-  - it: serves the namespace-qualified Service hostnames as listeners
-    # Envoy matched any Host; the certificate carries the FQDN SANs, so the
-    # gateway must route them like the external hostname. Listener order
-    # (public first, internal last): external, ext-svc,
-    # ext-svc-fqdn, ext-gw-svc, int-svc, int-svc-fqdn, internal.
+  - it: pins the public Gateway listener order
+    # The listener tests below assert by index. This guard makes a listener
+    # reorder fail here with a clear message instead of confusing hostname
+    # mismatches in the indexed tests.
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
+      service.ingress.gatewayapi.internalSharedIngress: true
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - equal:
+          path: spec.listeners[0].name
+          value: external
+      - equal:
+          path: spec.listeners[1].name
+          value: ext-svc
+      - equal:
+          path: spec.listeners[2].name
+          value: ext-svc-fqdn
+      - equal:
+          path: spec.listeners[3].name
+          value: ext-gw-svc
+      - equal:
+          path: spec.listeners[4].name
+          value: int-svc
+      - equal:
+          path: spec.listeners[5].name
+          value: int-svc-fqdn
+      - equal:
+          path: spec.listeners[6].name
+          value: internal
+
+  - it: serves the namespace-qualified Service hostnames as listeners
+    # Envoy matched any Host; the certificate carries the FQDN SANs, so the
+    # gateway must route them like the external hostname.
+    set:
+      service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
@@ -304,9 +295,6 @@ tests:
   - it: attaches the external route to the FQDN listener
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/httproute-external.yaml
@@ -321,9 +309,6 @@ tests:
   - it: attaches the internal route to the FQDN listener
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/httproute-internal.yaml
@@ -336,13 +321,10 @@ tests:
           value: fulfillment-internal-api.osac.svc.cluster.local
 
   - it: serves the Gateway Service hostname as a listener
-    # OSAC-9197: callers dial the CIO-managed Gateway's own Service, so the
-    # Gateway needs a listener (SNI match) for that hostname.
+    # Callers dial the CIO-managed Gateway's own Service, so the Gateway
+    # needs a listener (SNI match) for that hostname.
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
@@ -365,7 +347,7 @@ tests:
       - charts/service/templates/gateway-api/httproute-internal.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "ingress.gatewayapi.internalGateway.gatewayClassName is required when ingress.driver=gatewayapi: the internal hostname must be served by a private Gateway backed by a provider-network-only load balancer, never the public one (single-network labs may set ingress.gatewayapi.internalSharedIngress=true instead; see the README)"
+          errorPattern: "internalGateway.gatewayClassName is required when ingress.driver=gatewayapi"
 
   - it: fails closed when the private GatewayClass equals the public one
     set:
@@ -375,7 +357,7 @@ tests:
       - charts/service/templates/gateway-api/httproute-internal.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "ingress.gatewayapi.internalGateway.gatewayClassName must differ from ingress.gatewayapi.gatewayClassName: a private Gateway on the public class would be reachable from outside the provider network"
+          errorPattern: "internalGateway.gatewayClassName must differ from ingress.gatewayapi.gatewayClassName"
 
   - it: renders a private Gateway alongside the public one in split mode
     set:
@@ -420,6 +402,42 @@ tests:
           path: spec.listeners[1].hostname
           value: osac-gateway-internal-osac-private-eg.openshift-ingress.svc
         documentIndex: 1
+
+  - it: keeps the public Gateway free of private-API hostnames in split mode
+    # The public Gateway serves public-API hostnames only: no internal
+    # hostname, no private Gateway Service host, no internal Service
+    # hostnames.
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+      service.internalHostname: fulfillment-internal-api.ci.example.com
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - matchRegex:
+          path: spec.listeners[0].name
+          pattern: ^external$
+        documentIndex: 0
+      - notContains:
+          path: spec.listeners
+          content:
+            hostname: fulfillment-internal-api.ci.example.com
+        documentIndex: 0
+      - notContains:
+          path: spec.listeners
+          content:
+            hostname: osac-gateway-internal-osac-private-eg.openshift-ingress.svc
+        documentIndex: 0
+      - notContains:
+          path: spec.listeners
+          content:
+            hostname: fulfillment-internal-api
+        documentIndex: 0
+      - notContains:
+          path: spec.listeners
+          content:
+            hostname: fulfillment-internal-api.osac.svc.cluster.local
+        documentIndex: 0
 
   - it: attaches the internal route only to the private Gateway in split mode
     set:
@@ -488,9 +506,6 @@ tests:
   - it: carries the Gateway Service SANs on the frontend certificate
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
     templates:
@@ -509,9 +524,6 @@ tests:
     # precedence applies to it.
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/httproute-gateway-service.yaml
@@ -543,9 +555,6 @@ tests:
   - it: keeps the public and private routes off the Gateway Service hostname
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/httproute-external.yaml
@@ -564,16 +573,4 @@ tests:
       - charts/service/templates/gateway-api/httproute-internal.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "ingress.gatewayapi.internalGateway.name must differ from the public Gateway name when both Gateways share a namespace: one Gateway object cannot carry both listener sets"
-
-  - it: allows equal Gateway names when the namespaces differ
-    set:
-      service.ingress.driver: gatewayapi
-      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
-      service.ingress.gatewayapi.internalGateway.name: osac-gateway-osac
-      service.ingress.gatewayapi.internalGateway.namespace: private-gw-ns
-    templates:
-      - charts/service/templates/gateway-api/gateway.yaml
-    asserts:
-      - hasDocuments:
-          count: 2
+          errorPattern: "internalGateway.name must differ from the public Gateway name"

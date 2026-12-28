@@ -12,12 +12,12 @@ release:
   name: osac
   namespace: osac
 tests:
+  # Tests that set internalSharedIngress: true render the labs/single-network
+  # shape: the internal hostname stays on the public Gateway. Split mode
+  # (a private GatewayClass) is asserted in the split-mode tests below.
   - it: dials the Gateway Service in gatewayapi mode (controller)
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/controller/deployment.yaml
@@ -39,9 +39,6 @@ tests:
   - it: includes the Gateway Service DNS in the certificate SANs
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
     templates:
@@ -54,9 +51,6 @@ tests:
   - it: dials the Gateway Service in gatewayapi mode (mcp-server)
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/mcp-server/deployment.yaml
@@ -78,9 +72,6 @@ tests:
   - it: dials the Gateway Service in gatewayapi mode (rest-gateway)
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/rest-gateway/deployment.yaml
@@ -105,9 +96,6 @@ tests:
     # repointing them is deferred to the bridge-removal follow-up.
     set:
       service.ingress.driver: gatewayapi
-      # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (shared mode; split mode needs a private
-      # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/route.yaml

@@ -248,7 +248,6 @@ GATEWAY_CLASS_NAME ?= openshift-default
 # labs). Name/namespace are optional and default in the chart.
 INTERNAL_GATEWAY_CLASS_NAME ?=
 INTERNAL_GATEWAY_NAME ?=
-INTERNAL_GATEWAY_NAMESPACE ?=
 INTERNAL_GATEWAY_SERVICE_DNS ?=
 INTERNAL_SHARED_INGRESS ?=
 # One source of truth shared by install-osac, install-dry-run and the
@@ -265,7 +264,35 @@ INTERNAL_SHARED_INGRESS ?=
 # shared-ingress escape hatch nor inject a private class behind the
 # make-level fail-closed gate below. The optional identity fields stay
 # conditional; the chart defaults are authoritative there.
-INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set service.ingress.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) --set global.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) $(if $(INTERNAL_GATEWAY_NAME),--set service.ingress.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME) --set global.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME)) $(if $(INTERNAL_GATEWAY_NAMESPACE),--set service.ingress.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE) --set global.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE)) $(if $(INTERNAL_GATEWAY_SERVICE_DNS),--set service.ingress.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS) --set global.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS)) --set service.ingress.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false) --set global.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false))
+# The driver and the identity it needs, assembled in readable steps. Both
+# value trees (service.* for the fulfillment subchart, global.* for the
+# charts that cannot see it) always receive the same values together.
+INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) \
+	--set service.ingress.driver=$(INGRESS_DRIVER)
+
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) \
+	--set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) \
+	--set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
+	--set global.gatewayapi.gatewayName=$(GATEWAY_NAME) \
+	--set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) \
+	--set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
+	--set service.ingress.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) \
+	--set global.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME)
+ifneq ($(INTERNAL_GATEWAY_NAME),)
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME) \
+	--set global.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME)
+endif
+ifneq ($(INTERNAL_GATEWAY_SERVICE_DNS),)
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS) \
+	--set global.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS)
+endif
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false) \
+	--set global.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false)
+ifeq ($(PLATFORM)$(INGRESS_DRIVER),kindgatewayapi)
+INGRESS_DRIVER_HELM_ARGS += --set operator.fulfillment.serverAddress=$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME).$(GATEWAY_NAMESPACE).svc:443
+endif
+endif
 # Exact comparison, not filter: filter of an empty value returns an empty
 # string that compares equal to it, and a multiword value matches both
 # words, so both slipped through to --set service.ingress.driver=.

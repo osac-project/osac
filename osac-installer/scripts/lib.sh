@@ -303,13 +303,15 @@ validate_oidc_idp_ca_file() {
 # instead of losing its quotes to word splitting and arriving as
 # `k="two` plus a stray positional `words"`.
 #
-# Reject EXTRA_HELM_ARGS flags that assign the gatewayapi subtree or its
-# parents as a whole object (--set-json 'service.ingress.gatewayapi={...}',
-# 'service.ingress={...}' or 'service={...}'). Those apply after the
-# installer's driver arguments and can silently enable shared mode,
-# bypassing the fail-closed private-class gate. Runs on the split_argv
-# result: the caller values are data, never evaluated as shell code.
-# Sub-keys (service.enabled=false) and global.* overrides stay allowed.
+# Reject EXTRA_HELM_ARGS flags that assign the gatewayapi subtree or
+# its parents as a whole object (--set-json
+# 'service.ingress.gatewayapi={...}', 'service.ingress={...}' or
+# 'service={...}'). Those apply after the installer's driver arguments
+# and can silently enable shared mode, bypassing the fail-closed
+# private-class gate. Runs on the split_argv result: the caller values
+# are data, never evaluated as shell code. Unrelated sub-keys
+# (service.enabled=false) and unrelated global.* settings stay allowed;
+# global.gatewayapi and its descendants are rejected below.
 reject_gatewayapi_object_assign() {
     local arg kind assignments next i j key segment
     for i in "${!ARGV[@]}"; do
@@ -342,8 +344,8 @@ reject_gatewayapi_object_assign() {
             set -- "${assignments}"
         else
             # Split on unescaped commas; a backslash-escaped comma stays
-            # part of its assignment. The IFS dance keeps empty segments
-            # out and preserves the values verbatim.
+            # part of its assignment. Empty segments (from a trailing or
+            # doubled comma) are skipped below.
             local parts=() seg="" k c
             assignments="${assignments},"
             for ((k = 0; k < ${#assignments}; k++)); do

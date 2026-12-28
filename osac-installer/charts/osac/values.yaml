@@ -33,7 +33,6 @@ global:
     internalGateway:
       gatewayClassName: ""
       name: ""
-      namespace: ""
       serviceDns: ""
     # Mirrors service.ingress.gatewayapi.internalSharedIngress. When true,
     # subcharts dial the PUBLIC Gateway even if internalGateway.gatewayClassName
@@ -345,14 +344,11 @@ service:
       # gatewayapi installs (the service chart fails rendering without it):
       # it must be a GatewayClass whose load balancer is unreachable from
       # outside the provider network, and must differ from the public class.
-      # Empty name defaults to osac-gateway-internal-<release-namespace>;
-      # empty namespace defaults to gatewayNamespace above (a different
-      # namespace gets its own frontend Certificate copy and requires a
-      # ClusterIssuer).
+      # Empty name defaults to osac-gateway-internal-<release-namespace>.
       internalGateway:
         gatewayClassName: ""
         name: ""
-        namespace: ""
+        serviceDns: ""
       # Single-network environments only (labs, CI): serve the internal
       # hostname from the shared public Gateway. Never enable in production.
       internalSharedIngress: false
@@ -711,8 +707,7 @@ bmf:
   testBackend:
     metal3:
       enabled: false
-      namespace: ""
-      # Names for the fake Secrets this seeds -- deliberately a separate field
+        # Names for the fake Secrets this seeds -- deliberately a separate field
       # from bmf.secrets.* (the real-credential defaults) rather than derived
       # from them, since values/kind/osac.yaml also overrides bmf.secrets.* to
       # point at these same names, and deriving one from the other here would
@@ -768,7 +763,6 @@ bmf:
   metal3:
     enabled: false
     # Namespace where Metal3 inventory reads BareMetalHost resources.
-    namespace: ""
     hostClass: "metal3"
 
 # --- Install preflight ---

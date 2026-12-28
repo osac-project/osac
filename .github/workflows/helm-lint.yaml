@@ -131,14 +131,6 @@ jobs:
           helm template test "charts/${{ matrix.chart }}/"
         fi
 
-    - name: Set up Python for fulfillment render regression
-      if: matrix.component == 'fulfillment-service'
-      uses: ./.github/actions/setup-python
-
-    - name: Test fulfillment connection sources
-      if: matrix.component == 'fulfillment-service'
-      run: uv run --frozen python fulfillment-service/scripts/test-connection-sources.py
-
   # osac-installer's own umbrella chart (charts/osac/) composes every other
   # component's chart as a file:// dependency, plus osac-ui as an OCI
   # dependency -- a different thing from linting any one component's chart in

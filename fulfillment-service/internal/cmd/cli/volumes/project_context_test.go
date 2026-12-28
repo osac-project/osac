@@ -168,7 +168,7 @@ func newProjectHarness(project string) *projectHarness {
 var _ = Describe("volume project context", func() {
 	It("lists only volumes in the saved project", func() {
 		h := newProjectHarness("project-a")
-		output, err := h.execute("volumes", "list")
+		output, err := h.execute("get", "volumes")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a"`))
 		Expect(output).To(ContainSubstring("vol-inside"))
@@ -177,7 +177,7 @@ var _ = Describe("volume project context", func() {
 
 	It("uses an explicit project after the list subcommand", func() {
 		h := newProjectHarness("project-a")
-		output, err := h.execute("volumes", "list", "--project", "project-b")
+		output, err := h.execute("get", "volumes", "--project", "project-b")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-b"`))
 		Expect(output).To(ContainSubstring("vol-outside"))
@@ -186,7 +186,7 @@ var _ = Describe("volume project context", func() {
 
 	It("uses an explicit project before the list subcommand", func() {
 		h := newProjectHarness("project-a")
-		output, err := h.execute("--project", "project-b", "volumes", "list")
+		output, err := h.execute("--project", "project-b", "get", "volumes")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-b"`))
 		Expect(output).To(ContainSubstring("vol-outside"))
@@ -195,7 +195,7 @@ var _ = Describe("volume project context", func() {
 
 	It("does not add a project filter when no project is selected for list", func() {
 		h := newProjectHarness("")
-		output, err := h.execute("volumes", "list")
+		output, err := h.execute("get", "volumes")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.listFilters).To(ConsistOf(""))
 		Expect(output).To(ContainSubstring("vol-inside"))
@@ -204,63 +204,66 @@ var _ = Describe("volume project context", func() {
 
 	It("gets an in-project volume by name", func() {
 		h := newProjectHarness("project-a")
-		output, err := h.execute("volumes", "get", "inside-volume")
+		output, err := h.execute("get", "volume", "inside-volume")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "inside-volume" || this.metadata.name == "inside-volume") && this.metadata.project == "project-a"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["inside-volume"] || this.metadata.name in ["inside-volume"])`))
 		Expect(output).To(ContainSubstring("vol-inside"))
 		Expect(output).NotTo(ContainSubstring("vol-outside"))
 	})
 
 	It("does not get an out-of-project volume by name", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "get", "outside-volume")
-		Expect(err).To(MatchError(ContainSubstring("not found")))
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "outside-volume" || this.metadata.name == "outside-volume") && this.metadata.project == "project-a"`))
+		output, err := h.execute("get", "volume", "outside-volume")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("no objects matching"))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"])`))
 	})
 
 	It("gets an in-project volume by ID", func() {
 		h := newProjectHarness("project-a")
-		output, err := h.execute("volumes", "get", "vol-inside")
+		output, err := h.execute("get", "volume", "vol-inside")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "vol-inside" || this.metadata.name == "vol-inside") && this.metadata.project == "project-a"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["vol-inside"] || this.metadata.name in ["vol-inside"])`))
 		Expect(output).To(ContainSubstring("vol-inside"))
 		Expect(output).NotTo(ContainSubstring("vol-outside"))
 	})
 
 	It("does not get an out-of-project volume by ID", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "get", "vol-outside")
-		Expect(err).To(MatchError(ContainSubstring("not found")))
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "vol-outside" || this.metadata.name == "vol-outside") && this.metadata.project == "project-a"`))
+		output, err := h.execute("get", "volume", "vol-outside")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("no objects matching"))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["vol-outside"] || this.metadata.name in ["vol-outside"])`))
 	})
 
 	It("uses an explicit project for get", func() {
 		h := newProjectHarness("project-a")
-		output, err := h.execute("volumes", "get", "outside-volume", "--project", "project-b")
+		output, err := h.execute("get", "volume", "outside-volume", "--project", "project-b")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "outside-volume" || this.metadata.name == "outside-volume") && this.metadata.project == "project-b"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-b" && (this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"])`))
 		Expect(output).To(ContainSubstring("vol-outside"))
 	})
 
 	It("keeps get unscoped when no project is selected", func() {
 		h := newProjectHarness("")
-		output, err := h.execute("volumes", "get", "outside-volume")
+		output, err := h.execute("get", "volume", "outside-volume")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`this.id == "outside-volume" || this.metadata.name == "outside-volume"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"]`))
 		Expect(output).To(ContainSubstring("vol-outside"))
 	})
 
 	It("creates a volume in the saved project", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "create", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10")
+		_, err := h.execute("create", "volume", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.created).To(HaveLen(1))
 		Expect(h.server.created[0].GetMetadata().GetProject()).To(Equal("project-a"))
+		Expect(h.server.created[0].GetSpec().GetAccessMode()).To(Equal(publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE))
 	})
 
 	It("creates a volume in an explicitly selected project", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "create", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10", "--project", "project-b")
+		_, err := h.execute("create", "volume", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10", "--project", "project-b")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.created).To(HaveLen(1))
 		Expect(h.server.created[0].GetMetadata().GetProject()).To(Equal("project-b"))
@@ -268,7 +271,7 @@ var _ = Describe("volume project context", func() {
 
 	It("does not set a project on create when none is selected", func() {
 		h := newProjectHarness("")
-		_, err := h.execute("volumes", "create", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10")
+		_, err := h.execute("create", "volume", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.created).To(HaveLen(1))
 		Expect(h.server.created[0].GetMetadata().GetProject()).To(BeEmpty())
@@ -276,56 +279,56 @@ var _ = Describe("volume project context", func() {
 
 	It("deletes an in-project volume by name", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "delete", "inside-volume")
+		_, err := h.execute("delete", "volume", "inside-volume")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "inside-volume" || this.metadata.name == "inside-volume") && this.metadata.project == "project-a"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["inside-volume"] || this.metadata.name in ["inside-volume"])`))
 		Expect(h.server.deletedIDs).To(ConsistOf("vol-inside"))
 	})
 
 	It("does not delete an out-of-project volume by name", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "delete", "outside-volume")
+		_, err := h.execute("delete", "volume", "outside-volume")
 		Expect(err).To(MatchError(ContainSubstring("not found")))
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "outside-volume" || this.metadata.name == "outside-volume") && this.metadata.project == "project-a"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"])`))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
 
 	It("deletes an in-project volume by ID", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "delete", "vol-inside")
+		_, err := h.execute("delete", "volume", "vol-inside")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "vol-inside" || this.metadata.name == "vol-inside") && this.metadata.project == "project-a"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["vol-inside"] || this.metadata.name in ["vol-inside"])`))
 		Expect(h.server.deletedIDs).To(ConsistOf("vol-inside"))
 	})
 
 	It("does not delete an out-of-project volume by ID", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "delete", "vol-outside")
+		_, err := h.execute("delete", "volume", "vol-outside")
 		Expect(err).To(MatchError(ContainSubstring("not found")))
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "vol-outside" || this.metadata.name == "vol-outside") && this.metadata.project == "project-a"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["vol-outside"] || this.metadata.name in ["vol-outside"])`))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
 
 	It("uses an explicit project for delete", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("volumes", "delete", "outside-volume", "--project", "project-b")
+		_, err := h.execute("delete", "volume", "outside-volume", "--project", "project-b")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`(this.id == "outside-volume" || this.metadata.name == "outside-volume") && this.metadata.project == "project-b"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-b" && (this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"])`))
 		Expect(h.server.deletedIDs).To(ConsistOf("vol-outside"))
 	})
 
 	It("keeps delete unscoped when no project is selected", func() {
 		h := newProjectHarness("")
-		_, err := h.execute("volumes", "delete", "outside-volume")
+		_, err := h.execute("delete", "volume", "outside-volume")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.server.listFilters).To(ConsistOf(`this.id == "outside-volume" || this.metadata.name == "outside-volume"`))
+		Expect(h.server.listFilters).To(ConsistOf(`this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"]`))
 		Expect(h.server.deletedIDs).To(ConsistOf("vol-outside"))
 	})
 
 	It("does not delete when the service returns a volume outside the selected project", func() {
 		h := newProjectHarness("project-a")
 		h.server.mismatchProject = true
-		_, err := h.execute("volumes", "delete", "inside-volume")
+		_, err := h.execute("delete", "volume", "inside-volume")
 		Expect(err).To(MatchError(ContainSubstring("outside project")))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
@@ -333,7 +336,7 @@ var _ = Describe("volume project context", func() {
 	It("does not delete an ambiguous in-project match", func() {
 		h := newProjectHarness("project-a")
 		h.server.ambiguous = true
-		_, err := h.execute("volumes", "delete", "inside-volume")
+		_, err := h.execute("delete", "volume", "inside-volume")
 		Expect(err).To(MatchError(ContainSubstring("multiple volumes match")))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
@@ -341,7 +344,7 @@ var _ = Describe("volume project context", func() {
 	It("does not delete when volume lookup fails", func() {
 		h := newProjectHarness("project-a")
 		h.server.listErr = errors.New("lookup failed")
-		_, err := h.execute("volumes", "delete", "inside-volume")
+		_, err := h.execute("delete", "volume", "inside-volume")
 		Expect(err).To(MatchError(ContainSubstring("lookup failed")))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})

@@ -11,7 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 language governing permissions and limitations under the License.
 */
 
-package volumes
+package get
 
 import (
 	"bytes"
@@ -31,24 +31,6 @@ func formatVolume(v *publicv1.Volume) string {
 }
 
 var _ = Describe("volumes get", func() {
-	Context("command structure", func() {
-		It("should create command without error", func() {
-			cmd := getCmd()
-			Expect(cmd).NotTo(BeNil())
-			Expect(cmd.Use).To(Equal("get [FLAG...] ID|NAME"))
-		})
-
-		It("should require exactly one argument", func() {
-			cmd := getCmd()
-			Expect(cmd.Args).NotTo(BeNil())
-		})
-
-		It("should have proper short help", func() {
-			cmd := getCmd()
-			Expect(cmd.Short).To(Equal("Get volume details"))
-		})
-	})
-
 	Context("renderVolume", func() {
 		It("should display all fields when set", func() {
 			msg := "Provisioning complete"

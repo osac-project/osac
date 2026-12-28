@@ -88,6 +88,36 @@ To build the `osac` binary:
 $ go build ./cmd/osac
 ```
 
+## Managing volumes with the CLI
+
+After logging in, use the shared CLI verbs to work with block volumes. Replace
+`gold` with an available block storage tier and select the tenant and project
+you want to use.
+
+```bash
+osac create volume --name data --storage-tier gold --size-gib 100 --access-mode RWO
+osac get volumes
+osac get volume data -o yaml
+osac delete volume data
+```
+
+A volume name or ID can be used for get and delete. The `--tenant` and
+`--project` flags override the saved selection for the command. The same
+selection scopes lookups and sets metadata on volumes created with flags.
+
+The `osac volumes` subcommands `list`, `get`, `create` and `delete` still
+work, including the create flags and the previous table, detail and
+confirmation output. Some RPC errors use shared CLI wording. The verb-first
+get uses a table by default, accepts `-o json` or `-o yaml` and exits
+successfully when there are no matches. The old single-volume get still
+reports missing or ambiguous names as errors. The verb-first create uses
+the shared confirmation, which includes the volume name and ID when returned.
+
+When private API types are enabled, the shared get and delete commands
+resolve short names in the private API first. Use `osac.public.v1.Volume`
+in place of `volume` or `volumes` to select the public API explicitly. The
+flag-based create and the four noun-first commands always use the public API.
+
 ## CSP-managed storage backends
 
 Cloud Provider Admins can register a backend with `spec.cspManaged: true` when they manage its

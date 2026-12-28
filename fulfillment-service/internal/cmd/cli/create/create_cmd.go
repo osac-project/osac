@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package create
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(natgateway.Cmd())
 	result.AddCommand(role.Cmd())
 	result.AddCommand(rolebinding.Cmd())
+	result.AddCommand(volumeCmd(false))
 	result.AddCommand(virtualnetwork.Cmd())
 	result.AddCommand(subnet.Cmd())
 	result.AddCommand(secret.Cmd())
@@ -118,6 +120,12 @@ type runnerContext struct {
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
+	return c.runObjects(cmd, func() ([]proto.Message, error) {
+		return c.readObjects(cmd.Context())
+	}, false)
+}
+
+func (c *runnerContext) runObjects(cmd *cobra.Command, load func() ([]proto.Message, error), legacyVolume bool) error {
 	// Get the context:
 	ctx := cmd.Context()
 
@@ -151,36 +159,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create reflection tool: %w", err)
 	}
 
-	// Check the flags:
-	if c.args.file == "" {
-		return fmt.Errorf("it is mandatory to specify the input file with the '--filename' or '-f' options")
-	}
-
-	// Open the input:
-	var reader io.ReadCloser
-	if c.args.file == "-" {
-		reader = os.Stdin
-	} else {
-		reader, err = os.Open(c.args.file)
-		if err != nil {
-			return fmt.Errorf("failed to open the file '%s': %w", c.args.file, err)
-		}
-		defer func() {
-			reader.Close()
-			if err != nil {
-				c.logger.LogAttrs(
-					ctx,
-					slog.LevelError,
-					"Failed to close file",
-					slog.String("file", c.args.file),
-					slog.Any("error", err),
-				)
-			}
-		}()
-	}
-
-	// Convert the input to a list of objects, and then create them:
-	objects, err := c.decodeObjects(reader)
+	objects, err := load()
 	if err != nil {
 		return err
 	}
@@ -230,7 +209,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		objectSingular := objectHelper.Singular()
 		objectId := objectHelper.GetId(object)
 		objectName := objectHelper.GetName(object)
-		if objectName != "" {
+		if legacyVolume {
+			c.console.Infof(ctx, "Created volume '%s'.\n", objectId)
+		} else if objectName != "" {
 			c.console.Infof(
 				ctx,
 				"Created %s with name '%s' and identifier '%s'.\n",
@@ -246,6 +227,38 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+func (c *runnerContext) readObjects(ctx context.Context) ([]proto.Message, error) {
+	// Check the flags:
+	if c.args.file == "" {
+		return nil, fmt.Errorf("it is mandatory to specify the input file with the '--filename' or '-f' options")
+	}
+
+	// Open the input:
+	var reader io.ReadCloser
+	var err error
+	if c.args.file == "-" {
+		reader = os.Stdin
+	} else {
+		reader, err = os.Open(c.args.file)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open the file '%s': %w", c.args.file, err)
+		}
+		defer func() {
+			if err := reader.Close(); err != nil {
+				c.logger.LogAttrs(
+					ctx,
+					slog.LevelError,
+					"Failed to close file",
+					slog.String("file", c.args.file),
+					slog.Any("error", err),
+				)
+			}
+		}()
+	}
+
+	return c.decodeObjects(reader)
 }
 
 // decode reads the given input, which may contain multiple YAML or JSON documents, each of them being a single object

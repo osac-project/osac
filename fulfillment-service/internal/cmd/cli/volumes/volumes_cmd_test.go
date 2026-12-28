@@ -31,7 +31,7 @@ var _ = Describe("volumes command", func() {
 		for _, sub := range cmd.Commands() {
 			names = append(names, sub.Name())
 		}
-		Expect(names).To(ContainElements("list", "get", "create", "delete"))
+		Expect(names).To(ConsistOf("list", "get", "create", "delete"))
 	})
 
 	It("should have proper short help", func() {
@@ -41,9 +41,9 @@ var _ = Describe("volumes command", func() {
 
 	It("should have proper long help with examples", func() {
 		cmd := Cmd()
-		Expect(cmd.Long).To(ContainSubstring("volumes list"))
-		Expect(cmd.Long).To(ContainSubstring("volumes get"))
-		Expect(cmd.Long).To(ContainSubstring("volumes create"))
-		Expect(cmd.Long).To(ContainSubstring("volumes delete"))
+		Expect(cmd.Long).To(ContainSubstring("get volumes"))
+		Expect(cmd.Long).To(ContainSubstring("get volume my-volume"))
+		Expect(cmd.Long).To(ContainSubstring("create volume"))
+		Expect(cmd.Long).To(ContainSubstring("delete volume"))
 	})
 })

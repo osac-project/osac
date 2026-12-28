@@ -11,53 +11,63 @@ Unless required by applicable law or agreed to in writing, software distributed 
 language governing permissions and limitations under the License.
 */
 
-package volumes
+package create
 
 import (
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/proto"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/config"
-	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// createCmd creates the "volumes create" subcommand for creating a new volume with the required
-// storage tier, size, and access mode parameters.
-func createCmd() *cobra.Command {
-	runner := &createRunner{}
+// LegacyVolumeCmd accepts the noun-first spelling of create volume.
+func LegacyVolumeCmd() *cobra.Command {
+	return volumeCmd(true)
+}
+
+func volumeCmd(legacy bool) *cobra.Command {
+	runner := &runnerContext{}
+	input := &volumeInput{}
 	result := &cobra.Command{
-		Use:                   "create",
-		Short:                 createShortHelp,
-		Long:                  createLongHelp,
+		Use:                   "volume",
+		Aliases:               []string{"volumes", string(proto.MessageName((*publicv1.Volume)(nil)))},
+		Short:                 createVolumeShortHelp,
+		Long:                  createVolumeLongHelp,
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
-		RunE:                  runner.run,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runner.runObjects(cmd, input.objects, legacy)
+		},
+	}
+	if legacy {
+		result.Use = "create"
+		result.Aliases = nil
 	}
 	flags := result.Flags()
 	flags.StringVarP(
-		&runner.name,
+		&input.name,
 		"name",
 		"n",
 		"",
 		createNameFlagHelp,
 	)
 	flags.StringVar(
-		&runner.storageTier,
+		&input.storageTier,
 		"storage-tier",
 		"",
 		createStorageTierFlagHelp,
 	)
 	flags.Int64Var(
-		&runner.sizeGib,
+		&input.sizeGib,
 		"size-gib",
 		0,
 		createSizeGibFlagHelp,
 	)
 	flags.StringVar(
-		&runner.accessMode,
+		&input.accessMode,
 		"access-mode",
 		"ReadWriteOnce",
 		createAccessModeFlagHelp,
@@ -65,80 +75,37 @@ func createCmd() *cobra.Command {
 	return result
 }
 
-type createRunner struct {
-	console     *terminal.Console
+type volumeInput struct {
 	name        string
 	storageTier string
 	sizeGib     int64
 	accessMode  string
 }
 
-func (c *createRunner) run(cmd *cobra.Command, args []string) (err error) {
-	ctx := cmd.Context()
-
-	c.console = terminal.ConsoleFromContext(ctx)
-
-	cfg := config.SettingsFromContext(ctx)
-	if !cfg.Armed() {
-		return fmt.Errorf("there is no configuration, run the 'login' command")
-	}
-
-	// Validate required fields:
+func (c *volumeInput) objects() ([]proto.Message, error) {
 	if c.name == "" {
-		return fmt.Errorf("name is required")
+		return nil, fmt.Errorf("name is required")
 	}
 	if c.storageTier == "" {
-		return fmt.Errorf("storage-tier is required")
+		return nil, fmt.Errorf("storage-tier is required")
 	}
 	if c.sizeGib <= 0 {
-		return fmt.Errorf("size-gib must be greater than zero")
+		return nil, fmt.Errorf("size-gib must be greater than zero")
 	}
 
-	// Parse access mode:
 	accessMode, err := parseAccessMode(c.accessMode)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	conn, err := cfg.Connect(ctx, cmd.Flags())
-	if err != nil {
-		return fmt.Errorf("failed to create gRPC connection: %w", err)
-	}
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("failed to close gRPC connection: %w", closeErr)
-		}
-	}()
-
-	client := publicv1.NewVolumesClient(conn)
-
-	// Build metadata:
-	metadataBuilder := publicv1.Metadata_builder{
-		Name:    c.name,
-		Tenant:  config.TenantFromContext(ctx),
-		Project: config.ProjectFromContext(ctx),
-	}
-
-	// Build volume:
 	volume := publicv1.Volume_builder{
-		Metadata: metadataBuilder.Build(),
+		Metadata: publicv1.Metadata_builder{Name: c.name}.Build(),
 		Spec: publicv1.VolumeSpec_builder{
 			StorageTier: c.storageTier,
 			SizeGib:     c.sizeGib,
 			AccessMode:  accessMode,
 		}.Build(),
 	}.Build()
-
-	response, err := client.Create(ctx, publicv1.VolumesCreateRequest_builder{
-		Object: volume,
-	}.Build())
-	if err != nil {
-		return fmt.Errorf("failed to create volume: %w", err)
-	}
-
-	c.console.Infof(ctx, "Created volume '%s'.\n", response.GetObject().GetId())
-
-	return nil
+	return []proto.Message{volume}, nil
 }
 
 // parseAccessMode converts a user-friendly access mode name to its proto enum value.
@@ -166,18 +133,18 @@ func parseAccessMode(value string) (publicv1.VolumeAccessMode, error) {
 	}
 }
 
-const createShortHelp = `Create a volume`
+const createVolumeShortHelp = `Create a volume`
 
-const createLongHelp = `
+const createVolumeLongHelp = `
 Create a standalone volume.
 
 A volume represents block storage provisioned on a backend storage array through the OSAC storage
-control plane. Volumes are scoped to the current tenant.
+control plane. Volumes use the selected tenant and project.
 
 To create a volume:
 
 {{ bt 3 }}shell
-{{ binary }} volumes create \
+{{ binary }} create volume \
   --name my-volume \
   --storage-tier gold \
   --size-gib 100 \

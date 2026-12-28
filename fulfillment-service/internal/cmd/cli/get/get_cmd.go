@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/externalippool"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/storagetier"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/token"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
@@ -94,7 +96,8 @@ func Cmd() *cobra.Command {
 }
 
 type runnerContext struct {
-	args struct {
+	legacyVolume bool
+	args         struct {
 		format string
 		filter string
 		watch  bool
@@ -187,9 +190,17 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Get the objects:
 	keys := args[1:]
+	publicVolume := c.objectHelper.FullName() == lookup.PublicVolumeType
+	if publicVolume && slices.Contains(keys, "") {
+		return fmt.Errorf("volume name or ID must not be empty")
+	}
 	objects, err := c.fetchObjects(ctx, keys)
 	if err != nil {
 		return err
+	}
+
+	if publicVolume && c.args.format == outputFormatTable && (c.legacyVolume || len(objects) > 0) {
+		return c.renderVolumes(ctx, keys, objects)
 	}
 
 	// Render the items:
@@ -241,7 +252,9 @@ func (c *runnerContext) getByKeys(ctx context.Context, keys []string) ([]proto.M
 }
 
 func (c *runnerContext) list(ctx context.Context, keys []string) (results []proto.Message, err error) {
-	var options reflection.ListOptions
+	options := reflection.ListOptions{
+		AllPages: c.objectHelper.FullName() == lookup.PublicVolumeType,
+	}
 
 	// If keys (identifiers or names) were provided, build a CEL filter to match them.
 	if len(keys) > 0 {
@@ -376,6 +389,15 @@ To retrieve a specific cluster by name:
 {{ bt 3 }}shell
 {{ binary }} get cluster my-cluster
 {{ bt 3 }}
+
+To list volumes or retrieve a specific volume by name or ID:
+
+{{ bt 3 }}shell
+{{ binary }} get volumes
+{{ binary }} get volume my-volume -o yaml
+{{ bt 3 }}
+
+When private API types are enabled, use {{ bt }}osac.public.v1.Volume{{ bt }} as the object type to select the public API.
 
 Multiple identifiers or names can be specified at once:
 

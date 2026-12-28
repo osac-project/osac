@@ -15,51 +15,55 @@ package volumes
 
 import (
 	"github.com/spf13/cobra"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/delete"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get"
 )
 
-// Cmd creates the top-level volumes command with list, get, create, and delete subcommands.
+// Cmd maps the legacy Volume spellings to the shared verbs.
 func Cmd() *cobra.Command {
 	result := &cobra.Command{
-		Use:   "volumes",
-		Short: shortHelp,
-		Long:  longHelp,
+		Use:    "volumes",
+		Short:  shortHelp,
+		Long:   longHelp,
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
-	result.AddCommand(listCmd())
-	result.AddCommand(getCmd())
-	result.AddCommand(createCmd())
-	result.AddCommand(deleteCmd())
+	result.AddCommand(get.LegacyVolumeCommands()...)
+	result.AddCommand(create.LegacyVolumeCmd(), delete.LegacyVolumeCmd())
 	return result
 }
 
 const shortHelp = `Manage volumes`
 
 const longHelp = `
-Manage standalone block storage volumes.
-
-Volumes are tenant-scoped resources that represent storage provisioned on a backend storage array
-through the OSAC storage control plane. This command provides CRUD operations on volumes.
+Use the verb-first commands to manage standalone block storage volumes.
 
 To list all volumes:
 
 {{ bt 3 }}shell
-{{ binary }} volumes list
+{{ binary }} get volumes
 {{ bt 3 }}
 
 To get details of a specific volume:
 
 {{ bt 3 }}shell
-{{ binary }} volumes get my-volume
+{{ binary }} get volume my-volume -o yaml
 {{ bt 3 }}
 
 To create a new volume:
 
 {{ bt 3 }}shell
-{{ binary }} volumes create --name my-volume --storage-tier gold --size-gib 100
+{{ binary }} create volume --name my-volume --storage-tier gold --size-gib 100
 {{ bt 3 }}
 
 To delete a volume:
 
 {{ bt 3 }}shell
-{{ binary }} volumes delete my-volume
+{{ binary }} delete volume my-volume
 {{ bt 3 }}
 `

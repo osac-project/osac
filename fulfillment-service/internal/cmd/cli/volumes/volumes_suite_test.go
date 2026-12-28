@@ -14,27 +14,13 @@ language governing permissions and limitations under the License.
 package volumes
 
 import (
-	"log/slog"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
-
-	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 )
 
 func TestVolumes(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Volumes Suite")
 }
-
-var logger *slog.Logger
-
-var _ = BeforeSuite(func() {
-	var err error
-	logger, err = logging.NewLogger().
-		SetLevel(slog.LevelDebug.String()).
-		SetWriter(GinkgoWriter).
-		Build()
-	Expect(err).ToNot(HaveOccurred())
-})

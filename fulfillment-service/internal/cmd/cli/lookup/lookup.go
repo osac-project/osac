@@ -22,6 +22,9 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 )
 
+// PublicVolumeType identifies the tenant-facing Volume resource.
+const PublicVolumeType = "osac.public.v1.Volume"
+
 // ListFunc fetches up to limit objects matching the given CEL filter.
 type ListFunc[T any] func(filter string, limit int32) ([]T, error)
 

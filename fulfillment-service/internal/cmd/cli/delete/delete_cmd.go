@@ -18,6 +18,7 @@ import (
 	"embed"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/exit"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -48,6 +50,20 @@ func Cmd() *cobra.Command {
 		ValidArgsFunction:     completeObjectTypes,
 	}
 	return result
+}
+
+// LegacyVolumeCmd accepts the noun-first spelling of delete volume.
+func LegacyVolumeCmd() *cobra.Command {
+	runner := &runnerContext{}
+	return &cobra.Command{
+		Use:                   "delete [FLAG...] ID|NAME",
+		DisableFlagsInUseLine: true,
+		Short:                 "Delete a volume",
+		Args:                  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runner.run(cmd, append([]string{lookup.PublicVolumeType}, args...))
+		},
+	}
 }
 
 type runnerContext struct {
@@ -123,8 +139,17 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Find all objects matching the provided references using a single list operation:
+	publicVolume := c.helper.FullName() == lookup.PublicVolumeType
+	kind := args[0]
+	if publicVolume {
+		kind = c.helper.Singular()
+	}
+
+	// Find all objects matching the provided references:
 	refs := args[1:]
+	if publicVolume && slices.Contains(refs, "") {
+		return fmt.Errorf("volume name or ID must not be empty")
+	}
 	matches, err := c.findMatches(ctx, refs)
 	if err != nil {
 		return err
@@ -137,6 +162,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		matches := matches[ref]
 		switch len(matches) {
 		case 0:
+			if publicVolume {
+				return &lookup.ErrNotFound{Ref: ref, Kind: kind}
+			}
 			c.console.Render(ctx, "no_matches.txt", map[string]any{
 				"Object": c.helper.Singular(),
 				"Ref":    ref,
@@ -145,6 +173,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		case 1:
 			objects = append(objects, matches[0])
 		default:
+			if publicVolume {
+				return &lookup.ErrAmbiguous{Ref: ref, Kind: kind}
+			}
 			c.console.Render(ctx, "multiple_matches.txt", map[string]any{
 				"Matches": matches,
 				"Object":  c.helper.Singular(),
@@ -161,24 +192,27 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		id := c.helper.GetId(object)
 		err = c.helper.Delete(ctx, id)
 		if err != nil {
+			if publicVolume && len(objects) == 1 {
+				return fmt.Errorf("failed to delete volume: %w", err)
+			}
 			hadErrors = true
 			status, ok := grpcstatus.FromError(err)
 			if ok && status.Code() == grpccodes.NotFound {
 				c.console.Errorf(
 					ctx,
 					"Can't delete %s '%s' because it doesn't exist.\n",
-					args[0], id,
+					kind, id,
 				)
 			} else {
 				c.console.Errorf(
 					ctx,
 					"Failed to delete %s '%s': %v\n",
-					args[0], id, err,
+					kind, id, err,
 				)
 			}
 			continue
 		}
-		c.console.Infof(ctx, "Deleted %s '%s'.\n", args[0], id)
+		c.console.Infof(ctx, "Deleted %s '%s'.\n", kind, id)
 	}
 	if hadErrors {
 		return exit.Error(1)
@@ -187,9 +221,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// findMatches finds all objects matching the provided references using a single list operation. It builds a filter that
-// matches all the provided references at once and returns a map where the key is the reference and the value is the
-// list of matching objectx.
+// findMatches returns the objects matching each reference using a single filter.
 func (c *runnerContext) findMatches(ctx context.Context, refs []string) (result map[string][]proto.Message, err error) {
 	// Build a filter that matches all references:
 	quoted := make([]string, len(refs))
@@ -200,8 +232,10 @@ func (c *runnerContext) findMatches(ctx context.Context, refs []string) (result 
 	filter := fmt.Sprintf(`this.id in [%[1]s] || this.metadata.name in [%[1]s]`, list)
 
 	// Find all objects matching any of the references:
+	publicVolume := c.helper.FullName() == lookup.PublicVolumeType
 	response, err := c.helper.List(ctx, reflection.ListOptions{
-		Filter: filter,
+		Filter:   filter,
+		AllPages: publicVolume,
 	})
 	if err != nil {
 		err = fmt.Errorf("failed to find objects of type '%s': %w", c.helper, err)
@@ -210,8 +244,12 @@ func (c *runnerContext) findMatches(ctx context.Context, refs []string) (result 
 
 	// Build a map where the key is the reference and the value is the list of matching objects:
 	result = map[string][]proto.Message{}
+	project := config.ProjectFromContext(ctx)
 	for _, object := range response.Items {
 		id := c.helper.GetId(object)
+		if publicVolume && project != "" && c.helper.GetProject(object) != project {
+			return nil, fmt.Errorf("volume %q is outside project %q", id, project)
+		}
 		name := c.helper.GetName(object)
 		for _, ref := range refs {
 			if id == ref || name == ref {
@@ -247,6 +285,14 @@ To delete a single cluster:
 {{ bt 3 }}shell
 {{ binary }} delete clusters my-cluster
 {{ bt 3 }}
+
+To delete a volume by name or ID:
+
+{{ bt 3 }}shell
+{{ binary }} delete volume my-volume
+{{ bt 3 }}
+
+When private API types are enabled, use {{ bt }}osac.public.v1.Volume{{ bt }} as the object type to select the public API.
 
 Multiple objects can be deleted at once:
 

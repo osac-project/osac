@@ -11,7 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 language governing permissions and limitations under the License.
 */
 
-package volumes
+package create
 
 import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -20,44 +20,44 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("volumes create", func() {
+var _ = Describe("create volume", func() {
 	Context("command structure", func() {
 		It("should create command without error", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			Expect(cmd).NotTo(BeNil())
-			Expect(cmd.Use).To(Equal("create"))
+			Expect(cmd.Use).To(Equal("volume"))
 		})
 
 		It("should accept no arguments", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			Expect(cmd.Args).NotTo(BeNil())
 		})
 	})
 
 	Context("flag registration", func() {
 		It("should register --name flag", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			flag := cmd.Flags().Lookup("name")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("NAME"))
 		})
 
 		It("should register --storage-tier flag", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			flag := cmd.Flags().Lookup("storage-tier")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("TIER"))
 		})
 
 		It("should register --size-gib flag", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			flag := cmd.Flags().Lookup("size-gib")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("SIZE"))
 		})
 
 		It("should register --access-mode flag", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			flag := cmd.Flags().Lookup("access-mode")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("MODE"))
@@ -67,12 +67,12 @@ var _ = Describe("volumes create", func() {
 
 	Context("help text", func() {
 		It("should have proper short help", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			Expect(cmd.Short).To(Equal("Create a volume"))
 		})
 
 		It("should have proper long help with examples", func() {
-			cmd := createCmd()
+			cmd := volumeCmd(false)
 			Expect(cmd.Long).To(ContainSubstring("Create a standalone volume."))
 			Expect(cmd.Long).To(ContainSubstring("--name"))
 			Expect(cmd.Long).To(ContainSubstring("--storage-tier"))

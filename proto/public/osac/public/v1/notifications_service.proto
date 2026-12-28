@@ -127,9 +127,17 @@ service Notifications {
   // filter, the masked change applies to every matching notification.
   rpc Update(NotificationsUpdateRequest) returns (NotificationsUpdateResponse) {
     option (google.api.http) = {
+      // The member path is the single-object form.
       patch: "/api/fulfillment/v1/notifications/{object.id}"
       body: "object"
       response_body: "object"
+      // The collection path is the bulk form: the body carries the filter, the
+      // mask and the change, and the response reports the updated `count`
+      // instead of an object.
+      additional_bindings {
+        patch: "/api/fulfillment/v1/notifications"
+        body: "*"
+      }
     };
   }
 
@@ -137,6 +145,15 @@ service Notifications {
   // filter, every matching notification within the caller's visibility is
   // deleted in one call.
   rpc Delete(NotificationsDeleteRequest) returns (NotificationsDeleteResponse) {
-    option (google.api.http) = {delete: "/api/fulfillment/v1/notifications/{id}"};
+    option (google.api.http) = {
+      // The member path is the single-object form.
+      delete: "/api/fulfillment/v1/notifications/{id}"
+      // The collection path is the bulk form: the `filter` query parameter
+      // selects what to delete, the way List carries its filter, and the
+      // response reports the deleted `count`.
+      additional_bindings {
+        delete: "/api/fulfillment/v1/notifications"
+      }
+    };
   }
 }

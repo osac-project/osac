@@ -72,6 +72,19 @@ deleted. Rows outside the caller's visibility are neither counted nor touched.
 Without a filter, `Update` and `Delete` behave exactly as before: one object
 by `id`, `lock` honored, the updated object returned.
 
+REST callers reach the bulk forms through the collection paths, the same
+`/api/fulfillment/v1/notifications` that `List` reads. The single-object
+bindings stay on the member paths, `/api/fulfillment/v1/notifications/{id}`:
+
+- Bulk update: `PATCH /api/fulfillment/v1/notifications` with the whole
+  request in the body — `filter`, `updateMask`, and the change — and the
+  response reports `count` and carries no object.
+- Bulk delete: `DELETE /api/fulfillment/v1/notifications?filter=...` with
+  the filter as a query parameter, the way `List` carries its filter, and
+  the response reports `count`.
+
+The private API mirrors both under `/api/private/v1/notifications`.
+
 ## Who gets what
 
 Producers decide recipients. Nobody configures their way into an inbox.

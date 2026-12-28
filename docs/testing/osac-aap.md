@@ -139,9 +139,9 @@ and this AAP consumer read the same files. The AAP contract runs the generic
 playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
 SecurityGroup and FabricDomain shapes remain unbound.
-The `primary`, `secondary` and `static` input variants carry `vm_services` and
-are read only by AAP until the operator sends the key
-([OSAC-8999](https://redhat.atlassian.net/browse/OSAC-8999)).
+The `secondary` and `static` input variants are the operator's Fabric launches
+for a secondary-role VirtualNetwork and its DHCP and static Subnets. No golden
+binds the `openperouter_evpn` inputs.
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins

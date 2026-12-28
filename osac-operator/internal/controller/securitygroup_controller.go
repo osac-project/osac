@@ -125,17 +125,21 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		networktask.SetProvisioningDisabled(sg, networktask.CreateSecurityGroup)
 		return ctrl.Result{}, store()
 	}
+	vars, err := r.launchVars(ctx, sg, input)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	ready := meta.FindStatusCondition(sg.Status.Conditions, v1alpha1.NetworkConditionReady)
 	updating := ready != nil && ready.Reason == v1alpha1.ReasonUpdating
 	out, done, err := runTasks(ctx, r.Engine, sg,
 		func() (networktask.Request, bool) {
-			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerFabric, input)
+			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerFabric, vars)
 			req.BeforeLaunch = store
 			// A standalone NetworkClass runs only the Kubernetes create.
 			return req, hasFabric(sg)
 		},
 		func() (networktask.Request, bool) {
-			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, input)
+			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, vars)
 			// The Fabric create stores the input before the first status write.
 			// A standalone NetworkClass runs no Fabric create, so this one does.
 			if !hasFabric(sg) {
@@ -166,6 +170,20 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		reportOutcome(sg, out)
 	}
 	return outcomeResult(out), nil
+}
+
+// launchVars adds vm_services to the input when the group has a Kubernetes
+// Manager. The VirtualNetwork has the interface role; its delete waits for the
+// group, so only a VirtualNetwork removed by hand leaves the key out.
+func (r *SecurityGroupReconciler) launchVars(ctx context.Context, sg *v1alpha1.SecurityGroup, input map[string]any) (map[string]any, error) {
+	if !hasKubernetes(sg) {
+		return input, nil
+	}
+	vn, err := findVirtualNetwork(ctx, r.Client, sg.Namespace, sg.Spec.VirtualNetwork)
+	if err != nil || vn == nil {
+		return input, err
+	}
+	return withVMServices(sg, input, virtualNetworkVMServices(vn)), nil
 }
 
 func updatingMessage(out networktask.Outcome) string {
@@ -228,15 +246,18 @@ func (r *SecurityGroupReconciler) remove(ctx context.Context, sg *v1alpha1.Secur
 			return false, waitResult(), err
 		}
 	}
-	input := cleanupInput(sg)
+	vars, err := r.launchVars(ctx, sg, cleanupInput(sg))
+	if err != nil {
+		return false, ctrl.Result{}, err
+	}
 	return runCleanup(ctx, r.Engine, sg, kindSecurityGroup,
 		cleanupTask{create: networktask.CreateSecurityGroup, manager: v1alpha1.NetworkJobManagerKubernetes,
 			request: func() networktask.Request {
-				return taskRequest(sg, kindSecurityGroup, networktask.DeleteSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, input)
+				return taskRequest(sg, kindSecurityGroup, networktask.DeleteSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, vars)
 			}},
 		cleanupTask{create: networktask.CreateSecurityGroup, manager: v1alpha1.NetworkJobManagerFabric,
 			request: func() networktask.Request {
-				return taskRequest(sg, kindSecurityGroup, networktask.DeleteSecurityGroup, v1alpha1.NetworkJobManagerFabric, input)
+				return taskRequest(sg, kindSecurityGroup, networktask.DeleteSecurityGroup, v1alpha1.NetworkJobManagerFabric, vars)
 			}},
 	)
 }

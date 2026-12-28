@@ -123,12 +123,29 @@ func LoadInput(obj v1alpha1.NetworkInputObject) (map[string]any, error) {
 }
 
 // WithLaunchKeys returns a copy of input with keys added at launch (for
-// example network_type and network_segment, which are never stored).
+// example vm_services, network_type and network_segment, which are never stored).
 func WithLaunchKeys(input map[string]any, keys map[string]any) map[string]any {
 	out := make(map[string]any)
 	maps.Copy(out, input)
 	maps.Copy(out, keys)
 	return out
+}
+
+// WithResourceStatus returns a copy of input whose resource snapshot carries
+// status, or input itself when status is empty. The stored input is not changed.
+func WithResourceStatus(input map[string]any, status map[string]any) map[string]any {
+	resource, ok := input["resource"].(map[string]any)
+	if !ok || len(status) == 0 {
+		return input
+	}
+	return WithLaunchKeys(input, map[string]any{
+		"resource": WithLaunchKeys(resource, map[string]any{"status": status}),
+	})
+}
+
+// VMServicesVars is the snake_case vm_services launch key (contract §4.5).
+func VMServicesVars(services *v1alpha1.VMServices) map[string]any {
+	return map[string]any{"dhcp": string(services.DHCP), "default_route": services.DefaultRoute}
 }
 
 // SegmentVars is the snake_case network_segment launch key.

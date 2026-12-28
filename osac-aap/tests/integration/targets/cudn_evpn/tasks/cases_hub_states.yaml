@@ -72,8 +72,7 @@
     sft_expect: success
     ce_task: create_virtual_network
     ce_vn_id: "{{ ce_id.vn_h }}"
-    # The operator sends no vm_services yet (OSAC-8999).
-    sft_job: "{{ ce_vn_job | dict2items | rejectattr('key', 'equalto', 'vm_services') | items2dict }}"
+    sft_job: "{{ ce_vn_job }}"
 - name: Hub states - read the namespace
   ansible.builtin.include_tasks: read.yaml
   vars: {ce_api: v1, ce_kind: Namespace, ce_name: "{{ ce_hub_h }}"}
@@ -303,8 +302,7 @@
     ce_task: create_subnet
     ce_vn_id: "{{ ce_id.vn_h }}"
     ce_subnet_id: "{{ ce_id.s_h }}"
-    # The operator sends no vm_services yet (OSAC-8999).
-    sft_job: "{{ ce_subnet_job | dict2items | rejectattr('key', 'equalto', 'vm_services') | items2dict }}"
+    sft_job: "{{ ce_subnet_job }}"
 - name: Hub states - read the hub network again
   ansible.builtin.include_tasks: read.yaml
   vars: {ce_api: k8s.ovn.org/v1, ce_kind: ClusterUserDefinedNetwork, ce_name: "{{ ce_hub_h }}"}

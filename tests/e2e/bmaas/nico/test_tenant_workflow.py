@@ -7,6 +7,7 @@ import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -42,6 +43,7 @@ class Request:
     api: GRPCClient
     marker: str
     key: str
+    identity_file: Path
 
 
 @dataclass(frozen=True)
@@ -146,8 +148,10 @@ def provision(
         allocation = provider.allocation(host, uid, offering)
         address = get_ssh_host(host, parse_ssh_hosts(env("OSAC_BMH_SSH_HOSTS")))
         guests.append({"name": cr, "ssh_host": address})
-        verify_guest(address, identity, tenant.marker)
-        yield Host(tenant, identity, allocation, address)
+        with pytest.MonkeyPatch.context() as login:
+            login.setenv("OSAC_BMI_SSH_IDENTITY", str(tenant.identity_file))
+            verify_guest(address, identity, tenant.marker)
+            yield Host(tenant, identity, allocation, address)
     finally:
         tenant.api.delete_baremetal_instance(bmi_id=identity)
         if cr:
@@ -170,7 +174,7 @@ def _isolation(tenant: Request, other: Host, offering: Offering) -> None:
         with pytest.raises(subprocess.CalledProcessError) as denied:
             action()
         assert any(grpc_status(denied.value, code) for code in ("NotFound", "PermissionDenied"))
-    foreign = Request(api, unique_name("foreign-key"), other.request.key)
+    foreign = Request(api, unique_name("foreign-key"), other.request.key, other.request.identity_file)
     try:
         unexpected = _request(foreign, offering, override=False)
     except subprocess.CalledProcessError as exc:
@@ -215,7 +219,7 @@ def test_nico_tenant_workflow(
     jwt_grpc_tenant2_admin: GRPCClient,
     jwt_cli_user: OsacCLI,
     jwt_cli_tenant2_admin: OsacCLI,
-    guest_key: str,
+    guest_keys: tuple[Path, Path],
 ) -> None:
     provider = Provider(nico_site)
     guests: list[dict[str, str]] = []
@@ -223,9 +227,11 @@ def test_nico_tenant_workflow(
         register_guest_snapshot("nico", lambda: guests)
         cleanup.callback(unregister_guest_snapshot, "nico")
         tenants = []
-        for api, cli in ((jwt_grpc_tenant1, jwt_cli_user), (jwt_grpc_tenant2_admin, jwt_cli_tenant2_admin)):
-            key = cleanup.enter_context(registered_ssh_key_secret(cli, guest_key, unique_name("nico-key"), grpc=api))
-            tenants.append(Request(api, unique_name("nico-host"), key))
+        clients = ((jwt_grpc_tenant1, jwt_cli_user), (jwt_grpc_tenant2_admin, jwt_cli_tenant2_admin))
+        for (api, cli), identity_file in zip(clients, guest_keys, strict=True):
+            public_key = identity_file.with_suffix(".pub").read_text().strip()
+            key = cleanup.enter_context(registered_ssh_key_secret(cli, public_key, unique_name("nico-key"), grpc=api))
+            tenants.append(Request(api, unique_name("nico-host"), key, identity_file))
         first, second = tenants
         with provision(second, offering, provider, k8s_hub_client, guests) as survivor:
             with provision(first, offering, provider, k8s_hub_client, guests) as subject:

@@ -89,11 +89,11 @@ def offering(nico_site: Site, private_grpc: GRPCClient, bmi_template: str) -> It
 
 
 @pytest.fixture
-def guest_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def guest_keys(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Path, Path]]:
     monkeypatch.delenv("OSAC_BMI_SSH_PASSWORD", raising=False)
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
     with TemporaryDirectory() as directory:
-        key = Path(directory) / "guest"
-        run("ssh-keygen", "-q", "-t", "ed25519", "-f", str(key), "-N", "")
-        monkeypatch.setenv("OSAC_BMI_SSH_IDENTITY", str(key))
-        yield key.with_suffix(".pub").read_text().strip()
+        keys = (Path(directory) / "tenant-one", Path(directory) / "tenant-two")
+        for key in keys:
+            run("ssh-keygen", "-q", "-t", "ed25519", "-f", str(key), "-N", "")
+        yield keys

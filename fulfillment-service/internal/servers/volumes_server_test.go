@@ -752,33 +752,61 @@ var _ = Describe("Public volumes server", func() {
 		)
 
 		// TC-D3b: A delete that was already accepted is idempotent: a retry during the
-		// cleanup window returns OK instead of FailedPrecondition.
-		It("Returns OK for a delete that was already accepted", func() {
-			created := createVolumeViaPublic("pub-vol-delete-accepted")
+		// owner's cleanup window returns OK instead of FailedPrecondition. The volume
+		// carries an owner, so a retry that wrongly ran the guard would be rejected:
+		// the spec protects the accepted-delete exception, not just the happy path.
+		DescribeTable("Returns OK for a delete that was already accepted",
+			func(name string, owner *privatev1.VolumeSpec) {
+				// The owner is system-managed, so the record is seeded through the DAO
+				// the way the CSI driver or disk registration would.
+				volumes := fixtureDAO[*privatev1.Volume]()
+				created, err := volumes.Create().SetObject(privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Tenant: testTenant, Name: name,
+					}.Build(),
+					Spec: owner,
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				volumeID := created.GetObject().GetId()
 
-			// Give the volume a finalizer, then accept its deletion the way the owner's
-			// cleanup does: the record stays soft-deleted while cleanup is in flight.
-			volumes := fixtureDAO[*privatev1.Volume]()
-			stored, err := volumes.Get().SetId(created.GetId()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			stored.GetObject().GetMetadata().SetFinalizers([]string{"test-cleanup"})
-			_, err = volumes.Update().SetObject(stored.GetObject()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			accepted, err := volumes.Delete().SetId(created.GetId()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			acceptedTs := accepted.GetObject().GetMetadata().GetDeletionTimestamp()
-			Expect(acceptedTs).ToNot(BeNil())
+				// Give the volume a finalizer, then accept its deletion the way the
+				// owner's cleanup does: the record stays soft-deleted while cleanup
+				// is in flight.
+				stored, getErr := volumes.Get().SetId(volumeID).Do(ctx)
+				Expect(getErr).ToNot(HaveOccurred())
+				stored.GetObject().GetMetadata().SetFinalizers([]string{"test-cleanup"})
+				_, err = volumes.Update().SetObject(stored.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				accepted, err := volumes.Delete().SetId(volumeID).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				acceptedTs := accepted.GetObject().GetMetadata().GetDeletionTimestamp()
+				Expect(acceptedTs).ToNot(BeNil())
 
-			// The public retry runs no guard, stamps no new deletion time and returns
-			// the stored object unchanged.
-			response, delErr := server.Delete(ctx, publicv1.VolumesDeleteRequest_builder{
-				Id: created.GetId(),
-			}.Build())
-			Expect(delErr).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetId()).To(Equal(created.GetId()))
-			Expect(response.GetObject().GetMetadata().GetDeletionTimestamp().AsTime()).
-				To(Equal(acceptedTs.AsTime()))
-		})
+				// The public retry runs no guard, stamps no new deletion time and
+				// returns the stored object unchanged.
+				response, delErr := server.Delete(ctx, publicv1.VolumesDeleteRequest_builder{
+					Id: volumeID,
+				}.Build())
+				Expect(delErr).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetId()).To(Equal(volumeID))
+				Expect(response.GetObject().GetMetadata().GetDeletionTimestamp().AsTime()).
+					To(Equal(acceptedTs.AsTime()))
+			},
+			Entry("compute instance owner", "pub-vol-delete-accepted-ci",
+				privatev1.VolumeSpec_builder{
+					StorageTier:     "standard-block",
+					SizeGib:         10,
+					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-owner-1"}.Build(),
+				}.Build()),
+			Entry("cluster owner", "pub-vol-delete-accepted-cluster",
+				privatev1.VolumeSpec_builder{
+					StorageTier: "standard-block",
+					SizeGib:     10,
+					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					Cluster:     privatev1.ClusterLocalReference_builder{Id: "cluster-owner-1"}.Build(),
+				}.Build()),
+		)
 	})
 
 	// Guards the private→public field-hiding contract at the schema level.

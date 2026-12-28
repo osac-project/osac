@@ -33,13 +33,10 @@ logger = logging.getLogger(__name__)
 # print nothing until they finish or time out.
 _PROGRESS_LOG_INTERVAL_S = 30
 
-# Attempt budget for grpcurl reflection failures before the requested RPC.
-_TRANSIENT_GRPC_MAX_ATTEMPTS: int = 3
-_TRANSIENT_GRPC_RETRY_DELAY_S: float = 2.0
-
+# Attempt budget for failures before the request is sent: an unavailable grpcurl descriptor, or a failed host lookup.
 # The lab host's resolver restarts when another job on the host adds or removes a cluster.
-_LOOKUP_MAX_ATTEMPTS: int = 5
-_LOOKUP_RETRY_DELAY_S: float = 1.0
+_TRANSIENT_MAX_ATTEMPTS: int = 5
+_TRANSIENT_RETRY_DELAY_S: float = 1.0
 _CURL_COULD_NOT_RESOLVE_HOST: int = 6
 
 
@@ -153,31 +150,24 @@ def run(*args: str, timeout: int = 300) -> str:
     __tracebackhide__ = True
     # The raw subprocess exceptions carry the unsanitized command
     # line, so they are never chained.
-    # Each kind of failure has its own number of attempts.
-    descriptor_failures = 0
-    lookup_failures = 0
-    while True:
+    for attempt in range(_TRANSIENT_MAX_ATTEMPTS):
         try:
             result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=True)
             return result.stdout.strip()
         except subprocess.CalledProcessError as exc:
-            if descriptor_failures < _TRANSIENT_GRPC_MAX_ATTEMPTS - 1 and _is_grpcurl_reflection_unavailable(args, exc):
-                descriptor_failures += 1
+            transient = _is_grpcurl_reflection_unavailable(args, exc) or _is_lookup_failure(args, exc)
+            if transient and attempt < _TRANSIENT_MAX_ATTEMPTS - 1:
                 logger.warning(
-                    "Transient grpcurl descriptor lookup failure (attempt %d/%d), retrying...",
-                    descriptor_failures,
-                    _TRANSIENT_GRPC_MAX_ATTEMPTS,
+                    "Transient descriptor or host lookup failure (attempt %d/%d), retrying...",
+                    attempt + 1,
+                    _TRANSIENT_MAX_ATTEMPTS,
                 )
-                time.sleep(_TRANSIENT_GRPC_RETRY_DELAY_S)
-                continue
-            if lookup_failures < _LOOKUP_MAX_ATTEMPTS - 1 and _is_lookup_failure(args, exc):
-                lookup_failures += 1
-                logger.warning("Host lookup failed (attempt %d/%d), retrying...", lookup_failures, _LOOKUP_MAX_ATTEMPTS)
-                time.sleep(_LOOKUP_RETRY_DELAY_S)
+                time.sleep(_TRANSIENT_RETRY_DELAY_S)
                 continue
             raise CommandFailed(exc.returncode, args, exc.stdout, exc.stderr) from None
         except subprocess.TimeoutExpired as exc:
             raise CommandTimedOut(args, exc.timeout, exc.stdout, exc.stderr) from None
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def run_unchecked(*args: str, timeout: int = 300, include_stderr: bool = False) -> tuple[str, int]:

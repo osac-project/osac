@@ -349,6 +349,19 @@ message ComputeInstanceStatus {
     },
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
   ];
+
+  // Create-time DiskImage pull-secret selection. The platform uses this
+  // private reference for the initial image pull; later DiskImage edits do
+  // not change it.
+  SecretReference disk_image_pull_secret = 17 [(cleanapi.field).private = true];
+
+  // Records that the create-time DiskImage pull-secret choice was retained.
+  // An empty reference with this flag set is an explicit public-image choice.
+  bool disk_image_pull_secret_selection_recorded = 18 [(cleanapi.field).private = true];
+
+  // True while the platform still needs to copy disk_image_pull_secret to the
+  // target cluster. Private PullSecretReady feedback clears this flag.
+  bool pull_secret_copy_needed = 19 [(cleanapi.field).private = true];
 }
 
 // Addresses for one guest-facing VM interface.

@@ -369,6 +369,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 	warnings = append(warnings, diskImageWarnings...)
+	recordDiskImagePullSecretSelection(candidate, diskImage)
 	if err = validateBootVolumeSize(diskImage, spec.GetBootDisk().GetSizeGib()); err != nil {
 		return
 	}
@@ -385,6 +386,31 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 	}
 	err = s.validateStorageTiers(ctx, candidate)
 	return
+}
+
+// recordDiskImagePullSecretSelection freezes the DiskImage choice made when a
+// ComputeInstance is accepted. The DiskImage reference was already validated
+// when it was stored; re-resolving it here would require the VM creator to
+// discover a protected Secret they only need to use indirectly.
+func recordDiskImagePullSecretSelection(
+	candidate *privatev1.ComputeInstance,
+	diskImage *privatev1.DiskImage,
+) {
+	if candidate.GetStatus() == nil {
+		candidate.SetStatus(privatev1.ComputeInstanceStatus_builder{}.Build())
+	}
+	status := candidate.GetStatus()
+	status.ClearDiskImagePullSecret()
+	status.SetDiskImagePullSecretSelectionRecorded(true)
+	status.SetPullSecretCopyNeeded(false)
+
+	if diskImage == nil || diskImage.GetSpec() == nil {
+		return
+	}
+	if pullSecret := diskImage.GetSpec().GetPullSecret(); pullSecret != nil && pullSecret.GetId() != "" {
+		status.SetDiskImagePullSecret(cloneMessage(pullSecret))
+		status.SetPullSecretCopyNeeded(true)
+	}
 }
 
 // validateStorageTiers checks all disk tiers after Catalog policies and Template defaults

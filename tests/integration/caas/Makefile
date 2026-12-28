@@ -327,15 +327,10 @@ _networking-fixture-apis: prepare-crds
 
 # Simulator-only rebuild/load operations use the common Kind loader.
 .PHONY: _simulator-image-build _simulator-image-load
-# Use the Go proxy files restored by setup-go on the GitHub Actions Docker runner.
-simulator-go-cache-context = $(if $(and $(filter true,$(GITHUB_ACTIONS)),$(filter docker,$(notdir $(CONTAINER_TOOL)))),$(shell \
-  cache=$$(go env GOMODCACHE 2>/dev/null) && \
-  [ -n "$$cache" ] && [ -d "$$cache/cache/download" ] && \
-  printf -- '--build-context %q' "go-module-cache=$$cache/cache/download"))
-
 _simulator-image-build:
 	$(call kind-container-build,$(if $(filter podman,$(notdir $(CONTAINER_TOOL))),--format=docker) \
-	  $(simulator-go-cache-context) -f Containerfile -t $(SIMULATOR_IMAGE) $(ROOT_DIR))
+	  $(SIMULATOR_BUILD_ARGS) \
+	  -f Containerfile -t $(SIMULATOR_IMAGE) $(ROOT_DIR))
 
 _simulator-image-load: _kubeconfig-check
 	$(call kind-load-image,$(SIMULATOR_IMAGE))

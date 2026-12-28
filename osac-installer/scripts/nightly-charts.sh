@@ -458,8 +458,8 @@ stamp_ci_overlay_csi_charts() {
 # Packages a chart, pushes it to <oci_repo> under <tag> and prints its
 # <repo>@sha256:<digest> reference. Helm installs that reference before the
 # chart's version exists as a tag, so a failed run leaves no release-looking
-# chart tag. helm push always tags with the version,
-# so the chart goes through <staging_repo>, a throwaway plain-HTTP registry.
+# chart tag. helm push always tags with the version, so the chart goes through
+# <staging_repo>, a throwaway plain-HTTP registry.
 # Callers capture the output, where errexit is off: every step checks itself.
 stage_chart() {
     local chart_dir="$1" staging_repo="$2" oci_repo="$3" tag="$4"

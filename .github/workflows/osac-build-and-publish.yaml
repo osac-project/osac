@@ -130,10 +130,11 @@ jobs:
   # (mode-dependent: see the module header above), decide which
   # components actually need building this run, stamp every
   # Chart.yaml/values.yaml/CI-overlay reference accordingly, and push a
-  # temp branch. Nothing is built yet here; this just decides *what*
+  # temp branch. No image is built yet here; this just decides *what*
   # every chart and image reference should say before the parallel build
   # phase produces the images to match (for whichever components need
-  # one at all).
+  # one at all). The two CSI charts are the exception: E2E installs them
+  # from GHCR, so they are packaged and pushed here (provisionally).
   # -------------------------------------------------------------------
   prepare:
     name: Prepare build state
@@ -562,9 +563,10 @@ jobs:
         stamp_umbrella_nested_field "${UMBRELLA_VALUES}" aap configAsCode projectGitBranch "${GITHUB_SHA}"
         stamp_umbrella_nested_field "${UMBRELLA_VALUES}" aap configAsCode projectGitUri "https://github.com/${GITHUB_REPOSITORY}"
 
-        # The CI overlay values files (NIGHTLY_CI_OVERLAY_VALUES) have their own separate floating image tag overrides on top of the
-        # umbrella chart's own values.yaml, and the e2e jobs below install using
-        # one of them. Each field must point at whatever image reference
+        # The CI overlay values files (NIGHTLY_CI_OVERLAY_VALUES) have their
+        # own separate floating image tag overrides on top of the umbrella
+        # chart's own values.yaml, and the e2e jobs below install using one of
+        # them. Each field must point at whatever image reference
         # actually exists for that component this run: the provisional
         # sha-<short> tag if it's being built, or its already-published
         # final version if it's pinned (there is no sha-<short> build for a
@@ -1066,7 +1068,8 @@ jobs:
   # Promote and publish (per component) — for each of the 7 mono-repo
   # components: promote its freshly-built image(s) from their
   # provisional sha-<short> tag to the final version (skopeo retag, no
-  # rebuild), then package, push, and sign its own chart(s). A component
+  # rebuild), then package, push, and sign its own chart(s) (the CSI
+  # charts prepare already pushed are only tagged and signed). A component
   # that's pinned this run does nothing here -- its image/chart already
   # exist at the final version prepare stamped directly; the umbrella's
   # chart dependency pulls that already-published artifact the same way

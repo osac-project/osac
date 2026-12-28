@@ -283,6 +283,10 @@ const (
 	// HostConditionReasonSecureBootUnsupported indicates a Secure Boot policy
 	// was rejected because the provider cannot issue Secure Boot requests.
 	HostConditionReasonSecureBootUnsupported = "SecureBootUnsupported"
+
+	// HostConditionReasonUnsupportedDiskImage indicates the resolved disk image
+	// is not compatible with the instance's host class; the rejection is terminal.
+	HostConditionReasonUnsupportedDiskImage = "UnsupportedDiskImage"
 )
 
 // HostSelectorSpec defines host selection constraints.

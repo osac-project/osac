@@ -260,6 +260,12 @@ var _ = Describe("DeriveProvisioningProgress", func() {
 				condFalse(HostConditionProvisionTemplateComplete, HostConditionReasonTemplateFailed),
 			},
 			ProvisioningProgress{State: StateFailed, Step: StepProvisioning, Failure: FailureProvisionJob}),
+		Entry("ProvisionTemplateComplete False+UnsupportedDiskImage -> image unsupported failure",
+			[]metav1.Condition{
+				condTrue(HostConditionAllocated),
+				condFalse(HostConditionProvisionTemplateComplete, HostConditionReasonUnsupportedDiskImage),
+			},
+			ProvisioningProgress{State: StateFailed, Step: StepProvisioning, Failure: FailureImageUnsupported}),
 		Entry("NetworkAttachmentsReady False+TemplateFailed -> network attachment failure",
 			[]metav1.Condition{
 				condTrue(HostConditionAllocated),

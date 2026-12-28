@@ -317,6 +317,10 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 	}
 
 	if bareMetalInstance.Spec.HostClass == "" {
+		if bareMetalInstance.Spec.ExternalHostID == "" && bareMetalInstance.Spec.TemplateID != "" &&
+			bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && !r.checkImage(bareMetalInstance) {
+			return ctrl.Result{}, nil
+		}
 		return r.reconcileInventory(ctx, bareMetalInstance)
 	}
 
@@ -974,7 +978,7 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 		"secure_boot_requested": secureBootRequested,
 	})
 
-	result, err := provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, bareMetalInstance,
+	result, err := provisioning.RunProvisioningLifecycleWithPrepareTrigger(ctx, r.ProvisioningProvider, bareMetalInstance,
 		&provisioning.State{Jobs: &bareMetalInstance.Status.ProvisioningJobs, DesiredConfigVersion: desiredVersion},
 		provisioning.DefaultMaxJobHistory, r.ProvisionPollIntervalDuration,
 		&provisioning.PollCallbacks{
@@ -1000,6 +1004,9 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 		},
 		func() error {
 			return r.updateStatusWithRetry(ctx, bareMetalInstance, previousJobs)
+		},
+		func() (map[string]any, bool, time.Duration) {
+			return nil, r.checkImage(bareMetalInstance), 0
 		},
 	)
 	if err != nil {

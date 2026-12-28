@@ -77,6 +77,7 @@ const (
 	messageFailureNoMatchingHosts       = "No bare metal host matched the requested profile."
 	messageFailureHostAllocation        = "Host allocation failed."
 	messageFailureSecureBootEnforcement = "The provider cannot satisfy the requested Secure Boot policy."
+	messageFailureImageUnsupported      = "The selected disk image is not compatible with the requested instance type."
 	messageFailureProvisionJob          = "OS installation and configuration did not complete; the provisioning job failed."
 	messageFailureNetworkAttachment     = "Network attachment did not complete."
 	messageFailureNetworkHandoff        = "Network handoff (reboot) did not complete."
@@ -1199,6 +1200,8 @@ func failureMessage(failure bmfov1alpha1.FailureClassification) string {
 		return messageFailureHostAllocation
 	case bmfov1alpha1.FailureSecureBootEnforcement:
 		return messageFailureSecureBootEnforcement
+	case bmfov1alpha1.FailureImageUnsupported:
+		return messageFailureImageUnsupported
 	case bmfov1alpha1.FailureProvisionJob:
 		return messageFailureProvisionJob
 	case bmfov1alpha1.FailureNetworkAttachment:
@@ -1303,6 +1306,10 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		}
 	}
 
+	// Only a resolved HTTP DiskImage can opt in to URL-based provisioning.
+	if params["imageSourceType"] == "http-url" {
+		delete(params, "imageSourceType")
+	}
 	if t.sshPublicKey != "" {
 		params["sshPublicKey"] = t.sshPublicKey
 	}

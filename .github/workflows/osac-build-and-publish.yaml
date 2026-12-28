@@ -684,7 +684,9 @@ jobs:
     name: Build ${{ matrix.name }}
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 40 because the conformance row builds the full suite image; component
+    # rows finish well inside it.
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
@@ -715,7 +717,7 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/fulfillment-service
-            version_arg: true
+            version_build_arg: VERSION
           - name: osac-aap
             component: osac-aap
             dir: osac-aap
@@ -748,13 +750,22 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-csi-driver
-            version_arg: true
+            version_build_arg: VERSION
           - name: osac-ui
             component: osac-ui
             dir: osac-ui
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-ui
+          # Not a component: it tracks the umbrella release version and
+          # always builds. Its Makefile smoke-tests the image before push.
+          - name: conformance
+            component: conformance
+            dir: tests/conformance
+            target: image-build
+            push_target: image-push
+            image: ghcr.io/osac-project/osac-conformance
+            version_build_arg: OSAC_RELEASE
     steps:
     - name: Checkout temporary branch
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -803,8 +814,16 @@ jobs:
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
         COMPONENTS_NEEDING_BUILD: ${{ needs.prepare.outputs.components-needing-build }}
+        OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
       run: |
         set -euo pipefail
+        if [[ "${{ matrix.component }}" == "conformance" ]]; then
+          # Not a component: it always builds and tracks the umbrella
+          # release version, so there is nothing to resolve or pin.
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=${OSAC_RELEASE}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         VERSION=$(jq -r --arg k "${{ matrix.component }}" '.[$k] // empty' <<<"${COMPONENT_VERSIONS}")
         if [[ -z "${VERSION}" ]]; then
           echo "::notice::No resolved version for ${{ matrix.component }} -- skipping build"
@@ -835,14 +854,34 @@ jobs:
       run: |
         set -euo pipefail
         TAG="sha-${GITHUB_SHA:0:7}"
+        if [[ "${{ matrix.component }}" == "conformance" ]]; then
+          # A retry rebuilds a different digest; the run-unique suffix keeps
+          # concurrent releases from the same commit from overwriting it.
+          TAG="${TAG}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        fi
         IMG_REF="${{ matrix.image }}:${TAG}"
         BUILD_ARGS=("${IMAGE_VAR}=${IMG_REF}")
-        if [[ "${{ matrix.version_arg }}" == "true" ]]; then
-          BUILD_ARGS+=("VERSION=${VERSION}")
+        if [[ -n "${{ matrix.version_build_arg }}" ]]; then
+          BUILD_ARGS+=("${{ matrix.version_build_arg }}=${VERSION}")
         fi
         make -C "${{ matrix.dir }}" "${{ matrix.target }}" "${BUILD_ARGS[@]}"
         make -C "${{ matrix.dir }}" "${{ matrix.push_target }}" "${BUILD_ARGS[@]}"
         echo "image-ref=${IMG_REF}" >> "$GITHUB_OUTPUT"
+
+    - name: Verify anonymous conformance image pull
+      if: matrix.component == 'conformance' && steps.resolve.outputs.skip != 'true'
+      env:
+        IMAGE_REF: ${{ steps.build.outputs.image-ref }}
+      run: |
+        set -euo pipefail
+        digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_REF}")
+        pull_dir=$(mktemp -d)
+        trap 'rm -rf -- "$pull_dir"' EXIT
+        if ! skopeo copy --src-no-creds --preserve-digests \
+          "docker://${{ matrix.image }}@${digest}" "dir:${pull_dir}"; then
+          echo "::error::Anonymous conformance image pull failed. See the conformance package bootstrap in docs/RELEASING.md." >&2
+          exit 1
+        fi
 
     # make image-push (plain `podman push`) doesn't report a digest, so
     # resolve what's actually in the registry via skopeo -- inspecting the
@@ -1037,8 +1076,9 @@ jobs:
   # `if:` (not just `needs:`) because a skipped job is not a `success()`
   # by GitHub's default job-gating -- explicitly tolerating skipped
   # alongside success for unit tests (skip_unit), integration tests
-  # (skip_integration), and the three e2e jobs (skip_e2e) keeps security
-  # tests hard-required in every case, on both modes.
+  # (skip_integration), and the three e2e jobs (skip_e2e) keeps security tests
+  # required in both modes. The conformance row in both matrices makes its
+  # build and publication gate this job and publish-umbrella like a component.
   # -------------------------------------------------------------------
   promote-and-publish:
     name: Promote and publish (${{ matrix.component }})
@@ -1074,6 +1114,7 @@ jobs:
           - osac-metering
           - osac-csi-driver
           - osac-ui
+          - conformance
 
     steps:
     - name: Checkout temporary branch
@@ -1086,14 +1127,21 @@ jobs:
     # Mirrors build's own "Resolve component version" step -- a component
     # with no resolved version, or one this run is pinning (release mode,
     # already published, no rebuild needed), has nothing to promote or
-    # package here.
+    # package here. The conformance row is not a component: it always
+    # promotes and tracks the umbrella release version.
     - name: Skip if pinned this run
       id: check
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
         COMPONENTS_NEEDING_BUILD: ${{ needs.prepare.outputs.components-needing-build }}
+        OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
       run: |
         set -euo pipefail
+        if [[ "${{ matrix.component }}" == "conformance" ]]; then
+          echo "needs-build=true" >> "$GITHUB_OUTPUT"
+          echo "version=${OSAC_RELEASE}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         VERSION=$(jq -r --arg k "${{ matrix.component }}" '.[$k] // empty' <<<"${COMPONENT_VERSIONS}")
         if [[ -z "${VERSION}" ]]; then
           echo "::notice::No resolved version for ${{ matrix.component }} -- nothing to promote or publish"
@@ -1110,7 +1158,7 @@ jobs:
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
     - name: Set up Helm
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.component != 'conformance'
       uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
       with:
         version: v3.22.0
@@ -1126,7 +1174,7 @@ jobs:
         sudo apt-get install -y -qq skopeo
 
     - name: Log in to GHCR (helm)
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.component != 'conformance'
       env:
         GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GHCR_USER: ${{ github.actor }}
@@ -1145,7 +1193,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Promote image(s) to final version
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.component != 'conformance'
       env:
         SUB_VERSION: ${{ steps.check.outputs.version }}
       run: |
@@ -1181,8 +1229,61 @@ jobs:
         # every component at once, in its own single checkout.
         stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
 
+
+    # The conformance row promotes the run-unique provisional tag built by
+    # build's own conformance matrix row. A full retry rebuilds a different
+    # digest, so an existing release tag is reused only when this reusable
+    # workflow signed its digest from the same source commit; the tag is
+    # never moved, and anything else is a conflict.
+    - name: Promote conformance image to final version
+      if: matrix.component == 'conformance'
+      env:
+        VERSION: ${{ steps.check.outputs.version }}
+      run: |
+        set -euo pipefail
+        IMAGE_REPO="ghcr.io/osac-project/osac-conformance"
+        PROVISIONAL_TAG="sha-${GITHUB_SHA:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_REPO}:${PROVISIONAL_TAG}")
+        FINAL_REF="${IMAGE_REPO}:${VERSION}"
+        # A successful tag listing establishes absence without treating registry errors as missing tags.
+        TAG_EXISTS=$(skopeo list-tags "docker://${IMAGE_REPO}" | jq -er --arg version "${VERSION}" '
+          .Tags | if type == "array" then (index($version) != null | tostring)
+          else error("registry response is missing the tag list") end')
+        RELEASE_DIGEST="${DIGEST}"
+        if [[ "${TAG_EXISTS}" == false ]]; then
+          skopeo copy --all --preserve-digests \
+            "docker://${IMAGE_REPO}@${DIGEST}" \
+            "docker://${FINAL_REF}"
+        else
+          EXISTING_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
+          if [[ "${EXISTING_DIGEST}" != "${DIGEST}" ]]; then
+            SIGNING_IDENTITY="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/osac-build-and-publish.yaml@${GITHUB_REF}"
+            if ! cosign verify \
+                --certificate-identity "${SIGNING_IDENTITY}" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                --certificate-github-workflow-sha "${GITHUB_SHA:?missing release source commit}" \
+                "${IMAGE_REPO}@${EXISTING_DIGEST}" >/dev/null 2>&1; then
+              echo "::error::${FINAL_REF} resolves to ${EXISTING_DIGEST}, which this workflow did not sign from this source commit (current build: ${DIGEST})" >&2
+              exit 1
+            fi
+            echo "Reusing signed digest ${EXISTING_DIGEST} from the existing ${VERSION} tag" >> "$GITHUB_STEP_SUMMARY"
+            RELEASE_DIGEST="${EXISTING_DIGEST}"
+          fi
+        fi
+        FINAL_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
+        if [[ "${FINAL_DIGEST}" != "${RELEASE_DIGEST}" ]]; then
+          echo "::error::${FINAL_REF} resolves to ${FINAL_DIGEST}, expected ${RELEASE_DIGEST}" >&2
+          exit 1
+        fi
+        {
+          echo "### Conformance image"
+          echo ""
+          echo "- Reference: \`${FINAL_REF}\`"
+          echo "- Digest: \`${RELEASE_DIGEST}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+
     - name: Package, push, and sign chart(s)
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.component != 'conformance'
       env:
         SUB_VERSION: ${{ steps.check.outputs.version }}
       run: |
@@ -1221,7 +1322,7 @@ jobs:
     # publish-umbrella merges every component's fragment into one
     # chart-sources.txt after this whole matrix finishes.
     - name: Upload chart source fragment
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.component != 'conformance'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: chart-source-${{ matrix.component }}
@@ -1496,16 +1597,34 @@ jobs:
         set -euo pipefail
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py --pin-digests
 
+    - name: Resolve conformance image digest
+      id: conformance
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+      run: |
+        set -euo pipefail
+        digest=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' \
+          "docker://ghcr.io/osac-project/osac-conformance:${VERSION}")
+        if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Conformance tag ${VERSION} did not resolve to a SHA-256 digest" >&2
+          exit 1
+        fi
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
     - name: Add image inventory header
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
         BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
+        CONFORMANCE_DIGEST: ${{ steps.conformance.outputs.digest }}
       run: |
         set -euo pipefail
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
           --print-image-header >> images.txt
+        echo "" >> images.txt
+        echo "# Conformance suite image: osac-conformance:${VERSION}" >> images.txt
+        printf 'ghcr.io/osac-project/osac-conformance@%s\n' "${CONFORMANCE_DIGEST}" >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
@@ -4186,7 +4305,7 @@ jobs:
     # this job deletes, and without a direct needs: entry they'd run as
     # concurrent dependency-graph siblings (both only directly need
     # trigger-konflux-staging-release) instead of rollback finishing first.
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
+    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
     runs-on: ubuntu-latest
     # notify-failure (and now notify-release, create-component-releases,
     # publish-fulfillment-service-binaries/-proto, rollback-tags-on-failure)

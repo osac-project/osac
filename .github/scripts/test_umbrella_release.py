@@ -110,6 +110,83 @@ class PinDigestTests(unittest.TestCase):
             umbrella_release.pin_image_digests(["quay.io/team/image:v1"], lambda reference: "not-a-digest")
 
 
+class ConformancePromotionTests(unittest.TestCase):
+    def test_retry_reuses_only_a_digest_signed_for_the_release_source(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
+        steps = workflow["jobs"]["promote-and-publish"]["steps"]
+        promote = next(
+            step["run"]
+            for step in steps
+            if step.get("name") == "Promote conformance image to final version"
+        )
+        existing_digest = "sha256:" + "a" * 64
+        new_digest = "sha256:" + "b" * 64
+        signed_sha = "1" * 40
+        identity = f"https://github.com/{REPO}/.github/workflows/osac-build-and-publish.yaml@refs/heads/main"
+        mocks = rf"""
+skopeo() {{
+    case "$1" in
+        list-tags) printf '{{"Tags":["{VERSION}"]}}\n' ;;
+        inspect)
+            case "$*" in
+                *":${{VERSION}}") echo "$EXISTING_DIGEST" ;;
+                *) echo "$NEW_DIGEST" ;;
+            esac ;;
+        *) echo "$1" >> unexpected-operations; return 1 ;;
+    esac
+}}
+cosign() {{
+    [[ "$1" == verify ]] || return 1
+    shift
+    while (( $# > 1 )); do
+        case "$1" in
+            --certificate-identity) [[ "$2" == "$EXPECTED_IDENTITY" ]] || return 1 ;;
+            --certificate-oidc-issuer) [[ "$2" == https://token.actions.githubusercontent.com ]] || return 1 ;;
+            --certificate-github-workflow-sha) [[ "$2" == "$SIGNED_SHA" ]] || return 1 ;;
+            *) return 1 ;;
+        esac
+        echo "$1" >> constraints
+        shift 2
+    done
+    [[ "$1" == "ghcr.io/osac-project/osac-conformance@${{EXISTING_DIGEST}}" ]]
+}}
+"""
+        for source_sha in (signed_sha, "2" * 40, ""):
+            with self.subTest(source_sha=source_sha), tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary"
+                result = subprocess.run(
+                    ["bash", "-c", mocks + promote],
+                    cwd=tmp,
+                    env={
+                        "VERSION": VERSION,
+                        "NEW_DIGEST": new_digest,
+                        "EXISTING_DIGEST": existing_digest,
+                        "GITHUB_REPOSITORY": REPO,
+                        "GITHUB_REF": "refs/heads/main",
+                        "GITHUB_SHA": source_sha,
+                        "GITHUB_RUN_ID": "1",
+                        "GITHUB_RUN_ATTEMPT": "1",
+                        "EXPECTED_IDENTITY": identity,
+                        "SIGNED_SHA": signed_sha,
+                        "GITHUB_OUTPUT": str(Path(tmp) / "unused-output"),
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertFalse((Path(tmp) / "unexpected-operations").exists())
+                if source_sha == signed_sha:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(existing_digest, summary.read_text())
+                    self.assertCountEqual(
+                        (Path(tmp) / "constraints").read_text().splitlines(),
+                        ["--certificate-identity", "--certificate-oidc-issuer", "--certificate-github-workflow-sha"],
+                    )
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+
+
 class CommandLineTests(unittest.TestCase):
     def test_validate_images(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

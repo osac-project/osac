@@ -15,8 +15,10 @@ License.
 package servers
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -223,12 +225,23 @@ var _ = Describe("Quota warnings", func() {
 
 	It("still records the event when the tenant has no admins", func() {
 		seedTightenedProject()
-		crossThreshold()
+		// The recipient-less warning is a normal state, not an error, so it is
+		// logged at Info and the enforcement path still succeeds:
+		var logOutput bytes.Buffer
+		captured := slog.New(slog.NewTextHandler(&logOutput, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		setDefault(10)
+		enforcer, err := newQuotaEnforcer(captured, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
 
 		rows := notificationOutbox()
 		Expect(rows).To(HaveLen(1))
 		Expect(rows[0]["type_name"]).To(Equal("warning"))
 		Expect(rows[0]).ToNot(HaveKey("recipients"))
+		Expect(logOutput.String()).To(ContainSubstring("INFO"))
+		Expect(logOutput.String()).To(ContainSubstring(testTenant))
+		Expect(logOutput.String()).To(ContainSubstring("team"))
+		Expect(logOutput.String()).To(ContainSubstring(dimension))
 	})
 
 	Describe("TenantAdminUsernames", func() {

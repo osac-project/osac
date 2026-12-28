@@ -156,6 +156,8 @@
           - cac_by_name[aap_prefix ~ '-' ~ item.template].prevent_instance_group_fallback | default(false) | bool
         fail_msg: "The {{ item.template }} template must use its dedicated reader group with fallback disabled."
       loop:
+        - {template: create-bare-metal-instance, group: bare-metal-fulfillment-ig}
+        - {template: delete-bare-metal-instance, group: bare-metal-fulfillment-ig}
         - {template: install-addon-operator, group: addon-operators-ig}
         - {template: create-hosted-cluster-post-install, group: create-hosted-cluster-post-install-ig}
 

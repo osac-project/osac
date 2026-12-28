@@ -4,9 +4,6 @@ import subprocess
 
 import pytest
 import yaml
-from ansible.parsing.dataloader import DataLoader
-from ansible.plugins.loader import lookup_loader
-from ansible.template import Templar
 
 
 CONFIG_AS_CODE = (
@@ -15,34 +12,6 @@ CONFIG_AS_CODE = (
 )
 NICO_CREDENTIAL_NAME = "test-prefix-nico"
 READER_CREDENTIAL_NAME = "test-prefix-fulfillment-secret-reader"
-
-
-@pytest.fixture
-def controller_config(monkeypatch):
-    monkeypatch.setitem(lookup_loader.aliases, "ansible.builtin.env", "env")
-    monkeypatch.setenv("AAP_PREFIX", "test-prefix")
-    monkeypatch.setenv("AAP_ORGANIZATION_NAME", "test-org")
-    for key in (
-        "OSAC_AAP_NICO_ENABLED",
-        "OSAC_AAP_NICO_API_URL",
-        "OSAC_AAP_NICO_ORG",
-        "OSAC_AAP_NICO_TOKEN_URL",
-        "OSAC_AAP_NICO_CLIENT_ID",
-        "OSAC_AAP_NICO_CLIENT_SECRET",
-        "OSAC_AAP_SECRET_READER_ISSUER_URL",
-        "OSAC_AAP_SECRET_READER_API_URL",
-        "OSAC_AAP_SECRET_READER_CLIENT_SECRET",
-        "PUREFB_API",
-        "PUREFB_URL",
-    ):
-        monkeypatch.delenv(key, raising=False)
-
-    config = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/defaults/main.yml").read_text()) or {}
-    config.update(yaml.safe_load((CONFIG_AS_CODE / "playbooks/vars/config.yml").read_text()))
-    config.update(yaml.safe_load((CONFIG_AS_CODE / "roles/aap/vars/controller.yml").read_text()))
-    config["omit"] = "__omit__"
-
-    return Templar(loader=DataLoader(), variables=config)
 
 
 def set_nico_environment(monkeypatch):
@@ -136,8 +105,12 @@ def test_nico_credential_is_bound_to_bare_metal_lifecycle_templates(controller_c
     templates = controller_config.template("{{ controller_templates }}")
     by_name = {template["name"]: template for template in templates}
 
-    assert by_name["test-prefix-create-bare-metal-instance"]["credentials"] == [NICO_CREDENTIAL_NAME]
-    assert by_name["test-prefix-delete-bare-metal-instance"]["credentials"] == [NICO_CREDENTIAL_NAME]
+    for action in ("create", "delete"):
+        template = by_name[f"test-prefix-{action}-bare-metal-instance"]
+        assert template["credentials"] == [NICO_CREDENTIAL_NAME]
+        assert template["instance_groups"] == ["test-prefix-bare-metal-fulfillment-ig"]
+        assert template["prevent_instance_group_fallback"] is True
+        assert template["ask_credential_on_launch"] is False
     assert by_name["test-prefix-create-compute-instance"]["credentials"] == [READER_CREDENTIAL_NAME]
     assert [
         name
@@ -168,6 +141,28 @@ def test_omits_nico_credential_and_attachments_when_disabled(controller_config, 
     assert by_name["test-prefix-create-compute-instance"]["credentials"] == [READER_CREDENTIAL_NAME]
     assert by_name["test-prefix-create-bare-metal-instance"]["credentials"] == []
     assert by_name["test-prefix-delete-bare-metal-instance"]["credentials"] == []
+
+
+@pytest.mark.parametrize("retain_other", [True, False])
+def test_disabling_nico_removes_existing_bindings(controller_config, retain_other):
+    tasks = CONFIG_AS_CODE / "roles/aap/tasks"
+    [cleanup] = [task for task in yaml.safe_load((tasks / "main.yml").read_text())
+                 if task.get("ansible.builtin.include_tasks") == "detach_credential.yml"]
+    bindings = controller_config.template(cleanup["loop"])
+    jobs = [binding for binding in bindings if binding["credential"] == NICO_CREDENTIAL_NAME]
+    assert [job["template"] for job in jobs] == ["create-bare-metal-instance", "delete-bare-metal-instance"]
+    detach = yaml.safe_load((tasks / "detach_credential.yml").read_text())[-1]
+    other = [{"id": 11, "name": "unrelated"}] if retain_other else []
+    for binding in jobs:
+        controller_config.available_variables.update(
+            binding=binding,
+            aap_managed_templates=[{"id": 4}],
+            aap_bound_credentials=[{"id": 10, "name": NICO_CREDENTIAL_NAME}, *other],
+        )
+        for condition in [cleanup["when"], *detach["when"]]:
+            assert controller_config.template("{{ " + condition + " }}")
+        result = controller_config.template(detach["ansible.controller.job_template"]["credentials"])
+        assert result == [item["id"] for item in other]
 
 
 @pytest.fixture(scope="module")

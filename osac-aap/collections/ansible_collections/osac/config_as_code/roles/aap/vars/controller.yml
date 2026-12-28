@@ -648,6 +648,8 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     execution_environment: "{{ aap_prefix }}-ee"
     instance_groups:
       - "{{ aap_prefix }}-bare-metal-fulfillment-ig"
+    prevent_instance_group_fallback: true
+    ask_credential_on_launch: false
     allow_simultaneous: true
     ask_variables_on_launch: true
     verbosity: 0
@@ -661,6 +663,8 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     execution_environment: "{{ aap_prefix }}-ee"
     instance_groups:
       - "{{ aap_prefix }}-bare-metal-fulfillment-ig"
+    prevent_instance_group_fallback: true
+    ask_credential_on_launch: false
     allow_simultaneous: true
     ask_variables_on_launch: true
     verbosity: 0

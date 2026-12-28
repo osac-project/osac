@@ -3,9 +3,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ansible.parsing.dataloader import DataLoader
-from ansible.plugins.loader import lookup_loader
-from ansible.template import Templar
 from ansible_collections.osac.service.plugins.test.fulfillment_api_url import fulfillment_api_url
 
 
@@ -20,25 +17,6 @@ CLIENT_SECRET_FIXTURE = "fixture-client-secret"
 FLASHBLADE_CREDENTIAL_NAME = "test-prefix-flashblade-admin"
 FLASHBLADE_TOKEN_FIXTURE = "fixture-fb-api-token"
 FLASHBLADE_URL = "https://flashblade.example"
-
-
-@pytest.fixture
-def controller_config(monkeypatch):
-    monkeypatch.setitem(lookup_loader.aliases, "ansible.builtin.env", "env")
-    monkeypatch.setenv("AAP_PREFIX", "test-prefix")
-    monkeypatch.setenv("AAP_ORGANIZATION_NAME", "test-org")
-    monkeypatch.delenv("OSAC_AAP_SECRET_READER_ISSUER_URL", raising=False)
-    monkeypatch.delenv("OSAC_AAP_SECRET_READER_API_URL", raising=False)
-    monkeypatch.delenv("OSAC_AAP_SECRET_READER_CLIENT_SECRET", raising=False)
-    monkeypatch.delenv("PUREFB_API", raising=False)
-    monkeypatch.delenv("PUREFB_URL", raising=False)
-
-    config = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/defaults/main.yml").read_text()) or {}
-    config.update(yaml.safe_load((CONFIG_AS_CODE / "playbooks/vars/config.yml").read_text()))
-    config.update(yaml.safe_load((CONFIG_AS_CODE / "roles/aap/vars/controller.yml").read_text()))
-    config["omit"] = "__omit__"
-
-    return Templar(loader=DataLoader(), variables=config)
 
 
 def test_registers_fulfillment_secret_reader_credential(controller_config, monkeypatch):

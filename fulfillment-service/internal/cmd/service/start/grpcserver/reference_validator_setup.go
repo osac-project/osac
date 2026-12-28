@@ -50,6 +50,9 @@ import (
 // Model placement clusters are not DAO objects: the Models handler resolves them
 // against the currently eligible AI Grid inference placements, and keeps clusters
 // already in the placement valid on update.
+// DiskImage pull_secret is resolved by the private DiskImages handler (type
+// SECRET_TYPE_PULL_SECRET, clear/preserve semantics, redaction); leave that
+// path to the handler rather than a generic SecretReference interceptor lookup.
 // Other references continue through the interceptor's registered lookups.
 func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, registerer prometheus.Registerer) (*references.ReferenceValidator, error) {
 	validator, err := references.NewReferenceValidator().SetLogger(logger).SetMetricsRegisterer(registerer).
@@ -69,6 +72,7 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
 		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object").
 		SetExcludedReferencePaths(modelPlacementMethods(), "object.spec.placement.clusters").
+		SetExcludedReferencePaths(diskImagePullSecretMethods(), "object.spec.pull_secret").
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create reference validator: %w", err)
@@ -233,5 +237,17 @@ func modelPlacementMethods() []string {
 		privatev1.Models_Create_FullMethodName,
 		publicv1.Models_Update_FullMethodName,
 		privatev1.Models_Update_FullMethodName,
+	}
+}
+
+// diskImagePullSecretMethods covers Create/Update fields whose pull-secret
+// SecretReferences are resolved and canonicalized by the private DiskImages
+// handler (including empty clear and preserve-on-unrelated-update).
+func diskImagePullSecretMethods() []string {
+	return []string{
+		publicv1.DiskImages_Create_FullMethodName,
+		privatev1.DiskImages_Create_FullMethodName,
+		publicv1.DiskImages_Update_FullMethodName,
+		privatev1.DiskImages_Update_FullMethodName,
 	}
 }

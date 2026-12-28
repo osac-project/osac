@@ -97,6 +97,13 @@ var _ = Describe("Create diskimage flag registration", func() {
 		Expect(flag.Usage).To(ContainSubstring("omitted"))
 		Expect(flag.Usage).To(ContainSubstring("incompatible"))
 	})
+
+	It("should register --pull-secret flag", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("pull-secret")
+		Expect(flag).NotTo(BeNil())
+		Expect(flag.Usage).To(ContainSubstring("pull"))
+	})
 })
 
 var _ = Describe("Create diskimage request", func() {

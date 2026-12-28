@@ -23,6 +23,7 @@ import {
 import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
 import { selectOption } from '../../../../../libs/test-utils/src/general/form_controls';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
+import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 import { openCatalogPage } from '../../../../../libs/test-utils/src/main.page';
 import {
   confirmVmDeletion,
@@ -150,21 +151,77 @@ const readVm = async (page: Parameters<typeof connectPost>[0], id: string) => {
   return response.object;
 };
 
+/**
+ * Get the VM through the tenant session, or undefined when the API verifies it
+ * is gone. Absence must be a confirmed not_found response — any other failure
+ * propagates so cleanup never mistakes an error for a deletion.
+ */
+const findVm = async (
+  page: Parameters<typeof connectPost>[0],
+  id: string,
+): Promise<ComputeRecord | undefined> => {
+  const result = await page.evaluate(
+    async ({ path, id }: { path: string; id: string }) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
+          body: JSON.stringify({ id }),
+          signal: controller.signal,
+        });
+        if (response.status === 404) {
+          const body: unknown = await response.json().catch(() => null);
+          if (
+            typeof body !== 'object' ||
+            body === null ||
+            !('code' in body) ||
+            body.code !== 'not_found' ||
+            'object' in body
+          ) {
+            throw new Error('VM absence could not be verified.');
+          }
+          return null;
+        }
+        if (response.status !== 200) {
+          throw new Error(`VM Get returned HTTP ${response.status}`);
+        }
+        return (await response.json()) as { object?: unknown };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    { path: `${computeApi}/Get`, id },
+  );
+  if (result === null) {
+    return undefined;
+  }
+  const object = (result as { object?: ComputeRecord }).object;
+  if (!object || object.id !== id) {
+    throw new Error('The tenant public API did not return the requested VM.');
+  }
+  return object;
+};
+
 const recordVm = async (
   record: VmOwnership,
   state: 'create-pending' | 'created' | 'deleted',
   initial = false,
 ): Promise<void> => {
-  record.state = state;
   const { vmName, vmId, tenant, expectedTenant, project } = record;
   const contents = JSON.stringify({ vmName, vmId, tenant, expectedTenant, project, state });
   if (initial) {
     await writeFile(record.path, contents, { mode: 0o600, flag: 'wx' });
-    return;
+  } else {
+    const pending = `${record.path}.${randomUUID()}.pending`;
+    await writeFile(pending, contents, { mode: 0o600, flag: 'wx' });
+    await rename(pending, record.path);
   }
-  const pending = `${record.path}.${randomUUID()}.pending`;
-  await writeFile(pending, contents, { mode: 0o600, flag: 'wx' });
-  await rename(pending, record.path);
+  // Update the in-memory state only after the journal reflects it. A failed
+  // write must leave the record at its previous state, so cleanup retries
+  // instead of skipping a VM the journal still holds as created.
+  record.state = state;
 };
 
 const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
@@ -185,7 +242,14 @@ const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
   if (!tenant || project === undefined || (expectedTenant && tenant !== expectedTenant)) {
     throw new Error('Created VM ownership metadata is incomplete; cleanup refused.');
   }
-  const owned = await readVm(page, vmId);
+  const owned = await findVm(page, vmId);
+  if (owned === undefined) {
+    // The scenario already completed this deletion but never recorded it, so
+    // the journal still holds the VM as created. Record the completed state
+    // now and let cleanup finish instead of failing on the missing VM.
+    await recordVm(record, 'deleted');
+    return;
+  }
   if (
     owned.metadata?.name !== vmName ||
     owned.metadata?.tenant !== tenant ||
@@ -197,44 +261,10 @@ const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
   await expectVmDetailsPage(page, vmName);
   await deleteVm(page, vmName);
   await expect
-    .poll(
-      () =>
-        page.evaluate(
-          async ({ path, id }) => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 30_000);
-            try {
-              const response = await fetch(path, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-                body: JSON.stringify({ id }),
-                signal: controller.signal,
-              });
-              if (response.status === 404) {
-                const body: unknown = await response.json().catch(() => null);
-                if (
-                  typeof body !== 'object' ||
-                  body === null ||
-                  !('code' in body) ||
-                  body.code !== 'not_found' ||
-                  'object' in body
-                ) {
-                  throw new Error('VM absence could not be verified.');
-                }
-                return 'absent';
-              }
-              if (response.status !== 200) {
-                throw new Error(`VM Get returned HTTP ${response.status}`);
-              }
-              return 'present';
-            } finally {
-              clearTimeout(timer);
-            }
-          },
-          { path: `${computeApi}/Get`, id: vmId },
-        ),
-      { timeout: 180_000, intervals: [1_000, 2_000, 5_000] },
-    )
+    .poll(async () => ((await findVm(page, vmId)) === undefined ? 'absent' : 'present'), {
+      timeout: 180_000,
+      intervals: [1_000, 2_000, 5_000],
+    })
     .toBe('absent');
   await recordVm(record, 'deleted');
 };
@@ -547,16 +577,20 @@ test('TC-UI-04 Paginate six registered VM disks', async ({ page, browser }) => {
   // Cross-check the delete-confirmation disk count with a different number of
   // registered disks (TC-UI-06 verifies the full dialog journey with two):
   // the count must follow status.volumes, so six disks warn about six.
-  const help = page.getByRole('dialog', { name: 'Storage', exact: true });
-  await page.keyboard.press('Escape');
-  await expect(help).toBeHidden();
-  await openVmDeleteDialog(page, registered.vmName);
-  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
-  await expect(deleteDialog.getByText(...VmDetailsPage.deleteWarning)).toHaveText(
-    'This also permanently deletes 6 attached disks. This action cannot be undone.',
-  );
-  await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(deleteDialog).toBeHidden();
+  await testStep('vm-storage', 'Close the Storage help popover', async () => {
+    const help = page.getByRole('dialog', { name: 'Storage', exact: true });
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+  });
+  await testStep('vm-storage', 'Cross-check the six-disk delete warning', async () => {
+    await openVmDeleteDialog(page, registered.vmName);
+    const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+    await expect(deleteDialog.getByText(...VmDetailsPage.deleteWarning)).toHaveText(
+      'This also permanently deletes 6 attached disks. This action cannot be undone.',
+    );
+    await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(deleteDialog).toBeHidden();
+  });
 });
 
 // TC-UI-05: provision two tenants, each with its own user, SSH key and VM.
@@ -715,45 +749,60 @@ test('TC-UI-05 Keep registered VM storage isolated between tenants', async ({ pa
 // without volumes arrives with the OSAC-9440 registration-pause fixture.
 test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) => {
   test.setTimeout(lifecycleTimeout * 2);
+  const flow = 'vm-storage';
   const config = await prepareConfig(browser, page, configured());
-  const registered = await checkRegisteredStorage(page, 1, config);
-  if (registered.volumeIds.length !== 2) {
-    throw new Error('TC-UI-06 requires exactly two registered disks.');
-  }
-  // The storage check leaves the Storage help popover open.
-  const help = page.getByRole('dialog', { name: 'Storage', exact: true });
-  await page.keyboard.press('Escape');
-  await expect(help).toBeHidden();
+  const registered = await testStep(flow, 'Prepare a VM with two registered disks', async () => {
+    const result = await checkRegisteredStorage(page, 1, config);
+    if (result.volumeIds.length !== 2) {
+      throw new Error('TC-UI-06 requires exactly two registered disks.');
+    }
+    // The storage check leaves the Storage help popover open.
+    const help = page.getByRole('dialog', { name: 'Storage', exact: true });
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+    return result;
+  });
 
-  // Open the delete confirmation and inspect the count-only warning.
-  await openVmDeleteDialog(page, registered.vmName);
-  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
-  await expect(deleteDialog.locator(...VmDetailsPage.deleteTitle)).toContainText(
-    `Delete ${registered.vmName}?`,
-  );
-  const warning = deleteDialog.getByText(...VmDetailsPage.deleteWarning);
-  await expect(warning).toHaveText(
-    'This also permanently deletes 2 attached disks. This action cannot be undone.',
-  );
-  for (const name of registered.volumeNames) {
-    await expect(deleteDialog.getByText(name, { exact: true })).toHaveCount(0);
-  }
+  await testStep(flow, 'Open the delete confirmation', async () => {
+    await openVmDeleteDialog(page, registered.vmName);
+    const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+    await expect(deleteDialog.locator(...VmDetailsPage.deleteTitle)).toContainText(
+      `Delete ${registered.vmName}?`,
+    );
+  });
 
-  // Cancel leaves the VM and its registered storage visible.
-  await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(deleteDialog).toBeHidden();
-  await expectVmDetailsPage(page, registered.vmName);
-  await expect(page.getByRole('heading', { name: 'Storage (2)' })).toBeVisible();
-  await expect(page.getByRole('grid', { name: 'Virtual machine volumes' })).toBeVisible();
+  await testStep(flow, 'Verify the warning counts the attached disks', async () => {
+    const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+    const warning = deleteDialog.getByText(...VmDetailsPage.deleteWarning);
+    await expect(warning).toHaveText(
+      'This also permanently deletes 2 attached disks. This action cannot be undone.',
+    );
+    for (const name of registered.volumeNames) {
+      await expect(deleteDialog.getByText(name, { exact: true })).toHaveCount(0);
+    }
+  });
 
-  // Reopen and confirm: the VM leaves the tenant's list.
-  await openVmDeleteDialog(page, registered.vmName);
-  await confirmVmDeletion(page, registered.vmName);
-  await waitForVmToBeDeleted(page, registered.vmName);
-  const record = ownership.find((candidate) => candidate.vmId === registered.vmId);
-  if (!record) {
-    throw new Error('The deleted VM has no ownership journal record.');
-  }
-  // The scenario completed this deletion; afterEach must not retry it.
-  await recordVm(record, 'deleted');
+  await testStep(flow, 'Cancel and verify the VM and its storage remain', async () => {
+    const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+    await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(deleteDialog).toBeHidden();
+    await expectVmDetailsPage(page, registered.vmName);
+    await expect(page.getByRole('heading', { name: 'Storage (2)' })).toBeVisible();
+    await expect(page.getByRole('grid', { name: 'Virtual machine volumes' })).toBeVisible();
+  });
+
+  await testStep(flow, 'Confirm the delete and verify the VM leaves the list', async () => {
+    await openVmDeleteDialog(page, registered.vmName);
+    await confirmVmDeletion(page, registered.vmName);
+    await waitForVmToBeDeleted(page, registered.vmName);
+  });
+
+  await testStep(flow, 'Record the completed deletion', async () => {
+    const record = ownership.find((candidate) => candidate.vmId === registered.vmId);
+    if (!record) {
+      throw new Error('The deleted VM has no ownership journal record.');
+    }
+    // The scenario completed this deletion; afterEach must not retry it.
+    await recordVm(record, 'deleted');
+  });
 });

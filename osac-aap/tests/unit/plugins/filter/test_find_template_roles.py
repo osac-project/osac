@@ -434,6 +434,44 @@ class TestMetadataTemplateTypes:
         assert metadata.catalog_source == "community-operators"
         assert metadata.catalog_source_namespace == "openshift-marketplace"
 
+    def test_cluster_spec_defaults_serialize_current_api_fields(self):
+        defaults = ClusterTemplateSpecDefaults.model_validate(
+            {
+                "ssh_key": {
+                    "name": "shared-ssh-key",
+                    "project": "system",
+                    "shared": True,
+                    "tenant": "shared",
+                },
+                "network": {
+                    "pod_cidr": "10.128.0.0/14",
+                    "service_cidr": "172.30.0.0/16",
+                },
+                "version": {"name": "4-22-0"},
+                "pull_secret_secret": {"name": "shared-pull-secret"},
+            }
+        )
+
+        dumped = defaults.model_dump(mode="json", exclude_none=True)
+
+        assert dumped == {
+            "ssh_key": {
+                "name": "shared-ssh-key",
+                "project": "system",
+                "shared": True,
+                "tenant": "shared",
+            },
+            "network": {
+                "pod_cidr": "10.128.0.0/14",
+                "service_cidr": "172.30.0.0/16",
+            },
+            "version": {"name": "4-22-0"},
+            "pull_secret_secret": {"name": "shared-pull-secret"},
+        }
+        assert "pull_secret" not in dumped
+        assert "ssh_public_key" not in dumped
+        assert "release_image" not in dumped
+
     def test_cluster_pull_secret_reference_serialization(self):
         defaults = ClusterTemplateSpecDefaults.model_validate(
             {"pull_secret_secret": {"name": "shared-pull-secret"}}

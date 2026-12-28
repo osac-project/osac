@@ -252,17 +252,36 @@ class SecretLocalReference(Base):
     name: str | None = None
 
 
+class SecretReference(Base):
+    """Reference to a Secret resource by canonical ID or metadata name."""
+
+    id: str | None = None
+    name: str | None = None
+    project: str | None = None
+    shared: bool | None = None
+    tenant: str | None = None
+
+
+class ClusterVersionReference(Base):
+    """Reference to a ClusterVersion resource by canonical ID or metadata name."""
+
+    id: str | None = None
+    name: str | None = None
+    project: str | None = None
+    shared: bool | None = None
+    tenant: str | None = None
+
+
 class ClusterTemplateSpecDefaults(Base):
     """Default values for cluster spec fields.
 
     Matches the fulfillment-service ClusterTemplateSpecDefaults proto message.
     """
 
-    pull_secret: str | None = None
-    pull_secret_secret: SecretLocalReference | None = None
-    ssh_public_key: str | None = None
-    release_image: str | None = None
+    ssh_key: SecretReference | None = None
     network: ClusterNetwork | None = None
+    version: ClusterVersionReference | None = None
+    pull_secret_secret: SecretLocalReference | None = None
 
 
 class ParameterValidation(Base):

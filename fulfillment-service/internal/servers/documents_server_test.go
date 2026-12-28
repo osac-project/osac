@@ -288,16 +288,6 @@ var _ = Describe("Documents server", func() {
 			`variant keys "en-US" and "en-us" canonicalize to duplicate language tag "en-US"`,
 			nil,
 		),
-		Entry("deletes a masked variant when the request omits its key",
-			newTitleDocument("masked-canonical-deletion", "es-ES", map[string]string{
-				"en-US": "Guide",
-				"es-ES": "Guía",
-			}),
-			newTitleDocument("masked-canonical-deletion", "", map[string]string{"es-ES": "Guía"}),
-			"spec.variants.en-US",
-			"",
-			map[string]string{"es-ES": "Guía"},
-		),
 		Entry("rejects masked paths below a variant",
 			newTitleDocument("masked-nested-path", "es-ES", map[string]string{
 				"en-US": "Guide",
@@ -310,6 +300,166 @@ var _ = Describe("Documents server", func() {
 			nil,
 		),
 	)
+
+	It("adds one variant without replacing the stored variants", func() {
+		seed := newTitleDocument("masked-add-variant", "en-US", map[string]string{
+			"en-US": "Guide",
+			"es-ES": "Guía",
+		})
+		update := newTitleDocument("masked-add-variant", "", map[string]string{
+			"fr-FR": "Guide français",
+		})
+
+		created, updated, err := maskedUpdate(seed, update, "spec.variants.fr-FR")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(updated.GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion() + 1))
+		Expect(updated.GetSpec().GetVariants()).To(HaveLen(3))
+		for key, variant := range created.GetSpec().GetVariants() {
+			Expect(updated.GetSpec().GetVariants()).To(HaveKey(key))
+			Expect(updated.GetSpec().GetVariants()[key].GetTitle()).To(Equal(variant.GetTitle()))
+			Expect(bytes.Equal(updated.GetSpec().GetVariants()[key].GetContent(), variant.GetContent())).To(BeTrue())
+		}
+		Expect(updated.GetSpec().GetVariants()["fr-FR"].GetTitle()).To(Equal("Guide français"))
+	})
+
+	It("deletes only the masked variant", func() {
+		seed := newTitleDocument("masked-delete-variant", "en-US", map[string]string{
+			"en-US": "Guide",
+			"es-ES": "Guía",
+			"fr-FR": "Guide français",
+		})
+		update := newTitleDocument("masked-delete-variant", "", map[string]string{
+			"en-US": "Guide",
+			"es-ES": "Guía",
+		})
+
+		created, updated, err := maskedUpdate(seed, update, "spec.variants.fr-FR")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(updated.GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion() + 1))
+		Expect(updated.GetSpec().GetVariants()).To(HaveLen(2))
+		Expect(updated.GetSpec().GetVariants()).ToNot(HaveKey("fr-FR"))
+		for key, variant := range created.GetSpec().GetVariants() {
+			if key == "fr-FR" {
+				continue
+			}
+			Expect(updated.GetSpec().GetVariants()).To(HaveKey(key))
+			Expect(updated.GetSpec().GetVariants()[key].GetTitle()).To(Equal(variant.GetTitle()))
+			Expect(bytes.Equal(updated.GetSpec().GetVariants()[key].GetContent(), variant.GetContent())).To(BeTrue())
+		}
+
+		storedResponse, storedErr := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(storedErr).ToNot(HaveOccurred())
+		stored := storedResponse.GetObject()
+		Expect(stored.GetSpec().GetVariants()).To(HaveLen(2))
+		Expect(stored.GetSpec().GetVariants()).ToNot(HaveKey("fr-FR"))
+		Expect(stored.GetMetadata().GetVersion()).To(Equal(updated.GetMetadata().GetVersion()))
+	})
+
+	It("does not delete variants omitted from a masked update", func() {
+		seed := newTitleDocument("masked-omitted-variants", "en-US", map[string]string{
+			"en-US": "Guide",
+			"es-ES": "Guía",
+		})
+		update := newTitleDocument("masked-omitted-variants", "es-ES", map[string]string{
+			"en-US": "Guide",
+		})
+
+		created, updated, err := maskedUpdate(seed, update, "spec.fallback")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(updated.GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion() + 1))
+		Expect(updated.GetSpec().GetFallback()).To(Equal("es-ES"))
+		Expect(updated.GetSpec().GetVariants()).To(HaveLen(2))
+		for key, variant := range created.GetSpec().GetVariants() {
+			Expect(updated.GetSpec().GetVariants()).To(HaveKey(key))
+			Expect(updated.GetSpec().GetVariants()[key].GetTitle()).To(Equal(variant.GetTitle()))
+			Expect(bytes.Equal(updated.GetSpec().GetVariants()[key].GetContent(), variant.GetContent())).To(BeTrue())
+		}
+	})
+
+	It("requires same-update fallback replacement when deleting the fallback variant", func() {
+		seed := newTitleDocument("masked-fallback-replacement", "en-US", map[string]string{
+			"en-US": "Guide",
+			"es-ES": "Guía",
+		})
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: seed,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		firstUpdate := newTitleDocument("masked-fallback-replacement", "", map[string]string{
+			"es-ES": "Guía",
+		})
+		firstUpdate.SetId(created.GetId())
+		_, firstErr := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: firstUpdate,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.variants.en-US"},
+			},
+		}.Build())
+		Expect(status.Code(firstErr)).To(Equal(codes.InvalidArgument))
+		Expect(firstErr.Error()).To(ContainSubstring(`fallback "en-US" does not match any variant`))
+
+		secondUpdate := newTitleDocument("masked-fallback-replacement", "es-ES", map[string]string{
+			"es-ES": "Guía",
+		})
+		secondUpdate.SetId(created.GetId())
+		secondResponse, secondErr := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: secondUpdate,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.variants.en-US", "spec.fallback"},
+			},
+		}.Build())
+		Expect(secondErr).ToNot(HaveOccurred())
+		updated := secondResponse.GetObject()
+		Expect(updated.GetSpec().GetFallback()).To(Equal("es-ES"))
+		Expect(updated.GetSpec().GetVariants()).To(HaveLen(1))
+		Expect(updated.GetSpec().GetVariants()).To(HaveKey("es-ES"))
+		Expect(updated.GetSpec().GetVariants()["es-ES"].GetTitle()).To(Equal("Guía"))
+	})
+
+	It("rejects deleting the last variant and allows deleting the document", func() {
+		seed := newTitleDocument("masked-last-variant", "en-US", map[string]string{
+			"en-US": "Guide",
+		})
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: seed,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		update := newDocumentWith("masked-last-variant", nil, map[string]*privatev1.DocumentVariant{})
+		update.SetId(created.GetId())
+		_, updateErr := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: update,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.variants.en-US"},
+			},
+		}.Build())
+		Expect(status.Code(updateErr)).To(Equal(codes.InvalidArgument))
+		Expect(updateErr.Error()).To(ContainSubstring("validation failed"))
+
+		storedResponse, storedErr := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(storedErr).ToNot(HaveOccurred())
+		stored := storedResponse.GetObject()
+		Expect(stored.GetSpec().GetVariants()).To(HaveLen(1))
+		Expect(stored.GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
+
+		deleteResponse, deleteErr := privateServer.Delete(ctx, privatev1.DocumentsDeleteRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(deleteErr).ToNot(HaveOccurred())
+		Expect(deleteResponse).ToNot(BeNil())
+
+		_, getErr := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(status.Code(getErr)).To(Equal(codes.NotFound))
+	})
 
 	It("accepts a single-language document", func() {
 		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{

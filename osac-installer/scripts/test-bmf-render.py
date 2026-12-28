@@ -620,6 +620,10 @@ def check_nico_wiring() -> None:
     assert options["credentials"]["clientSecretFile"] == "/etc/osac/inventory/client-secret"
     assert resource(docs, "Secret", secret_name)["stringData"]["client-secret"] == "test"
 
+    management = embedded_config(docs, "osac-management-config", "management.yaml")
+    assert management["type"] == "nico"
+    assert management["options"]["nico"]["org"] == options["org"]
+
     aap_secret_name = "aap-nico-credentials"
     aap_data = resource(docs, "Secret", aap_secret_name)["stringData"]
     assert aap_data == {

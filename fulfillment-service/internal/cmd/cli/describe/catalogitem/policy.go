@@ -116,7 +116,7 @@ func formatFullRef(ref fullReference) string {
 	name := formatRef(ref)
 	var scope []string
 	tenant := ref.GetTenant()
-	if legacy, ok := ref.(interface{ GetShared() bool }); tenant == "" && ok && legacy.GetShared() {
+	if sharedReference, ok := ref.(interface{ GetShared() bool }); tenant == "" && ok && sharedReference.GetShared() {
 		tenant = auth.SharedTenant
 	}
 	if tenant != "" {

@@ -4,7 +4,14 @@ import { createRouterTransport } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { ProjectSchema, Projects, type Secret, SecretType, Secrets } from '@osac/types';
+import {
+  ProjectSchema,
+  Projects,
+  type Secret,
+  SecretSchema,
+  SecretType,
+  Secrets,
+} from '@osac/types';
 import {
   ProjectSchema as PrivateProjectSchema,
   Projects as PrivateProjects,
@@ -128,6 +135,253 @@ describe('SecretCreatePage', () => {
       });
     });
     expect(projectFilter).toContain('this.metadata.tenant == "tenant-a"');
+  });
+
+  it.each([
+    { tenantId: 'tenant-a', tenantName: 'Tenant A', projectName: 'work' },
+    { tenantId: 'shared', tenantName: 'Shared tenant', projectName: 'shared-apps' },
+    { tenantId: 'system', tenantName: 'System tenant', projectName: 'operators' },
+  ])(
+    'creates an admin Secret in tenant "$tenantId" project "$projectName"',
+    async ({ tenantId, tenantName, projectName }) => {
+      const tenants = [
+        create(PrivateTenantSchema, { id: 'tenant-a', metadata: { name: 'Tenant A' } }),
+        create(PrivateTenantSchema, { id: 'shared', metadata: { name: 'Shared tenant' } }),
+        create(PrivateTenantSchema, { id: 'system', metadata: { name: 'System tenant' } }),
+      ];
+      const projects = [
+        create(PrivateProjectSchema, {
+          id: 'project-tenant-a-system',
+          metadata: { name: 'system', tenant: 'tenant-a' },
+        }),
+        create(PrivateProjectSchema, {
+          id: 'project-tenant-a-work',
+          metadata: { name: 'work', tenant: 'tenant-a' },
+        }),
+        create(PrivateProjectSchema, {
+          id: 'project-shared-apps',
+          metadata: { name: 'shared-apps', tenant: 'shared' },
+        }),
+        create(PrivateProjectSchema, {
+          id: 'project-system-operators',
+          metadata: { name: 'operators', tenant: 'system' },
+        }),
+      ];
+      let createdSecret: PrivateSecret | undefined;
+      const projectFilters: string[] = [];
+      const transport = wrapWithAuthInterceptor(
+        createRouterTransport((router) => {
+          router.service(PrivateSecrets, {
+            create: ({ object }) => {
+              createdSecret = object;
+              return { object };
+            },
+          });
+          router.service(PrivateTenants, {
+            list: () => ({ items: tenants, total: tenants.length, size: tenants.length }),
+          });
+          router.service(PrivateProjects, {
+            list: (request) => {
+              const filter = request.filter ?? '';
+              projectFilters.push(filter);
+              const projectTenant = tenants.find((tenant) => filter.includes(`"${tenant.id}"`))?.id;
+              const items = projects.filter(
+                (project) => project.metadata?.tenant === projectTenant,
+              );
+              return { items, total: items.length, size: items.length };
+            },
+          });
+        }),
+      );
+      const { user } = renderWithProviders(<SecretCreatePage />, {
+        session: { role: 'admin' },
+        transport,
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Tenant' }));
+      await user.click(await screen.findByRole('option', { name: tenantName }));
+      await user.click(screen.getByRole('button', { name: 'Project' }));
+      await user.click(await screen.findByRole('option', { name: projectName }));
+      await user.type(screen.getByRole('textbox', { name: 'Name' }), 'scoped-secret');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await user.type(screen.getByRole('textbox', { name: 'Key' }), 'token');
+      await user.type(screen.getByRole('textbox', { name: 'Value' }), 'secret-value');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+
+      expect(await screen.findByRole('heading', { name: 'Review' })).toBeInTheDocument();
+      expect(screen.getByText(tenantName)).toBeInTheDocument();
+      expect(screen.getByText(projectName)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+
+      await waitFor(() => {
+        expect(createdSecret?.metadata).toMatchObject({
+          name: 'scoped-secret',
+          tenant: tenantId,
+          project: projectName,
+        });
+      });
+      expect(projectFilters).toContain(`this.metadata.tenant == "${tenantId}"`);
+    },
+  );
+
+  it('clears a selected project when changing tenants', async () => {
+    const tenants = [
+      create(PrivateTenantSchema, { id: 'tenant-a', metadata: { name: 'Tenant A' } }),
+      create(PrivateTenantSchema, { id: 'shared', metadata: { name: 'Shared tenant' } }),
+    ];
+    const projects = [
+      create(PrivateProjectSchema, {
+        id: 'project-tenant-a-system',
+        metadata: { name: 'system', tenant: 'tenant-a' },
+      }),
+      create(PrivateProjectSchema, {
+        id: 'project-shared-apps',
+        metadata: { name: 'shared-apps', tenant: 'shared' },
+      }),
+    ];
+    let createdSecret: PrivateSecret | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          create: ({ object }) => {
+            createdSecret = object;
+            return { object };
+          },
+        });
+        router.service(PrivateTenants, {
+          list: () => ({ items: tenants, total: tenants.length, size: tenants.length }),
+        });
+        router.service(PrivateProjects, {
+          list: (request) => {
+            const filter = request.filter ?? '';
+            const projectTenant = tenants.find((tenant) => filter.includes(`"${tenant.id}"`))?.id;
+            const items = projects.filter((project) => project.metadata?.tenant === projectTenant);
+            return { items, total: items.length, size: items.length };
+          },
+        });
+      }),
+    );
+    const { user } = renderWithProviders(<SecretCreatePage />, {
+      session: { role: 'admin' },
+      transport,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Tenant' }));
+    await user.click(await screen.findByRole('option', { name: 'Tenant A' }));
+    await user.click(screen.getByRole('button', { name: 'Project' }));
+    await user.click(await screen.findByRole('option', { name: 'system' }));
+    await user.click(screen.getByRole('button', { name: /Tenant/ }));
+    await user.click(await screen.findByRole('option', { name: 'Shared tenant' }));
+
+    expect(await screen.findByRole('button', { name: 'Project' })).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'changed-scope-secret');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Project is required')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Project' }));
+    await user.click(await screen.findByRole('option', { name: 'shared-apps' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.type(screen.getByRole('textbox', { name: 'Key' }), 'token');
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), 'secret-value');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(createdSecret?.metadata).toMatchObject({
+        tenant: 'shared',
+        project: 'shared-apps',
+      });
+    });
+  });
+
+  it('offers the default root project and sends an empty project name', async () => {
+    const tenant = create(PrivateTenantSchema, {
+      id: 'tenant-a',
+      metadata: { name: 'Tenant A' },
+    });
+    let createdSecret: PrivateSecret | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          create: ({ object }) => {
+            createdSecret = object;
+            return { object };
+          },
+        });
+        router.service(PrivateTenants, {
+          list: () => ({ items: [tenant], total: 1, size: 1 }),
+        });
+        router.service(PrivateProjects, {
+          list: () => ({ items: [], total: 0, size: 0 }),
+        });
+      }),
+    );
+    const { user } = renderWithProviders(<SecretCreatePage />, {
+      session: { role: 'admin' },
+      transport,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Tenant' }));
+    await user.click(await screen.findByRole('option', { name: 'Tenant A' }));
+    await user.click(screen.getByRole('button', { name: 'Project' }));
+    await user.click(await screen.findByRole('option', { name: 'Root' }));
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'root-scoped-secret');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.type(screen.getByRole('textbox', { name: 'Key' }), 'token');
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), 'secret-value');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Default')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(createdSecret?.metadata).toMatchObject({
+        name: 'root-scoped-secret',
+        tenant: 'tenant-a',
+        project: '',
+      });
+    });
+  });
+
+  it('does not show the tenant scope in a tenant edit review', async () => {
+    const editProject = create(ProjectSchema, {
+      id: 'project-my-project',
+      metadata: { name: 'my-project' },
+    });
+    const secret = create(SecretSchema, {
+      id: 'tenant-secret-1',
+      metadata: { name: 'tenant-secret', tenant: 'tenant-a', project: 'my-project' },
+      type: SecretType.OPAQUE,
+      data: { token: new TextEncoder().encode('secret-value') },
+    });
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(Secrets, {
+          get: () => ({ object: secret }),
+        });
+        router.service(Projects, {
+          list: () => ({ items: [editProject], total: 1, size: 1 }),
+          get: () => ({ object: editProject }),
+        });
+      }),
+    );
+    const { user } = renderWithProviders(
+      <Routes>
+        <Route path="/secrets/:id/edit" element={<SecretCreatePage />} />
+      </Routes>,
+      {
+        session: { role: 'tenant-admin' },
+        routerEntries: ['/secrets/tenant-secret-1/edit'],
+        transport,
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('tenant-secret');
+    });
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByRole('heading', { name: 'Review' })).toBeInTheDocument();
+    expect(screen.queryByText('tenant-a')).not.toBeInTheDocument();
   });
 
   it('loads and updates an admin Secret through the private API', async () => {

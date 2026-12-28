@@ -55,13 +55,11 @@ const SecretTargetScopeFields = ({ isEdit }: SecretTargetScopeFieldsProps) => {
     enabled: Boolean(selectedTenant.id),
   });
   const projects = (projectResponse?.items ?? []).filter(
-    (project) =>
-      project.metadata?.tenant === selectedTenant.id &&
-      (project.metadata?.name === 'system' ||
-        (isEdit && project.metadata?.name === values.metadata.project)),
+    (project) => project.metadata?.tenant === selectedTenant.id && Boolean(project.metadata?.name),
   );
   const showRootProject =
-    (isEdit && values.metadata.project === '') || projectField.value.id === ROOT_SECRET_PROJECT_ID;
+    Boolean(selectedTenant.id) &&
+    (!isEdit || values.metadata.project === '' || projectField.value.id === ROOT_SECRET_PROJECT_ID);
   const currentProjectName =
     projectField.value.id === ROOT_SECRET_PROJECT_ID
       ? t('Root')
@@ -79,7 +77,6 @@ const SecretTargetScopeFields = ({ isEdit }: SecretTargetScopeFieldsProps) => {
         isDisabled={isEdit}
         placeholder={t('Search and select a tenant')}
         loadErrorTitle={t('Failed to fetch tenants')}
-        filterItems={(tenant) => tenant.id !== 'system' && tenant.id !== 'shared'}
         selectedItem={
           isEdit && selectedTenant.id
             ? {

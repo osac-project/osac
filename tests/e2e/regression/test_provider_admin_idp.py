@@ -215,6 +215,19 @@ def _ready(client: GRPCClient, kind: WaitResourceKind, identity: str, key: str, 
     )
 
 
+def _allowed_in_system(client: GRPCClient, service: str, method: str) -> bool:
+    review = client.call(
+        service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
+        data={
+            "object": {
+                "metadata": {"tenant": "system", "name": unique_name("ssar")},
+                "spec": {"service": f"{PUBLIC_API}.{service}", "method": method},
+            }
+        },
+    )
+    return review["object"]["status"].get("allowed", False)
+
+
 def _set_test_domain(client: GRPCClient, tenant_id: str, domain: str, *, add: bool) -> None:
     def update() -> bool:
         tenant = client.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})["object"]
@@ -263,6 +276,9 @@ def provider_realm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[ProviderRealm]:
     __tracebackhide__ = True
+    for service in ("IdentityProviders", "RoleBindings"):
+        if not _allowed_in_system(grpc, service, "Create"):
+            pytest.fail(f"The qualification grantor lacks {service}/Create in the system tenant")
     domain = f"qe-{uuid4().hex}.example.test"
     tenant = private_grpc.get_tenant_by_name(name="system")
     if not tenant or domain in tenant.get("spec", {}).get("domains", []):
@@ -444,19 +460,11 @@ def test_provider_user_gains_admin_access_after_role_assignment(
     users_service = f"{PUBLIC_API}.Users/List"
     query = {"filter": f"this.spec.username == {json.dumps(realm.name)}"}
     with ExitStack() as cleanup:
-        review = user.call(
-            service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
-            data={
-                "object": {
-                    "metadata": {"tenant": "system"},
-                    "spec": {"service": f"{PUBLIC_API}.Projects", "method": "List"},
-                }
-            },
-        )
+        default_access = _allowed_in_system(user, "Projects", "List")
         users = fulfillment_users_for_username(private_grpc, username=realm.name)
         assert len(users) == 1 and users[0]["metadata"]["tenant"] == "system", "Expected a JIT user in system"
         user_id = users[0]["id"]
-        assert review["object"]["status"].get("allowed"), "Default system access should allow Projects/List"
+        assert default_access, "Default system access should allow Projects/List"
         with pytest.raises(CommandFailed) as denied:
             user.call(service=users_service, data=query)
         assert grpc_status(denied.value, "PermissionDenied"), "Expected an authorization denial before the role grant"

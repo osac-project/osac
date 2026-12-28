@@ -3,10 +3,7 @@
 
 import json
 import subprocess
-import tempfile
 import time
-from contextlib import contextmanager
-from pathlib import Path
 
 import click
 
@@ -18,18 +15,10 @@ WORKER_DEPLOYMENTS = {"fulfillment-controller", "fulfillment-event-publisher", "
 PAUSE_TIMEOUT_SECONDS = 120
 
 
-@contextmanager
-def _local_kind_kubectl(context):
-    cluster = context.removeprefix("kind-")
-    if cluster == context or not cluster:
-        raise click.BadParameter(
-            "Use the context name of a local kind cluster, such as kind-osac-dev.", param_hint="--context"
-        )
-
-    with tempfile.TemporaryDirectory(prefix="osac-scale-db-") as directory:
-        kubeconfig = str(Path(directory) / "kubeconfig")
-        commands.run(["kind", "export", "kubeconfig", "--name", cluster, "--kubeconfig", kubeconfig], check=True)
-        yield ["kubectl", "--kubeconfig", kubeconfig, "--context", context]
+def _explicit_name(_ctx, param, value):
+    if not value.strip():
+        raise click.BadParameter("Provide a non-empty name.", param=param)
+    return value
 
 
 def _get_items(kubectl, resource):
@@ -84,45 +73,55 @@ def _patch_worker(kubectl, worker, replicas, saved_replicas):
 
 @click.command()
 @click.argument("action", type=click.Choice(["pause", "resume"]))
-@click.option("--context", required=True, help="Kubernetes context for the disposable kind deployment.")
-@click.option("--namespace", default="osac", show_default=True, help="Namespace of the OSAC workers.")
+@click.option(
+    "--context", required=True, callback=_explicit_name, help="Kubernetes context for the OSAC deployment."
+)
+@click.option("--namespace", default="osac", callback=_explicit_name, show_default=True, help="OSAC worker namespace.")
 def scale_db_workers(action, context, namespace):
     """Pause workers for a scale benchmark or restore their saved replica counts."""
-    with _local_kind_kubectl(context) as kubectl:
-        kubectl.extend(["-n", namespace, "--request-timeout=10s"])
-        for worker in _worker_deployments(kubectl):
-            saved = worker["metadata"].get("annotations", {}).get(REPLICA_ANNOTATION)
-            replicas = worker["spec"]["replicas"]
-            if action == "pause" and (saved is None or replicas != 0):
-                _patch_worker(kubectl, worker, 0, str(replicas) if saved is None else saved)
-            elif action == "resume" and saved is not None:
-                _patch_worker(kubectl, worker, int(saved), None)
+    target = f"context {context!r}, namespace {namespace!r}"
+    if action == "pause":
+        click.echo(f"Warning: Pausing workers in {target} suspends reconciliation for all tenants.", err=True)
+    else:
+        click.echo(f"Warning: Resuming workers in {target} lets them process queued changes.", err=True)
 
-        if action == "resume":
-            click.echo("Restored any saved worker replica counts.")
-            return
+    kubectl = ["kubectl", "--context", context, "-n", namespace, "--request-timeout=10s"]
+    for worker in _worker_deployments(kubectl):
+        saved = worker["metadata"].get("annotations", {}).get(REPLICA_ANNOTATION)
+        replicas = worker["spec"]["replicas"]
+        if action == "pause" and (saved is None or replicas != 0):
+            _patch_worker(kubectl, worker, 0, str(replicas) if saved is None else saved)
+        elif action == "resume" and saved is not None:
+            _patch_worker(kubectl, worker, int(saved), None)
 
-        deadline = time.monotonic() + PAUSE_TIMEOUT_SECONDS
-        while active := _active_workers(kubectl):
-            if time.monotonic() >= deadline:
-                raise click.ClickException(f"Timed out waiting for workers to stop: {', '.join(active)}. Retry pause.")
-            time.sleep(1)
-        click.echo("OSAC workers are stopped.")
+    if action == "resume":
+        click.echo("Restored any saved worker replica counts.")
+        return
+
+    deadline = time.monotonic() + PAUSE_TIMEOUT_SECONDS
+    while active := _active_workers(kubectl):
+        if time.monotonic() >= deadline:
+            raise click.ClickException(f"Timed out waiting for workers to stop: {', '.join(active)}. Retry pause.")
+        time.sleep(1)
+    click.echo("OSAC workers are stopped.")
 
 
 @click.command()
-@click.option("--context", required=True, help="Kubernetes context for the disposable kind deployment.")
-@click.option("--namespace", default="osac", show_default=True, help="Namespace of the OSAC workers.")
-@click.option("--infra-namespace", default="osac-infra", show_default=True, help="Bundled PostgreSQL namespace.")
+@click.option(
+    "--context", required=True, callback=_explicit_name, help="Kubernetes context for the OSAC deployment."
+)
+@click.option("--namespace", default="osac", callback=_explicit_name, show_default=True, help="OSAC worker namespace.")
+@click.option(
+    "--infra-namespace", default="osac-infra", callback=_explicit_name, show_default=True, help="PostgreSQL namespace."
+)
 @click.option("--database", default="osac_service", show_default=True, help="Fulfillment database name.")
 @click.option("--profile", type=click.Choice(["smoke", "local", "stress"]), default="smoke", show_default=True)
 @click.option("--seed", default="demo", show_default=True, help="Name for the fixture dataset.")
 @click.option("--exclude-ipv4-cidr", multiple=True, metavar="CIDR", help="Deployment range to exclude from IP pools.")
-@click.option("--isolated", is_flag=True, help="Confirm the database is disposable.")
-def seed_scale_db(context, namespace, infra_namespace, database, profile, seed, exclude_ipv4_cidr, isolated):
-    """Load scale fixtures into the PostgreSQL bundled with local kind."""
-    if not isolated:
-        raise click.UsageError("Pass --isolated to confirm the Fulfillment database is disposable.")
+@click.option("--isolated", is_flag=True, hidden=True, expose_value=False)
+def seed_scale_db(context, namespace, infra_namespace, database, profile, seed, exclude_ipv4_cidr):
+    """Load scale fixtures into the PostgreSQL bundled with OSAC."""
+    kubectl = ["kubectl", "--context", context]
 
     generate = [
         "./scripts/seed-scale-db.sh", "sql", "--isolated", "--database", database,
@@ -133,14 +132,15 @@ def seed_scale_db(context, namespace, infra_namespace, database, profile, seed, 
 
     fixture = commands.run(generate, stdout=subprocess.PIPE, check=True)
 
-    with _local_kind_kubectl(context) as kubectl:
-        active = _active_workers([*kubectl, "-n", namespace, "--request-timeout=10s"])
-        if active:
-            raise click.ClickException(
-                f"Workers are still active: {', '.join(active)}. Run scale-db-workers pause first."
-            )
+    active = _active_workers([*kubectl, "-n", namespace, "--request-timeout=10s"])
+    if active:
+        raise click.ClickException(f"Workers are still active: {', '.join(active)}. Run scale-db-workers pause first.")
 
-        commands.run([
-            *kubectl, "-n", infra_namespace, "exec", "-i", "deploy/postgres", "-c", "server", "--",
-            "psql", "-X", "-w", "-U", "postgres", "-d", database, "-f", "-",
-        ], input=fixture.stdout, check=True)
+    click.echo(
+        f"Warning: Seeding database {database!r} in context {context!r}, namespace {infra_namespace!r} "
+        "adds persistent records and queues reconciliation.", err=True
+    )
+    commands.run([
+        *kubectl, "-n", infra_namespace, "exec", "-i", "deploy/postgres", "-c", "server", "--",
+        "psql", "-X", "-w", "-U", "postgres", "-d", database, "-f", "-",
+    ], input=fixture.stdout, check=True)

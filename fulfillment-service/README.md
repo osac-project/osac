@@ -186,25 +186,25 @@ and `203.0.113.0/24`. Pass `--exclude-ipv4-cidr` once for each range in the
 deployment's networking exclusions. An insufficient number of free fixture
 ranges causes the transaction to fail.
 
-Apply the migrations from the same checkout to a disposable Fulfillment
-database before loading. In the deployment using that database, stop
-`fulfillment-controller`, `osac-operator`, and `fulfillment-event-publisher`
-and keep them stopped while the fixture is present. The import preserves
+Apply the migrations from the same checkout to the Fulfillment database
+before loading. Use a deployment where you can pause reconciliation for all
+tenants and add persistent fixture data. Stop `fulfillment-controller`,
+`osac-operator`, and `fulfillment-event-publisher` before loading and keep
+them stopped during the benchmark. The import preserves
 database triggers, so seed writes still enqueue changes. Keep the API and UI
 running for read benchmarks with an existing local login. Starting the workers
 processes those changes and can update fixture rows. If you later reload that
 seed, restore the pre-reconciliation database snapshot first. The loader treats
 modified rows as conflicts.
 
-### Load into a local kind deployment
+### Load into a Kubernetes deployment
 
-Set the context to `kind-` followed by the name of your disposable OSAC cluster
-as shown by `kind get clusters`. The commands get their credentials from the
-local kind provider. If you created the cluster with Podman, set
-`KIND_EXPERIMENTAL_PROVIDER=podman` before running them. Run the commands from
-`fulfillment-service/`. The pause command uses the installer’s default worker
-Deployment names. It saves their replica counts, scales the workers to zero,
-and waits for their pods to exit.
+Set the context to your OSAC test deployment as shown by
+`kubectl config get-contexts`. The commands work on kind and on other
+Kubernetes clusters that use the OSAC installer’s worker Deployment names and
+bundled PostgreSQL. Run the commands from `fulfillment-service/`. Pause saves
+the worker replica counts, scales them to zero, and waits for their pods to exit.
+Each command prints its target and its effect before making changes.
 
 ```bash
 context=kind-osac-dev
@@ -213,11 +213,11 @@ uv run dev.py scale-db-workers pause --context "$context"
 
 The loader checks that the workers are stopped, then runs `psql` inside
 `deploy/postgres` in `osac-infra` against `osac_service` by default. Pass
-`--namespace` to both commands if the workers are outside `osac`. Pass
+`--namespace` to all three commands if the workers are outside `osac`. Pass
 `--infra-namespace` or `--database` to the loader for a custom database target.
 
 ```bash
-uv run dev.py seed-scale-db --context "$context" --isolated \
+uv run dev.py seed-scale-db --context "$context" \
   --profile smoke --seed trial
 ```
 
@@ -232,7 +232,7 @@ is interrupted, rerun the same command with the same context and namespace.
 uv run dev.py scale-db-workers resume --context "$context"
 ```
 
-### Load through a local PostgreSQL client
+### Load through a PostgreSQL client
 
 Select the connection with standard PostgreSQL environment variables or a
 service file. Use the exact configured Fulfillment database name, which is

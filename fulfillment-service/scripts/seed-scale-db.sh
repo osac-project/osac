@@ -13,7 +13,7 @@ Usage:
 plan prints the fixture counts without opening a database connection.
 load runs the fixture through psql using the usual PG* connection settings.
 sql emits a self-contained psql script for use with a PostgreSQL client elsewhere.
---isolated confirms that the database is disposable and OSAC workers are stopped.
+--isolated confirms that the database is reserved for testing and OSAC workers are stopped.
 Use --exclude-ipv4-cidr CIDR for each range excluded by the deployment.
 USAGE
 }
@@ -78,7 +78,7 @@ if [[ "$command" == plan ]]; then
     exit 0
 fi
 
-[[ "$isolated" == true ]] || fail "Pass --isolated after stopping the workers for the disposable deployment"
+[[ "$isolated" == true ]] || fail "Pass --isolated after stopping the OSAC workers for the test deployment"
 [[ "$database" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || fail "Pass the exact database name with --database"
 case "$database" in
     postgres|template0|template1) fail "A Fulfillment database is required" ;;

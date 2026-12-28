@@ -1,4 +1,11 @@
-import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
+import {
+  type Browser,
+  type BrowserContext,
+  type Page,
+  type Response,
+  expect,
+  test,
+} from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -449,19 +456,22 @@ const checkRegisteredStorage = async (
   }
 };
 
-test('shows registered VM disks and read-only storage help', async ({ page, browser }) => {
+test('TC-UI-01, TC-UI-02 Show registered VM disks and read-only storage help', async ({
+  page,
+  browser,
+}) => {
   test.setTimeout(lifecycleTimeout * 2);
   const config = await prepareConfig(browser, page, configured());
   await checkRegisteredStorage(page, 1, config);
 });
 
-test('paginates six registered VM disks', async ({ page, browser }) => {
+test('TC-UI-04 Paginate six registered VM disks', async ({ page, browser }) => {
   test.setTimeout(lifecycleTimeout * 2);
   const config = await prepareConfig(browser, page, configured());
   await checkRegisteredStorage(page, 5, config);
 });
 
-test('keeps registered VM storage isolated between tenants', async ({ page, browser }) => {
+test('TC-UI-05 Keep registered VM storage isolated between tenants', async ({ page, browser }) => {
   test.setTimeout(1_200_000);
   const baseURL = process.env.OSAC_UI_BASE_URL;
   if (!baseURL) {
@@ -484,103 +494,103 @@ test('keeps registered VM storage isolated between tenants', async ({ page, brow
     throw new Error('Isolation requires resources in two distinct tenants.');
   }
 
-  const forbidden = [first.vmId, first.vmName, ...first.volumeIds];
-  const captured: Promise<boolean>[] = [];
-  secondPage.on('response', (response) => {
-    const pathname = new URL(response.url()).pathname;
-    if (
-      response.ok() &&
-      [`${computeApi}/Get`, `${computeApi}/List`, `${volumeApi}/Get`, `${volumeApi}/List`].includes(
-        pathname,
-      )
-    ) {
-      captured.push(
-        response.text().then(
-          (body) => forbidden.some((identifier) => body.includes(identifier)),
-          () => true,
-        ),
-      );
-    }
-  });
-
-  await openVmsPage(secondPage);
-  await secondPage
-    .getByRole('textbox', { name: 'Filter virtual machines by name' })
-    .fill(first.vmName);
-  await expect(
-    secondPage.getByRole('heading', { name: 'No virtual machines match your filters' }),
-  ).toBeVisible();
-  const vmResponse = secondPage.waitForResponse(
-    (response) => {
+  const checkIsolation = async (
+    viewer: Page,
+    own: typeof first,
+    foreign: typeof first,
+  ): Promise<void> => {
+    const forbidden = [foreign.vmId, foreign.vmName, ...foreign.volumeIds];
+    const captured: Promise<boolean>[] = [];
+    const captureResponse = (response: Response) => {
+      const pathname = new URL(response.url()).pathname;
       if (
-        new URL(response.url()).pathname !== `${computeApi}/Get` ||
-        response.request().method() !== 'POST'
+        response.ok() &&
+        [
+          `${computeApi}/Get`,
+          `${computeApi}/List`,
+          `${volumeApi}/Get`,
+          `${volumeApi}/List`,
+        ].includes(pathname)
       ) {
-        return false;
+        captured.push(
+          response.text().then(
+            (body) => forbidden.some((identifier) => body.includes(identifier)),
+            () => true,
+          ),
+        );
       }
-      const requestBody = response.request().postDataJSON() as { id?: string } | null;
-      return requestBody?.id === first.vmId;
-    },
-    { timeout: 30_000 },
-  );
-  await secondPage.goto(`/vms/${encodeURIComponent(first.vmId)}`);
-  const deniedVm = await vmResponse;
-  assertStorageAccessDenied(deniedVm.status(), await deniedVm.text(), first.vmId, forbidden);
-  await expect(secondPage.getByRole('heading', { name: first.vmName })).toHaveCount(0);
-  await expect(secondPage.getByRole('grid', { name: 'Virtual machine volumes' })).toHaveCount(0);
+    };
+    viewer.on('response', captureResponse);
+    try {
+      await openVmsPage(viewer);
+      await viewer
+        .getByRole('textbox', { name: 'Filter virtual machines by name' })
+        .fill(foreign.vmName);
+      await expect(
+        viewer.getByRole('heading', { name: 'No virtual machines match your filters' }),
+      ).toBeVisible();
+      const vmResponse = viewer.waitForResponse(
+        (response) => {
+          if (
+            new URL(response.url()).pathname !== `${computeApi}/Get` ||
+            response.request().method() !== 'POST'
+          ) {
+            return false;
+          }
+          const requestBody = response.request().postDataJSON() as { id?: string } | null;
+          return requestBody?.id === foreign.vmId;
+        },
+        { timeout: 30_000 },
+      );
+      await viewer.goto(`/vms/${encodeURIComponent(foreign.vmId)}`);
+      const deniedVm = await vmResponse;
+      assertStorageAccessDenied(deniedVm.status(), await deniedVm.text(), foreign.vmId, forbidden);
+      await expect(viewer.getByRole('heading', { name: foreign.vmName })).toHaveCount(0);
+      await expect(viewer.getByRole('grid', { name: 'Virtual machine volumes' })).toHaveCount(0);
 
-  const volumeDenial = await secondPage.evaluate(
-    async ({ path, id }) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
-      try {
-        const response = await fetch(path, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-          body: JSON.stringify({ id }),
-          signal: controller.signal,
-        });
-        const body: unknown = await response.json().catch(() => null);
-        const hasObject = typeof body === 'object' && body !== null && 'object' in body;
-        const code =
-          typeof body === 'object' && body !== null && 'code' in body ? body.code : undefined;
-        return { status: response.status, hasObject, code };
-      } finally {
-        clearTimeout(timer);
+      const volumeDenial = await viewer.evaluate(
+        async ({ path, id }) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 30_000);
+          try {
+            const response = await fetch(path, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
+              body: JSON.stringify({ id }),
+              signal: controller.signal,
+            });
+            return { status: response.status, body: await response.text() };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+        { path: `${volumeApi}/Get`, id: foreign.volumeIds[0] },
+      );
+      assertStorageAccessDenied(
+        volumeDenial.status,
+        volumeDenial.body,
+        foreign.volumeIds[0],
+        forbidden,
+      );
+      const ownVolume = await connectPost<{ object?: VolumeRecord }>(viewer, `${volumeApi}/Get`, {
+        id: own.volumeIds[0],
+      });
+      if (ownVolume.object?.id !== own.volumeIds[0]) {
+        throw new Error('The tenant could not read its own Volume.');
       }
-    },
-    { path: `${volumeApi}/Get`, id: first.volumeIds[0] },
-  );
-  if (
-    volumeDenial.hasObject ||
-    !(
-      (volumeDenial.status === 403 && volumeDenial.code === 'permission_denied') ||
-      (volumeDenial.status === 404 && volumeDenial.code === 'not_found')
-    )
-  ) {
-    throw new Error(`Cross-tenant Volume access was not denied (HTTP ${volumeDenial.status}).`);
-  }
-  const secondVolume = await connectPost<{ object?: VolumeRecord }>(
-    secondPage,
-    `${volumeApi}/Get`,
-    {
-      id: second.volumeIds[0],
-    },
-  );
-  if (secondVolume.object?.id !== second.volumeIds[0]) {
-    throw new Error('The second tenant could not read its own Volume.');
-  }
-  if ((await Promise.all(captured)).some(Boolean)) {
-    throw new Error('A tenant response could not be inspected or exposed another tenant’s data.');
-  }
+      await viewer.goto(`/vms/${encodeURIComponent(own.vmId)}`);
+      await expectVmDetailsPage(viewer, own.vmName);
+      await expect(viewer.getByRole('grid', { name: 'Virtual machine volumes' })).toBeVisible();
+    } finally {
+      viewer.off('response', captureResponse);
+    }
+    if ((await Promise.all(captured)).some(Boolean)) {
+      throw new Error('A tenant response could not be inspected or exposed another tenant’s data.');
+    }
+  };
 
-  const firstVolume = await connectPost<{ object?: VolumeRecord }>(page, `${volumeApi}/Get`, {
-    id: first.volumeIds[0],
-  });
-  if (firstVolume.object?.id !== first.volumeIds[0]) {
-    throw new Error('The first tenant could not read its own Volume.');
-  }
-  await page.goto(`/vms/${encodeURIComponent(first.vmId)}`);
-  await expectVmDetailsPage(page, first.vmName);
-  await expect(page.getByRole('grid', { name: 'Virtual machine volumes' })).toBeVisible();
+  await test.step('tenant B cannot access tenant A storage', () =>
+    checkIsolation(secondPage, second, first));
+  await test.step('tenant A cannot access tenant B storage', () =>
+    checkIsolation(page, first, second));
 });

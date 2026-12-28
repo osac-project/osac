@@ -2,14 +2,14 @@
 export const assertStorageAccessDenied = (
   status: number,
   body: string,
-  requestedVmId: string,
+  requestedId: string,
   foreignIdentifiers: string[],
 ): void => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    throw new Error(`Cross-tenant VM response was not a Connect error (HTTP ${status}).`);
+    throw new Error(`Cross-tenant response was not a Connect error (HTTP ${status}).`);
   }
   if (
     typeof parsed !== 'object' ||
@@ -21,19 +21,19 @@ export const assertStorageAccessDenied = (
       (status === 403 && parsed.code === 'permission_denied') ||
       (status === 404 && parsed.code === 'not_found')
     ) ||
-    !requestedVmId ||
-    !foreignIdentifiers.includes(requestedVmId)
+    !requestedId ||
+    !foreignIdentifiers.includes(requestedId)
   ) {
-    throw new Error(`Cross-tenant VM access was not safely denied (HTTP ${status}).`);
+    throw new Error(`Cross-tenant access was not safely denied (HTTP ${status}).`);
   }
 
   const fields: Record<string, unknown> = { ...parsed };
   // A not-found message may echo the ID supplied by the requesting tenant.
-  if (status === 404 && fields.message === `object with identifier '${requestedVmId}' not found`) {
+  if (status === 404 && fields.message === `object with identifier '${requestedId}' not found`) {
     delete fields.message;
   }
   const remaining = JSON.stringify(fields);
   if (foreignIdentifiers.some((identifier) => !identifier || remaining.includes(identifier))) {
-    throw new Error(`Cross-tenant VM access was not safely denied (HTTP ${status}).`);
+    throw new Error(`Cross-tenant access was not safely denied (HTTP ${status}).`);
   }
 };

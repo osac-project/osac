@@ -38,3 +38,23 @@ test('requires a Connect denial without foreign VM or volume data', () => {
     expect(() => assertStorageAccessDenied(status, body, requestedId, foreign)).toThrow();
   }
 });
+
+test('checks the entire denied Volume response for foreign identifiers', () => {
+  const foreign = ['other-vm-id', 'other-vm-name', 'other-volume-id', 'other-volume-id-2'];
+  const requestedId = 'other-volume-id';
+  expect(() =>
+    assertStorageAccessDenied(
+      404,
+      '{"code":"not_found","message":"object with identifier \'other-volume-id\' not found"}',
+      requestedId,
+      foreign,
+    ),
+  ).not.toThrow();
+  for (const body of [
+    '{"code":"permission_denied","details":{"volumeId":"other-volume-id"}}',
+    '{"code":"permission_denied","details":{"name":"other-vm-name"}}',
+    '{"code":"permission_denied","object":null}',
+  ]) {
+    expect(() => assertStorageAccessDenied(403, body, requestedId, foreign)).toThrow();
+  }
+});

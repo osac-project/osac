@@ -30,9 +30,11 @@ from tests.e2e.core.keycloak_admin import (
     add_user_to_organization,
     add_user_to_organization_group,
     ensure_organization_group,
+    ensure_realm_user,
     get_admin_token,
     get_user_id,
     osac_realm,
+    set_user_password,
     wait_for_organization,
 )
 from tests.e2e.core.metering import MeteringCollector, metering_collector
@@ -804,11 +806,15 @@ def _wait_for_default_networking_ready(
 
 @pytest.fixture(scope="session", autouse=True)
 def ensure_jwt_users(
-    setup_organization_memberships: None, private_grpc: GRPCClient, tenant_a: str, tenant_b: str
+    ensure_tenants: None, private_grpc: GRPCClient, tenant_a: str, tenant_b: str, jwt_password: str
 ) -> None:
     """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
     if _conformance_target():
         return
+    keycloak_url = _keycloak_url()
+    admin_token = get_admin_token(
+        keycloak_url=keycloak_url, username="admin", password=env("OSAC_KEYCLOAK_ADMIN_PASSWORD", "admin")
+    )
     for username, tenant in [
         (_tenant_user(tenant_a, "admin"), tenant_a),
         (_tenant_user(tenant_a, "user"), tenant_a),
@@ -825,6 +831,42 @@ def ensure_jwt_users(
                     }
                 },
             )
+
+        # Random tenant names have no pre-seeded realm user (the realm import
+        # seeds only the historical fixed names): create the identity and set
+        # the ROPC password the token factories log in with. Idempotent when
+        # the service's own provisioning won the race.
+        realm_user_id = ensure_realm_user(
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            username=username,
+            email=f"{username}@e2e.invalid",
+        )
+        set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=realm_user_id, password=jwt_password)
+
+        users = poll_until(
+            fn=lambda username=username, tenant=tenant: private_grpc.call(
+                service=f"{PRIVATE_API}.Users/List",
+                data={
+                    "filter": f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
+                    " && this.metadata.deletion_timestamp == null"
+                },
+            ),
+            until=lambda response: any(
+                user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+                for user in response.get("items", [])
+            ),
+            retries=30,
+            delay=2,
+            description=f"Keycloak identity for {username}",
+            resource_kind=WaitResourceKind.USER,
+            resource_id=username,
+        )
+        user_id = next(
+            user["id"]
+            for user in users["items"]
+            if user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+        )
 
         if username.endswith(("_admin", "-admin")):
             name = username.replace("_", "-")
@@ -884,11 +926,13 @@ def keycloak_admin_password() -> str:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_organization_memberships(ensure_tenants: None, tenant_a: str, tenant_b: str) -> None:
+def setup_organization_memberships(ensure_jwt_users: None, tenant_a: str, tenant_b: str) -> None:
     """
     Add test users to their corresponding Keycloak organizations.
-    This runs after ensure_tenants creates the Tenant resources, which the
-    tenant controller syncs to Keycloak as organizations.
+    This runs after ensure_jwt_users provisions the users (the realm has no
+    pre-seeded identities for random tenant names) and after ensure_tenants
+    creates the Tenant resources, which the tenant controller syncs to
+    Keycloak as organizations.
 
     Conformance uses identities and organization memberships provisioned on
     the target. These shared records can also be used by another run.

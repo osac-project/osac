@@ -28,6 +28,7 @@ import {
   useListResource,
 } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { enabledQuotaLimitRequestsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import {
@@ -39,7 +40,6 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaRequestReviewDialog from '../dialogs/QuotaRequestReviewDialog';
-import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import {
   describeQuotaDimension,
@@ -297,7 +297,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                 {requests.map((request) => {
                   const info = describeQuotaDimension(request.spec?.dimension ?? '');
                   const state = request.status?.state;
-                  const actions: QuotaAction[] = [];
+                  const actions: Action[] = [];
                   const showReviewButtons = state === QuotaLimitRequestState.PENDING && canReview;
                   if (state === QuotaLimitRequestState.PENDING && canWithdraw) {
                     actions.push({
@@ -352,7 +352,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                             </Button>
                           </Flex>
                         ) : (
-                          <QuotaActionsMenu
+                          <ActionsMenu
                             ariaLabel={t('Actions for {{label}} request from {{tenant}}', {
                               label: info.label,
                               tenant: request.metadata?.tenant ?? '',

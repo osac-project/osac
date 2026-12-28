@@ -86,8 +86,8 @@ func Cmd() *cobra.Command {
 		"",
 		sha256DigestFlagHelp,
 	)
-	flags.StringVar(&runner.firstBootFormat, "first-boot-format", "", "Guest configuration format (cloud-config or ignition)")
-	flags.StringVar(&runner.firstBootVersion, "first-boot-version", "", "Ignition version (3.4.0 or 3.5.0)")
+	flags.StringVar(&runner.firstBootFormat, "first-boot-format", "", firstBootFormatFlagHelp)
+	flags.StringVar(&runner.firstBootVersion, "first-boot-version", "", firstBootVersionFlagHelp)
 	flags.StringVar(
 		&runner.guestOsFamily,
 		"guest-os-family",
@@ -266,6 +266,16 @@ To create a Windows image:
 const nameFlagHelp = `
 _NAME_ - Name of the disk image. Must be a unique, human-readable identifier
 (e.g., {{ bt }}fedora-41{{ bt }}).
+`
+
+const firstBootFormatFlagHelp = `
+_FORMAT_ - Guest first-boot language. Accepts {{ bt }}cloud-config{{ bt }} or {{ bt }}ignition{{ bt }}.
+Omit to pass user data through unchanged.
+`
+
+const firstBootVersionFlagHelp = `
+_VERSION_ - Required for Ignition. Accepts {{ bt }}3.4.0{{ bt }} or {{ bt }}3.5.0{{ bt }}.
+Omit for cloud-config.
 `
 
 const sourceTypeFlagHelp = `

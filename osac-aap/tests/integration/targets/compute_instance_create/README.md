@@ -21,9 +21,10 @@ and VM API objects are real. Only the template's wait/annotate step is replaced
 with a no-op. No AAP server, operator, CDI/KubeVirt controllers, LVMS provisioner,
 Trident, NetApp, PVC binding or guest I/O is exercised.
 
-`tenant_annotations` checks the tenant annotation on the persisted VM, its
-VMI template and each DataVolume, and verifies the ComputeInstance ID label on
-each DataVolume. `tenant_annotation_validation` verifies that resource creation
+`tenant_annotations` checks the tenant annotation on the persisted VM and its
+VMI template. It also checks the ComputeInstance ID label and the JSON reference
+with the ComputeInstance ID, project and tenant on each DataVolume.
+`tenant_annotation_validation` verifies that resource creation
 rejects missing or empty tenant annotations before contacting Kubernetes.
 
 `user_data_sources` runs the VM role against Kind for inline and

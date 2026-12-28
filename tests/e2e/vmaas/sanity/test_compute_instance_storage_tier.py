@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from typing import Any
 
@@ -186,9 +187,9 @@ def test_compute_instance_multiple_disks_different_tiers(
             assert volume["spec"]["computeInstance"]["id"] == uuid
 
             dv = k8s_virt_client.get_json(resource="datavolume", name=dv_name, namespace=vm_namespace)
-            assert dv["metadata"]["annotations"].get(tenant_annotation) == tenant, (
-                f"DataVolume {dv_name} tenant annotation does not match {ci_name}"
-            )
+            compute_instance_ref = json.loads(dv["metadata"]["annotations"]["osac.openshift.io/compute-instance-ref"])
+            assert compute_instance_ref[tenant_annotation] == tenant, f"DataVolume {dv_name} tenant mismatch"
+            assert compute_instance_ref["osac.openshift.io/compute-instance-id"] == uuid
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
         if ci_name is not None:

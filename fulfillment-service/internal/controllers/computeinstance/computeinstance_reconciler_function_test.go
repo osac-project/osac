@@ -48,6 +48,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/annotations"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/gvks"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -1106,6 +1107,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 
 		BeforeEach(func() {
 			instance = newInstance()
+			instance.GetMetadata().SetProject("project-1")
 			volumes = &registrationVolumesClient{}
 			f, stored, hub = newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
 			backendSpecs = map[string]*privatev1.StorageBackendSpec{
@@ -1144,6 +1146,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			resources := &osacv1alpha1.ComputeInstanceList{}
 			Expect(hub.List(ctx, resources)).To(Succeed())
 			Expect(resources.Items).To(HaveLen(1))
+			Expect(resources.Items[0].Annotations).To(HaveKeyWithValue(annotations.Project, "project-1"))
 			Expect(volumes.createRequests).To(BeEmpty())
 			Expect(stored.object.GetStatus().GetVolumes()).To(BeEmpty())
 			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())

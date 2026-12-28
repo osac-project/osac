@@ -373,7 +373,8 @@ func (t *task) update(ctx context.Context) error {
 			GenerateName: objectPrefix,
 			Labels:       objectLabels,
 			Annotations: map[string]string{
-				annotations.Tenant: t.computeInstance.GetMetadata().GetTenant(),
+				annotations.Tenant:  t.computeInstance.GetMetadata().GetTenant(),
+				annotations.Project: t.computeInstance.GetMetadata().GetProject(),
 			},
 			Spec: spec,
 		}

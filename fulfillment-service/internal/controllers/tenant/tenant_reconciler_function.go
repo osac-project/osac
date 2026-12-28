@@ -253,6 +253,11 @@ type task struct {
 const (
 	defaultRetryTimeout                = 60 * time.Second
 	vaultNamespaceCleanupRetryInterval = 5 * time.Second
+	// syncedTenantRetryInterval is the initial requeue delay for the
+	// synced-tenant chain. Transient failures (e.g. Keycloak restarting)
+	// usually clear within seconds, and the exponential backoff caps a
+	// persistent failure at one attempt per minute.
+	syncedTenantRetryInterval = time.Second
 )
 
 // update performs the reconciliation logic for creating or updating a tenant,
@@ -324,13 +329,16 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 		// Backfill the system Project for tenants that were already synced before this feature was installed.
 		if t.r.systemProjectCreator != nil && !t.isBuiltin() {
 			if err := t.ensureSystemProject(ctx); err != nil {
-				return controllers.RequeueAfter(err, defaultRetryTimeout)
+				return controllers.RequeueAfter(err, syncedTenantRetryInterval)
 			}
 		}
-		// Transient IDP failures (e.g. Keycloak restarting) must not stall
-		// the synced-tenant chain before the default network is created.
+		// Failures in the synced-tenant chain are requeued so a transient
+		// error (e.g. Keycloak or a subsystem restarting) cannot silently
+		// stall the chain before the default network is created. Fixing an
+		// out-of-band cause (a repaired Secret, a re-created IDP tenant)
+		// raises no event, so the retry is also how the tenant recovers.
 		if err := t.updateIDP(ctx); err != nil {
-			return controllers.RequeueAfter(err, defaultRetryTimeout)
+			return controllers.RequeueAfter(err, syncedTenantRetryInterval)
 		}
 		if t.tenant.GetStatus().GetState() == privatev1.TenantState_TENANT_STATE_FAILED {
 			return nil
@@ -342,15 +350,17 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 			return nil
 		}
 		if t.tenant.GetSpec().GetBreakGlassCredentialsSecret() != nil {
-			_, err := t.validateBreakGlassSecret(ctx)
-			if err != nil {
-				return err
+			if _, err := t.validateBreakGlassSecret(ctx); err != nil {
+				return controllers.RequeueAfter(err, syncedTenantRetryInterval)
 			}
 		}
 		if err := t.ensureDefaultNetworking(ctx); err != nil {
-			return err
+			return controllers.RequeueAfter(err, syncedTenantRetryInterval)
 		}
-		return t.checkDefaultNetworkingReadiness(ctx)
+		if err := t.checkDefaultNetworkingReadiness(ctx); err != nil {
+			return controllers.RequeueAfter(err, syncedTenantRetryInterval)
+		}
+		return nil
 	}
 
 	// Tenant is PENDING or UNSPECIFIED, perform initial sync to IDP

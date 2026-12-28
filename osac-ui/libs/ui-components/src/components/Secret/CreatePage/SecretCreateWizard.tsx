@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Breadcrumb,
@@ -33,7 +33,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { FieldValidationProvider } from '../../Form/FieldValidationContext';
 import LeaveFormConfirmation from '../../Form/LeaveFormConfirmation';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
-import { isTypeFilterValue } from '../utils';
+import { isTypeFilterValue, isUserDataSecret } from '../utils';
 
 type SecretCreateWizardSteps = 'general' | 'data' | 'review';
 
@@ -184,6 +184,10 @@ const SecretCreatePage = () => {
         {getErrorMessage(error)}
       </Alert>
     );
+  }
+
+  if (id && data?.object && isUserDataSecret(data.object.type)) {
+    return <Navigate to={`/secrets/${id}`} replace />;
   }
 
   return <SecretCreateWizard secret={data?.object} />;

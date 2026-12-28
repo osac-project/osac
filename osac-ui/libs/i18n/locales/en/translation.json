@@ -1600,6 +1600,7 @@
   "User": "User",
   "User data": "User data",
   "User data applied when the virtual machine starts.": "User data applied when the virtual machine starts.",
+  "User data cannot be modified after creation. To change it, create a new secret.": "User data cannot be modified after creation. To change it, create a new secret.",
   "User data is required when locked": "User data is required when locked",
   "User data must not exceed 64 KB.": "User data must not exceed 64 KB.",
   "User data secret": "User data secret",

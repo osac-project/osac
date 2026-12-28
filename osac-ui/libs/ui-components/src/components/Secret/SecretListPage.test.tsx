@@ -1,3 +1,4 @@
+import { Route, Routes } from 'react-router-dom';
 import { create } from '@bufbuild/protobuf';
 import { createRouterTransport } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
@@ -8,6 +9,7 @@ import { wrapWithAuthInterceptor } from '@osac/ui-components/test-utils/createMo
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import SecretListPage from './SecretListPage';
+import SecretRoutes from './SecretRoutes';
 
 vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
   window.setTimeout(() => callback(0), 0),
@@ -48,6 +50,48 @@ const createTransport = (items = [pullSecret]) => {
     getListFilter: () => listFilter,
   };
 };
+
+describe('Secret editing', () => {
+  const renderSecrets = (type: SecretType, path = '/secrets') =>
+    renderWithProviders(
+      <Routes>
+        <Route path="/secrets/*" element={<SecretRoutes />} />
+      </Routes>,
+      {
+        transport: createTransport([
+          create(SecretSchema, { id: 'one', metadata: { name: 'init' }, type }),
+        ]).transport,
+        routerEntries: [path],
+        session: { role: 'tenant-admin' },
+      },
+    );
+
+  it.each([SecretType.USER_DATA, SecretType.WINDOWS_USER_DATA])(
+    'disables Edit in the list and redirects direct edit links to details for type %s',
+    async (type) => {
+      const { user, unmount } = renderSecrets(type);
+      await user.click(await screen.findByRole('button', { name: 'Actions for init' }));
+      const item = await screen.findByRole('menuitem', { name: 'Edit' });
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      await user.hover(item);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('create a new secret');
+      unmount();
+
+      const details = renderSecrets(type, '/secrets/one/edit');
+      const edit = await screen.findByRole('button', { name: 'Edit' });
+      expect(edit).toHaveAttribute('aria-disabled', 'true');
+      await details.user.click(edit);
+      expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    },
+  );
+
+  it('still opens the edit wizard for an opaque secret', async () => {
+    const { user } = renderSecrets(SecretType.OPAQUE);
+    await user.click(await screen.findByRole('button', { name: 'Actions for init' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    expect(await screen.findByRole('heading', { name: 'Edit secret' })).toBeInTheDocument();
+  });
+});
 
 describe('SecretListPage', () => {
   beforeEach(() => {

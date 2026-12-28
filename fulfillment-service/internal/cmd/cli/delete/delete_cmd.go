@@ -52,20 +52,6 @@ func Cmd() *cobra.Command {
 	return result
 }
 
-// LegacyVolumeCmd accepts the noun-first spelling of delete volume.
-func LegacyVolumeCmd() *cobra.Command {
-	runner := &runnerContext{}
-	return &cobra.Command{
-		Use:                   "delete [FLAG...] ID|NAME",
-		DisableFlagsInUseLine: true,
-		Short:                 "Delete a volume",
-		Args:                  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runner.run(cmd, append([]string{lookup.PublicVolumeType}, args...))
-		},
-	}
-}
-
 type runnerContext struct {
 	logger  *slog.Logger
 	console *terminal.Console

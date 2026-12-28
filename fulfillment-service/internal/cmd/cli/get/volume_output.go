@@ -14,60 +14,18 @@ language governing permissions and limitations under the License.
 package get
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
-	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// LegacyVolumeCommands map the noun-first list and get spellings to the shared get handler.
-func LegacyVolumeCommands() []*cobra.Command {
-	var result []*cobra.Command
-	for _, command := range []struct {
-		use, short string
-		args       cobra.PositionalArgs
-	}{
-		{"list", "List volumes", cobra.NoArgs},
-		{"get [FLAG...] ID|NAME", "Get volume details", cobra.ExactArgs(1)},
-	} {
-		runner := &runnerContext{legacyVolume: true}
-		runner.args.format = outputFormatTable
-		result = append(result, &cobra.Command{
-			Use:                   command.use,
-			Short:                 command.short,
-			DisableFlagsInUseLine: true,
-			Args:                  command.args,
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return runner.run(cmd, append([]string{lookup.PublicVolumeType}, args...))
-			},
-		})
-	}
-	return result
-}
-
-func (c *runnerContext) renderVolumes(ctx context.Context, refs []string, objects []proto.Message) error {
-	if c.legacyVolume && len(refs) == 1 {
-		switch len(objects) {
-		case 0:
-			return &lookup.ErrNotFound{Ref: refs[0], Kind: "volume"}
-		case 1:
-			return renderVolume(c.console, objects[0].(*publicv1.Volume))
-		default:
-			return &lookup.ErrAmbiguous{Ref: refs[0], Kind: "volume"}
-		}
-	}
-	if len(objects) == 0 {
-		c.console.Infof(ctx, "No volumes found.\n")
-		return nil
-	}
+func (c *runnerContext) renderVolumes(objects []proto.Message) error {
 	volumes := make([]*publicv1.Volume, len(objects))
 	for i, object := range objects {
 		volumes[i] = object.(*publicv1.Volume)
@@ -98,59 +56,6 @@ func renderVolumeTable(w io.Writer, volumes []*publicv1.Volume) error {
 			return fmt.Errorf("failed to render volume table row: %w", err)
 		}
 	}
-	return writer.Flush()
-}
-
-// renderVolume writes a detailed key-value description of a volume to w and returns any write error.
-func renderVolume(w io.Writer, v *publicv1.Volume) error {
-	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-
-	name := "-"
-	if val := v.GetMetadata().GetName(); val != "" {
-		name = val
-	}
-
-	project := "-"
-	if val := v.GetMetadata().GetProject(); val != "" {
-		project = val
-	}
-
-	storageTier := "-"
-	if val := v.GetSpec().GetStorageTier(); val != "" {
-		storageTier = val
-	}
-
-	accessMode := strings.TrimPrefix(v.GetSpec().GetAccessMode().String(), "VOLUME_ACCESS_MODE_")
-	state := strings.TrimPrefix(v.GetStatus().GetState().String(), "VOLUME_STATE_")
-
-	message := "-"
-	if v.GetStatus().HasMessage() {
-		if val := v.GetStatus().GetMessage(); val != "" {
-			message = val
-		}
-	}
-
-	fields := []struct {
-		label string
-		value any
-	}{
-		{"ID", v.GetId()},
-		{"Name", name},
-		{"Project", project},
-		{"Storage Tier", storageTier},
-		{"Size (GiB)", v.GetSpec().GetSizeGib()},
-		{"Access Mode", accessMode},
-		{"Owner", volumeOwnerLabel(v)},
-		{"State", state},
-		{"Message", message},
-	}
-
-	for _, f := range fields {
-		if _, err := fmt.Fprintf(writer, "%s:\t%v\n", f.label, f.value); err != nil {
-			return fmt.Errorf("failed to render volume detail: %w", err)
-		}
-	}
-
 	return writer.Flush()
 }
 

@@ -23,12 +23,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// LegacyVolumeCmd accepts the noun-first spelling of create volume.
-func LegacyVolumeCmd() *cobra.Command {
-	return volumeCmd(true)
-}
-
-func volumeCmd(legacy bool) *cobra.Command {
+func volumeCmd() *cobra.Command {
 	runner := &runnerContext{}
 	input := &volumeInput{}
 	result := &cobra.Command{
@@ -39,12 +34,8 @@ func volumeCmd(legacy bool) *cobra.Command {
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runner.runObjects(cmd, input.objects, legacy)
+			return runner.runObjects(cmd, input.objects)
 		},
-	}
-	if legacy {
-		result.Use = "create"
-		result.Aliases = nil
 	}
 	flags := result.Flags()
 	flags.StringVarP(

@@ -32,9 +32,9 @@ var _ = Describe("Volume CLI", func() {
 	const second = `{"id":"vol-two","metadata":{"name":"second","project":"selected-project"}}`
 
 	DescribeTable("lists all pages over the public API",
-		func(args []string, legacy bool) {
+		func(args []string, expected string) {
 			var calls atomic.Int32
-			output, err := executeRootWithRPC(legacy, func(path string, request, response proto.Message) error {
+			output, err := executeRootWithRPC(false, func(path string, request, response proto.Message) error {
 				Expect(path).To(Equal(listRPC))
 				fields := request.ProtoReflect().Descriptor().Fields()
 				reflectRequest := request.ProtoReflect()
@@ -43,25 +43,21 @@ var _ = Describe("Volume CLI", func() {
 				filter := reflectRequest.Get(fields.ByName("filter")).String()
 				Expect(filter).To(ContainSubstring(`this.metadata.tenant == "customer"`))
 				Expect(filter).To(ContainSubstring(`this.metadata.project == "selected-project"`))
-				if !legacy {
-					Expect(filter).To(ContainSubstring(`this.spec.storage_tier == "gold"`))
-				}
+				Expect(filter).To(ContainSubstring(`this.spec.storage_tier == "gold"`))
 				item := first
 				if offset == 1 {
 					item = second
 				}
 				return protojson.Unmarshal(fmt.Appendf(nil, `{"items":[%s],"size":1,"total":2}`, item), response)
-			}, args...)
+			}, append(args, "--filter", `this.spec.storage_tier == "gold"`)...)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(calls.Load()).To(Equal(int32(2)))
 			Expect(output).To(ContainSubstring("vol-one"))
 			Expect(output).To(ContainSubstring("vol-two"))
-			if legacy {
-				Expect(output).To(ContainSubstring("SIZE (GiB)"))
-			}
+			Expect(output).To(ContainSubstring(expected))
 		},
-		Entry("verb-first with filter and JSON output", []string{"get", "volumes", "-o", "json", "--filter", `this.spec.storage_tier == "gold"`}, false),
-		Entry("legacy spelling and table", []string{"volumes", "list"}, true),
+		Entry("JSON output", []string{"get", "volumes", "-o", "json"}, `"storage_tier": "gold"`),
+		Entry("default table output", []string{"get", "volumes"}, "SIZE (GiB)"),
 	)
 
 	DescribeTable("resolves a named volume using public List",
@@ -80,35 +76,26 @@ var _ = Describe("Volume CLI", func() {
 		},
 		Entry("short resource and YAML", []string{"get", "volume", "first", "-o", "yaml"}, false, "size_gib:"),
 		Entry("public qualified resource and JSON", []string{"get", "osac.public.v1.Volume", "first", "-o", "json"}, true, `"size_gib": "10"`),
-		Entry("legacy single-volume view", []string{"volumes", "get", "first"}, true, "Storage Tier:"),
 	)
 
-	DescribeTable("creates a public Volume with flags, tenant and project",
-		func(args []string, legacy bool) {
-			var calls atomic.Int32
-			output, err := executeRootWithRPC(true, func(path string, request, response proto.Message) error {
-				calls.Add(1)
-				Expect(path).To(Equal(createRPC))
-				object := request.ProtoReflect().Get(request.ProtoReflect().Descriptor().Fields().ByName("object"))
-				payload, err := protojson.Marshal(object.Message().Interface())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(payload).To(MatchJSON(`{
-					"metadata":{"name":"demo","tenant":"customer","project":"selected-project"},
-					"spec":{"storageTier":"gold","sizeGib":"40","accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_MANY"}
-				}`))
-				return protojson.Unmarshal([]byte(`{"object":{"id":"new-id","metadata":{"name":"demo"}}}`), response)
-			}, args...)
+	It("creates a public Volume with flags, tenant and project even when private types are enabled", func() {
+		var calls atomic.Int32
+		output, err := executeRootWithRPC(true, func(path string, request, response proto.Message) error {
+			calls.Add(1)
+			Expect(path).To(Equal(createRPC))
+			object := request.ProtoReflect().Get(request.ProtoReflect().Descriptor().Fields().ByName("object"))
+			payload, err := protojson.Marshal(object.Message().Interface())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(calls.Load()).To(Equal(int32(1)))
-			if legacy {
-				Expect(output).To(Equal("Created volume 'new-id'.\n"))
-			} else {
-				Expect(output).To(ContainSubstring("identifier 'new-id'"))
-			}
-		},
-		Entry("verb-first with original flags", []string{"create", "volume", "-n", "demo", "--storage-tier", "gold", "--size-gib=40", "--access-mode", "rwx"}, false),
-		Entry("legacy spelling", []string{"volumes", "create", "-n", "demo", "--storage-tier", "gold", "--size-gib=40", "--access-mode", "rwx"}, true),
-	)
+			Expect(payload).To(MatchJSON(`{
+				"metadata":{"name":"demo","tenant":"customer","project":"selected-project"},
+				"spec":{"storageTier":"gold","sizeGib":"40","accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_MANY"}
+			}`))
+			return protojson.Unmarshal([]byte(`{"object":{"id":"new-id","metadata":{"name":"demo"}}}`), response)
+		}, "create", "volume", "-n", "demo", "--storage-tier", "gold", "--size-gib=40", "--access-mode", "rwx")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Load()).To(Equal(int32(1)))
+		Expect(output).To(Equal("Created volume with name 'demo' and identifier 'new-id'.\n"))
+	})
 
 	DescribeTable("deletes by resolved ID over the public API",
 		func(args []string, private bool) {
@@ -135,7 +122,6 @@ var _ = Describe("Volume CLI", func() {
 		},
 		Entry("verb-first spelling", []string{"delete", "volumes", "first"}, false),
 		Entry("public qualified resource", []string{"delete", "osac.public.v1.Volume", "first"}, true),
-		Entry("legacy spelling", []string{"volumes", "delete", "first"}, true),
 	)
 
 	DescribeTable("keeps short names on the existing private API when enabled",
@@ -208,11 +194,11 @@ var _ = Describe("Volume CLI", func() {
 		Entry("invalid mode", []string{"create", "volume", "--name", "demo", "--storage-tier", "gold", "--size-gib", "1", "--access-mode", "invalid"}, "invalid access-mode"),
 	)
 
-	It("does not register the removed volume update command", func() {
+	It("rejects the removed top-level volumes command", func() {
 		_, err := executeRootWithRPC(false, func(path string, _, _ proto.Message) error {
 			Fail("unexpected RPC: " + path)
 			return nil
-		}, "volumes", "update", "first")
-		Expect(err).To(HaveOccurred())
+		}, "volumes")
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "volumes"`)))
 	})
 })

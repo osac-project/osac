@@ -89,7 +89,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(natgateway.Cmd())
 	result.AddCommand(role.Cmd())
 	result.AddCommand(rolebinding.Cmd())
-	result.AddCommand(volumeCmd(false))
+	result.AddCommand(volumeCmd())
 	result.AddCommand(virtualnetwork.Cmd())
 	result.AddCommand(subnet.Cmd())
 	result.AddCommand(secret.Cmd())
@@ -122,10 +122,10 @@ type runnerContext struct {
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	return c.runObjects(cmd, func() ([]proto.Message, error) {
 		return c.readObjects(cmd.Context())
-	}, false)
+	})
 }
 
-func (c *runnerContext) runObjects(cmd *cobra.Command, load func() ([]proto.Message, error), legacyVolume bool) error {
+func (c *runnerContext) runObjects(cmd *cobra.Command, load func() ([]proto.Message, error)) error {
 	// Get the context:
 	ctx := cmd.Context()
 
@@ -209,9 +209,7 @@ func (c *runnerContext) runObjects(cmd *cobra.Command, load func() ([]proto.Mess
 		objectSingular := objectHelper.Singular()
 		objectId := objectHelper.GetId(object)
 		objectName := objectHelper.GetName(object)
-		if legacyVolume {
-			c.console.Infof(ctx, "Created volume '%s'.\n", objectId)
-		} else if objectName != "" {
+		if objectName != "" {
 			c.console.Infof(
 				ctx,
 				"Created %s with name '%s' and identifier '%s'.\n",

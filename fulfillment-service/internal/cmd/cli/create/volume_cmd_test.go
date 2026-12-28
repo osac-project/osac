@@ -23,41 +23,41 @@ import (
 var _ = Describe("create volume", func() {
 	Context("command structure", func() {
 		It("should create command without error", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			Expect(cmd).NotTo(BeNil())
 			Expect(cmd.Use).To(Equal("volume"))
 		})
 
 		It("should accept no arguments", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			Expect(cmd.Args).NotTo(BeNil())
 		})
 	})
 
 	Context("flag registration", func() {
 		It("should register --name flag", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			flag := cmd.Flags().Lookup("name")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("NAME"))
 		})
 
 		It("should register --storage-tier flag", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			flag := cmd.Flags().Lookup("storage-tier")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("TIER"))
 		})
 
 		It("should register --size-gib flag", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			flag := cmd.Flags().Lookup("size-gib")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("SIZE"))
 		})
 
 		It("should register --access-mode flag", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			flag := cmd.Flags().Lookup("access-mode")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("MODE"))
@@ -67,12 +67,12 @@ var _ = Describe("create volume", func() {
 
 	Context("help text", func() {
 		It("should have proper short help", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			Expect(cmd.Short).To(Equal("Create a volume"))
 		})
 
 		It("should have proper long help with examples", func() {
-			cmd := volumeCmd(false)
+			cmd := volumeCmd()
 			Expect(cmd.Long).To(ContainSubstring("Create a standalone volume."))
 			Expect(cmd.Long).To(ContainSubstring("--name"))
 			Expect(cmd.Long).To(ContainSubstring("--storage-tier"))

@@ -105,18 +105,14 @@ A volume name or ID can be used for get and delete. The `--tenant` and
 `--project` flags override the saved selection for the command. The same
 selection scopes lookups and sets metadata on volumes created with flags.
 
-The `osac volumes` subcommands `list`, `get`, `create` and `delete` still
-work, including the create flags and the previous table, detail and
-confirmation output. Some RPC errors use shared CLI wording. The verb-first
-get uses a table by default, accepts `-o json` or `-o yaml` and exits
-successfully when there are no matches. The old single-volume get still
-reports missing or ambiguous names as errors. The verb-first create uses
-the shared confirmation, which includes the volume name and ID when returned.
+The get command uses a table by default, accepts `-o json` or `-o yaml`
+and exits successfully when there are no matches. The create confirmation
+includes the volume name and ID when returned.
 
 When private API types are enabled, the shared get and delete commands
 resolve short names in the private API first. Use `osac.public.v1.Volume`
 in place of `volume` or `volumes` to select the public API explicitly. The
-flag-based create and the four noun-first commands always use the public API.
+`osac create volume` command uses the public API.
 
 ## CSP-managed storage backends
 

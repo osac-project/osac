@@ -96,8 +96,7 @@ func Cmd() *cobra.Command {
 }
 
 type runnerContext struct {
-	legacyVolume bool
-	args         struct {
+	args struct {
 		format string
 		filter string
 		watch  bool
@@ -199,8 +198,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if publicVolume && c.args.format == outputFormatTable && (c.legacyVolume || len(objects) > 0) {
-		return c.renderVolumes(ctx, keys, objects)
+	if publicVolume && c.args.format == outputFormatTable && len(objects) > 0 {
+		return c.renderVolumes(objects)
 	}
 
 	// Render the items:

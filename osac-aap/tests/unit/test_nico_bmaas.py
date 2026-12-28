@@ -490,6 +490,26 @@ def test_nico_rejects_a_claim_change_after_the_final_machine_read(tmp_path, prov
     assert "osac.openshift.io/nico-create-attempt" not in kube.bmi["metadata"]["annotations"]
 
 
+def test_retries_only_after_nico_rejects_a_precondition(tmp_path, provisioning):
+    nico, kube = provisioning
+    nico.instance_create_outcome = "unavailable"
+
+    rejected = run_provisioning(tmp_path / "blocked", nico, readiness_timeout=3)
+
+    assert rejected.returncode != 0
+    assert "NICo rejected the create request" in rejected.stdout
+    assert nico.error_detail not in rejected.stdout
+    assert "osac.openshift.io/nico-create-attempt" not in kube.bmi["metadata"]["annotations"]
+    assert not nico.instances
+    assert len(instance_posts(nico)) == 1
+
+    nico.instance_create_outcome = None
+    retry = run_provisioning(tmp_path / "retry", nico)
+    assert retry.returncode == 0, retry.stdout
+    assert len(instance_posts(nico)) == 2
+    assert len(nico.instances) == 1
+
+
 def test_retry_does_not_resend_a_create_with_no_visible_result(tmp_path, provisioning):
     nico, kube = provisioning
     nico.instance_create_outcome = "lost"

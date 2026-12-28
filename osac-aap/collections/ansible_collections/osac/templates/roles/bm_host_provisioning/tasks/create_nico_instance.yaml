@@ -110,12 +110,12 @@
   changed_when: nico_create_response.status | default(0) == 201
 
 - name: Allow a retry only after an explicit NICo rejection
-  when: nico_create_response.status | default(0) in [400, 401, 403, 404, 422, 429]
+  when: nico_create_response.status | default(0) in [400, 401, 403, 404, 412, 422, 429]
   block:
     - name: Clear the rejected attempt
       ansible.builtin.include_tasks: clear_nico_create_attempt.yaml
 
-    - name: Report the rejected NICo create request
+    - name: NICo rejected the create request
       ansible.builtin.fail:
         msg: NICo rejected the create request
 

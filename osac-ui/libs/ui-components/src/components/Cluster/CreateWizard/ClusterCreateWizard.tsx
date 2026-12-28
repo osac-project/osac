@@ -11,6 +11,7 @@ import { CatalogStep } from '@osac/ui-components/components/ProvisioningWizard/C
 import { OSACWizardFooter } from '@osac/ui-components/components/Wizard/OSACWizardFooter';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import ClusterAddOnOperatorsStep from './ClusterAddOnOperatorsStep';
 import ClusterConfigurationStep from './ClusterConfigurationStep';
 import ClusterGeneralStep from './ClusterGeneralStep';
 import { ClusterNetworkingStep } from './ClusterNetworkingStep';
@@ -35,11 +36,18 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
     includeCatalogStep ? 'catalog' : 'general',
   );
   const [validationAlert, setValidationAlert] = useState(false);
+  const [submissionError, setSubmissionError] = useState<Error>();
+  const { reset } = provision;
+  const resetSubmitError = useCallback(() => {
+    reset();
+    setSubmissionError(undefined);
+  }, [reset]);
   const steps: ClusterWizardStepId[] = [
     ...(includeCatalogStep ? (['catalog'] as const) : []),
     'general',
     'configuration',
     'networking',
+    'addOnOperators',
     'review',
   ];
   const stepLabels: Record<ClusterWizardStepId, string> = {
@@ -47,21 +55,35 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
     general: t('General'),
     configuration: t('Configuration'),
     networking: t('Networking'),
+    addOnOperators: t('Add-on operators'),
     review: t('Review'),
   };
 
   const handleSubmit = useCallback(
     async (values: ClusterWizardValues) => {
+      setSubmissionError(undefined);
+      const policy = selectedCatalogItem?.fields?.addOnOperators?.behavior;
+      if (
+        policy?.case === 'editable' &&
+        (policy.value.defaultValue?.items.length ?? 0) > 0 &&
+        values.spec.addOnOperators.value.length === 0
+      ) {
+        const message = t(
+          'This empty operator selection cannot be applied yet. Restore an operator to create this cluster.',
+        );
+        setSubmissionError(new Error(message));
+        return;
+      }
       try {
         const created = await provision.mutateAsync({ object: buildClusterCreatePayload(values) });
         if (created.object?.id) {
           navigate(`/clusters/${created.object.id}`);
         }
       } catch {
-        // Surfaced via provision.error in the footer; nothing further to do here.
+        // Surfaced via provision.error in the Review footer.
       }
     },
-    [navigate, provision],
+    [navigate, provision, selectedCatalogItem, t],
   );
 
   const initialValues = useMemo(
@@ -96,8 +118,8 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
               <OSACWizardFooter
                 onCancel={onClosed}
                 stepHasErrors={stepHasErrors}
-                error={provision.error}
-                onErrorReset={provision.reset}
+                error={submissionError ?? provision.error}
+                onErrorReset={resetSubmitError}
               />
             }
           >
@@ -113,6 +135,7 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
                 {step === 'general' && <ClusterGeneralStep />}
                 {step === 'configuration' && <ClusterConfigurationStep />}
                 {step === 'networking' && <ClusterNetworkingStep />}
+                {step === 'addOnOperators' && <ClusterAddOnOperatorsStep />}
                 {step === 'review' && <ClusterReviewStep />}
               </WizardStep>
             ))}

@@ -1,0 +1,26 @@
+---
+# Check the objects of one VirtualNetwork or Subnet and who they say owns them.
+# Input: ope_expect {name: of the objects, owner: {kind, id, name}, vn: the
+#        VirtualNetwork's ID, specs: the exact spec by kind}
+- name: Read the objects
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: "Check the objects - {{ ope_expect.name }}"
+  vars:
+    _live: >-
+      {{ ope_objects | selectattr('kind', 'equalto', item.key) | selectattr('metadata.name', 'equalto', ope_expect.name)
+         | first | default({'spec': none, 'metadata': {}}) }}
+  ansible.builtin.assert:
+    that:
+      - _live.spec == item.value
+      - >-
+        _live.metadata.labels == {
+          'osac.openshift.io/owner-kind': ope_expect.owner.kind | lower, 'osac.openshift.io/owner-id': ope_expect.owner.id,
+          'osac.openshift.io/tenant': ope_id.tenant, 'osac.openshift.io/virtualnetwork-id': ope_expect.vn,
+          'osac.openshift.io/k8s-manager': 'openperouter_evpn'}
+      - _live.metadata.annotations['osac.openshift.io/tenant'] == ope_id.tenant
+      - _live.metadata.annotations['osac.openshift.io/owner-reference'] == ope_expect.owner.kind ~ '/' ~ ope_expect.owner.name
+    fail_msg: "{{ item.key }}: {{ _live }}, expected spec {{ item.value }}"
+    quiet: true
+  loop: "{{ ope_expect.specs | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}

@@ -1,0 +1,53 @@
+---
+# First step of every task: check the input and connect to the task's cluster.
+# Output:
+#   openperouter_evpn             the checked input (openperouter_evpn_plan)
+#   openperouter_evpn_kubeconfig  every kubernetes.core call must name it;
+#                                 without it a call reaches the job pod's own cluster
+#   openperouter_evpn_namespace   the OSAC namespace on the task's cluster
+- name: Check the task input
+  ansible.builtin.set_fact:
+    openperouter_evpn: "{{ osac_job_vars | osac.templates.openperouter_evpn_plan }}"
+
+- name: Stop on an invalid task input
+  when: openperouter_evpn.error is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ openperouter_evpn.error }}"
+
+- name: Select the kubeconfig of the cluster
+  ansible.builtin.set_fact:
+    openperouter_evpn_kubeconfig: "{{ openperouter_evpn_clusters_dir }}/{{ openperouter_evpn.cluster_id }}"
+
+- name: Stop while the cluster has no kubeconfig
+  when: openperouter_evpn_kubeconfig is not file
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop:
+      message: No kubeconfig is available for cluster {{ openperouter_evpn.cluster_id }}
+      retryable: true
+
+- name: Ask the cluster who the kubeconfig authenticates as
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: authentication.k8s.io/v1
+      kind: SelfSubjectReview
+  register: _openperouter_evpn_review
+  changed_when: false
+
+- name: Find the OSAC namespace on the cluster
+  ansible.builtin.set_fact:
+    openperouter_evpn_namespace: >-
+      {{ _openperouter_evpn_review.result.status.userInfo.username | osac.templates.openperouter_evpn_osac_namespace }}
+
+- name: Stop when the kubeconfig is not the OSAC remote access account's
+  when: openperouter_evpn_namespace | length == 0
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop:
+      message: >-
+        The kubeconfig of cluster {{ openperouter_evpn.cluster_id }} does not authenticate as the
+        service account osac-remote-access
+      retryable: true

@@ -1,0 +1,20 @@
+---
+# The hub csi-driver install of a vmaas-ci source install (no
+# OSAC_CHART_OCI_REF; the Makefile adds this file only then). The chart comes
+# from AAP's own project checkout, the commit AAP syncs, so no published chart
+# is needed; 0.0.0 is that source chart's version. /runner/project is the AAP
+# job pod's own project folder (Ansible Runner), not a GitHub runner path.
+# The image defaults to :main. The nightly stamps the tag it built, or, when it
+# pins an already-published csi-driver, that release's published chart and
+# image. A VMaaS E2E run whose caller builds the csi-driver image from the
+# commit (the PR and merge-queue suites, once the commit's schema has
+# aap.csiCharts.driver.image) overrides the image with that build; other VMaaS
+# suites and earlier commits run :main.
+aap:
+  csiCharts:
+    driver:
+      ref: "/runner/project/osac-csi-driver/charts/csi-driver"
+      version: "0.0.0"
+      image:
+        repository: ghcr.io/osac-project/osac-csi-driver
+        tag: main

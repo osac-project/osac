@@ -102,7 +102,7 @@ behaviours are VAST-specific:
   `VAST_VALIDATE_CERTS=false` for an appliance whose management certificate is
   not trusted by the cluster. The role then patches
   `VastCSIDriver.spec.verifySsl=false` and passes the matching option to the
-  vendor controller.
+  vendor controller and the node plugins.
 - **Per-tenant VIP pools.** `VAST_VIP_POOL_SUPERNET`, `VAST_VIP_POOL_SLICE_SIZE`
   and `VAST_VIP_POOL_GW_IP` make OSAC carve one VIP pool per tenant from a
   supernet instead of requiring a pre-created pool. Every tenant VIP needs a

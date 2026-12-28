@@ -23,7 +23,7 @@ import {
 } from '../../../../libs/test-utils/src/external_ips.page';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 
-test('creates an external IP through the tenant wizard', async ({ page }) => {
+test('creates an external IP through the tenant create page', async ({ page }) => {
   // Covers Keycloak login, address allocation and the allocation poll.
   test.setTimeout(600_000);
   const flow = 'external-ip-create';
@@ -51,9 +51,9 @@ test('creates an external IP through the tenant wizard', async ({ page }) => {
     () => expectExternalIpNotListed(page, externalIpName),
   );
 
-  await testStep(flow, 'Open the create external IP wizard', () => openCreateExternalIpPage(page));
+  await testStep(flow, 'Open the create external IP page', () => openCreateExternalIpPage(page));
 
-  await testStep(flow, 'Verify the wizard blocks an empty General step', () =>
+  await testStep(flow, 'Verify the create page blocks an empty form', () =>
     expectExternalIpCreateValidation(page),
   );
 
@@ -106,7 +106,7 @@ test('refuses to create when the ownership pre-flight lookup fails', async ({ pa
 
   await testStep(flow, 'Log in as the tenant admin', () => loginAsTenantAdmin(page, identity));
   await testStep(flow, 'Open Networking > External IPs', () => openExternalIpListPage(page));
-  await testStep(flow, 'Open the create external IP wizard', () => openCreateExternalIpPage(page));
+  await testStep(flow, 'Open the create external IP page', () => openCreateExternalIpPage(page));
 
   const createRequests: string[] = [];
   page.on('request', (request) => {

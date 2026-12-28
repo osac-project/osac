@@ -1,5 +1,5 @@
 name: Prepare AAP integration manifests
-description: Restore, download, and cache the KubeVirt and CDI release manifests
+description: Restore, download, and cache the pinned release manifests and CRDs
 
 runs:
   using: composite
@@ -8,11 +8,7 @@ runs:
     id: cache
     uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
     with:
-      path: |
-        ${{ runner.temp }}/osac-aap-manifests/kubevirt-operator.yaml
-        ${{ runner.temp }}/osac-aap-manifests/kubevirt-cr.yaml
-        ${{ runner.temp }}/osac-aap-manifests/cdi-operator.yaml
-        ${{ runner.temp }}/osac-aap-manifests/cdi-cr.yaml
+      path: ${{ runner.temp }}/osac-aap-manifests
       key: aap-manifests-v1-${{ runner.os }}-${{ hashFiles('osac-aap/tests/integration/release_manifest_urls.sh') }}
 
   - name: Download missing AAP integration manifests
@@ -23,13 +19,12 @@ runs:
     run: |
       source osac-aap/tests/integration/release_manifest_urls.sh
       mkdir -p "$OSAC_AAP_MANIFEST_DIR"
-      for url in "$KUBEVIRT_OPERATOR_URL" "$KUBEVIRT_CR_URL" "$CDI_OPERATOR_URL" "$CDI_CR_URL"; do
+      for url in "${RELEASE_MANIFEST_URLS[@]}"; do
         manifest="$OSAC_AAP_MANIFEST_DIR/${url##*/}"
         # GitHub can restore a prefix match even without restore-keys.
         if [[ "$CACHE_HIT" == 'false' || ! -s "$manifest" ]]; then
           echo "Downloading ${url##*/}"
-          curl --fail --location --silent --show-error --remove-on-error --output "$manifest" "$url"
-          test -s "$manifest"
+          download_release_manifest "$url" "$manifest"
         fi
       done
 
@@ -37,9 +32,5 @@ runs:
     if: steps.cache.outputs.cache-hit != 'true'
     uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5
     with:
-      path: |
-        ${{ runner.temp }}/osac-aap-manifests/kubevirt-operator.yaml
-        ${{ runner.temp }}/osac-aap-manifests/kubevirt-cr.yaml
-        ${{ runner.temp }}/osac-aap-manifests/cdi-operator.yaml
-        ${{ runner.temp }}/osac-aap-manifests/cdi-cr.yaml
+      path: ${{ runner.temp }}/osac-aap-manifests
       key: ${{ steps.cache.outputs.cache-primary-key }}

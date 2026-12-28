@@ -56,6 +56,9 @@ func TestContainerPortDiscoveryDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected port discovery deadline, got %v", err)
 	}
+	if !strings.Contains(err.Error(), "failed to find database container port") {
+		t.Fatalf("expected the error to name the failed step, got %v", err)
+	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("port discovery exceeded its deadline by too much: %s", elapsed)
 	}

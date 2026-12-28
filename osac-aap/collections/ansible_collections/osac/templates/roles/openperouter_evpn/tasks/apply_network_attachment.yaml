@@ -1,0 +1,15 @@
+---
+# Kubernetes apply_network_attachment: checks the input and the cluster; it creates nothing yet.
+- name: Run openperouter_evpn apply_network_attachment
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Check the cluster prerequisites
+      ansible.builtin.include_tasks: _prerequisites.yaml
+      vars:
+        openperouter_evpn_checks: all
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

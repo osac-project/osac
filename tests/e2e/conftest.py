@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 import time
+import uuid
 import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -561,23 +562,59 @@ def keycloak_client_id() -> str:
     return env("OSAC_KEYCLOAK_CLIENT_ID", "osac-cli")
 
 
-@pytest.fixture(scope="session")
-def jwt_username() -> str:
-    return env("OSAC_JWT_USERNAME", "tenant1_admin")
+def _test_tenant_name(slot: str) -> str:
+    """One suite's test tenant name.
+
+    Lab runs use a random per-session name (``e2e-<hex8>``) so concurrent
+    suites on one shared VM cluster each own distinct tenant namespaces;
+    OSAC_E2E_TENANT_A / OSAC_E2E_TENANT_B pin the names for debugging a
+    specific run. Conformance keeps the historical fixed names: its
+    contract is pre-created tenants1/tenant2 on the target.
+    """
+    if _conformance_target():
+        return {"a": "tenant1", "b": "tenant2"}[slot]
+    override = env(f"OSAC_E2E_TENANT_{slot.upper()}", "").strip()
+    return override or f"e2e-{uuid.uuid4().hex[:8]}"
 
 
 @pytest.fixture(scope="session")
-def jwt_tenant(jwt_username: str) -> str:
+def tenant_a() -> str:
+    return _test_tenant_name("a")
+
+
+@pytest.fixture(scope="session")
+def tenant_b() -> str:
+    return _test_tenant_name("b")
+
+
+def _tenant_user(tenant: str, role: str) -> str:
+    """The fixture username for one role in one test tenant."""
+    return f"{tenant}-{role}"
+
+
+@pytest.fixture(scope="session")
+def jwt_username(tenant_a: str) -> str:
+    return env("OSAC_JWT_USERNAME", f"{tenant_a}-admin")
+
+
+@pytest.fixture(scope="session")
+def jwt_tenant(jwt_username: str, tenant_a: str, tenant_b: str) -> str:
     """The fulfillment tenant the JWT user belongs to.
 
-    The mapping mirrors ensure_jwt_users: every fixture user of tenant1 maps
-    to the tenant1 tenant, and tenant2's users to tenant2.
+    The mapping mirrors ensure_jwt_users: every fixture user of the first
+    test tenant maps to that tenant, and the second's users to the second.
+    Conformance's fixed ``tenant1_admin``-style names keep the historical
+    parse as the fallback.
     """
+    if jwt_username.startswith(f"{tenant_a}-"):
+        return tenant_a
+    if jwt_username.startswith(f"{tenant_b}-"):
+        return tenant_b
     return f"tenant{jwt_username.removeprefix('tenant').split('_')[0]}"
 
 
 @pytest.fixture(scope="session")
-def grpc(fulfillment_address: str) -> GRPCClient:
+def grpc(fulfillment_address: str, jwt_username: str) -> GRPCClient:
     token_file = _conformance_public_token_file()
     if token_file is not None:
         return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
@@ -586,7 +623,7 @@ def grpc(fulfillment_address: str) -> GRPCClient:
     keycloak_url = _keycloak_url()
     realm = env("OSAC_KEYCLOAK_REALM", "osac")
     client_id = env("OSAC_KEYCLOAK_CLIENT_ID", "osac-cli")
-    username = env("OSAC_JWT_USERNAME", "tenant1_admin")
+    username = jwt_username
     password = env("OSAC_JWT_PASSWORD", "foobar")
     return GRPCClient(
         address=fulfillment_address,
@@ -677,14 +714,14 @@ def _require_existing_test_tenants(private_grpc: GRPCClient) -> None:
     )
 
 
-def _create_missing_test_tenants(private_grpc: GRPCClient) -> None:
-    """Create the two shared test tenants when they are absent."""
-    for name in ("tenant1", "tenant2"):
+def _create_missing_test_tenants(private_grpc: GRPCClient, tenant_a: str, tenant_b: str) -> None:
+    """Create the run's two random test tenants when they are absent."""
+    for name in (tenant_a, tenant_b):
         private_grpc.ensure_tenant(name=name)
 
 
 @pytest.fixture(scope="session")
-def tenant_setup() -> Callable[[GRPCClient], None]:
+def tenant_setup() -> Callable[..., None]:
     """Select the tenant setup policy for the current run."""
     return _require_existing_test_tenants if _conformance_target() else _create_missing_test_tenants
 
@@ -694,10 +731,15 @@ def ensure_tenants(
     quota_defaults: None,
     private_grpc: GRPCClient,
     shared_external_ip_pool: str | None,
-    tenant_setup: Callable[[GRPCClient], None],
+    tenant_setup: Callable[..., None],
+    tenant_a: str,
+    tenant_b: str,
 ) -> None:
     # The pool must be READY before a tenant onboards: default NAT needs it.
-    tenant_setup(private_grpc)
+    # Session start prints the chosen names: a random-tenant run is only
+    # debuggable when the names are in the log.
+    print(f"e2e test tenants: {tenant_a}, {tenant_b}")
+    tenant_setup(private_grpc, tenant_a, tenant_b)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -761,15 +803,17 @@ def _wait_for_default_networking_ready(
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCClient) -> None:
+def ensure_jwt_users(
+    setup_organization_memberships: None, private_grpc: GRPCClient, tenant_a: str, tenant_b: str
+) -> None:
     """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
     if _conformance_target():
         return
     for username, tenant in [
-        ("tenant1_admin", "tenant1"),
-        ("tenant1_user", "tenant1"),
-        ("tenant2_user", "tenant2"),
-        ("tenant2_admin", "tenant2"),
+        (_tenant_user(tenant_a, "admin"), tenant_a),
+        (_tenant_user(tenant_a, "user"), tenant_a),
+        (_tenant_user(tenant_b, "user"), tenant_b),
+        (_tenant_user(tenant_b, "admin"), tenant_b),
     ]:
         with contextlib.suppress(subprocess.CalledProcessError):
             private_grpc.call(
@@ -782,7 +826,7 @@ def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCCli
                 },
             )
 
-        if username.endswith("_admin"):
+        if username.endswith(("_admin", "-admin")):
             name = username.replace("_", "-")
             binding_name = f"e2e-{name}"
             user_filter = (
@@ -840,7 +884,7 @@ def keycloak_admin_password() -> str:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_organization_memberships(ensure_tenants: None) -> None:
+def setup_organization_memberships(ensure_tenants: None, tenant_a: str, tenant_b: str) -> None:
     """
     Add test users to their corresponding Keycloak organizations.
     This runs after ensure_tenants creates the Tenant resources, which the
@@ -859,7 +903,10 @@ def setup_organization_memberships(ensure_tenants: None) -> None:
     admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
 
     # Map of organization name -> list of usernames
-    org_users = {"tenant1": ["tenant1_user", "tenant1_admin"], "tenant2": ["tenant2_user", "tenant2_admin"]}
+    org_users = {
+        tenant_a: [_tenant_user(tenant_a, "user"), _tenant_user(tenant_a, "admin")],
+        tenant_b: [_tenant_user(tenant_b, "user"), _tenant_user(tenant_b, "admin")],
+    }
 
     for org_name, usernames in org_users.items():
         admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
@@ -909,14 +956,12 @@ def k8s_hub_client(namespace: str) -> K8sClient:
 
 
 @pytest.fixture(scope="session")
-def cli(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
+def cli(namespace: str, fulfillment_address: str, jwt_username: str, jwt_password: str) -> Iterator[OsacCLI]:
     token_file = _conformance_public_token_file()
     if token_file is not None:
         token_script = _make_file_token_script(token_file)
     else:
-        token_script = _make_jwt_token_script(
-            _keycloak_url(), env("OSAC_JWT_USERNAME", "tenant1_admin"), env("OSAC_JWT_PASSWORD", "foobar")
-        )
+        token_script = _make_jwt_token_script(_keycloak_url(), jwt_username, jwt_password)
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
         address=f"https://{fulfillment_address}",
@@ -981,11 +1026,13 @@ def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> s
 
 
 @pytest.fixture(scope="session")
-def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
+def jwt_cli_user(
+    namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str, tenant_a: str
+) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
         address=f"https://{fulfillment_address}",
-        token_script=_make_jwt_token_script(keycloak_url, "tenant1_user", jwt_password),
+        token_script=_make_jwt_token_script(keycloak_url, _tenant_user(tenant_a, "user"), jwt_password),
         namespace=namespace,
     )
     yield instance
@@ -993,11 +1040,13 @@ def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jw
 
 
 @pytest.fixture(scope="session")
-def jwt_cli_admin(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
+def jwt_cli_admin(
+    namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str, tenant_a: str
+) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
         address=f"https://{fulfillment_address}",
-        token_script=_make_jwt_token_script(keycloak_url, "tenant1_admin", jwt_password),
+        token_script=_make_jwt_token_script(keycloak_url, _tenant_user(tenant_a, "admin"), jwt_password),
         namespace=namespace,
     )
     yield instance
@@ -1005,16 +1054,18 @@ def jwt_cli_admin(namespace: str, fulfillment_address: str, keycloak_url: str, j
 
 
 @pytest.fixture(scope="session")
-def jwt_cli_tenant2_admin(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
-    # Deliberately a separate identity from the tenant-1 public client: the
-    # cross-tenant isolation checks are meaningless if both sides share one
-    # identity. A conformance run can supply that identity as a token file
-    # instead of Keycloak credentials.
+def jwt_cli_tenant2_admin(namespace: str, fulfillment_address: str, tenant_b: str) -> Iterator[OsacCLI]:
+    # Deliberately a separate identity from the first tenant's public client:
+    # the cross-tenant isolation checks are meaningless if both sides share
+    # one identity. A conformance run can supply that identity as a token
+    # file instead of Keycloak credentials.
     token_file = _conformance_tenant2_token_file()
     if token_file is not None:
         token_script = _make_file_token_script(token_file)
     else:
-        token_script = _make_jwt_token_script(_keycloak_url(), "tenant2_admin", env("OSAC_JWT_PASSWORD", "foobar"))
+        token_script = _make_jwt_token_script(
+            _keycloak_url(), _tenant_user(tenant_b, "admin"), env("OSAC_JWT_PASSWORD", "foobar")
+        )
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
         address=f"https://{fulfillment_address}",
@@ -1026,7 +1077,7 @@ def jwt_cli_tenant2_admin(namespace: str, fulfillment_address: str) -> Iterator[
 
 
 @pytest.fixture(scope="session")
-def jwt_grpc_tenant2_admin(fulfillment_address: str) -> GRPCClient:
+def jwt_grpc_tenant2_admin(fulfillment_address: str, tenant_b: str) -> GRPCClient:
     token_file = _conformance_tenant2_token_file()
     if token_file is not None:
         return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
@@ -1037,48 +1088,54 @@ def jwt_grpc_tenant2_admin(fulfillment_address: str) -> GRPCClient:
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
-            keycloak_url=keycloak_url, realm=osac_realm(), client_id="osac-cli", username="tenant2_admin", password=password
+            keycloak_url=keycloak_url,
+            realm=osac_realm(),
+            client_id="osac-cli",
+            username=_tenant_user(tenant_b, "admin"),
+            password=password,
         ),
     )
 
 
 @pytest.fixture(scope="session")
-def jwt_grpc_tenant1_admin(fulfillment_address: str, keycloak_url: str, jwt_password: str) -> GRPCClient:
+def jwt_grpc_tenant1_admin(
+    fulfillment_address: str, keycloak_url: str, jwt_password: str, tenant_a: str
+) -> GRPCClient:
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
             realm=osac_realm(),
             client_id="osac-cli",
-            username="tenant1_admin",
+            username=_tenant_user(tenant_a, "admin"),
             password=jwt_password,
         ),
     )
 
 
 @pytest.fixture(scope="session")
-def jwt_grpc_tenant1(fulfillment_address: str, keycloak_url: str, jwt_password: str) -> GRPCClient:
+def jwt_grpc_tenant1(fulfillment_address: str, keycloak_url: str, jwt_password: str, tenant_a: str) -> GRPCClient:
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
             realm=osac_realm(),
             client_id="osac-cli",
-            username="tenant1_user",
+            username=_tenant_user(tenant_a, "user"),
             password=jwt_password,
         ),
     )
 
 
 @pytest.fixture(scope="session")
-def jwt_grpc_tenant2(fulfillment_address: str, keycloak_url: str, jwt_password: str) -> GRPCClient:
+def jwt_grpc_tenant2(fulfillment_address: str, keycloak_url: str, jwt_password: str, tenant_b: str) -> GRPCClient:
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
             realm=osac_realm(),
             client_id="osac-cli",
-            username="tenant2_user",
+            username=_tenant_user(tenant_b, "user"),
             password=jwt_password,
         ),
     )

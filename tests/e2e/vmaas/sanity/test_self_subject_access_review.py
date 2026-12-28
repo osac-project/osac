@@ -22,7 +22,7 @@ class TestSelfSubjectAccessReviewPermissions:
     ):
         """AC1: Tenant Admin can check a permitted tenant-scoped management operation."""
         # Setup: ensure tenant exists
-        tenant = "tenant1"
+        tenant = tenant_a
 
         # Check permission to create VirtualNetwork in own tenant
         response = jwt_grpc_tenant1_admin.call(
@@ -57,14 +57,14 @@ class TestSelfSubjectAccessReviewPermissions:
                 with suppress(subprocess.CalledProcessError):
                     jwt_grpc_tenant1_admin.delete_virtual_network(vn_id=vn_id)
 
-    def test_tenant_user_denied_for_higher_role_operation(self, jwt_grpc_tenant1: GRPCClient):
+    def test_tenant_user_denied_for_higher_role_operation(self, jwt_grpc_tenant1: GRPCClient, tenant_a: str, tenant_b: str):
         """AC1: Client (tenant user) is denied operations reserved for higher roles."""
         # Check permission to delete User (tenant-admin-only operation)
         response = jwt_grpc_tenant1.call(
             service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
             data={
                 "object": {
-                    "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                    "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                     "spec": {"service": "osac.public.v1.Users", "method": "Delete"},
                 }
             },
@@ -79,14 +79,14 @@ class TestSelfSubjectAccessReviewPermissions:
             "tenant=tenant1, expected=denied (only tenant_admin can manage users)"
         )
 
-    def test_tenant_user_checking_infrastructure_operation(self, jwt_grpc_tenant1: GRPCClient):
+    def test_tenant_user_checking_infrastructure_operation(self, jwt_grpc_tenant1: GRPCClient, tenant_a: str, tenant_b: str):
         """AC2: Tenant user checks an infrastructure operation (List method on own tenant resources)."""
         # Check permission to list ComputeInstances in own tenant
         response = jwt_grpc_tenant1.call(
             service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
             data={
                 "object": {
-                    "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                    "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                     "spec": {"service": "osac.public.v1.ComputeInstances", "method": "List"},
                 }
             },
@@ -97,8 +97,8 @@ class TestSelfSubjectAccessReviewPermissions:
         # Proto3 JSON omits default values - when allowed is false (default), it may be omitted
         allowed = status.get("allowed", False)
         assert allowed is True, (
-            "Tenant user check failed: role=tenant_user, service=ComputeInstances, "
-            "method=List, tenant=tenant1, expected=allowed"
+            f"Tenant user check failed: role=tenant_user, service=ComputeInstances, "
+            f"method=List, tenant={tenant_a}, expected=allowed"
         )
 
         # Verify actual operation succeeds
@@ -106,14 +106,14 @@ class TestSelfSubjectAccessReviewPermissions:
         # No assertion on content - just verify the call doesn't raise PermissionDenied
         assert isinstance(instances, list), "List should succeed when permission check returned allowed=true"
 
-    def test_tenant_user_denied_for_other_tenant(self, jwt_grpc_tenant1: GRPCClient):
+    def test_tenant_user_denied_for_other_tenant(self, jwt_grpc_tenant1: GRPCClient, tenant_a: str, tenant_b: str):
         """AC2: Caller outside a tenant is denied operations on that tenant."""
         # tenant1_user checks permission to create VirtualNetwork in tenant2
         response = jwt_grpc_tenant1.call(
             service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
             data={
                 "object": {
-                    "metadata": {"tenant": "tenant2", "name": f"ssar-{uuid4().hex[:8]}"},
+                    "metadata": {"tenant": tenant_b, "name": f"ssar-{uuid4().hex[:8]}"},
                     "spec": {"service": "osac.public.v1.VirtualNetworks", "method": "Create"},
                 }
             },
@@ -132,12 +132,12 @@ class TestSelfSubjectAccessReviewPermissions:
 
         # Verify denial reason does NOT disclose tenant2 name (information disclosure prevention)
         reason = status.get("reason", "")
-        assert "tenant2" not in reason.lower(), (
+        assert tenant_b not in reason.lower(), (
             f"Denial reason leaked cross-tenant information: {reason}. "
             f"Reason should not reveal tenant names from other tenants."
         )
 
-    def test_unauthenticated_request_rejected(self, fulfillment_address: str):
+    def test_unauthenticated_request_rejected(self, fulfillment_address: str, tenant_a: str):
         """AC2: Unauthenticated access is rejected."""
         # Create a GRPCClient with no token
         anon_client = GRPCClient(address=fulfillment_address, token="")
@@ -148,7 +148,7 @@ class TestSelfSubjectAccessReviewPermissions:
                 service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
                 data={
                     "object": {
-                        "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                        "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                         "spec": {"service": "osac.public.v1.Clusters", "method": "Create"},
                     }
                 },
@@ -164,14 +164,14 @@ class TestSelfSubjectAccessReviewPermissions:
 class TestSelfSubjectAccessReviewValidation:
     """Verify service and method validation against public API contract."""
 
-    def test_unknown_service_returns_invalid_argument(self, jwt_grpc_tenant1_admin: GRPCClient):
+    def test_unknown_service_returns_invalid_argument(self, jwt_grpc_tenant1_admin: GRPCClient, tenant_a: str):
         """AC3: Unknown services return InvalidArgument."""
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             jwt_grpc_tenant1_admin.call(
                 service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
                 data={
                     "object": {
-                        "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                        "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                         "spec": {"service": "osac.public.v1.NonExistentService", "method": "Create"},
                     }
                 },
@@ -186,7 +186,7 @@ class TestSelfSubjectAccessReviewValidation:
             f"Error should mention unknown service. Got: {output}"
         )
 
-    def test_unsupported_method_returns_invalid_argument(self, jwt_grpc_tenant1_admin: GRPCClient):
+    def test_unsupported_method_returns_invalid_argument(self, jwt_grpc_tenant1_admin: GRPCClient, tenant_a: str):
         """AC3: Unsupported methods for a service return InvalidArgument."""
         # ExternalIPPools is read-only in the public API - Create is not supported
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
@@ -194,7 +194,7 @@ class TestSelfSubjectAccessReviewValidation:
                 service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
                 data={
                     "object": {
-                        "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                        "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                         "spec": {"service": "osac.public.v1.ExternalIPPools", "method": "Create"},
                     }
                 },
@@ -209,14 +209,14 @@ class TestSelfSubjectAccessReviewValidation:
             f"Error should mention method not supported. Got: {output}"
         )
 
-    def test_private_service_rejected(self, jwt_grpc_tenant1_admin: GRPCClient):
+    def test_private_service_rejected(self, jwt_grpc_tenant1_admin: GRPCClient, tenant_a: str):
         """Verify that private API services are rejected (only osac.public.v1.* supported)."""
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             jwt_grpc_tenant1_admin.call(
                 service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
                 data={
                     "object": {
-                        "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                        "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                         "spec": {"service": "osac.private.v1.Tenants", "method": "Create"},
                     }
                 },
@@ -245,14 +245,13 @@ class TestSelfSubjectAccessReviewMultipleServices:
         ],
     )
     def test_service_method_combinations(
-        self, jwt_grpc_tenant1_admin: GRPCClient, service: str, method: str, expected_allowed: bool
-    ):
+        self, jwt_grpc_tenant1_admin: GRPCClient, service: str, method: str, expected_allowed: bool, tenant_a: str, tenant_b: str):
         """Verify permission checks across multiple public service/method combinations."""
         response = jwt_grpc_tenant1_admin.call(
             service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
             data={
                 "object": {
-                    "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                    "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                     "spec": {"service": service, "method": method},
                 }
             },
@@ -271,7 +270,7 @@ class TestSelfSubjectAccessReviewMultipleServices:
 class TestSelfSubjectAccessReviewAdvisoryNature:
     """Verify that permission checks are advisory and re-evaluated on actual operations."""
 
-    def test_permission_check_is_advisory_snapshot(self, jwt_grpc_tenant1_admin: GRPCClient):
+    def test_permission_check_is_advisory_snapshot(self, jwt_grpc_tenant1_admin: GRPCClient, tenant_a: str, tenant_b: str):
         """AC4: Verify advisory behavior - permission checks are snapshots, not guarantees.
 
         NOTE: This test verifies the advisory contract by checking permissions and then
@@ -281,7 +280,7 @@ class TestSelfSubjectAccessReviewAdvisoryNature:
         Full permission revocation testing requires Keycloak admin access and is documented
         for QE manual testing in fulfillment-service/it/SELF_SUBJECT_ACCESS_REVIEW_TESTS.md.
         """
-        tenant = "tenant1"
+        tenant = tenant_a
 
         # Step 1: Check permission to list VirtualNetworks
         check_response = jwt_grpc_tenant1_admin.call(
@@ -315,14 +314,14 @@ class TestSelfSubjectAccessReviewAdvisoryNature:
 class TestSelfSubjectAccessReviewInformationDisclosure:
     """Verify that denial reasons do not leak cross-tenant information."""
 
-    def test_denial_reason_does_not_disclose_tenant_names(self, jwt_grpc_tenant1: GRPCClient):
+    def test_denial_reason_does_not_disclose_tenant_names(self, jwt_grpc_tenant1: GRPCClient, tenant_a: str, tenant_b: str):
         """AC2/Security: Verify denial reasons do not reveal tenant names from other tenants."""
         # tenant1_user checks permission on tenant2 (cross-tenant access)
         response = jwt_grpc_tenant1.call(
             service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
             data={
                 "object": {
-                    "metadata": {"tenant": "tenant2", "name": f"ssar-{uuid4().hex[:8]}"},
+                    "metadata": {"tenant": tenant_b, "name": f"ssar-{uuid4().hex[:8]}"},
                     "spec": {"service": "osac.public.v1.Subnets", "method": "Create"},
                 }
             },
@@ -338,15 +337,15 @@ class TestSelfSubjectAccessReviewInformationDisclosure:
         reason = status.get("reason", "")
         # SAFE reasons: empty string, "insufficient permissions", generic denial
         # UNSAFE reasons: "user is not a member of tenant tenant2", "tenant tenant2 does not exist"
-        assert "tenant2" not in reason.lower(), (
+        assert tenant_b not in reason.lower(), (
             f"Denial reason leaked tenant name 'tenant2': {reason}. "
             f"Safe reasons are empty or generic (e.g., 'insufficient permissions')."
         )
-        assert "tenant1" not in reason.lower(), (
+        assert tenant_a not in reason.lower(), (
             f"Denial reason leaked tenant name 'tenant1': {reason}. Safe reasons should not reveal any tenant names."
         )
 
-    def test_actual_operation_error_does_not_disclose_tenant_names(self, jwt_grpc_tenant1: GRPCClient):
+    def test_actual_operation_error_does_not_disclose_tenant_names(self, jwt_grpc_tenant1: GRPCClient, tenant_a: str, tenant_b: str):
         """Verify actual operation errors also do not reveal cross-tenant information."""
         # Attempt to create VirtualNetwork in tenant2 as tenant1_user
         tag = uuid4().hex[:8]
@@ -355,7 +354,7 @@ class TestSelfSubjectAccessReviewInformationDisclosure:
                 service=f"{PUBLIC_API}.VirtualNetworks/Create",
                 data={
                     "object": {
-                        "metadata": {"name": f"cross-tenant-{tag}", "tenant": "tenant2"},
+                        "metadata": {"name": f"cross-tenant-{tag}", "tenant": tenant_b},
                         "spec": {"ipv4_cidr": "172.19.0.0/16"},
                     }
                 },
@@ -363,7 +362,7 @@ class TestSelfSubjectAccessReviewInformationDisclosure:
 
         # Verify: error message does not reveal tenant2 name
         output = (exc_info.value.stderr or "") + (exc_info.value.stdout or "")
-        assert "tenant2" not in output.lower(), (
+        assert tenant_b not in output.lower(), (
             f"Actual operation error leaked tenant name 'tenant2': {output}. "
             f"Errors should not reveal cross-tenant information."
         )
@@ -372,14 +371,14 @@ class TestSelfSubjectAccessReviewInformationDisclosure:
 class TestSelfSubjectAccessReviewInputValidation:
     """Verify request validation for malformed inputs."""
 
-    def test_empty_service_rejected(self, jwt_grpc_tenant1_admin: GRPCClient):
+    def test_empty_service_rejected(self, jwt_grpc_tenant1_admin: GRPCClient, tenant_a: str):
         """Verify empty service field is rejected by validation."""
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             jwt_grpc_tenant1_admin.call(
                 service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
                 data={
                     "object": {
-                        "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                        "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                         "spec": {"service": "", "method": "Create"},
                     }
                 },
@@ -390,14 +389,14 @@ class TestSelfSubjectAccessReviewInputValidation:
             f"Empty service should be rejected. Got: {output}"
         )
 
-    def test_empty_method_rejected(self, jwt_grpc_tenant1_admin: GRPCClient):
+    def test_empty_method_rejected(self, jwt_grpc_tenant1_admin: GRPCClient, tenant_a: str):
         """Verify empty method field is rejected by validation."""
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             jwt_grpc_tenant1_admin.call(
                 service=f"{PUBLIC_API}.SelfSubjectAccessReviews/Create",
                 data={
                     "object": {
-                        "metadata": {"tenant": "tenant1", "name": f"ssar-{uuid4().hex[:8]}"},
+                        "metadata": {"tenant": tenant_a, "name": f"ssar-{uuid4().hex[:8]}"},
                         "spec": {"service": "osac.public.v1.Clusters", "method": ""},
                     }
                 },

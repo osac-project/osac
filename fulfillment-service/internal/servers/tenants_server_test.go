@@ -14,6 +14,8 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -22,6 +24,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -83,6 +86,53 @@ var _ = Describe("Public tenants server", func() {
 	})
 
 	Describe("Behaviour", func() {
+		controllerContext := func(parent context.Context) context.Context {
+			return auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(parent, &auth.Subject{
+				User: "service-account-osac-controller",
+			}), "serviceaccount")
+		}
+		providerAdminContext := func(parent context.Context) context.Context {
+			return auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(parent, &auth.Subject{
+				User:               "provider-admin",
+				CloudProviderAdmin: true,
+			}), "jwt")
+		}
+		tenantUserContext := func(parent context.Context) context.Context {
+			return auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(parent, &auth.Subject{
+				User: "tenant-user",
+			}), "jwt")
+		}
+		onboardingEvidenceConditions := func() []*privatev1.TenantCondition {
+			unsafeMessage := "https://backend.example.test/response?token=secret-token"
+			return []*privatev1.TenantCondition{
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					Reason: new("AllResourcesReady"),
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+					Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					Reason:  new("UnrecognizedReason"),
+					Message: &unsafeMessage,
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					Reason: new("NamespaceReady"),
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					Reason: new("CredentialsReady"),
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_COMPUTE_INFRASTRUCTURE_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					Reason: new("BroaderComputeEvidence"),
+				}.Build(),
+			}
+		}
 		successfulOnboardingConditions := func() []*privatev1.TenantCondition {
 			return []*privatev1.TenantCondition{
 				privatev1.TenantCondition_builder{
@@ -192,6 +242,102 @@ var _ = Describe("Public tenants server", func() {
 			Expect(privateStatus.GetIdpTenantName()).To(Equal("idp-tenant"))
 			Expect(privateStatus.GetBreakGlassUserId()).To(Equal("breakglass-user"))
 			Expect(privateStatus.GetConditions()).To(HaveLen(4))
+		})
+
+		It("Projects private Tenant reads by caller role", func() {
+			privateMessage := "private detail"
+			created, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: &privatev1.Metadata{Name: "role-projection-tenant"},
+					Status: privatev1.TenantStatus_builder{
+						Onboarded:        false,
+						State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+						Message:          &privateMessage,
+						IdpTenantName:    "idp-tenant",
+						BreakGlassUserId: "breakglass-user",
+						Conditions:       onboardingEvidenceConditions(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			controllerGet, err := privateServer.Get(controllerContext(ctx), privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			controllerStatus := controllerGet.GetObject().GetStatus()
+			Expect(controllerStatus.GetConditions()).To(HaveLen(5))
+			Expect(controllerStatus.GetMessage()).To(Equal("private detail"))
+			Expect(controllerStatus.GetConditions()[1].GetMessage()).
+				To(ContainSubstring("backend.example.test"))
+
+			adminGet, err := privateServer.Get(providerAdminContext(ctx), privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			adminStatus := adminGet.GetObject().GetStatus()
+			Expect(adminStatus.GetOnboarded()).To(BeFalse())
+			Expect(adminStatus.GetMessage()).To(BeEmpty())
+			Expect(adminStatus.GetConditions()).To(HaveLen(4))
+			Expect(adminStatus.GetConditions()[0].GetReason()).To(Equal("AllResourcesReady"))
+			Expect(adminStatus.GetConditions()[0].GetMessage()).To(Equal("Default networking resources are ready"))
+			Expect(adminStatus.GetConditions()[1].GetReason()).To(Equal("OnboardingFailed"))
+			Expect(adminStatus.GetConditions()[1].GetMessage()).To(Equal("Onboarding failed for an unrecognized reason"))
+			Expect(adminStatus.GetConditions()[2].GetReason()).To(Equal("SecretStorageReady"))
+			Expect(adminStatus.GetConditions()[3].GetReason()).To(Equal("CredentialsReady"))
+			for _, condition := range adminStatus.GetConditions() {
+				Expect(condition.GetMessage()).NotTo(ContainSubstring("backend.example.test"))
+				Expect(condition.GetMessage()).NotTo(ContainSubstring("secret-token"))
+			}
+
+			userGet, err := privateServer.Get(tenantUserContext(ctx), privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			userStatus := userGet.GetObject().GetStatus()
+			Expect(userStatus.GetOnboarded()).To(BeFalse())
+			Expect(userStatus.GetConditions()).To(BeEmpty())
+			Expect(userStatus.GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+			Expect(userStatus.GetMessage()).To(BeEmpty())
+			Expect(userStatus.GetIdpTenantName()).To(BeEmpty())
+			Expect(userStatus.GetBreakGlassUserId()).To(BeEmpty())
+		})
+
+		It("Projects private Tenant lists by caller role", func() {
+			privateMessage := "private detail"
+			_, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: &privatev1.Metadata{Name: "role-projection-list-tenant"},
+					Status: privatev1.TenantStatus_builder{
+						Onboarded:        false,
+						State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+						Message:          &privateMessage,
+						IdpTenantName:    "idp-tenant",
+						BreakGlassUserId: "breakglass-user",
+						Conditions:       onboardingEvidenceConditions(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			filter := "this.metadata.name == 'role-projection-list-tenant'"
+			adminList, err := privateServer.List(providerAdminContext(ctx), privatev1.TenantsListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(adminList.GetItems()).To(HaveLen(1))
+			adminStatus := adminList.GetItems()[0].GetStatus()
+			Expect(adminStatus.GetMessage()).To(BeEmpty())
+			Expect(adminStatus.GetConditions()).To(HaveLen(4))
+			Expect(adminStatus.GetConditions()[1].GetReason()).To(Equal("OnboardingFailed"))
+
+			userList, err := privateServer.List(tenantUserContext(ctx), privatev1.TenantsListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(userList.GetItems()).To(HaveLen(1))
+			userStatus := userList.GetItems()[0].GetStatus()
+			Expect(userStatus.GetOnboarded()).To(BeFalse())
+			Expect(userStatus.GetConditions()).To(BeEmpty())
+			Expect(userStatus.GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+			Expect(userStatus.GetMessage()).To(BeEmpty())
+			Expect(userStatus.GetIdpTenantName()).To(BeEmpty())
+			Expect(userStatus.GetBreakGlassUserId()).To(BeEmpty())
 		})
 
 		It("Persists controller-owned onboarding status through private update", func() {

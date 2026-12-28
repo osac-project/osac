@@ -251,6 +251,7 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	}
 	subject.TenantAdminTenants = decision.TenantAdminTenants
 	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
+	subject.CloudProviderAdmin = decision.CloudProviderAdmin
 	result = ContextWithSubject(ctx, &subject)
 	result = ContextWithAuthenticationMethod(result, authContext.AuthMethod)
 	result = withRoleMutationDecision(result, method, decision.TenantGrants,

@@ -125,6 +125,13 @@ func SubjectFromContextOK(ctx context.Context) (*Subject, bool) {
 	return subject, ok
 }
 
+// IsCloudProviderAdmin reports whether the caller holds the built-in
+// Cloud Provider Admin Role for the current request.
+func IsCloudProviderAdmin(ctx context.Context) bool {
+	subject, present := SubjectFromContextOK(ctx)
+	return present && subject.CloudProviderAdmin
+}
+
 // IsControllerServiceAccount reports whether the authenticated caller is the
 // fulfillment controller service account. This is intentionally narrower than
 // IsAdmin: it is used only for controller-owned lifecycle operations that must

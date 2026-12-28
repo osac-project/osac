@@ -527,6 +527,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(listDecision.Allowed).To(BeTrue())
 				Expect(listDecision.SubjectTenants).To(ConsistOf("acme-corp"))
+				Expect(listDecision.CloudProviderAdmin).To(BeFalse())
 
 				getDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/Get")
 				Expect(err).ToNot(HaveOccurred())
@@ -1472,6 +1473,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(evaluateErr).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue(), method)
+				Expect(decision.CloudProviderAdmin).To(BeTrue(), method)
 			}
 		})
 

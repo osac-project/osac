@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -32,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -459,6 +461,67 @@ var _ = Describe("Private volumes server", func() {
 			Expect(obj.GetSpec().GetStorageTier()).To(Equal("gold"))
 		})
 
+		It("lists each ComputeInstance's volumes using a CEL owner filter", func() {
+			createInstance := func(name string) string {
+				instance := privatev1.ComputeInstance_builder{
+					Id:       uuid.NewString(),
+					Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant, Creator: "system"}.Build(),
+				}.Build()
+				_, err := server.computeInstances.dao.Create().SetObject(instance).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				return instance.GetId()
+			}
+			createOwnedVolume := func(name, ownerID string) string {
+				response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier:     "gold",
+						SizeGib:         10,
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: ownerID}.Build(),
+					}.Build(),
+				}.Build()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				return response.GetObject().GetId()
+			}
+
+			By("creating two compute instances with separate volume sets and an unowned volume")
+			first := createInstance("first-vm")
+			second := createInstance("second-vm")
+			firstIDs := []string{createOwnedVolume("first-volume-a", first), createOwnedVolume("first-volume-b", first)}
+			secondIDs := []string{createOwnedVolume("second-volume", second)}
+			createStandaloneVolume()
+			publicServer, err := NewVolumesServer().SetLogger(logger).
+				SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetTierResolver(server.tierResolver).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, expected := range []struct {
+				name      string
+				ownerID   string
+				volumeIDs []string
+			}{{"first-vm", first, firstIDs}, {"second-vm", second, secondIDs}} {
+				filter := fmt.Sprintf("this.spec.compute_instance.id == %q && this.metadata.tenant == %q && this.metadata.project == ''",
+					expected.ownerID, testTenant)
+				By("listing the volumes owned by " + expected.name + " through the private API")
+				private, err := server.List(ctx, privatev1.VolumesListRequest_builder{Filter: &filter}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				var privateIDs []string
+				for _, volume := range private.GetItems() {
+					privateIDs = append(privateIDs, volume.GetId())
+				}
+				Expect(privateIDs).To(ConsistOf(expected.volumeIDs))
+				By("listing the volumes owned by " + expected.name + " through the public API")
+				public, err := publicServer.List(ctx, publicv1.VolumesListRequest_builder{Filter: &filter}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				var ids []string
+				for _, volume := range public.GetItems() {
+					ids = append(ids, volume.GetId())
+				}
+				Expect(ids).To(ConsistOf(expected.volumeIDs))
+			}
+		})
+
 		DescribeTable("signals a pre-write parent lookup failure and subsequently persists one inventory record",
 			func(diskKey string, lookupErr error, expectedCode codes.Code) {
 				disk := privatev1.ComputeInstanceDisk_builder{
@@ -484,8 +547,9 @@ var _ = Describe("Private volumes server", func() {
 				volume := privatev1.Volume_builder{
 					Metadata: privatev1.Metadata_builder{Name: "ci-" + parent.GetId() + "-" + diskKey, Tenant: testTenant}.Build(),
 					Spec: privatev1.VolumeSpec_builder{StorageTier: "gold", SizeGib: 100,
-						AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Topology:   privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						Topology:        privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: parent.GetId()}.Build(),
 					}.Build(),
 				}.Build()
 				failedTx := database.NewMockTx(ctrl)
@@ -532,6 +596,7 @@ var _ = Describe("Private volumes server", func() {
 		DescribeTable("persists registration-only inventory state through private and public reads",
 			func(segments map[string]string, inventory, suppliedStatus bool, diskKey string) {
 				name := "registered-disk"
+				var owner *privatev1.ComputeInstanceLocalReference
 				if inventory {
 					disk := privatev1.ComputeInstanceDisk_builder{
 						SizeGib: proto.Int32(100), StorageTier: privatev1.StorageTierReference_builder{Name: "gold"}.Build(),
@@ -550,13 +615,15 @@ var _ = Describe("Private volumes server", func() {
 					_, err := server.computeInstances.dao.Create().SetObject(parent).Do(ctx)
 					Expect(err).NotTo(HaveOccurred())
 					name = "ci-" + parent.GetId() + "-" + diskKey
+					owner = privatev1.ComputeInstanceLocalReference_builder{Id: parent.GetId()}.Build()
 				}
 				volume := privatev1.Volume_builder{
 					Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant}.Build(),
 					Spec: privatev1.VolumeSpec_builder{
 						StorageTier: "gold", SizeGib: 100,
-						AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Topology:   privatev1.VolumeTopology_builder{Segments: segments}.Build(),
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						Topology:        privatev1.VolumeTopology_builder{Segments: segments}.Build(),
+						ComputeInstance: owner,
 					}.Build(),
 				}.Build()
 				if suppliedStatus {
@@ -569,8 +636,16 @@ var _ = Describe("Private volumes server", func() {
 					}.Build())
 				}
 				before := time.Now().Truncate(time.Second)
-				created, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{Object: volume}.Build())
+				validator, err := references.NewReferenceValidator().SetLogger(logger).Build()
 				Expect(err).NotTo(HaveOccurred())
+				references.RegisterDAOLookup(validator, "osac.private.v1.ComputeInstanceLocalReference", server.computeInstances.dao)
+				result, err := validator.UnaryServer(ctx, privatev1.VolumesCreateRequest_builder{Object: volume}.Build(),
+					&grpc.UnaryServerInfo{FullMethod: privatev1.Volumes_Create_FullMethodName},
+					func(ctx context.Context, request any) (any, error) {
+						return server.Create(ctx, request.(*privatev1.VolumesCreateRequest))
+					})
+				Expect(err).NotTo(HaveOccurred())
+				created := result.(*privatev1.VolumesCreateResponse)
 				stored, err := server.Get(ctx, privatev1.VolumesGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(proto.Equal(created.GetObject(), stored.GetObject())).To(BeTrue())
@@ -578,6 +653,7 @@ var _ = Describe("Private volumes server", func() {
 				state := privatev1.VolumeState_VOLUME_STATE_PENDING
 				if inventory {
 					state = privatev1.VolumeState_VOLUME_STATE_AVAILABLE
+					Expect(actual.GetSpec().GetComputeInstance().GetName()).To(Equal("inventory-parent"))
 					Expect(actual.GetStatus().GetStateTransitionTime()).NotTo(BeNil())
 					Expect(actual.GetStatus().GetStateTransitionTime().GetNanos()).To(BeZero())
 					Expect(actual.GetStatus().GetStateTransitionTime().AsTime()).To(BeTemporally(">=", before))
@@ -666,10 +742,15 @@ var _ = Describe("Private volumes server", func() {
 				if !matchingSpec {
 					size++
 				}
+				var owner *privatev1.ComputeInstanceLocalReference
+				if persisted {
+					owner = privatev1.ComputeInstanceLocalReference_builder{Id: parent.GetId()}.Build()
+				}
 				response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{Object: privatev1.Volume_builder{
 					Metadata: privatev1.Metadata_builder{Name: "ci-" + parent.GetId() + "-boot", Tenant: testTenant, Creator: "system"}.Build(),
 					Spec: privatev1.VolumeSpec_builder{StorageTier: "gold", SizeGib: size, AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Topology: privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+						Topology:        privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+						ComputeInstance: owner,
 					}.Build(),
 				}.Build()}.Build())
 				Expect(err).NotTo(HaveOccurred())

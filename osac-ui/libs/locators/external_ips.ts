@@ -70,6 +70,5 @@ export const ExternalIpPoolCreatePage = {
   pageTitle: ['heading', { name: 'Create external IP pool', exact: true }],
   name: id('metadata-name'),
   cidr: id('external-ip-pool-cidr-0'),
-  next: ['button', { name: 'Next', exact: true }],
   submit: ['button', { name: 'Create', exact: true }],
 } as const satisfies Record<string, ExternalIpLocator>;

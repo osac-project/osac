@@ -214,8 +214,9 @@ func (c *Container) Start(ctx context.Context) error {
 	}()
 
 	// Find out the port number assigned to the database server. Because the container runs in the foreground, the
-	// port mapping may not be available immediately, so we retry with exponential backoff.
-	err = c.waitForPort(ctx, 30*time.Second, 3*time.Second)
+	// port mapping may not be available immediately, so we retry with exponential backoff. The time includes pulling
+	// the image when it isn't available locally. A container that exits stops the wait at once.
+	err = c.waitForPort(ctx, 2*time.Minute, 3*time.Second)
 	if err != nil {
 		return err
 	}
@@ -237,7 +238,7 @@ func (c *Container) Start(ctx context.Context) error {
 	}
 	err = backoff.Retry(connectAdminOp, backoff.WithContext(connectAdminBo, connectCtx))
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to connect to database container: %w", err)
 	}
 
 	// Create the shared user that will own all databases:
@@ -328,7 +329,11 @@ func (c *Container) waitForPort(ctx context.Context, timeout, attemptTimeout tim
 		}
 		return err
 	}
-	return backoff.Retry(findPortOp, backoff.WithContext(findPortBo, portCtx))
+	err := backoff.Retry(findPortOp, backoff.WithContext(findPortBo, portCtx))
+	if err != nil {
+		return fmt.Errorf("failed to find database container port: %w", err)
+	}
+	return nil
 }
 
 func (c *Container) checkRunExit() error {

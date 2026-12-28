@@ -118,7 +118,7 @@ var _ = BeforeSuite(func() {
 		AnyTimes()
 
 	// Start the containerized database:
-	startupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	startupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	dbContainer, err = database.NewContainer().
 		SetLogger(logger).

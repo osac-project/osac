@@ -54,9 +54,10 @@ def _wait_for_first_boot_banner(
         deadline = next_redisplay + 300
         while (remaining := deadline - time.monotonic()) > 0:
             # Redisplay /etc/issue if it was printed before we connected. agetty prints
-            # it only once, so Enter is not enough: Ctrl-D ends agetty and systemd restarts it.
+            # it only once: Ctrl-D ends agetty and systemd restarts it. Until a login prompt
+            # shows, send Enter: any key stops GRUB's countdown, and only Enter then boots.
             if time.monotonic() >= next_redisplay:
-                console.send_binary(b"\x04")
+                console.send_binary(b"\x04" if " login: " in tail else b"\r")
                 next_redisplay = time.monotonic() + 15
             chunk = _ws_recv(console, min(5, remaining))
             if chunk == "" or not console.connected:

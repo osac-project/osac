@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
@@ -11,7 +13,7 @@ from tests.e2e.bmaas.nico.setup import Offering, Site, check_aap, check_operator
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.helpers import unique_name
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import env
+from tests.e2e.core.runner import env, run
 
 
 @pytest.fixture(scope="module")
@@ -84,3 +86,14 @@ def offering(nico_site: Site, private_grpc: GRPCClient, bmi_template: str) -> It
         )
         cleanup.callback(private_grpc.delete_baremetal_instance_catalog_item, item_id=item, api=PRIVATE_API)
         yield Offering(item, host_type, image, image_spec["source_ref"], image_spec["sha256_digest"])
+
+
+@pytest.fixture
+def guest_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    monkeypatch.delenv("OSAC_BMI_SSH_PASSWORD", raising=False)
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    with TemporaryDirectory() as directory:
+        key = Path(directory) / "guest"
+        run("ssh-keygen", "-q", "-t", "ed25519", "-f", str(key), "-N", "")
+        monkeypatch.setenv("OSAC_BMI_SSH_IDENTITY", str(key))
+        yield key.with_suffix(".pub").read_text().strip()

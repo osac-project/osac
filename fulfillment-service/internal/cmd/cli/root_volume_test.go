@@ -15,6 +15,8 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -29,9 +31,8 @@ var _ = Describe("Volume CLI", func() {
 	const createRPC = "/osac.public.v1.Volumes/Create"
 	const deleteRPC = "/osac.public.v1.Volumes/Delete"
 	const first = `{"id":"vol-one","metadata":{"name":"first","project":"selected-project"},"spec":{"storageTier":"gold","sizeGib":"10"}}`
-	const second = `{"id":"vol-two","metadata":{"name":"second","project":"selected-project"}}`
 
-	DescribeTable("lists all pages over the public API",
+	DescribeTable("reads only the first page over the public API",
 		func(args []string, expected string) {
 			var calls atomic.Int32
 			output, err := executeRootWithRPC(false, func(path string, request, response proto.Message) error {
@@ -39,21 +40,17 @@ var _ = Describe("Volume CLI", func() {
 				fields := request.ProtoReflect().Descriptor().Fields()
 				reflectRequest := request.ProtoReflect()
 				offset := reflectRequest.Get(fields.ByName("offset")).Int()
-				Expect(offset).To(Equal(int64(calls.Add(1) - 1)))
+				Expect(calls.Add(1)).To(Equal(int32(1)))
+				Expect(offset).To(BeZero())
 				filter := reflectRequest.Get(fields.ByName("filter")).String()
 				Expect(filter).To(ContainSubstring(`this.metadata.tenant == "customer"`))
 				Expect(filter).To(ContainSubstring(`this.metadata.project == "selected-project"`))
 				Expect(filter).To(ContainSubstring(`this.spec.storage_tier == "gold"`))
-				item := first
-				if offset == 1 {
-					item = second
-				}
-				return protojson.Unmarshal(fmt.Appendf(nil, `{"items":[%s],"size":1,"total":2}`, item), response)
+				return protojson.Unmarshal([]byte(`{"items":[`+first+`],"size":1,"total":2}`), response)
 			}, append(args, "--filter", `this.spec.storage_tier == "gold"`)...)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(calls.Load()).To(Equal(int32(2)))
+			Expect(calls.Load()).To(Equal(int32(1)))
 			Expect(output).To(ContainSubstring("vol-one"))
-			Expect(output).To(ContainSubstring("vol-two"))
 			Expect(output).To(ContainSubstring(expected))
 		},
 		Entry("JSON output", []string{"get", "volumes", "-o", "json"}, `"storage_tier": "gold"`),
@@ -103,27 +100,49 @@ var _ = Describe("Volume CLI", func() {
 		Entry("public qualified resource and JSON", []string{"get", "osac.public.v1.Volume", "first", "-o", "json"}, true, `"size_gib": "10"`),
 	)
 
-	DescribeTable("creates a public Volume with flags, tenant and project even when private types are enabled", func(resource string) {
+	It("passes an explicitly empty get reference to the shared lookup", func() {
+		var calls atomic.Int32
+		output, err := executeRootWithRPC(false, func(path string, request, response proto.Message) error {
+			calls.Add(1)
+			Expect(path).To(Equal(listRPC))
+			message := request.ProtoReflect()
+			filter := message.Get(message.Descriptor().Fields().ByName("filter")).String()
+			Expect(filter).To(ContainSubstring(`this.id in [""] || this.metadata.name in [""]`))
+			return nil
+		}, "get", "volume", "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Load()).To(Equal(int32(1)))
+		Expect(output).To(ContainSubstring("no objects matching"))
+	})
+
+	It("creates a public Volume from a manifest even when private types are enabled", func() {
+		filename := filepath.Join(GinkgoT().TempDir(), "volume.yaml")
+		Expect(os.WriteFile(filename, []byte(`
+'@type': type.googleapis.com/osac.public.v1.Volume
+metadata:
+  name: data
+spec:
+  storage_tier: gold
+  size_gib: 100
+  access_mode: VOLUME_ACCESS_MODE_READ_WRITE_ONCE
+`), 0600)).To(Succeed())
+
 		var calls atomic.Int32
 		output, err := executeRootWithRPC(true, func(path string, request, response proto.Message) error {
 			calls.Add(1)
 			Expect(path).To(Equal(createRPC))
-			object := request.ProtoReflect().Get(request.ProtoReflect().Descriptor().Fields().ByName("object"))
-			payload, err := protojson.Marshal(object.Message().Interface())
+			payload, err := protojson.Marshal(request)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(payload).To(MatchJSON(`{
-				"metadata":{"name":"demo","tenant":"customer","project":"selected-project"},
-				"spec":{"storageTier":"gold","sizeGib":"40","accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_MANY"}
-			}`))
-			return protojson.Unmarshal([]byte(`{"object":{"id":"new-id","metadata":{"name":"demo"}}}`), response)
-		}, "create", resource, "-n", "demo", "--storage-tier", "gold", "--size-gib=40", "--access-mode", "rwx")
+			Expect(payload).To(MatchJSON(`{"object":{
+				"metadata":{"name":"data","tenant":"customer","project":"selected-project"},
+				"spec":{"storageTier":"gold","sizeGib":"100","accessMode":"VOLUME_ACCESS_MODE_READ_WRITE_ONCE"}
+			}}`))
+			return protojson.Unmarshal([]byte(`{"object":{"id":"new-id","metadata":{"name":"data"}}}`), response)
+		}, "create", "-f", filename)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(calls.Load()).To(Equal(int32(1)))
-		Expect(output).To(Equal("Created volume with name 'demo' and identifier 'new-id'.\n"))
-	},
-		Entry("short resource", "volume"),
-		Entry("public qualified alias", "osac.public.v1.Volume"),
-	)
+		Expect(output).To(Equal("Created volume with name 'data' and identifier 'new-id'.\n"))
+	})
 
 	DescribeTable("deletes by resolved ID over the public API",
 		func(args []string, private bool) {
@@ -146,7 +165,7 @@ var _ = Describe("Volume CLI", func() {
 			}, args...)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(calls.Load()).To(Equal(int32(2)))
-			Expect(output).To(Equal("Deleted volume 'vol-one'.\n"))
+			Expect(output).To(Equal(fmt.Sprintf("Deleted %s 'vol-one'.\n", args[1])))
 		},
 		Entry("verb-first spelling", []string{"delete", "volumes", "first"}, false),
 		Entry("public qualified resource", []string{"delete", "osac.public.v1.Volume", "first"}, true),
@@ -173,54 +192,30 @@ var _ = Describe("Volume CLI", func() {
 
 	It("does not delete any objects if one reference in a batch is missing", func() {
 		var calls atomic.Int32
-		_, err := executeRootWithRPC(false, func(path string, _, response proto.Message) error {
+		output, err := executeRootWithRPC(false, func(path string, _, response proto.Message) error {
 			calls.Add(1)
 			Expect(path).To(Equal(listRPC))
 			return protojson.Unmarshal([]byte(`{"items":[`+first+`],"size":1,"total":1}`), response)
 		}, "delete", "volume", "first", "missing")
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("No objects of type 'volume' were found matching identifier or name 'missing'."))
 		Expect(calls.Load()).To(Equal(int32(1)))
 	})
 
-	It("does not delete an ambiguous name split across list pages", func() {
+	It("passes an explicitly empty delete reference to the shared lookup", func() {
 		var calls atomic.Int32
-		_, err := executeRootWithRPC(false, func(path string, request, response proto.Message) error {
+		output, err := executeRootWithRPC(false, func(path string, request, _ proto.Message) error {
+			calls.Add(1)
 			Expect(path).To(Equal(listRPC))
 			message := request.ProtoReflect()
-			offset := message.Get(message.Descriptor().Fields().ByName("offset")).Int()
-			Expect(offset).To(Equal(int64(calls.Add(1) - 1)))
-			id := fmt.Sprintf("vol-%d", offset)
-			return protojson.Unmarshal(fmt.Appendf(nil, `{"items":[{"id":%q,"metadata":{"name":"first","project":"selected-project"}}],"size":1,"total":2}`, id), response)
-		}, "delete", "volume", "first")
-		Expect(err).To(MatchError(ContainSubstring("multiple volumes match")))
-		Expect(calls.Load()).To(Equal(int32(2)))
+			filter := message.Get(message.Descriptor().Fields().ByName("filter")).String()
+			Expect(filter).To(ContainSubstring(`this.id in [""] || this.metadata.name in [""]`))
+			return nil
+		}, "delete", "volume", "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("No objects of type 'volume' were found matching identifier or name ''."))
+		Expect(calls.Load()).To(Equal(int32(1)))
 	})
-
-	It("does not delete when the total changes during a paged lookup", func() {
-		var calls atomic.Int32
-		_, err := executeRootWithRPC(false, func(path string, _, response proto.Message) error {
-			Expect(path).To(Equal(listRPC))
-			if calls.Add(1) == 1 {
-				return protojson.Unmarshal([]byte(`{"items":[`+first+`],"size":1,"total":2}`), response)
-			}
-			return protojson.Unmarshal([]byte(`{"items":[],"size":0,"total":1}`), response)
-		}, "delete", "volume", "first")
-		Expect(err).To(MatchError(ContainSubstring("listing total changed")))
-		Expect(calls.Load()).To(Equal(int32(2)))
-	})
-
-	DescribeTable("rejects invalid Volume arguments before calling the API",
-		func(args []string, expected string) {
-			_, err := executeRootWithRPC(false, func(path string, _, _ proto.Message) error {
-				Fail("unexpected RPC: " + path)
-				return nil
-			}, args...)
-			Expect(err).To(MatchError(ContainSubstring(expected)))
-		},
-		Entry("empty delete reference", []string{"delete", "volume", ""}, "volume name or ID must not be empty"),
-		Entry("zero size", []string{"create", "volume", "--name", "demo", "--storage-tier", "gold", "--size-gib", "0"}, "size-gib must be greater than zero"),
-		Entry("invalid mode", []string{"create", "volume", "--name", "demo", "--storage-tier", "gold", "--size-gib", "1", "--access-mode", "invalid"}, "invalid access-mode"),
-	)
 
 	It("rejects the removed top-level volumes command", func() {
 		_, err := executeRootWithRPC(false, func(path string, _, _ proto.Message) error {

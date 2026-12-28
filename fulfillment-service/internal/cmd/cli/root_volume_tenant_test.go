@@ -147,10 +147,7 @@ var _ = Describe("volumes effective tenant", func() {
 			"--config", configDir,
 			"--cache", GinkgoT().TempDir(),
 			"--tenant", "tenant-command-line",
-			"create", "volume",
-			"--name", "tenant-volume",
-			"--storage-tier", "gold",
-			"--size-gib", "1",
+			"create", "-f", writeVolumeManifest("tenant-volume"),
 		})
 		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
@@ -241,8 +238,7 @@ var _ = Describe("volumes effective tenant", func() {
 			"--tenant", "tenant-command-line",
 			"delete", "volume", "tenant-volume",
 		})
-		err = root.ExecuteContext(ctx)
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
 		Expect(volumes.filter).To(Equal(
 			`this.metadata.tenant == "tenant-command-line" && (this.id in ["tenant-volume"] || this.metadata.name in ["tenant-volume"])`,

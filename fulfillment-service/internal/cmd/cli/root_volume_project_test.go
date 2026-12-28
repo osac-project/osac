@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -38,9 +39,8 @@ type projectVolumesServer struct {
 	created     []*publicv1.Volume
 	deletedIDs  []string
 
-	mismatchProject bool
-	ambiguous       bool
-	listErr         error
+	ambiguous bool
+	listErr   error
 }
 
 func (s *projectVolumesServer) List(_ context.Context, req *publicv1.VolumesListRequest) (*publicv1.VolumesListResponse, error) {
@@ -62,10 +62,8 @@ func (s *projectVolumesServer) List(_ context.Context, req *publicv1.VolumesList
 
 	var items []*publicv1.Volume
 	switch {
-	case s.mismatchProject && projectA && insideRef:
-		items = []*publicv1.Volume{outside}
 	case s.ambiguous && projectA && insideRef:
-		items = []*publicv1.Volume{inside, inside}
+		items = []*publicv1.Volume{inside, projectVolume("vol-older", "inside-volume", "project-a")}
 	case projectA && outsideRef, projectB && insideRef:
 		items = nil
 	case projectA && insideRef, projectA:
@@ -165,6 +163,21 @@ func newProjectHarness(project string) *projectHarness {
 	return &projectHarness{server: server, execute: execute}
 }
 
+func writeVolumeManifest(name string) string {
+	filename := filepath.Join(GinkgoT().TempDir(), "volume.yaml")
+	data := fmt.Appendf(nil, `
+'@type': type.googleapis.com/osac.public.v1.Volume
+metadata:
+  name: %s
+spec:
+  storage_tier: gold
+  size_gib: 10
+  access_mode: VOLUME_ACCESS_MODE_READ_WRITE_ONCE
+`, name)
+	Expect(os.WriteFile(filename, data, 0600)).To(Succeed())
+	return filename
+}
+
 var _ = Describe("volume project context", func() {
 	It("lists only volumes in the saved project", func() {
 		h := newProjectHarness("project-a")
@@ -254,7 +267,7 @@ var _ = Describe("volume project context", func() {
 
 	It("creates a volume in the saved project", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("create", "volume", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10")
+		_, err := h.execute("create", "-f", writeVolumeManifest("new-volume"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.created).To(HaveLen(1))
 		Expect(h.server.created[0].GetMetadata().GetProject()).To(Equal("project-a"))
@@ -263,7 +276,7 @@ var _ = Describe("volume project context", func() {
 
 	It("creates a volume in an explicitly selected project", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("create", "volume", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10", "--project", "project-b")
+		_, err := h.execute("create", "-f", writeVolumeManifest("new-volume"), "--project", "project-b")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.created).To(HaveLen(1))
 		Expect(h.server.created[0].GetMetadata().GetProject()).To(Equal("project-b"))
@@ -271,7 +284,7 @@ var _ = Describe("volume project context", func() {
 
 	It("does not set a project on create when none is selected", func() {
 		h := newProjectHarness("")
-		_, err := h.execute("create", "volume", "--name", "new-volume", "--storage-tier", "gold", "--size-gib", "10")
+		_, err := h.execute("create", "-f", writeVolumeManifest("new-volume"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.server.created).To(HaveLen(1))
 		Expect(h.server.created[0].GetMetadata().GetProject()).To(BeEmpty())
@@ -287,8 +300,9 @@ var _ = Describe("volume project context", func() {
 
 	It("does not delete an out-of-project volume by name", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("delete", "volume", "outside-volume")
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		output, err := h.execute("delete", "volume", "outside-volume")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("No objects of type 'volume' were found matching identifier or name 'outside-volume'."))
 		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["outside-volume"] || this.metadata.name in ["outside-volume"])`))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
@@ -303,8 +317,9 @@ var _ = Describe("volume project context", func() {
 
 	It("does not delete an out-of-project volume by ID", func() {
 		h := newProjectHarness("project-a")
-		_, err := h.execute("delete", "volume", "vol-outside")
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		output, err := h.execute("delete", "volume", "vol-outside")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("No objects of type 'volume' were found matching identifier or name 'vol-outside'."))
 		Expect(h.server.listFilters).To(ConsistOf(`this.metadata.project == "project-a" && (this.id in ["vol-outside"] || this.metadata.name in ["vol-outside"])`))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
@@ -325,19 +340,12 @@ var _ = Describe("volume project context", func() {
 		Expect(h.server.deletedIDs).To(ConsistOf("vol-outside"))
 	})
 
-	It("does not delete when the service returns a volume outside the selected project", func() {
-		h := newProjectHarness("project-a")
-		h.server.mismatchProject = true
-		_, err := h.execute("delete", "volume", "inside-volume")
-		Expect(err).To(MatchError(ContainSubstring("outside project")))
-		Expect(h.server.deletedIDs).To(BeEmpty())
-	})
-
 	It("does not delete an ambiguous in-project match", func() {
 		h := newProjectHarness("project-a")
 		h.server.ambiguous = true
-		_, err := h.execute("delete", "volume", "inside-volume")
-		Expect(err).To(MatchError(ContainSubstring("multiple volumes match")))
+		output, err := h.execute("delete", "volume", "inside-volume")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("Name or identifier 'inside-volume' is ambiguous."))
 		Expect(h.server.deletedIDs).To(BeEmpty())
 	})
 

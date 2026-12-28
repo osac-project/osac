@@ -334,9 +334,8 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 		return
 	}
 
-	// The request of the list method may have pagination fields:
-	listRequestLimitFieldDesc := h.getListInt32Field(listDesc.Input(), limitFieldName)
-	listRequestOffsetFieldDesc := h.getListInt32Field(listDesc.Input(), offsetFieldName)
+	// The request of the list method may have a `limit` field:
+	listRequestLimitFieldDesc := h.getLimitField(listDesc.Input())
 
 	// The response of the list method must have an `items` field:
 	listResponseItemsFieldDesc := h.getItemsField(listDesc.Output())
@@ -348,7 +347,7 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 	}
 
 	// The response of the list method may have a `total` field:
-	listResponseTotalFieldDesc := h.getListInt32Field(listDesc.Output(), totalFieldName)
+	listResponseTotalFieldDesc := h.getTotalField(listDesc.Output())
 
 	// The request and response of the `Crate` method must have an `object` message field:
 	createRequestObjectFieldDesc := h.getObjectField(createDesc.Input())
@@ -456,7 +455,6 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 			},
 			filter: listRequestFilterFieldDesc,
 			limit:  listRequestLimitFieldDesc,
-			offset: listRequestOffsetFieldDesc,
 			items:  listResponseItemsFieldDesc,
 			total:  listResponseTotalFieldDesc,
 		},
@@ -532,8 +530,8 @@ func (h *helper) getFilterField(messageDesc protoreflect.MessageDescriptor) prot
 	return fieldDesc
 }
 
-func (h *helper) getListInt32Field(messageDesc protoreflect.MessageDescriptor, name protoreflect.Name) protoreflect.FieldDescriptor {
-	fieldDesc := messageDesc.Fields().ByName(name)
+func (h *helper) getLimitField(messageDesc protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
+	fieldDesc := messageDesc.Fields().ByName(limitFieldName)
 	if fieldDesc == nil {
 		return nil
 	}
@@ -555,6 +553,20 @@ func (h *helper) getItemsField(messageDesc protoreflect.MessageDescriptor) proto
 		return nil
 	}
 	if fieldDesc.Kind() != protoreflect.MessageKind {
+		return nil
+	}
+	return fieldDesc
+}
+
+func (h *helper) getTotalField(messageDesc protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
+	fieldDesc := messageDesc.Fields().ByName(totalFieldName)
+	if fieldDesc == nil {
+		return nil
+	}
+	if fieldDesc.Cardinality() == protoreflect.Repeated {
+		return nil
+	}
+	if fieldDesc.Kind() != protoreflect.Int32Kind {
 		return nil
 	}
 	return fieldDesc
@@ -661,7 +673,6 @@ type listInfo struct {
 	methodInfo
 	filter protoreflect.FieldDescriptor
 	limit  protoreflect.FieldDescriptor
-	offset protoreflect.FieldDescriptor
 	items  protoreflect.FieldDescriptor
 	total  protoreflect.FieldDescriptor
 }
@@ -710,8 +721,6 @@ func (h *objectHelper) Plural() string {
 type ListOptions struct {
 	Filter string
 	Limit  int32
-	// AllPages follows the offset and total for resources that support them.
-	AllPages bool
 }
 
 type ListResult struct {
@@ -768,38 +777,22 @@ func (h *objectHelper) List(ctx context.Context, options ListOptions) (result Li
 	if options.Limit > 0 && h.list.limit != nil {
 		request.ProtoReflect().Set(h.list.limit, protoreflect.ValueOfInt32(options.Limit))
 	}
-	paginate := options.AllPages && h.list.offset != nil && h.list.total != nil
-	for {
-		response := proto.Clone(h.list.response)
-		err = h.parent.connection.Invoke(ctx, h.list.path, request, response)
-		if err != nil {
-			return ListResult{}, err
-		}
-		list := response.ProtoReflect().Get(h.list.items).List()
-		if h.list.total != nil {
-			total := int32(response.ProtoReflect().Get(h.list.total).Int()) // #nosec G115 -- proto int32 field
-			if paginate && result.Items != nil && total != result.Total {
-				return ListResult{}, fmt.Errorf("listing total changed while reading %s", h.FullName())
-			}
-			result.Total = total
-		} else {
-			result.Total = int32(list.Len()) // #nosec G115 -- bounded by MaxLimit
-		}
-		if result.Items == nil {
-			result.Items = make([]proto.Message, 0, list.Len())
-		}
-		for i := range list.Len() {
-			result.Items = append(result.Items, list.Get(i).Message().Interface())
-		}
-		if !paginate || len(result.Items) == int(result.Total) {
-			return result, nil
-		}
-		if list.Len() == 0 || len(result.Items) > int(result.Total) {
-			return ListResult{}, fmt.Errorf("inconsistent listing of %s", h.FullName())
-		}
-		offset := int32(len(result.Items)) // #nosec G115 -- strictly less than the int32 total
-		request.ProtoReflect().Set(h.list.offset, protoreflect.ValueOfInt32(offset))
+	response := proto.Clone(h.list.response)
+	err = h.parent.connection.Invoke(ctx, h.list.path, request, response)
+	if err != nil {
+		return
 	}
+	list := response.ProtoReflect().Get(h.list.items).List()
+	result.Items = make([]proto.Message, list.Len())
+	for i := range list.Len() {
+		result.Items[i] = list.Get(i).Message().Interface()
+	}
+	if h.list.total != nil {
+		result.Total = int32(response.ProtoReflect().Get(h.list.total).Int()) // #nosec G115 -- proto int32 field
+	} else {
+		result.Total = int32(len(result.Items)) // #nosec G115 -- bounded by MaxLimit
+	}
+	return
 }
 
 func (h *objectHelper) Get(ctx context.Context, id string) (result proto.Message, err error) {
@@ -982,7 +975,6 @@ const (
 	idFieldName       = protoreflect.Name("id")
 	itemsFieldName    = protoreflect.Name("items")
 	limitFieldName    = protoreflect.Name("limit")
-	offsetFieldName   = protoreflect.Name("offset")
 	metadataFieldName = protoreflect.Name("metadata")
 	objectFieldName   = protoreflect.Name("object")
 	totalFieldName    = protoreflect.Name("total")

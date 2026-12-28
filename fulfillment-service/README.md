@@ -255,8 +255,10 @@ To check the loader against a disposable migrated database, run
 `./scripts/test-seed-scale-db.sh osac_service --isolated` with the same
 PostgreSQL connection settings. The script loads a smoke fixture and checks
 catalog scopes, publication, references, pool ranges, project membership
-lookups, repeat loads, and rollback on a conflicting profile. It leaves the
-fixture in the test database.
+lookups, repeat loads, and rollback on conflicts. It leaves a fixture with the
+reserved seed `fixture-check` in the test database. Repeated runs reuse its
+pool ranges, and runs against the same database wait for the previous run to
+release the test lock.
 
 ## Running the fulfillment-service
 

@@ -9,12 +9,27 @@ if [[ $# != 2 || "$2" != --isolated || ! "$1" =~ ^[a-z][a-z0-9_]{0,62}$ ]]; then
 fi
 
 database=$1
-seed="check-$BASHPID"
+seed=fixture-check
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 seeder="$script_dir/seed-scale-db.sh"
 client=(psql -X --no-password --dbname "$database" -v ON_ERROR_STOP=1 -At)
-load=("$seeder" load --database "$database" --isolated --seed "$seed"
-    --exclude-ipv4-cidr 198.51.100.0/24)
+fixture_args=(--database "$database" --isolated --seed "$seed" --exclude-ipv4-cidr 198.51.100.0/24)
+load=("$seeder" load "${fixture_args[@]}")
+
+# Hold a database-wide smoke test lock across the loader's separate transactions.
+coproc smoke_lock { exec "${client[@]}" -q; }
+lock_input=${smoke_lock[1]}
+lock_output=${smoke_lock[0]}
+lock_pid=$smoke_lock_PID
+trap 'exec {lock_input}>&-; wait "$lock_pid" || true' EXIT
+
+printf '%s\n' \
+    "set lock_timeout = '60s';" \
+    "select 'locked' from pg_advisory_lock(hashtextextended('osac scale fixture regression', 0));" >&"$lock_input"
+if ! IFS= read -r -u "$lock_output" lock_status || [[ "$lock_status" != locked ]]; then
+    printf 'Could not acquire the scale fixture smoke test lock\n' >&2
+    exit 1
+fi
 
 workload_counts() {
     "${client[@]}" -c 'select (select count(*) from compute_instances),
@@ -142,6 +157,36 @@ if [[ "$output" != *'Fixture object conflicts'* ||
     printf 'The profile conflict did not roll back cleanly\n%s\n' "$output" >&2
     exit 1
 fi
+owns_version=$("${client[@]}" -v "test_seed=$seed" <<'SQL'
+select exists (
+    select 1 from cluster_versions where labels @> jsonb_build_object('osac-scale-fixture', :'test_seed')
+);
+SQL
+)
+if [[ "$owns_version" == t ]]; then
+    # Run the generated fixture inside the test transaction so even a broken
+    # loader cannot commit the modified cluster version.
+    if output=$(
+        {
+            cat <<'SQL'
+begin;
+update cluster_versions
+set data = jsonb_set(data, '{spec,state}', to_jsonb('CLUSTER_VERSION_STATE_DEPRECATED'::text))
+where labels @> jsonb_build_object('osac-scale-fixture', :'test_seed');
+SQL
+            "$seeder" sql "${fixture_args[@]}" --profile smoke | sed '/^begin;$/d; /^commit;$/,$d'
+            printf 'rollback;\n'
+        } | "${client[@]}" -v "test_seed=$seed" 2>&1
+    ); then
+        printf 'Reloading a modified fixture cluster version unexpectedly succeeded\n' >&2
+        exit 1
+    fi
+    if [[ "$output" != *'Fixture object conflicts or is inactive in cluster_versions'* ]]; then
+        printf 'Unexpected error checking the modified fixture cluster version:\n%s\n' "$output" >&2
+        exit 1
+    fi
+fi
+
 if [[ "$(workload_counts)" != "$before_workloads" ]]; then
     printf 'Loading the fixture changed the workload counts\n' >&2
     exit 1

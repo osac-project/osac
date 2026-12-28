@@ -278,16 +278,20 @@ join fixture_objects as template on template.resource = 'bare_metal_instance_tem
 join fixture_objects as image on image.resource = 'disk_images' and image.tenant = item.tenant;
 
 -- Retain the selected version on reruns. Prefer a deployment version on
--- the initial load and supply a non-default fixture version if needed.
+-- the initial load and stage the expected row whenever this seed owns one.
 create temporary table fixture_cluster_version on commit drop as
-with prior_template as (
+with synthetic as (
+    select pg_temp.fixture_id(prefix || '/cluster-version') as id, prefix || '-cluster-version' as name
+    from fixture_config
+), prior_template as (
     select template.data #>> '{spec_defaults,version,id}' as version_id
     from public.cluster_templates as template cross join fixture_config
     where template.id = 'osac.templates.' || replace(prefix, '-', '_') || '_cluster'
-), chosen as (
+), borrowed as (
     select version.id, version.name, version.tenant
-    from public.cluster_versions as version left join prior_template on true
-    where version.tenant = 'shared' and version.project = '' and version.deletion_timestamp = 'epoch'
+    from public.cluster_versions as version left join prior_template on true cross join synthetic
+    where not exists (select 1 from public.cluster_versions as stored where stored.id = synthetic.id)
+      and version.tenant = 'shared' and version.project = '' and version.deletion_timestamp = 'epoch'
       and coalesce((version.data #>> '{spec,enabled}')::boolean, true)
       and version.data #>> '{spec,state}' is distinct from 'CLUSTER_VERSION_STATE_OBSOLETE'
       and (version.id = prior_template.version_id
@@ -295,10 +299,10 @@ with prior_template as (
     order by (version.data #>> '{spec,is_default}')::boolean desc nulls last, version.name
     limit 1
 )
-select id, name, tenant, false as create_version from chosen
+select id, name, tenant, false as fixture_owned from borrowed
 union all
-select pg_temp.fixture_id(prefix || '/cluster-version'), prefix || '-cluster-version', 'shared', true
-from fixture_config where not exists (select from chosen);
+select id, name, 'shared', true
+from synthetic where not exists (select from borrowed);
 
 insert into fixture_objects (phase, resource, id, name, tenant, data)
 select 14, 'cluster_versions', version.id, version.name, version.tenant,
@@ -306,7 +310,7 @@ select 14, 'cluster_versions', version.id, version.name, version.tenant,
         'version', '0.0.0-' || prefix, 'image', 'scale-fixture.invalid/releases/cluster:' || prefix,
         'state', 'CLUSTER_VERSION_STATE_ACTIVE', 'enabled', true, 'is_default', false
     ))
-from fixture_config cross join fixture_cluster_version as version where version.create_version
+from fixture_config cross join fixture_cluster_version as version where version.fixture_owned
 union all
 select 15, 'cluster_templates', 'osac.templates.' || replace(prefix, '-', '_') || '_cluster',
     prefix || '-cluster-template', 'shared',

@@ -844,31 +844,35 @@ def ensure_jwt_users(
         )
         set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=realm_user_id, password=jwt_password)
 
-        users = poll_until(
-            fn=lambda username=username, tenant=tenant: private_grpc.call(
-                service=f"{PRIVATE_API}.Users/List",
-                data={
-                    "filter": f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
-                    " && this.metadata.deletion_timestamp == null"
-                },
-            ),
-            until=lambda response: any(
-                user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
-                for user in response.get("items", [])
-            ),
-            retries=30,
-            delay=2,
-            description=f"Keycloak identity for {username}",
-            resource_kind=WaitResourceKind.USER,
-            resource_id=username,
-        )
-        user_id = next(
-            user["id"]
-            for user in users["items"]
-            if user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
-        )
-
+        # The realm identity above is what JWT login needs. The service's
+        # keycloak_user_id status link is waited for only where it is
+        # consumed: the admin RoleBinding's fulfillment user id. Plain
+        # users never receive the link (live-verified: the poll for a
+        # plain user never completes), and nothing downstream needs it.
         if username.endswith(("_admin", "-admin")):
+            users = poll_until(
+                fn=lambda username=username, tenant=tenant: private_grpc.call(
+                    service=f"{PRIVATE_API}.Users/List",
+                    data={
+                        "filter": f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
+                        " && this.metadata.deletion_timestamp == null"
+                    },
+                ),
+                until=lambda response: any(
+                    user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+                    for user in response.get("items", [])
+                ),
+                retries=30,
+                delay=2,
+                description=f"Keycloak identity for {username}",
+                resource_kind=WaitResourceKind.USER,
+                resource_id=username,
+            )
+            user_id = next(
+                user["id"]
+                for user in users["items"]
+                if user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+            )
             name = username.replace("_", "-")
             binding_name = f"e2e-{name}"
             user_filter = (

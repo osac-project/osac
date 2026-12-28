@@ -1,0 +1,33 @@
+---
+# Check the objects of the task's resource before any is written, and restore
+# the ownership metadata of those that exist. An owned object that differs from
+# the input stops the task.
+# Output: openperouter_evpn_missing, the manifests _create.yaml has to create.
+- name: Read the objects
+  ansible.builtin.include_tasks: _read.yaml
+
+- name: Compare them with the input
+  ansible.builtin.set_fact:
+    _openperouter_evpn_changes: "{{ openperouter_evpn.objects | osac.templates.openperouter_evpn_changes(openperouter_evpn_live.found) }}"
+
+- name: Stop on an object that cannot be used
+  when: _openperouter_evpn_changes.error is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ _openperouter_evpn_changes.error }}"
+
+- name: Restore the ownership metadata
+  kubernetes.core.k8s_json_patch:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: "{{ item.wanted.apiVersion }}"
+    kind: "{{ item.wanted.kind }}"
+    name: "{{ item.wanted.metadata.name }}"
+    namespace: "{{ item.wanted.metadata.namespace | default(omit) }}"
+    patch: "{{ item.patch }}"
+  loop: "{{ _openperouter_evpn_changes.restore }}"
+  loop_control:
+    label: "{{ item.wanted.kind }} {{ item.wanted.metadata.name }}"
+
+- name: Name the missing objects
+  ansible.builtin.set_fact:
+    openperouter_evpn_missing: "{{ _openperouter_evpn_changes.create }}"

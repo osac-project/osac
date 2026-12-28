@@ -17,10 +17,16 @@ MAX_VNI = 16777215
 MAX_EXCLUDE_SUBNETS = 25
 REMOTE_ACCESS_ACCOUNT = "osac-remote-access"
 
+ROUTER_NAMESPACE = "openperouter-system"
+OPENPEROUTER_API = "network.openperouter.io/v1alpha1"
+VM_NODES = {"kubevirt.io/schedulable": "true"}
+
+LABEL_TENANT = "osac.openshift.io/tenant"
 LABEL_VN = "osac.openshift.io/virtualnetwork-id"
 LABEL_OWNER_KIND = "osac.openshift.io/owner-kind"
 LABEL_OWNER_ID = "osac.openshift.io/owner-id"
 LABEL_MANAGER = "osac.openshift.io/k8s-manager"
+ANNOTATION_OWNER = "osac.openshift.io/owner-reference"
 ANNOTATION_ATTACHED = "osac.openshift.io/attached-compute-instances"
 
 # The webhook proves that the controller of the KubeVirt IPAM extensions is
@@ -49,6 +55,10 @@ class _Rejected(Exception):
 
 def _final(message: object) -> dict:
     return {"message": str(message), "retryable": False}
+
+
+def _retry(message: object) -> dict:
+    return {"message": str(message), "retryable": True}
 
 
 # ---------------------------------------------------------------------------
@@ -81,6 +91,13 @@ def _snapshot(job: dict, key: str, kind: str) -> dict:
     return snapshot
 
 
+def _resource_name(resource: dict) -> str:
+    name = (resource.get("metadata") or {}).get("name")
+    if not isinstance(name, str) or not name:
+        raise _Rejected("resource.metadata.name must be a name")
+    return name
+
+
 def _check_l3_vni(vn: dict) -> None:
     status = vn.get("status")
     if not isinstance(status, dict) or not _is_int(status.get("l3Vni"), 1, MAX_VNI):
@@ -99,8 +116,44 @@ def _check_segment_type(segment: Any) -> None:
         raise _Rejected("network_segment.type must be evpn")
 
 
+def _address(kind: type, value: Any, name: str) -> Any:
+    # ipaddress also accepts integers; OSAC sends strings.
+    try:
+        return kind(value if isinstance(value, str) else "")
+    except ValueError as exc:
+        raise _Rejected(f"{name} must be a valid IPv4 value") from exc
+
+
+def _addressing(job: dict) -> dict:
+    """The gateway and, on a DHCP Subnet, the ranges of the Subnet's network."""
+    cidr = _address(ipaddress.IPv4Network, _mapping(job["resource"].get("spec"), "resource.spec").get("ipv4Cidr"),
+                    "resource.spec.ipv4Cidr")
+    ipam = _mapping(job.get("ipam"), "ipam")
+    gateway = _address(ipaddress.IPv4Address, ipam.get("gateway_ipv4"), "ipam.gateway_ipv4")
+    if gateway not in cidr:
+        raise _Rejected("ipam.gateway_ipv4 must be an address of the Subnet")
+    out = {"error": None, "gateway": f"{gateway}/{cidr.prefixlen}", "ipam": {"ipam": {"mode": "Disabled"}}}
+    if job["vm_services"]["dhcp"] == "none":
+        return out
+    overlay = ipam.get("overlay_ipv4_cidrs")
+    if not isinstance(overlay, list) or not overlay:
+        raise _Rejected("ipam.overlay_ipv4_cidrs must be a list of CIDRs")
+    if not all(_address(ipaddress.IPv4Network, o, "ipam.overlay_ipv4_cidrs").subnet_of(cidr) for o in overlay):
+        raise _Rejected("ipam.overlay_ipv4_cidrs must be inside the Subnet")
+    excluded = openperouter_evpn_exclude_subnets(str(cidr), str(gateway), overlay)
+    return out | {"error": excluded["error"], "ipam": {
+        "ipam": {"mode": "Enabled", "lifecycle": "Persistent"},
+        "subnets": [str(cidr)], "excludeSubnets": excluded["exclude_subnets"]}}
+
+
 def openperouter_evpn_plan(job: Any) -> dict:
-    """The checked identity of one task, or only ``error`` for an input OSAC never sends."""
+    """The checked input of one task, or only ``error`` for an input OSAC never sends.
+
+    A VirtualNetwork or Subnet task also gets ``objects``, by kind and in the
+    order they are created: the manifests a create must find or make, or for a
+    delete their identity, with the policy that removes the bridge mapping.
+    ``routing_domain`` identifies the L3VNI of a Subnet's VirtualNetwork.
+    """
     try:
         job = _mapping(job, "osac_job_vars")
         task = job.get("task")
@@ -118,10 +171,26 @@ def openperouter_evpn_plan(job: Any) -> dict:
             raise _Rejected(f"network_segment.l2_vni must be an integer from 1 to {MAX_VNI}")
         if task in ("create_virtual_network", "create_subnet"):
             _check_l3_vni(vn)
+        name = _resource_name(resource)
+        addressing = _addressing(job) if task == "create_subnet" else None
     except _Rejected as exc:
         return {"error": _final(f"openperouter_evpn received an invalid task input: {exc}")}
-    return {"error": None, "task": task, "cluster_id": cluster_id, "tenant": tenant,
+    if addressing and addressing["error"]:
+        return {"error": addressing["error"]}
+    plan = {"error": None, "task": task, "cluster_id": cluster_id, "tenant": tenant,
             "resource_id": resource["id"], "vn_id": vn["id"]}
+    metadata = _metadata(TASKS[task], resource["id"], name, tenant, vn["id"])
+    create = task.startswith("create_")
+    if TASKS[task] == "VirtualNetwork":
+        plan["objects"] = {"L3VNI": _l3vni(metadata, vn["status"]["l3Vni"] if create else None)}
+    elif TASKS[task] == "Subnet":
+        plan["objects"] = {
+            "L2VNI": _l2vni(metadata, vn["id"], job["network_segment"]["l2_vni"], addressing) if create else _l2vni(metadata),
+            "NodeNetworkConfigurationPolicy": _policy(metadata, job["network_segment"]["l2_vni"] if create else None),
+            "ClusterUserDefinedNetwork": _network(metadata, resource["id"], addressing),
+        }
+        plan["routing_domain"] = _l3vni(_metadata("VirtualNetwork", vn["id"], "", tenant, vn["id"]), None)
+    return plan
 
 
 def openperouter_evpn_osac_namespace(username: Any) -> str:
@@ -233,6 +302,266 @@ def openperouter_evpn_physical_network(subnet_id: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Objects of a VirtualNetwork and a Subnet
+# ---------------------------------------------------------------------------
+
+
+def _metadata(kind: str, owner_id: str, cr_name: str, tenant: str, vn_id: str) -> dict:
+    prefix = "osac-vn-" if kind == "VirtualNetwork" else "osac-sn-"
+    return {
+        "name": f"{prefix}{owner_id}",
+        "labels": {LABEL_OWNER_KIND: kind.lower(), LABEL_OWNER_ID: owner_id, LABEL_TENANT: tenant,
+                   LABEL_VN: vn_id, LABEL_MANAGER: MANAGER},
+        "annotations": {LABEL_TENANT: tenant, ANNOTATION_OWNER: f"{kind}/{cr_name}"},
+    }
+
+
+def _router_object(kind: str, metadata: dict, spec: dict | None) -> dict:
+    out = {"apiVersion": OPENPEROUTER_API, "kind": kind, "metadata": metadata | {"namespace": ROUTER_NAMESPACE}}
+    return out | ({"spec": {"nodeSelector": {"matchLabels": VM_NODES}} | spec} if spec else {})
+
+
+def _l3vni(metadata: dict, l3_vni: int | None) -> dict:
+    targets = [f"0:{l3_vni}"]
+    return _router_object("L3VNI", metadata, l3_vni and {
+        "vrf": openperouter_evpn_vrf_name(l3_vni), "vni": l3_vni, "exportRTs": targets, "importRTs": targets})
+
+
+def _l2vni(metadata: dict, vn_id: str = "", l2_vni: int | None = None, addressing: dict | None = None) -> dict:
+    return _router_object("L2VNI", metadata, l2_vni and {
+        "vni": l2_vni,
+        "routingDomain": {"type": "L3VNI", "l3vni": {"name": f"osac-vn-{vn_id}"}},
+        "gatewayIPs": [addressing["gateway"]],
+        "hostMaster": {"type": "OVSBridge", "ovsBridge": {"lifecycle": "Managed"}},
+    })
+
+
+def _policy(metadata: dict, l2_vni: int | None) -> dict:
+    """The Subnet's bridge mapping, or its removal without a VNI."""
+    mapping = {"localnet": metadata["name"]} | (
+        {"bridge": openperouter_evpn_bridge_name(l2_vni), "state": "present"} if l2_vni else {"state": "absent"})
+    return {"apiVersion": "nmstate.io/v1", "kind": "NodeNetworkConfigurationPolicy", "metadata": metadata,
+            "spec": {"nodeSelector": VM_NODES, "desiredState": {"ovn": {"bridge-mappings": [mapping]}}}}
+
+
+def _network(metadata: dict, subnet_id: str, addressing: dict | None) -> dict:
+    out = {"apiVersion": "k8s.ovn.org/v1", "kind": "ClusterUserDefinedNetwork", "metadata": metadata}
+    if not addressing:
+        return out
+    return out | {"spec": {
+        "namespaceSelector": {"matchLabels": {f"subnet.osac.openshift.io/{subnet_id}": "true"}},
+        "network": {"topology": "Localnet", "localnet": {
+            "role": "Secondary", "physicalNetworkName": openperouter_evpn_physical_network(subnet_id),
+            "mtu": 1500, **addressing["ipam"]}},
+    }}
+
+
+# What a create compares on an object it finds. The API server fills in defaults
+# elsewhere in the spec, so the whole spec cannot be compared.
+_COMPARED = {
+    "L3VNI": ("vrf", "vni", "exportRTs", "importRTs", "nodeSelector"),
+    "L2VNI": ("vni", "routingDomain", "gatewayIPs", "hostMaster", "nodeSelector"),
+    "NodeNetworkConfigurationPolicy": ("nodeSelector", "desiredState"),
+    "ClusterUserDefinedNetwork": ("network.topology", *(f"network.localnet.{key}" for key in (
+        "role", "physicalNetworkName", "subnets", "excludeSubnets", "ipam.mode", "ipam.lifecycle", "mtu"))),
+}
+
+
+def _get(value: Any, path: str) -> Any:
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def _drift(live: dict, wanted: dict) -> list[str]:
+    return [path for path in _COMPARED[wanted["kind"]] if _get(live.get("spec"), path) != _get(wanted["spec"], path)]
+
+
+def _owner(wanted: dict) -> str:
+    return f"{wanted['metadata']['annotations'][ANNOTATION_OWNER].split('/')[0]} {wanted['metadata']['labels'][LABEL_OWNER_ID]}"
+
+
+def _title(wanted: dict) -> str:
+    return f"{wanted['kind']} {wanted['metadata']['name']}"
+
+
+def openperouter_evpn_owned(live: dict | None, wanted: dict) -> bool:
+    """Whether an object names this owner and no ownership label contradicts it."""
+    labels = ((live or {}).get("metadata") or {}).get("labels") or {}
+    expected = wanted["metadata"]["labels"]
+    return all(labels.get(key) == expected[key] for key in (LABEL_OWNER_KIND, LABEL_OWNER_ID)) and all(
+        labels.get(key, value) == value for key, value in expected.items())
+
+
+def openperouter_evpn_foreign(policies: list[dict], wanted: dict) -> dict | None:
+    """An error for policies that name the owner of ``wanted`` but are not this manager's."""
+    foreign = [p["metadata"] for p in policies if not openperouter_evpn_owned(p, wanted)]
+    names = "; ".join(f"MultiNetworkPolicy {m['namespace']}/{m['name']}" for m in foreign)
+    return _final(f"{names} exists and is not owned by {_owner(wanted)}") if foreign else None
+
+
+def openperouter_evpn_live(results: list[dict], objects: dict) -> dict:
+    """The objects found on the cluster, by kind, from one k8s_info result each.
+
+    ``found`` has None for an absent object and ``served`` tells whether the
+    cluster serves its API. An object of someone else is an ``error``.
+    """
+    found = {kind: next(iter(result["resources"]), None) for kind, result in zip(objects, results)}
+    foreign = [objects[kind] for kind, live in found.items() if live and not openperouter_evpn_owned(live, objects[kind])]
+    return {
+        "found": found,
+        "served": {kind: result["api_found"] for kind, result in zip(objects, results)},
+        "error": _final("; ".join(f"{_title(o)} exists and is not owned by {_owner(o)}" for o in foreign)) if foreign else None,
+    }
+
+
+def _restore(live: dict, wanted: dict) -> list[dict]:
+    """The JSON patch that restores ownership metadata and the namespace selector, or []."""
+    metadata, changes = live["metadata"], []
+    for key in ("labels", "annotations"):
+        merged = (metadata.get(key) or {}) | wanted["metadata"][key]
+        if merged != metadata.get(key):
+            changes.append({"op": "add", "path": f"/metadata/{key}", "value": merged})
+    selector = wanted["spec"].get("namespaceSelector")
+    if selector and live["spec"].get("namespaceSelector") != selector:
+        changes.append({"op": "add", "path": "/spec/namespaceSelector", "value": selector})
+    # The test makes the patch fail when the object changed since it was read.
+    return changes and [{"op": "test", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]}, *changes]
+
+
+def openperouter_evpn_changes(objects: dict, found: dict) -> dict:
+    """What a create must do: ``create`` the absent objects and ``restore`` owned ones."""
+    out: dict = {"error": None, "create": [], "restore": []}
+    drifted, terminating = [], []
+    for kind, wanted in objects.items():
+        live = found[kind]
+        if not live:
+            out["create"].append(wanted)
+        elif live["metadata"].get("deletionTimestamp"):
+            terminating.append(_title(wanted))
+        elif fields := _drift(live, wanted):
+            drifted.append(f"{_title(wanted)} ({', '.join(fields)})")
+        elif patch := _restore(live, wanted):
+            out["restore"].append({"wanted": wanted, "patch": patch})
+    owner = _owner(next(iter(objects.values())))
+    if drifted:
+        out["error"] = _final(f"{'; '.join(drifted)} differs from what {owner} needs. "
+                              f"Workloads may use it, so it is not changed; delete and recreate the {owner.split()[0]}")
+    elif terminating:
+        out["error"] = _retry(f"{'; '.join(terminating)} is still being deleted")
+    return out
+
+
+def openperouter_evpn_unmap(live: dict, wanted: dict) -> list[dict]:
+    """The JSON patch that makes a bridge mapping policy remove its mapping, or []."""
+    return _drift(live, wanted) and [
+        {"op": "test", "path": "/metadata/uid", "value": live["metadata"]["uid"]},
+        *({"op": "add", "path": f"/spec/{key}", "value": value} for key, value in wanted["spec"].items()),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Readiness. A state is {done, error}: ``done`` ends the wait, and ``error`` is
+# what to report when the wait ended here, None once the object is ready.
+# ---------------------------------------------------------------------------
+
+
+def _condition(live: dict, name: str) -> dict:
+    return next((c for c in (live.get("status") or {}).get("conditions") or [] if c.get("type") == name), {})
+
+
+def _is_true(live: dict, name: str) -> bool:
+    return _condition(live, name).get("status") == "True"
+
+
+def _detail(text: Any) -> str:
+    """Another controller's message on one line, short enough for a status."""
+    return " ".join(str(text or "no message").split())[:400]
+
+
+def openperouter_evpn_network_state(networks: list[dict], wanted: dict) -> dict:
+    """Whether OVN-Kubernetes created the Subnet's network."""
+    network = next(iter(networks), {})
+    if _is_true(network, "NetworkCreated") and _condition(network, "NetworkAllocationSucceeded").get("status") != "False":
+        return {"done": True, "error": None}
+    pending = next((c for c in (_condition(network, "NetworkAllocationSucceeded"), _condition(network, "NetworkCreated"))
+                    if c.get("status") == "False"), {})
+    return {"done": False, "error": _retry(f"{_title(wanted)} is not ready: {_detail(pending.get('message'))}")}
+
+
+def openperouter_evpn_bridge_state(states: list[dict], nodes: list[dict], l2vni: dict) -> dict:
+    """Whether NMState sees the OVS bridge of an L2VNI on every VM-capable node.
+
+    ``states`` are NodeNetworkStates, which are named after their node.
+    """
+    bridge = openperouter_evpn_bridge_name(l2vni["spec"]["vni"])
+    present = {s["metadata"]["name"] for s in states for i in _get(s, "status.currentState.interfaces") or []
+               if (i.get("name"), i.get("type")) == (bridge, "ovs-bridge")}
+    missing = sorted({n["metadata"]["name"] for n in nodes} - present)
+    if missing:
+        return {"done": False, "error": _retry(
+            f"{_title(l2vni)} is not ready: OpenPERouter has not created the bridge {bridge} on node {', '.join(missing)}")}
+    return {"done": True, "error": None}
+
+
+def openperouter_evpn_enactments(enactments: list[dict], policies: list[dict], nodes: list[dict]) -> dict:
+    """How far NMState is with the policy's current generation.
+
+    ``pending`` names the VM-capable nodes that did not apply it and ``failed``
+    has the message of a node that gave up. A node that NMState still retries is
+    Failing and Progressing at once.
+    """
+    generation = next(iter(policies), {"metadata": {}})["metadata"].get("generation")
+    current = [e for e in enactments if (e.get("status") or {}).get("policyGeneration") == generation]
+    applied = {(e["metadata"].get("labels") or {}).get("nmstate.io/node") for e in current if _is_true(e, "Available")}
+    failed = [_condition(e, name).get("message") for name in ("Failing", "Aborted") for e in current
+              if _is_true(e, name) and not _is_true(e, "Progressing")]
+    return {"pending": sorted({n["metadata"]["name"] for n in nodes} - applied), "failed": _detail(failed[0]) if failed else ""}
+
+
+def openperouter_evpn_policy_state(policies: list[dict], wanted: dict, enactments: list[dict], nodes: list[dict]) -> dict:
+    """Whether every VM-capable node applied the policy's current generation."""
+    policy, progress = next(iter(policies), {}), openperouter_evpn_enactments(enactments, policies, nodes)
+    if _is_true(policy, "Degraded"):
+        return {"done": True, "error": _retry(
+            f"{_title(wanted)} is Degraded: {progress['failed'] or _detail(_condition(policy, 'Degraded').get('message'))}. "
+            "NMState does not try again until an administrator fixes the node and deletes the policy")}
+    available = _is_true(policy, "Available")
+    if available and not progress["pending"]:
+        return {"done": True, "error": None}
+    waiting = f"node {', '.join(progress['pending'])}" if progress["pending"] else "the policy is not Available"
+    return {"done": available, "error": _retry(f"{_title(wanted)} is not applied: {waiting}")}
+
+
+def openperouter_evpn_router_state(statuses: list[dict], nodes: list[dict], wanted: dict) -> dict:
+    """Whether OpenPERouter reports the VNI as failed on a VM-capable node.
+
+    It reports failures only, so a node that has not seen the VNI yet looks
+    like one that applied it.
+    """
+    routers = {r["metadata"]["name"]: r.get("status") or {} for r in statuses}
+    waiting = []
+    for node in sorted(n["metadata"]["name"] for n in nodes):
+        if node not in routers:
+            waiting.append(f"node {node} has no RouterNodeConfigurationStatus")
+        for failure in routers.get(node, {}).get("failedResources") or []:
+            if (failure.get("kind"), failure.get("name")) != (wanted["kind"], wanted["metadata"]["name"]):
+                continue
+            message = f"node {node} reports {failure.get('reason')}: {_detail(failure.get('message'))}"
+            if failure.get("reason") == "ValidationFailed":
+                return {"done": True, "error": _final(f"OpenPERouter rejects {_title(wanted)}: {message}")}
+            waiting.append(message)
+    if waiting:
+        return {"done": False, "error": _retry(f"{_title(wanted)} is not ready: {'; '.join(waiting)}")}
+    return {"done": True, "error": None}
+
+
+def openperouter_evpn_first_error(states: list[dict]) -> dict | None:
+    """The error to report for several states: a final one, else the first."""
+    return min((s["error"] for s in states if s["error"]), key=lambda e: e["retryable"], default=None)
+
+
+# ---------------------------------------------------------------------------
 # Addressing
 # ---------------------------------------------------------------------------
 
@@ -336,6 +665,17 @@ class FilterModule:
                 openperouter_evpn_bridge_name,
                 openperouter_evpn_vrf_name,
                 openperouter_evpn_physical_network,
+                openperouter_evpn_owned,
+                openperouter_evpn_foreign,
+                openperouter_evpn_live,
+                openperouter_evpn_changes,
+                openperouter_evpn_unmap,
+                openperouter_evpn_network_state,
+                openperouter_evpn_bridge_state,
+                openperouter_evpn_enactments,
+                openperouter_evpn_policy_state,
+                openperouter_evpn_router_state,
+                openperouter_evpn_first_error,
                 openperouter_evpn_exclude_subnets,
                 openperouter_evpn_rules,
                 openperouter_evpn_members,

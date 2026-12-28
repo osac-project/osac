@@ -4,13 +4,19 @@
 # playbook_osac_network_task.yml in child ansible-playbook processes, against the
 # real Kind API server. Fixture CRDs accept any spec and status, this play writes
 # the objects and statuses OpenPERouter, NMState and KubeVirt would, and
-# files/nad_controller.py plays OVN-Kubernetes' NetworkAttachmentDefinitions.
+# files/nad_controller.py plays OVN-Kubernetes' NetworkAttachmentDefinitions and
+# files/status_controller.py the status OVN-Kubernetes and NMState report.
 # The jobs reach the API server through fixtures/kube/fault_proxy.py, whose
 # request log is the audit that a refused task changed nothing. Checks:
 #   - cases_inputs.yaml: invalid inputs, the kubeconfig of cluster.id, the identity
 #     behind it, and an API failure;
 #   - cases_prerequisites.yaml: every prerequisite missing or broken, their order,
 #     the restore and retry, and deletes on an unprepared cluster;
+#   - cases_virtual_network.yaml, cases_subnet.yaml, cases_subnet_ipam.yaml: the
+#     objects of a VirtualNetwork and of a DHCP and a static Subnet, re-runs,
+#     drift, objects of someone else, and objects that do not get ready;
+#   - cases_bridge_mapping.yaml, cases_delete.yaml: a failed or missing bridge
+#     mapping policy, interrupted runs, the delete order and leftovers;
 #   - cases_filters.yaml: the filters no task uses yet, through Ansible, with the
 #     mapped rules accepted by the real API server as a NetworkPolicy;
 #   - cases_shared_namespace.yaml: the fixtures cudn_evpn needs, and the
@@ -87,14 +93,16 @@
       - {group: network.openperouter.io, version: v1alpha1, kind: Underlay, plural: underlays, scope: Namespaced}
       - {group: network.openperouter.io, version: v1alpha1, kind: RouterNodeConfigurationStatus,
          plural: routernodeconfigurationstatuses, scope: Namespaced}
-      - {group: nmstate.io, version: v1, kind: NodeNetworkConfigurationPolicy, plural: nodenetworkconfigurationpolicies, scope: Cluster}
+      - {group: nmstate.io, version: v1, kind: NodeNetworkConfigurationPolicy, plural: nodenetworkconfigurationpolicies,
+         scope: Cluster, status: true}
       - {group: nmstate.io, version: v1beta1, kind: NodeNetworkConfigurationEnactment,
          plural: nodenetworkconfigurationenactments, scope: Cluster}
+      - {group: nmstate.io, version: v1beta1, kind: NodeNetworkState, plural: nodenetworkstates, scope: Cluster}
       - {group: k8s.cni.cncf.io, version: v1alpha1, kind: IPAMClaim, plural: ipamclaims, scope: Namespaced}
       - {group: operator.openshift.io, version: v1, kind: Network, plural: networks, scope: Cluster}
     # Used as they are when the cluster has them, and then left in place.
     ope_shared_crds:
-      - {group: k8s.ovn.org, version: v1, kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks, scope: Cluster}
+      - {group: k8s.ovn.org, version: v1, kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks, scope: Cluster, status: true}
       - {group: k8s.ovn.org, version: v1, kind: VTEP, plural: vteps, scope: Cluster}
       - {group: k8s.cni.cncf.io, version: v1beta1, kind: MultiNetworkPolicy, plural: multi-networkpolicies, scope: Namespaced}
       - {group: k8s.cni.cncf.io, version: v1, kind: NetworkAttachmentDefinition, plural: network-attachment-definitions, scope: Namespaced}
@@ -159,7 +167,7 @@
     - name: Record the run
       vars:
         _run: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=8) }}"
-        _names: [tenant, vn, primary_vn, subnet, sg, vm]
+        _names: [tenant, vn, primary_vn, subnet, sg, vm, vn1, vn2, vn3, vn4, vn5, sn1, sn2, sn3, sn4, sn5, sn6, sn7, sn8, sn9, sn10, sn11, sn12]
         _shared: "{{ ope_shared_crds | map(attribute='plural') | zip(ope_shared_crds | map(attribute='group')) | map('join', '.') }}"
         _crds: "{{ _ope_existing.results[0].resources | map(attribute='metadata.name') }}"
       ansible.builtin.set_fact:
@@ -185,6 +193,21 @@
 
         - name: Check the cluster prerequisites
           ansible.builtin.include_tasks: cases_prerequisites.yaml
+
+        - name: Create and delete VirtualNetworks
+          ansible.builtin.include_tasks: cases_virtual_network.yaml
+
+        - name: Create Subnets
+          ansible.builtin.include_tasks: cases_subnet.yaml
+
+        - name: Give Subnets their addresses
+          ansible.builtin.include_tasks: cases_subnet_ipam.yaml
+
+        - name: Map and unmap the bridge of a Subnet
+          ansible.builtin.include_tasks: cases_bridge_mapping.yaml
+
+        - name: Delete Subnets and their VirtualNetwork
+          ansible.builtin.include_tasks: cases_delete.yaml
 
         - name: Use the filters as task files do
           ansible.builtin.include_tasks: cases_filters.yaml
@@ -217,6 +240,16 @@
             - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-ipam-extensions}
             - {api: k8s.ovn.org/v1, kind: VTEP, name: tenant-vtep}
             - {api: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork, name: "osac-sn-{{ ope_id.subnet }}"}
+          failed_when: false
+
+        # When the cluster had the CRD before, it stays and so would these.
+        - name: Remove the networks a failed case left
+          kubernetes.core.k8s:
+            state: absent
+            api_version: k8s.ovn.org/v1
+            kind: ClusterUserDefinedNetwork
+            label_selectors: ["osac.openshift.io/k8s-manager=openperouter_evpn", "osac.openshift.io/tenant={{ ope_id.tenant }}"]
+            delete_all: true
           failed_when: false
 
         - name: Remove the fixture CRDs this target installed

@@ -69,6 +69,9 @@ RETRY = "; OSAC retries the task. The job log has the details."
     ({"ansible_failed_result": {"status": 409, "reason": "Conflict", "msg": "secret"}},
      f"{STEP} (Kubernetes API: HTTP 409 Conflict){RETRY}", True),
     ({"ansible_failed_result": {"status": 503, "msg": "secret"}}, f"{STEP} (Kubernetes API: HTTP 503){RETRY}", True),
+    ({"ansible_failed_result": {"msg": "One or more items failed", "results": [
+        {"changed": True, "failed": False}, {"failed": True, "status": 422, "reason": "Invalid", "msg": "secret"}]}},
+     f"{STEP} (Kubernetes API: HTTP 422 Invalid){RETRY}", True),
     ({"ansible_failed_result": {"status": "secret", "reason": "secret", "msg": "secret"}}, f"{STEP}{RETRY}", True),
     ({"ansible_failed_result": {"msg": "known"}, "openperouter_evpn_error": {"message": "known", "retryable": False}}, "known", False),
 ])

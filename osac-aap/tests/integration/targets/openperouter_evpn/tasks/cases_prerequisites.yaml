@@ -15,18 +15,17 @@
 - name: Prepare the cluster
   ansible.builtin.include_tasks: prepare_cluster.yaml
 
-- name: Run every task that checks the prerequisites on the prepared cluster
+# cases_virtual_network.yaml and cases_subnet.yaml have the other two.
+- name: Run the tasks that create nothing yet on the prepared cluster
   ansible.builtin.include_tasks: run_batch.yaml
   vars:
     ope_batch:
-      - {label: ready-vn, expect: success, job: "{{ ope_jobs.create_virtual_network }}"}
-      - {label: ready-subnet, expect: success, job: "{{ ope_jobs.create_subnet }}"}
       - {label: ready-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment }}"}
       - {label: ready-sg, expect: success, job: "{{ ope_jobs.create_security_group }}"}
 
 - name: Check they changed nothing
   ansible.builtin.include_tasks: check_no_write.yaml
-  vars: {ope_label: ready, ope_reviews: 4}
+  vars: {ope_label: ready, ope_reviews: 2}
 
 - name: Check every task found the OSAC namespace of the cluster
   ansible.builtin.assert:
@@ -35,12 +34,11 @@
   loop: "{{ ope_outputs }}"
   loop_control: {label: "{{ ope_namespace }}"}
 
-- name: Run the tasks of a static Subnet on the prepared cluster
+- name: Attach to a static Subnet on the prepared cluster
   ansible.builtin.include_tasks: run_batch.yaml
   vars:
     _static: {vm_services: {dhcp: none, default_route: false}}
     ope_batch:
-      - {label: ready-static-subnet, expect: success, job: "{{ ope_jobs.create_subnet | combine(_static) }}"}
       - {label: ready-static-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment | combine(_static) }}"}
 
 - name: Refuse to run this target on the cluster it is now using

@@ -58,6 +58,27 @@
     dest: "{{ sft.root }}/clusters/wrong-identity"
     mode: "0600"
 
+- name: Let the status controller hold nothing back
+  ansible.builtin.copy:
+    dest: "{{ sft.root }}/holds.json"
+    mode: "0600"
+    content: "{}\n"
+
+- name: Start the status controller
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ (playbook_dir ~ '/../files/status_controller.py') | realpath }}"
+      - --kubeconfig
+      - "{{ sft.root }}/remote-access"
+      - --holds
+      - "{{ sft.root }}/holds.json"
+      - --tenant
+      - "{{ ope_id.tenant }}"
+  async: 3600
+  poll: 0
+  changed_when: false
+
 - name: Start the proxy
   ansible.builtin.command:
     argv:

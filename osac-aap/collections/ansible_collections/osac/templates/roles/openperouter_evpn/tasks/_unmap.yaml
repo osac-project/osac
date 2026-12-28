@@ -1,0 +1,40 @@
+---
+# Remove the Subnet's bridge mapping from the nodes, then its policy. Deleting a
+# policy leaves what it configured, so the policy first has to say that the
+# mapping is absent, also when it has to be created again for that.
+- name: Create the policy that removes the mapping
+  when: openperouter_evpn_live.found.NodeNetworkConfigurationPolicy is none
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: present
+    apply: true
+    server_side_apply:
+      field_manager: "openperouter-evpn-{{ openperouter_evpn.resource_id }}"
+      force_conflicts: false
+    definition: "{{ openperouter_evpn.objects.NodeNetworkConfigurationPolicy }}"
+
+- name: Make the policy remove the mapping
+  vars:
+    _live: "{{ openperouter_evpn_live.found.NodeNetworkConfigurationPolicy }}"
+    _patch: "{{ [] if _live is none else _live | osac.templates.openperouter_evpn_unmap(openperouter_evpn.objects.NodeNetworkConfigurationPolicy) }}"
+  when: _patch | length > 0
+  kubernetes.core.k8s_json_patch:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: nmstate.io/v1
+    kind: NodeNetworkConfigurationPolicy
+    name: "{{ openperouter_evpn.objects.NodeNetworkConfigurationPolicy.metadata.name }}"
+    patch: "{{ _patch }}"
+
+- name: Wait until the nodes removed it
+  ansible.builtin.include_tasks: _wait_policy.yaml
+
+- name: Stop while a node can still have the mapping
+  when: _openperouter_evpn_policy_state.error is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ _openperouter_evpn_policy_state.error }}"
+
+- name: Remove the policy
+  ansible.builtin.include_tasks: _delete.yaml
+  vars:
+    openperouter_evpn_object: "{{ _openperouter_evpn_policy.resources[0] }}"

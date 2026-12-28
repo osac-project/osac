@@ -110,10 +110,14 @@ in `osac-aap/Makefile`.
   DHCP with `vm_services.default_route: false`; live
   DHCP leases and port behavior remain [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
 - `openperouter_evpn` (also in `make test`): the role's input, credential and
-  prerequisite checks through the generic playbook. Fixture CRDs, statuses and
-  webhooks without rules stand in for OpenPERouter, NMState and KubeVirt, and a
-  small controller creates NetworkAttachmentDefinitions from namespace labels;
-  a proxy's request log proves that a refused task changes nothing. It proves no
+  prerequisite checks and its VirtualNetwork and Subnet tasks (objects, re-runs,
+  drift, foreign objects, readiness failures, interrupted runs, delete order)
+  through the generic playbook. Fixture CRDs, statuses and webhooks without rules
+  stand in for OpenPERouter, NMState and KubeVirt. One small controller creates
+  NetworkAttachmentDefinitions from namespace labels, another writes network and
+  policy conditions, node bridges and NMState enactments, which a case can hold back. A
+  proxy's request log proves that a refused task changes nothing and in which
+  order a delete writes. It proves no
   provider behavior. The target refuses a cluster that already has these
   fixtures, except the ClusterUserDefinedNetwork, VTEP, MultiNetworkPolicy and
   NetworkAttachmentDefinition CRDs, which it uses and leaves in place.

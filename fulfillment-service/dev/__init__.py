@@ -16,4 +16,6 @@
 from .build import *
 from .formatter import *
 from .lint import *
+from .seed_scale_db import scale_db_workers as scale_db_workers
+from .seed_scale_db import seed_scale_db as seed_scale_db
 from .setup import *

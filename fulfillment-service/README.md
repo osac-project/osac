@@ -153,6 +153,108 @@ commands:
     CREATE DATABASE
     postgres=#
 
+## Seeding a PostgreSQL database for scale testing
+
+Run the fixture script from `fulfillment-service/`. It populates tenants, users,
+nested projects, project memberships, role bindings, and VM, bare-metal,
+and cluster catalogs directly in PostgreSQL. The fixture also contains VM
+instance types, bare-metal instance types, disk images, and External IP pools.
+Synthetic users populate Fulfillment's user records and membership projections.
+Sign-in and Keycloak organization membership use existing Keycloak accounts.
+
+```bash
+./scripts/seed-scale-db.sh plan --profile smoke --seed trial
+```
+
+| Profile | Tenants | Users | Named projects | Catalog items per kind | Shared bare-metal types | Shared IP pools |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `smoke` | 10 | 200 | 30 | 100 | 3 | 4 |
+| `local` | 100 | 10,000 | 500 | 1,000 | 10 | 16 |
+| `stress` | 1,000 | 100,000 | 10,000 | 10,000 | 30 | 32 |
+
+Half of each catalog kind is shared and half is spread across the fixture
+tenants. Every fifth item is a draft. VM instance types and disk images
+each have one shared definition and one per fixture tenant. Bare-metal
+instance types and External IP pools are always shared, following their
+platform scope. The supporting cluster template references an eligible
+shared cluster version or a synthetic version that leaves the deployment
+default intact.
+
+The IP pools are pending, with no allocated addresses. The loader selects
+non-overlapping IPv4 ranges from the documentation blocks `198.51.100.0/24`
+and `203.0.113.0/24`. Pass `--exclude-ipv4-cidr` once for each range in the
+deployment's networking exclusions. An insufficient number of free fixture
+ranges causes the transaction to fail.
+
+Apply the migrations from the same checkout to a disposable Fulfillment
+database before loading. In the deployment using that database, stop
+`fulfillment-controller`, `osac-operator`, and `fulfillment-event-publisher`
+and keep them stopped while the fixture is present. The import preserves
+database triggers, so seed writes still enqueue changes. Keep the API and UI
+running for read benchmarks with an existing local login. Starting the workers
+processes those changes and can update fixture rows. If you later reload that
+seed, restore the pre-reconciliation database snapshot first. The loader treats
+modified rows as conflicts.
+
+### Load into a local kind deployment
+
+Use the kubeconfig for your disposable OSAC deployment and set the context
+explicitly. Run these commands from `fulfillment-service/`. The pause command
+saves the replica counts on each installed worker Deployment, scales the
+workers to zero, and waits for their pods to exit.
+
+```bash
+context=kind-osac-dev
+uv run dev.py scale-db-workers pause --context "$context"
+```
+
+The loader checks that the workers are stopped, then runs `psql` inside
+`deploy/postgres` in `osac-infra` against `osac_service` by default. Pass
+`--namespace` to both commands if the workers are outside `osac`. Pass
+`--infra-namespace` or `--database` to the loader for a custom database target.
+
+```bash
+uv run dev.py seed-scale-db --context "$context" --isolated \
+  --profile smoke --seed trial
+```
+
+Sign in to the UI with an existing Keycloak account that has access to the
+data you want to browse.
+
+When you are ready for reconciliation to process the fixture, resume the
+workers explicitly. This restores each saved replica count. If pause or resume
+is interrupted, rerun the same command with the same context and namespace.
+
+```bash
+uv run dev.py scale-db-workers resume --context "$context"
+```
+
+### Load through a local PostgreSQL client
+
+Select the connection with standard PostgreSQL environment variables or a
+service file. Use the exact configured Fulfillment database name, which is
+`osac_service` for the installer defaults.
+
+```bash
+./scripts/seed-scale-db.sh load --database osac_service --isolated \
+  --profile smoke --seed trial
+```
+
+The import verifies the connected database and applied migration set, validates
+the generated rows and projections in one transaction, and refreshes planner
+statistics after commit. To extend an existing VM-only fixture, run the
+expanded loader with the same seed and profile. It keeps the existing tenant
+and VM catalog rows and adds the missing fixture types. Subsequent loads verify
+the same rows without duplicating them. Use a different seed for a different
+profile, or restore the clean database snapshot before loading another dataset.
+
+To check the loader against a disposable migrated database, run
+`./scripts/test-seed-scale-db.sh osac_service --isolated` with the same
+PostgreSQL connection settings. The script loads a smoke fixture and checks
+catalog scopes, publication, references, pool ranges, project membership
+lookups, repeat loads, and rollback on a conflicting profile. It leaves the
+fixture in the test database.
+
 ## Running the fulfillment-service
 
 To run the the gRPC server use a command like this:

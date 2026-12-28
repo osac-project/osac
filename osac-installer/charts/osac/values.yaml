@@ -26,7 +26,7 @@ global:
     gatewayNamespace: openshift-ingress
     gatewayClassName: openshift-default
     gatewayName: ""
-    # OSAC-8612 split mode: mirrors service.ingress.gatewayapi.internalGateway
+    # split mode: mirrors service.ingress.gatewayapi.internalGateway
     # so the UI (which cannot see the fulfillment subchart's values) derives
     # its dial target from the private Gateway. A non-empty gatewayClassName
     # selects split mode for the UI; empty keeps the shared/public dial.
@@ -340,7 +340,7 @@ service:
       # trust-manager Bundle source: the ClusterIssuer CA Secret. Defaults to
       # service.certs.issuerRef.name when empty.
       backendCaSecret: ""
-      # OSAC-8612: dedicated private Gateway serving the internal hostname
+      # dedicated private Gateway serving the internal hostname
       # from the provider network only. gatewayClassName is REQUIRED for
       # gatewayapi installs (the service chart fails rendering without it):
       # it must be a GatewayClass whose load balancer is unreachable from

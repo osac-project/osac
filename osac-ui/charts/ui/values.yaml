@@ -11,7 +11,7 @@ global:
     gatewayNamespace: openshift-ingress
     gatewayClassName: openshift-default
     gatewayName: ""
-    # OSAC-8612 split mode: the UI proxy needs both public and private
+    # split mode: the UI proxy needs both public and private
     # RPCs, so it dials the PRIVATE Gateway's Service instead of the public
     # one. Mirrored from the service chart's
     # ingress.gatewayapi.internalGateway by the installer; an empty
@@ -23,9 +23,9 @@ global:
       name: ""
       namespace: ""
       serviceDns: ""
-    # Mirrors the umbrella's global.gatewayapi.internalSharedIngress: true
-    # keeps the public-Gateway dial target even when internalGateway is
-    # configured (shared mode renders no private Gateway).
+    # Shared mode keeps the public-Gateway dial target even when
+    # internalGateway is configured (shared mode renders no private
+    # Gateway).
     internalSharedIngress: false
 
 # This defines the hostname for the OpenShift Route. When not set, the hostname is automatically assigned by OpenShift.

@@ -70,7 +70,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -92,7 +92,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -106,7 +106,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.gatewayName: my-gateway
@@ -121,7 +121,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -134,7 +134,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -147,7 +147,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
@@ -161,7 +161,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
@@ -176,7 +176,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.kind: ClusterIssuer
@@ -197,7 +197,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -210,7 +210,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.gatewayAddress: 192.0.2.10
@@ -227,7 +227,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.gatewayAddress: "fd00::10"
@@ -242,7 +242,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -258,7 +258,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
@@ -277,12 +277,12 @@ tests:
   - it: serves the namespace-qualified Service hostnames as listeners
     # Envoy matched any Host; the certificate carries the FQDN SANs, so the
     # gateway must route them like the external hostname. Listener order
-    # (public first, internal last, OSAC-8612): external, ext-svc,
+    # (public first, internal last): external, ext-svc,
     # ext-svc-fqdn, ext-gw-svc, int-svc, int-svc-fqdn, internal.
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -305,7 +305,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -322,7 +322,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -341,7 +341,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -354,7 +354,7 @@ tests:
           path: spec.listeners[3].hostname
           value: osac-gateway-osac-openshift-default.openshift-ingress.svc
 
-  # --- OSAC-8612 split mode: the internal hostname is served only by a
+  # --- split mode: the internal hostname is served only by a
   # private Gateway on a provider-network-only GatewayClass. ---
   - it: fails closed without a private GatewayClass
     # Rendering must fail rather than silently serving the internal
@@ -489,7 +489,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
@@ -510,7 +510,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -544,7 +544,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:

@@ -95,8 +95,9 @@ This is the shared-mode topology (the single-Gateway shape, selected
 with `INTERNAL_SHARED_INGRESS=true` on the installer; a gatewayapi
 install without a private class and without that flag fails closed
 rather than rendering it).
-[Split mode](#the-private-gateway-for-the-internal-hostname-osac-8612) moves the internal hostname
-and the private-API listeners to a dedicated private Gateway instead.
+[Split mode](#the-private-gateway-for-the-internal-hostname) moves the internal
+hostname and the private-API listeners to a dedicated private Gateway
+instead.
 
 * A `Gateway` with six HTTPS listeners on port 443: the external and
   internal hostnames, and the Service names in both spellings —
@@ -207,7 +208,7 @@ defaults the checked name is
 `osac-gateway-<namespace>-openshift-default`, so the namespace can
 be at most 32 characters.
 
-### The private Gateway for the internal hostname (OSAC-8612)
+### The private Gateway for the internal hostname
 
 A `gatewayapi` install serves every private-API path exclusively from a
 dedicated private Gateway, so the private API is unreachable from
@@ -266,8 +267,8 @@ a substitute for that control. API authentication alone does not
 preserve the provider-network boundary.
 
 Single-network environments (labs, CI, offline harnesses) may set
-`INTERNAL_SHARED_INGRESS=true` instead, which keeps the pre-OSAC-8612
-single-Gateway behavior. Never enable this in production: it defeats
+`INTERNAL_SHARED_INGRESS=true` instead, which keeps the
+single-Gateway shape. Never enable this in production: it defeats
 the provider-network boundary. Setting both variables is rejected.
 
 ### Verification status

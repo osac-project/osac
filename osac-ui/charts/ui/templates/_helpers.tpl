@@ -23,7 +23,7 @@ the CIO reconciles that Service's endpoints, and no bridge EndpointSlices
 are involved. The Service name is the Gateway name and class name joined
 with a hyphen; the CIO creates it in the gateway namespace.
 
-OSAC-8612 split mode: the UI proxy needs both public and private RPCs, so
+Split mode: the UI proxy needs both public and private RPCs, so
 it dials the PRIVATE Gateway's own Service instead -- the public Gateway
 serves no private method on any hostname in split mode. Split mode is
 selected by a non-empty global.gatewayapi.internalGateway.gatewayClassName

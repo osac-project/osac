@@ -59,7 +59,7 @@ spec:
 {{- end }}
 
 {{/*
-OSAC-8612, split mode: the private Gateway references the same TLS Secret
+Split mode: the private Gateway references the same TLS Secret
 name in its own namespace. When that namespace differs from the public
 gateway namespace, a third copy of the Certificate is issued there (same
 rationale as the gateway-namespace copy above, including the ClusterIssuer

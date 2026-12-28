@@ -16,7 +16,7 @@ specific language governing permissions and limitations under the License.
 {{- $shared := eq $mode "shared" }}
 {{/*
 Public Gateway. Carries the public API hostname and the public-API Service
-hostnames. In shared mode (OSAC-8612 escape hatch) it also carries the
+hostnames. In shared mode (the escape hatch) it also carries the
 internal-facing listeners, as before the split. In split mode every listener
 that serves private API traffic — the internal hostname, the Gateway-Service
 hostname and the bridged internal-Service hostnames — lives on the private
@@ -68,7 +68,7 @@ spec:
 {{- if not $shared }}
 ---
 {{/*
-Private Gateway (OSAC-8612, split mode). Serves the internal hostname from
+Private Gateway (split mode). Serves the internal hostname from
 the provider network only: its GatewayClass must be backed by a load
 balancer unreachable from outside the provider network (a provider-side
 prerequisite). The gw-svc listener serves the private Gateway's own

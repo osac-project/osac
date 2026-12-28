@@ -37,7 +37,7 @@
             },
             "internalGateway": {
               "additionalProperties": false,
-              "description": "OSAC-8612 private Gateway identity, mirrored from service.ingress.gatewayapi.internalGateway; a non-empty gatewayClassName selects split mode for the UI dial target",
+              "description": "Private Gateway identity, mirrored from service.ingress.gatewayapi.internalGateway; a non-empty gatewayClassName selects split mode for the UI dial target",
               "properties": {
                 "gatewayClassName": {
                   "description": "GatewayClass of the private Gateway",
@@ -1018,7 +1018,7 @@
                 },
                 "internalGateway": {
                   "additionalProperties": false,
-                  "description": "OSAC-8612: dedicated private Gateway serving the internal hostname from the provider network only",
+                  "description": "dedicated private Gateway serving the internal hostname from the provider network only",
                   "properties": {
                     "gatewayClassName": {
                       "description": "GatewayClass of the private Gateway; required for gatewayapi installs, must differ from the public class",

@@ -121,24 +121,21 @@ its route. Read it with fromYaml.
 {{- end }}
 
 {{/*
-Dial address (host:port) for the operator's fulfillment gRPC client.
-Mirrors the UI's dial-target derivation (the operator chart cannot see
-the fulfillment subchart's values): the gatewayapi driver dials the
-Gateway's own Service — the PRIVATE one in split mode (OSAC-8612) —
-the envoy driver keeps the Envoy internal listener. A STANDALONE
-install (global.ingressDriver empty) derives nothing: the address
-stays empty and the fulfillment client stays disabled, matching the
-chart's pre-derivation default, so the pod starts without fulfillment
-credentials. The umbrella always sets global.ingressDriver. An
-explicit fulfillment.serverAddress always overrides.
+Dial address (host:port) for the operator's fulfillment gRPC client. The
+operator chart cannot see the fulfillment subchart's values: the
+gatewayapi driver dials the Gateway's own Service (the private one in
+split mode), the envoy driver the internal listener. A standalone
+install (global.ingressDriver empty) leaves the address empty, so the
+client stays off and the pod starts without fulfillment credentials.
+The umbrella always sets global.ingressDriver. An explicit
+fulfillment.serverAddress always overrides.
 */}}
 {{- define "osac-operator.fulfillmentServerAddress" -}}
 {{- $driver := .Values.global.ingressDriver | default "" -}}
 {{- if not $driver -}}
-{{- /* Standalone install: keep the fulfillment client disabled (empty
-address), matching the chart's pre-derivation default. The umbrella
-always sets global.ingressDriver, so only standalone renders land
-here. */ -}}
+{{- /* Standalone install: the client stays off (empty address); the
+umbrella always sets global.ingressDriver, so only standalone renders
+land here. */ -}}
 {{- else if eq $driver "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
 {{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}

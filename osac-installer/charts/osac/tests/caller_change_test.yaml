@@ -16,7 +16,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -40,7 +40,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
@@ -55,7 +55,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -79,7 +79,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -106,7 +106,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       # Labs/single-network render: the internal hostname stays on the
-      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # public Gateway (shared mode; split mode needs a private
       # GatewayClass, asserted in the split-mode tests below).
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
@@ -157,7 +157,7 @@ tests:
           path: data.FULFILLMENT_API_URL
           value: https://my-proxy.example.com:8443
 
-  # --- OSAC-8612 split mode: callers dial the private Gateway's Service so
+  # --- split mode: callers dial the private Gateway's Service so
   # private-API traffic never crosses the public Gateway. ---
   - it: dials the private Gateway Service in split mode (controller)
     set:

@@ -246,12 +246,10 @@ def check_bmf_netbox(docs: list[dict[str, Any]]) -> None:
 def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
     """Check the URL contract independently of NetBox.
 
-    The chart's own default keeps the Secret API client on with the
-    pre-derivation URL. An explicitly empty URL with no ingress driver
-    set (the umbrella's integration-suite override) keeps the client
-    off, matching the pre-derivation behavior. With a driver set, an
-    empty URL derives the dial target from it. NetBox validation runs
-    against whichever URL is in effect, so it needs no explicit value.
+    The chart default keeps the client on. An explicitly empty URL with
+    no driver set keeps the client off; with a driver set an empty URL
+    derives the dial target. NetBox needs the client on, so the off case
+    fails closed instead of rendering.
     """
     default_url = "https://fulfillment-internal-api:8001"
     cases = [
@@ -275,7 +273,7 @@ def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
             "https://osac-gateway-osac-openshift-default.openshift-ingress.svc:443",
         ),
         # Split mode: the class routes the dial to the private Gateway's
-        # own Service (OSAC-8612).
+        # own Service.
         (
             "derived gatewayapi split",
             [

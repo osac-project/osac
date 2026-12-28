@@ -30,7 +30,7 @@ need both APIs. Authorization is enforced by the fulfillment service, not
 by the route — the same methods carry the same auth requirements regardless
 of which hostname the request arrives on.
 
-OSAC-8612, split mode: this route carries private API traffic, so it moves
+Split mode: this route carries private API traffic, so it moves
 to the private Gateway's own Service hostname together with the callers'
 dial target — the public Gateway then serves no private method on any
 hostname. In shared mode it stays on the public Gateway as before.

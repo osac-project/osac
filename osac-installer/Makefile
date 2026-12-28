@@ -241,7 +241,7 @@ GATEWAY_NAMESPACE ?= openshift-ingress
 # longer than 32 chars need an explicit, shorter GATEWAY_NAME.
 GATEWAY_NAME ?= osac-gateway-$(NS)
 GATEWAY_CLASS_NAME ?= openshift-default
-# OSAC-8612: private Gateway for the internal hostname. The class is the
+# private Gateway for the internal hostname. The class is the
 # load balancer boundary and is REQUIRED for a production gatewayapi
 # install (the service chart fails rendering without it, unless
 # INTERNAL_SHARED_INGRESS=true is set explicitly for single-network
@@ -291,7 +291,7 @@ endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
 endif
-# OSAC-8612 fail-closed, at make level so the message surfaces before helm:
+# Fail-closed, at make level so the message surfaces before helm:
 # a gatewayapi install must name the private GatewayClass for the internal
 # hostname, or explicitly opt into the shared-Gateway escape hatch. Only
 # goals that install or render the deployment are gated: parameter-free

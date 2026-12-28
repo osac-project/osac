@@ -189,18 +189,12 @@ also be unique per release).
 {{- end -}}
 
 {{/*
-OSAC-8612: exposure mode for the internal hostname in gatewayapi mode.
-
-Returns "shared" when ingress.gatewayapi.internalSharedIngress is true: the
-pre-OSAC-8612 behavior, the internal hostname stays on the public Gateway.
-Meant for single-network labs/CI only.
-
-Otherwise validates fail-closed and returns "split": the internal hostname
-is served only by the dedicated private Gateway, which requires
-ingress.gatewayapi.internalGateway.gatewayClassName — a class backed by a
-provider-network-only load balancer. Rendering fails without one instead of
-silently serving the internal hostname from the public Gateway.
-Invoked only from templates already gated on driver=gatewayapi.
+Exposure mode for the internal hostname under driver=gatewayapi: "shared"
+keeps it on the public Gateway (single-network installs only), "split"
+serves it from a dedicated private Gateway. Split mode requires
+ingress.gatewayapi.internalGateway.gatewayClassName; rendering fails
+without it so the internal hostname is never silently served from the
+public Gateway. Called from templates gated on driver=gatewayapi.
 */}}
 {{- define "fulfillment-gatewayapi.internalMode" -}}
 {{- if not .Values.ingress.gatewayapi.internalSharedIngress -}}
@@ -238,14 +232,10 @@ renders a second Certificate copy in that namespace.
 {{- end -}}
 
 {{/*
-In-cluster "host:port" of the private Gateway's Service (split mode). In
-split mode the in-cluster callers that need the private API (controller,
-REST gateway, MCP server, UI proxy) dial this instead of the public
-Gateway's Service, so their private-API traffic enters through the
-private Gateway. The default follows the CIO convention
-<gateway-name>-<gatewayClassName>.<namespace>.svc:443; controllers that
-name their Service differently (for example Envoy Gateway) require the
-explicit ingress.gatewayapi.internalGateway.serviceDns override.
+In-cluster "host:port" of the private Gateway's Service (split mode).
+Defaults to the CIO Service naming <name>-<class>.<namespace>.svc:443;
+Gateway controllers that name it differently need the
+ingress.gatewayapi.internalGateway.serviceDns override.
 */}}
 {{- define "fulfillment-internal-gateway.serviceDns" -}}
 {{- .Values.ingress.gatewayapi.internalGateway.serviceDns | default (printf "%s-%s.%s.svc:443" (include "fulfillment-internal-gateway.name" .) .Values.ingress.gatewayapi.internalGateway.gatewayClassName (include "fulfillment-internal-gateway.namespace" .)) -}}
@@ -259,11 +249,9 @@ Hostname-only form for Certificate SANs (SANs carry no port).
 {{- end -}}
 
 {{/*
-Dial target for in-cluster callers that use the Gateway's Service
-(controller, REST gateway, MCP server). In split mode (OSAC-8612) they dial
-the PRIVATE Gateway's Service so their private-API traffic enters through
-the private Gateway; in shared mode they dial the public one as before
-(OSAC-9197). Only valid under driver=gatewayapi.
+Dial target for the controller, REST gateway and MCP server. Split mode
+dials the private Gateway's Service, shared mode the public one. Only
+valid under driver=gatewayapi.
 */}}
 {{- define "fulfillment-api.callerGatewayServiceDns" -}}
 {{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" -}}

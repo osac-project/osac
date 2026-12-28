@@ -22,7 +22,7 @@
 #  8  gatewayapi uninstll -> fails loudly without oc, with manual steps
 #  9  gatewayapi uninstll -> removes the bridge slices when oc exists
 # 10  envoy install       -> no bridge, no GatewayClass preflight
-# 16  gatewayapi w/o private Gateway class (OSAC-8612)
+# 16 gatewayapi w/o private Gateway class
 #                         -> fails closed at make level, helm never runs
 # 16b private Gateway class
 #                         -> passed through; shared flag pinned false
@@ -196,7 +196,7 @@ NO_OC_PATH="$WORK/bin-nooc:$WORK/essentials"
 # charts/osac/charts) so the test cannot disturb the working tree's built
 # dependencies.
 REF="stub-chart@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-# OSAC-8612: this stubbed, single-network harness exercises the wiring, not
+# this stubbed, single-network harness exercises the wiring, not
 # the provider-network boundary, so every gatewayapi scenario opts into the
 # shared-Gateway escape hatch. The fail-closed gate itself is scenario 15.
 COMMON=(PLATFORM=openshift PROFILE=vmaas-ci NS=gwtest OSAC_CHART_OCI_REF="$REF" INTERNAL_SHARED_INGRESS=true)
@@ -779,7 +779,7 @@ if ok "$rc"; then
   pass "14b empty values-file gatewayAddress allowed"
 else fail "14b empty values-file gatewayAddress allowed (rc=$rc)"; fi
 
-# ------------------------------------------------------- 16 (OSAC-8612)
+# ------------------------------------------------------- 16
 # gatewayapi without the private Gateway class and without the
 # shared-ingress escape hatch fails closed at make level, before helm.
 # INTERNAL_SHARED_INGRESS= rides the make command line (after COMMON) so

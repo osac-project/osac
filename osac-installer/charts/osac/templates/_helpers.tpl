@@ -329,12 +329,10 @@ ConfigMap, so validation and protection must use the same name.
 {{- end -}}
 
 {{/*
-Dial URL for in-cluster callers of the internal fulfillment API (the
-create-network-class hook, the AAP config-as-code reader). Mirrors
-osac-ui.fulfillmentApiUrl: gatewayapi driver dials the Gateway's own
-Service (the PRIVATE one in split mode, OSAC-8612); other drivers keep
-the Envoy internal listener URL. An explicit value at the call site
-always overrides.
+Dial URL for the create-network-class hook and the AAP config-as-code
+reader. The gatewayapi driver dials the Gateway's own Service (the
+private one in split mode), other drivers the internal listener URL.
+An explicit value at the call site always overrides.
 */}}
 {{- define "osac.fulfillmentApiUrl" -}}
 {{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}

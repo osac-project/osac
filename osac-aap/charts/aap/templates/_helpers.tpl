@@ -488,11 +488,10 @@ groups whose jobs install them. Empty values are left out. Usage:
 
 {{/*
 Dial URL for the AAP publish-templates job to reach the internal
-fulfillment API. Mirrors osac-ui.fulfillmentApiUrl (the AAP chart cannot
-see the fulfillment subchart's values): gatewayapi driver dials the
-Gateway's own Service (the PRIVATE one in split mode, OSAC-8612); other
-drivers keep the Envoy internal listener URL. An explicit
-OSAC_FULFILLMENT_SERVICE_URI always overrides.
+fulfillment API. The AAP chart cannot see the fulfillment subchart's
+values: the gatewayapi driver dials the Gateway's own Service (the
+private one in split mode); other drivers keep the internal listener
+URL. An explicit OSAC_FULFILLMENT_SERVICE_URI always overrides.
 */}}
 {{- define "osac-aap.fulfillmentServiceUri" -}}
 {{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}

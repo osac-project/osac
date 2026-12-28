@@ -37,7 +37,7 @@ spec:
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: int-svc-fqdn
   {{- else }}
-  {{/* OSAC-8612: the internal hostname attaches to the private Gateway
+  {{/* the internal hostname attaches to the private Gateway
        only. The public Gateway has no matching listener and no
        Service-hostname listeners for the internal API in split mode, so
        it cannot serve this hostname in any form. */}}

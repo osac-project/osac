@@ -35,8 +35,11 @@ provider that has no registered `VendorProvisioner`.
 > `vast`, `lvms` and `pure` now have operator-side `VendorProvisioner`
 > implementations (`pure` runs its controller per tenant on the hub and routes
 > `none`). `netapp` has API, chart and AAP wiring but no provisioner, so its
-> volumes fail with `ProviderNotImplemented` at provision time
-> (`osac-operator/internal/controller/vendor_provisioner_registry.go`).
+> volumes surface the gap in one of two ways: with a configured
+> vendor-controller registry they fail with a `ProviderNotImplemented`
+> condition; with no operator route configured at all
+> (`OSAC_VENDOR_CONTROLLERS` unset) they stay `Progressing`
+> (`osac-operator/internal/controller/volume_controller.go`).
 > Completing netapp — or onboarding the first new provider — validates, and
 > will likely amend, these steps.
 
@@ -73,18 +76,21 @@ osac-operator Volume reconciler
         ▼
 Vendor CSI controller (osac-csi-backends namespace, gRPC :50051)
 
-attach/detach: fulfillment Volume API attach/detach (OSAC-4884); the
-               meta-driver uses the Volume API attachment capability
-               rather than proxying vendor controllers directly
+attach/detach: fulfillment Volume API attach/detach (OSAC-4884, in flight);
+               today the interim route proxies vendor controllers through
+               the chart's vendorControllers (see Phase 4)
 mount:         meta-driver node plugin → vendor node DaemonSet socket
 ```
 
 Two invariants govern every integration:
 
-- `osac.backend` is the routing key for both the controller and node plugins.
-  It is set in the volume context at `CreateVolume` time from the
-  fulfillment-resolved `VolumeInfo.Backend`, which must match the
-  StorageBackend `spec.provider`.
+- Routing uses `osac.backend` together with `osac.protocol`, for both the
+  controller and node plugins. Both are set in the volume context at
+  `CreateVolume` time: `osac.backend` from the fulfillment-resolved
+  `VolumeInfo.Backend` (which must match the StorageBackend
+  `spec.provider`), `osac.protocol` from `VolumeInfo.Protocol`. The
+  controller looks up `<backend>/<protocol>` first, then falls back to the
+  bare `<backend>` key (`vendorRoute`, `pkg/driver/routing.go`).
 - Fulfillment owns the volume lifecycle through the Volume API: create and
   delete, and — with attach/detach joining the Volume API (OSAC-4884,
   0.3 milestone) — controller-side attachment as well. Only the node-side
@@ -145,17 +151,30 @@ touch each one.
 | 8 | Wire contract record | `osac-csi-driver/charts/csi-backends/README.md` | verified `CreateVolume` contract + tenancy model |
 | 9 | AAP service role | `osac-aap/.../service/roles/csi_driver_install/defaults/main.yaml` | `supported_vendors`, provider→vendor name, controller routes, socket path |
 | 10 | AAP template role | `osac-aap/.../templates/roles/osac_csi_storage/defaults/main.yaml` | socket path copy |
-| 11 | Installer | `osac-installer/charts/osac/values.yaml` (`operator.vendorControllers`) | operator-side endpoints |
-| 12 | Console | pinned UI bindings baseline, i18n keys, page tests (`osac-ui/`) | provider visible in the StorageBackend page |
-| 13 | Provider page | `docs/storage/providers/<vendor>.md` | requirements, tenancy declaration |
+| 11 | AAP storage_provider gate | `osac-aap/.../service/roles/storage_provider/defaults/main.yaml` | `storage_provider_vmaas_supported_providers`, resolvable `<provider>_storage` role |
+| 12 | Installer | `osac-installer/charts/osac/values.yaml` (`operator.vendorControllers`) | operator-side endpoints |
+| 13 | Console | pinned UI bindings baseline, i18n keys, page tests (`osac-ui/`) | provider visible in the StorageBackend page |
+| 14 | Provider page | `docs/storage/providers/<vendor>.md` | requirements, tenancy declaration |
 
 ## Backend parameters
 
 A StorageBackend can carry vendor-specific settings that must reach the
 vendor's CSI driver. The intended shape is a generic `parameters` map on
 `StorageBackendSpec`: entries are opaque to OSAC and are copied into every
-StorageClass resolved from that backend, so they reach the vendor
-controller and node plugin through the CSI volume context. See
+StorageClass resolved from that backend. Copying is only the declaration,
+though — a parameter reaches the vendor only when something reads it:
+
+- The vendor controller's `CreateVolume` request receives them through the
+  provisioner (Phase 3), which resolves the backend's parameters hub-side;
+  `VendorNFSParams` is the existing precedent.
+- A value the node plugin needs reaches the node only when the provisioner
+  returns it in `VendorContext`: the meta-driver builds the CSI volume
+  context from `VendorContext` (`pkg/driver/controller.go`), not from
+  StorageClass parameters.
+
+Today the meta-driver's `CreateVolume` reads only `osac.tier` (or legacy
+`tier`), `tenant` and `project` from class parameters, so wiring the reader
+for anything else is part of onboarding. See
 [StorageBackend](../concepts/storagebackend.md) for the field reference.
 
 The rule of thumb:
@@ -178,25 +197,30 @@ parameters, add the map in Phase 1 and carry it through:
    `map<string, string> parameters`) in the same proto change as the
    provider key. Keep it opaque: OSAC stores, merges and passes the
    entries through, but never interprets them.
-2. **Phase 3** — the provisioner merges the backend's parameters into the
-   vendor `CreateVolume` request (the `parameters.*` fields of the wire
-   contract recorded in Phase 2).
+2. **Phase 3** — the provisioner resolves the backend's parameters hub-side
+   and merges them into the vendor `CreateVolume` request (the
+   `parameters.*` fields of the wire contract recorded in Phase 2), and
+   returns every node-required value in `VendorContext`.
 3. **Phase 5** — both AAP StorageClass tasks copy the backend's parameters
    into every per-tenant `osac-<tenant>-<tier>` class they create, next to
-   `osac.tier`. Today the LVMS task
+   `osac.tier`, and the meta-driver is wired to forward them — today it
+   reads only `osac.tier`, `tenant` and `project`, so copied entries are
+   inert until the pass-through exists. The LVMS task
    (`csi_driver_install/tasks/storage_classes.yaml`) writes only `osac.tier`
    and `tenant` and its immutable-field check rejects anything else; the
    CaaS task (`osac_csi_storage/tasks/ensure_storage_class.yaml`) writes
    only `osac.tier`. Extend both, and the LVMS task's check with them.
 
-What to expect when onboarding a tenant: the parameters are set by the
-Cloud Provider Admin on the backend; tenants select only the tier by name
-and never modify them. Every tenant's StorageClass on that backend carries
-the same backend parameters. StorageClass parameters are immutable in
-Kubernetes, so changing a backend parameter means recreating the affected
-per-tenant classes — the AAP task reports the conflict instead of
-modifying an existing class in place, and already-provisioned volumes are
-not touched.
+What to expect when onboarding a tenant (OSAC-managed backends): the
+parameters are set by the Cloud Provider Admin on the backend; tenants
+select only the tier by name and never modify them. Every tenant's
+StorageClass on that backend carries the same backend parameters.
+StorageClass parameters are immutable in Kubernetes, so changing a backend
+parameter means recreating the affected per-tenant classes — the AAP task
+reports the conflict instead of modifying an existing class in place, and
+already-provisioned volumes are not touched. On CSP-managed backends the
+Cloud Provider Admin creates and manages the classes; OSAC never copies
+parameters into them.
 
 ## The process
 
@@ -213,6 +237,13 @@ make lint
 go build ./...
 ```
 
+`go build ./...` from `proto/` compiles only the proto module. Build every
+consumer from its own directory: `fulfillment-service`, `osac-operator`,
+`osac-csi-driver`, `bare-metal-fulfillment-operator`, `osac-notifications`,
+plus the nested modules `osac-operator/api` and
+`osac-metering/{adapters,metering-service,schema}` — a parent `./...` does
+not reach nested modules.
+
 Commit the source and both generated trees; CI checks freshness. Validate the
 affected consumers (fulfillment-service, osac-operator, osac-csi-driver).
 If the provider needs vendor-specific StorageClass parameters, add the
@@ -220,8 +251,9 @@ generic backend parameters map in the same change — see
 [Backend parameters](#backend-parameters).
 
 At this point the provider exists in the API but is deliberately advertised
-nowhere. A StorageBackend using the new key can be created, but volumes will
-fail with `ProviderNotImplemented` — expected until Phase 3.
+nowhere. A StorageBackend using the new key can be created, but volumes
+cannot provision until Phase 3 — with a configured registry they fail with
+`ProviderNotImplemented`; with no registry they stay `Progressing`.
 
 **Gate:** both generated trees are regenerated and committed; all consumers
 compile; `make -C proto lint` passes.
@@ -251,9 +283,11 @@ raw YAMLs — and analyze both parts before writing any OSAC code.
 
 **Node part** (the source for the node DaemonSet, Phase 4):
 
-- The image and the socket path the node plugin registers (`CSI_ENDPOINT`);
-  this becomes `vendors.<vendor>.node.socketPath` and the constant copied in
-  the four places named in Phase 4.
+- The image and the socket **directory** the node plugin uses. The full
+  endpoint is `unix://<socketPath>/csi.sock` — the chart appends the socket
+  file — so `vendors.<vendor>.node.socketPath` holds only the directory,
+  not the whole endpoint. Copy that directory into the four places named
+  in Phase 4.
 - Required hostPath mounts and privileges: kubelet dir with bidirectional
   mount propagation, host `/dev` or `/host` for device discovery, host
   networking, privileged SCC. Replicate exactly what the vendor's node
@@ -383,7 +417,12 @@ Now — and only now — advertise the provider in the charts.
    This entry is the interim controller-attach surface. Attach and detach are
    moving into the Volume API (OSAC-4884, 0.3 milestone), after which the
    driver delegates attachment to fulfillment instead of dialing vendor
-   controllers; expect this surface to shrink, not grow.
+   controllers; expect this surface to shrink, not grow. For a provider
+   serving several protocols where one needs controller attach and another
+   does not, map the attach-less protocol to `none` explicitly
+   (`<provider>/<protocol>=none`, e.g. `vast/nfs=none`): without it, that
+   protocol falls back to the bare `<provider>` endpoint and attach goes
+   to the wrong controller.
 
 The socket path is duplicated in four places with no automated sync check:
 the chart values here, the AAP service role (Phase 5), the AAP
@@ -444,6 +483,16 @@ If the backend carries vendor parameters, extend **both** tasks to copy
 them into each class, and update the LVMS task's immutable-field check
 accordingly — see [Backend parameters](#backend-parameters).
 
+Providers whose tiers reach Tenant storage on the `vmaas` target must also
+pass the `storage_provider` gate: the dispatch refuses
+`ensure_storage_class` and `teardown_cluster_storage` for any provider not
+in `storage_provider_vmaas_supported_providers`
+(`service/roles/storage_provider/defaults/main.yaml`) and resolves the
+provider's role by name — a `<provider>_storage` role must exist in the
+templates collection for the provider to be dispatched at all. The retry
+does not help: the gate is a static list check, so a missing entry fails
+every tenant storage job for that provider.
+
 ```bash
 cd osac-aap
 make lint
@@ -476,11 +525,15 @@ states its tenancy model.
 
 ### Rollout (operational, not code)
 
-With all gates passed, the Cloud Provider Admin registers a StorageBackend
-for the provider and its StorageTiers; tenant onboarding then creates the
-per-tenant StorageClasses and exposes the tiers to tenants. Do not create
-tiers that resolve to the new provider before Phase 3's gate — the tiers
-would be selectable and fail at provision time.
+With all gates passed, configure the deployed operator's route for the new
+provider (`operator.vendorControllers` — the installer default is an empty
+map, and adding the CSI chart route alone does not configure it; an
+unconfigured operator leaves volumes `Progressing`). Then the Cloud
+Provider Admin registers a StorageBackend for the provider and its
+StorageTiers, and tenant onboarding creates the per-tenant StorageClasses
+and exposes the tiers to tenants. Do not create tiers that resolve to the
+new provider before Phase 3's gate and the operator route are both in
+place — the tiers would be selectable and fail or hang at provision time.
 
 ## Multitenancy requirements
 
@@ -624,7 +677,9 @@ this list is a complete contribution, regardless of how it is sliced:
   and protocol-specific settings (`NFS *VendorNFSParams`, `VASTNFSConfig`);
   providers needing further CSI-level `parameters`, `secrets` or `fs_type`
   extend the struct or source values from resolved backend/tier
-  configuration, as `VendorNFSParams` already does.
+  configuration — the VAST NFS path is the precedent: the reconciler
+  resolves `VASTNFSConfig` from the tier's backend and the provisioner
+  builds `VendorNFSParams` from it.
 - Nothing compares the csi-driver chart's default `controller.vendorControllers`
   string with the operator/installer's empty map; the chart default currently
   advertises a `netapp` endpoint whose provisioner does not exist (`pure`

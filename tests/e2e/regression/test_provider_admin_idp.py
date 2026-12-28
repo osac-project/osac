@@ -2,8 +2,10 @@
 
 The fixture registers a unique email domain on the system tenant and removes it
 during teardown. Run serially on a qualification hub with a system grantor.
-Set OSAC_PROVIDER_GRANTOR_CONFIG to the CLI configuration directory for a signed-in
-system grantor. Shared tenant setup continues to use its normal credentials.
+For unattended runs, mount the authorized grantor's client-id and client-secret
+files in /run/secrets/osac/provider-grantor or set OSAC_PROVIDER_GRANTOR_CREDENTIALS_DIR.
+OSAC_PROVIDER_GRANTOR_CONFIG selects an existing CLI session instead. Shared tenant
+setup continues to use its normal credentials.
 Keycloak HTTPS uses the configured CA bundle or the public CA from the installation.
 """
 
@@ -268,45 +270,7 @@ def _set_test_domain(client: GRPCClient, tenant_id: str, domain: str, *, add: bo
 
 
 @pytest.fixture
-def system_grantor(grpc: GRPCClient) -> GRPCClient:
-    """Use the selected grantor session for system operations on this hub."""
-    __tracebackhide__ = True
-    config_dir = os.getenv("OSAC_PROVIDER_GRANTOR_CONFIG")
-    if not config_dir:
-        return grpc
-    settings = json.loads((Path(config_dir) / "config.json").read_text())
-    address = settings.get("address", "")
-    endpoint = urlsplit(address if "://" in address else f"https://{address}")
-    target = urlsplit(f"//{grpc.address}")
-    if (
-        settings.get("private")
-        or endpoint.scheme != "https"
-        or (endpoint.hostname, endpoint.port or 443) != (target.hostname, target.port or 443)
-    ):
-        pytest.fail("The grantor CLI profile must use the qualification hub's public HTTPS endpoint")
-    return GRPCClient(
-        address=grpc.address, token_factory=lambda: run("osac", "--config", config_dir, "get", "token"), token_ttl=0.0
-    )
-
-
-@pytest.fixture
-def provider_realm(
-    keycloak_url: str,
-    keycloak_realm: str,
-    keycloak_admin_password: str,
-    system_grantor: GRPCClient,
-    private_grpc: GRPCClient,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[ProviderRealm]:
-    __tracebackhide__ = True
-    for service in ("IdentityProviders", "RoleBindings"):
-        if not _allowed_in_system(system_grantor, service, "Create"):
-            pytest.fail(f"The qualification grantor lacks {service}/Create in the system tenant")
-    domain = f"qe-{uuid4().hex}.example.test"
-    tenant = private_grpc.get_tenant_by_name(name="system")
-    if not tenant or domain in tenant.get("spec", {}).get("domains", []):
-        pytest.fail("Expected an existing system tenant and an unused fixture email domain")
+def provider_keycloak_url(keycloak_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     if not os.getenv("REQUESTS_CA_BUNDLE") and not os.getenv("CURL_CA_BUNDLE"):
         bundle = run(
             "kubectl",
@@ -326,6 +290,80 @@ def provider_realm(
     base = keycloak_url.rstrip("/")
     if not base.startswith("https://"):
         pytest.fail("The deployed Keycloak issuer requires HTTPS")
+    return base
+
+
+def _grantor_access_token(mount: Path, token_url: str) -> str:
+    __tracebackhide__ = True
+    try:
+        client_id = (mount / "client-id").read_text().strip()
+        secret = (mount / "client-secret").read_text().rstrip("\r\n")
+    except (OSError, UnicodeError):
+        pytest.fail("Cannot read client-id and client-secret from the provider grantor credential mount")
+    if not client_id or not secret:
+        pytest.fail("The provider grantor credential mount contains an empty credential")
+    with requests.Session() as session:
+        response = _request(
+            session,
+            "POST",
+            token_url,
+            data={"grant_type": "client_credentials", "client_id": client_id, "client_secret": secret},
+        )
+        if response.status_code != 200:
+            pytest.fail(f"Grantor token endpoint returned HTTP {response.status_code}")
+        token = response.json().get("access_token")
+        if not isinstance(token, str) or not token:
+            pytest.fail("Grantor token endpoint returned no access token")
+        return token
+
+
+@pytest.fixture
+def system_grantor(grpc: GRPCClient, provider_keycloak_url: str, keycloak_realm: str) -> GRPCClient:
+    """Use the selected grantor session for system operations on this hub."""
+    __tracebackhide__ = True
+    config_dir = os.getenv("OSAC_PROVIDER_GRANTOR_CONFIG")
+    credentials_dir = os.getenv("OSAC_PROVIDER_GRANTOR_CREDENTIALS_DIR")
+    mount = Path(credentials_dir or "/run/secrets/osac/provider-grantor")
+    if credentials_dir or mount.is_dir():
+        token_url = f"{provider_keycloak_url}/realms/{keycloak_realm}/protocol/openid-connect/token"
+
+        return GRPCClient(
+            address=grpc.address, token_factory=lambda: _grantor_access_token(mount, token_url), token_ttl=0.0
+        )
+    if not config_dir:
+        return grpc
+    settings = json.loads((Path(config_dir) / "config.json").read_text())
+    address = settings.get("address", "")
+    endpoint = urlsplit(address if "://" in address else f"https://{address}")
+    target = urlsplit(f"//{grpc.address}")
+    if (
+        settings.get("private")
+        or endpoint.scheme != "https"
+        or (endpoint.hostname, endpoint.port or 443) != (target.hostname, target.port or 443)
+    ):
+        pytest.fail("The grantor CLI profile must use the qualification hub's public HTTPS endpoint")
+    return GRPCClient(
+        address=grpc.address, token_factory=lambda: run("osac", "--config", config_dir, "get", "token"), token_ttl=0.0
+    )
+
+
+@pytest.fixture
+def provider_realm(
+    provider_keycloak_url: str,
+    keycloak_realm: str,
+    keycloak_admin_password: str,
+    system_grantor: GRPCClient,
+    private_grpc: GRPCClient,
+) -> Iterator[ProviderRealm]:
+    __tracebackhide__ = True
+    for service in ("IdentityProviders", "RoleBindings"):
+        if not _allowed_in_system(system_grantor, service, "Create"):
+            pytest.fail(f"The qualification grantor lacks {service}/Create in the system tenant")
+    domain = f"qe-{uuid4().hex}.example.test"
+    tenant = private_grpc.get_tenant_by_name(name="system")
+    if not tenant or domain in tenant.get("spec", {}).get("domains", []):
+        pytest.fail("Expected an existing system tenant and an unused fixture email domain")
+    base = provider_keycloak_url
     realm = ProviderRealm(base, keycloak_realm, unique_name("qe-provider"), domain, secrets.token_urlsafe())
     secret = secrets.token_urlsafe()
     metadata = {"name": realm.name, "tenant": "system"}

@@ -15,7 +15,7 @@
 # Changes to the CI wiring, or to setup and scripts that most jobs share, run all checks except proto-check, which needs
 # its own match.
 ci-config:
-  - '{.github/workflows/ci.yml,.github/filters/ci-filters.yml,.github/actions/setup-go/**,.github/actions/setup-python/**,.github/actions/prepare-*/**,.github/scripts/quarantine_gate.py,.github/scripts/merge_junit.py}'
+  - '{.github/workflows/ci.yml,.github/filters/ci-filters.yml,.github/actions/setup-go/**,.github/actions/setup-python/**,.github/actions/prepare-*/**,.github/scripts/quarantine_gate.py,.github/scripts/merge_junit.py,.github/scripts/collect_postgres_errors.sh}'
 
 # --- E2E suite classification (vmaas/caas/bmaas) ---------------------------
 # The *-clear filters attribute a change to one suite when the path says so

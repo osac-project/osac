@@ -53,7 +53,9 @@ Tenant cluster                          Hub / control plane
 ─────────────                           ───────────────────
 StorageClass osac-<tenant>-<tier>
   provisioner: csi.osac.openshift.io
-  parameters: osac.tier, tenant
+  parameters: osac.tier, tenant   (CaaS classes carry osac.tier only;
+                                   tenant identity there comes from the
+                                   cluster's fulfillment trust)
         │
         ▼
 CSI CreateVolume (meta-driver)
@@ -179,11 +181,13 @@ parameters, add the map in Phase 1 and carry it through:
 2. **Phase 3** — the provisioner merges the backend's parameters into the
    vendor `CreateVolume` request (the `parameters.*` fields of the wire
    contract recorded in Phase 2).
-3. **Phase 5** — the AAP StorageClass task copies the backend's parameters
-   into every per-tenant `osac-<tenant>-<tier>` class it creates, next to
-   `osac.tier` and `tenant`. Today that task writes only `osac.tier` and
-   `tenant` and its immutable-field check rejects anything else
-   (`csi_driver_install/tasks/storage_classes.yaml`); extend both.
+3. **Phase 5** — both AAP StorageClass tasks copy the backend's parameters
+   into every per-tenant `osac-<tenant>-<tier>` class they create, next to
+   `osac.tier`. Today the LVMS task
+   (`csi_driver_install/tasks/storage_classes.yaml`) writes only `osac.tier`
+   and `tenant` and its immutable-field check rejects anything else; the
+   CaaS task (`osac_csi_storage/tasks/ensure_storage_class.yaml`) writes
+   only `osac.tier`. Extend both, and the LVMS task's check with them.
 
 What to expect when onboarding a tenant: the parameters are set by the
 Cloud Provider Admin on the backend; tenants select only the tier by name
@@ -417,13 +421,28 @@ csi_driver_install_vendor_node_socket_paths:
 ```
 
 Providers outside `supported_vendors` are logged and skipped, so omitting an
-entry silently disables tenant-cluster installation of that provider. The
-StorageClass task in the same role creates the per-tenant classes
-(`osac-<tenant>-<tier>`, labeled `osac.openshift.io/tenant` and
-`osac.openshift.io/storage-tier`, parameters `osac.tier` and `tenant`).
-If the backend carries vendor parameters, extend this task to copy them
-into each class and update its immutable-field check accordingly — see
-[Backend parameters](#backend-parameters).
+entry silently disables tenant-cluster installation of that provider.
+
+Two tasks create per-tenant StorageClasses, with different shapes:
+
+- The `csi_driver_install` role's StorageClass task creates only local
+  (LVMS) classes, and is opt-in
+  (`csi_driver_install_lvms_storage_class_enabled`). They are named
+  `osac-<tenant>-<tier>`, labeled `osac.openshift.io/tenant` and
+  `osac.openshift.io/storage-tier`, with parameters `osac.tier` and
+  `tenant`.
+- Network-attached providers' classes on CaaS tenant clusters come from
+  `osac_csi_storage/tasks/ensure_storage_class.yaml` in the templates
+  collection. They are named `osac-<tenant>-<tier>` too, but carry only the
+  `osac.tier` parameter and the label
+  `osac.openshift.io/managed-by: osac-csi-driver` — no `tenant` parameter
+  and no `osac.openshift.io/tenant` label; tenant identity there comes from
+  the cluster's fulfillment trust configuration (see
+  [Multitenancy requirements](#multitenancy-requirements)).
+
+If the backend carries vendor parameters, extend **both** tasks to copy
+them into each class, and update the LVMS task's immutable-field check
+accordingly — see [Backend parameters](#backend-parameters).
 
 ```bash
 cd osac-aap
@@ -489,16 +508,22 @@ Beyond that definition, a provider integration must preserve the tenant
 isolation chain end to end:
 
 ```text
-tenant ── StorageClass (osac.openshift.io/tenant label, tenant parameter)
+tenant ── LVMS StorageClass (osac.openshift.io/tenant label, tenant parameter)
+       ── CaaS StorageClass (osac.tier only) + cluster fulfillment trust
        ── CSI CreateVolume ──► fulfillment Volume metadata (tenant, project)
        ── Volume CR ──► VendorProvisioner ──► vendor-scoped tenant resources
 ```
 
 - **Tenant identity must reach the storage system.** The meta-driver sets
-  `metadata.tenant`/`metadata.project` on the private Volume request from the
-  StorageClass parameters, and fulfillment scopes and authorizes per tenant.
-  The provider integration must translate that identity into a storage-side
-  boundary the vendor actually enforces.
+  `metadata.tenant`/`metadata.project` on the private Volume request, and
+  fulfillment scopes and authorizes per tenant. The tenant is taken from the
+  StorageClass `tenant` parameter (LVMS classes carry it, and the controller
+  requires it when no fixed tenant is configured) or, on CaaS tenant
+  clusters, from the driver's fulfillment trust configuration — a
+  tenant-scoped controller acts for one tenant only and rejects class
+  parameters that name another (`requestTenant` in
+  `pkg/driver/controller.go`). The provider integration must translate that
+  identity into a storage-side boundary the vendor actually enforces.
 - **Choose one credential model and do not mix.** Either per-tenant
   credentials (dedicated tenancy: a tenant-scoped hub Secret per tenant, e.g.
   `vast-tenant-config-<tenant>`), or a shared credential with per-tenant

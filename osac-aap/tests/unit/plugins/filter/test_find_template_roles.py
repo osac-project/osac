@@ -472,6 +472,54 @@ class TestMetadataTemplateTypes:
         assert "ssh_public_key" not in dumped
         assert "release_image" not in dumped
 
+    def test_builtin_cluster_templates_publish_version_default(self):
+        templates = {
+            template.name: template
+            for template in Collection(
+                parent_path=_roles_dir_path().parents[2],
+                name="osac.templates",
+            ).templates()
+            if isinstance(template, ClusterTemplate)
+        }
+        expected_parameters = {
+            "ocp_small": [],
+            "ocp_ci_small": ["pull_secret"],
+            "ocp_4_20_small_nico": [
+                "pull_secret",
+                "ip_block_id",
+                "vpc_id",
+                "vpc_prefix_id",
+                "ssh_key_group_id",
+            ],
+            "ocp_4_20_ai_maas": [
+                "enable_maas",
+                "oidc_issuer",
+                "oidc_client_id",
+                "tenant_name",
+                "tenant_admin_group",
+                "tenants",
+                "enable_observability",
+                "enable_dashboard",
+                "hardware_profiles",
+                "external_models",
+            ],
+        }
+
+        assert set(templates) == set(expected_parameters)
+
+        for role_name, expected_names in expected_parameters.items():
+            published = templates[role_name].model_dump(
+                mode="json", exclude_none=True
+            )
+
+            assert published["spec_defaults"] == {
+                "version": {"name": "4-22-0"}
+            }
+            parameter_names = [
+                parameter["name"] for parameter in published["parameters"]
+            ]
+            assert parameter_names == expected_names
+
     def test_cluster_pull_secret_reference_serialization(self):
         defaults = ClusterTemplateSpecDefaults.model_validate(
             {"pull_secret_secret": {"name": "shared-pull-secret"}}

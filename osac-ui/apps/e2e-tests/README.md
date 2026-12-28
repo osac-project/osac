@@ -44,6 +44,7 @@ apps/e2e-tests/
 ├── src/
 │   ├── generic/                tenant, infrastructure, and catalog administration tests
 │   ├── networking/             External IP, Security group and Subnet flows with their test data
+│   ├── secrets/                Windows user-data Secret console journey with its test data
 │   ├── shared/                 resource configuration and run state used by both suites
 │   └── vmaas/                  VM creation, deletion, resize, and power actions
 ├── helper-tests/               isolated helper regression tests
@@ -400,6 +401,36 @@ The default-network gate check runs against `OSAC_SUBNET_VIRTUAL_NETWORK` or the
 network named `default`, and skips with a logged reason when the tenant has
 neither. It asserts the pair — the inline reason appears exactly when Create is
 disabled — so it is valid whether the default subnet is Ready or not.
+
+UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request.
+
+## Secret (console) suite
+
+`src/secrets/` covers the Create Secret flow for the Windows user data type
+(TC-UI1-01 of the OSAC-6781 test plan): paste the answer file, inspect the
+Secret, reveal and hide the value, find it in the list with its type label, and
+delete it through the console. No VM, Windows image or provider is involved; a
+Secret is a plain API object, so the journey needs only a tenant login.
+
+| Variable                                                    | Required | Meaning                                                                                                                                                                          |
+| ----------------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OSAC_UI_BASE_URL`                                          | yes      | URL of the deployed console                                                                                                                                                      |
+| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD` | yes      | Tenant login; the Secrets screens are open to every tenant persona                                                                                                               |
+| `OSAC_TENANT_USER_TYPE`                                     | no       | `tenant_admin` (default) or `tenant_user`: the role label the account menu must show. A Keycloak user shows "Tenant admin" only after the OSAC `tenant-admin` RoleBinding exists |
+| `IGNORE_HTTPS_ERRORS`                                       | no       | `true` when the Keycloak login uses a self-signed or cluster-internal certificate                                                                                                |
+| `OSAC_E2E_INSTANCE`                                         | no       | Run index that makes resource names unique (default `1`)                                                                                                                         |
+
+```bash
+cd osac-ui
+pnpm --filter @osac/playwright exec playwright test --project=secret
+```
+
+The `secret` project runs the journey, then its teardown project `secret-delete`.
+The journey records the Secret id in `/tmp/osac-secret-state-<OSAC_E2E_INSTANCE>.json`;
+the teardown deletes only a recorded id, and does nothing when none is recorded.
+Tracing and video are off so the answer file never reaches artifacts. The type
+option and the delete dialog heading carry extra accessible text (a description,
+a "Warning alert:" prefix), so the helpers match them by prefix or substring.
 
 UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request.
 

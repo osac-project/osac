@@ -272,12 +272,12 @@ func (s *clusterFixture) checkControlPlaneRegression(ctx context.Context, g Gome
 	order, err := getClusterOrder(ctx, environment, s.order.Name)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(order.Status.Phase).To(Equal(osacv1.ClusterOrderPhaseProgressing))
-	// ControlPlaneAvailable records a reached milestone; phase and Progressing describe current readiness.
+	// The reached milestone is sticky, while the live phase and Progressing condition track current readiness.
 	g.Expect(apimeta.IsStatusConditionTrue(order.Status.Conditions, osacv1.ConditionControlPlaneAvailable)).To(BeTrue())
 	g.Expect(order.Status.Conditions).To(ContainElement(And(
 		HaveField("Type", osacv1.ConditionProgressing),
 		HaveField("Status", metav1.ConditionTrue),
-		HaveField("Reason", osacv1.ReasonControlPlaneStarting),
+		HaveField("Reason", osacv1.ConditionControlPlaneAvailable),
 	)))
 	g.Expect(order.Status.ReadyWorkers).NotTo(BeNil())
 	g.Expect(*order.Status.ReadyWorkers).To(Equal(s.requestedWorkers))

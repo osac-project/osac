@@ -20,8 +20,6 @@
       ansible.builtin.assert:
         that:
           - nico_definition.id | default('', true) | length > 0
-          - nico_definition.ipxeTemplateId | default('', true) | length > 0
-          - nico_definition.allowOverride is true
           - nico_definition.siteAssociations | map(attribute='site.id') | list == [nico_instance_site_id]
 
     - name: Delete the per-BMI Operating System

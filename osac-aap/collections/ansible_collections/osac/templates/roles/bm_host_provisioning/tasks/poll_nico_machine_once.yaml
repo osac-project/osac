@@ -2,8 +2,7 @@
 - name: Recheck the claimed Machine during sanitization
   ansible.builtin.include_tasks: read_nico_machine.yaml
   vars:
-    nico_machine_read_timeout: "{{ nico_poll_request_timeout }}"
-    nico_allow_transient_machine_read: true
+    nico_wait_for: release
 
 - name: Check the Machine is still at the same site without a new association
   ansible.builtin.assert:
@@ -16,7 +15,5 @@
 - name: Record availability after NICo clears the association
   ansible.builtin.set_fact:
     nico_machine_available: >-
-      {{ nico_machine.status == 'Ready' and not nico_machine.instanceId | default('', true)
-         and nico_machine.isUsableByTenant | default(true) is true
-         and not nico_machine.isMissingOnSite | default(false) }}
+      {{ nico_machine.status == 'Ready' and not nico_machine.instanceId | default('', true) }}
   when: nico_machines.status == 200

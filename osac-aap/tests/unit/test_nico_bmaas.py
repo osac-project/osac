@@ -498,6 +498,7 @@ def test_retries_only_after_nico_rejects_a_precondition(tmp_path, provisioning):
 
     assert rejected.returncode != 0
     assert "NICo rejected the create request" in rejected.stdout
+    assert "HTTP 412" in rejected.stdout
     assert nico.error_detail not in rejected.stdout
     assert "osac.openshift.io/nico-create-attempt" not in kube.bmi["metadata"]["annotations"]
     assert not nico.instances

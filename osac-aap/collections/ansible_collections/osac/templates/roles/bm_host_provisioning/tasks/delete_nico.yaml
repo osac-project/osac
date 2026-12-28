@@ -29,6 +29,7 @@
       ansible.builtin.include_tasks: poll_nico_state.yaml
       vars:
         nico_state_check: poll_nico_machine_once.yaml
+        nico_last_read: "{{ nico_machines }}"
         nico_poll_finished: "{{ nico_machine_available }}"
 
     - name: Verify NICo made the claimed Machine available

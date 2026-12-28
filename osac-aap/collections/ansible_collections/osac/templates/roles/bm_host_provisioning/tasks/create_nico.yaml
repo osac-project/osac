@@ -21,6 +21,7 @@
       ansible.builtin.include_tasks: poll_nico_state.yaml
       vars:
         nico_state_check: poll_nico_instance_once.yaml
+        nico_last_read: "{{ nico_instance if nico_instance_id else nico_machines }}"
         nico_poll_finished: "{{ nico_instance_status == 'Ready' }}"
 
     - name: Verify the owned NICo Instance reached Ready before the deadline
@@ -30,5 +31,8 @@
   rescue:
     - name: Report NICo provisioning failure
       ansible.builtin.fail:
-        msg: "NICo provisioning failed at '{{ ansible_failed_task.name }}'"
+        msg: >-
+          NICo provisioning failed at '{{ ansible_failed_task.name }}'{{
+            ' (HTTP ' ~ nico_create_response.status ~ ')' if (nico_create_response.status | default(0) | int) >= 400 else ''
+          }}
       no_log: false

@@ -22,7 +22,6 @@
             'siteId': nico_os_site_id,
             'orderBy': 'NAME_ASC'
           } | urlencode }}
-        nico_list_headers: "{{ nico_headers }}"
         nico_list_timeout: 10
 
     - name: Read the selected Operating System's site association
@@ -41,7 +40,7 @@
              | selectattr('failed', 'defined') | selectattr('failed')
              | map(attribute='status', default=0) | map('int') | list }}
         nico_os_poll_permanent_statuses: >-
-          {{ nico_os_poll_failed_statuses | reject('in', [-1, 429] + (range(500, 600) | list)) | list }}
+          {{ nico_os_poll_failed_statuses | reject('in', nico_transient_http_statuses) | list }}
       ansible.builtin.set_fact:
         nico_os_target_associations: []
         nico_os_poll_failure:

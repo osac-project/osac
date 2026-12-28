@@ -7,8 +7,7 @@
     - name: Re-read the claimed Machine after an uncertain create
       ansible.builtin.include_tasks: read_nico_machine.yaml
       vars:
-        nico_machine_read_timeout: "{{ nico_poll_request_timeout }}"
-        nico_allow_transient_machine_read: true
+        nico_wait_for: association
 
     - name: Read the Machine's associated Instance ID
       ansible.builtin.set_fact:

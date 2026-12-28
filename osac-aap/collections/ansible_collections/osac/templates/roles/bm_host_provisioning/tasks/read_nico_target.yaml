@@ -14,12 +14,6 @@
     headers: "{{ nico_headers }}"
   register: nico_tenant
 
-- name: Verify the current NICo tenant
-  ansible.builtin.assert:
-    that:
-      - nico_tenant.json.id | default(none) is string
-      - nico_tenant.json.id | length > 0
-
 - name: Record the NICo Machine association
   ansible.builtin.set_fact:
     nico_instance_site_id: "{{ nico_machine.siteId }}"

@@ -5,6 +5,11 @@
     headers: "{{ nico_headers }}"
     timeout: "{{ nico_poll_request_timeout | default(nico_request_timeout) }}"
   register: nico_instance
+  until: >-
+    nico_poll_attempts is undefined or nico_instance.status | default(-1) != 200
+    or nico_instance.json.status in ['Ready', 'Error', 'Terminating'] or nico_window_ended
+  retries: "{{ nico_poll_attempts | default(1) }}"
+  delay: "{{ nico_instance_poll_interval }}"
   failed_when: nico_instance.status | default(-1) not in [200] + nico_transient_http_statuses
 
 - name: Verify the Instance belongs to the BareMetalInstance and Machine

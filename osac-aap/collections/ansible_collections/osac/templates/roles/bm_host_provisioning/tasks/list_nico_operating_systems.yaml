@@ -3,8 +3,6 @@
   ansible.builtin.include_tasks: read_nico_list.yaml
   vars:
     nico_list_url: "{{ nico_os_definitions_url }}?{{ {'query': nico_os_name} | urlencode }}"
-    nico_list_headers: "{{ nico_headers }}"
-    nico_list_timeout: "{{ nico_request_timeout }}"
 
 - name: Select Operating Systems with the exact BMI name
   ansible.builtin.set_fact:

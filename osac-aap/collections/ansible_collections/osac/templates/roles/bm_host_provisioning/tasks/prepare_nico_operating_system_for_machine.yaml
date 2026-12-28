@@ -27,8 +27,6 @@
       ansible.builtin.include_tasks: read_nico_list.yaml
       vars:
         nico_list_url: "{{ nico_api_root }}/ipxe-template?{{ {'siteId': nico_os_site_id} | urlencode }}"
-        nico_list_headers: "{{ nico_headers }}"
-        nico_list_timeout: "{{ nico_request_timeout }}"
 
     - name: Select site templates named qcow-image
       ansible.builtin.set_fact:

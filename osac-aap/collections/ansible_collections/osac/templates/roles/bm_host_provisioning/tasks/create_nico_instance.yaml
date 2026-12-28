@@ -5,9 +5,7 @@
 - name: Find the site's provisioning VPCs
   ansible.builtin.include_tasks: read_nico_list.yaml
   vars:
-    nico_list_url: "{{ nico_api_root }}/vpc?{{ {'siteId': nico_instance_site_id} | urlencode }}"
-    nico_list_headers: "{{ nico_headers }}"
-    nico_list_timeout: "{{ nico_request_timeout }}"
+    nico_list_url: "{{ nico_api_root }}/vpc?{{ {'siteId': nico_instance_site_id, 'query': 'osac-provisioning'} | urlencode }}"
 
 - name: Select the site's provisioning VPC
   ansible.builtin.set_fact:
@@ -21,8 +19,6 @@
     that:
       - nico_vpc_matches | length == 1
       - nico_vpc_matches[0].networkVirtualizationType | default('') == 'FLAT'
-      - nico_vpc_matches[0].id | default(none) is string
-      - nico_vpc_matches[0].id | length > 0
 
 - name: Initialize optional NICo user data
   ansible.builtin.set_fact:

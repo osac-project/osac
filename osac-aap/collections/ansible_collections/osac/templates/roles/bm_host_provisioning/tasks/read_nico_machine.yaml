@@ -6,6 +6,10 @@
     nico_claimed_machine_matches: >-
       {{ nico_machines.json | selectattr('id', 'equalto', nico_claimed_machine_id) | list }}
     nico_claimed_machine: "{{ nico_claimed_machine_matches | first | default({}) }}"
+    nico_has_claim: >-
+      {{ nico_claimed_machine_matches | length == 1 and
+         (nico_claimed_machine.labels | default({}, true)).get('osac.openshift.io/bmi-uid') == bare_metal_instance.metadata.uid }}
+    nico_associated: "{{ nico_claimed_machine.instanceId | default('', true) | length > 0 }}"
   block:
     # Tenant admins can read Machines before Instance creation through the list endpoint.
     - name: Read the Machine claim
@@ -15,19 +19,26 @@
         follow_redirects: none
         validate_certs: true
         use_netrc: false
-        timeout: "{{ nico_machine_read_timeout | default(nico_request_timeout) }}"
+        timeout: "{{ nico_poll_request_timeout | default(nico_request_timeout) }}"
       register: nico_machines
+      until: >-
+        nico_wait_for is undefined or nico_machines.status | default(-1) != 200
+        or not nico_has_claim or nico_window_ended
+        or (nico_wait_for == 'association' and nico_associated)
+        or (nico_wait_for == 'release' and
+            (nico_claimed_machine.status == 'Error' or (nico_claimed_machine.status == 'Ready' and not nico_associated)))
+      retries: "{{ nico_poll_attempts | default(1) }}"
+      delay: "{{ nico_instance_poll_interval }}"
       failed_when: >-
         nico_machines.status | default(-1) != 200 and
-        (not (nico_allow_transient_machine_read | default(false)) or
+        (nico_wait_for is undefined or
          nico_machines.status | default(-1) not in nico_transient_http_statuses)
 
     - name: Verify the claimed Machine
       when: nico_machines.status == 200
       ansible.builtin.assert:
         that:
-          - nico_claimed_machine_matches | length == 1
-          - (nico_claimed_machine.labels | default({}, true)).get('osac.openshift.io/bmi-uid') == bare_metal_instance.metadata.uid
+          - nico_has_claim
           - nico_claimed_machine.siteId | default('', true) | length > 0
 
     - name: Return the verified Machine

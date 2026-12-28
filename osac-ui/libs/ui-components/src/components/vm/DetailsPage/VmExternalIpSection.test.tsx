@@ -79,7 +79,7 @@ describe('VmExternalIpSection', () => {
       />,
     );
 
-    expect(screen.getByText('-')).toBeInTheDocument();
+    expect(screen.queryByText('-')).not.toBeInTheDocument();
     const attachButton = screen.getByRole('button', { name: 'Attach external IP' });
     expect(attachButton).toBeEnabled();
     expect(attachButton).toHaveClass('pf-m-secondary');

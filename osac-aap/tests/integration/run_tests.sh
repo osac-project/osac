@@ -235,6 +235,15 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
   echo ""
 done
 
+echo "=== Running NICo Bare-Metal Provisioning Tests ==="
+if OSAC_NICO_TEST_KUBECONFIG="${KUBECONFIG}" \
+  uv run --group development pytest "${SCRIPT_DIR}/targets/nico_bmaas/test_provision.py"; then
+  PASSED+=("nico_bmaas:provisioning")
+else
+  FAILED+=("nico_bmaas:provisioning")
+fi
+echo ""
+
 echo "=== Running VM Routing Regression Tests ==="
 echo ""
 

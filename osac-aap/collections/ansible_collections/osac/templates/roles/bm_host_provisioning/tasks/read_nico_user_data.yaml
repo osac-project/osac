@@ -1,0 +1,33 @@
+---
+- name: Verify the user data Secret name
+  ansible.builtin.assert:
+    that:
+      - template_params.userDataSecret is string
+      - template_params.userDataSecret | length <= 253
+      - template_params.userDataSecret is match('[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\Z')
+
+- name: Read user data in the BareMetalInstance namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ template_params.userDataSecret }}"
+    namespace: "{{ bare_metal_instance.metadata.namespace }}"
+  register: nico_user_data_secret
+
+- name: Verify the user data Secret has the projected entry
+  ansible.builtin.assert:
+    that:
+      - nico_user_data_secret.resources | length == 1
+      - nico_user_data_secret.resources[0].metadata.namespace == bare_metal_instance.metadata.namespace
+      - nico_user_data_secret.resources[0].data.userdata | default(none) is string
+
+- name: Decode the user data Secret
+  ansible.builtin.set_fact:
+    nico_user_data_fields:
+      userData: "{{ nico_user_data_secret.resources[0].data.userdata | b64decode }}"
+
+- name: Verify user data is valid UTF-8
+  ansible.builtin.assert:
+    that:
+      - nico_user_data_fields.userData | b64encode == nico_user_data_secret.resources[0].data.userdata
+      - nico_user_data_fields.userData is not search('[\ud800-\udfff]')

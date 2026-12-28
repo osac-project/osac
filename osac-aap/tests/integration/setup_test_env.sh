@@ -100,6 +100,8 @@ echo "Kubeconfig exported to: ${SCRIPT_DIR}/kubeconfig-osac-test"
 echo "Installing OSAC CRDs..."
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 kubectl apply -f "${REPO_ROOT}/osac-operator/config/crd/bases/"
+kubectl apply -f "${REPO_ROOT}/bare-metal-fulfillment-operator/config/crd/bases/osac.openshift.io_baremetalinstances.yaml"
+kubectl wait --for=condition=Established --timeout=60s crd/baremetalinstances.osac.openshift.io
 
 # 2.1. Install external CRDs needed by workflows
 echo "Installing KubeVirt operator..."

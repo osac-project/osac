@@ -5,3 +5,20 @@ supported_host_classes:
 
 nico_os_sync_retries: 60
 nico_os_sync_delay: 5
+nico_instance_ready_timeout: 1800
+nico_instance_poll_interval: 5
+
+nico_api_url: "{{ lookup('ansible.builtin.env', 'NVIDIA_NICO_API_URL') }}"
+nico_org: "{{ lookup('ansible.builtin.env', 'NVIDIA_NICO_ORG') }}"
+nico_api_root: >-
+  {{ nico_api_url | regex_replace('/+$', '') }}/v2/org/{{ nico_org | urlencode | replace('/', '%2F') }}/nico
+nico_request_timeout: 65
+nico_transient_http_statuses: "{{ [-1, 429] + (range(500, 600) | list) }}"
+nico_headers:
+  Authorization: "Bearer {{ nico_token_response.json.access_token }}"
+  Accept: application/json
+
+nico_live_bmi: "{{ nico_bmi_result.resources | first | default({}) }}"
+nico_annotations: "{{ nico_live_bmi.metadata.annotations | default({}, true) }}"
+nico_create_key: osac.openshift.io/nico-create-attempt
+nico_create_attempt: "{{ nico_annotations.get(nico_create_key, '') }}"

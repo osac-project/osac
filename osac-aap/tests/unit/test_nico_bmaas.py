@@ -1,3 +1,4 @@
+import base64
 import sys
 from pathlib import Path
 
@@ -8,14 +9,17 @@ FIXTURE = Path(__file__).resolve().parents[1] / "integration/fixtures/nico"
 sys.path.insert(0, str(FIXTURE))
 
 from fake_nico import (  # noqa: E402
-    API_PATH, BMI_UID, CHECKSUM, CLAIM_LABEL, IMAGE_URL, MACHINE, OTHER_SITE, SITE, TEMPLATE,
-    claimed_machine, definition, expected_payload, run_preparation, serve_nico, site_association,
+    API_PATH, BMI_UID, CHECKSUM, CLAIM_LABEL, IMAGE_URL, MACHINE, OTHER_SITE, SITE, TEMPLATE, TENANT, VPC,
+    FakeKube, bare_metal_instance, claimed_machine, definition, expected_payload, flat_vpc, instance,
+    run_preparation, run_provisioning, serve_nico, site_association,
 )
 
 
 MACHINE_PATH = f"{API_PATH}/machine"
 TEMPLATE_PATH = f"{API_PATH}/ipxe-template"
 OS_PATH = f"{API_PATH}/operating-system"
+INSTANCE_PATH = f"{API_PATH}/instance"
+VPC_PATH = f"{API_PATH}/vpc"
 SECOND_BMI = "8fe47930-9a2b-43cd-b548-5b4c64533670"
 
 
@@ -231,6 +235,25 @@ def test_reuses_the_definition_at_the_claimed_site(tmp_path, nico):
     assert nico.writes == []
 
 
+@pytest.mark.parametrize("overrides", [
+    {},
+    {"ipxeTemplateParameters": [{"name": "image_sha", "value": "0" * 64}]},
+    {"siteAssociations": [site_association(OTHER_SITE, "Synced")]},
+])
+def test_rechecks_the_definition_after_a_name_conflict(tmp_path, nico, overrides):
+    existing = definition(expected_payload(), **overrides)
+    nico.concurrent_definition = existing
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    if overrides:
+        assert_failed(result, os_id, "Verify the Operating System definition")
+    else:
+        assert result.returncode == 0, result.stdout
+        assert os_id == existing["id"]
+    assert nico.writes == [("POST", OS_PATH, {}, expected_payload())]
+
+
 @pytest.mark.parametrize("outcome", ["after", "before"])
 def test_create_failure_stops_preparation_and_a_later_job_can_reuse_a_definition(tmp_path, nico, outcome):
     nico.fail_create = outcome
@@ -257,3 +280,221 @@ def test_failed_token_exchange_keeps_the_provider_response_out_of_logs(tmp_path,
     assert_failed(result, os_id, "Verify the worker token exchange")
     assert [call[1] for call in nico.calls] == ["/oauth/token"]
     assert all(value not in result.stdout for value in (nico.secret, nico.token, nico.error_detail))
+
+
+@pytest.fixture
+def provisioning(tmp_path):
+    kube = FakeKube()
+    with serve_nico(tmp_path / "provider", kube) as provider:
+        yield provider, kube
+
+
+def instance_posts(nico):
+    return [body for method, path, _, body in nico.writes if method == "POST" and path == INSTANCE_PATH]
+
+
+@pytest.mark.parametrize("user_data, ssh_public_key", [
+    (None, "ignored-key"),
+    (' {"ignition":{"version":"3.2.0"},"passwd":{"users":[{"name":"core","sshAuthorizedKeys":["caller-key"]}]}}\n\n', "first-key"),
+    (' {"ignition":{"version":"3.2.0"},"passwd":{"users":[{"name":"core","sshAuthorizedKeys":["caller-key"]}]}}\n\n', "other-key"),
+    ("#cloud-config\nssh_authorized_keys:\n  - caller-key\nwrite_files:\n  - content: '{{ literal }} é'\n\n", "ignored-key"),
+    ("", "ignored-key"),
+])
+def test_provisions_the_claimed_machine_with_opaque_user_data(tmp_path, provisioning, user_data, ssh_public_key):
+    nico, kube = provisioning
+    params = {"sshPublicKey": ssh_public_key, "vpcId": "ignore-tenant-vpc", "tenantId": "ignore-tenant-id"}
+    if user_data is not None:
+        params["userDataSecret"] = "boot-data"
+        kube.add_secret("boot-data", {"userdata": base64.b64encode(user_data.encode()).decode()})
+    kube.bmi = bare_metal_instance(params)
+    nico.vpcs = [
+        flat_vpc(id="wrong-site", siteId=OTHER_SITE), flat_vpc(id="wrong-tenant", tenantId="another-tenant"),
+        *[flat_vpc(id=f"other-{i}", name=f"osac-provisioning-{i}") for i in range(98)],
+        flat_vpc(),
+    ]
+    nico.instance_statuses = ["Provisioning", "Ready"]
+
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+
+    assert result.returncode == 0, result.stdout
+    expected = {
+        "name": f"osac-bmi-{BMI_UID}", "machineId": MACHINE, "tenantId": TENANT, "vpcId": VPC,
+        "operatingSystemId": nico.definitions[0]["id"], "autoNetwork": True, "interfaces": [],
+        "machineLabelSelector": {CLAIM_LABEL: BMI_UID}, "labels": {CLAIM_LABEL: BMI_UID}, "phoneHomeEnabled": False,
+    }
+    if user_data is not None:
+        expected["userData"] = user_data
+    assert instance_posts(nico) == [expected]
+    queries = [query for _, path, query, _ in nico.calls if path == VPC_PATH]
+    assert [query["pageNumber"] for query in queries] == [["1"], ["2"]]
+    assert all(query["siteId"] == [SITE] for query in queries)
+    assert sum(method == "GET" and path.startswith(f"{INSTANCE_PATH}/") for method, path, _, _ in nico.calls) >= 2
+    assert all(protected not in result.stdout for protected in (nico.secret, nico.token, "caller-key", ssh_public_key))
+    if user_data is None:
+        assert not any("/secrets" in path for _, path in kube.calls)
+
+
+@pytest.mark.parametrize("vpcs", [
+    [], [flat_vpc(), flat_vpc(id="duplicate")], [flat_vpc(siteId=OTHER_SITE)],
+    [flat_vpc(networkVirtualizationType=None)], [flat_vpc(networkVirtualizationType="FNN")],
+    [flat_vpc(networkVirtualizationType="ETHERNET_VIRTUALIZER")],
+])
+def test_requires_one_flat_vpc_for_the_machine_site_and_tenant(tmp_path, provisioning, vpcs):
+    nico, _ = provisioning
+    nico.vpcs = vpcs
+
+    result = run_provisioning(tmp_path / "job", nico)
+
+    assert result.returncode != 0, result.stdout
+    assert "Verify the site's Flat VPC" in result.stdout
+    assert instance_posts(nico) == []
+
+
+@pytest.mark.parametrize("reference, data, namespace", [
+    ("absent", None, "nico-test"), ("boot-data", {"other": "AA=="}, "nico-test"),
+    ("boot-data", {"userdata": "not!base64"}, "nico-test"),
+    ("boot-data", {"userdata": "/w=="}, "nico-test"),
+    ("boot-data", {"userdata": "YQ=="}, "other-namespace"),
+    ("other-namespace/boot-data", {"userdata": "YQ=="}, "other-namespace"),
+])
+def test_rejects_invalid_or_foreign_user_data_secrets(tmp_path, provisioning, reference, data, namespace):
+    nico, kube = provisioning
+    if data is not None:
+        kube.add_secret("boot-data", data, namespace=namespace)
+    kube.bmi = bare_metal_instance({"userDataSecret": reference})
+
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+
+    assert result.returncode != 0, result.stdout
+    assert instance_posts(nico) == []
+    assert not any("/namespaces/other-namespace/" in path for _, path in kube.calls)
+
+
+@pytest.mark.parametrize("overrides", [
+    {}, {"labels": {CLAIM_LABEL: SECOND_BMI}}, {"machineId": "foreign-machine"},
+    {"tenantId": "other-tenant"}, {"siteId": OTHER_SITE},
+])
+def test_resumes_only_an_instance_owned_by_the_bmi(tmp_path, provisioning, overrides):
+    nico, kube = provisioning
+    existing = instance(**overrides)
+    nico.instances[existing["id"]] = existing
+    nico.machines[0]["instanceId"] = existing["id"]
+    kube.bmi = bare_metal_instance({"userDataSecret": "unavailable", "imageURL": "invalid"})
+    nico.vpcs = []
+
+    result = run_provisioning(tmp_path / "job", nico, resource=kube.bmi)
+
+    assert (result.returncode == 0) == (not overrides), result.stdout
+    assert instance_posts(nico) == []
+    assert all(path not in {VPC_PATH, OS_PATH} for _, path, _, _ in nico.calls)
+    assert not any("/secrets" in path for _, path in kube.calls)
+
+
+@pytest.mark.parametrize("outcome", ["conflict", "lost", "unknown"])
+def test_rechecks_provider_association_after_an_uncertain_create(tmp_path, provisioning, outcome):
+    nico, kube = provisioning
+    nico.instance_create_outcome = outcome
+
+    result = run_provisioning(tmp_path / "job", nico, readiness_timeout=4)
+
+    assert (result.returncode == 0) == (outcome != "unknown"), result.stdout
+    assert len(instance_posts(nico)) == 1
+    assert nico.machines[0]["labels"][CLAIM_LABEL] == kube.bmi["metadata"]["uid"]
+    assert nico.error_detail not in result.stdout
+
+
+def test_recovers_after_transient_machine_reads_following_a_lost_response(tmp_path, provisioning):
+    nico, _ = provisioning
+    nico.instance_create_outcome = "lost"
+    nico.machine_recovery_failures = [503, None]
+
+    result = run_provisioning(tmp_path / "job", nico)
+
+    assert result.returncode == 0, result.stdout
+    assert nico.machine_recovery_failures == []
+    assert len(instance_posts(nico)) == 1
+
+
+def test_renews_the_session_during_instance_readiness_polling(tmp_path, provisioning):
+    nico, _ = provisioning
+    nico.add_instance(instance())
+    nico.token_lifetimes = [4]
+    nico.instance_statuses = ["Provisioning"] * 3 + ["Ready"]
+
+    result = run_provisioning(tmp_path / "job", nico, readiness_timeout=30)
+
+    assert result.returncode == 0, result.stdout
+    assert sum(path == "/oauth/token" for _, path, _, _ in nico.calls) == 2
+    assert not nico.instance_statuses
+    assert instance_posts(nico) == []
+
+
+@pytest.mark.parametrize("status", ["Error", "Provisioning"])
+def test_fails_if_an_owned_instance_does_not_become_ready(tmp_path, provisioning, status):
+    nico, _ = provisioning
+    nico.add_instance(instance(status=status))
+
+    result = run_provisioning(tmp_path / "job", nico, readiness_timeout=3)
+
+    assert result.returncode != 0, result.stdout
+    expected_failure = "reports an error" if status == "Error" else "reached Ready before the deadline"
+    assert expected_failure in result.stdout
+    assert instance_posts(nico) == []
+
+
+@pytest.mark.parametrize("change", ["uid", "deleting", "claim"])
+def test_rechecks_the_live_bmi_after_preparation(tmp_path, provisioning, change):
+    nico, kube = provisioning
+    snapshot = bare_metal_instance()
+
+    def change_bmi():
+        if change == "uid":
+            kube.bmi["metadata"]["uid"] = SECOND_BMI
+        elif change == "deleting":
+            kube.bmi["metadata"]["deletionTimestamp"] = "2026-12-23T00:00:00Z"
+        else:
+            kube.bmi["spec"]["externalHostID"] = "new-claim"
+
+    nico.before_os_create = change_bmi
+
+    result = run_provisioning(tmp_path / "job", nico, resource=snapshot)
+
+    assert result.returncode != 0, result.stdout
+    assert "still holds the Machine claim" in result.stdout
+    assert len(nico.definitions) == 1
+    assert instance_posts(nico) == []
+
+
+def test_nico_rejects_a_claim_change_after_the_final_machine_read(tmp_path, provisioning):
+    nico, kube = provisioning
+
+    def change_claim():
+        nico.machines[0]["labels"][CLAIM_LABEL] = SECOND_BMI
+
+    nico.before_instance_create = change_claim
+
+    result = run_provisioning(tmp_path / "job", nico)
+
+    assert result.returncode != 0, result.stdout
+    assert len(instance_posts(nico)) == 1
+    assert not nico.instances
+    assert "osac.openshift.io/nico-create-attempt" not in kube.bmi["metadata"]["annotations"]
+
+
+def test_retry_does_not_resend_a_create_with_no_visible_result(tmp_path, provisioning):
+    nico, kube = provisioning
+    nico.instance_create_outcome = "lost"
+    nico.withhold_instance_association = True
+
+    for job in ("first", "retry"):
+        result = run_provisioning(tmp_path / job, nico, readiness_timeout=3)
+        assert result.returncode != 0
+        assert len(instance_posts(nico)) == 1
+        assert kube.bmi["metadata"]["annotations"]["osac.openshift.io/tenant"] == "fixture"
+
+    [allocation] = nico.instances.values()
+    nico.withhold_instance_association = False
+    nico.add_instance(allocation)
+    resumed = run_provisioning(tmp_path / "resume", nico)
+    assert resumed.returncode == 0, resumed.stdout
+    assert len(instance_posts(nico)) == 1

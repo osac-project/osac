@@ -1,0 +1,18 @@
+---
+- name: Set the NICo readiness deadline
+  ansible.builtin.set_fact:
+    nico_instance_deadline: "{{ now(utc=true).timestamp() + (nico_instance_ready_timeout | int) }}"
+
+- name: Wait for the NICo Instance
+  vars:
+    nico_remaining_seconds: "{{ (nico_instance_deadline - now(utc=true).timestamp()) | int }}"
+    nico_poll_request_timeout: "{{ [nico_request_timeout, nico_remaining_seconds] | min }}"
+    nico_poll_attempts: "{{ ((nico_instance_ready_timeout | int) / (nico_instance_poll_interval | int)) | round(0, 'ceil') | int + 1 }}"
+  ansible.builtin.include_tasks: poll_nico_instance_once.yaml
+  loop: "{{ range(nico_poll_attempts) | list }}"
+  loop_control:
+    loop_var: nico_poll_attempt
+
+- name: Verify the owned NICo Instance reached Ready before the deadline
+  ansible.builtin.assert:
+    that: nico_instance_status == 'Ready'

@@ -1,6 +1,8 @@
 ---
 - name: Validate host class
   ansible.builtin.include_tasks: validate_host_class.yaml
+  vars:
+    bm_allowed_host_classes: "{{ supported_host_classes + ['nico'] }}"
 
 - name: Parse template parameters
   ansible.builtin.set_fact:

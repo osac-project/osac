@@ -97,7 +97,7 @@ def test_baremetal_instance_bills_allocation_and_consumption(
 
         # Wait for a second heartbeat of each meter, then pin the arithmetic.
         for meter in ("allocation", "consumption"):
-            metering.poll_events(
+            typed = metering.poll_events(
                 HEARTBEAT_TYPE,
                 bmi_id,
                 select=lambda events, meter=meter: select_typed_heartbeats(
@@ -109,9 +109,7 @@ def test_baremetal_instance_bills_allocation_and_consumption(
                 description=f"two typed {meter} heartbeats of {bmi_id}",
                 resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
             )
-            assert_contiguous_exact_seconds(
-                metering.typed_heartbeats(bmi_id, meter=meter, dimension="instance_type"), meter
-            )
+            assert_contiguous_exact_seconds(typed, meter)
 
         # Allocation bills from the moment the host was confirmed, which is at or
         # before the moment the instance started running: the allocation meter's

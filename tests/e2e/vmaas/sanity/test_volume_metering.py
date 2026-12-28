@@ -136,7 +136,7 @@ def test_volume_bills_gibibyte_seconds(
         # The multiplier: wait for a second heartbeat, then every typed heartbeat's
         # quantity must equal size x the exact length of its interval in seconds,
         # and consecutive intervals must be contiguous with no billed gap.
-        metering.poll_events(
+        typed = metering.poll_events(
             HEARTBEAT_TYPE,
             volume_id,
             select=lambda events: select_typed_heartbeats(events, dimension="storage_tier"),
@@ -146,7 +146,6 @@ def test_volume_bills_gibibyte_seconds(
             description=f"two typed heartbeats of volume {volume_id}",
             resource_kind=WaitResourceKind.VOLUME,
         )
-        typed = metering.typed_heartbeats(volume_id, dimension="storage_tier")
         for event in typed:
             start, end, quantity = usage_interval(event)
             expected = Decimal(VOLUME_SIZE_GIB) * interval_seconds(start, end)

@@ -234,6 +234,45 @@ describe('InboxTable', () => {
     );
   });
 
+  it('marks the unread rows matching the other filters from the Read tab', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    render(
+      <TestProviders
+        apiFixtures={{ notifications: [unreadEvent, readEvent] }}
+        session={{ username: 'user-1', tenantId: 'tenant1' }}
+        routerEntries={['/?state=read']}
+        transportOverrides={{
+          onNotificationUpdate: (request) => {
+            updates.push(request);
+            return { count: 1 };
+          },
+        }}
+      >
+        <InboxTable />
+      </TestProviders>,
+    );
+
+    // The Read tab lists only the read row…
+    expect(await screen.findByText('Instance ready')).toBeInTheDocument();
+    expect(screen.queryByText('Quota hard limit reached')).not.toBeInTheDocument();
+
+    // …but the unread row still matches the other filters, so the button stays
+    // enabled and the bulk filter never carries the tab's state clause.
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await user.click(markAll);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText('Mark 1 matching unread notification as read?'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0].filter).toBe('(this.spec.recipient_id == "user-1") && this.spec.state == 1');
+  });
+
   it('renders severity labels with the project palette colors', async () => {
     renderTable([unreadEvent, unreadQuota]);
 

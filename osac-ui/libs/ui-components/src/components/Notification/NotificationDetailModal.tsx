@@ -21,10 +21,7 @@ import {
   NotificationSeverity,
   NotificationState,
 } from '@osac/types';
-import {
-  isInboxKind,
-  notificationResourcePath,
-} from '@osac/ui-components/components/Notification/notifications';
+import { notificationResourcePath } from '@osac/ui-components/components/Notification/notifications';
 import { severityStatus } from '@osac/ui-components/components/Notification/severity';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -79,7 +76,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const spec = notification.spec;
   const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
   const kind = spec?.kind ?? NotificationKind.UNSPECIFIED;
-  const isInbox = isInboxKind(kind);
   const isAnnouncement = kind === NotificationKind.ANNOUNCEMENT;
   const resourcePath = notificationResourcePath(spec?.object);
   const resourceKind = spec?.object?.object?.case;
@@ -131,12 +127,10 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                     <Timestamp value={notification.metadata?.creationTimestamp} />
                   </DescriptionListDescription>
                 </DescriptionListGroup>
-                {isInbox ? (
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('State')}</DescriptionListTerm>
-                    <DescriptionListDescription>{state}</DescriptionListDescription>
-                  </DescriptionListGroup>
-                ) : null}
+                <DescriptionListGroup>
+                  <DescriptionListTerm>{t('State')}</DescriptionListTerm>
+                  <DescriptionListDescription>{state}</DescriptionListDescription>
+                </DescriptionListGroup>
                 {isAnnouncement ? (
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Scope')}</DescriptionListTerm>

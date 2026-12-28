@@ -9,21 +9,6 @@ import {
 
 import { type CelFilter, cel } from '../../api/cel';
 
-/**
- * Event-driven notification kinds. The inbox query no longer restricts kinds
- * (announcement copies arrive as normal rows); the detail modal still keys
- * its State row off these.
- */
-export const INBOX_NOTIFICATION_KINDS = [
-  NotificationKind.EVENT,
-  NotificationKind.QUOTA,
-  NotificationKind.BILLING,
-] as const;
-
-/** True for the event-driven kinds that appear in a user's inbox. */
-export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
-  kind !== undefined && (INBOX_NOTIFICATION_KINDS as readonly NotificationKind[]).includes(kind);
-
 /** Newest first: the shared order for every notifications list query. */
 export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 
@@ -80,9 +65,10 @@ export const myRowsListFilter = (username: string): CelFilter<Notification> | un
   cel<Notification>((filter) => filter.field('spec.recipientId').equals(username));
 
 /**
- * The unread rows among the rows an active filter selects: the mark-all flow
- * marks exactly what the inbox shows. Without a filter this is every unread
- * row of the caller.
+ * The unread rows among the rows an active filter selects. The mark-all flow
+ * composes this with the inbox's search and severity criteria — never the
+ * tab's state clause — so "Mark all as read" targets unread rows on the Read
+ * tab too. Without a filter this is every unread row of the caller.
  */
 export const unreadInboxFilter = (
   activeFilter?: CelFilter<Notification>,

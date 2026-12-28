@@ -60,6 +60,8 @@ import SeverityLabel from './SeverityLabel';
 import { useMarkAllAsRead } from './useMarkAllAsRead';
 import { useNotificationRowActions } from './useNotificationRowActions';
 
+import './InboxTable.css';
+
 type SeverityFilterValue = 'info' | 'warning' | 'critical';
 const SEVERITY_PARAM = 'severity';
 const isSeverityFilterValue = (value: string): value is SeverityFilterValue =>
@@ -138,17 +140,25 @@ const InboxTable = () => {
   const stateFilter = isStateFilterValue(stateParam) ? [STATE_FILTER_TO_ENUM[stateParam]] : [];
   // The inbox lists only the caller's own rows: the server's List scope also
   // shows master announcements to the admins who manage them, and no kinds
-  // restriction applies — announcement copies are normal inbox rows.
-  const filter: CelFilter<Notification> | undefined = cel<Notification>((builder) =>
-    builder.and(
-      myRowsListFilter(username),
-      notificationsListFilter({
-        severity: severityFilter,
-        state: stateFilter,
-        search,
-      }),
-    ),
-  );
+  // restriction applies — announcement copies are normal inbox rows. The
+  // state clause carries the active Read/Unread tab.
+  const rowsFilter = (state: NotificationState[]): CelFilter<Notification> | undefined =>
+    cel<Notification>((builder) =>
+      builder.and(
+        myRowsListFilter(username),
+        notificationsListFilter({
+          severity: severityFilter,
+          state,
+          search,
+        }),
+      ),
+    );
+  const filter = rowsFilter(stateFilter);
+  // "Mark all as read" always targets unread rows regardless of the active
+  // Read/Unread tab: the tab's state clause never enters the criteria, and
+  // useMarkAllAsRead ANDs spec.state == UNREAD back in — so the button stays
+  // enabled whenever unread rows match the search and severity filters.
+  const markAllFilter = rowsFilter([]);
 
   const { page, limit, setPage, setLimit, offset } = usePaginationParams();
   const {
@@ -175,7 +185,7 @@ const InboxTable = () => {
     open: openMarkAll,
     close: closeMarkAll,
     confirm: markAllAsRead,
-  } = useMarkAllAsRead(filter);
+  } = useMarkAllAsRead(markAllFilter);
 
   const isFiltered = Boolean(search || severityParamFilter.length || stateParam);
   const showEmptyState = !isLoading && !error && rows.length === 0;
@@ -287,7 +297,12 @@ const InboxTable = () => {
           {showEmptyState ? (
             emptyState
           ) : (
-            <Table aria-label={t('Notifications')} variant="compact" borders>
+            <Table
+              aria-label={t('Notifications')}
+              variant="compact"
+              borders
+              className="inbox-table"
+            >
               <Thead>
                 <Tr>
                   <Th>{t('Severity')}</Th>
@@ -313,6 +328,7 @@ const InboxTable = () => {
                           gap={{ default: 'gapSm' }}
                         >
                           <Button
+                            className="inbox-table__wrapped"
                             variant="link"
                             isInline
                             onClick={() => setDetailTarget(notification)}
@@ -333,7 +349,9 @@ const InboxTable = () => {
                           ) : null}
                         </Flex>
                       </Td>
-                      <Td dataLabel={t('Source')}>{spec?.source || '—'}</Td>
+                      <Td dataLabel={t('Source')}>
+                        <span className="inbox-table__wrapped">{spec?.source || '—'}</span>
+                      </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />
                       </Td>

@@ -24,6 +24,7 @@ const makeNotification = (
   kind: NotificationKind,
   state: NotificationState,
   title: string,
+  recipientId = kind === NotificationKind.ANNOUNCEMENT ? '' : 'user-1',
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -37,7 +38,7 @@ const makeNotification = (
       severity: NotificationSeverity.WARNING,
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
-      recipientId: kind === NotificationKind.ANNOUNCEMENT ? '' : 'user-1',
+      recipientId,
       scope:
         kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
@@ -101,6 +102,23 @@ describe('NotificationDetailModal', () => {
     expect(screen.getByText('Planned maintenance description')).toBeInTheDocument();
     expect(screen.getByText('Announcement')).toBeInTheDocument();
     expect(screen.getByText('Tenant')).toBeInTheDocument();
+  });
+
+  it('shows the read state row for an announcement copy', () => {
+    renderModal(
+      makeNotification(
+        'notif-announcement-2',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.READ,
+        'Planned maintenance',
+        'user-1',
+      ),
+    );
+
+    // The kebab marks announcement copies read and unread like any other
+    // row; the modal's State row agrees instead of hiding it.
+    expect(screen.getByText('State')).toBeInTheDocument();
+    expect(screen.getByText('Read')).toBeInTheDocument();
   });
 
   it('navigates to the related resource from the Open link', async () => {

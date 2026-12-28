@@ -1,0 +1,20 @@
+/*
+ * Titles and sources wrap, never truncate (OSAC-7722): prose wraps at the
+ * cell edge, an unbroken token breaks anywhere instead of stretching the
+ * table sideways, and the row height stays capped — overflow scrolls, so
+ * the tail of a title is never clipped away.
+ */
+.inbox-table td[data-label='Title'],
+.inbox-table td[data-label='Source'] {
+  overflow-wrap: anywhere;
+}
+
+.inbox-table__wrapped {
+  max-height: 6lh;
+  overflow: auto;
+}
+
+/* A raw text node cannot carry a height cap; the source span becomes a block. */
+.inbox-table td[data-label='Source'] .inbox-table__wrapped {
+  display: block;
+}

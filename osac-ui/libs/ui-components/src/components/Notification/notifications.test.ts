@@ -25,7 +25,6 @@ import {
 } from '@osac/types';
 
 import {
-  INBOX_NOTIFICATION_KINDS,
   myRowsListFilter,
   notificationResourcePath,
   notificationsListFilter,
@@ -227,15 +226,6 @@ describe('unreadInboxFilter', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.total).toBe(5);
-  });
-
-  it('keeps the inbox kind constants for dismiss rules only', () => {
-    expect(INBOX_NOTIFICATION_KINDS).toEqual([
-      NotificationKind.EVENT,
-      NotificationKind.QUOTA,
-      NotificationKind.BILLING,
-    ]);
-    expect(INBOX_NOTIFICATION_KINDS).not.toContain(NotificationKind.ANNOUNCEMENT);
   });
 });
 

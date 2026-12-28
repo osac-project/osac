@@ -78,4 +78,22 @@ describe('UserDataDetailValue', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /user data/i })).not.toBeInTheDocument();
   });
+
+  it('shows Configured for an empty protected Secret reference', () => {
+    const { container } = renderWithProviders(
+      <UserDataDetailValue
+        userData={create(UserDataSourceSchema, {
+          source: {
+            case: 'secret',
+            value: create(SecretLocalReferenceSchema, {}),
+          },
+        })}
+        emptyValue="—"
+      />,
+    );
+
+    expect(screen.getByText('Configured')).toBeInTheDocument();
+    expect(container.textContent).toBe('Configured');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
 });

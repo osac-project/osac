@@ -18,6 +18,9 @@ const UserDataDetailValue = ({ userData, emptyValue }: UserDataDetailValueProps)
   const source = userData?.source;
   if (source?.case === 'secret' && source.value) {
     const secretLabel = source.value.name;
+    if (!source.value.id && !secretLabel) {
+      return t('Configured');
+    }
 
     return source.value.id ? (
       <ResourceLink basePath="/secrets" id={source.value.id} name={secretLabel} />

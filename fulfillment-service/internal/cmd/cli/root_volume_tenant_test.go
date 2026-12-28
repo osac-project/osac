@@ -11,7 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 specific language governing permissions and limitations under the License.
 */
 
-package volumes_test
+package cli_test
 
 import (
 	"context"
@@ -102,14 +102,14 @@ var _ = Describe("volumes effective tenant", func() {
 			By("saving CLI settings with the requested tenant")
 			_, ctx, configDir := saveVolumeSettings(savedTenant, address)
 
-			By("running volumes list with the effective tenant")
+			By("running get volumes with the effective tenant")
 			root, err := cli.Root()
 			Expect(err).NotTo(HaveOccurred())
 			root.SetOut(io.Discard)
 			root.SetErr(io.Discard)
 			cliArgs := []string{"--config", configDir, "--cache", GinkgoT().TempDir()}
 			cliArgs = append(cliArgs, args...)
-			cliArgs = append(cliArgs, "volumes", "list")
+			cliArgs = append(cliArgs, "get", "volumes")
 			root.SetArgs(cliArgs)
 			Expect(root.ExecuteContext(ctx)).To(Succeed())
 
@@ -147,10 +147,7 @@ var _ = Describe("volumes effective tenant", func() {
 			"--config", configDir,
 			"--cache", GinkgoT().TempDir(),
 			"--tenant", "tenant-command-line",
-			"volumes", "create",
-			"--name", "tenant-volume",
-			"--storage-tier", "gold",
-			"--size-gib", "1",
+			"create", "-f", writeVolumeManifest("tenant-volume"),
 		})
 		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
@@ -162,7 +159,10 @@ var _ = Describe("volumes effective tenant", func() {
 
 		By("starting a server that records the volume lookup filter")
 		volumes, address := startVolumesServer()
-		volumes.items = []*publicv1.Volume{publicv1.Volume_builder{Id: "volume-id"}.Build()}
+		volumes.items = []*publicv1.Volume{publicv1.Volume_builder{
+			Id:       "volume-id",
+			Metadata: publicv1.Metadata_builder{Name: "tenant-volume"}.Build(),
+		}.Build()}
 
 		By("saving CLI settings with a saved tenant")
 		_, ctx, configDir := saveVolumeSettings("tenant-settings", address)
@@ -176,12 +176,12 @@ var _ = Describe("volumes effective tenant", func() {
 			"--config", configDir,
 			"--cache", GinkgoT().TempDir(),
 			"--tenant", "tenant-command-line",
-			"volumes", "get", "tenant-volume",
+			"get", "volume", "tenant-volume",
 		})
 		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
 		Expect(volumes.filter).To(Equal(
-			`(this.id == "tenant-volume" || this.metadata.name == "tenant-volume") && this.metadata.tenant == "tenant-command-line"`,
+			`this.metadata.tenant == "tenant-command-line" && (this.id in ["tenant-volume"] || this.metadata.name in ["tenant-volume"])`,
 		))
 	})
 
@@ -190,7 +190,10 @@ var _ = Describe("volumes effective tenant", func() {
 
 		By("starting a server that records the volume lookup and delete request")
 		volumes, address := startVolumesServer()
-		volumes.items = []*publicv1.Volume{publicv1.Volume_builder{Id: "volume-id"}.Build()}
+		volumes.items = []*publicv1.Volume{publicv1.Volume_builder{
+			Id:       "volume-id",
+			Metadata: publicv1.Metadata_builder{Name: "tenant-volume"}.Build(),
+		}.Build()}
 
 		By("saving CLI settings with a saved tenant")
 		_, ctx, configDir := saveVolumeSettings("tenant-settings", address)
@@ -204,12 +207,12 @@ var _ = Describe("volumes effective tenant", func() {
 			"--config", configDir,
 			"--cache", GinkgoT().TempDir(),
 			"--tenant", "tenant-command-line",
-			"volumes", "delete", "tenant-volume",
+			"delete", "volume", "tenant-volume",
 		})
 		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
 		Expect(volumes.filter).To(Equal(
-			`(this.id == "tenant-volume" || this.metadata.name == "tenant-volume") && this.metadata.tenant == "tenant-command-line"`,
+			`this.metadata.tenant == "tenant-command-line" && (this.id in ["tenant-volume"] || this.metadata.name in ["tenant-volume"])`,
 		))
 		Expect(volumes.deleteCalled).To(BeTrue())
 		Expect(volumes.deletedID).To(Equal("volume-id"))
@@ -233,13 +236,12 @@ var _ = Describe("volumes effective tenant", func() {
 			"--config", configDir,
 			"--cache", GinkgoT().TempDir(),
 			"--tenant", "tenant-command-line",
-			"volumes", "delete", "tenant-volume",
+			"delete", "volume", "tenant-volume",
 		})
-		err = root.ExecuteContext(ctx)
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
 		Expect(volumes.filter).To(Equal(
-			`(this.id == "tenant-volume" || this.metadata.name == "tenant-volume") && this.metadata.tenant == "tenant-command-line"`,
+			`this.metadata.tenant == "tenant-command-line" && (this.id in ["tenant-volume"] || this.metadata.name in ["tenant-volume"])`,
 		))
 		Expect(volumes.deleteCalled).To(BeFalse())
 	})
@@ -262,12 +264,12 @@ var _ = Describe("volumes effective tenant", func() {
 			"--config", configDir,
 			"--cache", GinkgoT().TempDir(),
 			"--tenant", "tenant-command-line",
-			"volumes", "list",
+			"get", "volumes",
 			"--project", "team-a",
 		})
 		Expect(root.ExecuteContext(ctx)).To(Succeed())
 
-		expected := `this.metadata.tenant == "tenant-command-line" && this.metadata.project == "team-a"`
+		expected := `this.metadata.project == "team-a" && (this.metadata.tenant == "tenant-command-line")`
 		Expect(volumes.filter).To(Equal(expected))
 	})
 })

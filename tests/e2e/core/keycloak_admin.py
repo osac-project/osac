@@ -161,16 +161,31 @@ def ensure_realm_user(*, keycloak_url: str, admin_token: str, username: str, ema
 
 
 def set_user_password(*, keycloak_url: str, admin_token: str, user_id: str, password: str) -> None:
-    """Set a non-temporary password so ROPC login works on a clean hub."""
-    status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url,
-        admin_token=admin_token,
-        method="PUT",
-        path=f"/users/{user_id}/reset-password",
-        data={"type": "password", "value": password, "temporary": False},
-    )
-    if status not in (200, 204):
-        raise RuntimeError(f"Failed to set password for user '{user_id}': status={status} body={body.decode()}")
+    """Set a non-temporary password so ROPC login works on a clean hub.
+
+    Keycloak intermittently answers 500 "unknown_error" when concurrent
+    idempotent writes hit one user (live-verified: twelve parallel xdist
+    fixture setups racing reset-password on the same user). 5xx gets a
+    bounded retry with backoff; 4xx fails immediately — it is a real
+    contract violation, not transient load.
+    """
+    last_error: str | None = None
+    for attempt in range(4):
+        if attempt:
+            time.sleep(2 * attempt)
+        status, body = keycloak_admin_request(
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            method="PUT",
+            path=f"/users/{user_id}/reset-password",
+            data={"type": "password", "value": password, "temporary": False},
+        )
+        if status in (200, 204):
+            return
+        if status < 500:
+            raise RuntimeError(f"Failed to set password for user '{user_id}': status={status} body={body.decode()}")
+        last_error = f"status={status} body={body.decode()}"
+    raise RuntimeError(f"Failed to set password for user '{user_id}' after 4 attempts: {last_error}")
 
 
 def delete_user_by_username(*, keycloak_url: str, admin_token: str, username: str) -> None:

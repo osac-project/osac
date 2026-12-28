@@ -25,4 +25,4 @@ uv run pytest -n 0 tests/e2e/bmaas/nico/test_installation.py
 OSAC_NICO_DISPOSABLE=true uv run pytest -n 0 tests/e2e/bmaas/nico/test_tenant_workflow.py
 ```
 
-The second command requires two healthy hosts, a working Tray API, and the prepared Flat VPC. Run it only where both hosts may be reinstalled. Record the candidate build, site versions, image, power readings, guest result, and resource cleanup with the qualification report.
+The second command requires two healthy hosts, a working Tray API, and the prepared Flat VPC. Run it only where both hosts may be reinstalled. Record the candidate build, site versions, image, power readings, guest result, and resource cleanup with the [qualification report](qualification.md).

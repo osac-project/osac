@@ -514,14 +514,13 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(decision.SubjectTenants).To(ContainElement("acme-corp"))
 			})
 
-			It("Allows client tenant listing without granting tenant management", func(ctx context.Context) {
-				authContext := &AuthContext{
-					Username:   "john.doe",
-					AuthMethod: "jwt",
-					Issuer:     testRoleIssuer, TokenSubject: "unbound",
+			It("Allows tenant-user direct reads without granting tenant management", func(ctx context.Context) {
+				authContext := testRoleIdentity(&AuthContext{
+					Username:     "john.doe",
+					AuthMethod:   "jwt",
 					Organization: []any{"acme-corp"},
-					RealmAccess:  map[string]any{"roles": []any{"user"}},
-				}
+					RealmAccess:  map[string]any{"roles": []any{"tenant-user"}},
+				}, []any{"tenant-user"})
 
 				listDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/List")
 				Expect(err).ToNot(HaveOccurred())
@@ -531,7 +530,32 @@ var _ = Describe("Role authorization evaluator", func() {
 
 				getDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/Get")
 				Expect(err).ToNot(HaveOccurred())
-				Expect(getDecision.Allowed).To(BeFalse())
+				Expect(getDecision.Allowed).To(BeTrue())
+				Expect(getDecision.SubjectTenants).To(ConsistOf("acme-corp"))
+				Expect(getDecision.CloudProviderAdmin).To(BeFalse())
+
+				updateDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/Update")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updateDecision.Allowed).To(BeFalse())
+			})
+
+			It("Allows tenant-admin direct reads without granting tenant management", func(ctx context.Context) {
+				authContext := testRoleIdentity(&AuthContext{
+					Username:     "tenant-admin",
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": []any{"tenant-admin"}},
+				}, []any{"tenant-admin"})
+
+				getDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/Get")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(getDecision.Allowed).To(BeTrue())
+				Expect(getDecision.SubjectTenants).To(ConsistOf("acme-corp"))
+				Expect(getDecision.CloudProviderAdmin).To(BeFalse())
+
+				updateDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/Update")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updateDecision.Allowed).To(BeFalse())
 			})
 
 			It("Makes authorization decision for user accessing different organization", func(ctx context.Context) {

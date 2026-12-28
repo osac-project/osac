@@ -9,11 +9,16 @@ aapOperator:
   enabled: true
 lvms:
   enabled: true
-  # Standard CI exposes sdb; the Netris SNO guest exposes vdb.
+  # Select the dedicated data disk by the stable libvirt serial that
+  # cluster-tool stamps on overlay index 1 (OSAC-8349). Do not fall back to
+  # /dev/sdb or /dev/vdb: Linux can swap those letters so the OS disk matches.
+  # SNO clones use virtio-scsi, which udev names as scsi-0QEMU_QEMU_HARDDISK_<serial>.
   deviceSelector:
-    optionalPaths:
-      - /dev/sdb
-      - /dev/vdb
+    paths:
+      - /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_osac-lvms-data
+    # Clear the chart-default optionalPaths sample so Helm deep-merge cannot
+    # reintroduce a drive-letter / sample-disk fallback.
+    optionalPaths: []
 metallb:
   enabled: false
 cnv:

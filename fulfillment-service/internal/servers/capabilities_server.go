@@ -28,6 +28,7 @@ type CapabilitiesServerBuilder struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
+	provisioningEnabled      bool
 }
 
 // Make sure that we implement the interface:
@@ -40,6 +41,7 @@ type CapabilitiesServer struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
+	networking               *networkingCapabilities
 }
 
 // NewCapabilitiesServer creates a builder that can the be used to configure and create a new capabilities server.
@@ -56,6 +58,13 @@ func (b *CapabilitiesServerBuilder) SetLogger(value *slog.Logger) *CapabilitiesS
 // SetServiceFlags sets the services advertised by the server.
 func (b *CapabilitiesServerBuilder) SetServiceFlags(value *services.Flags) *CapabilitiesServerBuilder {
 	b.serviceFlags = value
+	return b
+}
+
+// SetNetworkingProvisioningEnabled sets the value of global.networking.provisioningEnabled. Without provider networking
+// the server reports no networking capabilities.
+func (b *CapabilitiesServerBuilder) SetNetworkingProvisioningEnabled(value bool) *CapabilitiesServerBuilder {
+	b.provisioningEnabled = value
 	return b
 }
 
@@ -78,11 +87,17 @@ func (b *CapabilitiesServerBuilder) Build() (result *CapabilitiesServer, err err
 	slices.Sort(authnTrustedTokenIssuers)
 	authnTrustedTokenIssuers = slices.Compact(authnTrustedTokenIssuers)
 
+	networking, err := newNetworkingCapabilities(b.logger, b.provisioningEnabled)
+	if err != nil {
+		return
+	}
+
 	// Create and populate the object:
 	result = &CapabilitiesServer{
 		logger:                   b.logger,
 		authnTrustedTokenIssuers: authnTrustedTokenIssuers,
 		serviceFlags:             b.serviceFlags,
+		networking:               networking,
 	}
 	return
 }
@@ -95,6 +110,9 @@ func (s *CapabilitiesServer) Get(ctx context.Context,
 			TrustedTokenIssuers: s.authnTrustedTokenIssuers,
 		},
 		EnabledServices: enabledPublicServiceTiers(s.serviceFlags),
+		Networking: publicv1.NetworkingCapabilities_builder{
+			SecondaryInterfaces: s.networking.secondaryInterfaces(ctx),
+		}.Build(),
 	}.Build()
 	return response, nil
 }

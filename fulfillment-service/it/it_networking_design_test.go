@@ -1381,6 +1381,22 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 				BeNil(), "networking_provisioning_enabled is a private field")
 		})
 
+	It("reports no secondary interfaces in both capabilities without a secondary Kubernetes Manager",
+		func(ctx context.Context) {
+			Expect(ndSingletonNetworkClass(ctx, c).GetSecondaryK8SManager()).To(BeEmpty())
+
+			response, err := c.capabilities.Get(ctx, privatev1.CapabilitiesGetRequest_builder{}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.HasNetworking()).To(BeTrue())
+			Expect(response.GetNetworking().GetSecondaryInterfaces()).To(BeFalse())
+
+			publicResponse, err := publicv1.NewCapabilitiesClient(tool.ExternalView().AnonymousConn()).Get(ctx,
+				publicv1.CapabilitiesGetRequest_builder{}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicResponse.HasNetworking()).To(BeTrue())
+			Expect(publicResponse.GetNetworking().GetSecondaryInterfaces()).To(BeFalse())
+		})
+
 	It("TC-DISABLED-01 rejects an ExternalIP create with FAILED_PRECONDITION and stores nothing",
 		func(ctx context.Context) {
 			ndSkipIfProviderNetworkingEnabled(ctx, "TC-DISABLED-01")

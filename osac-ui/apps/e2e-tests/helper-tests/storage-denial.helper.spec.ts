@@ -2,6 +2,9 @@ import { expect, test } from '@playwright/test';
 
 import { assertStorageAccessDenied } from '../src/vmaas/storage/storage_denial';
 
+// Unit coverage for the cross-tenant denial checker used by the TC-UI-05
+// isolation test. These run without a deployment; the deployed journey only
+// reuses the same helper against real Connect responses.
 test('requires a Connect denial without foreign VM or volume data', () => {
   const foreign = ['other-vm-id', 'other-vm-name', 'other-volume-id'];
   const requestedId = foreign[0];
@@ -39,6 +42,9 @@ test('requires a Connect denial without foreign VM or volume data', () => {
   }
 });
 
+// Addresses the review finding that a denial reduced to its status and code
+// can still leak foreign data through nested fields: the checker must reject
+// any body containing a foreign identifier, not just ones with an `object`.
 test('checks the entire denied Volume response for foreign identifiers', () => {
   const foreign = ['other-vm-id', 'other-vm-name', 'other-volume-id', 'other-volume-id-2'];
   const requestedId = 'other-volume-id';

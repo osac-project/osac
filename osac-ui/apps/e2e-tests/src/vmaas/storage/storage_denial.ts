@@ -1,4 +1,14 @@
-/** Check a cross-tenant Connect error without exposing its response contents. */
+/**
+ * Assert that a cross-tenant Connect response is a safe denial (OSAC-9313).
+ *
+ * Safe means HTTP 403 `permission_denied` or HTTP 404 `not_found`: the body
+ * must be a Connect error object, it must not carry an `object` payload, and
+ * no foreign identifier may appear anywhere in it. A 404 message may echo the
+ * identifier the caller itself supplied — `requestedId` must be one of the
+ * `foreignIdentifiers` — because a not-found reply repeats what was asked
+ * for and nothing more. Anything else fails, including bodies that cannot be
+ * parsed at all.
+ */
 export const assertStorageAccessDenied = (
   status: number,
   body: string,

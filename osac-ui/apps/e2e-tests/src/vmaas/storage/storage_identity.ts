@@ -1,3 +1,18 @@
+/**
+ * Keycloak identity provisioning for the storage suite's tenant users.
+ *
+ * OSAC's Users API does not create Keycloak accounts: it writes the OSAC
+ * record only, and the user reconciler links an account that already exists.
+ * A regular tenant member therefore has to be made the way OSAC makes its own
+ * users — a Keycloak user in the osac realm with a password, added as a
+ * member of the Keycloak organization named after the tenant. Logging in once
+ * then creates the OSAC user record just in time, as for any tenant member.
+ *
+ * Every operation goes through the master-realm admin-cli credentials (see
+ * storage_env.ts for where they come from) and verifies the run-owned tenant
+ * before acting, so this class can never touch another run's identities.
+ */
+
 import { type APIRequestContext, type APIResponse, expect, request } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 

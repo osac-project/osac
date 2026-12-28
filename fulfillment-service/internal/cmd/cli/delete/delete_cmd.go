@@ -133,6 +133,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Find all objects matching the provided references:
 	refs := args[1:]
+	// Preserve the former Volume delete command's nonzero exit for an explicitly empty name or ID.
 	if publicVolume && slices.Contains(refs, "") {
 		return fmt.Errorf("volume name or ID must not be empty")
 	}
@@ -141,8 +142,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Validate that each reference has exactly one match. If any resolution fails or is ambiguous we stop and show
-	// the error without deleting anything.
+	// Require exactly one match per reference before issuing any delete.
+	// Public volumes retain the former Volume delete command's nonzero exit
+	// for missing or ambiguous references. Other resources print a diagnostic and exit successfully.
 	objects := make([]proto.Message, 0, len(refs))
 	for _, ref := range refs {
 		matches := matches[ref]

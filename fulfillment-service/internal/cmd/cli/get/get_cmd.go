@@ -190,6 +190,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	// Get the objects:
 	keys := args[1:]
 	publicVolume := c.objectHelper.FullName() == lookup.PublicVolumeType
+	// Preserve the former Volume get command's nonzero exit for an explicitly
+	// empty name or ID. With no references, the shared get command lists volumes.
 	if publicVolume && slices.Contains(keys, "") {
 		return fmt.Errorf("volume name or ID must not be empty")
 	}

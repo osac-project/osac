@@ -188,7 +188,7 @@ operator:
   enabled: true
   image:
     repository: ghcr.io/osac-project/osac-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-207d3ea
     pullPolicy: IfNotPresent
   replicaCount: 1
   # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
@@ -338,7 +338,7 @@ service:
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+      tag: sha-207d3ea
       pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -488,7 +488,7 @@ aap:
       redisImageVersion: ""
   bootstrap:
     enabled: true
-    image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    image: ghcr.io/osac-project/osac-aap:sha-207d3ea
     backoffLimit: 15
     # The bootstrap job is a post-upgrade hook, so it runs on every upgrade.
     # Skip it when the inputs the last successful run applied are unchanged
@@ -506,9 +506,9 @@ aap:
     secret: "config-as-code-ig"
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
-    eeImage: ""
-    projectGitUri: ""
-    projectGitBranch: ""
+    eeImage: ghcr.io/osac-project/osac-aap:sha-207d3ea
+    projectGitUri: https://github.com/osac-project/osac
+    projectGitBranch: 207d3eac3820e0c97bee59e5c7d05356be60a8b0
     projectArchiveUri: ""
     # Override with the internal API Route when AAP runs on a separate cluster.
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
@@ -519,8 +519,8 @@ aap:
   # Those jobs fail while a version they need is empty.
   csiCharts:
     driver:
-      ref: oci://ghcr.io/osac-project/charts/csi-driver
-      version: ""
+      ref: "oci://ghcr.io/osac-project/charts/csi-driver"
+      version: "0.6.0-nightly.20261228.207d3ea.227.1"
       # Optional image override for the hub VMaaS install (csi_driver_install).
       # An empty field keeps the image the release already has (the chart's own
       # on a first install); clearing an override does not restore the chart's.
@@ -529,8 +529,8 @@ aap:
         tag: ""
         pullPolicy: ""
     backends:
-      ref: oci://ghcr.io/osac-project/charts/csi-backends
-      version: ""
+      ref: "oci://ghcr.io/osac-project/charts/csi-backends"
+      version: "0.6.0-nightly.20261228.207d3ea.227.1"
   instanceGroups:
     clusterFulfillment:
       enabled: false
@@ -597,7 +597,7 @@ ui:
   log:
     level: info
   images:
-    ui: ghcr.io/osac-project/osac-ui:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    ui: ghcr.io/osac-project/osac-ui:sha-207d3ea
     pullPolicy: auto
 
 # --- Metering ---
@@ -608,7 +608,7 @@ ui:
 metering:
   image:
     repository: ghcr.io/osac-project/metering-service
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-207d3ea
     pullPolicy: Always
   # Outside systems that read every tenant's heartbeat topics with their own
   # credentials. Each entry names one reader and no tenant; the reader name is
@@ -642,7 +642,7 @@ bmfCrds: {}
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-207d3ea
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:

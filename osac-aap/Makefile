@@ -4,7 +4,7 @@
 .PHONY: test test-unit test-integration _run-integration lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
 
 # Task and Python coverage of the network manager roles (netris, cudn_evpn,
-# openperouter_evpn).
+# k8s_only, openperouter_evpn).
 # `make test` measures it on every run and fails on a gap; see
 # docs/INTEGRATION-TESTING.md and tests/coverage/role_coverage.py.
 ROLE_COVERAGE_DIR ?= $(CURDIR)/tests/coverage/.runs

@@ -23,7 +23,9 @@
   ansible.builtin.slurp:
     src: "{{ sft.root }}/proxy-port"
   register: _ce_proxy_port
-  until: _ce_proxy_port is succeeded
+  until:
+    - _ce_proxy_port is succeeded
+    - (_ce_proxy_port.content | default('') | b64decode | trim) is match('^[0-9]+$')
   retries: 30
   delay: 1
 

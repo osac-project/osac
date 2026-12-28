@@ -519,6 +519,26 @@ def check_share_release() -> None:
         f"missing: {sorted(expected - rendered)}"
     )
 
+    # The CaaS DNS guard must also stay out of the share release when a
+    # suite profile enables the cluster-fulfillment instance group: the
+    # bmaas overlay carries clusterFulfillment.enabled=true into the
+    # share command's layering, and the guard validates against the
+    # in-vcluster fulfillment API and ConfigMap — both unreachable from
+    # the outer cluster's osac-kafka namespace (live-verified: the
+    # guard rendered in the share release and failed the reconcile).
+    bmaas_share = render_share(
+        "--set", "aap.instanceGroups.clusterFulfillment.enabled=true",
+    )
+    guard_names = {
+        doc["metadata"]["name"]
+        for doc in bmaas_share
+        if "caas-dns-guard" in doc.get("metadata", {}).get("name", "")
+    }
+    assert not guard_names, (
+        "the CaaS DNS guard must not render in the share release even with clusterFulfillment enabled: "
+        f"{guard_names}"
+    )
+
     # The reconcile Job runs on the outer OpenShift cluster: a pinned
     # runAsUser/fsGroup outside the namespace's pre-allocated UID range
     # makes the SCC refuse the pod outright (live-verified: the Job sat

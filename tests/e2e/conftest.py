@@ -579,14 +579,40 @@ def _test_tenant_name(slot: str) -> str:
     return override or f"e2e-{uuid.uuid4().hex[:8]}"
 
 
-@pytest.fixture(scope="session")
-def tenant_a() -> str:
-    return _test_tenant_name("a")
+# The suite's tenant names, generated once per pytest run on the
+# controller and handed to every xdist worker through workerinput: a
+# session-scoped fixture is per-WORKER in xdist, so generating inside
+# the fixture gave every worker its own pair (live-verified: three
+# pairs per lab per attempt, org-sync races and unreconciled users).
+_e2e_test_tenants: tuple[str, str] | None = None
+
+
+def _test_tenants(config: pytest.Config) -> tuple[str, str]:
+    global _e2e_test_tenants
+    if hasattr(config, "workerinput"):
+        # xdist worker: the controller generated the pair in
+        # pytest_configure_node.
+        a, b = config.workerinput["e2e_test_tenants"]
+        return a, b
+    if _e2e_test_tenants is None:
+        _e2e_test_tenants = (_test_tenant_name("a"), _test_tenant_name("b"))
+    return _e2e_test_tenants
+
+
+def pytest_configure_node(node) -> None:
+    """Hand the controller-generated tenant pair to one xdist worker."""
+    _ = _test_tenants(node.config)
+    node.workerinput["e2e_test_tenants"] = list(_e2e_test_tenants)
 
 
 @pytest.fixture(scope="session")
-def tenant_b() -> str:
-    return _test_tenant_name("b")
+def tenant_a(request: pytest.FixtureRequest) -> str:
+    return _test_tenants(request.config)[0]
+
+
+@pytest.fixture(scope="session")
+def tenant_b(request: pytest.FixtureRequest) -> str:
+    return _test_tenants(request.config)[1]
 
 
 def _tenant_user(tenant: str, role: str) -> str:

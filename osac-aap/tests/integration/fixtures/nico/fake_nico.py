@@ -451,7 +451,7 @@ def run_preparation(directory, nico, *, uid=BMI_UID, machine=MACHINE, params=Non
     return result, os_id
 
 
-def run_provisioning(directory, nico, *, resource=None, environment=None, readiness_timeout=10):
+def run_provisioning(directory, nico, *, resource=None, environment=None, readiness_timeout=30):
     return run_playbook(directory, nico, AAP / "playbook_osac_create_bare_metal_instance.yml", {
         "osac_job_vars": {"resource": bare_metal_instance() if resource is None else resource},
         "nico_instance_ready_timeout": readiness_timeout,

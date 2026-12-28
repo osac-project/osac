@@ -125,6 +125,7 @@ const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../e2e-t
 const genericDir = path.join(e2eDir, 'generic');
 const vmaasDir = path.join(e2eDir, 'vmaas');
 const networkingDir = path.join(e2eDir, 'networking');
+const secretsDir = path.join(e2eDir, 'secrets');
 const preResourceBaseCreateTestMatch =
   /create\.(instance_type|disk_images|storage_tier|tenant)\.spec\.ts/;
 const preResourceCatalogCreateTestMatch = /create\.catalog\.spec\.ts/;
@@ -486,6 +487,24 @@ export default defineConfig({
       name: 'subnet-delete',
       testDir: networkingDir,
       testMatch: /delete\.subnet\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+    },
+    {
+      // Secret flows. One worker keeps the journey and its teardown in order; the
+      // teardown deletes only the ids the journey recorded. Tracing and video stay
+      // off so secret data never reaches artifacts.
+      name: 'secret',
+      testDir: secretsDir,
+      testMatch: /windows_user_data\.lifecycle\.spec\.ts/,
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+      teardown: 'secret-delete',
+    },
+    {
+      name: 'secret-delete',
+      testDir: secretsDir,
+      testMatch: /delete\.secret\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
     },
   ],

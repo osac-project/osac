@@ -1009,7 +1009,7 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionFalse,
 			"Workers are still joining.", v1alpha1.ReasonWorkersJoining)
 	}
-	hcp, err := fetchHostedControlPlane(ctx, r.Client, hc)
+	hcp, err := fetchHostedControlPlane(ctx, infrastructureClient, hc)
 	if err != nil {
 		return err
 	}

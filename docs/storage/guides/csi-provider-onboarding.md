@@ -464,9 +464,8 @@ entry silently disables tenant-cluster installation of that provider.
 
 Two tasks create per-tenant StorageClasses, with different shapes:
 
-- The `csi_driver_install` role's StorageClass task creates only local
-  (LVMS) classes, and is opt-in
-  (`csi_driver_install_lvms_storage_class_enabled`). They are named
+- The `csi_driver_install` role creates a class for every dispatched tier
+  whenever the install runs — no opt-in. They are named
   `osac-<tenant>-<tier>`, labeled `osac.openshift.io/tenant` and
   `osac.openshift.io/storage-tier`, with parameters `osac.tier` and
   `tenant`.
@@ -479,9 +478,10 @@ Two tasks create per-tenant StorageClasses, with different shapes:
   the cluster's fulfillment trust configuration (see
   [Multitenancy requirements](#multitenancy-requirements)).
 
-If the backend carries vendor parameters, extend **both** tasks to copy
-them into each class, and update the LVMS task's immutable-field check
-accordingly — see [Backend parameters](#backend-parameters).
+If the backend carries vendor parameters, extend the
+`csi_driver_install` task to copy them into each class, and update its
+immutable-field check accordingly — see
+[Backend parameters](#backend-parameters).
 
 Providers whose tiers reach Tenant storage on the `vmaas` target must also
 pass the `storage_provider` gate: the dispatch refuses

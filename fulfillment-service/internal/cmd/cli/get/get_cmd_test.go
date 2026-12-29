@@ -454,6 +454,38 @@ var _ = Describe("Get command", func() {
 		Expect(stdout).To(ContainSubstring("eA=="))
 	})
 
+	It("uses backend Get for protected Secret keys omitted from a partial List", func() {
+		var listCalls atomic.Int32
+		var getIDs []string
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "p2-project", func(method string, request, response proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				listCalls.Add(1)
+				return protojson.Unmarshal([]byte(`{"items":[{"id":"visible-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"visible-secret"}}]}`), response)
+			case "/osac.public.v1.Secrets/Get":
+				idField := request.ProtoReflect().Descriptor().Fields().ByName("id")
+				id := request.ProtoReflect().Get(idField).String()
+				getIDs = append(getIDs, id)
+				switch id {
+				case "visible-secret-id":
+					return protojson.Unmarshal([]byte(`{"object":{"id":"visible-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"visible-secret"}}}`), response)
+				case "protected-secret-id":
+					return protojson.Unmarshal([]byte(`{"object":{"id":"protected-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"protected-secret"}}}`), response)
+				default:
+					return fmt.Errorf("unexpected Secret Get for %q", id)
+				}
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "visible-secret", "protected-secret-id", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listCalls.Load()).To(Equal(int32(1)))
+		Expect(getIDs).To(Equal([]string{"visible-secret-id", "protected-secret-id"}))
+		Expect(stdout).To(ContainSubstring("visible-secret-id"))
+		Expect(stdout).To(ContainSubstring("protected-secret-id"))
+	})
+
 	DescribeTable("does not render a direct Secret Get outside the selected scope",
 		func(responseTenant, responseProject string) {
 			var getCalls atomic.Int32

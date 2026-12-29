@@ -417,9 +417,15 @@ var _ = Describe("Protected Secret CLI management", Label("cli", "secrets", "are
 		_, deleteStderr, code := runAdminCLI(
 			"delete", "secret", secretID,
 		)
-		if code == 0 {
-			secretMayExist = false
-		}
 		Expect(code).To(Equal(0), "Secret Delete failed: %s", deleteStderr)
+
+		postDeleteOutput, postDeleteStderr, code := runAdminCLI(
+			"get", "secrets", secretID, "-o", "json",
+		)
+		Expect(code).NotTo(Equal(0), "admin Get succeeded after Secret Delete: %s", postDeleteOutput)
+		Expect(postDeleteOutput + postDeleteStderr).To(ContainSubstring("NotFound"))
+		Expect(postDeleteOutput + postDeleteStderr).NotTo(ContainSubstring(name))
+		Expect(postDeleteOutput + postDeleteStderr).NotTo(ContainSubstring(updatedValue))
+		secretMayExist = false
 	})
 })

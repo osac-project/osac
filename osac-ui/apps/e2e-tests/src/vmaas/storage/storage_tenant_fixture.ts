@@ -38,7 +38,12 @@ const privateTenants = '/api/fulfillment/osac.private.v1.Tenants';
 const privateUsers = '/api/fulfillment/osac.private.v1.Users';
 const publicSecrets = '/api/fulfillment/osac.public.v1.Secrets';
 const flow = 'vm-storage-fixture';
-const cleanupTimeout = 300_000;
+// Teardown waits: on a freshly deployed cluster AAP's delete jobs run cold
+// (delete-tenant-cluster-storage observed at 269 s, the whole tenant chain
+// at ~8 min), so a 5-minute budget failed a fully-working cleanup. Ten
+// minutes covers the observed cold chain with margin; warm teardowns finish
+// in ~2-3 minutes regardless.
+const cleanupTimeout = 600_000;
 
 interface SecretIdentity {
   id: string;

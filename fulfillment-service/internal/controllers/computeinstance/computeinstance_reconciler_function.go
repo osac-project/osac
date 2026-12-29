@@ -297,6 +297,9 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		_, updateErr = r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 			Object:     computeInstance,
 			UpdateMask: updateMask,
+			// Conditions are replaced as a list, even when only adding a default.
+			// Reject stale lists so reconciliation retries against fresh feedback.
+			Lock: slices.Contains(updateMask.GetPaths(), "status.conditions"),
 		}.Build())
 	}
 
@@ -483,7 +486,7 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 		handoffStatus.SetStateTransitionTime(transitionTime)
 		paths = append(paths, "status.state", "status.state_transition_time")
 	}
-	_, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+	response, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 		Object: privatev1.ComputeInstance_builder{
 			Id:       t.computeInstance.GetId(),
 			Metadata: privatev1.Metadata_builder{Version: latest.GetMetadata().GetVersion()}.Build(),
@@ -493,6 +496,7 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 		Lock:       true,
 	}.Build())
 	if err == nil {
+		t.computeInstance.GetMetadata().SetVersion(response.GetObject().GetMetadata().GetVersion())
 		t.computeInstance.GetStatus().SetState(state)
 		t.computeInstance.GetStatus().SetStateTransitionTime(transitionTime)
 	}
@@ -600,6 +604,7 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	// only the latest conditions so the outer field mask cannot resend stale
 	// registration state or Volume IDs.
 	t.computeInstance.GetStatus().SetConditions(proto.Clone(latest.GetStatus()).(*privatev1.ComputeInstanceStatus).GetConditions())
+	t.computeInstance.GetMetadata().SetVersion(latest.GetMetadata().GetVersion())
 	t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, reason, message)
 	if registrationErr != nil {

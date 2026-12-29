@@ -1213,6 +1213,45 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(volumes.createRequests).To(HaveLen(1))
 	})
 
+	It("preserves retry feedback when defaulting conditions after workload creation", func() {
+		ctx := context.Background()
+		instance := newInstance()
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumes := &registrationVolumesClient{
+			create: func(_ context.Context, req *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+				return privatev1.VolumesCreateResponse_builder{
+					Object: registrationTestVolume(req, "volume-boot", "system"),
+				}.Build(), nil
+			},
+		}
+		f, stored, _ := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+		Expect(f.run(ctx, instance)).To(Succeed())
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
+
+		// Feedback commits after the next pass reads the handoff but before it
+		// saves missing condition defaults.
+		stored.beforeUpdate = func(_ int) {
+			stored.beforeUpdate = nil
+			feedback := proto.Clone(stored.object).(*privatev1.ComputeInstance)
+			provisioned(feedback).SetReason(retryScheduledReason)
+			_, err := stored.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+				Object: feedback, Lock: true,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		runFresh := func() error {
+			return f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))
+		}
+		Expect(status.Code(runFresh())).To(Equal(codes.Aborted))
+		Expect(provisioned(stored.object).GetReason()).To(Equal(retryScheduledReason))
+
+		Expect(runFresh()).To(Succeed())
+		Expect(provisioned(stored.object).GetReason()).To(Equal(retryScheduledReason))
+		Expect(stored.object.GetStatus().GetConditions()).To(ContainElement(HaveField(
+			"Type", privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_READY)))
+	})
+
 	It("reads the parent once after the last resolution write", func() {
 		registrationTask, computeClient, _ := newWorkloadRegistrationTask()
 		readsAtResolution := -1

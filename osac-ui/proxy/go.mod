@@ -1,6 +1,6 @@
 module github.com/osac/proxy
 
-go 1.27.4
+go 1.27.5
 
 require (
 	connectrpc.com/vanguard v0.4.0
@@ -15,9 +15,9 @@ require (
 require (
 	connectrpc.com/connect v1.19.1 // indirect
 	github.com/stretchr/testify v1.11.1 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260706201446-f0a921348800 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260706201446-f0a921348800 // indirect
 )

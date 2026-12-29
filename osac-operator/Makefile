@@ -8,7 +8,7 @@ CONTAINERFILE ?= Containerfile
 ENVTEST_K8S_VERSION = 1.31.0
 
 # Go version for local make targets. Keep in sync with go.mod.
-GO_VERSION ?= 1.27.4
+GO_VERSION ?= 1.27.5
 GOTOOLCHAIN ?= go$(GO_VERSION)
 GOTOOLCHAIN_AUTO ?= $(GOTOOLCHAIN)+auto
 

@@ -36,6 +36,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 )
 
@@ -202,7 +203,8 @@ func (v *ReferenceValidator) UnaryServer(ctx context.Context, request any, info 
 	if err := validateCanonicalUpdateMask(request); err != nil {
 		return nil, err
 	}
-	if strings.HasSuffix(info.FullMethod, "/Update") && isMetadataOnlyUpdate(request) {
+	_, _, delegated := dao.DelegatedOwner(ctx)
+	if !delegated && strings.HasSuffix(info.FullMethod, "/Update") && isMetadataOnlyUpdate(request) {
 		return handler(ctx, request)
 	}
 
@@ -241,6 +243,9 @@ func (v *ReferenceValidator) validate(ctx context.Context, request any, excluded
 	}
 
 	tenant, project := extractTenantProject(message)
+	if owner, scope, ok := dao.DelegatedOwner(ctx); ok {
+		tenant, project = owner, scope
+	}
 
 	var violations []*errdetails.BadRequest_FieldViolation
 	err := v.walkMessage(ctx, message.ProtoReflect(), nil, &violations, tenant, project, excluded)
@@ -541,7 +546,14 @@ func (v *ReferenceValidator) resolveAndMutate(ctx context.Context, refMsg protor
 	if isTenantOnlyReference(refMsg.Descriptor()) && !platformScoped {
 		tenantToCheck = refTenant
 	}
-	if tenantToCheck != "" && resolved.Tenant != tenantToCheck {
+	// Even legacy ID-only and platform lookups must not import another
+	// tenant's private resource into a delegated write.
+	foreign := false
+	if tenant, project, delegated := dao.DelegatedOwner(ctx); delegated {
+		foreign = resolved.Tenant != tenant && resolved.Tenant != auth.SharedTenant ||
+			resolved.Project != "" && (resolved.Tenant != tenant || resolved.Project != project)
+	}
+	if foreign || (tenantToCheck != "" && resolved.Tenant != tenantToCheck) {
 		*violations = append(*violations, &errdetails.BadRequest_FieldViolation{
 			Field:       fieldPath,
 			Description: fmt.Sprintf("%s %q not found", shortName(fullName), identifier(id, name)),

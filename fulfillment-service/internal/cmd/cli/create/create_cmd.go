@@ -22,7 +22,6 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -56,6 +55,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/workloadcluster"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -115,7 +115,7 @@ type runnerContext struct {
 	logger   *slog.Logger
 	console  *terminal.Console
 	settings *config.Settings
-	conn     *grpc.ClientConn
+	conn     config.TenantConnection
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -134,7 +134,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Create the gRPC connection from the configuration:
 	var err error
-	c.conn, err = c.settings.Connect(ctx, cmd.Flags())
+	c.conn, err = c.settings.ConnectForTenant(ctx, cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
@@ -144,7 +144,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	helper, err := reflection.NewHelper().
 		SetLogger(c.logger).
 		SetConnection(c.conn).
-		AddPackages(c.settings.Packages()).
+		AddPackages(c.settings.PackagesForTenant(ctx)).
 		SetTenantFunc(config.TenantFromContext).
 		SetProjectFunc(config.ProjectFromContext).
 		Build()
@@ -187,6 +187,12 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 	tenant := config.TenantFromContext(ctx)
 	project := config.ProjectFromContext(ctx)
+
+	if target := config.DelegatedTenantFromContext(ctx); target != "" {
+		if err := validateDelegatedInput(helper, objects, target, project); err != nil {
+			return err
+		}
+	}
 
 	// Pre-validate all objects for project conflicts before creating any object.
 	// This prevents partial application when a conflict is detected at index > 0.
@@ -246,6 +252,23 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	return nil
+}
+
+// Reject a conflicting tenant anywhere in the batch instead of overwriting it.
+func validateDelegatedInput(helper reflection.Helper, objects []proto.Message, target, project string) error {
+	for i, obj := range objects {
+		h := helper.Lookup(string(obj.ProtoReflect().Descriptor().FullName()))
+		if h == nil || !delegation.Supported(string(h.ServiceName()), "Create") {
+			return fmt.Errorf("unsupported delegated object at index %d", i)
+		}
+		if t := h.GetTenant(obj); t != "" && t != target {
+			return fmt.Errorf("tenant at index %d conflicts with --as-tenant", i)
+		}
+		if project == "" && h.GetProject(obj) == "" {
+			return fmt.Errorf("delegated create requires a project at index %d", i)
+		}
+	}
 	return nil
 }
 

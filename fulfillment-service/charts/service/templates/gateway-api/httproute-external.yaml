@@ -58,6 +58,9 @@ spec:
       request: {{ .Values.ingress.gatewayapi.jwksRequestTimeout | quote }}
   # REST -> rest-gateway
   - matches:
+    {{- if include "fulfillment-service.delegationEnabled" . }}
+    - path: { type: PathPrefix, value: /delegated/api/fulfillment }
+    {{- end }}
     - path: { type: PathPrefix, value: /api/fulfillment }
     - path: { type: PathPrefix, value: /api/events }
     backendRefs:
@@ -83,6 +86,16 @@ spec:
       port: 8000
     timeouts:
       request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
+  {{- if include "fulfillment-service.delegationEnabled" . }}
+  # Only the delegated listener registers these service names. Never rewrite to an ordinary RPC.
+  - matches:
+    - path: { type: RegularExpression, value: '/osac\.delegated\..*' }
+    backendRefs:
+    - name: fulfillment-delegated-api
+      port: 8003
+    timeouts:
+      request: {{ .Values.ingress.gatewayapi.grpcUnaryRequestTimeout | quote }}
+  {{- end }}
   # gRPC unary/reflection/health catch-all -> grpc-server
   - matches:
     - path: { type: RegularExpression, value: '/(osac\.public\.|grpc\.(reflection|health)\.).*' }

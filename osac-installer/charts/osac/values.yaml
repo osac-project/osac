@@ -285,6 +285,14 @@ service:
   externalHostname: ""
   # [REQUIRED] Hostname for the internal API Route (e.g. fulfillment-internal-api-osac.apps.mycluster.example.com)
   internalHostname: ""
+
+  # Active with a configured provider-only group from auth.issuerUrl.
+  # Do not use a tenant-controlled group. Unaudited reads only until audit integration is installed.
+  delegation:
+    enabled: true
+    providerGroup: ""
+    clientId: osac-cli
+
   # Ingress driver for the public/internal APIs. envoy (default) deploys the
   # bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift
   # CIO-managed Gateway API and skips the bundled Envoy. gatewayapi requires

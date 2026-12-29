@@ -206,6 +206,38 @@ tests:
           path: kind
           value: HTTPRoute
 
+  - it: routes delegated gRPC on the external API only to the dedicated listener
+    set:
+      service.ingress.driver: gatewayapi
+      service.delegation.providerGroup: admins
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+    asserts:
+      - contains:
+          path: spec.rules
+          any: true
+          content:
+            matches:
+              - path: { type: RegularExpression, value: '/osac\.delegated\..*' }
+            backendRefs:
+              - name: fulfillment-delegated-api
+                port: 8003
+
+  - it: verifies the dedicated listener against its internal certificate name
+    set:
+      service.ingress.driver: gatewayapi
+      service.delegation.providerGroup: admins
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/backendtlspolicy.yaml
+    documentSelector:
+      path: spec.targetRefs[0].name
+      value: fulfillment-delegated-api
+    asserts:
+      - equal:
+          path: spec.validation.hostname
+          value: fulfillment-delegated-api.osac.svc.cluster.local
+
   - it: renders the second frontend Certificate into the gateway namespace
     set:
       service.ingress.driver: gatewayapi

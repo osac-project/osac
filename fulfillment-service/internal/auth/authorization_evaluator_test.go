@@ -32,12 +32,59 @@ import (
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
-	_ "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
 var _ = Describe("Role authorization evaluator", func() {
+	It("requires the shared editor role for delegated VM writes without granting direct account access", func() {
+		e, err := newTestEvaluator().Build()
+		Expect(err).NotTo(HaveOccurred())
+		account := &serviceaccounts.AuthorizationIdentity{ID: "support", Tenant: "tenant-a"}
+		check := func(method string, want bool) {
+			GinkgoHelper()
+			allowed, err := e.AllowsDelegatedAccount(context.Background(), account, method)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(allowed).To(Equal(want), method)
+		}
+		writes := []string{publicv1.ComputeInstances_Create_FullMethodName, publicv1.ComputeInstances_Update_FullMethodName, publicv1.ComputeInstances_Delete_FullMethodName}
+		account.Roles = append(testBoundRoles([]string{"tenant-automation", "tenant-admin"}),
+			serviceaccounts.BoundRole{Name: "compute-instance-viewer", Key: authz.RoleKey{ID: serviceaccounts.VMViewerRoleID, Tenant: SharedTenant}})
+		for _, method := range writes {
+			check(method, false)
+		}
+		account.Roles = []serviceaccounts.BoundRole{{Name: "compute-instance-editor", Key: authz.RoleKey{ID: serviceaccounts.VMEditorRoleID, Tenant: SharedTenant}}}
+		check(publicv1.ComputeInstances_Get_FullMethodName, true)
+		for _, method := range writes {
+			check(method, true)
+		}
+		check(publicv1.Clusters_Update_FullMethodName, false)
+		ordinary := &authorizationSubject{}
+		ordinary.addManagedRoles(account)
+		Expect(ordinary.roles).To(BeEmpty())
+		account.Roles[0].Key.ID = tenantAutomationRoleID
+		check(publicv1.ComputeInstances_Update_FullMethodName, false)
+	})
+
+	It("preserves ordinary user VM editor permissions", func(ctx context.Context) {
+		evaluator, err := newTestEvaluator().SetUserRoleBindings(testRoleIssuer,
+			func(context.Context, []string, string, string) (map[string][]authz.RoleKey, error) {
+				return map[string][]authz.RoleKey{
+					"tenant-a": {{ID: serviceaccounts.VMEditorRoleID, Tenant: SharedTenant}},
+				}, nil
+			}).Build()
+		Expect(err).NotTo(HaveOccurred())
+		identity := &AuthContext{
+			AuthMethod: "jwt", Username: "user", Issuer: testRoleIssuer,
+			TokenSubject: "subject", Organization: []any{"tenant-a"},
+		}
+		decision, err := evaluateAs(evaluator, ctx, identity, publicv1.ComputeInstances_Update_FullMethodName)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(decision.Allowed).To(BeTrue())
+		Expect(decision.SubjectTenants).To(ConsistOf("tenant-a"))
+	})
+
 	Describe("Build", func() {
 		It("Can be built with empty emergency service accounts", func() {
 			evaluator, err := newTestEvaluator().
@@ -581,6 +628,31 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 
 		Context("With managed service-account token", func() {
+			It("applies the support viewer role only to delegated reads", func(ctx context.Context) {
+				account := &serviceaccounts.AuthorizationIdentity{
+					ID: "d3c4e3db-95b8-481d-8b5c-963da477da12", Tenant: "tenant-a",
+					Roles: []serviceaccounts.BoundRole{{
+						Key: authz.RoleKey{ID: serviceaccounts.VMViewerRoleID, Tenant: SharedTenant}, Name: "compute-instance-viewer",
+					}},
+				}
+				account.ClientID = serviceaccounts.ClientID(account.Tenant, account.ID)
+				e, err := newTestEvaluator().SetManagedServiceAccountResolver(func(context.Context, string, string) (*serviceaccounts.AuthorizationIdentity, error) {
+					return account, nil
+				}).Build()
+				Expect(err).NotTo(HaveOccurred())
+				login := &AuthContext{
+					AuthMethod: "jwt", ManagedServiceAccountCandidate: true, ManagedServiceAccountClaimsValid: true,
+					ManagedServiceAccountClientID: account.ClientID, ManagedServiceAccountTenantClaim: account.Tenant,
+				}
+				const method = "/osac.public.v1.ComputeInstances/Get"
+				direct, err := evaluateAs(e, ctx, login, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(direct.Allowed).To(BeFalse())
+				allowed, err := e.AllowsDelegatedAccount(ctx, account, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(allowed).To(BeTrue())
+			})
+
 			It("uses current RoleBinding roles and isolates managed clients from legacy grants", func(ctx context.Context) {
 				roles := []string{"tenant-automation"}
 				resolverCalls := 0

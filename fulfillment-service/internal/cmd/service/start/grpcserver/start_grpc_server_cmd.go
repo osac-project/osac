@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,6 +53,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -113,6 +115,9 @@ func Cmd() *cobra.Command {
 	flags := command.Flags()
 	network.AddListenerFlags(flags, network.GrpcListenerName, network.DefaultGrpcAddress)
 	network.AddListenerFlags(flags, network.MetricsListenerName, network.DefaultMetricsAddress)
+	network.AddListenerFlags(flags, "delegated", "")
+	flags.String("delegated-provider-group", "", "Exact provider-controlled group in verified human tokens.")
+	flags.String("delegated-client-id", "", "Trusted interactive OAuth client for delegated workload access.")
 	database.AddFlags(flags)
 	kafka.AddFlags(flags)
 	flags.BoolVar(
@@ -328,6 +333,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("invalid --bootstrap-admin-issuer configuration: %w", err)
 	}
+	c.flags = cmd.Flags()
+	if err := c.validateDelegation(bootstrapAdminIssuer); err != nil {
+		return err
+	}
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
@@ -370,9 +379,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	logrLogger := logr.FromSlogHandler(c.logger.Handler())
 	crlog.SetLogger(logrLogger)
 	klog.SetLogger(logrLogger)
-
-	// Save the flags:
-	c.flags = cmd.Flags()
 
 	// Prepare the metrics registerer:
 	metricsRegisterer := prometheus.DefaultRegisterer
@@ -1023,8 +1029,32 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return quotaDefaultLimitScanner.Close()
 	})
 
+	var delegatedServer *grpc.Server
+	resources := delegation.Registrar{Ordinary: grpcServer}
+	// Only the delegated backend authorizes this listener. Never bootstrap a User,
+	// run ordinary authorization, or expose private services or reflection here.
+	if c.flagValue("delegated-listener-address") != "" {
+		backend := &delegation.Backend{
+			ProviderIssuer: bootstrapAdminIssuer,
+			ProviderGroup:  c.flagValue("delegated-provider-group"),
+			HumanClientID:  c.flagValue("delegated-client-id"),
+			Roles:          evaluator,
+			Billing:        billingAvailabilityInterceptor,
+			References:     referenceValidator.UnaryServer,
+		}
+		chain := []grpc.UnaryServerInterceptor{
+			panicInterceptor.UnaryServer, metricsInterceptor.UnaryServer,
+			validationInterceptor.UnaryServer, txInterceptor.UnaryServer, authnInterceptor.UnaryServer,
+		}
+		c.logger.WarnContext(ctx, "Delegated reads enabled without audit delivery")
+		chain = append(chain, delegation.Transport(resources.Writes, backend.Authorize))
+		delegatedServer = grpc.NewServer(grpc.ChainUnaryInterceptor(chain...))
+		resources.Delegated = delegatedServer
+		publicv1.RegisterSelfSubjectAccessReviewsServer(delegation.Registrar{Delegated: delegatedServer}, backend)
+	}
+
 	// Register all filterable resources' public and private servers:
-	resourceServers, err := RegisterResourceServers(ctx, grpcServer, ResourceServerDeps{
+	resourceServers, err := RegisterResourceServers(ctx, resources, ResourceServerDeps{
 		Logger:                    c.logger,
 		PrivateAttributionLogic:   privateAttributionLogic,
 		PublicAttributionLogic:    publicAttributionLogic,
@@ -1222,6 +1252,21 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}
 	}()
 
+	if delegatedServer != nil {
+		delegatedListener, err := network.NewListener().SetLogger(c.logger).
+			SetFlags(c.flags, "delegated").AddTLSProtocol("h2").Build()
+		if err != nil {
+			return fmt.Errorf("creating delegated listener: %w", err)
+		}
+		shutdown.AddGrpcServer("delegated", 0, delegatedServer)
+		c.logger.InfoContext(ctx, "Serving delegated workload requests", slog.Bool("writes", resources.Writes), slog.String("address", delegatedListener.Addr().String()))
+		go func() {
+			if err := delegatedServer.Serve(delegatedListener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				c.logger.ErrorContext(ctx, "Delegated gRPC server failed", slog.Any("error", err))
+			}
+		}()
+	}
+
 	// Start serving:
 	c.logger.InfoContext(
 		ctx,
@@ -1242,6 +1287,21 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// Keep running till the shutdown sequence finishes:
 	c.logger.InfoContext(ctx, "Waiting for shutdown to sequence to complete")
 	return shutdown.Wait()
+}
+
+func (c *runnerContext) validateDelegation(issuer string) error {
+	if c.flagValue("delegated-listener-address") == "" {
+		return nil
+	}
+	if !strings.HasPrefix(issuer, "https://") {
+		return errors.New("delegation requires a trusted HTTPS User RoleBinding issuer")
+	}
+	for _, name := range []string{"delegated-listener-tls-crt", "delegated-listener-tls-key", "delegated-provider-group", "delegated-client-id"} {
+		if strings.TrimSpace(c.flagValue(name)) == "" {
+			return fmt.Errorf("--%s is required for delegated workloads", name)
+		}
+	}
+	return nil
 }
 
 var anonymousMethodsRegex = catalog.AnonymousMethodRegex()

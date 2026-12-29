@@ -48,11 +48,11 @@ func NewServer(opts ...grpc.ServerOption) *Server {
 
 // NewTLSServer creates a new gRPC server with TLS using a self-signed localhost certificate. It listens on a randomly
 // selected port on the local host.
-func NewTLSServer() *Server {
+func NewTLSServer(opts ...grpc.ServerOption) *Server {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	Expect(err).ToNot(HaveOccurred())
 	tlsListener := tls.NewListener(listener, tlsconfig.NewServerTLSConfig(LocalhostCertificate(), nil))
-	server := grpc.NewServer()
+	server := grpc.NewServer(opts...)
 	return &Server{
 		listener: tlsListener,
 		server:   server,

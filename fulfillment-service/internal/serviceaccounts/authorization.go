@@ -175,7 +175,9 @@ func resolveRoleBindingGrants(ctx context.Context, tx database.Tx, tenant, accou
 		    or
 		    (coalesce(rb.data #>> '{spec,role,id}', '') = '' and
 		     coalesce(rb.data #>> '{spec,role,name}', '') <> '' and
-		     r.name = rb.data #>> '{spec,role,name}')
+		     r.name = rb.data #>> '{spec,role,name}' and
+		     -- Workload permissions require a canonical ID binding.
+		     r.name not like '%-editor' and r.name not like '%-viewer')
 		  )
 		join active_roles active_role on active_role.id = r.id
 		where rb.deletion_timestamp = 'epoch'

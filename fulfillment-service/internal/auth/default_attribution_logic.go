@@ -76,6 +76,12 @@ func (b *DefaultAttributionLogicBuilder) Build() (result *DefaultAttributionLogi
 // Falls back to returning the username if no user ID resolver is configured or if the resolution fails.
 func (l *DefaultAttributionLogic) DetermineAssignedCreator(ctx context.Context) (result string, err error) {
 	subject := SubjectFromContext(ctx)
+	// Delegation already supplies the verified support account ID, not a
+	// username. A Users lookup is outside the delegated workload scope and
+	// would mark the transaction for rollback even on a fallback to User.
+	if subject.ServiceAccountID != "" && subject.User == subject.ServiceAccountID {
+		return subject.ServiceAccountID, nil
+	}
 	username := subject.User
 
 	// If no user ID resolver is configured, fall back to username

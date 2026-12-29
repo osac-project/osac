@@ -251,7 +251,7 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if err := validateServiceAccountRole(role, tenant); err != nil {
 		return err
 	}
-	if role.GetId() == serviceaccounts.VMViewerRoleID {
+	if serviceaccounts.WorkloadRoleID(role.GetMetadata().GetName()) != "" {
 		if len(serviceAccountRefs) != 1 {
 			return status.Error(codes.InvalidArgument, "expected a single support account")
 		}
@@ -344,8 +344,8 @@ func validateServiceAccountRole(role *privatev1.Role, bindingTenant string) erro
 	sharedRole := roleTenant == auth.SharedTenant
 	systemCSIRole := roleName == "osac-csi-driver" && roleTenant == auth.SystemTenant &&
 		bindingTenant == auth.SystemTenant
-	if roleName == "compute-instance-viewer" && role.GetId() != serviceaccounts.VMViewerRoleID {
-		return status.Error(codes.InvalidArgument, "expected the predefined compute instance viewer role")
+	if id := serviceaccounts.WorkloadRoleID(roleName); id != "" && role.GetId() != id {
+		return status.Error(codes.InvalidArgument, "expected a predefined workload role")
 	}
 	if !serviceaccounts.IsAssignableRole(roleName) || (!sharedRole && !systemCSIRole) {
 		return status.Error(codes.InvalidArgument, "service accounts may only receive predefined OSAC roles")

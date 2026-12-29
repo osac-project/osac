@@ -911,6 +911,16 @@
           "description": "Deploy the fulfillment service",
           "default": true
         },
+        "delegation": {
+          "type": "object",
+          "description": "Delegated workload access. Requires a trusted provider group. Unaudited reads only until audit integration is installed.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true, "description": "Allow delegation when configured." },
+            "providerGroup": { "type": "string", "default": "", "description": "Exact group reserved for human provider staff by the configured issuer. Empty disables delegation." },
+            "clientId": { "type": "string", "minLength": 1, "default": "osac-cli", "description": "Interactive OAuth client without service account credentials." }
+          }
+        },
         "controller": {
           "type": "object",
           "description": "Fulfillment controller configuration",

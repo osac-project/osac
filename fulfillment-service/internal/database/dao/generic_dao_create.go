@@ -53,6 +53,9 @@ func (r *CreateRequest[O]) Do(ctx context.Context) (response *CreateResponse[O],
 }
 
 func (r *CreateRequest[O]) do(ctx context.Context) (response *CreateResponse[O], err error) {
+	if err := r.checkDelegatedWrite(ctx, createOpType); err != nil {
+		return nil, err
+	}
 	// If the object is nil, create an empty one:
 	if reflect.ValueOf(r.object).IsNil() {
 		r.object = r.newObject()
@@ -90,6 +93,13 @@ func (r *CreateRequest[O]) do(ctx context.Context) (response *CreateResponse[O],
 	if tenant == "" {
 		err = errors.New("cannot create object with empty tenant")
 		return
+	}
+
+	// An insert has no existing row on which to apply the visibility filter.
+	if scope, ok := delegatedScope(ctx); ok {
+		if err := scope.lockCreateProject(ctx, r.tx, tenant, project); err != nil {
+			return nil, err
+		}
 	}
 
 	// Save the object:

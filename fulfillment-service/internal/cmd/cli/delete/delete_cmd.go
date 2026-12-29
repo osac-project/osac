@@ -22,12 +22,12 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/exit"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
@@ -53,7 +53,7 @@ func Cmd() *cobra.Command {
 type runnerContext struct {
 	logger  *slog.Logger
 	console *terminal.Console
-	conn    *grpc.ClientConn
+	conn    config.TenantConnection
 	helper  reflection.ObjectHelper
 }
 
@@ -80,7 +80,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create the gRPC connection from the configuration:
-	c.conn, err = cfg.Connect(ctx, cmd.Flags())
+	c.conn, err = cfg.ConnectForTenant(ctx, cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
@@ -90,7 +90,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	helper, err := reflection.NewHelper().
 		SetLogger(c.logger).
 		SetConnection(c.conn).
-		AddPackages(cfg.Packages()).
+		AddPackages(cfg.PackagesForTenant(ctx)).
 		SetTenantFunc(config.TenantFromContext).
 		SetProjectFunc(config.ProjectFromContext).
 		Build()
@@ -115,6 +115,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Get the object helper:
 	c.helper = helper.Lookup(args[0])
+	if config.DelegatedTenantFromContext(ctx) != "" && (c.helper == nil || !delegation.Supported(string(c.helper.ServiceName()), "Delete")) {
+		return fmt.Errorf("unsupported delegated workload")
+	}
 	if c.helper == nil {
 		c.console.Render(ctx, "wrong_object.txt", map[string]any{
 			"Helper": helper,

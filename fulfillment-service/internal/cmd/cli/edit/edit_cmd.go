@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -33,6 +32,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/updatable"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -78,7 +78,7 @@ type runnerContext struct {
 	logger         *slog.Logger
 	console        *terminal.Console
 	format         string
-	conn           *grpc.ClientConn
+	conn           config.TenantConnection
 	marshalOptions protojson.MarshalOptions
 	helper         reflection.ObjectHelper
 }
@@ -106,7 +106,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create the gRPC connection from the configuration:
-	c.conn, err = cfg.Connect(ctx, cmd.Flags())
+	c.conn, err = cfg.ConnectForTenant(ctx, cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
@@ -116,7 +116,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	helper, err := reflection.NewHelper().
 		SetLogger(c.logger).
 		SetConnection(c.conn).
-		AddPackages(cfg.Packages()).
+		SetLockedEdits(config.DelegatedTenantFromContext(ctx) != "").
+		AddPackages(cfg.PackagesForTenant(ctx)).
 		SetTenantFunc(config.TenantFromContext).
 		SetProjectFunc(config.ProjectFromContext).
 		UseGetForStructuredOutput(&publicv1.Secret{}).
@@ -125,6 +126,11 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create reflection tool: %w", err)
 	}
 	c.console.SetHelper(helper)
+
+	target := config.DelegatedTenantFromContext(ctx)
+	if target != "" && len(args) != 2 {
+		return fmt.Errorf("expected edit WORKLOAD ID|NAME --as-tenant TENANT")
+	}
 
 	// Check that the object type has been specified:
 	if len(args) == 0 {
@@ -136,6 +142,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Get the information about the object type:
 	c.helper = helper.Lookup(args[0])
+	if target != "" && (c.helper == nil || !delegation.Supported(string(c.helper.ServiceName()), "Update")) {
+		return fmt.Errorf("--as-tenant supports only public workloads")
+	}
 	if c.helper == nil {
 		c.console.Render(ctx, "wrong_object.txt", map[string]any{
 			"Helper": helper,
@@ -250,7 +259,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if c.isWatchable() {
+	if target == "" && c.isWatchable() {
 		c.showWatchSuggestion(ctx, updated)
 	}
 
@@ -282,17 +291,26 @@ func (c *runnerContext) findEditor(ctx context.Context) string {
 }
 
 // fetchObject resolves a key to an object via FindObject, then re-fetches via Get for resource
-// types configured to use Get for structured output (e.g. secrets, where List redacts data).
-// Re-fetch happens after FindObject because FindObject handles ambiguous-match error messaging.
+// types with redacted lists or delegated edits requiring the current object and version.
+// FindObject handles ambiguous references before the Get.
 func (c *runnerContext) fetchObject(ctx context.Context, key string) (proto.Message, error) {
 	object, err := c.helper.FindObject(ctx, key, c.console)
 	if err != nil {
 		return nil, err
 	}
-	if c.helper.UseGetForStructuredOutput() {
-		object, err = c.helper.Get(ctx, c.helper.GetId(object))
+	target := config.DelegatedTenantFromContext(ctx)
+	if c.helper.UseGetForStructuredOutput() || target != "" {
+		id := c.helper.GetId(object)
+		object, err = c.helper.Get(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get full object: %w", err)
+		}
+		if target != "" {
+			project := config.ProjectFromContext(ctx)
+			if c.helper.GetId(object) != id || c.helper.GetTenant(object) != target ||
+				(project != "" && c.helper.GetProject(object) != project) {
+				return nil, fmt.Errorf("workload does not match the requested scope")
+			}
 		}
 	}
 	return object, nil
@@ -433,6 +451,13 @@ By default the object is rendered as YAML. Use the {{ bt }}--output{{ bt }} flag
 {{ bt 3 }}
 
 Objects can be referenced by their identifier or by their name.
+
+With {{ bt }}--as-tenant{{ bt }}, edits use the stored version. For example, change
+{{ bt }}spec.run_strategy{{ bt }} to start or stop a VM.
+
+{{ bt 3 }}shell
+{{ binary }} edit computeinstance VM_ID --as-tenant tenant-a
+{{ bt 3 }}
 `
 
 const outputFlagHelp = `

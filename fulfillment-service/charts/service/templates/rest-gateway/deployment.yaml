@@ -78,6 +78,9 @@ spec:
         {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
         {{- end }}
+        {{- if include "fulfillment-service.delegationEnabled" . }}
+        - --delegated-grpc-address=fulfillment-delegated-api.{{ .Release.Namespace }}.svc.cluster.local:8003
+        {{- end }}
         - --grpc-keep-alive=5m
         - --metrics-listener-address=0.0.0.0:8002
         - --enable-caas={{ include "fulfillment-service.serviceEnabled" (list . "caas") }}

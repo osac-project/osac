@@ -33,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/token"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/output"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/rendering"
@@ -92,7 +93,7 @@ type runnerContext struct {
 	ctx          context.Context
 	logger       *slog.Logger
 	console      *terminal.Console
-	conn         *grpc.ClientConn
+	conn         grpc.ClientConnInterface
 	globalHelper reflection.Helper
 	objectHelper reflection.ObjectHelper
 }
@@ -124,23 +125,29 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create the gRPC connection from the configuration:
-	c.conn, err = cfg.Connect(ctx, cmd.Flags())
+	conn, err := cfg.ConnectForTenant(ctx, cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	defer c.conn.Close()
+	defer conn.Close()
+	c.conn = conn
 
 	// Create the reflection helper:
 	c.globalHelper, err = reflection.NewHelper().
 		SetLogger(c.logger).
 		SetConnection(c.conn).
-		AddPackages(cfg.Packages()).
+		AddPackages(cfg.PackagesForTenant(ctx)).
 		SetTenantFunc(config.TenantFromContext).
 		SetProjectFunc(config.ProjectFromContext).
 		UseGetForStructuredOutput(&publicv1.Secret{}).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create reflection tool: %w", err)
+	}
+
+	delegated := config.DelegatedTenantFromContext(ctx) != ""
+	if delegated && (len(args) == 0 || c.args.watch) {
+		return fmt.Errorf("--as-tenant supports only workload reads without --watch")
 	}
 
 	// Check that the object type has been specified:
@@ -153,6 +160,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Get the object helper:
 	c.objectHelper = c.globalHelper.Lookup(args[0])
+	// Even a lookup by name or ID starts with List. The client checks each subsequent RPC.
+	if delegated && (c.objectHelper == nil || !delegation.Supported(string(c.objectHelper.ServiceName()), "List")) {
+		return fmt.Errorf("--as-tenant supports only public workloads")
+	}
 	if c.objectHelper == nil {
 		c.console.Render(ctx, "wrong_object.txt", map[string]any{
 			"Helper": c.globalHelper,
@@ -191,19 +202,12 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	return render(ctx, objects)
 }
 
-// fetchObjects returns objects for the given keys.
-// For cases when:
-//  1. Object names or identifiers are provided
-//  2. The output format is specified as yaml or json
-//  3. The resource type is configured to use Get for structured output
-//
-// We fetch the objects individually via Get to obtain the full representation.
-//
-// Otherwise, we fetch the objects via List.
-// This can result in partial data for resources like secrets where the data field is redacted
-// when list is called and no names or identifiers are provided.
+// A delegated lookup resolves names and IDs using the scoped List, then checks
+// Get for every match regardless of output format. Never render a List fallback.
+// Ordinary reads still use Get only for structured output of redacted resources.
 func (c *runnerContext) fetchObjects(ctx context.Context, keys []string) ([]proto.Message, error) {
-	if len(keys) > 0 && c.args.format != output.Table && c.objectHelper.UseGetForStructuredOutput() {
+	if len(keys) > 0 && (config.DelegatedTenantFromContext(ctx) != "" ||
+		(c.args.format != output.Table && c.objectHelper.UseGetForStructuredOutput())) {
 		return c.getByKeys(ctx, keys)
 	}
 	return c.list(ctx, keys)

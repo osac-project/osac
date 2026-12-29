@@ -287,6 +287,18 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 		return
 	}
 
+	// Never fall back to the human's visibility, even for nested queries on a different table.
+	// Resolve the immutable project IDs in the data query itself.
+	if scope, ok := delegatedScope(ctx); ok {
+		visible := r.addDelegatedVisibility(scope)
+		// Do not let a lifecycle guard interpret an unsupported dependency
+		// as an empty result and proceed with a mutation.
+		if !visible && scope.write != "" {
+			return false, &ErrDenied{Reason: "unsupported workload dependency"}
+		}
+		return visible, nil
+	}
+
 	ok, err := r.addTenantVisibility(ctx)
 	if err != nil || !ok {
 		return ok, err

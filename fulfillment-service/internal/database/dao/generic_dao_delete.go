@@ -55,6 +55,9 @@ func (r *DeleteRequest[O]) Do(ctx context.Context) (response *DeleteResponse[O],
 }
 
 func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O], err error) {
+	if err := r.checkDelegatedWrite(ctx, deleteOpType); err != nil {
+		return nil, err
+	}
 	// Check parameters:
 	if r.args.id == "" {
 		err = errors.New("object identifier is mandatory")

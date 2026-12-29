@@ -191,7 +191,7 @@ func deleteAlreadyAccepted(metadata *privatev1.Metadata) bool {
 // delete, so the API state sticks to DELETING once the delete is accepted.
 func markDeleting[O dao.Object](ctx context.Context, objectDao *dao.GenericDAO[O], object O) error {
 	setDeletingStatus(object)
-	if _, err := objectDao.Update().SetObject(object).Do(ctx); err != nil {
+	if _, err := objectDao.Update().SetObject(object).Do(dao.DeletionStatus(ctx, object.GetId())); err != nil {
 		return translateLifecycleError(err)
 	}
 	return nil

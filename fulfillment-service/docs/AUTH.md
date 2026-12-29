@@ -178,12 +178,36 @@ replaces that baseline, including when its Role grants no methods. Removing the 
 restores the baseline on the next request with the same token. For example, removing a user's
 only `tenant-reader` binding restores ordinary tenant writes.
 
-#### Tenant support account grants
+#### Delegated tenant access
 
-Use the ordinary management API to prepare access for a Cloud Provider Admin.
-Never distribute a service account credential or create a human User in the target tenant.
-The account-use binding and the account's VM role are independent. Neither enables
-delegated reads by itself, and the delegated endpoint is not yet available.
+Cloud Provider Admins can use the standard public workload operations (List, Get,
+Create, Update and Delete) under a tenant's designated support account. The server
+uses the same enabled services, public handlers and live RBAC permissions as the
+ordinary API. Private, administrative, streaming and non-CRUD RPCs are not delegated.
+
+**Rollout:** Setting `service.delegation.providerGroup` in the installer activates
+delegation by default. Leave it empty or set `service.delegation.enabled: false`
+to omit the listener and routes. For the standalone chart omit the `service.` prefix.
+Only reads are available until the dedicated audit interceptor is installed.
+Reads are not yet audited. The write operations described below require the
+follow-up audit integration. Do not roll out in production before verifying
+audit delivery, revocation and isolation.
+
+Use only a group reserved for human provider staff by the trusted User RoleBinding issuer
+(`auth.issuerUrl`), with the exact group claim value. Set `delegation.clientId` to a trusted
+interactive client without service accounts (default `osac-cli`). Delegated requests use the
+public API hostname. No additional DNS entry is needed. The dev-full Kind profile uses
+the `admins` group and `https://fulfillment-api.osac.localhost:8443`.
+
+A Cloud Provider Admin uses their own login. Never distribute a service account credential or
+create a human User in the target tenant for this purpose. Each request needs all three grants:
+
+1. A human identity from the configured provider issuer, group and interactive client, with
+   `impersonate` from a live RoleBinding in `system`. Initially only the seeded
+   `cloud-provider-admin` Role has this capability. An RPC wildcard is not sufficient.
+2. An account-use RoleBinding for the exact issuer and subject, the tenant's designated support
+   account ID and the selected project IDs. Project scope is exact, not inherited by descendants.
+3. An ordinary RoleBinding granting the account the requested workload method.
 
 **Set up access on the ordinary API.** The grantor needs ordinary ServiceAccount Create/Get and
 RoleBinding management permissions. To grant use, they must manage every selected project and
@@ -240,6 +264,84 @@ everyone. Equivalent CLI alternatives:
 osac delete rolebinding "$USE_BINDING_ID" --tenant tenant-a
 osac delete rolebinding "$ROLE_BINDING_ID" --tenant tenant-a
 ```
+
+The next request is denied once the last sufficient binding is gone. Removing the last provider
+`impersonate` binding instead affects that person in every tenant.
+
+**Select a tenant for one request.** Log in to the usual API address using verified TLS.
+The CLI selects a separate route when you pass `--as-tenant`.
+
+```sh
+osac login "$API" --ca-file "$CA_FILE" --flow device
+osac can-i list computeinstances --as-tenant tenant-a
+osac get computeinstances --as-tenant tenant-a -o json
+osac can-i get computeinstances --as-tenant tenant-b
+osac get computeinstance "$VM_ID" --as-tenant tenant-b -o json
+```
+
+The target is printed on stderr and never saved. Ordinary `--tenant` scopes the ordinary login;
+it does not delegate. A negative preview prints `no` and exits 1. A positive preview is not a
+grant for a later call. The viewer grants List and Get. Each request checks the current
+permissions and project scope. When given a name or ID, the CLI resolves matches with
+List and then calls Get for each match, including for table output. Both permissions
+are required and the two operations are authorized separately.
+
+**Workload writes.** Bind the existing shared editor role for the requested workload.
+The predefined role families are `compute-instance`, `volume`, `cluster` and
+`bare-metal-instance`, each with `-viewer` and `-editor` variants. Review existing use
+bindings first: an editor role grants all permitted CRUD operations to **everyone
+using the account**, within their own project scope. Neither viewer, tenant-admin
+nor automation grants opt in to delegated writes. Workload roles do not authorize
+direct service-account logins.
+
+Use the generic file-based create command with a public object including `@type`.
+The saved project is not applied. Supply the project explicitly or in the file.
+Specialized create subcommands that need extra catalog lookups are not delegated.
+
+```sh
+osac can-i create computeinstances --as-tenant tenant-a
+osac create -f vm.yaml --project blue --as-tenant tenant-a
+osac edit computeinstance "$VM_ID" --as-tenant tenant-a
+osac delete computeinstance "$VM_ID" --as-tenant tenant-a
+```
+
+Writes cannot change ownership or use another tenant's private resources.
+For example, a VM in tenant A cannot reference tenant B's private DiskImage,
+even by ID or through a template default. A permitted shared image remains usable.
+The server checks the exact project and references, including those resolved
+inside the handler. Operations requiring unsupported dependencies or secondary
+writes to other resource types are denied. A permission preview checks the
+method grant, not a specific object or its references.
+
+For example, use the ordinary editor to change VM power state:
+
+- Start: set `run_strategy` to `COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS`.
+- Stop: set `run_strategy` to `COMPUTE_INSTANCE_RUN_STRATEGY_HALTED`.
+- Restart a running VM: set `restart_requested_at` to the current UTC time
+  (a quoted RFC 3339 timestamp later than the previous request and acknowledgment).
+
+The CLI sends changed fields with the original ID and version. A successful
+update changes desired state; it does not wait for the VM to reach that state.
+
+**API clients.** Use the same login and supply exactly one `x-osac-target-tenant` value.
+For REST, send `X-OSAC-Target-Tenant: tenant-a` on
+`GET /delegated/api/fulfillment/v1/compute_instances` or append `/{id}` for Get.
+POST to the collection for Create, DELETE by ID, or PATCH by ID with changed fields, e.g.
+`{"spec":{"run_strategy":"COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"}}`.
+For gRPC, use the public request and response types with these method paths:
+
+- `/osac.delegated.v1.ComputeInstances/List`
+- `/osac.delegated.v1.ComputeInstances/Get`
+- `/osac.delegated.v1.ComputeInstances/Create`
+- `/osac.delegated.v1.ComputeInstances/Update` (supply an explicit field mask)
+- `/osac.delegated.v1.ComputeInstances/Delete`
+- `/osac.delegated.v1.SelfSubjectAccessReviews/Create` (workload CRUD only)
+
+The ingress routes delegated gRPC calls to a dedicated internal listener. The REST gateway
+uses that same listener. Permissions and audit actions retain the public RPC names.
+The route selects delegation, not the header: a missing or conflicting selector is invalid
+(HTTP 400), and missing grants deny the operation (403). If delegation is disabled or the
+server lacks these routes, the CLI fails rather than retrying as an ordinary request.
 
 ### Token Audience (`aud` Claim)
 

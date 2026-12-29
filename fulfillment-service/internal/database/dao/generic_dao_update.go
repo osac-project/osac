@@ -54,6 +54,9 @@ func (r *UpdateRequest[O]) Do(ctx context.Context) (response *UpdateResponse[O],
 }
 
 func (r *UpdateRequest[O]) do(ctx context.Context) (response *UpdateResponse[O], err error) {
+	if err := r.checkDelegatedWrite(ctx, updateOpType); err != nil {
+		return nil, err
+	}
 	// Check parameters:
 	id := r.object.GetId()
 	if id == "" {
@@ -106,6 +109,13 @@ func (r *UpdateRequest[O]) do(ctx context.Context) (response *UpdateResponse[O],
 	if tenant == "" {
 		err = errors.New("cannot update object with empty tenant")
 		return
+	}
+
+	// Check the candidate against the stored owner in the UPDATE itself.
+	// Even a caller granted both projects cannot move a delegated resource.
+	if _, ok := delegatedScope(ctx); ok {
+		r.sql.params = append(r.sql.params, tenant, project)
+		fmt.Fprintf(&r.sql.filter, " and tenant = $%d and project = $%d", len(r.sql.params)-1, len(r.sql.params))
 	}
 
 	// Marshal the data, labels and annotations:

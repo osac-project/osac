@@ -187,3 +187,9 @@ also be unique per release).
 {{- define "fulfillment-api.gatewaySecretName" -}}
 {{- printf "fulfillment-api-tls-%s" .Release.Namespace -}}
 {{- end -}}
+
+{{- define "fulfillment-service.delegationEnabled" -}}
+{{- if and .Values.delegation.enabled (trim .Values.delegation.providerGroup) -}}
+true
+{{- end -}}
+{{- end -}}

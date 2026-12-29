@@ -25,6 +25,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	testsv1 "github.com/osac-project/osac/proto/gen/osac/tests/v1"
 )
 
@@ -683,6 +684,146 @@ var _ = Describe("Generic DAO visibility", func() {
 			}
 			return names
 		}
+
+		It("confines delegated reads to the selected resource even with unrestricted ordinary visibility", func() {
+			objects := unrestrictedDAO()
+			id := createObject(objects, "p1", "permitted")
+			createObject(objects, "p1.child", "child")
+			projects := []string{"tenant-a-p1"}
+
+			// A different resource in the very same project is not covered by a VM grant.
+			vmScope, err := WithWorkloadScope(ctx, "tenant-a", projects, publicv1.ComputeInstances_List_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			page, err := objects.List().Do(vmScope)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetTotal()).To(BeZero())
+			Expect(page.GetItems()).To(BeEmpty())
+			_, err = objects.Get().SetId(id).Do(vmScope)
+			Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+
+			// Opt the test resource in explicitly, without enabling any additional public RPC.
+			objectScope := context.WithValue(ctx, delegatedProjectScopeKey{}, delegatedProjectScope{table: objects.table, tenant: "tenant-a", projectIDs: projects})
+			page, err = objects.List().Do(objectScope)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetTotal()).To(Equal(int32(1)))
+			Expect(page.GetItems()).To(HaveLen(1))
+			Expect(page.GetItems()[0].GetId()).To(Equal(id))
+		})
+
+		Describe("delegated VM writes", func() {
+			var vms *GenericDAO[*privatev1.ComputeInstance]
+			var all *auth.MockTenancyLogic
+			BeforeEach(func() {
+				all = auth.NewMockTenancyLogic(ctrl)
+				all.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
+				var err error
+				vms, err = NewGenericDAO[*privatev1.ComputeInstance]().SetLogger(logger).SetTenancyLogic(all).Build()
+				Expect(err).NotTo(HaveOccurred())
+			})
+			scope := func(method string, projects ...string) context.Context {
+				GinkgoHelper()
+				scoped, err := WithWorkloadScope(ctx, "tenant-a", projects, method)
+				Expect(err).NotTo(HaveOccurred())
+				return scoped
+			}
+			vm := func(tenant, project string) *privatev1.ComputeInstance {
+				return privatev1.ComputeInstance_builder{Metadata: privatev1.Metadata_builder{
+					Tenant: tenant, Project: project, Name: "test-vm",
+				}.Build()}.Build()
+			}
+
+			It("rejects writes with read permission or another operation's permission", func() {
+				read := scope(publicv1.ComputeInstances_List_FullMethodName, "tenant-a-p1")
+				obj := vm("tenant-a", "p1")
+				_, err := vms.Create().SetObject(obj).Do(read)
+				Expect(err).To(BeAssignableToTypeOf(&ErrDenied{}))
+				created, err := vms.Create().SetObject(obj).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				for _, scoped := range []context.Context{read, scope(publicv1.ComputeInstances_Delete_FullMethodName, "tenant-a-p1")} {
+					_, err = vms.Update().SetObject(created.GetObject()).Do(scoped)
+					Expect(err).To(BeAssignableToTypeOf(&ErrDenied{}))
+				}
+				_, err = vms.Delete().SetId(created.GetObject().GetId()).Do(read)
+				Expect(err).To(BeAssignableToTypeOf(&ErrDenied{}))
+			})
+
+			It("requires an exact live grant on insert and preserves the stored owner on update and delete", func() {
+				const p1 = "tenant-a-p1"
+				const p2 = "tenant-a-p2"
+				create := scope(publicv1.ComputeInstances_Create_FullMethodName, p1)
+				for _, obj := range []*privatev1.ComputeInstance{
+					vm("tenant-a", ""), vm("tenant-a", "p1.child"), vm("tenant-a", "p2"),
+					vm("tenant-b", "p1"), vm("shared", ""),
+				} {
+					_, err := vms.Create().SetObject(obj).Do(create)
+					Expect(err).To(BeAssignableToTypeOf(&ErrDenied{}))
+				}
+				_, err := vms.Create().SetObject(vm("tenant-a", "p1")).Do(scope(publicv1.ComputeInstances_Create_FullMethodName, "old-id"))
+				Expect(err).To(BeAssignableToTypeOf(&ErrDenied{}))
+				created, err := vms.Create().SetObject(vm("tenant-a", "p1")).Do(create)
+				Expect(err).NotTo(HaveOccurred())
+				obj := created.GetObject()
+				obj.GetMetadata().SetDescription("updated")
+				_, err = vms.Update().SetObject(obj).Do(scope(publicv1.ComputeInstances_Update_FullMethodName, p1))
+				Expect(err).NotTo(HaveOccurred())
+				obj.GetMetadata().SetProject("p2")
+				_, err = vms.Update().SetObject(obj).Do(scope(publicv1.ComputeInstances_Update_FullMethodName, p1, p2))
+				Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+				_, err = vms.Delete().SetId(obj.GetId()).Do(scope(publicv1.ComputeInstances_Delete_FullMethodName, p2))
+				Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+				deleted, err := vms.Delete().SetId(obj.GetId()).Do(scope(publicv1.ComputeInstances_Delete_FullMethodName, p1))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(deleted.GetObject().GetMetadata().GetDescription()).To(Equal("updated"))
+			})
+
+			It("resolves only visible catalog references and never writes them", func() {
+				images, err := NewGenericDAO[*privatev1.DiskImage]().SetLogger(logger).SetTenancyLogic(all).Build()
+				Expect(err).NotTo(HaveOccurred())
+				_, err = tx.Exec(ctx, `insert into disk_images (id,name,tenant,project,data) values
+					('local-image','local-image','tenant-a','p1','{}'),('shared-image','shared-image','shared','','{}'),
+					('hidden-image','hidden-image','tenant-a','p2','{}'),('foreign-image','foreign-image','tenant-b','','{}')`)
+				Expect(err).NotTo(HaveOccurred())
+				create := scope(publicv1.ComputeInstances_Create_FullMethodName, "tenant-a-p1")
+				for _, id := range []string{"local-image", "shared-image"} {
+					_, err := images.Get().SetId(id).Do(create)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				for _, id := range []string{"hidden-image", "foreign-image"} {
+					_, err := images.Get().SetId(id).Do(create)
+					Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+				}
+				update := scope(publicv1.ComputeInstances_Update_FullMethodName, "tenant-a-p1")
+				_, err = images.Get().SetId("shared-image").Do(update)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = images.Get().SetId("foreign-image").Do(update)
+				Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+				list, err := images.List().Do(create)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(list.GetTotal()).To(Equal(int32(2)))
+				_, err = images.Create().SetObject(&privatev1.DiskImage{}).Do(create)
+				Expect(err).To(BeAssignableToTypeOf(&ErrDenied{}))
+			})
+		})
+
+		It("checks a scoped VM Get against stored tenant and exact live project ID", func() {
+			all := auth.NewMockTenancyLogic(ctrl)
+			all.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
+			vms, err := NewGenericDAO[*privatev1.ComputeInstance]().SetLogger(logger).SetTenancyLogic(all).Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = pool.Exec(ctx, `insert into compute_instances (id,name,tenant,project,data) values
+				('permitted','a','tenant-a','p1','{}'),('child','b','tenant-a','p1.child','{}'),
+				('default','c','tenant-a','','{}'),('foreign','d','tenant-b','','{}')`)
+			Expect(err).NotTo(HaveOccurred())
+			scoped, err := WithWorkloadScope(ctx, "tenant-a", []string{"tenant-a-p1"}, publicv1.ComputeInstances_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			got, err := vms.Get().SetId("permitted").Do(scoped)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.GetObject().GetId()).To(Equal("permitted"))
+			for _, id := range []string{"child", "default", "foreign", "absent"} {
+				_, err = vms.Get().SetId(id).Do(scoped)
+				Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+			}
+		})
 
 		It("Includes the default project and excludes ungranted named projects", func() {
 			seed := unrestrictedDAO()

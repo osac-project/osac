@@ -33,8 +33,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -42,6 +44,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	test "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -62,13 +65,16 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 	const group = "/provider-staff"
 	const client = "interactive"
 	var (
-		account    string
-		management *grpc.ClientConn
-		bindings   v1.RoleBindingsClient
-		grantor    context.Context
-		login      func(string, string) context.Context
-		setup      func(string, ...string)
-		provision  func(database.Tx, string, string)
+		account        string
+		management     *grpc.ClientConn
+		conn           grpc.ClientConnInterface
+		compute        v1.ComputeInstancesClient
+		bindings       v1.RoleBindingsClient
+		p, q, grantor  context.Context
+		login          func(string, string) context.Context
+		delegatedLogin func(string, string) context.Context
+		setup          func(string, ...string)
+		provision      func(database.Tx, string, string)
 	)
 	BeforeEach(func() {
 		accounts, err := NewServiceAccountsServer().SetLogger(logger).SetTenancyLogic(tenancy).SetAttributionLogic(attribution).Build()
@@ -76,9 +82,14 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		pending, err := accounts.Create(ctx, v1.ServiceAccountsCreateRequest_builder{EnsureTenantSupport: true, Object: v1.ServiceAccount_builder{Metadata: v1.Metadata_builder{Name: "provider-support", Tenant: testTenant}.Build()}.Build()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		account = pending.GetObject().GetId()
-		// Provision the account and projects without granting access.
+		// Workload rows and controller-provisioned identity, not permissions.
 		_, err = suiteTx.Exec(ctx, `insert into projects(id,tenant,name,project,data) values
- ('blue-id','test-tenant','blue','','{}'),('red-id','test-tenant','red','','{}');`)
+ ('blue-id','test-tenant','blue','','{}'),('red-id','test-tenant','red','','{}');
+ insert into projects(id,tenant,name,project,data) values ('child-id','test-tenant','blue.child','blue','{}');
+ insert into compute_instances(id,name,tenant,project,data) values
+ ('blue-vm','blue-vm','test-tenant','blue','{}'),('red-vm','red-vm','test-tenant','red','{}'),
+ ('child-vm','child-vm','test-tenant','blue.child','{}'),('default-vm','default-vm','test-tenant','','{}'),
+ ('other-vm','other-vm','system','','{}');`)
 		Expect(err).NotTo(HaveOccurred())
 		provision = func(tx database.Tx, id, tenant string) {
 			GinkgoHelper()
@@ -92,6 +103,8 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		provision(suiteTx, account, testTenant)
+		// Only system Users are needed for the two providers. Use the live role
+		// evaluator for the ordinary setup login as well as the delegated path.
 		seedUser := func(sub, tenant, role string) {
 			GinkgoHelper()
 			_, err := suiteTx.Exec(ctx, `insert into users(id,name,tenant,data) values($1,$1,$2,
@@ -103,11 +116,15 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 				'users',jsonb_build_array(jsonb_build_object('id',$1::text)))) from roles where name=$3`, sub, tenant, role)
 			Expect(err).NotTo(HaveOccurred())
 		}
-		seedUser("grant-admin", auth.SystemTenant, auth.CloudProviderAdminRole)
+		for _, sub := range []string{"first", "second", "grant-admin"} {
+			seedUser(sub, auth.SystemTenant, auth.CloudProviderAdminRole)
+		}
 		seedUser("reader", testTenant, "tenant-reader")
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
 
+		vm, err := NewComputeInstancesServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
 		cat, err := catalog.Build(protoregistry.GlobalFiles)
 		Expect(err).NotTo(HaveOccurred())
 		evaluator, err := auth.NewEvaluator().SetUserRoleBindings(issuer, database.LoadUserRoleBindings).SetRolePermissions(database.LoadRolePermissions, cat).Build()
@@ -118,10 +135,25 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		jwks.EXPECT().Get(gomock.Any(), issuer, "fixture").Return(&key.PublicKey, nil).AnyTimes()
 		validator, err := auth.NewJwtValidator().SetLogger(logger).SetJwksCache(jwks).AddAudience("osac-api").Build()
 		Expect(err).NotTo(HaveOccurred())
-		verify, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).Build()
+		verify, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).SetSubjectResolver(evaluator).Build()
 		Expect(err).NotTo(HaveOccurred())
 		tx, err := database.NewTxInterceptor().SetLogger(logger).SetManager(tm).Build()
 		Expect(err).NotTo(HaveOccurred())
+		backend := &delegation.Backend{ProviderIssuer: issuer, ProviderGroup: group, HumanClientID: client, Roles: evaluator}
+		dedicated := grpc.NewServer(grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer, delegation.Transport(false, backend.Authorize)))
+		routes := delegation.Registrar{Delegated: dedicated}
+		v1.RegisterComputeInstancesServer(routes, vm)
+		v1.RegisterSelfSubjectAccessReviewsServer(routes, backend)
+		dial := func(server *grpc.Server) *grpc.ClientConn {
+			l := bufconn.Listen(1 << 20)
+			serveDelegatedTestServer(server, l)
+			conn, err := grpc.NewClient("passthrough:///test", grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return l.Dial() }), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(conn.Close)
+			return conn
+		}
+		conn = &delegation.Client{Conn: dial(dedicated)}
+		compute = v1.NewComputeInstancesClient(conn)
 		login = func(sub, g string) context.Context {
 			t := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "sub": sub, "azp": client, "groups": []string{g}, "preferred_username": sub, "organization": []string{testTenant}, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "aud": "osac-api"})
 			t.Header["kid"] = "fixture"
@@ -129,6 +161,11 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+signed))
 		}
+		delegatedLogin = func(sub, group string) context.Context {
+			return metadata.AppendToOutgoingContext(login(sub, group), delegation.TargetKey, testTenant)
+		}
+		p, q = delegatedLogin("first", group), delegatedLogin("second", group)
+
 		authorize, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 		Expect(err).NotTo(HaveOccurred())
 		ordinaryTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
@@ -136,7 +173,7 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		grantServer, err := NewRoleBindingsServer().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).SetPermissionCatalog(cat).SetAttributionLogic(attribution).Build()
 		Expect(err).NotTo(HaveOccurred())
 		cert := test.LocalhostCertificate()
-		ordinary := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})), grpc.ChainUnaryInterceptor(verify.UnaryServer, tx.UnaryServer, authorize.UnaryServer))
+		ordinary := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})), grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer, authorize.UnaryServer))
 		v1.RegisterRoleBindingsServer(ordinary, grantServer)
 		privateBindings, err := NewPrivateRoleBindingsServer().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).SetPermissionCatalog(cat).SetAttributionLogic(attribution).Build()
 		Expect(err).NotTo(HaveOccurred())
@@ -266,6 +303,39 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		Expect(roles()).To(ConsistOf(serviceaccounts.VMViewerRoleID, automationRoleID))
 	})
 
+	It("accepts the shared VM editor for users and the support account but not other accounts", func() {
+		setup("first", "--role", "compute-instance-editor")
+		_, err := compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+
+		editor := v1.RoleReference_builder{Name: "compute-instance-editor"}.Build()
+		human, err := bindings.Create(grantor, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{
+			Metadata: v1.Metadata_builder{Tenant: testTenant, Name: "human-editor"}.Build(),
+			Spec: v1.RoleBindingSpec_builder{
+				Role: editor, Users: []*v1.UserReference{v1.UserReference_builder{Id: "reader"}.Build()},
+			}.Build(),
+		}.Build()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(human.GetObject().GetSpec().GetRole().GetId()).To(Equal(serviceaccounts.VMEditorRoleID))
+		other, err := v1.NewServiceAccountsClient(management).Create(grantor, v1.ServiceAccountsCreateRequest_builder{
+			Object: v1.ServiceAccount_builder{Metadata: v1.Metadata_builder{Name: "other-account", Tenant: testTenant}.Build()}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		id := other.GetObject().GetId()
+		tx, err := tm.Begin(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		provision(tx, id, testTenant)
+		Expect(tx.End(context.Background())).To(Succeed())
+		_, err = bindings.Create(grantor, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{
+			Metadata: v1.Metadata_builder{Tenant: testTenant, Name: "other-editor"}.Build(),
+			Spec: v1.RoleBindingSpec_builder{
+				Role: editor, ServiceAccounts: []*v1.ServiceAccountReference{v1.ServiceAccountReference_builder{Id: id}.Build()},
+			}.Build(),
+		}.Build()}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("support account"))
+	})
+
 	It("checks project management and the live role ceiling independently", func() {
 		setup("first", "--role", "compute-instance-viewer")
 		_, err := testPool.Exec(ctx, `
@@ -312,5 +382,194 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		Expect(page.GetTotal()).To(BeZero())
 		_, err = bindings.Delete(caller, v1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
 		Expect(status.Code(err)).To(Equal(codes.NotFound))
+	})
+
+	It("uses each provider's unchanged signed credential and revokes the two grants independently", func() {
+		bind := func(name string, spec *v1.RoleBindingSpec) string {
+			GinkgoHelper()
+			resp, err := bindings.Create(grantor, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{Metadata: v1.Metadata_builder{Name: name, Tenant: testTenant}.Build(), Spec: spec}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return resp.GetObject().GetId()
+		}
+		revoke := func(id string) {
+			GinkgoHelper()
+			_, err := bindings.Delete(grantor, v1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		list := func(actor context.Context, allowed bool) {
+			GinkgoHelper()
+			res, err := compute.List(actor, &v1.ComputeInstancesListRequest{})
+			if !allowed {
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+				Expect(res).To(BeNil())
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.GetTotal()).To(Equal(int32(1)))
+			Expect(res.GetSize()).To(Equal(int32(1)))
+			Expect(res.GetItems()).To(HaveLen(1))
+			Expect(res.GetItems()[0].GetId()).To(Equal("blue-vm"))
+		}
+		list(p, false)
+		id, roleID := setupGrants()
+		list(p, true)
+		list(q, true)
+		list(delegatedLogin("first", "/tenant-group"), false)
+		page, err := compute.List(p, v1.ComputeInstancesListRequest_builder{Limit: new(int32(0))}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(Equal(int32(1)))
+		Expect(page.GetItems()).To(BeEmpty())
+		vm, err := compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(vm.GetObject().GetId()).To(Equal("blue-vm"))
+		_, err = compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "red-vm"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		review, err := v1.NewSelfSubjectAccessReviewsClient(conn).Create(p, v1.SelfSubjectAccessReviewsCreateRequest_builder{Object: v1.SelfSubjectAccessReview_builder{Spec: v1.SelfSubjectAccessReviewSpec_builder{Service: "osac.public.v1.ComputeInstances", Method: "Get"}.Build()}.Build()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(review.GetObject().GetStatus().GetAllowed()).To(BeTrue())
+		// Replace only scope. The same credential must immediately see the new
+		// project instead of retaining a union with the previous grant.
+		for _, project := range []string{"red", "blue"} {
+			partial := v1.AccountUse_builder{Projects: []*v1.ProjectReference{v1.ProjectReference_builder{Id: project + "-id"}.Build()}}.Build()
+			_, err = bindings.Update(grantor, v1.RoleBindingsUpdateRequest_builder{
+				Object:     v1.RoleBinding_builder{Id: id, Spec: v1.RoleBindingSpec_builder{AccountUse: partial}.Build()}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.account_use.projects"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			items, err := compute.List(p, &v1.ComputeInstancesListRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items.GetTotal()).To(Equal(int32(1)))
+			Expect(items.GetItems()[0].GetId()).To(Equal(project + "-vm"))
+		}
+
+		overlap := use("first")
+		overlap.GetAccountUse().SetProjects([]*v1.ProjectReference{v1.ProjectReference_builder{Id: "blue-id"}.Build(), v1.ProjectReference_builder{Id: "red-id"}.Build()})
+		extra, err := bindings.Create(grantor, v1.RoleBindingsCreateRequest_builder{
+			Object: v1.RoleBinding_builder{Metadata: v1.Metadata_builder{Tenant: testTenant, Name: "blue-and-red"}.Build(), Spec: overlap}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		expanded, err := compute.List(p, &v1.ComputeInstancesListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(expanded.GetTotal()).To(Equal(int32(2)))
+		ids := []string{}
+		for _, vm := range expanded.GetItems() {
+			ids = append(ids, vm.GetId())
+		}
+		Expect(ids).To(ConsistOf("blue-vm", "red-vm"))
+		list(q, true)
+		revoke(extra.GetObject().GetId())
+		list(p, true)
+
+		revoke(id)
+		list(p, false)
+		list(q, true)
+		bind("restore-first", use("first"))
+		list(p, true)
+		// A second provisioned account makes the human's selection ambiguous, even
+		// if only the original account has a VM capability. The other human is unaffected.
+		second, err := v1.NewServiceAccountsClient(management).Create(grantor, v1.ServiceAccountsCreateRequest_builder{
+			Object: v1.ServiceAccount_builder{Metadata: v1.Metadata_builder{Name: "other-support", Tenant: testTenant}.Build()}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		otherAccount := second.GetObject().GetId()
+		provisionTx, err := tm.Begin(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		provision(provisionTx, otherAccount, testTenant)
+		Expect(provisionTx.End(context.Background())).To(Succeed())
+		other := use("first")
+		other.GetAccountUse().GetServiceAccount().SetId(otherAccount)
+		_, err = bindings.Create(grantor, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{Metadata: v1.Metadata_builder{Name: "other", Tenant: testTenant}.Build(), Spec: other}.Build()}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		// Simulate a stale use row that could not pass today's write validation.
+		_, err = testPool.Exec(ctx, `insert into role_bindings(id,name,tenant,data)
+			select 'stale','stale',tenant,jsonb_set(data,'{spec,account_use,service_account,id}',to_jsonb($1::text))
+			from role_bindings where name='restore-first'`, otherAccount)
+		Expect(err).NotTo(HaveOccurred())
+		list(p, false)
+		list(q, true)
+		revoke("stale")
+		list(p, true)
+
+		revoke(roleID)
+		list(p, false)
+		list(q, false)
+		_, err = compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+	})
+
+	It("switches targets with one credential and rechecks the provider capability on every request", func() {
+		setup("first", "--role", "compute-instance-viewer")
+		setup("second")
+		const target = "tenant-b"
+		_, err := testPool.Exec(ctx, `insert into tenants(id,name,tenant,data) values ('tenant-b','tenant-b','tenant-b','{}');
+			insert into projects(id,tenant,name,project,data) values ('blue-b','tenant-b','blue','','{}');
+			insert into compute_instances(id,name,tenant,project,data) values
+				('vm-b','vm-b','tenant-b','blue','{}'),('hidden-b','hidden-b','tenant-b','','{}')`)
+		Expect(err).NotTo(HaveOccurred())
+		pending, err := v1.NewServiceAccountsClient(management).Create(grantor, v1.ServiceAccountsCreateRequest_builder{
+			EnsureTenantSupport: true, Object: v1.ServiceAccount_builder{Metadata: v1.Metadata_builder{Tenant: target, Name: "provider-support"}.Build()}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		id := pending.GetObject().GetId()
+		tx, err := tm.Begin(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		provision(tx, id, target)
+		Expect(tx.End(ctx)).To(Succeed())
+		ref := v1.ServiceAccountReference_builder{Id: id}.Build()
+		for name, spec := range map[string]*v1.RoleBindingSpec{
+			"viewer-b": v1.RoleBindingSpec_builder{Role: v1.RoleReference_builder{Id: serviceaccounts.VMViewerRoleID, Tenant: auth.SharedTenant}.Build(), ServiceAccounts: []*v1.ServiceAccountReference{ref}}.Build(),
+			"use-b":    v1.RoleBindingSpec_builder{AccountUse: v1.AccountUse_builder{Issuer: issuer, Subject: "first", ServiceAccount: ref, Projects: []*v1.ProjectReference{v1.ProjectReference_builder{Id: "blue-b"}.Build()}}.Build()}.Build(),
+		} {
+			_, err := bindings.Create(grantor, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{Metadata: v1.Metadata_builder{Tenant: target, Name: name}.Build(), Spec: spec}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		md, _ := metadata.FromOutgoingContext(p)
+		md.Set(delegation.TargetKey, target)
+		b := metadata.NewOutgoingContext(context.Background(), md)
+		review := func(actor context.Context, method string) bool {
+			GinkgoHelper()
+			result, err := v1.NewSelfSubjectAccessReviewsClient(conn).Create(actor, v1.SelfSubjectAccessReviewsCreateRequest_builder{Object: v1.SelfSubjectAccessReview_builder{Spec: v1.SelfSubjectAccessReviewSpec_builder{Service: "osac.public.v1.ComputeInstances", Method: method}.Build()}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return result.GetObject().GetStatus().GetAllowed()
+		}
+		check := func(actor context.Context, want string) {
+			GinkgoHelper()
+			page, err := compute.List(actor, &v1.ComputeInstancesListRequest{})
+			if want == "" {
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+				Expect(page).To(BeNil())
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetTotal()).To(Equal(int32(1)))
+			Expect(page.GetItems()).To(HaveLen(1))
+			Expect(page.GetItems()[0].GetId()).To(Equal(want))
+		}
+		check(p, "blue-vm")
+		Expect(review(p, "Get")).To(BeTrue())
+		check(b, "vm-b")
+		Expect(review(b, "Get")).To(BeTrue())
+		_, err = compute.Get(b, v1.ComputeInstancesGetRequest_builder{Id: "vm-b"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = compute.Get(b, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		check(p, "blue-vm")
+		Expect(review(p, "List")).To(BeTrue())
+		// Revoke just the first provider assignment without changing the login.
+		_, err = testPool.Exec(ctx, `update role_bindings set deletion_timestamp=now() where id='first'`)
+		Expect(err).NotTo(HaveOccurred())
+		check(p, "")
+		check(b, "")
+		Expect(review(p, "List")).To(BeFalse())
+		Expect(review(p, "Get")).To(BeFalse())
+		check(q, "blue-vm")
+		_, err = testPool.Exec(ctx, `update role_bindings set deletion_timestamp='epoch' where id='first'`)
+		Expect(err).NotTo(HaveOccurred())
+		check(b, "vm-b")
+		check(p, "blue-vm")
+		// A wildcard method grant alone must not restore the missing capability.
+		_, err = testPool.Exec(ctx, `delete from role_capabilities where capability='impersonate'`)
+		Expect(err).NotTo(HaveOccurred())
+		check(p, "")
 	})
 })

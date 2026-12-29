@@ -65,6 +65,7 @@ type Helper interface {
 type ObjectHelper interface {
 	Descriptor() protoreflect.MessageDescriptor
 	Instance() proto.Message
+	ServiceName() protoreflect.FullName
 	FullName() protoreflect.FullName
 	String() string
 	Singular() string
@@ -94,7 +95,8 @@ type ObjectHelper interface {
 // Don't create instances of this type directly, use the NewHelper function instead.
 type HelperBuilder struct {
 	logger                      *slog.Logger
-	connection                  *grpc.ClientConn
+	connection                  grpc.ClientConnInterface
+	lockedEdits                 bool
 	packages                    map[string]int
 	tenantFunc                  any
 	projectFunc                 any
@@ -104,7 +106,8 @@ type HelperBuilder struct {
 // helper is the default implementation of the Helper interface.
 type helper struct {
 	logger                      *slog.Logger
-	connection                  *grpc.ClientConn
+	connection                  grpc.ClientConnInterface
+	lockedEdits                 bool
 	packages                    map[protoreflect.FullName]int
 	scanOnce                    *sync.Once
 	helpers                     []objectHelper
@@ -124,8 +127,14 @@ func (b *HelperBuilder) SetLogger(value *slog.Logger) *HelperBuilder {
 	return b
 }
 
-// SetConnection sets the gRPC connection that will be used to invoke mehods. This is mandatory.
-func (b *HelperBuilder) SetConnection(value *grpc.ClientConn) *HelperBuilder {
+// SetLockedEdits sends sparse, version-locked updates for delegated edits.
+func (b *HelperBuilder) SetLockedEdits(value bool) *HelperBuilder {
+	b.lockedEdits = value
+	return b
+}
+
+// SetConnection sets the gRPC connection that will be used to invoke methods. This is mandatory.
+func (b *HelperBuilder) SetConnection(value grpc.ClientConnInterface) *HelperBuilder {
 	b.connection = value
 	return b
 }
@@ -239,6 +248,7 @@ func (b *HelperBuilder) Build() (result Helper, err error) {
 		logger:                      b.logger,
 		packages:                    packages,
 		connection:                  b.connection,
+		lockedEdits:                 b.lockedEdits,
 		scanOnce:                    &sync.Once{},
 		helpers:                     []objectHelper{},
 		tenantFunc:                  tenantFunc,
@@ -430,6 +440,7 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 	helper := objectHelper{
 		parent:                    h,
 		descriptor:                objectDesc,
+		serviceName:               serviceDesc.FullName(),
 		idField:                   idFieldDesc,
 		metadataField:             metadataFieldDesc,
 		singular:                  objectNameSingular,
@@ -642,6 +653,7 @@ func (h *helper) makeTemplate(messageDesc protoreflect.MessageDescriptor) proto.
 type objectHelper struct {
 	parent                    *helper
 	descriptor                protoreflect.MessageDescriptor
+	serviceName               protoreflect.FullName
 	singular                  string
 	plural                    string
 	tenantScoped              bool
@@ -700,6 +712,10 @@ func (h *objectHelper) Descriptor() protoreflect.MessageDescriptor {
 
 func (h *objectHelper) Instance() proto.Message {
 	return proto.Clone(h.template)
+}
+
+func (h *objectHelper) ServiceName() protoreflect.FullName {
+	return h.serviceName
 }
 
 func (h *objectHelper) FullName() protoreflect.FullName {
@@ -869,6 +885,12 @@ func (h *objectHelper) UpdateWithMask(ctx context.Context, original, edited prot
 	}
 
 	request := proto.Clone(h.update.request)
+	if h.parent.lockedEdits {
+		edited, err = lockedEdit(request, original, edited, mask)
+		if err != nil {
+			return
+		}
+	}
 	h.setObject(request, h.update.in, edited)
 
 	// Set the update_mask field
@@ -979,6 +1001,43 @@ const (
 	objectFieldName   = protoreflect.Name("object")
 	totalFieldName    = protoreflect.Name("total")
 )
+
+// Send only changed top-level spec fields or editable metadata. Unrelated
+// fields (including reference lookups) must not participate in the update.
+// Nested messages are replaced atomically under the original version lock.
+func lockedEdit(request, original, edited proto.Message, mask *fieldmaskpb.FieldMask) (proto.Message, error) {
+	lock, ok := request.(interface{ SetLock(bool) })
+	id := ResolveFieldPathOr(original, "id", "")
+	// New rows start at version zero. Require stored metadata, not a positive
+	// version, and keep the optimistic lock even on the first edit.
+	metadata, found := ResolveFieldPath[protoreflect.Message](original, "metadata")
+	version := ResolveFieldPathOr(original, "metadata.version", int32(-1))
+	if !ok || id == "" || !found || !metadata.IsValid() || version < 0 || len(mask.Paths) == 0 {
+		return nil, errors.New("expected a changed, versioned workload")
+	}
+	lock.SetLock(true)
+	sparse := original.ProtoReflect().New()
+	sparse.Set(sparse.Descriptor().Fields().ByName("id"), protoreflect.ValueOfString(id))
+	meta := sparse.Mutable(sparse.Descriptor().Fields().ByName("metadata")).Message()
+	meta.Set(meta.Descriptor().Fields().ByName("version"), protoreflect.ValueOfInt32(version))
+	fields := map[string]bool{}
+	for _, path := range mask.Paths {
+		parts := strings.Split(path, ".")
+		if len(parts) < 2 || parts[0] != "spec" && path != "metadata.labels" && path != "metadata.annotations" && path != "metadata.description" {
+			return nil, fmt.Errorf("cannot edit %s on a delegated workload", path)
+		}
+		parent := sparse.Descriptor().Fields().ByName(protoreflect.Name(parts[0]))
+		field := parent.Message().Fields().ByName(protoreflect.Name(parts[1]))
+		src := edited.ProtoReflect().Get(parent).Message()
+		if src.Has(field) {
+			sparse.Mutable(parent).Message().Set(field, src.Get(field))
+		}
+		fields[parts[0]+"."+parts[1]] = true
+	}
+	mask.Paths = maps.Keys(fields)
+	sort.Strings(mask.Paths)
+	return sparse.Interface(), nil
+}
 
 // computeUpdateMask compares two proto messages and returns a FieldMask containing the paths
 // of all fields that differ between them.

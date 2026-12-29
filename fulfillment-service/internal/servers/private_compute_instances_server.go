@@ -483,6 +483,26 @@ func prepareRestartRequest(current, candidate *privatev1.ComputeInstance) error 
 		"cannot request a restart when the stored or requested run strategy is HALTED; use a non-HALTED run strategy before requesting a restart")
 }
 
+// Check the stored VM under the update lock. The provider cannot choose a
+// different catalog item, or bypass a locked power policy by omitting it.
+func (s *PrivateComputeInstancesServer) validateDelegatedPower(ctx context.Context, current, candidate *privatev1.ComputeInstance) error {
+	if current.GetMetadata().HasDeletionTimestamp() {
+		return grpcstatus.Error(grpccodes.FailedPrecondition, "cannot change power while the VM is being deleted")
+	}
+	ref := current.GetSpec().GetCatalogItem()
+	if ref == nil || current.GetSpec().GetRunStrategy() == candidate.GetSpec().GetRunStrategy() {
+		return nil
+	}
+	item, err := getShareLockedReferenceResource(ctx, s.catalogItemsDao, ref.GetId())
+	if err != nil || item.GetMetadata().HasDeletionTimestamp() {
+		return grpcstatus.Error(grpccodes.FailedPrecondition, "cannot verify the VM catalog power policy")
+	}
+	if item.GetFields().GetRunStrategy().HasLocked() {
+		return grpcstatus.Error(grpccodes.FailedPrecondition, "run_strategy is locked by the VM catalog item")
+	}
+	return nil
+}
+
 func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 	request *privatev1.ComputeInstancesUpdateRequest) (response *privatev1.ComputeInstancesUpdateResponse, err error) {
 	computeInstance := request.GetObject()
@@ -502,6 +522,11 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 		// and reference canonicalization. A nil mask still replaces the object.
 		if mask := request.GetUpdateMask(); mask != nil && len(mask.GetPaths()) == 0 {
 			return nil
+		}
+		if dao.IsDelegatedVMUpdate(ctx) {
+			if err := s.validateDelegatedPower(ctx, current, candidate); err != nil {
+				return err
+			}
 		}
 		if err := prepareRestartRequest(current, candidate); err != nil {
 			return err

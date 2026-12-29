@@ -86,7 +86,7 @@ func (s pathStep) String() string {
 	return ""
 }
 
-// String retruns the string representation of the field path, which is the string passed when it was created.
+// String returns the normalized string representation of the field path.
 func (p *Path[M]) String() string {
 	return p.text
 }

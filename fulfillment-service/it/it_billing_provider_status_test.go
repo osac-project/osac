@@ -697,7 +697,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{
-						Locked: publicv1.InstanceTypeReference_builder{Name: instanceTypeName, Shared: true}.Build(),
+						Locked: publicv1.InstanceTypeReference_builder{Name: instanceTypeName, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -801,7 +801,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{
 						Editable: publicv1.EditableInstanceTypeReferenceField_builder{
-							DefaultValue: publicv1.InstanceTypeReference_builder{Id: instanceTypeID, Name: instanceTypeName, Shared: true}.Build(),
+							DefaultValue: publicv1.InstanceTypeReference_builder{Id: instanceTypeID, Name: instanceTypeName, Tenant: "shared"}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
@@ -938,7 +938,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{
-						Locked: publicv1.InstanceTypeReference_builder{Id: instanceTypeID, Name: instanceTypeName, Shared: true}.Build(),
+						Locked: publicv1.InstanceTypeReference_builder{Id: instanceTypeID, Name: instanceTypeName, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

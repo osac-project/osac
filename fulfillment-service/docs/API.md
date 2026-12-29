@@ -844,9 +844,13 @@ message RoleReference {
 }
 ```
 
-`RoleReference`, `UserReference`, and `SecretReference` use `tenant` at field 4.
-Their previous schema used field 5 for `tenant`. Use matching client and
-server bindings when upgrading binary gRPC callers for these three types.
+`RoleReference`, `UserReference`, `SecretReference`, `ComputeInstanceReference`,
+`ComputeInstanceCatalogItemReference`, `ComputeInstanceTemplateReference`,
+and `InstanceTypeReference` use `tenant` at field 4. Their previous schema used
+field 5 for `tenant`. Use matching client and server bindings when upgrading
+binary gRPC callers for these types. The other full reference types still accept
+the deprecated `shared` boolean and use field 5 for `tenant` during the
+compatibility period.
 
 | Field     | Description |
 |-----------|-----------------------------------------------|
@@ -873,8 +877,7 @@ When used as outputs returned by the server:
   `project`, `tenant`, and `shared` values. User references that cannot be safely resolved are also
   redacted.
 
-Use `tenant: "shared"` to select the shared tenant. The remaining full reference
-types still accept the deprecated `shared` boolean and use field 5 for `tenant`.
+Use `tenant: "shared"` to select the shared tenant.
 
 ### Local references
 

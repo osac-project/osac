@@ -223,8 +223,8 @@ def test_compute_instance_nonexistent_tier_rejected(
                 "object": {
                     "metadata": {"name": unique_name("e2e-ci-bad-tier")},
                     "spec": {
-                        "template": {"name": vm_template, "shared": True},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "template": {"name": vm_template, "tenant": "shared"},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": nonexistent_tier}},
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -319,8 +319,8 @@ def test_compute_instance_boot_disk_tier_required(
                 "object": {
                     "metadata": {"name": unique_name("e2e-ci-no-tier")},
                     "spec": {
-                        "template": {"name": vm_template, "shared": True},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "template": {"name": vm_template, "tenant": "shared"},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": boot_disk,
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -364,8 +364,8 @@ def test_compute_instance_additional_disk_tier_required(
                 "object": {
                     "metadata": {"name": unique_name("e2e-ci-add-disk-no-tier")},
                     "spec": {
-                        "template": {"name": vm_template, "shared": True},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "template": {"name": vm_template, "tenant": "shared"},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "additional_disks": {"items": [additional_disk]},
                         "network_attachments": [
@@ -422,7 +422,7 @@ def test_compute_instance_boot_disk_tier_from_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-cat-def")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20},  # No storage_tier
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -516,7 +516,7 @@ def test_compute_instance_user_tier_overrides_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-override")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": fast_tier}},  # Override
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -590,7 +590,7 @@ def test_compute_instance_explicit_additional_disks_without_catalog_item_default
                     "metadata": {"name": unique_name("e2e-ci-explicit-add")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20},  # Uses CatalogItem default tier
                         "additional_disks": {
                             "items": [
@@ -671,7 +671,7 @@ def test_compute_instance_additional_disks_from_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-add-def")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         # No additional_disks specified
                         "network_attachments": [
@@ -745,7 +745,7 @@ def test_compute_instance_additional_disks_from_catalog_item_typed_name_default(
                     "metadata": {"name": unique_name("e2e-ci-legacy-def")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         # No additional_disks specified
                         "network_attachments": [
@@ -818,7 +818,7 @@ def test_compute_instance_user_additional_disks_override_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-add-override")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "additional_disks": {  # Override
                             "items": [{"size_gib": 10, "storage_tier": {"name": archive_tier}}]
@@ -892,7 +892,7 @@ def test_compute_instance_empty_additional_disks_disables_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-add-empty")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "additional_disks": {"items": []},  # Explicit empty list
                         "network_attachments": [

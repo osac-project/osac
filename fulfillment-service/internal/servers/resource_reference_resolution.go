@@ -236,6 +236,56 @@ func resolveLockedFullResourceReference[O referenceResource](
 	return resolveFullResourceReferenceWithGet(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode, getLockedReferenceResource[O])
 }
 
+// resolveLockedCatalogItemReference resolves a Catalog Item dependency while holding an
+// exclusive lock. Tenant Catalog Items may depend on resources in their own tenant or the
+// shared tenant; shared Catalog Items may depend only on shared resources.
+func resolveLockedCatalogItemReference[O referenceResource](
+	ctx context.Context,
+	resourceDao *dao.GenericDAO[O],
+	ownerScope referenceScope,
+	reference fullResourceReference,
+	kind string,
+	source string,
+	notFoundCode grpccodes.Code,
+) (O, error) {
+	return resolveCatalogItemReferenceWithGet(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode, getLockedReferenceResource[O])
+}
+
+// resolveCatalogItemReferenceWithGet keeps the Catalog Item tenant rules for
+// dependencies that use either shared or exclusive locks.
+func resolveCatalogItemReferenceWithGet[O referenceResource](
+	ctx context.Context,
+	resourceDao *dao.GenericDAO[O],
+	ownerScope referenceScope,
+	reference fullResourceReference,
+	kind string,
+	source string,
+	notFoundCode grpccodes.Code,
+	get referenceGetFunc[O],
+) (O, error) {
+	resolved, err := resolveFullResourceReferenceWithGet(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode, get)
+	if err != nil {
+		return resolved, err
+	}
+	if err := validateCatalogItemDependencyTenant(ownerScope, resolved.GetMetadata(), kind, source); err != nil {
+		var zero O
+		return zero, err
+	}
+	return resolved, nil
+}
+
+func validateCatalogItemDependencyTenant(ownerScope referenceScope, target *privatev1.Metadata, kind, source string) error {
+	tenant := target.GetTenant()
+	if tenant == ownerScope.tenant || tenant == auth.SharedTenant {
+		return nil
+	}
+	return grpcstatus.Errorf(
+		grpccodes.InvalidArgument,
+		"%s reference%s must belong to the Catalog Item's tenant or the shared tenant",
+		kind, source,
+	)
+}
+
 func resolveFullResourceReferenceWithGet[O referenceResource](
 	ctx context.Context,
 	resourceDao *dao.GenericDAO[O],
@@ -545,14 +595,13 @@ func resourceLookupError(err error, kind, identifier, source string, notFoundCod
 }
 
 // canonicalComputeInstanceTemplateReference copies the resolved object's ID, name,
-// tenant, project, and compatibility shared selector into a new reference.
+// tenant, and project into a new reference.
 func canonicalComputeInstanceTemplateReference(resolved *privatev1.ComputeInstanceTemplate) *privatev1.ComputeInstanceTemplateReference {
 	return privatev1.ComputeInstanceTemplateReference_builder{
 		Id:      resolved.GetId(),
 		Name:    resolved.GetMetadata().GetName(),
 		Tenant:  resolved.GetMetadata().GetTenant(),
 		Project: resolved.GetMetadata().GetProject(),
-		Shared:  resolved.GetMetadata().GetTenant() == auth.SharedTenant,
 	}.Build()
 }
 
@@ -580,15 +629,14 @@ func canonicalBareMetalInstanceTemplateReference(resolved *privatev1.BareMetalIn
 	}.Build()
 }
 
-// canonicalInstanceTypeReference copies the resolved object's ID, name, tenant, project,
-// and compatibility shared selector into a new reference.
+// canonicalInstanceTypeReference copies the resolved object's ID, name, tenant, and project
+// into a new reference.
 func canonicalInstanceTypeReference(resolved *privatev1.InstanceType) *privatev1.InstanceTypeReference {
 	return privatev1.InstanceTypeReference_builder{
 		Id:      resolved.GetId(),
 		Name:    resolved.GetMetadata().GetName(),
 		Tenant:  resolved.GetMetadata().GetTenant(),
 		Project: resolved.GetMetadata().GetProject(),
-		Shared:  resolved.GetMetadata().GetTenant() == auth.SharedTenant,
 	}.Build()
 }
 

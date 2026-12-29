@@ -21,6 +21,7 @@ import type { TenantIdentity } from '../../../../../libs/test-utils/src/tenants.
 const requestTimeout = 30_000;
 const identityTimeout = 120_000;
 
+/** The journal record for the tenant user this run created, and its state. */
 export interface OwnedStorageUser {
   tenant: TenantIdentity;
   username: string;
@@ -29,6 +30,7 @@ export interface OwnedStorageUser {
   state: 'create-pending' | 'created' | 'deleted';
 }
 
+/** The login of the run-owned tenant user; the password is never journaled. */
 export interface StorageUserCredentials {
   username: string;
   password: string;

@@ -73,6 +73,7 @@ export const requireStoragePrerequisiteSettings = (): StoragePrerequisiteSetting
   return { runDir, runToken, catalog, image, instanceType, tier, username, password };
 };
 
+/** What a tenant-user test session needs: login, catalog item and VM shape. */
 export interface StorageUserConfig {
   username: string;
   password: string;
@@ -94,6 +95,7 @@ export const getStorageUserConfig = (): StorageUserConfig => ({
   tier: process.env.OSAC_STORAGE_E2E_TIER ?? '',
 });
 
+/** Provider-admin and identity-provider settings the tenant fixture runs with. */
 export interface StorageFixtureSettings {
   baseURL: string;
   adminUsername: string;

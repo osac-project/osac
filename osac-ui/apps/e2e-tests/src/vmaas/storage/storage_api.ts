@@ -3,8 +3,39 @@ import { type Page, expect } from '@playwright/test';
 /**
  * Shared API-access patterns for the storage suite's public/private Connect
  * endpoints, reached through the browser session so cookies and origin match
- * a real client.
+ * a real client. It also owns the one rule for what proves a resource is
+ * gone, so every cleanup path in the suite decides absence the same way.
  */
+
+/**
+ * Parse a Connect JSON body and require an object. A `null`, array, scalar
+ * or non-JSON body is an error, so it can never be mistaken for a resource or
+ * for an absence. The error never repeats the body text.
+ */
+export const parseConnectObject = (body: string): Record<string, unknown> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw new Error('The tenant public API returned an unexpected response body.');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('The tenant public API returned an unexpected response body.');
+  }
+  return parsed as Record<string, unknown>;
+};
+
+/**
+ * Require that a 404 body is a verified absence: it must carry the Connect
+ * `not_found` code and no object. Any other 404 (a permission error, a proxy
+ * page, a body that still holds the resource) is an error, never a deletion.
+ */
+export const assertVerifiedNotFound = (body: string, label: string): void => {
+  const parsed = parseConnectObject(body);
+  if (parsed.code !== 'not_found' || 'object' in parsed) {
+    throw new Error(`${label} absence could not be verified.`);
+  }
+};
 
 /**
  * Poll a Get endpoint until it answers with a verified not_found — the only
@@ -28,20 +59,14 @@ export const waitForVerifiedAbsence = async (
           headers: { 'Connect-Protocol-Version': '1' },
         });
         try {
+          // Only 200 (still present) and 404 (candidate absence) are valid
+          // answers; anything else is an error, not progress.
           if (response.status() !== 200 && response.status() !== 404) {
             throw new Error(`${label} verification returned HTTP ${response.status()}.`);
           }
+          // A 404 counts only when its body verifies the absence.
           if (response.status() === 404) {
-            const body: unknown = await response.json().catch(() => null);
-            if (
-              typeof body !== 'object' ||
-              body === null ||
-              !('code' in body) ||
-              body.code !== 'not_found' ||
-              'object' in body
-            ) {
-              throw new Error(`${label} absence could not be verified.`);
-            }
+            assertVerifiedNotFound(await response.text(), label);
           }
           return response.status();
         } finally {

@@ -1,6 +1,7 @@
-import { type Page, expect } from '@playwright/test';
+import { type Page, type Response, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
+import { type StorageUserConfig } from './storage_env';
 import { selectLinuxGuestOs } from './storage_ui';
 import {
   type ComputeRecord,
@@ -26,14 +27,12 @@ import {
   waitForVmToBeRunning,
 } from '../../../../../libs/test-utils/src/vms.page';
 
-export interface StorageVmConfig {
-  username: string;
-  password: string;
-  catalog: string;
-  project: string;
-  instanceType: string;
-  diskImage: string;
-  tier: string;
+/**
+ * The session a storage test acts as: the tenant user's configuration plus
+ * what the tenant fixture adds at setup (its throwaway SSH key, the tenant it
+ * created, and whether the browser session is already logged in).
+ */
+export interface StorageVmConfig extends StorageUserConfig {
   sshKey?: string;
   tenant?: string;
   sessionReady?: boolean;
@@ -113,10 +112,11 @@ export const createRegisteredStorageVm = async (
   };
 };
 
-/** Fill the create wizard and submit, capturing the create response as a pair
- * with its click so a lost response can never be reported as success and a
- * failed click after the request went out can never be reported as
- * "never submitted". The ownership journal is written first. */
+/**
+ * Create one VM through the wizard: open it, fill every step, and submit with
+ * the ownership journal recording what the server committed. Split in three
+ * so each reads as one phase of the manual test case.
+ */
 const launchStorageVm = async (
   page: Page,
   vmName: string,
@@ -124,6 +124,13 @@ const launchStorageVm = async (
   config: StorageVmConfig,
   owned: VmOwnership,
 ): Promise<void> => {
+  await openCreateWizard(page, config);
+  await fillCreateWizard(page, vmName, additionalDisks, config);
+  await submitCreate(page, vmName, config, owned);
+};
+
+/** Log in as the tenant user if needed and start the run's catalog item. */
+const openCreateWizard = async (page: Page, config: StorageVmConfig): Promise<void> => {
   // Log in as the fixture's tenant user unless a previous test in this file
   // already established the session on this page.
   if (!config.sessionReady) {
@@ -133,7 +140,15 @@ const launchStorageVm = async (
   await openCatalogPage(page);
   await openCatalogItemDetails(page, config.catalog);
   await launchCatalogItem(page, config.catalog);
+};
 
+/** Fill every wizard step up to, but not including, the Create click. */
+const fillCreateWizard = async (
+  page: Page,
+  vmName: string,
+  additionalDisks: number,
+  config: StorageVmConfig,
+): Promise<void> => {
   // Step 1: project and VM name. The project is preselected from the wizard
   // defaults; the name is unique per run so a leftover VM can never collide.
   await selectOption(page, VmCreatePage.project, config.project, 0, true);
@@ -181,15 +196,27 @@ const launchStorageVm = async (
     Boolean(config.sshKey),
   );
   await page.getByRole(...VmCreatePage.next).click();
+};
 
+/**
+ * Submit the wizard and record the server's identity for the new VM. The
+ * journal is written before the click, and the create response is captured as
+ * a pair with that click: a lost response can never be reported as success,
+ * and a click that fails after the request went out can never be reported as
+ * "never submitted".
+ */
+const submitCreate = async (
+  page: Page,
+  vmName: string,
+  config: StorageVmConfig,
+  owned: VmOwnership,
+): Promise<void> => {
   // The journal is written before the create click: even a total crash from
   // here on leaves a record naming this VM, so cleanup never has to guess.
   await recordVm(owned, 'create-pending', true);
 
   // Arm the response listener before the click so the two are captured as a
-  // pair — a lost response can never be reported as success, and a click
-  // that fails after the request went out can never be reported as
-  // "never submitted".
+  // pair.
   const responsePromise = page
     .waitForResponse(
       (response) =>
@@ -218,20 +245,38 @@ const launchStorageVm = async (
   if (!response.ok()) {
     throw new Error(`VM Create returned HTTP ${response.status()}.`);
   }
+  await recordCreatedIdentity(response, vmName, config, owned);
+
+  // The click itself may have failed after the request was sent (Playwright
+  // retries can throw while the server commits). Surface that only after the
+  // ownership was recorded, so cleanup still runs for the committed VM.
+  if (clickError) {
+    throw clickError instanceof Error ? clickError : new Error('VM Create click failed.');
+  }
+};
+
+/**
+ * Record the identity the server committed for the new VM, then cross-check
+ * it against what this run asked for, so cleanup only ever trusts the server's
+ * answer and refuses a VM that is not this run's.
+ */
+const recordCreatedIdentity = async (
+  response: Response,
+  vmName: string,
+  config: StorageVmConfig,
+  owned: VmOwnership,
+): Promise<void> => {
   const result = (await response.json()) as { object?: ComputeRecord };
   if (!result.object?.id) {
     throw new Error('The successful VM Create response did not contain an ID.');
   }
-
   // Record the server's identity for this VM before anything else can fail.
   // The tenant and project are taken from the response, never from the
   // request, so cleanup trusts what the server actually committed.
   owned.vmId = result.object.id;
   await recordVm(owned, 'created');
   owned.tenant = result.object.metadata?.tenant;
-  // Cross-check the committed identity against the request: name, tenant
-  // and project must all match what this run asked for, or the VM is not
-  // this run's and cleanup must refuse it.
+  // The project is only trusted when the request names this run's VM.
   const request = response.request().postDataJSON() as {
     object?: { metadata?: { name?: string; project?: string } };
   };
@@ -240,6 +285,9 @@ const launchStorageVm = async (
     owned.project = requestedMetadata.project ?? '';
   }
   await recordVm(owned, 'created');
+  // Cross-check the committed identity against the request: name, tenant
+  // and project must all match what this run asked for, or the VM is not
+  // this run's and cleanup must refuse it.
   if (
     result.object.metadata?.name !== vmName ||
     !owned.tenant ||
@@ -248,12 +296,6 @@ const launchStorageVm = async (
     (result.object.metadata?.project ?? '') !== owned.project
   ) {
     throw new Error('Create response ownership metadata is incomplete or does not match.');
-  }
-  // The click itself may have failed after the request was sent (Playwright
-  // retries can throw while the server commits). Surface that only after the
-  // ownership was recorded, so cleanup still runs for the committed VM.
-  if (clickError) {
-    throw clickError instanceof Error ? clickError : new Error('VM Create click failed.');
   }
 };
 

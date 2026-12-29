@@ -1,5 +1,6 @@
 import { type Page, expect } from '@playwright/test';
 
+import { assertVerifiedNotFound, parseConnectObject } from './storage_api';
 import { journalPath, writeJournal } from './storage_journal';
 import { connectPost, connectRequest } from '../../../../../libs/test-utils/src/general/connect';
 import {
@@ -34,6 +35,7 @@ export interface VmOwnership {
   state: 'create-pending' | 'created' | 'deleted';
 }
 
+/** The parts of a ComputeInstance the suite reads from the tenant public API. */
 export interface ComputeRecord {
   id?: string;
   metadata?: { name?: string; tenant?: string; project?: string };
@@ -42,14 +44,18 @@ export interface ComputeRecord {
   };
 }
 
+/** The parts of a Volume the suite reads: its name, size and storage tier. */
 export interface VolumeRecord {
   id?: string;
   metadata?: { name?: string };
   spec?: { sizeGib?: string; storageTier?: string };
 }
 
+/** Tenant public API service path for ComputeInstances (VMs). */
 export const computeApi = '/api/fulfillment/osac.public.v1.ComputeInstances';
+/** Tenant public API service path for Volumes (registered disks). */
 export const volumeApi = '/api/fulfillment/osac.public.v1.Volumes';
+/** The VM Create call the wizard's submit button sends. */
 export const createPath = `${computeApi}/Create`;
 
 // All VMs this run has created, in creation order. afterEach drains this and
@@ -102,18 +108,6 @@ export const recordVm = async (
 };
 
 /**
- * Parse a Connect JSON body and require an object. A `null`, array or scalar
- * body is an error, so it can never be mistaken for a VM or for an absence.
- */
-const parseConnectObject = (body: string): Record<string, unknown> => {
-  const parsed: unknown = JSON.parse(body);
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('The tenant public API returned an unexpected response body.');
-  }
-  return parsed as Record<string, unknown>;
-};
-
-/**
  * Get the VM through the tenant session, or undefined when the API verifies it
  * is gone. Absence must be a confirmed not_found response — any other failure
  * propagates so cleanup never mistakes an error for a deletion.
@@ -122,10 +116,7 @@ export const findVm = async (page: Page, id: string): Promise<ComputeRecord | un
   const { status, body } = await connectRequest(page, `${computeApi}/Get`, { id }, 30_000);
   if (status === 404) {
     // A 404 proves absence only when it carries a not_found code and no object.
-    const parsed = parseConnectObject(body);
-    if (parsed.code !== 'not_found' || 'object' in parsed) {
-      throw new Error('VM absence could not be verified.');
-    }
+    assertVerifiedNotFound(body, 'VM');
     return undefined;
   }
   if (status !== 200) {

@@ -2,6 +2,7 @@ import { type Browser, type BrowserContext, type Page, expect } from '@playwrigh
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 
 import { waitForVerifiedAbsence } from './storage_api';
+import { type StorageFixtureSettings } from './storage_env';
 import {
   type OwnedStorageUser,
   StorageIdentityProvider,
@@ -38,17 +39,6 @@ const privateUsers = '/api/fulfillment/osac.private.v1.Users';
 const publicSecrets = '/api/fulfillment/osac.public.v1.Secrets';
 const flow = 'vm-storage-fixture';
 const cleanupTimeout = 300_000;
-
-export interface StorageFixtureSettings {
-  baseURL: string;
-  adminUsername: string;
-  adminPassword: string;
-  idpURL: string;
-  idpUsername: string;
-  idpPassword: string;
-  storageTier: string;
-  ignoreHTTPSErrors: boolean;
-}
 
 interface SecretIdentity {
   id: string;

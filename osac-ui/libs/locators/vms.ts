@@ -19,6 +19,7 @@ type VmsLocator =
         | 'textbox',
       options: { name: string; exact: true },
     ]
+  | readonly [role: 'button', options: { name: RegExp }]
   | readonly [role: 'term']
   | readonly [label: string]
   | readonly [text: RegExp]
@@ -51,6 +52,7 @@ export const VmStorageSection = {
   helpButton: ['button', { name: 'Storage help', exact: true }],
   helpDialog: ['dialog', { name: 'Storage', exact: true }],
   pagination: ['.osac-vm-detail-table-pagination'],
+  editControls: ['button', { name: /^(add|edit|copy)\b/i }],
   nextPage: ['button', { name: 'Go to next page', exact: true }],
   previousPage: ['button', { name: 'Go to previous page', exact: true }],
 } as const satisfies Record<string, VmsLocator>;
@@ -64,6 +66,7 @@ export const VmDetailsPage = {
   deleteButton: ['button', { name: 'Delete', exact: true }],
   deleteDialog: [`[role="dialog"][aria-labelledby="${deleteResourceModalIds.title}"]`],
   deleteTitle: [`#${deleteResourceModalIds.title}`],
+  deleteCancel: ['button', { name: 'Cancel', exact: true }],
   deleteWarning: [
     /^This (?:permanently deletes the compute instance|also permanently deletes [1-9]\d* attached disks?)\. This action cannot be undone\.$/,
   ],
@@ -90,6 +93,9 @@ export const VmCreatePage = {
   useTenantDefaultNetwork: id('spec.networking.networkAttachment.value-choice-default'),
   autoExternalIp: id('spec.networking.autoExternalIpAttachment.value'),
   guestOsRadiogroup: ['radiogroup', { name: 'Select guest operating system', exact: true }],
+  guestOsCard: ['.pf-v6-c-card'],
+  guestOsCardLabel: ['label.pf-v6-c-radio__label'],
+  guestOsSelectedBadge: [/^Selected$/],
   sshPublicKey: id('spec-sshKey-value'),
   cloudInit: id('inline-user-data'),
   next: ['button', { name: 'Next', exact: true }],

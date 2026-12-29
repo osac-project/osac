@@ -49,8 +49,10 @@ const settings = requireStoragePrerequisiteSettings;
 
 const journalPath = (directory: string) => path.join(directory, 'prerequisites.json');
 
+/** Thrown when the deployment cannot serve the prerequisites; the suite skips. */
 export class StoragePrerequisitesBlocked extends Error {}
 
+/** The skip reason recorded when the provider admin cannot read storage config. */
 export const storageBlockedReason =
   'Provider administrator cannot list private storage tiers or backends (HTTP 403).';
 

@@ -21,16 +21,19 @@ const storageSection = (page: Page, diskCount: number) => {
   return { heading, section: heading.locator('..').locator('..') };
 };
 
+/** The card text that identifies the Linux family among the guest-OS cards. */
+const linuxGuestOsText = 'Linux-based guest operating systems';
+
 /** Select the Linux guest-OS card on the wizard's disk-image step. */
 export const selectLinuxGuestOs = async (page: Page): Promise<void> => {
   // PatternFly renders each guest-OS family as a radio card inside the
   // radiogroup; the card, not the radio input, is the accessible click target.
   const linuxCard = page
     .getByRole(...VmCreatePage.guestOsRadiogroup)
-    .locator('.pf-v6-c-card')
-    .filter({ hasText: 'Linux-based guest operating systems' });
-  await linuxCard.locator('label.pf-v6-c-radio__label').click();
-  await expect(linuxCard.getByText('Selected', { exact: true })).toBeVisible();
+    .locator(...VmCreatePage.guestOsCard)
+    .filter({ hasText: linuxGuestOsText });
+  await linuxCard.locator(...VmCreatePage.guestOsCardLabel).click();
+  await expect(linuxCard.getByText(...VmCreatePage.guestOsSelectedBadge)).toBeVisible();
 };
 
 /** A registered volume as the UI must show it: name, size, tier, boot flag. */
@@ -82,7 +85,7 @@ export const expectStorageSection = async (
   await expect(heading).toBeVisible();
   await expectVolumeRows(page, volumes.slice(0, 5));
   await expect(page.getByRole(...VmStorageSection.actionsColumn)).toHaveCount(0);
-  await expect(section.getByRole('button', { name: /^(add|edit|copy)\b/i })).toHaveCount(0);
+  await expect(section.getByRole(...VmStorageSection.editControls)).toHaveCount(0);
   const pagination = section.locator(...VmStorageSection.pagination);
   if (volumes.length > 5) {
     await expect(pagination).toBeVisible();
@@ -128,7 +131,7 @@ export const expectDeleteWarning = async (page: Page, diskCount: number): Promis
  */
 export const cancelVmDeletion = async (page: Page): Promise<void> => {
   const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
-  await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await deleteDialog.getByRole(...VmDetailsPage.deleteCancel).click();
   await expect(deleteDialog).toBeHidden();
 };
 

@@ -77,7 +77,12 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     return;
   }
 
-  const ssh = vmSshKeyFile ? await vmSshContext(vmSshKeyFile) : undefined;
+  const sshKeyFile = vmSshKeyFile;
+  const ssh = sshKeyFile
+    ? await testStep('catalog-launch', 'Check the VM SSH prerequisites', () =>
+        vmSshContext(sshKeyFile),
+      )
+    : undefined;
 
   logProgress('catalog-launch', `Starting flow for "${catalogTestData.name}".`);
   const tenantCredentials = await testStep(

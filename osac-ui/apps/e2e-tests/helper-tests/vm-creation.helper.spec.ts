@@ -244,7 +244,12 @@ test('matches CLI configuration and addresses in their respective VM details fie
   await page.setContent(`
     <dl><div><dt>Instance type</dt><dd>small<button aria-label="Edit"></button></dd></div>
         <div><dt>Disk image</dt><dd>fedora</dd></div></dl>
-    <dl><div><dt>External IP</dt><dd><div>192.0.2.1</div><button>Detach</button></dd></div></dl>
+    <dl><div><dt>External IP</dt><dd>
+      <div class="pf-v6-l-flex" id="external-ip">
+        <div>192.0.2.1</div>
+        <div><div class="pf-v6-l-flex"><button>Detach</button></div></div>
+      </div>
+    </dd></div></dl>
     <table aria-label="Networking"><tbody><tr>
       <td data-label="Internal IP">10.0.0.1</td>
     </tr></tbody></table>
@@ -256,18 +261,33 @@ test('matches CLI configuration and addresses in their respective VM details fie
   await expect(checkDetails({ ...vm, externalIp: vm.internalIp })).rejects.toThrow(/External IP/);
   mockStatus({ external_ip_address: undefined });
   await expect(checkDetails(unassigned)).rejects.toThrow(/External IP/);
-  await page.getByText('192.0.2.1').evaluate((element) => {
+  const externalIp = page.locator('#external-ip');
+  await externalIp.getByText(vm.externalIp).evaluate((element) => {
     element.textContent = '-';
+  });
+  await checkDetails(unassigned);
+  await externalIp.getByText('-', { exact: true }).evaluate((element) => {
+    element.textContent = 'Loading';
+  });
+  await expect(checkDetails(unassigned)).rejects.toThrow(/External IP/);
+  await externalIp.getByText('Loading').evaluate((element) => element.remove());
+  await externalIp.getByRole('button').evaluate((element) => {
+    element.textContent = 'Attach external IP';
   });
   await checkDetails(unassigned);
   mockStatus();
   await expect(checkDetails(unassigned)).rejects.toThrow(/External IP/);
-  await page.getByText('-', { exact: true }).evaluate((element, address) => {
+  await externalIp.evaluate((element, address) => {
     setTimeout(() => {
-      element.textContent = address;
+      const value = document.createElement('div');
+      value.textContent = address;
+      element.prepend(value);
     }, 150);
   }, vm.externalIp);
   await expectCreatedVmDetails(page, 'test-tenant', unassigned);
+  mockStatus({ external_ip_address: undefined });
+  await externalIp.evaluate((element) => element.closest('dl')?.remove());
+  await expect(checkDetails(unassigned)).rejects.toThrow(/External IP/);
 });
 
 test('accepts a running VM with only an internal address', async () => {

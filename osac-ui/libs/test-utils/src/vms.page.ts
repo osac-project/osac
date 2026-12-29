@@ -137,19 +137,18 @@ export const expectVmToBeRunning = async (
 
 // Either side can show the assignment first. Keep the first verified CLI address.
 const expectExternalIp = async (
-  value: Locator,
+  readDisplayed: () => Promise<string>,
   tenantName: string,
   vm: CreatedVm,
   placeholder: string,
   timeout: number,
 ): Promise<string | undefined> => {
-  await expect(value).toBeVisible({ timeout });
   let expected = vm.externalIp;
   await expect
     .poll(
       async () => {
         expected ??= await getVmExternalIp(tenantName, vm);
-        const displayed = (await value.innerText({ timeout })).trim();
+        const displayed = await readDisplayed();
         const target = expected ?? placeholder;
         return displayed === target ? null : { displayed, expected: target };
       },
@@ -169,7 +168,10 @@ export const expectCreatedVmInList = async (
     timeout,
   });
   await expect(row.locator(...VmsMainPage.diskImageCell)).toHaveText(vm.diskImage, { timeout });
-  return expectExternalIp(row.locator(...VmsMainPage.externalIpCell), tenantName, vm, '—', timeout);
+  const external = row.locator(...VmsMainPage.externalIpCell);
+  await expect(external).toBeVisible({ timeout });
+  const readDisplayed = async () => (await external.innerText({ timeout })).trim();
+  return expectExternalIp(readDisplayed, tenantName, vm, '—', timeout);
 };
 
 /** Verify the VM details route and title. */
@@ -284,8 +286,15 @@ export const expectCreatedVmDetails = async (
   const internal = page.locator(...VmDetailsPage.internalIpCell);
   await expect(internal).toBeVisible({ timeout });
   await expect(internal).toHaveText(internalIp, { timeout });
-  const external = detailValue(page, 'External IP').getByText(/^(?:-|\d+\.\d+\.\d+\.\d+)$/);
-  await expectExternalIp(external, tenantName, vm, '-', timeout);
+  const external = detailValue(page, 'External IP');
+  await expect(external).toBeVisible({ timeout });
+  // The plain-text value is omitted when unassigned. Older UIs display a dash.
+  const value = external.locator(...VmDetailsPage.externalIpValue).filter({ visible: true });
+  const readDisplayed = async () => {
+    const text = (await value.allInnerTexts()).join(' ').trim();
+    return text === '-' ? '' : text;
+  };
+  await expectExternalIp(readDisplayed, tenantName, vm, '', timeout);
 };
 
 /** Verify the instance type and the sizing values shown on the VM details page. */

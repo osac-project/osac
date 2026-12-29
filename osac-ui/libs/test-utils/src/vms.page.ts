@@ -295,6 +295,7 @@ export const expectCreatedVmDetails = async (
   await expect(external).toBeVisible({ timeout });
   const value = external.locator(...VmDetailsPage.externalIpValue);
   // Older deployments lack the ID and either omit the value or show a dash when unassigned.
+  // Remove the legacy selector and dash handling once all tested deployments ship external-ip-value.
   const legacyUi = (await value.count()) === 0;
   const visibleValue = (
     legacyUi ? external.locator(...VmDetailsPage.legacyExternalIpValue) : value

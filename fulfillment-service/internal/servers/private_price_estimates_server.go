@@ -34,6 +34,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/utils"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -48,13 +49,16 @@ type PrivatePriceEstimatesServerBuilder struct {
 // PrivatePriceEstimatesServer evaluates selected catalog configurations using fresh provider data.
 type PrivatePriceEstimatesServer struct {
 	privatev1.UnimplementedPriceEstimatesServer
-	provider            *billing.Provider
-	tenancyLogic        auth.TenancyLogic
-	computeCatalogItems *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
-	computeTemplates    *dao.GenericDAO[*privatev1.ComputeInstanceTemplate]
-	instanceTypes       *dao.GenericDAO[*privatev1.InstanceType]
-	clusterCatalogItems *dao.GenericDAO[*privatev1.ClusterCatalogItem]
-	attribution         *TenantBillingAttribution
+	provider               *billing.Provider
+	tenancyLogic           auth.TenancyLogic
+	computeCatalogItems    *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
+	computeTemplates       *dao.GenericDAO[*privatev1.ComputeInstanceTemplate]
+	instanceTypes          *dao.GenericDAO[*privatev1.InstanceType]
+	diskImages             *dao.GenericDAO[*privatev1.DiskImage]
+	storageTiers           *dao.GenericDAO[*privatev1.StorageTier]
+	bareMetalInstanceTypes *dao.GenericDAO[*privatev1.BareMetalInstanceType]
+	clusterCatalogItems    *dao.GenericDAO[*privatev1.ClusterCatalogItem]
+	attribution            *TenantBillingAttribution
 }
 
 var _ privatev1.PriceEstimatesServer = (*PrivatePriceEstimatesServer)(nil)
@@ -114,6 +118,21 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 	if err != nil {
 		return nil, err
 	}
+	diskImages, err := dao.NewGenericDAO[*privatev1.DiskImage]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
+	storageTiers, err := dao.NewGenericDAO[*privatev1.StorageTier]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
+	bareMetalTypes, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceType]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
 	clusterItems, err := dao.NewGenericDAO[*privatev1.ClusterCatalogItem]().
 		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
 	if err != nil {
@@ -147,7 +166,8 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 	}
 	return &PrivatePriceEstimatesServer{
 		provider: b.provider, tenancyLogic: b.tenancyLogic, computeCatalogItems: computeItems,
-		computeTemplates: computeTemplates, instanceTypes: instanceTypes,
+		computeTemplates: computeTemplates, instanceTypes: instanceTypes, diskImages: diskImages,
+		storageTiers: storageTiers, bareMetalInstanceTypes: bareMetalTypes,
 		clusterCatalogItems: clusterItems, attribution: attribution,
 	}, nil
 }
@@ -339,8 +359,9 @@ func visibleCatalogItemError(err error) error {
 	return err
 }
 
-// computeInstanceComponents yields the instance-type component, then a size component per additional disk and a
-// storage-tier component for each disk that names a tier.
+// computeInstanceComponents prices the same metered lines as catalog pricing for the resolved VM:
+// instance type and boot-disk size, then one additional-disk size line per disk. Image and storage
+// tier are match conditions on those lines, not separate charges.
 func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Context, tenantID, project string,
 	selection *privatev1.ComputeInstancePriceEstimate) ([]priceEstimateComponent, error) {
 	if selection == nil {
@@ -353,8 +374,6 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
-	fields := item.GetFields()
-	instanceTypePolicy := fields.GetInstanceType()
 	spec := &privatev1.ComputeInstanceSpec{}
 	if selection.GetInstanceType() != nil {
 		spec.SetInstanceType(proto.Clone(selection.GetInstanceType()).(*privatev1.InstanceTypeReference))
@@ -362,77 +381,128 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 	if selection.HasAdditionalDisks() {
 		spec.SetAdditionalDisks(proto.Clone(selection.GetAdditionalDisks()).(*privatev1.ComputeInstanceDiskList))
 	}
-	if err := applyComputeInstanceCatalogItemPolicies(spec, fields); err != nil {
+	if err := applyComputeInstanceCatalogItemPolicies(spec, item.GetFields()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "billable values do not match the catalog item")
 	}
-	instanceType := spec.GetInstanceType()
+	if err := s.applyEstimateTemplateDefaults(ctx, spec, item); err != nil {
+		return nil, err
+	}
 	owner := privatev1.Metadata_builder{Tenant: tenantID, Project: project}.Build()
-	if instanceType == nil && instanceTypePolicy == nil {
-		instanceType, err = s.computeInstanceTemplateDefault(ctx, item, owner)
-		if err != nil {
-			return nil, err
-		}
+	if err := s.resolveComputeEstimateReferences(ctx, owner, spec); err != nil {
+		return nil, err
 	}
-	// ID-only references need resolution to obtain the catalog name used by billing. Keep
-	// name-only selections as-is: estimates accept pricing identifiers without launch admission.
-	if instanceType != nil && instanceType.GetName() == "" && instanceType.GetId() != "" {
-		if _, err := resolveAndCanonicalizeReference(ctx, s.instanceTypes, owner, instanceType,
-			"instance type", codes.NotFound); err != nil {
-			return nil, err
-		}
-	}
+	instanceType := spec.GetInstanceType()
 	if instanceType == nil || instanceType.GetName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "compute_instance.instance_type must be explicit")
 	}
+	values := map[string]string{dimensionInstanceType: instanceType.GetName()}
+	if image := spec.GetDiskImage(); image != nil {
+		if value := estimateMatchValue(image.GetName(), image.GetId()); value != "" {
+			values[dimensionImage] = value
+		}
+	}
+	if boot := spec.GetBootDisk(); boot != nil {
+		if boot.HasSizeGib() && boot.GetSizeGib() > 0 {
+			values[dimensionBootDiskSize] = strconv.Itoa(int(boot.GetSizeGib()))
+		}
+		if tier := boot.GetStorageTier(); tier != nil {
+			if value := estimateMatchValue(tier.GetName(), tier.GetId()); value != "" {
+				values[dimensionBootDiskStorageTier] = value
+			}
+		}
+	}
 	components := []priceEstimateComponent{newEstimateComponent(serviceComputeInstance, dimensionInstanceType,
-		instanceType.GetName(), map[string]string{dimensionInstanceType: instanceType.GetName()})}
+		instanceType.GetName(), maps.Clone(values))}
+	if size := values[dimensionBootDiskSize]; size != "" {
+		components = append(components, newEstimateComponent(serviceComputeInstance, dimensionBootDiskSize,
+			"boot disk "+size+" GiB", maps.Clone(values)))
+	}
 	for index, disk := range spec.GetAdditionalDisks().GetItems() {
 		if disk == nil || !disk.HasSizeGib() || disk.GetSizeGib() <= 0 {
 			return nil, status.Errorf(codes.InvalidArgument, "compute_instance.additional_disks[%d].size_gib is required", index)
 		}
-		values := map[string]string{dimensionAdditionalDiskSize: strconv.Itoa(int(disk.GetSizeGib()))}
-		if tier := disk.GetStorageTier(); tier != nil && tier.GetName() != "" {
-			values[dimensionAdditionalStorageTier] = tier.GetName()
+		diskValues := maps.Clone(values)
+		diskValues[dimensionAdditionalDiskSize] = strconv.Itoa(int(disk.GetSizeGib()))
+		if tier := disk.GetStorageTier(); tier != nil {
+			if value := estimateMatchValue(tier.GetName(), tier.GetId()); value != "" {
+				diskValues[dimensionAdditionalStorageTier] = value
+			}
 		}
 		components = append(components, newEstimateComponent(serviceComputeInstance, dimensionAdditionalDiskSize,
-			fmt.Sprintf("additional disk %d GiB", disk.GetSizeGib()), values))
-		if tier := values[dimensionAdditionalStorageTier]; tier != "" {
-			components = append(components, newEstimateComponent(serviceComputeInstance, dimensionAdditionalStorageTier,
-				"additional disk storage tier "+tier, values))
-		}
+			fmt.Sprintf("additional disk %d GiB", disk.GetSizeGib()), diskValues))
 	}
 	return components, nil
 }
 
-// computeInstanceTemplateDefault returns the linked Template's instance_type default, scoped to
-// the Catalog Item. It resolves the copied type reference so ID-only defaults have a billing name.
-func (s *PrivatePriceEstimatesServer) computeInstanceTemplateDefault(
-	ctx context.Context, item *privatev1.ComputeInstanceCatalogItem, owner *privatev1.Metadata,
-) (*privatev1.InstanceTypeReference, error) {
+// applyEstimateTemplateDefaults fills billable fields the caller and the catalog policy both left
+// empty, using the same template defaults VM creation applies after catalog policy.
+func (s *PrivatePriceEstimatesServer) applyEstimateTemplateDefaults(
+	ctx context.Context, spec *privatev1.ComputeInstanceSpec, item *privatev1.ComputeInstanceCatalogItem,
+) error {
 	templateReference := item.GetTemplate()
 	if templateReference == nil || (templateReference.GetId() == "" && templateReference.GetName() == "") {
-		return nil, nil
+		return nil
 	}
 	templateReference = proto.Clone(templateReference).(*privatev1.ComputeInstanceTemplateReference)
 	template, err := resolveAndCanonicalizeReference(ctx, s.computeTemplates, item.GetMetadata(), templateReference,
 		"compute instance template", codes.NotFound)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	typeDefault := template.GetSpecDefaults().GetInstanceType()
-	if typeDefault == nil {
-		return nil, nil
+	inheritInstanceType := spec.GetInstanceType() == nil
+	inheritDiskImage := spec.GetDiskImage() == nil
+	utils.ApplySpecDefaults(spec, template.GetSpecDefaults())
+	if inheritInstanceType && spec.GetInstanceType() != nil {
+		cloned := proto.Clone(spec.GetInstanceType()).(*privatev1.InstanceTypeReference)
+		spec.SetInstanceType(cloned)
+		inheritReferenceScope(cloned, template.GetMetadata())
 	}
-	typeReference := proto.Clone(typeDefault).(*privatev1.InstanceTypeReference)
-	inheritReferenceScope(typeReference, template.GetMetadata())
-	if _, err := resolveAndCanonicalizeReference(ctx, s.instanceTypes, owner, typeReference,
-		"instance type", codes.NotFound); err != nil {
-		return nil, err
+	if inheritDiskImage && spec.GetDiskImage() != nil {
+		cloned := proto.Clone(spec.GetDiskImage()).(*privatev1.DiskImageReference)
+		spec.SetDiskImage(cloned)
+		inheritReferenceScope(cloned, template.GetMetadata())
 	}
-	return typeReference, nil
+	return nil
 }
 
-// clusterComponents yields a node-count and a worker-type component for each node set, in name order.
+// resolveComputeEstimateReferences fills the billing name of ID-only references. Name-only
+// selections stay pricing identifiers and are not admission-checked.
+func (s *PrivatePriceEstimatesServer) resolveComputeEstimateReferences(
+	ctx context.Context, owner *privatev1.Metadata, spec *privatev1.ComputeInstanceSpec,
+) error {
+	if instanceType := spec.GetInstanceType(); instanceType != nil {
+		if err := resolvePricedReference(ctx, s.instanceTypes, owner, instanceType, "instance type"); err != nil {
+			return err
+		}
+	}
+	if image := spec.GetDiskImage(); image != nil {
+		if err := resolvePricedReference(ctx, s.diskImages, owner, image, "disk image"); err != nil {
+			return err
+		}
+	}
+	if boot := spec.GetBootDisk(); boot != nil && boot.GetStorageTier() != nil {
+		cloned := proto.Clone(boot.GetStorageTier()).(*privatev1.StorageTierReference)
+		boot.SetStorageTier(cloned)
+		if err := resolvePricedReference(ctx, s.storageTiers, owner, cloned, "storage tier"); err != nil {
+			return err
+		}
+	}
+	for _, disk := range spec.GetAdditionalDisks().GetItems() {
+		if disk == nil || disk.GetStorageTier() == nil {
+			continue
+		}
+		cloned := proto.Clone(disk.GetStorageTier()).(*privatev1.StorageTierReference)
+		disk.SetStorageTier(cloned)
+		if err := resolvePricedReference(ctx, s.storageTiers, owner, cloned, "storage tier"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// clusterComponents yields a node-count line for each node set and, for bare-metal workers, a
+// bare-metal instance-type line. Both lines carry the same match values. VM worker types are not
+// a cluster meter.
 func (s *PrivatePriceEstimatesServer) clusterComponents(ctx context.Context, tenantID, project string,
 	selection *privatev1.ClusterPriceEstimate) ([]priceEstimateComponent, error) {
 	if selection == nil {
@@ -467,29 +537,67 @@ func (s *PrivatePriceEstimatesServer) clusterComponents(ctx context.Context, ten
 	if len(keys) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "cluster.node_sets must be explicit")
 	}
+	owner := privatev1.Metadata_builder{Tenant: tenantID, Project: project}.Build()
 	components := make([]priceEstimateComponent, 0, len(keys)*2)
 	for _, name := range keys {
 		nodeSet := spec.GetNodeSets()[name]
 		if nodeSet == nil || !nodeSet.HasSize() || nodeSet.GetSize() <= 0 {
 			return nil, status.Errorf(codes.InvalidArgument, "cluster.node_sets[%q].size is required", name)
 		}
-		typeName, typeDimension := "", ""
-		if worker := nodeSet.GetBareMetal(); worker != nil {
-			typeName, typeDimension = worker.GetInstanceType().GetName(), dimensionBaremetalInstanceType
-		} else if worker := nodeSet.GetVirtualMachine(); worker != nil {
-			typeName, typeDimension = worker.GetInstanceType().GetName(), dimensionInstanceType
-		}
-		if typeName == "" {
+		count := strconv.Itoa(int(nodeSet.GetSize()))
+		values := map[string]string{dimensionNodeCount: count}
+		switch {
+		case nodeSet.GetBareMetal() != nil:
+			workerType := nodeSet.GetBareMetal().GetInstanceType()
+			if workerType != nil {
+				if err := resolvePricedReference(ctx, s.bareMetalInstanceTypes, owner, workerType,
+					"bare metal instance type"); err != nil {
+					return nil, err
+				}
+			}
+			typeName := ""
+			if workerType != nil {
+				typeName = estimateMatchValue(workerType.GetName(), workerType.GetId())
+			}
+			if typeName == "" {
+				return nil, status.Errorf(codes.InvalidArgument, "cluster.node_sets[%q] requires an explicit worker type", name)
+			}
+			values[dimensionBaremetalInstanceType] = typeName
+			components = append(components,
+				newEstimateComponent(serviceCluster, dimensionNodeCount,
+					fmt.Sprintf("%s (%s nodes)", name, count), maps.Clone(values)),
+				newEstimateComponent(serviceCluster, dimensionBaremetalInstanceType,
+					fmt.Sprintf("%s (%s)", name, typeName), maps.Clone(values)),
+			)
+		case nodeSet.GetVirtualMachine() != nil:
+			components = append(components, newEstimateComponent(serviceCluster, dimensionNodeCount,
+				fmt.Sprintf("%s (%s nodes)", name, count), maps.Clone(values)))
+		default:
 			return nil, status.Errorf(codes.InvalidArgument, "cluster.node_sets[%q] requires an explicit worker type", name)
 		}
-		count := strconv.Itoa(int(nodeSet.GetSize()))
-		values := map[string]string{dimensionNodeCount: count, typeDimension: typeName}
-		components = append(components,
-			newEstimateComponent(serviceCluster, dimensionNodeCount, fmt.Sprintf("%s (%s nodes)", name, count), values),
-			newEstimateComponent(serviceCluster, typeDimension, fmt.Sprintf("%s (%s)", name, typeName), values),
-		)
 	}
 	return components, nil
+}
+
+// resolvePricedReference fills the canonical name of an ID-only reference. A name-only selection
+// is already the billing identifier and is left unchanged.
+func resolvePricedReference[O referenceResource](
+	ctx context.Context, resources *dao.GenericDAO[O], owner *privatev1.Metadata, reference resourceReference, kind string,
+) error {
+	if reference == nil || reference.GetName() != "" || reference.GetId() == "" {
+		return nil
+	}
+	_, err := resolveAndCanonicalizeReference(ctx, resources, owner, reference, kind, codes.NotFound)
+	return err
+}
+
+// estimateMatchValue is the billing identifier for a reference: its canonical name, or the ID
+// when no name was stored.
+func estimateMatchValue(name, id string) string {
+	if name != "" {
+		return name
+	}
+	return id
 }
 
 // newEstimateComponent builds the component for one dimension; values are the attributes its rate is matched on.

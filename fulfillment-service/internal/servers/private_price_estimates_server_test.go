@@ -305,7 +305,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 		Expect(fake.Count("ListServiceRateCardCurrencies")).To(Equal(1))
 	})
 
-	It("returns one complete priced component for every node-set dimension", func() {
+	It("prices node count for every node set and bare-metal type only for physical workers", func() {
 		tenant := "estimate-cluster-" + uuid.New()
 		Expect(ensurePriceEstimateTenant(tenant)).To(Succeed())
 		item := createEstimateClusterCatalogItem(tenant)
@@ -313,14 +313,20 @@ var _ = Describe("Private PriceEstimates server", func() {
 			ID: "cluster-service", Name: serviceCluster,
 			Attributes: []billing.PriceableAttribute{
 				{ID: "node-count", Name: dimensionNodeCount},
-				{ID: "instance-type", Name: dimensionInstanceType},
+				{ID: "baremetal-type", Name: dimensionBaremetalInstanceType},
 			},
 			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
 				{DimensionID: "node-count", PriceMethod: "QUANTITY", UnitRate: "0.000001"},
-				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000002",
-					AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "worker"}}},
-				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000003",
-					AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "gpu"}}},
+				{DimensionID: "node-count", PriceMethod: "QUANTITY", UnitRate: "0.000005",
+					AttributeValues: []billing.AttributeValue{
+						{Name: dimensionNodeCount, Value: "2"},
+						{Name: dimensionBaremetalInstanceType, Value: "metal"},
+					}},
+				{DimensionID: "baremetal-type", PriceMethod: "QUANTITY", UnitRate: "0.000004",
+					AttributeValues: []billing.AttributeValue{
+						{Name: dimensionNodeCount, Value: "2"},
+						{Name: dimensionBaremetalInstanceType, Value: "metal"},
+					}},
 			}}},
 		}}})
 		server = priceEstimateService(fake.Provider())
@@ -344,10 +350,10 @@ var _ = Describe("Private PriceEstimates server", func() {
 								InstanceType: privatev1.InstanceTypeReference_builder{Name: "worker"}.Build(),
 							}.Build(),
 						}.Build(),
-						"gpu": privatev1.ClusterNodeSet_builder{
-							Size: proto.Int32(1),
-							VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
-								InstanceType: privatev1.InstanceTypeReference_builder{Name: "gpu"}.Build(),
+						"metal": privatev1.ClusterNodeSet_builder{
+							Size: proto.Int32(2),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+								InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "metal"}.Build(),
 							}.Build(),
 						}.Build(),
 					},
@@ -358,17 +364,15 @@ var _ = Describe("Private PriceEstimates server", func() {
 		Expect(err).NotTo(HaveOccurred())
 		estimate := response.GetObject()
 		Expect(estimate.GetCurrencyCode()).To(Equal("USD"))
-		Expect(estimate.GetComponents()).To(HaveLen(4))
-		Expect(estimate.GetComponents()[0].GetDescription()).To(Equal("gpu (1 nodes)"))
-		Expect(estimate.GetComponents()[0].GetRateAmount()).To(Equal("0.000001"))
-		Expect(estimate.GetComponents()[1].GetDescription()).To(Equal("gpu (gpu)"))
-		Expect(estimate.GetComponents()[1].GetRateAmount()).To(Equal("0.000003"))
+		Expect(estimate.GetComponents()).To(HaveLen(3))
+		Expect(estimate.GetComponents()[0].GetDescription()).To(Equal("metal (2 nodes)"))
+		Expect(estimate.GetComponents()[0].GetRateAmount()).To(Equal("0.000005"))
+		Expect(estimate.GetComponents()[1].GetDescription()).To(Equal("metal (metal)"))
+		Expect(estimate.GetComponents()[1].GetRateAmount()).To(Equal("0.000004"))
 		Expect(estimate.GetComponents()[2].GetDescription()).To(Equal("workers (3 nodes)"))
 		Expect(estimate.GetComponents()[2].GetRateAmount()).To(Equal("0.000001"))
-		Expect(estimate.GetComponents()[3].GetDescription()).To(Equal("workers (worker)"))
-		Expect(estimate.GetComponents()[3].GetRateAmount()).To(Equal("0.000002"))
-		Expect(estimate.GetHourlyAmount()).To(Equal("0.0252"))
-		Expect(estimate.GetMonthlyAmount()).To(Equal("18.396"))
+		Expect(estimate.GetHourlyAmount()).To(Equal("0.036"))
+		Expect(estimate.GetMonthlyAmount()).To(Equal("26.28"))
 	})
 
 	It("uses locked node sets when omitted and requires editable node sets explicitly", func() {
@@ -396,12 +400,10 @@ var _ = Describe("Private PriceEstimates server", func() {
 			ID: "cluster-service", Name: serviceCluster,
 			Attributes: []billing.PriceableAttribute{
 				{ID: "node-count", Name: dimensionNodeCount},
-				{ID: "instance-type", Name: dimensionInstanceType},
+				{ID: "baremetal-type", Name: dimensionBaremetalInstanceType},
 			},
 			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
 				{DimensionID: "node-count", PriceMethod: "QUANTITY", UnitRate: "0.000001"},
-				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000002",
-					AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "worker"}}},
 			}}},
 		}}})
 		server = priceEstimateService(fake.Provider())
@@ -423,9 +425,71 @@ var _ = Describe("Private PriceEstimates server", func() {
 		}.Build()
 		response, err := billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("workers (2 nodes)"))
-		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("workers (worker)"))
+		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000001"))
+
+		typeID := uuid.New()
+		Expect(tm.Run(context.Background(), func(tx database.Tx) error {
+			seedCtx := database.TxIntoContext(context.Background(), tx)
+			object := bareMetalInstanceTypeFixture(typeID)
+			object.GetMetadata().SetName("metal")
+			types, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceType]().
+				SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			if err != nil {
+				return err
+			}
+			_, err = types.Create().SetObject(object).Do(seedCtx)
+			return err
+		})).To(Succeed())
+		bareMetalItem := createEstimateClusterCatalogItem(tenant, privatev1.ClusterCatalogItemFields_builder{
+			NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+				Locked: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
+					"metal": privatev1.ClusterCatalogNodeSet_builder{
+						Size: 2,
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+							InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: typeID}.Build(),
+						}.Build(),
+					}.Build(),
+				}}.Build(),
+			}.Build(),
+		}.Build())
+		bareMetalRates := billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "cluster-service", Name: serviceCluster,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "node-count", Name: dimensionNodeCount},
+				{ID: "baremetal-type", Name: dimensionBaremetalInstanceType},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "node-count", PriceMethod: "QUANTITY", UnitRate: "0.000005",
+					AttributeValues: []billing.AttributeValue{
+						{Name: dimensionNodeCount, Value: "2"},
+						{Name: dimensionBaremetalInstanceType, Value: "metal"},
+					}},
+				{DimensionID: "baremetal-type", PriceMethod: "QUANTITY", UnitRate: "0.000004",
+					AttributeValues: []billing.AttributeValue{
+						{Name: dimensionNodeCount, Value: "2"},
+						{Name: dimensionBaremetalInstanceType, Value: "metal"},
+					}},
+			}}},
+		}}}
+		fake = billingfake.New(bareMetalRates)
+		server = priceEstimateService(fake.Provider())
+		bareMetalRequest := privatev1.PriceEstimatesCreateRequest_builder{
+			TenantId: tenant,
+			Configuration: privatev1.PriceEstimateConfiguration_builder{
+				Cluster: privatev1.ClusterPriceEstimate_builder{
+					CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: bareMetalItem.GetId()}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		response, err = billingRPC(priceEstimateRequestContext(tenant), server.Create, bareMetalRequest)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
+		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("metal (2 nodes)"))
+		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000005"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("metal (metal)"))
+		Expect(response.GetObject().GetComponents()[1].GetRateAmount()).To(Equal("0.000004"))
 
 		request.GetConfiguration().GetCluster().SetCatalogItem(
 			privatev1.ClusterCatalogItemReference_builder{Id: editableItem.GetId()}.Build())
@@ -577,6 +641,101 @@ var _ = Describe("Private PriceEstimates server", func() {
 		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+	})
+
+	It("uses the linked template instance type when an editable policy has no default", func() {
+		createEstimateInstanceType(estimateTenant, "type-small-id", "small")
+		templateID := createEstimateComputeTemplate(estimateTenant,
+			privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+				InstanceType: privatev1.InstanceTypeReference_builder{Id: "type-small-id"}.Build(),
+			}.Build())
+		item := createEstimateCatalogItemWithTemplate(estimateTenant, templateID, true,
+			privatev1.ComputeInstanceCatalogItemFields_builder{
+				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+					Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
+				}.Build(),
+			}.Build())
+		fake = billingfake.New(estimateInstanceTypeScenario())
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(estimateTenant, "empty-policy-template-estimate")
+
+		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
+			privatePriceEstimateRequest(estimateTenant, "", item))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
+		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+	})
+
+	It("prices boot disk and additional disk size with image and tier as match conditions", func() {
+		tenant := "estimate-shaped-" + uuid.New()
+		Expect(ensurePriceEstimateTenant(tenant)).To(Succeed())
+		item := createEstimateCatalogItem(tenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Editable: privatev1.EditableInstanceTypeReferenceField_builder{
+					DefaultValue: privatev1.InstanceTypeReference_builder{Id: "type-id", Name: "small"}.Build(),
+				}.Build(),
+			}.Build(),
+			DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+				Editable: privatev1.EditableDiskImageReferenceField_builder{
+					DefaultValue: privatev1.DiskImageReference_builder{Id: "image-id", Name: "fedora"}.Build(),
+				}.Build(),
+			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+				StorageTier: privatev1.StorageTierReferenceFieldPolicy_builder{
+					Locked: privatev1.StorageTierReference_builder{Id: "tier-id", Name: "fast"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		match := []billing.AttributeValue{
+			{Name: dimensionInstanceType, Value: "small"},
+			{Name: dimensionImage, Value: "fedora"},
+			{Name: dimensionBootDiskSize, Value: "40"},
+			{Name: dimensionBootDiskStorageTier, Value: "fast"},
+		}
+		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "compute-service", Name: serviceComputeInstance,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "instance-type", Name: dimensionInstanceType},
+				{ID: "image", Name: dimensionImage},
+				{ID: "boot-size", Name: dimensionBootDiskSize},
+				{ID: "boot-tier", Name: dimensionBootDiskStorageTier},
+				{ID: "disk-size", Name: dimensionAdditionalDiskSize},
+				{ID: "disk-tier", Name: dimensionAdditionalStorageTier},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.0001", AttributeValues: match},
+				{DimensionID: "boot-size", PriceMethod: "QUANTITY", UnitRate: "0.00002", AttributeValues: match},
+				{DimensionID: "disk-size", PriceMethod: "QUANTITY", UnitRate: "0.00003", AttributeValues: append(
+					append([]billing.AttributeValue{}, match...),
+					billing.AttributeValue{Name: dimensionAdditionalDiskSize, Value: "100"},
+					billing.AttributeValue{Name: dimensionAdditionalStorageTier, Value: "fast"},
+				)},
+			}}},
+		}}})
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(tenant, "shaped-estimate")
+
+		request := privatePriceEstimateRequest(tenant, "", item)
+		request.GetConfiguration().GetComputeInstance().SetAdditionalDisks(
+			privatev1.ComputeInstanceDiskList_builder{Items: []*privatev1.ComputeInstanceDisk{
+				privatev1.ComputeInstanceDisk_builder{
+					SizeGib: proto.Int32(100), StorageTier: privatev1.StorageTierReference_builder{Name: "fast"}.Build(),
+				}.Build(),
+			}}.Build())
+		response, err := billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
+		Expect(err).NotTo(HaveOccurred())
+		components := response.GetObject().GetComponents()
+		Expect(components).To(HaveLen(3))
+		Expect(components[0].GetDescription()).To(Equal("small"))
+		Expect(components[0].GetRateAmount()).To(Equal("0.0001"))
+		Expect(components[1].GetDescription()).To(Equal("boot disk 40 GiB"))
+		Expect(components[1].GetRateAmount()).To(Equal("0.00002"))
+		Expect(components[2].GetDescription()).To(Equal("additional disk 100 GiB"))
+		Expect(components[2].GetRateAmount()).To(Equal("0.00003"))
+		Expect(response.GetObject().GetHourlyAmount()).To(Equal("0.54"))
+		Expect(response.GetObject().GetMonthlyAmount()).To(Equal("394.2"))
 	})
 
 	It("rejects an omitted instance type without a policy or template default before contacting the provider", func() {

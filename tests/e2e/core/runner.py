@@ -115,7 +115,7 @@ class CommandTimedOut(subprocess.TimeoutExpired):
         return f"{' '.join(map(str, self.cmd))} timed out after {self.timeout}s"
 
 
-def run(*args: str, timeout: int = 300) -> str:
+def run(*args: str, timeout: float = 300) -> str:
     """Run a checked command, retrying a grpcurl descriptor lookup failure due to an upstream outage."""
     # pytest's long traceback prints each frame's arguments,
     # and these hold the Authorization header and payload.

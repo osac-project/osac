@@ -127,7 +127,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_tenant
           matchers:
-          - osac_vm_owner_info{}
+          - osac:vm_owner:unique{}
       name: osac_tenant
   - kind: ListVariable
     spec:
@@ -144,7 +144,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_project
           matchers:
-          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+          - osac:vm_owner:unique{osac_tenant=~"$osac_tenant"}
       name: osac_project
   panels:
     '0_0':
@@ -193,11 +193,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: 'max by (cluster, profile, namespace, name)(floor(max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])-
+                query: 'max by (cluster, profile, namespace, name)(floor(max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])-
 
-                  max_over_time(acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]))* (-1)) +on(name, namespace) group_left(osac_tenant,
-                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)")))'
+                  max_over_time(acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace",
+                  name=~"$vm"}[$days:]))* (-1)) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace,
+                  osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
     '1_1':
       kind: Panel
       spec:
@@ -226,9 +227,9 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]))
-                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
     '1_2':
       kind: Panel
       spec:
@@ -257,9 +258,10 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]))
-                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant,
+                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}))
     '1_3':
       kind: Panel
       spec:
@@ -288,10 +290,11 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]) /
-                  max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
-                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)")))
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace", name=~"$vm"}[$days:]) / max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant,
+                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}))
     '1_4':
       kind: Panel
       spec:
@@ -360,12 +363,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: 'max by (cluster, profile, namespace, name)((floor((max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/
-                  1073741824) -
+                query: 'max by (cluster, profile, namespace, name)((floor((max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/ 1073741824) -
 
-                  (max_over_time(acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/ 1073741824))* (-1)) * 1073741824)
-                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))'
+                  (max_over_time(acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace",
+                  name=~"$vm"}[$days:])/ 1073741824))* (-1)) * 1073741824) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
     '2_1':
       kind: Panel
       spec:
@@ -394,9 +397,10 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: max by (cluster, profile, namespace, name)((max_over_time(acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/
-                  1073741824) * 1073741824) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                query: max by (cluster, profile, namespace, name)((max_over_time(acm_rs_vm:namespace:memory_usage{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/ 1073741824) * 1073741824) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}))
     '2_2':
       kind: Panel
       spec:
@@ -425,9 +429,10 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: max by (cluster, profile, namespace, name)((max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/
-                  1073741824) * 1073741824) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                query: max by (cluster, profile, namespace, name)((max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/ 1073741824) * 1073741824) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}))
     '2_3':
       kind: Panel
       spec:
@@ -456,10 +461,11 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])
-                  / max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant,
-                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)")))
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:memory_usage{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:]) / max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant,
+                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}))
     '2_4':
       kind: Panel
       spec:

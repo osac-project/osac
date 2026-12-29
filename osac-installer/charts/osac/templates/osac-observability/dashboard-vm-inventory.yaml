@@ -44,7 +44,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_tenant
           matchers:
-          - osac_vm_owner_info{}
+          - osac:vm_owner:unique{}
       name: osac_tenant
   - kind: ListVariable
     spec:
@@ -64,7 +64,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_project
           matchers:
-          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+          - osac:vm_owner:unique{osac_tenant=~"$osac_tenant"}
       name: osac_project
   - kind: ListVariable
     spec:
@@ -426,14 +426,19 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name, status) (\n  label_replace(label_replace(label_replace(label_replace(label_replace(\n    kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\"\
-                  , namespace=~\"$namespace\", status_group=~\"$status\"} > 0,\n    \"status\", \"Running\",   \"status_group\", \"running\"),\n    \"status\", \"Stopped\",   \"status_group\", \"non_running\"\
-                  ),\n    \"status\", \"Starting\",  \"status_group\", \"starting\"),\n    \"status\", \"Migrating\", \"status_group\", \"migrating\"),\n    \"status\", \"Error\",     \"status_group\",\
-                  \ \"error\")\n)\n+on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"\
-                  $flavor\",workload=~\"$workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\" ,guest_os_version_id=~\"$guest_os_version_id\"} or kubevirt_vmi_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\"\
-                  \ ,guest_os_version_id=~\"$guest_os_version_id\"}))\n+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "sum by (cluster, workload_cluster_id, namespace, name, status) (\n  label_replace(label_replace(label_replace(label_replace(label_replace(\n\
+                  \    kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"\
+                  } > 0,\n    \"status\", \"Running\",   \"status_group\", \"running\"),\n    \"status\", \"Stopped\",   \"status_group\"\
+                  , \"non_running\"),\n    \"status\", \"Starting\",  \"status_group\", \"starting\"),\n    \"status\", \"Migrating\"\
+                  , \"status_group\", \"migrating\"),\n    \"status\", \"Error\",     \"status_group\", \"error\")\n)\n+on(cluster,\
+                  \ namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"\
+                  $instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\" ,guest_os_version_id=~\"$guest_os_version_id\"\
+                  } or kubevirt_vmi_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"\
+                  $workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\"\
+                  \ ,guest_os_version_id=~\"$guest_os_version_id\"}))\n+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -444,42 +449,51 @@ spec:
                   name: osac-thanos-admin
                 query: '(
 
-                  sum by (cluster, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores", source="guest_effective"})
+                  sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
+                  namespace=~"$namespace", resource="cpu", unit="cores", source="guest_effective"})
 
                   or
 
-                  sum by (cluster, namespace, name)(
+                  sum by (cluster, workload_cluster_id, namespace, name)(
 
-                  (kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores", source=~"default|domain"})
+                  (kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores",
+                  source=~"default|domain"})
 
-                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="sockets", source=~"default|domain"})
+                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu",
+                  unit="sockets", source=~"default|domain"})
 
-                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="threads", source=~"default|domain"})
-
-                  ) or
-
-                  sum by (cluster, namespace, name)(
-
-                  (kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores", source=~"default|domain"})
-
-                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="sockets", source=~"default|domain"})
+                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu",
+                  unit="threads", source=~"default|domain"})
 
                   ) or
 
-                  sum by (cluster, namespace, name)(
+                  sum by (cluster, workload_cluster_id, namespace, name)(
 
-                  kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores", source=~"default|domain"})
+                  (kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores",
+                  source=~"default|domain"})
+
+                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu",
+                  unit="sockets", source=~"default|domain"})
+
+                  ) or
+
+                  sum by (cluster, workload_cluster_id, namespace, name)(
+
+                  kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores",
+                  source=~"default|domain"})
 
                   )
 
-                  +on(cluster,name,namespace) group_left()(0*(sum by(cluster,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
+                  +on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
 
-                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~"$cluster", name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload",
-                  instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster", name=~"$name",
-                  namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
+                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
 
-                  +on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))'
+                  +on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                  namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -490,22 +504,26 @@ spec:
                   name: osac-thanos-admin
                 query: '(
 
-                  sum by (cluster, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="memory", source="guest_effective"})
+                  sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
+                  namespace=~"$namespace", resource="memory", source="guest_effective"})
 
                   or
 
-                  max by (cluster, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="memory", source=~"default|domain"})
+                  max by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
+                  namespace=~"$namespace", resource="memory", source=~"default|domain"})
 
                   )
 
-                  +on(cluster,name,namespace) group_left()(0*(sum by(cluster,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
+                  +on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
 
-                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~"$cluster", name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload",
-                  instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster", name=~"$name",
-                  namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
+                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
 
-                  +on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))'
+                  +on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                  namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -514,15 +532,17 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: 'sum by (cluster, namespace, name)(kubevirt_vmi_info{cluster=~"$cluster", namespace=~"$namespace", name=~"$name", guest_os_name!=""})+on(cluster,name,namespace) group_left()(0*(sum
-                  by(cluster,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
+                query: 'sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vmi_info{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$name", guest_os_name!=""})+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
 
-                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~"$cluster", name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload",
-                  instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster", name=~"$name",
-                  namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
+                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
 
-                  +on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))'
+                  +on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                  namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -531,16 +551,19 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: 'sum by (cluster, namespace, name)(kubevirt_vm_create_date_timestamp_seconds{cluster=~"$cluster", name=~"$name", namespace=~"$namespace"}*1000)
+                query: 'sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_create_date_timestamp_seconds{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace"}*1000)
 
-                  +on(cluster,name,namespace) group_left()(0*(sum by(cluster,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
+                  +on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
 
-                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~"$cluster", name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload",
-                  instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster", name=~"$name",
-                  namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
+                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
 
-                  +on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))'
+                  +on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                  namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -549,15 +572,17 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: 'sum by (cluster, namespace, name)(kubevirt_vm_disk_allocated_size_bytes{cluster=~"$cluster", name=~"$name", namespace=~"$namespace"})+on(cluster,name,namespace) group_left()(0*(sum
-                  by(cluster,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
+                query: 'sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_disk_allocated_size_bytes{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace"})+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))
 
-                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~"$cluster", name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload",
-                  instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster", name=~"$name",
-                  namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type", preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
+                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"} or kubevirt_vmi_info{cluster=~"$cluster",
+                  name=~"$name", namespace=~"$namespace",flavor=~"$flavor",workload=~"$workload", instance_type=~"$instance_type",
+                  preference=~"$preference",guest_os_name=~"$guest_os_name" ,guest_os_version_id=~"$guest_os_version_id"}))
 
-                  +on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))'
+                  +on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                  namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -643,14 +668,19 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(\n  label_replace(sum by (cluster, namespace, name)(kubevirt_vmi_non_evictable{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"} == 1), \"live_migratable\", \"\
-                  false\", \"__name__\", \".*\")\n  or\n  label_replace(sum by (cluster, namespace, name)(kubevirt_vmi_non_evictable{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"} ==\
-                  \ 0), \"live_migratable\", \"true\",  \"__name__\", \".*\")\n)+on(cluster,name,namespace) group_left()(0*(sum by(cluster,namespace,name)(kubevirt_vm_info{status_group=~\"$status\"})))\n\
-                  +on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"\
-                  $workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\" ,guest_os_version_id=~\"$guest_os_version_id\"} or kubevirt_vmi_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\"\
-                  \ ,guest_os_version_id=~\"$guest_os_version_id\"}))\n+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(\n  label_replace(sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vmi_non_evictable{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} == 1), \"live_migratable\", \"false\", \"__name__\", \"\
+                  .*\")\n  or\n  label_replace(sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vmi_non_evictable{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} == 0), \"live_migratable\", \"true\",  \"__name__\", \"\
+                  .*\")\n)+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~\"\
+                  $status\"})))\n+on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"\
+                  $instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\" ,guest_os_version_id=~\"$guest_os_version_id\"\
+                  } or kubevirt_vmi_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"\
+                  $workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\"\
+                  \ ,guest_os_version_id=~\"$guest_os_version_id\"}))\n+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -659,13 +689,16 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name, has_panic_device)(\n  kubevirt_vmi_info{cluster=~\"$cluster\", namespace=~\"$namespace\", name=~\"$name\"}\n)+on(cluster,name,namespace) group_left()(0*(sum\
-                  \ by(cluster,namespace,name)(kubevirt_vm_info{status_group=~\"$status\"})))\n+on(cluster, namespace, name) group_left()(0*sum by (cluster, namespace, name)(kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\"\
-                  \ ,guest_os_version_id=~\"$guest_os_version_id\"} or kubevirt_vmi_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"\
-                  $instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\" ,guest_os_version_id=~\"$guest_os_version_id\"}))\n+on(cluster, namespace, name) group_left(osac_tenant,\
-                  \ osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\"\
-                  , \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "sum by (cluster, workload_cluster_id, namespace, name, has_panic_device)(\n  kubevirt_vmi_info{cluster=~\"$cluster\"\
+                  , namespace=~\"$namespace\", name=~\"$name\"}\n)+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~\"\
+                  $status\"})))\n+on(cluster, namespace, name) group_left()(0*sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"$workload\", instance_type=~\"\
+                  $instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\" ,guest_os_version_id=~\"$guest_os_version_id\"\
+                  } or kubevirt_vmi_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",flavor=~\"$flavor\",workload=~\"\
+                  $workload\", instance_type=~\"$instance_type\", preference=~\"$preference\",guest_os_name=~\"$guest_os_name\"\
+                  \ ,guest_os_version_id=~\"$guest_os_version_id\"}))\n+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
   layouts:
   - kind: Grid
     spec:

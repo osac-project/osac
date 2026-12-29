@@ -47,7 +47,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_tenant
           matchers:
-          - osac_vm_owner_info{}
+          - osac:vm_owner:unique{}
       name: osac_tenant
   - kind: ListVariable
     spec:
@@ -67,7 +67,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_project
           matchers:
-          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+          - osac:vm_owner:unique{osac_tenant=~"$osac_tenant"}
       name: osac_project
   - kind: ListVariable
     spec:
@@ -171,67 +171,65 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum (\nmax by (cluster, namespace, name)((\nsum by (cluster, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=\"guest_effective\"\
-                  })\nor\nsum by (cluster, namespace, name)(\n(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n* ignoring\
-                  \ (unit)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",\
-                  \ resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"})\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"threads\", source=~\"default|domain\"\
-                  })\n) or\nsum by (cluster, namespace, name)(\n(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n* ignoring\
-                  \ (unit)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\",\
-                  \ resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"})\n) or\nsum by (cluster, namespace, name)(\n\
-                  kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"\
-                  cpu\", unit=\"cores\", source=~\"default|domain\"})\n))\n\n  + on(cluster, name, namespace) group_left(status)\n\
-                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                query: "sum (\nmax by (cluster, workload_cluster_id, namespace, name)((\nsum by (cluster, workload_cluster_id, namespace,\
+                  \ name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"\
+                  cpu\", unit=\"cores\", source=\"guest_effective\"})\nor\nsum by (cluster, workload_cluster_id, namespace, name)(\n\
+                  (kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"\
+                  cpu\", unit=\"cores\", source=~\"default|domain\"})\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"\
+                  })\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  , resource=\"cpu\", unit=\"threads\", source=~\"default|domain\"})\n) or\nsum by (cluster, workload_cluster_id,\
+                  \ namespace, name)(\n(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  , resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"\
+                  })\n) or\nsum by (cluster, workload_cluster_id, namespace, name)(\nkubevirt_vm_resource_requests{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n\
+                  ))\n\n  + on(cluster, name, namespace) group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max\
+                  \ by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n       \
+                  \ > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n) or vector(0)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n) or vector(0)"
     '0_1':
       kind: Panel
       spec:
@@ -255,59 +253,58 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(\nmax by (cluster, namespace, name, status)(\n  max by (cluster, namespace, name)((\nsum by (cluster,\
-                  \ namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , resource=\"memory\", source=\"guest_effective\"})\nor\nmax by (cluster, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"memory\", source=~\"default|domain\"})\n\
-                  ))\n\n  + on(cluster, name, namespace) group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                query: "sum(\nmax by (cluster, workload_cluster_id, namespace, name, status)(\n  max by (cluster, workload_cluster_id,\
+                  \ namespace, name)((\nsum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"memory\", source=\"guest_effective\"})\nor\n\
+                  max by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", resource=\"memory\", source=~\"default|domain\"})\n))\n\n  + on(cluster, name,\
+                  \ namespace) group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        > ($days_in_status_gt\
+                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt * 24\
+                  \ * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n)) or vector(0)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n)) or\
+                  \ vector(0)"
     '0_2':
       kind: Panel
       spec:
@@ -331,56 +328,53 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum (\n  sum by (cluster, namespace, name)(kubevirt_vm_disk_allocated_size_bytes{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"})\n\n  + on(cluster, name, namespace) group_left(status)\n  (0\
-                  \ * (\n    (\n      (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                query: "sum (\n  sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_disk_allocated_size_bytes{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"})\n\n  + on(cluster, name, namespace) group_left(status)\n\
+                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n       \
+                  \ > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n) or vector(0)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n) or vector(0)"
     '0_3':
       kind: Panel
       spec:
@@ -488,56 +482,54 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name, status)(\n  sum by (cluster, namespace, name)(kubevirt_vm_disk_allocated_size_bytes{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"})\n\n  + on(cluster, name, namespace) group_left(status)\n\
-                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                query: "sum by (cluster, workload_cluster_id, namespace, name, status)(\n  sum by (cluster, workload_cluster_id, namespace,\
+                  \ name)(kubevirt_vm_disk_allocated_size_bytes{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  })\n\n  + on(cluster, name, namespace) group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max\
+                  \ by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n       \
+                  \ > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n)"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -546,50 +538,45 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(\n  (\n    (\n      (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                query: "(\n  (\n    (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\")) > $days_in_status_gt\
-                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\")) < $days_in_status_lt\
                   \ * 24 * 60 * 60\n    ) and on(cluster, name, namespace)\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n    unless on(cluster, name, namespace)\n\
-                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\")) > $days_in_status_gt * 24\
-                  \ * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\")) > $days_in_status_gt\
+                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\")) < $days_in_status_lt\
                   \ * 24 * 60 * 60\n    ) and on(cluster, name, namespace)\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n    unless on(cluster, name, namespace)\n\
-                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|non_running|error|migrating\"} > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by\
-                  \ (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|non_running|error|migrating\"\
+                  } > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\")) > $days_in_status_gt\
-                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\")) < $days_in_status_lt\
                   \ * 24 * 60 * 60\n    ) and on(cluster, name, namespace)\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n    unless on(cluster, name, namespace)\n\
-                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|error|migrating\"} > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\")) > $days_in_status_gt * 24 *\
-                  \ 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\")) > $days_in_status_gt\
+                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\")) < $days_in_status_lt\
                   \ * 24 * 60 * 60\n    ) and on(cluster, name, namespace)\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n    unless on(cluster, name, namespace)\n\
-                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by\
-                  \ (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\")) > $days_in_status_gt\
-                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n    unless on(cluster, name, namespace)\n  \
+                  \  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n  )\n  or\n  (\n    (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\")) > $days_in_status_gt\
+                  \ * 24 * 60 * 60\n    ) and (\n      (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\")) < $days_in_status_lt\
                   \ * 24 * 60 * 60\n    ) and on(cluster, name, namespace)\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n    unless on(cluster, name, namespace)\n\
-                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n  )\n) and on(cluster, name, namespace)\n(kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)\n+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))"
+                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|error\"\
+                  } > 0)\n  )\n) and on(cluster, name, namespace)\n(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
+                  $namespace\", status_group=~\"$status\"} > 0)\n+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -598,56 +585,53 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name, status)(\n  (time() - (kubevirt_vmi_migration_end_time_seconds{cluster=~\"\
+                query: "sum by (cluster, workload_cluster_id, namespace, name, status)(\n  (time() - (kubevirt_vmi_migration_end_time_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > 0))\n\n  + on(cluster, name, namespace) group_left(status)\n\
-                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n       \
+                  \ > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n)"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -656,56 +640,53 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name, status)(\n  ((kubevirt_vmi_migration_end_time_seconds{cluster=~\"\
+                query: "sum by (cluster, workload_cluster_id, namespace, name, status)(\n  ((kubevirt_vmi_migration_end_time_seconds{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > 0)*1000)\n\n  + on(cluster, name, namespace) group_left(status)\n\
-                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n       \
+                  \ > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n)"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -714,59 +695,57 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "max by (cluster, namespace, name, status)(\n  max by (cluster, namespace, name)((\nsum by (cluster,\
-                  \ namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , resource=\"memory\", source=\"guest_effective\"})\nor\nmax by (cluster, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"memory\", source=~\"default|domain\"})\n\
-                  ))\n\n  + on(cluster, name, namespace) group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                query: "max by (cluster, workload_cluster_id, namespace, name, status)(\n  max by (cluster, workload_cluster_id, namespace,\
+                  \ name)((\nsum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", resource=\"memory\", source=\"guest_effective\"})\nor\nmax by (cluster,\
+                  \ workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\",\
+                  \ namespace=~\"$namespace\", resource=\"memory\", source=~\"default|domain\"})\n))\n\n  + on(cluster, name, namespace)\
+                  \ group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        > ($days_in_status_gt\
+                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt * 24\
+                  \ * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n)"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -775,68 +754,65 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "max by (cluster, namespace, name, status)(\n  max by (cluster, namespace, name)((\nsum by (cluster,\
-                  \ namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , resource=\"cpu\", unit=\"cores\", source=\"guest_effective\"})\nor\nsum by (cluster, namespace, name)(\n\
-                  (kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"\
-                  cpu\", unit=\"cores\", source=~\"default|domain\"})\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"\
-                  })\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\", resource=\"cpu\", unit=\"threads\", source=~\"default|domain\"})\n) or\nsum by (cluster, namespace,\
-                  \ name)(\n(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"\
-                  })\n) or\nsum by (cluster, namespace, name)(\nkubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n))\n\n\
-                  \  + on(cluster, name, namespace) group_left(status)\n  (0 * (\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n   \
-                  \     > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
+                query: "max by (cluster, workload_cluster_id, namespace, name, status)(\n  max by (cluster, workload_cluster_id, namespace,\
+                  \ name)((\nsum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=\"guest_effective\"})\n\
+                  or\nsum by (cluster, workload_cluster_id, namespace, name)(\n(kubevirt_vm_resource_requests{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n\
+                  * ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  , resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"})\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"threads\", source=~\"default|domain\"\
+                  })\n) or\nsum by (cluster, workload_cluster_id, namespace, name)(\n(kubevirt_vm_resource_requests{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"\
+                  })\n* ignoring (unit)(kubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  , resource=\"cpu\", unit=\"sockets\", source=~\"default|domain\"})\n) or\nsum by (cluster, workload_cluster_id,\
+                  \ namespace, name)(\nkubevirt_vm_resource_requests{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  , resource=\"cpu\", unit=\"cores\", source=~\"default|domain\"})\n))\n\n  + on(cluster, name, namespace) group_left(status)\n\
+                  \  (0 * (\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n       \
+                  \ > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
                   \ name, namespace)(kubevirt_vm_starting_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
                   $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Starting\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  running|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt\
-                  \ * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n    \
-                  \    < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"starting\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running|non_running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        > ($days_in_status_gt * 24 *\
+                  \ 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Running\", \"\", \"\"))\n        <\
+                  \ ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
                   $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"running\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
                   , status_group=~\"starting|non_running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n    \
-                  \    > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster,\
+                  \ - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        >\
+                  \ ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id,\
+                  \ name, namespace)(kubevirt_vm_non_running_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Stopped\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"non_running\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|error|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        > ($days_in_status_gt * 24 * 60\
+                  \ * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
+                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name, namespace)\n\
+                  \      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|running|non_running|migrating\"\
+                  } > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name,\
+                  \ namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        > ($days_in_status_gt * 24\
+                  \ * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster, workload_cluster_id, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n      \
+                  \  < ($days_in_status_lt * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster,\
                   \ name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
-                  , status_group=~\"starting|running|error|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time()\
-                  \ - label_replace(max by (cluster, name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n      \
-                  \  > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_error_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Error\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|migrating\"} > 0)\n    )\n    or\n    (\n      (\n        (time() - label_replace(max\
-                  \ by (cluster, name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n  \
-                  \      > ($days_in_status_gt * 24 * 60 * 60)\n      ) and (\n        (time() - label_replace(max by (cluster,\
-                  \ name, namespace)(kubevirt_vm_migrating_status_last_transition_timestamp_seconds{cluster=~\"$cluster\", name=~\"\
-                  $name\", namespace=~\"$namespace\"}) > 0, \"status\", \"Migrating\", \"\", \"\"))\n        < ($days_in_status_lt\
-                  \ * 24 * 60 * 60)\n      ) and on(cluster, name, namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\"\
-                  , name=~\"$name\", namespace=~\"$namespace\", status_group=\"migrating\"} > 0)\n      unless on(cluster, name,\
-                  \ namespace)\n      (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(cluster, namespace,\
-                  \ name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"\
-                  )))\n)"
+                  , status_group=~\"starting|running|non_running|error\"} > 0)\n    )\n  ) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0))+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))\n)"
   layouts:
   - kind: Grid
     spec:

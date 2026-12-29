@@ -47,7 +47,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_tenant
           matchers:
-          - osac_vm_owner_info{}
+          - osac:vm_owner:unique{}
       name: osac_tenant
   - kind: ListVariable
     spec:
@@ -67,7 +67,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_project
           matchers:
-          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+          - osac:vm_owner:unique{osac_tenant=~"$osac_tenant"}
       name: osac_project
   - kind: ListVariable
     spec:
@@ -157,13 +157,17 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"} >\
-                  \ bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(cluster,\
-                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"$osac_tenant\",\
-                  \ osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"))))/ \nsum(sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\", status_group=~\"$status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))) or vector(0)"
+                query: "sum(sum by (cluster, workload_cluster_id, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"} > bool 0) \n    [24h:5m]\n\
+                  \    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
+                  $namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"})))/ \nsum(sum by (cluster, workload_cluster_id, name , namespace)(\n\
+                  \    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"}\
+                  \ > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace,\
+                  \ name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))) or vector(0)"
     '0_1':
       kind: Panel
       spec:
@@ -187,13 +191,17 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"\
-                  } > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} >\
-                  \ 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"))))/ \nsum(sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\", status_group=~\"$status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))) or vector(0)"
+                query: "sum(sum by (cluster, workload_cluster_id, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"} > bool\
+                  \ 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"})))/ \nsum(sum by (cluster, workload_cluster_id, name , namespace)(\n\
+                  \    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"}\
+                  \ > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace,\
+                  \ name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))) or vector(0)"
     '0_2':
       kind: Panel
       spec:
@@ -217,13 +225,17 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} > bool\
-                  \ 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(cluster,\
-                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"$osac_tenant\",\
-                  \ osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"))))/ \nsum(sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
-                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\", status_group=~\"$status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))) or vector(0)"
+                query: "sum(sum by (cluster, workload_cluster_id, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} > bool 0) \n    [24h:5m]\n  \
+                  \  )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
+                  $namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"})))/ \nsum(sum by (cluster, workload_cluster_id, name , namespace)(\n\
+                  \    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"}\
+                  \ > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\"\
+                  , name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace,\
+                  \ name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))) or vector(0)"
     '0_3':
       kind: Panel
       spec:
@@ -247,10 +259,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(\n((sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"\
-                  } > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} >\
-                  \ 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))) *300 )/3600\n) or vector(0)"
+                query: "sum(\n((sum by (cluster, workload_cluster_id, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"} > bool 0) \n    [24h:5m]\n\
+                  \    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
+                  $namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))) *300 )/3600\n) or vector(0)"
     '0_4':
       kind: Panel
       spec:
@@ -274,10 +288,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(\n((sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"\
-                  } > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} >\
-                  \ 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))) *300 )/3600\n) or vector(0)"
+                query: "sum(\n((sum by (cluster, workload_cluster_id, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"} > bool\
+                  \ 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))) *300 )/3600\n) or vector(0)"
     '0_5':
       kind: Panel
       spec:
@@ -301,10 +317,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum(\n((sum by (cluster, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"\
-                  } > bool 0) \n    [24h:5m]\n    )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} >\
-                  \ 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))) *300 )/3600\n) or vector(0)"
+                query: "sum(\n((sum by (cluster, workload_cluster_id, name , namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} > bool 0) \n    [24h:5m]\n  \
+                  \  )) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
+                  $namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))) *300 )/3600\n) or vector(0)"
     '0_6':
       kind: Panel
       spec:
@@ -420,12 +438,15 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "label_replace(label_replace(label_replace(label_replace(label_replace(\n  sum by (cluster, namespace, name, status_group)(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\"\
-                  , namespace=~\"$namespace\"}) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(cluster,\
-                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"$osac_tenant\",\
-                  \ osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\"))),\n  \"status_group\",\"Running\",\"status_group\",\"running\"),\n  \"status_group\",\"Stopped\"\
-                  ,\"status_group\",\"non_running\"),\n  \"status_group\",\"Starting\",\"status_group\",\"starting\"),\n  \"status_group\",\"Migrating\",\"status_group\",\"migrating\"),\n  \"status_group\"\
-                  ,\"Error\",\"status_group\",\"error\")"
+                query: "label_replace(label_replace(label_replace(label_replace(label_replace(\n  sum by (cluster, workload_cluster_id,\
+                  \ namespace, name, status_group)(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"\
+                  }) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
+                  $namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"})),\n  \"status_group\",\"Running\",\"status_group\",\"running\"\
+                  ),\n  \"status_group\",\"Stopped\",\"status_group\",\"non_running\"),\n  \"status_group\",\"Starting\",\"status_group\"\
+                  ,\"starting\"),\n  \"status_group\",\"Migrating\",\"status_group\",\"migrating\"),\n  \"status_group\",\"Error\"\
+                  ,\"status_group\",\"error\")"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -434,10 +455,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"\
-                  } > bool 0)\n    [24h:5m]\n    )\n  ) * 300\n) / 3600 and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  $status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"} > bool\
+                  \ 0)\n    [24h:5m]\n    )\n  ) * 300\n) / 3600 and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -446,11 +469,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(\n  (sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"\
-                  } > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n  /\n  (sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\"} > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  $status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(\n  (sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"starting|migrating|non_running\"} > bool\
+                  \ 0)\n    [24h:5m]\n    )\n  ) * 300)\n  /\n  (sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n\
+                  \    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"} > bool 0)\n    [24h:5m]\n\
+                  \    )\n  ) * 300)\n) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\"\
+                  , namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -459,10 +485,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} > bool\
-                  \ 0)\n    [24h:5m]\n    )\n  ) * 300\n) / 3600 and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  $status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} > bool 0)\n    [24h:5m]\n   \
+                  \ )\n  ) * 300\n) / 3600 and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -471,11 +499,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(\n  (sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} >\
-                  \ bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n  /\n  (sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\"} > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  $status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(\n  (sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"error\"} > bool 0)\n    [24h:5m]\n   \
+                  \ )\n  ) * 300)\n  /\n  (sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n) and on(cluster,\
+                  \ name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
+                  $status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,\
+                  \ namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"\
+                  $osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -484,10 +515,11 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name)((kubevirt_vm_create_date_timestamp_seconds{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\"}>0)*1000) and on(cluster, name, namespace)\n\
-                  \  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum\
-                  \ by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\"\
-                  , \"(.*)\")))"
+                query: "sum by (cluster, workload_cluster_id, namespace, name)((kubevirt_vm_create_date_timestamp_seconds{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"}>0)*1000) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -496,10 +528,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"} > bool\
-                  \ 0)\n    [24h:5m]\n    )\n  ) * 300\n) / 3600 and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  $status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"} > bool 0)\n    [24h:5m]\n \
+                  \   )\n  ) * 300\n) / 3600 and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant,\
+                  \ osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"\
+                  $osac_tenant\", osac_project=~\"$osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -508,11 +542,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "(\n  (sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"}\
-                  \ > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n  /\n  (sum by (cluster, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
-                  $namespace\"} > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
-                  $status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"\
-                  $osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\", \"(.*)\")))"
+                query: "(\n  (sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"running\"} > bool 0)\n    [24h:5m]\n \
+                  \   )\n  ) * 300)\n  /\n  (sum by (cluster, workload_cluster_id, name, namespace)(\n    sum_over_time(\n    (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\"} > bool 0)\n    [24h:5m]\n    )\n  ) * 300)\n) and on(cluster,\
+                  \ name, namespace)\n  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"\
+                  $status\"} > 0)+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,\
+                  \ namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"\
+                  $osac_project\"}))"
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -521,10 +558,11 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: "sum by (cluster, namespace, name, status)(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=\"error\"}) and on(cluster, name, namespace)\n\
-                  \  (kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum\
-                  \ by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}, \"namespace\", \"$1\", \"exported_namespace\"\
-                  , \"(.*)\")))"
+                query: "sum by (cluster, workload_cluster_id, namespace, name, status)(kubevirt_vm_info{cluster=~\"$cluster\", name=~\"\
+                  $name\", namespace=~\"$namespace\", status_group=\"error\"}) and on(cluster, name, namespace)\n  (kubevirt_vm_info{cluster=~\"\
+                  $cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"} > 0)+on(workload_cluster_id,\
+                  \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                  \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))"
   layouts:
   - kind: Grid
     spec:

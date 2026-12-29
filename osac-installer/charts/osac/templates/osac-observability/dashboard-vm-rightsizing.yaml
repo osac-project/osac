@@ -112,7 +112,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_tenant
           matchers:
-          - osac_vm_owner_info{}
+          - osac:vm_owner:unique{}
       name: osac_tenant
   - kind: ListVariable
     spec:
@@ -129,7 +129,7 @@ spec:
             name: osac-thanos-admin
           labelName: osac_project
           matchers:
-          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+          - osac:vm_owner:unique{osac_tenant=~"$osac_tenant"}
       name: osac_project
   panels:
     '0_0':
@@ -164,13 +164,15 @@ spec:
                   name: osac-thanos-admin
                 query: 'sum(
 
-                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())-
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:] @ end())-
 
-                  max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())) > 0)
+                  max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:] @ end())) > 0)
 
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
-                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} @ end() > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
 
                   )'
     '0_1':
@@ -205,13 +207,15 @@ spec:
                   name: osac-thanos-admin
                 query: 'sum(
 
-                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())-
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:] @ end())-
 
-                  max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())) < 0) * (-1)
+                  max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:] @ end())) < 0) * (-1)
 
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
-                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} @ end() > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
 
                   )'
     '0_2':
@@ -247,14 +251,15 @@ spec:
                   name: osac-thanos-admin
                 query: '(sum(
 
-                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824)-
+                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:] @ end()) / 1073741824)-
 
-                  (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824))
-                  > 0)
+                  (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:] @ end()) / 1073741824)) > 0)
 
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
-                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} @ end() > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
 
                   )) * 1073741824'
     '0_3':
@@ -290,14 +295,15 @@ spec:
                   name: osac-thanos-admin
                 query: '(sum(
 
-                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824)-
+                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:] @ end()) / 1073741824)-
 
-                  (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824))
-                  < 0) * (-1)
+                  (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:] @ end()) / 1073741824)) < 0) * (-1)
 
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
-                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)")))
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} @ end() > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
 
                   )) * 1073741824'
     '1_0':
@@ -394,25 +400,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (floor(max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
-                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
-                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
-        - kind: TimeSeriesQuery
-          spec:
-            plugin:
-              kind: PrometheusTimeSeriesQuery
-              spec:
-                datasource:
-                  kind: PrometheusDatasource
-                  name: osac-thanos-admin
-                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
-                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
-                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace)
-                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
-                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                query: label_join(((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:]) / max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (floor(max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]))
+                  > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
                   "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
@@ -422,11 +417,43 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
-                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
-                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace)
-                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
-                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:]) and on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0)
+                  > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:]) and on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0)
+                  > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor(max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]))
+                  > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
                   "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
@@ -436,25 +463,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) and
-                  on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name,
-                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
-                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)"))), "name_namespace", "-", "name", "namespace")
-        - kind: TimeSeriesQuery
-          spec:
-            plugin:
-              kind: PrometheusTimeSeriesQuery
-              spec:
-                datasource:
-                  kind: PrometheusDatasource
-                  name: osac-thanos-admin
-                query: label_join(floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]))> 0 and on (name, namespace) (max by (name,
-                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
-                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join(floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:]))> 0 and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0)
+                  > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
     '2_0':
       kind: Panel
       spec:
@@ -549,25 +563,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (floor(max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
-                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
-                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
-        - kind: TimeSeriesQuery
-          spec:
-            plugin:
-              kind: PrometheusTimeSeriesQuery
-              spec:
-                datasource:
-                  kind: PrometheusDatasource
-                  name: osac-thanos-admin
-                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
-                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
-                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace)
-                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
-                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                query: label_join(((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:]) / max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (floor(max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]))
+                  < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
                   "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
@@ -577,11 +580,43 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
-                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
-                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace)
-                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
-                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:]) and on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0)
+                  > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile",
+                  namespace=~"$namespace"})[$days:]) and on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0)
+                  > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor(max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]))
+                  < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
                   "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
@@ -591,25 +626,12 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) and
-                  on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name,
-                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
-                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)"))), "name_namespace", "-", "name", "namespace")
-        - kind: TimeSeriesQuery
-          spec:
-            plugin:
-              kind: PrometheusTimeSeriesQuery
-              spec:
-                datasource:
-                  kind: PrometheusDatasource
-                  name: osac-thanos-admin
-                query: label_join((floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) * (-1)) > 0 and on (name, namespace) (max by
-                  (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
-                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
-                  "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) * (-1)) > 0 and on (name, namespace) (max by (name,
+                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"}
+                  > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
     '3_0':
       kind: Panel
       spec:
@@ -706,12 +728,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor((max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824) - (max_over_time(sum by (name, namespace)
-                  (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0) and on (name, namespace) (max by (name, namespace)
-                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
-                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:]) / max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824)) > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
                   "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
@@ -721,12 +745,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]) /1073741824)
-                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0)
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
-                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:]) /1073741824) * 1073741824 and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824)) > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                  "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -735,12 +761,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0)
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
-                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824) * 1073741824 and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824)) > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                  "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -749,12 +777,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/
-                  1073741824)) * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0)
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
-                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])/ 1073741824)) * 1073741824 and on (name, namespace)
+                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824) - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0) and on (name, namespace) (max
+                  by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"}
+                  > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -763,11 +793,13 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) /
-                  1073741824 - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) / 1073741824))
-                  * 1073741824 > 0 and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0)
-                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])) / 1073741824 - (max_over_time(sum by (name, namespace)
+                  (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]))
+                  / 1073741824)) * 1073741824 > 0 and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                  "name_namespace", "-", "name", "namespace")
     '4_0':
       kind: Panel
       spec:
@@ -864,12 +896,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor((max_over_time(sum
-                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824) - (max_over_time(sum by (name, namespace)
-                  (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0) and on (name, namespace) (max by (name, namespace)
-                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
-                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:]) / max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824)) < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
                   "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
@@ -879,12 +913,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0)
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
-                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824) * 1073741824 and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824)) < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                  "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -893,12 +929,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0)
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
-                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824) * 1073741824 and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824)) < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                  "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -907,12 +945,14 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join((ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824))
-                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
-                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0)
-                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
-                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
-                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join((ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) * 1073741824 and on (name, namespace)
+                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile",
+                  namespace=~"$namespace"})[$days:])/1073741824) - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0) and on (name, namespace) (max
+                  by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"}
+                  > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"})), "name_namespace", "-", "name", "namespace")
         - kind: TimeSeriesQuery
           spec:
             plugin:
@@ -921,11 +961,13 @@ spec:
                 datasource:
                   kind: PrometheusDatasource
                   name: osac-thanos-admin
-                query: label_join(((floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) /
-                  1073741824 - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) / 1073741824))
-                  * (-1)) * 1073741824 > 0 and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} >
-                  0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
-                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+                query: label_join(((floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster",
+                  profile="$memory_profile", namespace=~"$namespace"})[$days:])) / 1073741824 - (max_over_time(sum by (name, namespace)
+                  (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]))
+                  / 1073741824)) * (-1)) * 1073741824 > 0 and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name,
+                  namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                  "name_namespace", "-", "name", "namespace")
   layouts:
   - kind: Grid
     spec:

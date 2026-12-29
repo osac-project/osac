@@ -1,0 +1,16 @@
+/*
+ * Multi-line wrap-and-clamp for TruncatedText. The text wraps at the
+ * container edge (white-space: normal) and an unbroken token breaks anywhere
+ * instead of stretching the container's min-content, so table cells and flex
+ * children never grow sideways. The cap comes from the per-instance
+ * --truncated-text-max-lines custom property.
+ */
+.truncated-text__wrapped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--truncated-text-max-lines);
+  line-clamp: var(--truncated-text-max-lines);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

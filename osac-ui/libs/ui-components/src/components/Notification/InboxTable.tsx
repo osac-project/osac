@@ -323,6 +323,11 @@ const InboxTable = () => {
                           alignItems={{ default: 'alignItemsCenter' }}
                           gap={{ default: 'gapSm' }}
                         >
+                          {isAnnouncement ? (
+                            <Label color="purple" isCompact>
+                              {t('Announcement')}
+                            </Label>
+                          ) : null}
                           <Button
                             variant="link"
                             isInline
@@ -339,11 +344,6 @@ const InboxTable = () => {
                               <TruncatedText content={spec?.title} maxLines={2} />
                             )}
                           </Button>
-                          {isAnnouncement ? (
-                            <Label color="purple" isCompact>
-                              {t('Announcement')}
-                            </Label>
-                          ) : null}
                         </Flex>
                       </Td>
                       <Td dataLabel={t('Created')}>

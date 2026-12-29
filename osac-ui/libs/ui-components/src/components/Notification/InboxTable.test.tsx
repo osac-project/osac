@@ -181,6 +181,16 @@ describe('InboxTable', () => {
     expect(document.querySelector('.inbox-table__wrapped')).toBeNull();
   });
 
+  it('renders the announcement pill before the title so wrapped titles never push it below', async () => {
+    renderTable([unreadAnnouncementCopy]);
+
+    await screen.findByText('Planned maintenance');
+    const pill = screen.getByText('Announcement');
+    const title = screen.getByText('Planned maintenance');
+    // The pill leads the row: compare the flex children's DOM order.
+    expect(pill.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it('drops the dead Source column', async () => {
     renderTable([unreadEvent, unreadAnnouncementCopy]);
 

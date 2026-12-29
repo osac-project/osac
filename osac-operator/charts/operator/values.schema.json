@@ -12,6 +12,11 @@
               "type": "boolean",
               "default": true,
               "description": "Installation-time provider-networking setting. When connected to Fulfillment, the Operator verifies it matches the saved value before reconciliation."
+            },
+            "markerAwareEndpointDNS": {
+              "type": "boolean",
+              "default": false,
+              "description": "New ClusterOrder endpoints publish DNS through the persisted BIND identity contract (generation, attempt correlation, verified revocation). Required with the RFC 2136 backend: the AAP driver rejects markerless publication calls before any DNS write."
             }
           }
         }

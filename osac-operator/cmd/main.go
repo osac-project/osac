@@ -171,6 +171,9 @@ const (
 	// global.networking.provisioningEnabled
 	envNetworkingProvisioningEnabled = "OSAC_PROVISIONING_ENABLED"
 
+	// global.networking.markerAwareEndpointDNS
+	envMarkerAwareEndpointDNS = "OSAC_MARKER_AWARE_ENDPOINT_DNS"
+
 	// AAP organization where networking job labels are created
 	envAAPOrganization = "OSAC_AAP_ORGANIZATION"
 
@@ -651,6 +654,7 @@ func setupClusterControllers(
 				provider, pollInterval, maxJobHistory,
 			)
 			reconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
+			reconciler.MarkerAwareEndpointDNS = markerAwareEndpointDNS()
 			reconciler.ManagementRootCAs = managementRoots
 			reconciler.Engine = engine
 			reconciler.StallThresholds = clusterOrderStallThresholdsFromEnv()
@@ -1159,6 +1163,16 @@ func parseVendorControllers(s string) (map[string]string, error) {
 // networking job runs (Unified design, Provider networking control).
 func networkingProvisioningEnabled() bool {
 	return helpers.GetEnvWithDefault(envNetworkingProvisioningEnabled, true)
+}
+
+// markerAwareEndpointDNS reads global.networking.markerAwareEndpointDNS
+// (OSAC_MARKER_AWARE_ENDPOINT_DNS, default false). New endpoints then
+// claim a generation through the persisted BIND identity contract
+// instead of the legacy publication: under the RFC 2136 backend the
+// marker-aware jobs are the only calls the AAP driver accepts
+// (OSAC-8246/8247, design OSAC-2281).
+func markerAwareEndpointDNS() bool {
+	return helpers.GetEnvWithDefault(envMarkerAwareEndpointDNS, false)
 }
 
 // newNetworkTaskEngine creates the network task engine shared by the

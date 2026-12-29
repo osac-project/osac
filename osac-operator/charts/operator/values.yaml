@@ -4,6 +4,11 @@ global:
   networking:
     # Set at installation; when false the operator runs no networking job.
     provisioningEnabled: true
+    # New endpoints publish through the persisted BIND identity
+    # contract (generation + attempt correlation). Required for the
+    # RFC 2136 backend: the AAP driver rejects markerless callers
+    # before any DNS write (OSAC-8246/8247).
+    markerAwareEndpointDNS: false
   fulfillmentTrust:
     enabled: false
     tenantNamespace: osac-csi

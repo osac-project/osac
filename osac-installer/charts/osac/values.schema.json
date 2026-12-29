@@ -3814,6 +3814,11 @@
           "description": "Run networking jobs through the network managers. Set at installation; the fulfillment service refuses to start when it changes later. With false, VirtualNetworks, Subnets, SecurityGroups, ExternalIPPools and FabricDomains become READY without provider work, and ExternalIPs, ExternalIPAttachments and NATGateways are not offered.",
           "default": true
         },
+        "markerAwareEndpointDNS": {
+          "type": "boolean",
+          "description": "New ClusterOrder endpoints publish DNS through the persisted BIND identity contract (generation, attempt correlation, verified revocation). Required with the RFC 2136 backend: the AAP driver rejects markerless publication calls before any DNS write.",
+          "default": false
+        },
         "excludedIpv4Cidrs": {
           "type": "array",
           "description": "Canonical IPv4 CIDRs used by the provider's infrastructure (for example management, provisioning and node networks). VirtualNetwork and ExternalIPPool CIDRs may not overlap them.",

@@ -146,6 +146,18 @@ it('redraws a label when a site name goes from missing to empty', () => {
   expect(pinsDrawn(marker)).toBe(2 * drawn);
 });
 
+it('selects a standalone pin by registration ID', () => {
+  const marker = vi.spyOn(L, 'circleMarker');
+  const onSelect = vi.fn();
+  const cluster = { ...members[0], registration: { id: 'registration-id', monitoringClaims: {} } };
+  render(<GridFleetMap clusters={[cluster]} selected={null} onSelect={onSelect} tiles={tiles} />);
+
+  act(() => {
+    marker.mock.results[0].value.fire('click');
+  });
+  expect(onSelect).toHaveBeenCalledWith('registration-id');
+});
+
 it('gives clusters at one position one pin, which names each and lists them to choose from', async () => {
   const marker = vi.spyOn(L, 'circleMarker');
   const onSelect = vi.fn();

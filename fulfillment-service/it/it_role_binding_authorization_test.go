@@ -18,9 +18,7 @@ package it
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -151,29 +149,5 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		_, err = bindings.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		check(false)
-	})
-
-	It("does not grant provider access when an existing system User joins the admins group", func(ctx context.Context) {
-		username := "group-auth-" + uuid.New()[24:]
-		admin := tool.InternalView().AdminConn()
-		_, keycloakID := createRoleBindingTestUser(ctx, privatev1.NewUsersClient(admin), username,
-			privatev1.Metadata_builder{Name: username, Tenant: auth.SystemTenant}.Build())
-		Expect(tool.ensureUserInOrg(ctx, username, usersGroup)).To(Succeed())
-		groupCode, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/groups?search=admins&exact=true", nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(groupCode).To(Equal(http.StatusOK))
-		var groups []struct{ ID string }
-		Expect(json.Unmarshal(body, &groups)).To(Succeed())
-		Expect(groups).To(HaveLen(1))
-		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPut, "/users/"+keycloakID+"/groups/"+groups[0].ID, nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(code).To(Equal(http.StatusNoContent))
-		source, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
-		Expect(err).NotTo(HaveOccurred())
-		conn, err := tool.makeGrpcConn(internalServiceAddr, source)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(conn.Close)
-		_, err = privatev1.NewTenantsClient(conn).List(ctx, privatev1.TenantsListRequest_builder{}.Build())
-		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 	})
 })

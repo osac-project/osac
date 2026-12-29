@@ -29,6 +29,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -39,6 +40,7 @@ import (
 	"k8s.io/utils/ptr"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -310,6 +312,27 @@ func ndReadyNetworkClass(ctx context.Context, c ndClients) *privatev1.NetworkCla
 	Expect(err).ToNot(HaveOccurred())
 	waitForNetworkClassReady(ctx, c.networkClasses, response.GetObject().GetId())
 	return ndSingletonNetworkClass(ctx, c)
+}
+
+// ndNetworkClassHub makes a namespace of the test cluster the hub of a NetworkClass reconciler, and drops the status
+// that the reconciler writes.
+type ndNetworkClassHub struct {
+	namespace string
+}
+
+func (h ndNetworkClassHub) Resolve(context.Context) (controllers.NetworkingHubResolution, error) {
+	return controllers.NetworkingHubResolution{
+		NetworkingHub: controllers.NetworkingHub{
+			ID: hubId, Name: hubId, Namespace: h.namespace, Client: tool.KubeClient(),
+		},
+		HubID: hubId,
+		State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+	}, nil
+}
+
+func (h ndNetworkClassHub) Update(_ context.Context, request *privatev1.NetworkClassesUpdateRequest,
+	_ ...grpc.CallOption) (*privatev1.NetworkClassesUpdateResponse, error) {
+	return privatev1.NetworkClassesUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
 }
 
 // ndCreateVirtualNetwork creates a VirtualNetwork through the private API and registers its cleanup.

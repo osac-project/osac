@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -37,7 +36,7 @@ import (
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 const (
@@ -61,20 +60,21 @@ type Reconciler struct {
 	recorder              events.EventRecorder
 	clusterOrderNamespace string
 	networkingNamespace   string
-	macResolver           MACResolver
 	secrets               SecretsClient
 	// NetworkingProvisioningEnabled reflects global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
-	// WorkerNetworkConfigGate prevents Assisted from approving a CaaS Agent until
-	// its MAC-driven NMStateConfig exists.
+	// AgentRegistrationTimeout is the window a bare-metal worker has to
+	// register an Agent before the registration gate fails it. A positive
+	// value overrides DefaultAgentRegistrationTimeout (45m); zero or
+	// negative uses the default.
+	AgentRegistrationTimeout time.Duration
+	// WorkerNetworkConfigGate requires a bare-metal Agent's NMStateConfig before approval.
 	WorkerNetworkConfigGate bool
 }
 
-// SecretsClient is the Secrets.Get subset used to materialize a registered
-// SSH key when creating an InfraEnv.
-type SecretsClient interface {
-	Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error)
-}
+// SecretsClient is the private API subset used to resolve a registered SSH key
+// when creating an InfraEnv.
+type SecretsClient = secretreference.SecretsReader
 
 // NewReconciler builds the bare-metal worker reconciler.
 func NewReconciler(
@@ -109,14 +109,6 @@ func (r *Reconciler) SetNetworkingNamespace(namespace string) {
 	}
 }
 
-// SetMACResolver overrides the function used to resolve a BMI's host NIC MACs for Agent
-// correlation. CaaS uses the selected NetworkAttachment MAC when observed; the fallback
-// reads status.hardware.nics from the reconcile-local BMI observation. Tests can inject a
-// stub resolver before use.
-func (r *Reconciler) SetMACResolver(resolver MACResolver) {
-	r.macResolver = resolver
-}
-
 // SetSecretsClient sets the client used to resolve the Cluster's registered
 // SSH-key Secret through the fulfillment private API. The resolved material
 // feeds only the InfraEnv's authorized key; child BMIs receive the Secret
@@ -126,8 +118,8 @@ func (r *Reconciler) SetSecretsClient(client SecretsClient) {
 	r.secrets = client
 }
 
-// SetWorkerNetworkConfigGate enables the CaaS Agent approval gate that waits for
-// the MAC-driven NMStateConfig created by the provisioning workflow.
+// SetWorkerNetworkConfigGate controls whether bare-metal Agent approval requires
+// an associated NMStateConfig.
 func (r *Reconciler) SetWorkerNetworkConfigGate(enabled bool) {
 	r.WorkerNetworkConfigGate = enabled
 }
@@ -161,7 +153,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if !co.HasBareMetalNodeSet() {
 		return ctrl.Result{}, nil
 	}
-	if err := validateBareMetalNodeSets(co); err != nil {
+	if err := ValidateNodeSets(co); err != nil {
 		return ctrl.Result{}, err
 	}
 	cluster, err := r.authoritativeWorkerCluster(ctx, co)

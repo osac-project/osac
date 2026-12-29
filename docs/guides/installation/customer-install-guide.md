@@ -744,7 +744,7 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | trust-manager | `v0.20.0` (fixed) | `v0.20.0` |
 | Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` (not deployed with `ingress.driver: gatewayapi`) |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
-| Keycloak | Not applicable | `26.6.4` |
+| Keycloak | Not applicable | `26.8.4` |
 | Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.6.0`; confirm in `Chart.lock` | Release-specific |
 | PostgreSQL | 18 or later | `18` (Keycloak database) |
 | Kubernetes NMState Operator | `stable` (`evpn.nmstate.channel`) | Not recorded |
@@ -1814,6 +1814,7 @@ subchart's own `values.yaml` file.
 | `operator.configSecret.name`, `operator.configSecret.optional` | schema | Additional Operator configuration Secret. |
 | `operator.hubAccess.enabled` | schema | Creates only the hub-access `ClusterRole` that the Fulfillment Service binds to. It is separate from the top-level `hubAccess.enabled`, which creates local hub access resources and registers the local hub. |
 | `operator.stall.preparingInfrastructureThreshold`, `operator.stall.controlPlaneStartingThreshold`, `operator.stall.workersJoiningThreshold` | schema | How long a cluster provisioning phase can wait before the Operator marks it stalled. |
+| `operator.agentRegistration.timeout` | schema | How long a bare-metal worker may wait for its agent to register before the Operator fails the worker (Go duration, default 45m). |
 | `operator.tenants[]` | subchart | Tenants pre-created at installation. `shared` is the built-in tenant. |
 | `operator.networkManagers.enabled` | subchart | Controls legacy operator-subchart registrations. Set `false` in the Netris/CUDN EVPN examples to suppress those registrations. The umbrella chart automatically creates the selected `netris` and `cudn_evpn` registrations from `global.networking`; do not register those managers again here. |
 | `operator.remoteClusterKubeconfig`, `operator.remoteClusterKubeconfigSecretName`, `operator.remoteClusterKubeconfigSecretKey` | schema | Kubeconfig mount for VMaaS on a separate workload cluster. Set the path and Secret name together. The key defaults to `kubeconfig`. This scenario is not fully supported in this release; see [Section 9.4](#94-not-supported). |

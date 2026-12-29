@@ -16,6 +16,7 @@ package virtualnetwork
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -859,5 +862,249 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED),
 		)
 		Expect(vn.GetStatus().GetMessage()).To(ContainSubstring("network class is invalid"))
+	})
+})
+
+// etcdTimeoutError is what the API server returns when etcd does not answer a request in time.
+func etcdTimeoutError() error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status:  metav1.StatusFailure,
+		Code:    http.StatusInternalServerError,
+		Message: "etcdserver: request timed out",
+	}}
+}
+
+var _ = Describe("Transient errors", func() {
+	const (
+		virtualNetworkID = "vn-transient"
+		hubID            = "hub-1"
+		hubNamespace     = "hub-ns"
+	)
+
+	var (
+		ctx    context.Context
+		ctrl   *gomock.Controller
+		scheme *runtime.Scheme
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		ctrl = gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		scheme = runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+	})
+
+	newVirtualNetwork := func() *privatev1.VirtualNetwork {
+		return privatev1.VirtualNetwork_builder{
+			Id: virtualNetworkID,
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "test-tenant",
+			}.Build(),
+			Spec: privatev1.VirtualNetworkSpec_builder{}.Build(),
+			Status: privatev1.VirtualNetworkStatus_builder{
+				State: privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_PENDING,
+			}.Build(),
+		}.Build()
+	}
+
+	readyHubReader := func(client clnt.Client) *fakeNetworkingHubReader {
+		return &fakeNetworkingHubReader{result: controllers.NetworkingHub{
+			ID:        hubID,
+			Namespace: hubNamespace,
+			Client:    client,
+		}}
+	}
+
+	It("retries a Create that timed out after committing, and adopts the object instead of creating another", func() {
+		failedCreates := 0
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(ctx context.Context, c clnt.WithWatch, obj clnt.Object, opts ...clnt.CreateOption) error {
+					if failedCreates > 0 {
+						return c.Create(ctx, obj, opts...)
+					}
+					failedCreates++
+					Expect(c.Create(ctx, obj, opts...)).To(Succeed())
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+
+		var saved []*privatev1.VirtualNetworksUpdateRequest
+		vnClient := NewMockVirtualNetworksClient(ctrl)
+		vnClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, req *privatev1.VirtualNetworksUpdateRequest, _ ...grpc.CallOption) (*privatev1.VirtualNetworksUpdateResponse, error) {
+				saved = append(saved, req)
+				return &privatev1.VirtualNetworksUpdateResponse{Object: req.GetObject()}, nil
+			}).
+			AnyTimes()
+
+		f := &function{
+			logger:                logger,
+			virtualNetworksClient: vnClient,
+			networkingHubReader:   readyHubReader(kubeClient),
+			maskCalculator:        masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newVirtualNetwork())
+		Expect(err).To(MatchError(ContainSubstring("etcdserver: request timed out")))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(saved).To(BeEmpty())
+
+		// The retry starts again from the stored object, which has no Hub yet.
+		vn := newVirtualNetwork()
+		Expect(f.run(ctx, vn)).To(Succeed())
+		Expect(vn.GetStatus().GetHub()).To(Equal(hubID))
+		Expect(saved).To(HaveLen(1))
+		Expect(saved[0].GetUpdateMask().GetPaths()).To(ContainElement("status.hub"))
+		Expect(vn.GetStatus().GetState()).ToNot(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED))
+
+		objects := &osacv1alpha1.VirtualNetworkList{}
+		Expect(kubeClient.List(ctx, objects, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(objects.Items).To(HaveLen(1))
+	})
+
+	It("retries when listing the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		vn := newVirtualNetwork()
+		t := &task{r: &function{logger: logger, networkingHubReader: readyHubReader(kubeClient)}, virtualNetwork: vn}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(vn.GetStatus().GetState()).ToNot(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED))
+	})
+
+	It("retries when creating the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.CreateOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		vn := newVirtualNetwork()
+		t := &task{r: &function{logger: logger, networkingHubReader: readyHubReader(kubeClient)}, virtualNetwork: vn}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(vn.GetStatus().GetState()).ToNot(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED))
+	})
+
+	It("retries when patching the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(newVirtualNetworkCR(virtualNetworkID, hubNamespace, "vn-existing", nil)).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(context.Context, clnt.WithWatch, clnt.Object, clnt.Patch, ...clnt.PatchOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		vn := newVirtualNetwork()
+		t := &task{r: &function{logger: logger, networkingHubReader: readyHubReader(kubeClient)}, virtualNetwork: vn}
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(vn.GetStatus().GetState()).ToNot(Equal(privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_FAILED))
+	})
+
+	It("retries when deleting the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(newVirtualNetworkCR(virtualNetworkID, hubNamespace, "vn-existing", nil)).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{Namespace: hubNamespace, Client: kubeClient}, nil)
+		t := newTaskForDelete(virtualNetworkID, hubID, hubCache)
+
+		err := t.delete(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(t.virtualNetwork)).To(BeTrue())
+	})
+
+	It("retries when listing the Kubernetes object fails during deletion", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{Namespace: hubNamespace, Client: kubeClient}, nil)
+		t := newTaskForDelete(virtualNetworkID, hubID, hubCache)
+
+		err := t.delete(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(t.virtualNetwork)).To(BeTrue())
+	})
+
+	It("retries when the canonical hub is unavailable", func() {
+		vnClient := NewMockVirtualNetworksClient(ctrl)
+		vnClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(&privatev1.VirtualNetworksUpdateResponse{}, nil)
+		f := &function{
+			logger:                logger,
+			virtualNetworksClient: vnClient,
+			networkingHubReader:   &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
+			maskCalculator:        masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newVirtualNetwork())
+		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(hubResolutionRetryDelay))
+	})
+
+	It("retries when saving the status fails", func() {
+		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		vnClient := NewMockVirtualNetworksClient(ctrl)
+		vnClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
+		f := &function{
+			logger:                logger,
+			virtualNetworksClient: vnClient,
+			networkingHubReader:   readyHubReader(kubeClient),
+			maskCalculator:        masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newVirtualNetwork())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when getting the recorded hub fails during deletion", func() {
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(nil, errors.New("failed to get kubeconfig secret"))
+		vn := newVirtualNetwork()
+		vn.GetStatus().SetHub(hubID)
+		t := &task{r: &function{logger: logger, hubCache: hubCache}, virtualNetwork: vn}
+
+		err := t.delete(ctx)
+		Expect(err).To(MatchError("failed to get kubeconfig secret"))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(vn)).To(BeTrue())
 	})
 })

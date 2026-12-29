@@ -1,0 +1,16 @@
+---
+# Check that a copy has these rules and still has what the attachments wrote.
+# Input: ope_copy {id: SecurityGroup ID, ns, ingress, egress, hash}, ope_copies
+- name: "Check the copy in {{ ope_copy.ns }}"
+  vars:
+    _live: "{{ ope_copies[ope_copy.ns ~ '/osac-sg-' ~ ope_copy.id] }}"
+  ansible.builtin.assert:
+    that:
+      - _live.spec.ingress == ope_copy.ingress
+      - _live.spec.egress == ope_copy.egress
+      - _live.metadata.annotations['osac.openshift.io/rules-hash'] == ope_copy.hash
+      - _live.metadata.annotations['k8s.v1.cni.cncf.io/policy-for'] == ope_copy.ns ~ '/osac-sn-' ~ ope_id.subnet
+      - _live.spec.podSelector.matchExpressions[0]['values'] == [ope_id.vm]
+      - _live.spec.policyTypes == ['Ingress', 'Egress']
+    fail_msg: "{{ _live }}, expected {{ ope_copy }}"
+    quiet: true

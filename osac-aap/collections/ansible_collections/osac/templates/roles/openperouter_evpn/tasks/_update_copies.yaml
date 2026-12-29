@@ -1,0 +1,40 @@
+---
+# Give every copy of the SecurityGroup, in all namespaces, the rules of its
+# ConfigMap. Attachments change the same copies: a copy that changed or went away
+# since it was read is not written, and the file includes itself to read and
+# write what is left.
+- name: Read the copies
+  ansible.builtin.include_tasks: _read_policies.yaml
+
+- name: Write the rules to the copies
+  kubernetes.core.k8s_json_patch:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ item.namespace }}"
+    name: "{{ item.name }}"
+    patch: "{{ item.patch }}"
+  loop: "{{ openperouter_evpn_policies | osac.templates.openperouter_evpn_rule_updates(openperouter_evpn.objects.ConfigMap) }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+  register: _openperouter_evpn_written
+  failed_when: _openperouter_evpn_written is failed and _openperouter_evpn_written.status | default(0) not in [404, 409]
+
+- name: Find the copies that changed in between
+  ansible.builtin.set_fact:
+    _openperouter_evpn_changed_in: "{{ _openperouter_evpn_written.results | selectattr('status', 'defined') | map(attribute='item.namespace') | list }}"
+    _openperouter_evpn_tries: "{{ _openperouter_evpn_tries | default(0) | int + 1 }}"
+
+- name: Stop when they keep changing
+  when: _openperouter_evpn_changed_in | length > 0 and _openperouter_evpn_tries | int > openperouter_evpn_conflict_retries
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop:
+      message: >-
+        MultiNetworkPolicy {{ openperouter_evpn.objects.ConfigMap.metadata.name }} in namespace
+        {{ _openperouter_evpn_changed_in | join(', ') }} changed at each of {{ _openperouter_evpn_tries }} attempts to update its rules
+      retryable: true
+
+- name: Try again
+  when: _openperouter_evpn_changed_in | length > 0
+  ansible.builtin.include_tasks: _update_copies.yaml

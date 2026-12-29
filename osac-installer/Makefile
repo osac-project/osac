@@ -440,6 +440,18 @@ ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
 override INFRA_VALUES_EXTRA += -f values/vmaas-ci/multicluster-infra.yaml
 endif
 
+# A vmaas-ci source install runs the hub csi-driver from the checkout it
+# installs; a published chart (OSAC_CHART_OCI_REF) keeps its own stamped
+# aap.csiCharts. The file goes before the caller's INSTANCE_VALUES_EXTRA so a
+# caller's own csiCharts still wins; `override` applies it when
+# INSTANCE_VALUES_EXTRA is set on the command line, and $(value ...) keeps
+# the caller's text unexpanded for the freeze below.
+ifeq ($(PROFILE),vmaas-ci)
+ifeq ($(OSAC_CHART_OCI_REF),)
+override INSTANCE_VALUES_EXTRA := -f values/vmaas-ci/source-csi-driver.yaml $(value INSTANCE_VALUES_EXTRA)
+endif
+endif
+
 # Caller-supplied values lists are data, never command text. Freezing the
 # final value verbatim (after every profile assignment and the multicluster
 # append above) means no Make expression in a command-line or environment
@@ -1650,7 +1662,7 @@ ifeq ($(PLATFORM),kind)
 endif
 	# Provisioning-enabled phase: the operator resolves NetworkClass manager
 	# registrations (chart-rendered netris and cudn_evpn), which
-	# it skips when provider networking is disabled. No AAP or networking CR is needed.
+	# it skips when provider networking is disabled. No AAP is needed.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
 	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration

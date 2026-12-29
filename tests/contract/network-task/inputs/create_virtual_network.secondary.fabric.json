@@ -1,0 +1,28 @@
+{
+  "manager": {
+    "ansible_role": "osac.templates.netris",
+    "name": "netris",
+    "type": "fabric"
+  },
+  "network_type": "evpn",
+  "resource": {
+    "apiVersion": "osac.openshift.io/v1alpha1",
+    "id": "e5f60718-92a3-4b4c-8d1e-3f4a5b6c7d8e",
+    "kind": "VirtualNetwork",
+    "metadata": {
+      "generation": 1,
+      "name": "vn-e5f60718",
+      "namespace": "osac-networking",
+      "uid": "00000000-0000-4000-8000-000000000010"
+    },
+    "spec": {
+      "ipv4Cidr": "10.200.0.0/16"
+    }
+  },
+  "task": "create_virtual_network",
+  "tenant": "tenant-a",
+  "vm_services": {
+    "default_route": false,
+    "dhcp": "kubernetes"
+  }
+}

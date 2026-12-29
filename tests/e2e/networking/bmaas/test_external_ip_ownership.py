@@ -23,7 +23,7 @@ from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
-pytestmark = [pytest.mark.conformance_networking, pytest.mark.conformance_bmaas]
+pytestmark = pytest.mark.regression
 
 _EXTERNAL_IP_CREATE_TASK = "create_external_ip"
 _FABRIC_MANAGER_TYPE = "fabric"

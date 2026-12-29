@@ -32,6 +32,7 @@ from tests.e2e.core.metering import (
     delete_recording_timestamp,
     interval_seconds,
     parse_time,
+    select_typed_heartbeats,
     usage_interval,
 )
 from tests.e2e.core.runner import poll_until, run
@@ -135,16 +136,16 @@ def test_volume_bills_gibibyte_seconds(
         # The multiplier: wait for a second heartbeat, then every typed heartbeat's
         # quantity must equal size x the exact length of its interval in seconds,
         # and consecutive intervals must be contiguous with no billed gap.
-        poll_until(
-            fn=lambda: len(metering.typed_heartbeats(volume_id, dimension="storage_tier")),
-            until=lambda count: count >= 2,
+        typed = metering.poll_events(
+            HEARTBEAT_TYPE,
+            volume_id,
+            select=lambda events: select_typed_heartbeats(events, dimension="storage_tier"),
+            until=lambda typed: len(typed) >= 2,
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
             description=f"two typed heartbeats of volume {volume_id}",
             resource_kind=WaitResourceKind.VOLUME,
-            resource_id=volume_id,
         )
-        typed = metering.typed_heartbeats(volume_id, dimension="storage_tier")
         for event in typed:
             start, end, quantity = usage_interval(event)
             expected = Decimal(VOLUME_SIZE_GIB) * interval_seconds(start, end)

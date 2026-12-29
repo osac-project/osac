@@ -350,7 +350,8 @@ var _ = Describe("update", func() {
 				Id:       "inventory-volume",
 				Metadata: privatev1.Metadata_builder{Name: "ci-parent-1-boot", Tenant: "tenant-1", Project: "project-1", Creator: "system", Finalizers: []string{finalizers.Controller}}.Build(),
 				Spec: privatev1.VolumeSpec_builder{StorageTier: "gold", SizeGib: 10, AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-					Topology: privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+					Topology:        privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: parent.GetId()}.Build(),
 				}.Build(),
 				Status: privatev1.VolumeStatus_builder{State: privatev1.VolumeState_VOLUME_STATE_AVAILABLE, StateTransitionTime: controllers.NowTruncated(), Provider: "lvms", Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK}.Build(),
 			}.Build()
@@ -508,7 +509,8 @@ var _ = Describe("update", func() {
 			Id:       "inventory-volume",
 			Metadata: privatev1.Metadata_builder{Name: "ci-parent-1-boot", Creator: "system", Tenant: "tenant-1"}.Build(),
 			Spec: privatev1.VolumeSpec_builder{StorageTier: "gold", SizeGib: 10, AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-				Topology: privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+				Topology:        privatev1.VolumeTopology_builder{Segments: map[string]string{"osac.io/node": "osac-volume-registration-pending"}}.Build(),
+				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: parent.GetId()}.Build(),
 			}.Build(),
 			Status: privatev1.VolumeStatus_builder{
 				State:               privatev1.VolumeState_VOLUME_STATE_AVAILABLE,

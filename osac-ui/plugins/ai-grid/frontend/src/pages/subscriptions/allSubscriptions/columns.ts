@@ -7,7 +7,13 @@
 import type { ThProps } from '@patternfly/react-table';
 import type { Subscription } from '../../../gen/ai_grid/v1/subscription_type_pb';
 import { normalizePhase } from '../../../utilities/phaseLabelUtils';
-import { groupsOf, modelRefsOf, organizationLabelOf, type OrganizationRef } from '../subscriptionText';
+import {
+  groupsOf,
+  modelRefsOf,
+  organizationLabelOf,
+  subscriptionPhaseOf,
+  type OrganizationRef,
+} from '../subscriptionText';
 import { displayNameOf } from '../../models/modelView';
 
 export type SubscriptionColumn = {
@@ -36,7 +42,7 @@ export const subscriptionsColumns = (organizationOf: (s: Subscription) => Organi
   {
     label: 'Status',
     width: 15,
-    sortable: (a, b) => normalizePhase(a.status?.phase).localeCompare(normalizePhase(b.status?.phase)),
+    sortable: (a, b) => normalizePhase(subscriptionPhaseOf(a)).localeCompare(normalizePhase(subscriptionPhaseOf(b))),
   },
   {
     label: 'Groups',

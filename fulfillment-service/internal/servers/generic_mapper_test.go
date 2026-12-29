@@ -615,15 +615,17 @@ var _ = Describe("Generic mapper", func() {
 					Id: "system-template-id", Name: "system-template", Project: "internal",
 					Tenant: "system",
 				}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{
-						Id: "system-addon-id", Name: "system-addon", Project: "internal",
-						Tenant: "system",
-					}.Build(),
-					privatev1.AddOnOperatorReference_builder{
-						Id: "shared-addon-id", Name: "shared-addon", Tenant: "shared",
-					}.Build(),
-				},
+				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+					Items: []*privatev1.AddOnOperatorReference{
+						privatev1.AddOnOperatorReference_builder{
+							Id: "system-addon-id", Name: "system-addon", Project: "internal",
+							Tenant: "system",
+						}.Build(),
+						privatev1.AddOnOperatorReference_builder{
+							Id: "shared-addon-id", Name: "shared-addon", Tenant: "shared",
+						}.Build(),
+					},
+				}.Build(),
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"system-node": privatev1.ClusterNodeSet_builder{
 						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
@@ -650,7 +652,7 @@ var _ = Describe("Generic mapper", func() {
 		Expect(template.GetProject()).To(BeEmpty())
 		Expect(template.GetTenant()).To(BeEmpty())
 
-		operators := publicObject.GetSpec().GetAddOnOperators()
+		operators := publicObject.GetSpec().GetAddOnOperators().GetItems()
 		Expect(operators).To(HaveLen(2))
 		Expect(operators[0].GetId()).To(BeEmpty())
 		Expect(operators[0].GetTenant()).To(BeEmpty())
@@ -1050,14 +1052,15 @@ var _ = Describe("Generic mapper", func() {
 		Expect(publicObject.GetSpec().GetSshKey().GetId()).To(BeEmpty())
 	})
 
-	It("resolves ID-only user references before public redaction", func() {
+	It("resolves user references in their selected tenant before public redaction", func() {
 		privateObject := privatev1.ProjectMembership_builder{
 			Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),
 			Spec: privatev1.ProjectMembershipSpec_builder{
 				Users: []*privatev1.UserReference{
 					privatev1.UserReference_builder{Id: "system-user-id"}.Build(),
 					privatev1.UserReference_builder{Id: "regular-user-id"}.Build(),
-					privatev1.UserReference_builder{Id: "shared-user-id"}.Build(),
+					privatev1.UserReference_builder{Id: "shared-only-user-id"}.Build(),
+					privatev1.UserReference_builder{Id: "shared-user-id", Tenant: "shared"}.Build(),
 					privatev1.UserReference_builder{Id: "unavailable-user-id"}.Build(),
 					privatev1.UserReference_builder{Id: "explicit-tenant-user-id", Tenant: "acme"}.Build(),
 				},
@@ -1077,6 +1080,10 @@ var _ = Describe("Generic mapper", func() {
 				if tenant == "acme" {
 					return &references.ResolvedRef{ID: id, Tenant: "acme"}, nil
 				}
+			case "shared-only-user-id":
+				if tenant == "shared" {
+					return &references.ResolvedRef{ID: id, Tenant: "shared"}, nil
+				}
 			case "shared-user-id":
 				if tenant == "shared" {
 					return &references.ResolvedRef{ID: id, Tenant: "shared"}, nil
@@ -1095,15 +1102,17 @@ var _ = Describe("Generic mapper", func() {
 		Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
 
 		users := publicObject.GetSpec().GetUsers()
-		Expect(users).To(HaveLen(5))
+		Expect(users).To(HaveLen(6))
 		Expect(users[0].GetId()).To(BeEmpty())
 		Expect(users[0].GetTenant()).To(BeEmpty())
 		Expect(users[1].GetId()).To(Equal("regular-user-id"))
 		Expect(users[1].GetTenant()).To(BeEmpty())
-		Expect(users[2].GetId()).To(Equal("shared-user-id"))
-		Expect(users[3].GetId()).To(BeEmpty())
-		Expect(users[4].GetId()).To(Equal("explicit-tenant-user-id"))
-		Expect(users[4].GetTenant()).To(Equal("acme"))
+		Expect(users[2].GetId()).To(BeEmpty())
+		Expect(users[3].GetId()).To(Equal("shared-user-id"))
+		Expect(users[3].GetTenant()).To(Equal("shared"))
+		Expect(users[4].GetId()).To(BeEmpty())
+		Expect(users[5].GetId()).To(Equal("explicit-tenant-user-id"))
+		Expect(users[5].GetTenant()).To(Equal("acme"))
 	})
 
 	It("preserves system-tenant full references in private mappings", func() {

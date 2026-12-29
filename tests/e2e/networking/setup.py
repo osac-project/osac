@@ -14,13 +14,20 @@ POOL_READY_STATES: frozenset[str] = frozenset({"EXTERNAL_IP_POOL_STATE_READY"})
 
 
 def ensure_external_ip_pool(
-    private_grpc: GRPCClient, *, name: str, cidr: str, retries: int = 60, delay: int = 10
+    private_grpc: GRPCClient,
+    *,
+    name: str,
+    cidr: str,
+    retries: int = 60,
+    delay: int = 10,
+    require_existing: bool = False,
 ) -> str:
     """Return the id of a READY ExternalIPPool for ``cidr``, creating it when absent.
 
     A pool that already has the CIDR is adopted whatever its name, so a re-run or a pool
     created by older tooling does not get a duplicate. A pool with the same name but a
-    different CIDR is a conflict and fails the run.
+    different CIDR is a conflict and fails the run. Conformance passes
+    ``require_existing`` so it validates installation capacity instead of creating it.
     """
     items: list[dict[str, Any]] = private_grpc.call(service=f"{PRIVATE_API}.ExternalIPPools/List").get("items", [])
 
@@ -36,6 +43,11 @@ def ensure_external_ip_pool(
             "delete it or change OSAC_EXTERNAL_IP_POOL / OSAC_EXTERNAL_IP_POOL_CIDR"
         )
     else:
+        if require_existing:
+            raise RuntimeError(
+                f"conformance requires a READY ExternalIPPool with CIDR {cidr}; "
+                "create it with an administrator kubeconfig before the run"
+            )
         try:
             pool_id = private_grpc.create_external_ip_pool(name=name, cidrs=[cidr])
         except subprocess.CalledProcessError:
@@ -74,8 +86,17 @@ CATALOG_ITEM_TEXT: dict[bool, tuple[str, str]] = {
 }
 
 
-def ensure_bmi_catalog_item(private_grpc: GRPCClient, *, name: str, template: str, auto_external_ip: bool) -> None:
+def ensure_bmi_catalog_item(
+    private_grpc: GRPCClient, *, name: str, template: str, auto_external_ip: bool, require_existing: bool = False
+) -> None:
     """Create the shared BareMetalInstance catalog item ``name``, tolerating one that already exists."""
+    if require_existing:
+        items = private_grpc.list_with_filter(
+            service=f"{PRIVATE_API}.BareMetalInstanceCatalogItems/List", filter_expr=f"this.metadata.name == {name!r}"
+        )
+        if not any(item.get("metadata", {}).get("name") == name for item in items):
+            raise RuntimeError(f"conformance requires a pre-created BareMetalInstance catalog item {name!r}")
+        return
     fields: dict[str, Any] = {
         key: {"editable": {}} for key in ("ssh_key", "instance_type", "disk_image", "network_attachments")
     }

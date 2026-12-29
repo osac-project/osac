@@ -325,6 +325,9 @@ then create the tenant with the dedicated command:
 osac create tenant acme-corp --domain acme-corp.example.com
 ```
 
+A deleted tenant’s name remains reserved on the same hub and cannot be reused.
+Choose a tenant name that has never been used on that hub.
+
 To create a tenant with multiple e-mail domains, repeat `--domain`.
 
 The `osac create -f` option is also available if you prefer to use a manifest.

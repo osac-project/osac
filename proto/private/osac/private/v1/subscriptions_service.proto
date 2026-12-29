@@ -1,0 +1,181 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "cleanapi/cleanapi.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/field_mask.proto";
+import "osac/private/v1/subscription_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
+
+// Request for a page of subscriptions.
+message SubscriptionsListRequest {
+  // Index of the first result. Defaults to zero.
+  optional int32 offset = 1;
+  // Maximum number of results to return. Defaults to 100 when omitted.
+  optional int32 limit = 2;
+  // CEL expression over `this` (a Subscription, proto field names) and `now`.
+  // An empty filter matches all subscriptions.
+  optional string filter = 3;
+  // Sort key: id, -id, priority, -priority, metadata.name, or
+  // -metadata.name. Empty means id ascending.
+  optional string order = 4;
+}
+
+// Page of subscriptions matching a list request.
+message SubscriptionsListResponse {
+  // Number of subscriptions in this page.
+  int32 size = 1;
+  // Total number of subscriptions matching the filter before paging.
+  int32 total = 2;
+  // Subscriptions in this page.
+  repeated Subscription items = 3;
+}
+
+// Request for one subscription.
+message SubscriptionsGetRequest {
+  // Subscription ID (equal to metadata.name).
+  string id = 1;
+}
+
+// Response containing the subscription and its related objects.
+message SubscriptionsGetResponse {
+  Subscription object = 1;
+  // Same as status.auth_policies, kept for existing clients. When the status
+  // has none yet, it holds the access the subscription requests.
+  repeated AuthPolicy auth_policies = 2;
+  // Same as status.model_registrations, kept for existing clients. When the
+  // status has none yet, it holds one entry per referenced model, with no
+  // phase and a Ready condition of reason SavedToGit.
+  repeated ModelRegistration model_registrations = 3;
+}
+
+// Request to add a subscription.
+message SubscriptionsCreateRequest {
+  // Subscription definition. Its ID may be omitted; the system sets it to
+  // metadata.name.
+  Subscription object = 1;
+}
+
+// Response containing the persisted subscription and the access it grants.
+message SubscriptionsCreateResponse {
+  Subscription object = 1;
+  // Access the subscription requests, kept for existing clients. Once
+  // observed, the same access grant is in status.auth_policies.
+  AuthPolicy auth_policy = 2;
+}
+
+// Request to update selected subscription fields.
+message SubscriptionsUpdateRequest {
+  // Subscription data containing values for the selected update paths.
+  Subscription object = 1;
+  // Fields to update. Supported paths include metadata labels and annotations,
+  // spec fields, or the entire spec.
+  google.protobuf.FieldMask update_mask = 2;
+  // If true, reject the update with Aborted when metadata.version is stale.
+  bool lock = 3;
+}
+
+// Response containing the updated subscription.
+message SubscriptionsUpdateResponse {
+  Subscription object = 1;
+}
+
+// Request to remove a subscription.
+message SubscriptionsDeleteRequest {
+  // Subscription ID (equal to metadata.name).
+  string id = 1;
+  // Expected version. When nonzero, delete fails with Aborted unless it
+  // matches the current metadata.version. Zero skips the check.
+  int32 resource_version = 2;
+}
+
+// Response containing the subscription as it was when deletion was requested.
+message SubscriptionsDeleteResponse {
+  Subscription object = 1;
+}
+
+// Request to signal a Subscription after an asynchronous operation changes its
+// state. Controllers write observed status through Update.
+message SubscriptionsSignalRequest {
+  option (cleanapi.message).private = true;
+
+  reserved 2, 3;
+  reserved "observed_status", "resource_version";
+
+  // Subscription ID to signal.
+  string id = 1;
+}
+
+// Empty response returned after a subscription is signaled.
+message SubscriptionsSignalResponse {
+  option (cleanapi.message).private = true;
+}
+
+// Manages subscriptions that grant users and groups access to models.
+service Subscriptions {
+  // Lists subscriptions, optionally filtering, ordering, and paging results.
+  rpc List(SubscriptionsListRequest) returns (SubscriptionsListResponse) {
+    option (google.api.http) = {get: "/api/private/v1/subscriptions"};
+  }
+
+  // Retrieves a subscription with its access grants and model availability.
+  rpc Get(SubscriptionsGetRequest) returns (SubscriptionsGetResponse) {
+    option (google.api.http) = {
+      get: "/api/private/v1/subscriptions/{id}"
+      response_body: "object"
+    };
+  }
+
+  // Adds a subscription.
+  rpc Create(SubscriptionsCreateRequest) returns (SubscriptionsCreateResponse) {
+    option (google.api.http) = {
+      post: "/api/private/v1/subscriptions"
+      body: "object"
+      response_body: "object"
+    };
+  }
+
+  // Updates a subscription.
+  rpc Update(SubscriptionsUpdateRequest) returns (SubscriptionsUpdateResponse) {
+    option (google.api.http) = {
+      patch: "/api/private/v1/subscriptions/{object.id}"
+      body: "object"
+      response_body: "object"
+    };
+  }
+
+  // Removes a subscription. The change is applied asynchronously: API access
+  // granted only by this subscription is revoked once the platform applies the
+  // removal, with no guaranteed time.
+  rpc Delete(SubscriptionsDeleteRequest) returns (SubscriptionsDeleteResponse) {
+    option (google.api.http) = {
+      delete: "/api/private/v1/subscriptions/{id}"
+      response_body: "object"
+    };
+  }
+
+  // Signals the subscription after an asynchronous operation changes its state.
+  // Controllers write observed status through Update.
+  rpc Signal(SubscriptionsSignalRequest) returns (SubscriptionsSignalResponse) {
+    option (cleanapi.method).private = true;
+  }
+}

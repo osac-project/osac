@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import logging
@@ -248,11 +249,11 @@ def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_running(*, k8s: K8sClient, name: str) -> None:
+def wait_for_running(*, k8s: K8sClient, name: str, retries: int = 90) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_phase(name=name, checked=False),
         until=lambda v: v == "Running",
-        retries=90,
+        retries=retries,
         delay=10,
         description=f"{name} Running",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -336,6 +337,14 @@ def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=uuid,
     )
+
+
+def wait_for_compute_instance_deletion(*, grpc: GRPCClient, k8s: K8sClient, uuid: str, name: str | None) -> None:
+    """Wait for the CR if known and for Fulfillment to release its references."""
+    if name is not None:
+        wait_for_deletion(k8s=k8s, name=name)
+    # The instance type stays in use until Fulfillment removes the instance record.
+    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
 
 
 def delete_instance_type_if_present(*, grpc: GRPCClient, name: str) -> None:
@@ -2147,7 +2156,9 @@ def wait_for_bmh_available(*, k8s: K8sClient, name: str, bmh_namespace: str) -> 
 
 
 @contextmanager
-def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Iterator[str]:
+def registered_ssh_key_secret(
+    cli: OsacCLI, public_key: str, name: str, *, grpc: GRPCClient | None = None
+) -> Iterator[str]:
     """Register an SSH public key as a tenant Secret and clean it up afterward.
 
     The CLI --ssh-key flag and spec.ssh_key reference take the Secret name.
@@ -2161,6 +2172,10 @@ def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Itera
         yield name
     finally:
         try:
-            cli.delete_secret(name=name)
-        except Exception as e:
-            print(f"WARNING: Failed to delete SSH-key Secret {name}: {e}")
+            cli.delete_secret(name=name, grpc=grpc)
+        except Exception:
+            # Do not log the Secret name or the exception: both quote the Secret
+            # and its key material, and CodeQL flags them as leaked secrets. The
+            # digest still identifies the leftover Secret to an operator.
+            digest = hashlib.sha256(name.encode()).hexdigest()[:12]
+            print(f"WARNING: Failed to delete an SSH-key Secret (name sha256:{digest})")

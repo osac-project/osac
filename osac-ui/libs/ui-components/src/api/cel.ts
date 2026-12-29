@@ -44,6 +44,10 @@ type OptionalCelPredicate<T> = CelPredicate<T> | undefined;
 export interface CelBuilder<T> {
   /** Selects a generated TypeScript resource field and emits its snake_case CEL path. */
   field: <Path extends CelFieldPath<T>>(path: Path) => CelField<T, CelFieldValue<T, Path>>;
+  /** Matches when a generated TypeScript resource field is present. */
+  has: <Path extends CelFieldPath<T>>(path: Path) => CelFilter<T>;
+  /** Matches when a generated TypeScript resource field is absent. */
+  notHas: <Path extends CelFieldPath<T>>(path: Path) => CelFilter<T>;
   /** Matches only when every predicate matches. Emits an empty filter when no predicates are supplied. */
   and: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T> | EmptyCelFilter;
   /** Matches when any predicate matches. Emits `false` when no predicates are supplied. */
@@ -168,6 +172,9 @@ const createCelBuilder = <T>(): CelBuilder<T> => {
   const builder: CelBuilder<T> = {
     field: <Path extends CelFieldPath<T>>(path: Path): CelField<T, CelFieldValue<T, Path>> =>
       new CelField(`this.${toSnakeCase(path)}`),
+    has: <Path extends CelFieldPath<T>>(path: Path) => asFilter(`has(this.${toSnakeCase(path)})`),
+    notHas: <Path extends CelFieldPath<T>>(path: Path) =>
+      asFilter(`!has(this.${toSnakeCase(path)})`),
     and: (...predicates) => {
       const expressions = resolvePredicates(builder, predicates);
       return asFilter(expressions.join(' && '));

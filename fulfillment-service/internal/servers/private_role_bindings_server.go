@@ -234,23 +234,8 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if err := validateRoleBindingScope(role, tenant); err != nil {
 		return err
 	}
-	subject, ok := auth.SubjectFromContextOK(ctx)
-	platformAdmin := ok && !subject.Tenants.Finite()
-	roleName := role.GetMetadata().GetName()
-	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
-		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
-	}
-	if grants != nil {
-		// A User with the tenant-admin Role can see every project and protected credentials
-		// in the binding tenant. The RPC method ceiling alone cannot delegate that access.
-		key := authz.RoleKey{ID: role.GetId(), Tenant: role.GetMetadata().GetTenant()}
-		if auth.IsBuiltInHumanRole(key, auth.TenantAdminRole) && len(candidate.GetSpec().GetUsers()) != 0 &&
-			!auth.IsTenantAdmin(ctx, tenant) {
-			return status.Error(codes.PermissionDenied, "only tenant or platform administrators may delegate tenant-admin to users")
-		}
-		if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
-			return err
-		}
+	if err := s.validateRoleBindingDelegation(ctx, tenant, role, candidate, grants); err != nil {
+		return err
 	}
 	if err := s.validateUserSubjects(ctx, candidate, role); err != nil {
 		return err
@@ -265,6 +250,45 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	return validateServiceAccountSubjects(ctx, serviceAccountRefs, candidate.GetMetadata().GetTenant())
 }
 
+func (s *PrivateRoleBindingsServer) validateRoleBindingDelegation(
+	ctx context.Context,
+	tenant string,
+	role *privatev1.Role,
+	candidate *privatev1.RoleBinding,
+	grants *authz.Grants,
+) error {
+	roleName := role.GetMetadata().GetName()
+	providerRole := roleName == auth.CloudProviderAdminRole ||
+		roleName == auth.CloudProviderIDPManagerRole || roleName == auth.CloudProviderReaderRole
+	systemProviderBinding := allowsSystemProviderBinding(ctx, tenant, roleName)
+	subject, authenticated := auth.SubjectFromContextOK(ctx)
+	platformAdmin := authenticated && !subject.Tenants.Finite()
+	if providerRole && !platformAdmin && !systemProviderBinding {
+		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
+	}
+	if grants == nil {
+		return nil
+	}
+
+	// A User with the tenant-admin Role can see every project and protected credentials
+	// in the binding tenant. The RPC method ceiling alone cannot delegate that access.
+	key := authz.RoleKey{ID: role.GetId(), Tenant: role.GetMetadata().GetTenant()}
+	if auth.IsBuiltInHumanRole(key, auth.TenantAdminRole) && len(candidate.GetSpec().GetUsers()) != 0 &&
+		!auth.IsTenantAdmin(ctx, tenant) {
+		return status.Error(codes.PermissionDenied, "only tenant or platform administrators may delegate tenant-admin to users")
+	}
+	if systemProviderBinding {
+		return nil
+	}
+	return validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions())
+}
+
+func allowsSystemProviderBinding(ctx context.Context, tenant, roleName string) bool {
+	return tenant == auth.SystemTenant &&
+		(roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderReaderRole) &&
+		auth.AllowsSystemRoleBindingMutation(ctx)
+}
+
 // validateUserSubjects resolves input selectors after tenant assignment and update-mask merging.
 // The stored ID is authoritative for grants; retained names and selectors describe the target.
 func (s *PrivateRoleBindingsServer) validateUserSubjects(
@@ -274,7 +298,7 @@ func (s *PrivateRoleBindingsServer) validateUserSubjects(
 ) error {
 	tenant := candidate.GetMetadata().GetTenant()
 	for _, ref := range candidate.GetSpec().GetUsers() {
-		if (ref.GetTenant() != "" && ref.GetTenant() != tenant) || (ref.GetShared() && tenant != auth.SharedTenant) {
+		if ref.GetTenant() != "" && ref.GetTenant() != tenant {
 			return status.Error(codes.InvalidArgument, "user reference must belong to the RoleBinding tenant")
 		}
 		user, err := resolveAndCanonicalizeReference(ctx, s.users, candidate.GetMetadata(), ref,
@@ -334,7 +358,7 @@ func validateServiceAccountSubjects(ctx context.Context, refs []*privatev1.Servi
 func (s *PrivateRoleBindingsServer) resolveRoleReference(ctx context.Context,
 	candidate *privatev1.RoleBinding) (*privatev1.Role, error) {
 	ref := candidate.GetSpec().GetRole()
-	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && !ref.GetShared() && ref.GetProject() == "" {
+	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && ref.GetProject() == "" {
 		// Role names are unique globally across all tenants, so a given name
 		// identifies at most one Role. Search the binding tenant first so local Roles need no
 		// qualification, then the shared catalog; resolveAndCanonicalizeReference rejects a name whose

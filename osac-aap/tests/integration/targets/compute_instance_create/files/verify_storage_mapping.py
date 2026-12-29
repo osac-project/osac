@@ -78,12 +78,6 @@ class StorageMappingTests(unittest.TestCase):
                     {"sizeGiB": 100, "storageTier": "balanced"},
                     {"sizeGiB": 250, "storageTier": "archive"},
                 ],
-                # Synthetic prerequisites; this target tests StorageClass mapping.
-                "diskVolumeIDs": {
-                    "boot": "00000000-0000-4000-8000-000000000001",
-                    "disk-1": "00000000-0000-4000-8000-000000000002",
-                    "disk-2": "00000000-0000-4000-8000-000000000003",
-                },
                 "image": {
                     "sourceType": "registry",
                     "sourceRef": "quay.io/containerdisks/fedora:latest",
@@ -94,13 +88,14 @@ class StorageMappingTests(unittest.TestCase):
                 "tenantReference": {"name": self.namespace, "namespace": self.namespace}
             },
         }
-        self.custom.create_namespaced_custom_object(
+        created_resource = self.custom.create_namespaced_custom_object(
             "osac.openshift.io",
             "v1alpha1",
             self.namespace,
             "computeinstances",
             self.resource,
         )
+        self.resource["metadata"]["uid"] = created_resource["metadata"]["uid"]
 
     def _cleanup(self) -> None:
         try:

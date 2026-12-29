@@ -1,0 +1,41 @@
+---
+# Delete one object and wait until it is gone.
+# Input: openperouter_evpn_object, the object as read. The UID precondition
+# keeps the delete from reaching a newer object with the same name.
+- name: Delete the object
+  when: openperouter_evpn_object.metadata.deletionTimestamp is not defined
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: absent
+    api_version: "{{ openperouter_evpn_object.apiVersion }}"
+    kind: "{{ openperouter_evpn_object.kind }}"
+    name: "{{ openperouter_evpn_object.metadata.name }}"
+    namespace: "{{ openperouter_evpn_object.metadata.namespace | default(omit) }}"
+    delete_options:
+      preconditions:
+        uid: "{{ openperouter_evpn_object.metadata.uid }}"
+
+- name: Wait until the object is gone
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: "{{ openperouter_evpn_object.apiVersion }}"
+    kind: "{{ openperouter_evpn_object.kind }}"
+    name: "{{ openperouter_evpn_object.metadata.name }}"
+    namespace: "{{ openperouter_evpn_object.metadata.namespace | default(omit) }}"
+  register: _openperouter_evpn_gone
+  until: >-
+    _openperouter_evpn_gone is success and
+    _openperouter_evpn_gone.resources | selectattr('metadata.uid', 'equalto', openperouter_evpn_object.metadata.uid) | length == 0
+  retries: "{{ openperouter_evpn_gone_retries }}"
+  delay: "{{ openperouter_evpn_gone_delay }}"
+  ignore_errors: true
+
+- name: Stop when the object is still there
+  when: _openperouter_evpn_gone is failed
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop:
+      message: >-
+        {{ openperouter_evpn_object.kind }} {{ openperouter_evpn_object.metadata.name }} is not gone after
+        {{ openperouter_evpn_gone_retries * openperouter_evpn_gone_delay }} seconds
+      retryable: true

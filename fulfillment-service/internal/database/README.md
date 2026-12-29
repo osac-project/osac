@@ -1,15 +1,20 @@
-# Database
+# Database migrations
 
-This directory contains the database layer of the service. The `migrations` subdirectory contains
-the numbered `.up.sql` files that are applied sequentially to evolve the database schema.
+The service and the `migrate` command run the same embedded Goose migrations. Start the Goose cutover
+with a fresh database; a legacy `public.schema_migrations` table is rejected, not adopted or reset.
+The historical SQL files retain their execution order under their new timestamp names.
 
-## Migration file hash
+## Adding a migration
 
-The `migrations.sha256` file contains a SHA-256 digest of the sorted list of `.up.sql` filenames.
-Its purpose is to prevent two pull requests from accidentally introducing migrations with the same
-number: since both PRs would write a different hash, git will flag a merge conflict forcing the
-second author to renumber their migration before merging.
+1. In [`migrations/`](migrations/), name the file `YYYYMMDDHHMMSS_description.up.sql` using UTC
+   (`date -u +%Y%m%d%H%M%S`). Example: `20261222110000_backfill_widget_region.up.sql`.
+2. Start the SQL with `-- +goose Up`. Use `-- +goose StatementBegin` and `-- +goose StatementEnd` around
+   function bodies. Migrations are forward-only and transactional by default. For SQL that cannot run
+   in a transaction, such as `CREATE INDEX CONCURRENTLY`, use `-- +goose NO TRANSACTION` and document
+   how to recover from partial execution.
+3. Add a matching `YYYYMMDDHHMMSS_description_test.go`. `DescribeMigration` prepares the preceding schema;
+   seed any old data, call `tool.Migrate(ctx, migrationVersion)`, and assert the result. Run
+   `go test -count=1 -timeout=15m ./internal/database/...` from `fulfillment-service/`.
 
-If you add a new migration, run `uv run dev.py update hashes` and commit the updated
-`migrations.sha256` file alongside your new migration file. If you forget, the unit test that
-verifies the hash will fail and indicate the mismatch.
+Never edit or rename a merged migration. Goose tracks applied versions, not SQL contents. Independent
+migrations can land out of order; if B requires A, give A the earlier timestamp and ship it first or with B.

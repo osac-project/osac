@@ -1,0 +1,289 @@
+---
+# create_security_group and delete_security_group. The attachments that make the
+# copies of a group are written here as MultiNetworkPolicies in two namespaces.
+# cases_prerequisites.yaml created the ConfigMap of ope_id.sg.
+- name: Name the SecurityGroups and their rules
+  vars:
+    _sg: "{{ ope_jobs.create_security_group.resource }}"
+    _spec:
+      ingressRules:
+        - {protocol: tcp, portFrom: 8000, portTo: 8100, sourceCidr: 10.0.0.0/16}
+        - {protocol: udp, portFrom: 53, portTo: 53, sourceCidr: 10.0.1.0/24}
+      egressRules: [{protocol: all, destinationCidr: 0.0.0.0/0}]
+    _icmp: {ingressRules: [{protocol: icmp, sourceCidr: 10.0.0.0/16}], egressRules: []}
+  ansible.builtin.set_fact:
+    ope_sg1: "{{ {'resource': _sg | combine({'spec': _spec})} }}"
+    ope_sg2: "{{ {'resource': _sg | combine({'id': ope_id.sg2, 'spec': _spec})} }}"
+    ope_sg3: "{{ {'resource': _sg | combine({'id': ope_id.sg3, 'spec': _spec})} }}"
+    ope_sg4: "{{ {'resource': _sg | combine({'id': ope_id.sg4, 'spec': _spec})} }}"
+    ope_sg5: "{{ {'resource': _sg | combine({'id': ope_id.sg5, 'spec': _spec})} }}"
+    ope_sg_icmp: "{{ {'resource': _sg | combine({'spec': _icmp})} }}"
+    ope_new_rules:
+      ingress:
+        - {from: [{ipBlock: {cidr: 10.0.0.0/16}}], ports: [{protocol: TCP, port: 8000, endPort: 8100}]}
+        - {from: [{ipBlock: {cidr: 10.0.1.0/24}}], ports: [{protocol: UDP, port: 53, endPort: 53}]}
+      egress: [{to: [{ipBlock: {cidr: 0.0.0.0/0}}]}]
+    ope_old_rules:
+      ingress: [{from: [{ipBlock: {cidr: 10.0.0.0/16}}], ports: [{protocol: TCP, port: 22, endPort: 22}]}]
+      egress: []
+      hash: old
+    ope_second_ns: openperouter-system
+
+# The copy of sg5 belongs to another manager: nothing of it may change.
+- name: Write the copies attachments would have made, and a ConfigMap of someone else
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: k8s.cni.cncf.io/v1beta1
+      kind: MultiNetworkPolicy
+      metadata:
+        name: "osac-sg-{{ item.id }}"
+        namespace: "{{ item.ns }}"
+        finalizers: "{{ item.finalizers | default([]) }}"
+        labels:
+          osac.openshift.io/owner-kind: securitygroup
+          osac.openshift.io/owner-id: "{{ item.id }}"
+          osac.openshift.io/tenant: "{{ ope_id.tenant }}"
+          osac.openshift.io/virtualnetwork-id: "{{ ope_id.vn }}"
+          osac.openshift.io/k8s-manager: "{{ item.manager | default('openperouter_evpn') }}"
+        annotations:
+          k8s.v1.cni.cncf.io/policy-for: "{{ item.ns }}/osac-sn-{{ ope_id.subnet }}"
+          osac.openshift.io/rules-hash: old
+      spec:
+        podSelector: {matchExpressions: [{key: osac.openshift.io/compute-instance-id, operator: In, values: ["{{ ope_id.vm }}"]}]}
+        policyTypes: [Ingress, Egress]
+        ingress: "{{ ope_old_rules.ingress }}"
+        egress: []
+  loop:
+    - {id: "{{ ope_id.sg }}", ns: "{{ ope_namespace }}"}
+    - {id: "{{ ope_id.sg }}", ns: "{{ ope_second_ns }}"}
+    - {id: "{{ ope_id.sg2 }}", ns: "{{ ope_namespace }}"}
+    - {id: "{{ ope_id.sg3 }}", ns: "{{ ope_namespace }}", finalizers: [osac.openshift.io/test-hold]}
+    - {id: "{{ ope_id.sg5 }}", ns: "{{ ope_namespace }}", manager: cudn_evpn}
+  loop_control: {label: "{{ item.ns }}/{{ item.id }}"}
+
+- name: Take the name of the ConfigMap of sg4
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: "osac-sg-{{ ope_id.sg4 }}", namespace: "{{ ope_namespace }}"}
+      data: {someone: else}
+
+- name: Fail one copy of sg, and let the copies of sg2 and sg3 change under their tasks
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    _path: PATCH /apis/k8s.cni.cncf.io/v1beta1/namespaces
+    _conflict: {status: 409, reason: Conflict, message: LEAKED-BODY}
+    ce_proxy_steps:
+      - path: faults
+        body:
+          key: "{{ _path }}/{{ ope_second_ns }}/multi-networkpolicies/osac-sg-{{ ope_id.sg }}"
+          status: 503
+          reason: ServiceUnavailable
+          message: LEAKED-BODY
+          sticky: true
+      - {path: faults, body: "{{ _conflict | combine({'key': _path ~ '/*/osac-sg-' ~ ope_id.sg2, 'sticky': true}) }}"}
+      - {path: faults, body: "{{ _conflict | combine({'key': _path ~ '/*/osac-sg-' ~ ope_id.sg3}) }}"}
+      - {path: faults, body: "{{ _conflict | combine({'key': _path ~ '/*/osac-sg-' ~ ope_id.sg3}) }}"}
+
+- name: Update the rules
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sg-update-partway
+        expect: retryable
+        search: '^openperouter_evpn create_security_group: step "Write the rules to the copies" failed.*HTTP 503.*; OSAC retries the task'
+        job: "{{ ope_jobs.create_security_group | combine(ope_sg1) }}"
+      - label: sg2-always-changing
+        expect: retryable
+        error: >-
+          MultiNetworkPolicy osac-sg-{{ ope_id.sg2 }} in namespace {{ ope_namespace }} changed at each of 6 attempts to update its rules
+        job: "{{ ope_jobs.create_security_group | combine(ope_sg2) }}"
+      - {label: sg3-changed-twice, expect: success, result: null, job: "{{ ope_jobs.create_security_group | combine(ope_sg3) }}"}
+      - label: sg4-foreign
+        expect: final
+        error: "ConfigMap osac-sg-{{ ope_id.sg4 }} exists and is not owned by SecurityGroup {{ ope_id.sg4 }}"
+        job: "{{ ope_jobs.create_security_group | combine(ope_sg4) }}"
+      - label: sg5-foreign-copy
+        expect: final
+        error: "MultiNetworkPolicy {{ ope_namespace }}/osac-sg-{{ ope_id.sg5 }} exists and is not owned by SecurityGroup {{ ope_id.sg5 }}"
+        job: "{{ ope_jobs.create_security_group | combine(ope_sg5) }}"
+
+- name: Read the SecurityGroups
+  ansible.builtin.include_tasks: read_security_groups.yaml
+
+- name: Check the ConfigMap and what was written
+  vars:
+    _map: "{{ ope_maps['osac-sg-' ~ ope_id.sg] }}"
+    _rules: "{{ _map.data.rules | from_json }}"
+    _patch: PATCH multi-networkpolicies/osac-sg-
+  ansible.builtin.assert:
+    that:
+      - _rules == ope_new_rules
+      - _map.data.hash == _map.data.rules | hash('sha256')
+      - _map.data | length == 2
+      - >-
+        _map.metadata.labels == {
+          'osac.openshift.io/owner-kind': 'securitygroup', 'osac.openshift.io/owner-id': ope_id.sg,
+          'osac.openshift.io/tenant': ope_id.tenant, 'osac.openshift.io/virtualnetwork-id': ope_id.vn,
+          'osac.openshift.io/k8s-manager': 'openperouter_evpn'}
+      - _map.metadata.annotations['osac.openshift.io/tenant'] == ope_id.tenant
+      - _map.metadata.annotations['osac.openshift.io/owner-reference'] == 'SecurityGroup/web'
+      - ope_maps['osac-sg-' ~ ope_id.sg4].data | dict2items | map(attribute='key') | list == ['someone']
+      - "'labels' not in ope_maps['osac-sg-' ~ ope_id.sg4].metadata"
+      - ope_writes | select('equalto', _patch ~ ope_id.sg2) | length == 6
+      - ope_writes | select('equalto', _patch ~ ope_id.sg3) | length == 3
+      - ope_writes | select('search', ope_id.sg4) | length == 0
+      - ope_writes | select('search', ope_id.sg5) | list == ['PATCH configmaps/osac-sg-' ~ ope_id.sg5]
+    fail_msg: "{{ ope_maps }}, writes: {{ ope_writes }}"
+    quiet: true
+
+- name: Check which copies have the new rules
+  ansible.builtin.include_tasks: check_copy.yaml
+  vars:
+    _new: "{{ ope_new_rules | combine({'hash': ope_maps['osac-sg-' ~ ope_id.sg].data.hash}) }}"
+    ope_copy: "{{ {'id': _case.id, 'ns': _case.ns} | combine(_new if _case.new else ope_old_rules) }}"
+  loop:
+    - {id: "{{ ope_id.sg }}", ns: "{{ ope_namespace }}", new: true}
+    - {id: "{{ ope_id.sg }}", ns: "{{ ope_second_ns }}", new: false}
+    - {id: "{{ ope_id.sg2 }}", ns: "{{ ope_namespace }}", new: false}
+    - {id: "{{ ope_id.sg3 }}", ns: "{{ ope_namespace }}", new: true}
+    - {id: "{{ ope_id.sg5 }}", ns: "{{ ope_namespace }}", new: false}
+  loop_control:
+    loop_var: _case
+    label: "{{ _case.ns }}/{{ _case.id }}"
+
+- name: Let the API work again
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: faults/clear}]
+
+# The proxy only plays a conflict; this is the API server's own.
+- name: Write a copy that changed since it was read
+  vars:
+    _copy: "{{ ope_copies[ope_namespace ~ '/osac-sg-' ~ ope_id.sg2] }}"
+    _stale: "{{ _copy | combine({'metadata': {'resourceVersion': '1'}}, recursive=True) }}"
+    _update: "{{ [_stale] | osac.templates.openperouter_evpn_rule_updates(ope_maps['osac-sg-' ~ ope_id.sg]) | first }}"
+  kubernetes.core.k8s_json_patch:
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ _update.namespace }}"
+    name: "{{ _update.name }}"
+    patch: "{{ _update.patch }}"
+  register: _ope_stale
+  failed_when: _ope_stale.status | default(0) != 409
+
+- name: Try again, and refuse an ICMP rule
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sg-update-retry, expect: success, result: null, job: "{{ ope_jobs.create_security_group | combine(ope_sg1) }}"}
+      - {label: sg2-update-retry, expect: success, result: null, job: "{{ ope_jobs.create_security_group | combine(ope_sg2) }}"}
+      - label: sg-icmp
+        expect: final
+        search: 'ingressRules\[0\] has protocol icmp'
+        job: "{{ ope_jobs.create_security_group | combine(ope_sg_icmp) }}"
+
+- name: Read the SecurityGroups again
+  ansible.builtin.include_tasks: read_security_groups.yaml
+
+- name: Check every copy has the new rules
+  ansible.builtin.include_tasks: check_copy.yaml
+  vars:
+    _hash: {hash: "{{ ope_maps['osac-sg-' ~ ope_id.sg].data.hash }}"}
+    ope_copy: "{{ {'id': _case.id, 'ns': _case.ns} | combine(ope_new_rules, _hash) }}"
+  loop:
+    - {id: "{{ ope_id.sg }}", ns: "{{ ope_namespace }}"}
+    - {id: "{{ ope_id.sg }}", ns: "{{ ope_second_ns }}"}
+    - {id: "{{ ope_id.sg2 }}", ns: "{{ ope_namespace }}"}
+  loop_control:
+    loop_var: _case
+    label: "{{ _case.ns }}/{{ _case.id }}"
+
+- name: Run the update again, and one with an ICMP rule
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sg-again, expect: success, result: null, job: "{{ ope_jobs.create_security_group | combine(ope_sg1) }}"}
+      - label: sg-icmp-again
+        expect: final
+        search: 'ingressRules\[0\] has protocol icmp'
+        job: "{{ ope_jobs.create_security_group | combine(ope_sg_icmp) }}"
+
+- name: Check they changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: sg-again, ope_reviews: 1}
+
+- name: Delete the SecurityGroups
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sg-delete, expect: success, result: null, job: "{{ ope_jobs.delete_security_group | combine(ope_sg1) }}"}
+      - label: sg3-delete-held
+        expect: retryable
+        error: "MultiNetworkPolicy osac-sg-{{ ope_id.sg3 }} is not gone after 3 seconds"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.delete_security_group | combine(ope_sg3) }}"
+      - label: sg4-delete-foreign
+        expect: final
+        error: "ConfigMap osac-sg-{{ ope_id.sg4 }} exists and is not owned by SecurityGroup {{ ope_id.sg4 }}"
+        job: "{{ ope_jobs.delete_security_group | combine(ope_sg4) }}"
+      - label: sg5-delete-foreign-copy
+        expect: final
+        error: "MultiNetworkPolicy {{ ope_namespace }}/osac-sg-{{ ope_id.sg5 }} exists and is not owned by SecurityGroup {{ ope_id.sg5 }}"
+        job: "{{ ope_jobs.delete_security_group | combine(ope_sg5) }}"
+
+- name: Read what is left
+  ansible.builtin.include_tasks: read_security_groups.yaml
+
+- name: Check the copies went before the ConfigMap
+  vars:
+    _policy: DELETE multi-networkpolicies/osac-sg-
+    _copy: "{{ ope_namespace ~ '/osac-sg-' }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        ope_writes | select('search', ope_id.sg) | list
+        == [_policy ~ ope_id.sg, _policy ~ ope_id.sg, 'DELETE configmaps/osac-sg-' ~ ope_id.sg]
+      - ope_writes | select('search', ope_id.sg3) | list == [_policy ~ ope_id.sg3]
+      - ope_writes | select('search', ope_id.sg4 ~ '|' ~ ope_id.sg5) | length == 0
+      - ope_copies.keys() | sort == [_copy ~ ope_id.sg2, _copy ~ ope_id.sg3, _copy ~ ope_id.sg5] | sort
+      - "'osac-sg-' ~ ope_id.sg not in ope_maps"
+      - "'osac-sg-' ~ ope_id.sg3 in ope_maps"
+      - "'osac-sg-' ~ ope_id.sg4 in ope_maps"
+      - "'osac-sg-' ~ ope_id.sg5 in ope_maps"
+    fail_msg: "{{ ope_copies.keys() }}, {{ ope_maps.keys() }}, writes: {{ ope_writes }}"
+    quiet: true
+
+- name: Release the copy of sg3
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: k8s.cni.cncf.io/v1beta1
+          kind: MultiNetworkPolicy
+          name: "osac-sg-{{ ope_id.sg3 }}"
+          ns: "{{ ope_namespace }}"
+          patch: [{op: remove, path: /metadata/finalizers}]
+
+- name: Delete what is left, and sg again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sg-delete-again, expect: success, result: null, job: "{{ ope_jobs.delete_security_group | combine(ope_sg1) }}"}
+      - {label: sg2-delete, expect: success, result: null, job: "{{ ope_jobs.delete_security_group | combine(ope_sg2) }}"}
+      - {label: sg3-delete, expect: success, result: null, job: "{{ ope_jobs.delete_security_group | combine(ope_sg3) }}"}
+
+- name: Read what is left at the end
+  ansible.builtin.include_tasks: read_security_groups.yaml
+
+- name: Check nothing of them is left
+  ansible.builtin.assert:
+    that:
+      - ope_writes | select('search', ope_id.sg) | length == 0
+      - ope_copies.keys() | list == [ope_namespace ~ '/osac-sg-' ~ ope_id.sg5]
+      - ope_maps.keys() | select('match', 'osac-sg-') | sort == ['osac-sg-' ~ ope_id.sg4, 'osac-sg-' ~ ope_id.sg5] | sort
+    fail_msg: "{{ ope_copies.keys() }}, {{ ope_maps.keys() }}, writes: {{ ope_writes }}"
+    quiet: true

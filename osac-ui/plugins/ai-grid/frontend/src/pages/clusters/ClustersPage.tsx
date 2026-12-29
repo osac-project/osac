@@ -37,13 +37,13 @@ import { MissingLabel } from '../../components/MissingLabel';
 import { ClusterSite } from './ClusterSite';
 import { AddClusterButton } from './AddClusterButton';
 import { AI_GRID_SUMMARY, gpuCount, membershipActions } from './clusterInfo';
-import { clusterDetailsPath, useClusterPages } from './clusterPages';
+import { clusterDetailsLink, useClusterPages } from './clusterPages';
 import { ClusterStatusLabel } from './ClusterStatusLabel';
 import { capacityText, configurationText, gpuCountText, gpuSharing } from './gpuText';
 import { ClusterRolesList } from './ClusterRolesHelp';
 import { roleOf } from './roles';
-import type { ClusterView } from './clusterView';
-import { useClusterList, useMembershipWrites } from './useClusters';
+import { clusterId, observedLabels, type ClusterView } from './clusterView';
+import { useClusterList, useFulfillmentClusters, useMembershipWrites } from './useClusters';
 
 // Ported from krisv/ai-grid-cloud-provider-poc src/app/pages/clusters/ClustersPage.tsx at 62319b8.
 // The PoC's columns, labels, and enroll flow, plus the console's Role and GPU columns (capacity and
@@ -217,13 +217,14 @@ const gpuCapacity = (c: ClusterView) => {
 const membership = (c: ClusterView) => (c.aiGridEnabled ? c.provisioningStatus : '');
 
 /** A member's role label, '-' for a member without one, nothing outside AI grid (sorts first). */
-const memberRole = (c: ClusterView) => (c.aiGridEnabled ? (roleOf(c.labels)?.label ?? '-') : '');
+const memberRole = (c: ClusterView) => (c.aiGridEnabled ? (roleOf(observedLabels(c))?.label ?? '-') : '');
 
 export const ClustersPage: React.FC = () => {
   const { followWrite } = useBackgroundWrites();
   const { data: clusters, loaded, error, isFetching, refresh } = useClusterList();
   const writes = useMembershipWrites();
   const { user } = useConsoleSession();
+  const fulfillment = useFulfillmentClusters();
   const { listPath, title, showSkeleton } = useClusterPages();
   const canManage = !!user?.isProviderAdmin;
   // Wide: Actions ends the AI grid group. Narrow: it is the table's last column, stuck to the right.
@@ -244,7 +245,7 @@ export const ClustersPage: React.FC = () => {
     const term = search.toLowerCase();
     const compare = columns[sortBy.index].sort;
     return clusters
-      .map((c) => confirmed.get(c.name) ?? c)
+      .map((c) => confirmed.get(clusterId(c)) ?? c)
       .filter((c) => c.name.toLowerCase().includes(term))
       .sort((a, b) => (sortBy.direction === 'asc' ? compare(a, b) : compare(b, a)));
   }, [clusters, confirmed, search, sortBy]);
@@ -266,14 +267,16 @@ export const ClustersPage: React.FC = () => {
       reload: writes.loadCluster,
       onConflict: (current) => {
         if (current) {
-          setChange((open) => (open?.cluster.name === current.name ? { ...open, cluster: current } : open));
+          setChange((open) =>
+            open && clusterId(open.cluster) === clusterId(current) ? { ...open, cluster: current } : open,
+          );
         }
         reload();
       },
     });
-    setConfirmed((prev) => new Map(prev).set(updated.name, updated));
+    if (updated) setConfirmed((prev) => new Map(prev).set(clusterId(updated), updated));
     setChange(undefined);
-    followWrite(membershipTarget(updated.name, membership));
+    if (updated && !updated.registration) followWrite(membershipTarget(updated, membership));
     reload();
   };
 
@@ -285,13 +288,13 @@ export const ClustersPage: React.FC = () => {
     const updated = await editCluster(writes, cluster, labels, {
       reload: writes.loadCluster,
       onConflict: (current) => {
-        if (current) setEditing((open) => (open?.name === current.name ? current : open));
+        if (current) setEditing((open) => (open && clusterId(open) === clusterId(current) ? current : open));
         reload();
       },
     });
-    setConfirmed((prev) => new Map(prev).set(updated.name, updated));
+    if (updated) setConfirmed((prev) => new Map(prev).set(clusterId(updated), updated));
     setEditing(undefined);
-    followWrite(editTarget(cluster, labels));
+    if (updated && !updated.registration) followWrite(editTarget(cluster, labels));
     reload();
   };
 
@@ -342,7 +345,9 @@ export const ClustersPage: React.FC = () => {
             </Button>
           }
         >
-          To add clusters to the AI grid, first import them using Red Hat Advanced Cluster Management for Kubernetes.
+          {fulfillment
+            ? 'No MaaS spoke registrations are available in OSAC.'
+            : 'To add clusters to the AI grid, first import them using Red Hat Advanced Cluster Management for Kubernetes.'}
         </EmptyListState>
       );
     }
@@ -423,9 +428,10 @@ export const ClustersPage: React.FC = () => {
                     />
                   ) : (
                     pageRows.map((c) => (
-                      <Tr key={c.name}>
+                      <Tr key={clusterId(c)}>
                         <Td dataLabel="Cluster">
-                          <Link to={clusterDetailsPath(listPath, c.name)}>{c.name}</Link>
+                          <Link {...clusterDetailsLink(listPath, c)}>{c.name}</Link>
+                          {c.registration?.hubId && <Content component="small">Hub: {c.registration.hubId}</Content>}
                         </Td>
                         <Td dataLabel="Cluster status">
                           <ClusterStatusLabel cluster={c} />
@@ -437,13 +443,17 @@ export const ClustersPage: React.FC = () => {
                           {c.region ?? EMPTY_VALUE}
                         </Td>
                         <Td dataLabel="AI grid status">
-                          {c.aiGridEnabled ? <StatusLabel isCompact status={c.provisioningStatus} /> : EMPTY_VALUE}
+                          {c.aiGridEnabled || (c.registration && !c.registration.observedLabels) ? (
+                            <StatusLabel isCompact status={c.provisioningStatus} />
+                          ) : (
+                            EMPTY_VALUE
+                          )}
                         </Td>
                         <Td dataLabel="Location label">{c.location ?? EMPTY_VALUE}</Td>
                         <Td dataLabel="Role" hasRightBorder={!actionsInGrid}>
                           {!c.aiGridEnabled
                             ? EMPTY_VALUE
-                            : (roleOf(c.labels)?.label ?? (
+                            : (roleOf(observedLabels(c))?.label ?? (
                                 <MissingLabel testId={`missing-role-${c.name}`} reason={editText.noRole}>
                                   No role
                                 </MissingLabel>
@@ -473,7 +483,11 @@ export const ClustersPage: React.FC = () => {
     <>
       <PageStateSection
         title={title}
-        description="Add OpenShift clusters to the AI grid, which connects them into a unified network to serve models and route traffic across locations. Assign each cluster a role to control whether they receive incoming requests or serve models."
+        description={
+          fulfillment
+            ? 'This view shows MaaS spokes registered in OSAC. Use the provider cluster source for first enrollment of unregistered clusters.'
+            : 'Add OpenShift clusters to the AI grid, which connects them into a unified network to serve models and route traffic across locations. Assign each cluster a role to control whether they receive incoming requests or serve models.'
+        }
         loaded={loaded}
         error={error}
         onRetry={reload}
@@ -493,7 +507,7 @@ export const ClustersPage: React.FC = () => {
       {editing && (
         <EditClusterModal
           // A new dialog for another cluster; the same one keeps its state when a conflict reloads it.
-          key={editing.name}
+          key={clusterId(editing)}
           cluster={editing}
           onConfirm={(labels) => applyEdit(editing, labels)}
           onClose={() => setEditing(undefined)}

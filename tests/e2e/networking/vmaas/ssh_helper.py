@@ -23,21 +23,25 @@ import subprocess
 import threading
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
+from tests.conformance.model import ObjectState
+from tests.e2e.core.conformance import child_cleaner, finish, mark_kept, track_create
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.runner import poll_until
+from tests.e2e.core.wait_kinds import WaitResourceKind
 
 log = logging.getLogger(__name__)
 
 # The OSAC execution-environment image: project-built, already pulled by the cluster for every AAP job, with
-# OpenSSH clients, sh, sleep and cp, and a passwd entry for uid 65534 (ssh refuses to run as a uid without one).
-# Verified with docker as uid 65534: /usr/bin/ssh, sleep and cp exist, `nobody` is 65534, OpenSSH 9.9.
+# OpenSSH clients, sh, sleep and cp. Its entrypoint adds the runtime UID to /etc/passwd, so OpenShift's
+# default SCC can allocate the UID from the namespace range.
 # Pinned by digest; export OSAC_E2E_SSH_HELPER_IMAGE to use the deployed tag or a mirror instead.
 DEFAULT_IMAGE = "ghcr.io/osac-project/osac-aap@sha256:f537e7a2a72751c2a56902e072c86ea6418d1203286c2bec802c97e631e0ab6d"
 IMAGE_ENV = "OSAC_E2E_SSH_HELPER_IMAGE"
 POD_NAME = "osac-e2e-ssh-helper"
 SECRET_NAME = "osac-e2e-ssh-key"
 POLICY_NAME = "osac-e2e-ssh-helper"
-_RUN_AS_USER = 65534
 _READY_TIMEOUT = "600s"
 _RC_RE = re.compile(r"(?m)^__OSAC_SSH_RC__=(\d+)$")
 # Runs inside the Pod: keep ssh's own status separate from the status of `kubectl exec`.
@@ -56,6 +60,7 @@ class HelperExecError(HelperPodError):
 _READY: set[str] = set()
 _VM_IPS: dict[tuple[str, str], str] = {}
 _GROUPS: dict[str, set[str]] = {}
+_OWNED: defaultdict[str, dict[str, str]] = defaultdict(dict)
 # VMs of one namespace can be waited on at the same time; one lock per namespace keeps them from applying twice.
 _NAMESPACE_LOCKS: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
 _LOCKS_GUARD = threading.Lock()
@@ -65,6 +70,7 @@ def reset_state() -> None:
     """Forget cached Pods and addresses (tests)."""
     _READY.clear()
     _VM_IPS.clear()
+    _OWNED.clear()
     _GROUPS.clear()
     _NAMESPACE_LOCKS.clear()
 
@@ -113,21 +119,28 @@ def _kubectl(
         raise RuntimeError(f"failed to start kubectl: {_scrub(str(exc), secrets)}") from exc
 
 
-def manifests(*, namespace: str, key_b64: str, helper_image: str) -> list[dict[str, object]]:
+def _helper_name(name: str) -> str:
+    cleaner = child_cleaner()
+    return f"{name}-{cleaner.run_id}" if cleaner is not None else name
+
+
+def manifests(*, namespace: str, key_b64: str, helper_image: str) -> list[dict[str, Any]]:
     """The Secret, NetworkPolicy and Pod of one helper. The policy admits only this Pod's egress to tcp/22."""
     labels = {"osac-e2e/ssh-helper": "true"}
+    if (cleaner := child_cleaner()) is not None:
+        labels["osac-e2e/run"] = cleaner.run_id
     return [
         {
             "apiVersion": "v1",
             "kind": "Secret",
-            "metadata": {"name": SECRET_NAME, "namespace": namespace, "labels": labels},
+            "metadata": {"name": _helper_name(SECRET_NAME), "namespace": namespace, "labels": labels},
             "type": "Opaque",
             "data": {"id": key_b64},
         },
         {
             "apiVersion": "networking.k8s.io/v1",
             "kind": "NetworkPolicy",
-            "metadata": {"name": POLICY_NAME, "namespace": namespace, "labels": labels},
+            "metadata": {"name": _helper_name(POLICY_NAME), "namespace": namespace, "labels": labels},
             "spec": {
                 "podSelector": {"matchLabels": labels},
                 "policyTypes": ["Egress"],
@@ -139,27 +152,20 @@ def manifests(*, namespace: str, key_b64: str, helper_image: str) -> list[dict[s
         {
             "apiVersion": "v1",
             "kind": "Pod",
-            "metadata": {"name": POD_NAME, "namespace": namespace, "labels": labels},
+            "metadata": {"name": _helper_name(POD_NAME), "namespace": namespace, "labels": labels},
             "spec": {
                 "automountServiceAccountToken": False,
                 "restartPolicy": "Always",
                 # `exec sleep` is PID 1 and ignores SIGTERM, so do not wait out the default grace period.
                 "terminationGracePeriodSeconds": 1,
-                "securityContext": {
-                    "runAsNonRoot": True,
-                    "runAsUser": _RUN_AS_USER,
-                    "seccompProfile": {"type": "RuntimeDefault"},
-                },
+                "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
                 "containers": [
                     {
                         "name": "ssh",
                         "image": helper_image,
-                        "command": ["sh", "-c", _START_SCRIPT],
-                        "securityContext": {
-                            "allowPrivilegeEscalation": False,
-                            "readOnlyRootFilesystem": True,
-                            "capabilities": {"drop": ["ALL"]},
-                        },
+                        "command": ["/opt/builder/bin/entrypoint", "dumb-init"],
+                        "args": ["sh", "-c", _START_SCRIPT],
+                        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                         # Ready only once the key copy is done, so the first SSH cannot race it.
                         "readinessProbe": {"exec": {"command": ["test", "-s", "/tmp/id"]}, "periodSeconds": 1},
                         "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}},
@@ -170,7 +176,7 @@ def manifests(*, namespace: str, key_b64: str, helper_image: str) -> list[dict[s
                     }
                 ],
                 "volumes": [
-                    {"name": "keys", "secret": {"secretName": SECRET_NAME, "defaultMode": 0o444}},
+                    {"name": "keys", "secret": {"secretName": _helper_name(SECRET_NAME), "defaultMode": 0o444}},
                     {"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "4Mi"}},
                 ],
             },
@@ -200,28 +206,31 @@ def _create_helper(namespace: str, identity_file: str) -> None:
         raise HelperPodError(f"cannot read the SSH identity file for the helper Pod: {type(exc).__name__}") from exc
     key_b64 = base64.b64encode(key_text.encode()).decode()
     secrets = (key_b64, key_text, key_text.strip())
-    payload = json.dumps(
-        {
-            "apiVersion": "v1",
-            "kind": "List",
-            "items": manifests(namespace=namespace, key_b64=key_b64, helper_image=image()),
-        }
-    )
-    applied = _kubectl(["apply", "-f", "-"], timeout=60, payload=payload, secrets=secrets)
-    if applied.returncode != 0:
-        raise HelperPodError(
-            f"could not create the SSH helper Pod in namespace {namespace}: "
-            f"{_scrub(applied.stderr + applied.stdout, secrets)}. If this is a security context constraint "
-            "rejection: the Pod runs as uid 65534 and the suite creates it as system:admin, so the identity "
-            "needs an SCC that allows that uid."
-        )
+    items = manifests(namespace=namespace, key_b64=key_b64, helper_image=image())
+    if child_cleaner() is not None:
+        for item in items:
+            kind = item["kind"].lower()
+            name = item["metadata"]["name"]
+            if kind not in _OWNED[namespace]:
+                _OWNED[namespace][kind] = _create_owned_helper(kind, namespace, name, item, secrets)
+    else:
+        payload = json.dumps({"apiVersion": "v1", "kind": "List", "items": items})
+        applied = _kubectl(["apply", "-f", "-"], timeout=60, payload=payload, secrets=secrets)
+        if applied.returncode != 0:
+            raise HelperPodError(
+                f"could not create the SSH helper Pod in namespace {namespace}: "
+                f"{_scrub(applied.stderr + applied.stdout, secrets)}. If this is a security context constraint "
+                "rejection, inspect the SCC assigned to the namespace; the helper lets the cluster allocate the "
+                "UID and the image entrypoint adds it to /etc/passwd."
+            )
+    pod_name = _helper_name(POD_NAME)
     waited = _kubectl(
-        ["wait", "--for=condition=Ready", f"pod/{POD_NAME}", "-n", namespace, f"--timeout={_READY_TIMEOUT}"],
+        ["wait", "--for=condition=Ready", f"pod/{pod_name}", "-n", namespace, f"--timeout={_READY_TIMEOUT}"],
         timeout=660,
     )
     if waited.returncode != 0:
         state = _kubectl(
-            ["get", "pod", POD_NAME, "-n", namespace, "-o", "jsonpath={.status.phase} {.status.containerStatuses}"],
+            ["get", "pod", pod_name, "-n", namespace, "-o", "jsonpath={.status.phase} {.status.containerStatuses}"],
             timeout=30,
         )
         events = _kubectl(
@@ -231,14 +240,14 @@ def _create_helper(namespace: str, identity_file: str) -> None:
                 "-n",
                 namespace,
                 "--field-selector",
-                f"involvedObject.name={POD_NAME}",
+                f"involvedObject.name={pod_name}",
                 "-o",
                 "jsonpath={.items[-3:].message}",
             ],
             timeout=30,
         )
         raise HelperPodError(
-            f"SSH helper Pod {namespace}/{POD_NAME} is not Running and Ready (image {image()}): "
+            f"SSH helper Pod {namespace}/{pod_name} is not Running and Ready (image {image()}): "
             f"{_scrub(waited.stderr + waited.stdout, secrets)} | {_scrub(state.stdout, secrets)} | "
             f"events: {_scrub(events.stdout, secrets)}. "
             f"If the image cannot be pulled, set {IMAGE_ENV} to an image with an ssh client that the "
@@ -247,11 +256,41 @@ def _create_helper(namespace: str, identity_file: str) -> None:
     _READY.add(namespace)
 
 
+def _create_owned_helper(kind: str, namespace: str, name: str, item: dict[str, Any], secrets: tuple[str, ...]) -> str:
+    def create() -> str:
+        result = _kubectl(
+            ["create", "-f", "-", "-o", "jsonpath={.metadata.uid}"],
+            timeout=60,
+            payload=json.dumps(item),
+            secrets=secrets,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            raise HelperPodError(
+                f"could not confirm creation of {kind} {namespace}/{name}: {_scrub(result.stderr, secrets)}"
+            )
+        return result.stdout.strip()
+
+    return track_create(f"Kubernetes/{kind}", f"{namespace}/{name}", create, str)
+
+
 def remove_helper(namespace: str) -> None:
     """Delete the Pod, Secret and NetworkPolicy of a namespace; safe when they or the namespace are gone."""
     _READY.discard(namespace)
     errors: list[str] = []
     for kind, name in (("pod", POD_NAME), ("networkpolicy", POLICY_NAME), ("secret", SECRET_NAME)):
+        if child_cleaner() is not None:
+            uid = _OWNED[namespace].get(kind)
+            if uid is None:
+                continue
+            try:
+                _delete_owned_helper(kind, namespace, _helper_name(name), uid)
+            except (RuntimeError, TimeoutError) as exc:
+                finish(f"Kubernetes/{kind}", uid, ObjectState.FAILED)
+                errors.append(f"{kind}: {exc}")
+            else:
+                finish(f"Kubernetes/{kind}", uid)
+                del _OWNED[namespace][kind]
+            continue
         result = _kubectl(
             ["delete", kind, name, "-n", namespace, "--ignore-not-found", "--wait=true", "--timeout=120s"], timeout=180
         )
@@ -259,6 +298,49 @@ def remove_helper(namespace: str) -> None:
             errors.append(f"{kind}: {_scrub(result.stderr + result.stdout)}")
     if errors:
         raise RuntimeError(f"could not remove the SSH helper in namespace {namespace}: " + "; ".join(errors))
+
+
+def _delete_owned_helper(kind: str, namespace: str, name: str, uid: str) -> None:
+    def current_uid() -> str:
+        result = _kubectl(
+            ["get", kind, name, "-n", namespace, "--ignore-not-found", "-o", "jsonpath={.metadata.uid}"], timeout=30
+        )
+        if result.returncode != 0:
+            raise HelperPodError(f"could not read {namespace}/{name}: {_scrub(result.stderr)}")
+        return result.stdout.strip()
+
+    if current_uid() != uid:
+        return
+
+    api = "/apis/networking.k8s.io/v1" if kind == "networkpolicy" else "/api/v1"
+    resources = "networkpolicies" if kind == "networkpolicy" else f"{kind}s"
+    # With a UID precondition the API cannot delete a replacement created
+    # between the ownership read and the delete request.
+    result = _kubectl(
+        ["delete", "--raw", f"{api}/namespaces/{namespace}/{resources}/{name}", "-f", "-"],
+        payload=json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": uid}}),
+        timeout=60,
+    )
+    if result.returncode != 0 and current_uid() == uid:
+        raise HelperPodError(f"could not delete {namespace}/{name}: {_scrub(result.stderr)}")
+    # Single-object GET is already granted on all three helper kinds.
+    poll_until(
+        fn=current_uid,
+        until=lambda current: current != uid,
+        retries=60,
+        delay=2,
+        description=f"{namespace}/{name} removed",
+        resource_kind={
+            "pod": WaitResourceKind.POD,
+            "networkpolicy": WaitResourceKind.NETWORK_POLICY,
+            "secret": WaitResourceKind.SECRET,
+        }[kind],
+        resource_id=uid,
+    )
+
+
+def keep_helpers_for(group: str) -> None:
+    mark_kept(uid for namespace in _GROUPS.get(group, ()) for uid in _OWNED[namespace].values())
 
 
 def note_namespace(group: str, namespace: str) -> None:
@@ -276,7 +358,18 @@ def remove_helpers_for(group: str) -> None:
             errors.append(str(exc))
     if errors:
         raise RuntimeError("; ".join(errors))
+    if child_cleaner() is None:
+        _GROUPS.pop(group, None)
+
+
+def namespaces_gone(group: str) -> bool:
+    """Confirm the workload namespaces previously observed for this VirtualNetwork."""
+    for namespace in sorted(_GROUPS.get(group, ())):
+        result = _kubectl(["get", "namespace", namespace, "--ignore-not-found", "-o", "name"], timeout=30)
+        if result.returncode != 0 or result.stdout.strip():
+            return False
     _GROUPS.pop(group, None)
+    return True
 
 
 def vm_ip(namespace: str, vm_name: str) -> str:
@@ -344,7 +437,7 @@ def exec_ssh(*, namespace: str, vm_name: str, identity_file: str, command: str, 
         "exec",
         "-n",
         namespace,
-        POD_NAME,
+        _helper_name(POD_NAME),
         "--",
         "sh",
         "-c",

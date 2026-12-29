@@ -254,7 +254,8 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	externalIPPoolDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPPoolDao, err := externalIPPoolDaoBuilder.Build()
 	if err != nil {
 		return
@@ -273,7 +274,8 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	externalIPDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIP]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPDao, err := externalIPDaoBuilder.Build()
 	if err != nil {
 		return
@@ -282,7 +284,8 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	externalIPAttachmentDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer)
+		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext)
 	externalIPAttachmentDao, err := externalIPAttachmentDaoBuilder.Build()
 	if err != nil {
 		return
@@ -500,6 +503,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 	}
 	// Get the spec:
 	spec := candidate.GetSpec()
+	sshKeyCallerSupplied := spec.GetSshKey() != nil
 
 	// Validate duplicate conditions first:
 	err = s.validateNoDuplicateConditions(candidate)
@@ -507,7 +511,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		return
 	}
 
-	template, err := s.resolveCreationSource(ctx, candidate)
+	template, catalogItemSSHKey, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return err
 	}
@@ -528,8 +532,12 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		candidate.GetSpec().SetAutoExternalIpAttachment(true)
 	}
 	if spec.GetSshKey() != nil {
-		canonical, keyErr := resolveAndCanonicalizeSSHKeyReference(ctx, s.logger, s.secretsDao, s.secretStore,
-			candidate.GetMetadata(), spec.GetSshKey())
+		trustedSSHKey := catalogItemSSHKey
+		if !sshKeyCallerSupplied && trustedSSHKey == nil {
+			trustedSSHKey = template.GetSpecDefaults().GetSshKey()
+		}
+		canonical, keyErr := resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(ctx, s.logger, s.secretsDao,
+			s.secretStore, s.tenancyLogic, candidate.GetMetadata(), spec.GetSshKey(), trustedSSHKey)
 		if keyErr != nil {
 			return keyErr
 		}
@@ -580,21 +588,23 @@ const supportsAutomaticCAASEndpointsCapability = "supports_automatic_caas_endpoi
 // resolveCreationSource accepts exactly one provisioning source: spec.catalog_item or
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
 // for a direct Template it resolves that reference under the Cluster's assigned tenant/project.
+// It also returns an SSH key supplied by a Catalog Item policy when the caller omitted that field.
 func (s *PrivateClustersServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.Cluster) (*privatev1.ClusterTemplate, error) {
+	candidate *privatev1.Cluster) (*privatev1.ClusterTemplate, *privatev1.SecretReference, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
 		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
 	}
-	return resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
+	template, err := resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
 		"template", grpccodes.InvalidArgument)
+	return template, nil, err
 }
 
 // Update validates a partial cluster update and merges accepted
@@ -726,7 +736,7 @@ func (s *PrivateClustersServer) validateUpdatedClusterSpec(ctx context.Context, 
 	if updateIncludesField(mask, "spec.ssh_key") {
 		existingKey := current.GetSpec().GetSshKey()
 		candidateKey := candidate.GetSpec().GetSshKey()
-		if !sameImmutableSSHKeyReference(existingKey, candidateKey) {
+		if !sameImmutableSSHKeyReference(existingKey, candidateKey, current.GetMetadata().GetTenant()) {
 			return grpcstatus.Error(grpccodes.InvalidArgument,
 				"cannot change spec.ssh_key: ssh_key is immutable after creation")
 		}
@@ -1304,20 +1314,14 @@ func validateClusterTemplateImmutability(current, candidate *privatev1.Cluster, 
 func (s *PrivateClustersServer) validateAddOnOperatorImmutability(
 	current, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask,
 ) error {
-	currentOperators := current.GetSpec().GetAddOnOperators()
-	candidateOperators := candidate.GetSpec().GetAddOnOperators()
-	cloneCurrent := func() []*privatev1.AddOnOperatorReference {
-		result := make([]*privatev1.AddOnOperatorReference, len(currentOperators))
-		for i, ref := range currentOperators {
-			result[i] = cloneMessage(ref)
-		}
-		return result
-	}
-
-	if !updateIncludesField(mask, "spec.add_on_operators") || (mask == nil && len(candidateOperators) == 0) {
-		candidate.GetSpec().SetAddOnOperators(cloneCurrent())
+	currentSelection := current.GetSpec().GetAddOnOperators()
+	candidateSelection := candidate.GetSpec().GetAddOnOperators()
+	if !updateIncludesField(mask, "spec.add_on_operators") || (mask == nil && candidateSelection == nil) {
+		candidate.GetSpec().SetAddOnOperators(cloneMessage(currentSelection))
 		return nil
 	}
+	currentOperators := currentSelection.GetItems()
+	candidateOperators := candidateSelection.GetItems()
 	if len(currentOperators) != len(candidateOperators) {
 		return grpcstatus.Errorf(
 			grpccodes.InvalidArgument,
@@ -1328,12 +1332,12 @@ func (s *PrivateClustersServer) validateAddOnOperatorImmutability(
 	for i, ref := range candidateOperators {
 		stored := currentOperators[i]
 		if err := validateImmutableReferenceIdentity(
-			stored, ref, fmt.Sprintf("spec.add_on_operators[%d]", i), "add-on operators", true,
+			stored, ref, fmt.Sprintf("spec.add_on_operators.items[%d]", i), "add-on operators", true,
 		); err != nil {
 			return err
 		}
 	}
-	candidate.GetSpec().SetAddOnOperators(cloneCurrent())
+	candidate.GetSpec().SetAddOnOperators(cloneMessage(currentSelection))
 	return nil
 }
 
@@ -1997,45 +2001,52 @@ func (s *PrivateClustersServer) resolveClusterNodeSets(ctx context.Context, clus
 
 // resolveCatalogItem finds the Cluster's published Catalog Item in the selected tenant/project
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
-// and editable field and parameter rules and returns that Template for defaults.
+// and editable field and parameter rules and returns the Template plus an SSH key supplied by the
+// Catalog Item when the caller omitted spec.ssh_key.
 func (s *PrivateClustersServer) resolveCatalogItem(ctx context.Context,
-	cluster *privatev1.Cluster) (*privatev1.ClusterTemplate, error) {
+	cluster *privatev1.Cluster) (*privatev1.ClusterTemplate, *privatev1.SecretReference, error) {
 	if cluster == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
 	}
 	catalogItemRef := cluster.GetSpec().GetCatalogItem()
 	if catalogItemRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
 	}
 	catalogItemRefStr := refKey(catalogItemRef)
 
 	catalogItem, err := resolveAndCanonicalizeLockedReference(ctx, s.catalogItemsDao, cluster.GetMetadata(), catalogItemRef, "catalog item", grpccodes.NotFound)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := validateCatalogItemForCreation(catalogItem, catalogItemRefStr); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	catalogItemSSHKey := catalogItemSSHKeyReference(
+		catalogItem.GetFields().GetSshKey(), cluster.GetSpec().GetSshKey() != nil,
+	)
 
 	templateRef := catalogItem.GetTemplate()
 	if templateRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog item '%s' has no template", catalogItemRefStr)
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog item '%s' has no template", catalogItemRefStr)
 	}
 	templateRef = cloneMessage(templateRef)
 	resolvedTemplate, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.templatesDao, catalogItem.GetMetadata(), templateRef, "template", grpccodes.InvalidArgument)
 	if resolveErr != nil {
-		return nil, resolveErr
+		return nil, nil, resolveErr
 	}
 
 	if err := applyClusterCatalogItemPolicies(cluster.GetSpec(), catalogItem.GetFields()); err != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
+		if _, ok := grpcstatus.FromError(err); ok {
+			return nil, nil, err
+		}
+		return nil, nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 
 	parameters, err := applyCatalogItemTemplateParameterPolicies(utils.ClusterTemplateAdapter{ClusterTemplate: resolvedTemplate}, catalogItem.GetTemplateParameters(), cluster.GetSpec().GetTemplateParameters())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cluster.GetSpec().SetTemplateParameters(parameters)
-	return resolvedTemplate, nil
+	return resolvedTemplate, catalogItemSSHKey, nil
 }

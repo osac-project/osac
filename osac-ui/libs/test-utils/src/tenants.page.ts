@@ -326,7 +326,11 @@ export const createTenant = async (
   }
 
   await page.goto(`/admin/tenants/${encodeURIComponent(tenantName)}`);
-  await page.getByRole(...TenantsCredentialsPage.revealValues).click();
+  const credentialsLink = page.getByRole(...TenantsCredentialsPage.credentialsLink);
+  const revealValues = page.getByRole(...TenantsCredentialsPage.revealValues);
+  await expect(credentialsLink).toBeVisible({ timeout: 720_000 });
+  await credentialsLink.click();
+  await revealValues.click();
   let username: string;
   let password: string;
   try {

@@ -58,6 +58,8 @@ def _creation_path(value: object, source: str) -> CreationPath:
 def _name(value: object, creation_path: CreationPath, run_id: str, source: str) -> str:
     if not isinstance(value, str):
         raise ConfigError([f"{source} has an invalid name"])
+    if creation_path is CreationPath.E2E:
+        return _string(value, "name", source)
     if creation_path is CreationPath.JOB:
         if value:
             raise ConfigError([f"{source} must have an empty name for a job"])
@@ -249,7 +251,7 @@ class Cleaner:
     def created(self, record_id: str, api_id: str | None = None, *, delete: Delete | None = None) -> None:
         existing = self._find(record_id)
         new_api_id = api_id or existing.api_id
-        if not new_api_id:
+        if not isinstance(new_api_id, str) or not new_api_id:
             raise ConfigError([f"object {record_id} needs an apiId to be created"])
         if delete is not None and not callable(delete):
             raise ConfigError([f"object {record_id} has an invalid delete"])
@@ -293,6 +295,24 @@ class Cleaner:
 
     def records(self) -> tuple[ObjectRecord, ...]:
         return self._read() if self.journal_path.exists() else tuple(self._records)
+
+    def finish_e2e(self, object: str, api_id: str, state: ObjectState) -> None:
+        """Update only the child's confirmed object, after teardown or explicit keep."""
+        if state not in {ObjectState.DELETED, ObjectState.FAILED, ObjectState.KEPT}:
+            raise ValueError(f"invalid E2E teardown state: {state}")
+
+        def finish(records: list[ObjectRecord]) -> None:
+            for index, record in enumerate(records):
+                if (
+                    record.creation_path is CreationPath.E2E
+                    and record.object == object
+                    and record.api_id == api_id
+                    and record.state in {ObjectState.CREATED, ObjectState.FAILED, ObjectState.KEPT}
+                ):
+                    records[index] = replace(record, state=state)
+                    break
+
+        self._mutate(finish)
 
     def run(self, *, keep: bool = False) -> tuple[ObjectRecord, ...]:
         if self._leftovers is not None:
@@ -349,14 +369,15 @@ class Cleaner:
         raise ConfigError([f"object journal has no record {record_id}"])
 
     def _read(self) -> tuple[ObjectRecord, ...]:
-        return load_records(self.journal_path) if self.journal_path.exists() else tuple(self._records)
+        if not self.journal_path.exists():
+            return tuple(self._records)
+        existing_run = _journal_run_id(self.journal_path)
+        if existing_run != self.run_id:
+            raise ConfigError([f"{self.journal_path.name} belongs to run {existing_run}, not {self.run_id}"])
+        return load_records(self.journal_path)
 
     def _mutate(self, mutate: Callable[[list[ObjectRecord]], None]) -> None:
         with _locked(self.journal_path):
-            if self.journal_path.exists():
-                existing_run = _journal_run_id(self.journal_path)
-                if existing_run != self.run_id:
-                    raise ConfigError([f"{self.journal_path.name} belongs to run {existing_run}, not {self.run_id}"])
             records = list(self._read())
             mutate(records)
             _write(self.journal_path, _document(self.run_id, records))

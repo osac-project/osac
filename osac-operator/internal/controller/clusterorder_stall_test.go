@@ -224,16 +224,19 @@ var _ = Describe("ClusterOrder stall detection", func() {
 		Expect(findCondition(order, v1alpha1.ConditionProgressing).Reason).To(Equal(v1alpha1.ReasonWorkersJoining))
 	})
 
-	It("selects worker-join overrides by instance type even when legacy selectors differ", func() {
+	DescribeTable("selects worker-join overrides by instance type", func(request v1alpha1.NodeRequest) {
 		order := newOrder(v1alpha1.ReasonWorkersJoining, baseTime)
-		order.Spec.NodeRequests = []v1alpha1.NodeRequest{
-			{NodeSet: "bm-gpu", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm-gpu"}},
-		}
+		order.Spec.NodeRequests = []v1alpha1.NodeRequest{request}
 		reconciler := newReconciler(baseTime.Add(25 * time.Minute))
-		reconciler.StallThresholds.WorkersJoiningByInstanceType = map[string]time.Duration{"bm-gpu": 30 * time.Minute}
+		reconciler.StallThresholds.WorkersJoiningByInstanceType = map[string]time.Duration{"standard": 30 * time.Minute}
 
 		Expect(reconciler.detectProvisioningStall(order).RequeueAfter).To(Equal(5 * time.Minute))
-	})
+	},
+		Entry("bare metal", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 1,
+			BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "standard"}}),
+		Entry("virtual machine", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 1,
+			VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "standard"}}),
+	)
 
 	It("honors a shorter worker-join override for a single instance type", func() {
 		order := newOrder(v1alpha1.ReasonWorkersJoining, baseTime)

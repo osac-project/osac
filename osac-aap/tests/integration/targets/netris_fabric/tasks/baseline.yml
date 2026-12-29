@@ -83,6 +83,7 @@
       ANSIBLE_LOCALHOST_WARNING: "False"
       ANSIBLE_INVENTORY_UNPARSED_WARNING: "False"
     nf_evpn: {network_type: evpn}
+    nf_secondary: {vm_services: {dhcp: kubernetes, default_route: false}}
     # Snapshots and inputs, shaped as osac-operator input.go builds them.
     nf_vn_res:
       apiVersion: osac.openshift.io/v1alpha1

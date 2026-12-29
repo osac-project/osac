@@ -1,14 +1,15 @@
+import { Button, EmptyState, EmptyStateActions, EmptyStateBody } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { SecurityRule } from '@osac/types';
 
 import { protocolToString } from './securityGroupRuleUtils';
 import { useTranslation } from '../../hooks/useTranslation';
-import { SubtleContent } from '../SubtleContent/SubtleContent';
 
 interface SecurityGroupRulesTableProps {
   rules: SecurityRule[];
   direction: 'ingress' | 'egress';
+  onEditRules?: () => void;
 }
 
 const formatPortRange = (portFrom?: number, portTo?: number): string => {
@@ -23,16 +24,35 @@ const formatPortRange = (portFrom?: number, portTo?: number): string => {
 
 const formatCidr = (ipv4Cidr?: string): string => ipv4Cidr || '—';
 
-export const SecurityGroupRulesTable = ({ rules, direction }: SecurityGroupRulesTableProps) => {
+export const SecurityGroupRulesTable = ({
+  rules,
+  direction,
+  onEditRules,
+}: SecurityGroupRulesTableProps) => {
   const { t } = useTranslation();
 
   const cidrLabel = direction === 'ingress' ? t('Source CIDR') : t('Destination CIDR');
 
   if (rules.length === 0) {
     return (
-      <SubtleContent component="p">
-        {direction === 'ingress' ? t('No inbound rules') : t('No outbound rules')}
-      </SubtleContent>
+      <EmptyState
+        titleText={direction === 'ingress' ? t('No inbound rules') : t('No outbound rules')}
+        headingLevel="h3"
+        variant="sm"
+      >
+        <EmptyStateBody>
+          {direction === 'ingress'
+            ? t('Incoming traffic is blocked until you add a rule.')
+            : t('Outgoing traffic is blocked until you add a rule.')}
+        </EmptyStateBody>
+        {onEditRules && (
+          <EmptyStateActions className="pf-v6-u-mt-lg">
+            <Button variant="link" onClick={onEditRules}>
+              {t('Edit rules')}
+            </Button>
+          </EmptyStateActions>
+        )}
+      </EmptyState>
     );
   }
 

@@ -157,9 +157,9 @@ type NodeRequest struct {
 }
 
 // NodeRequestStatus records the observed node count and version for a node set.
-// Neither value is refreshed while the NodePool has zero observed replicas
-// (e.g. during initial provisioning or node drain), so an existing entry
-// retains its last positive count and last observed version.
+// An existing entry retains its last positive count while the NodePool has zero
+// observed replicas (e.g. during node drain). Its version is refreshed from the
+// selected NodePool's nonempty status.version independently of the replica count.
 // +kubebuilder:validation:XValidation:rule="has(self.bareMetal) != has(self.virtualMachine)",message="exactly one of bareMetal or virtualMachine is required"
 type NodeRequestStatus struct {
 	// NodeSet identifies the logical group whose observed count is reported.

@@ -50,6 +50,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/externalippool"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/identityprovider"
+	modelscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/natgateway"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/networkclass"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/onboarding"
@@ -60,6 +61,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/serviceaccount"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/subnet"
+	subscriptionscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/subscriptions"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/user"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/virtualnetwork"
@@ -69,6 +71,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/networking"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
@@ -191,6 +194,7 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs. The controllers accept it for symmetry with the "+
 			"gRPC server, which checks it.",
 	)
+	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	vault.AddBaseFlags(flags)
 	vault.AddLifecycleFlags(flags)
 	network.AddGrpcClientFlags(flags, network.GrpcClientName, network.DefaultGrpcAddress)
@@ -223,6 +227,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		subscriptionNamespace         string
 	}
 	client *grpc.ClientConn
 }
@@ -267,6 +272,9 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	if r.args.authClientSecret == "" && r.args.authClientSecretFile == "" {
 		return fmt.Errorf("flag '--auth-client-secret' or '--auth-client-secret-file' is required")
+	}
+	if err := modelcatalog.ValidateSubscriptionNamespace(r.args.subscriptionNamespace); err != nil {
+		return err
 	}
 
 	// Prepare the metrics registerer:
@@ -520,7 +528,11 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetName("compute-instance").
 		SetClient(r.client).
 		SetFunction(computeInstanceReconcilerFunction).
-		SetEventFilter("has(event.compute_instance) || has(event.external_ip) || has(event.external_ip_attachment) || (has(event.hub) && event.type == EVENT_TYPE_OBJECT_CREATED)").
+		SetEventFilter("has(event.compute_instance) || has(event.external_ip) || has(event.external_ip_attachment) || " +
+			"(has(event.hub) && event.type == EVENT_TYPE_OBJECT_CREATED) || " +
+			"(has(event.volume) && has(event.volume.spec.compute_instance) && " +
+			"(event.type == EVENT_TYPE_OBJECT_CREATED || event.type == EVENT_TYPE_OBJECT_DELETED))").
+		SetRelatedObject(computeinstance.OwnerFromVolumeEvent).
 		SetHealthReporter(healthAggregator).
 		Build()
 	if err != nil {
@@ -1127,6 +1139,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Create the tenant reconciler:
 	r.logger.InfoContext(ctx, "Creating tenant reconciler")
+	tenantOnboardingProjector := tenant.NewTenantOnboardingStatusProjector()
 	tenantReconcilerFunction, err := tenant.NewFunction().
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
@@ -1136,6 +1149,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
 		SetProvisioningEnabled(r.args.networkingProvisioningEnabled).
+		SetOnboardingStatusProjector(tenantOnboardingProjector).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create tenant reconciler function: %w", err)
@@ -1375,6 +1389,122 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			)
 		}
 	}()
+
+	// Models are persisted by the public/private API and projected to the AI
+	// Grid GitOps catalog by the fulfillment controller.
+	if modelcatalog.ModelsGitProjectionEnabled() {
+		r.logger.InfoContext(ctx, "Creating Models GitOps reconciler")
+		gitWriter, err := modelcatalog.NewModelsGitWriterFromEnv()
+		if err != nil {
+			return fmt.Errorf("failed to create Models Git writer: %w", err)
+		}
+		workloadClustersClient := privatev1.NewWorkloadClustersClient(r.client)
+		projector, err := modelcatalog.NewModelsGitProjector(gitWriter, r.logger)
+		if err != nil {
+			return fmt.Errorf("failed to create Models Git projector: %w", err)
+		}
+		projector.SetWorkloadClustersClient(workloadClustersClient).
+			SetSubscriptionNamespace(r.args.subscriptionNamespace)
+		function, err := modelscontroller.NewFunction().
+			SetLogger(r.logger).
+			SetConnection(r.client).
+			SetProjector(projector).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Models reconciler function: %w", err)
+		}
+		modelReconciler, err := controllers.NewReconciler[*privatev1.Model]().
+			SetSync(r.args.sync).
+			SetLogger(r.logger).
+			SetName("model").
+			SetClient(r.client).
+			SetFunction(function.Run).
+			SetEventFilter("has(event.model) || has(event.hub) || has(event.workload_cluster)").
+			SetHealthReporter(healthAggregator).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Models reconciler: %w", err)
+		}
+		go func() {
+			err := modelReconciler.Start(ctx)
+			if err == nil || errors.Is(err, context.Canceled) {
+				r.logger.InfoContext(ctx, "Models reconciler finished")
+			} else {
+				r.logger.ErrorContext(ctx, "Models reconciler failed", slog.Any("error", err))
+			}
+		}()
+
+		r.logger.InfoContext(ctx, "Creating Subscriptions GitOps reconciler")
+		tenantsClient := privatev1.NewTenantsClient(r.client)
+		organizationIDForTenant := func(ctx context.Context, tenantID string) (string, error) {
+			tenantResponse, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
+			if err != nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: %w", tenantID, err)
+			}
+			if tenantResponse == nil || tenantResponse.GetObject() == nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: response has no Tenant", tenantID)
+			}
+			idpTenantName := tenantResponse.GetObject().GetStatus().GetIdpTenantName()
+			if idpTenantName == "" {
+				return "", fmt.Errorf("get OSAC Tenant %q: identity provider organization name is empty", tenantID)
+			}
+			organization, err := idpClient.GetTenant(ctx, idpTenantName)
+			if err != nil {
+				return "", fmt.Errorf("get identity provider organization %q: %w", idpTenantName, err)
+			}
+			if organization == nil || organization.ID == "" {
+				return "", fmt.Errorf("get identity provider organization %q: organization ID is empty", idpTenantName)
+			}
+			return organization.ID, nil
+		}
+		subscriptionProjector, err := modelcatalog.NewSubscriptionsGitProjector().
+			SetLogger(r.logger).
+			SetWriter(gitWriter).
+			SetNamespace(r.args.subscriptionNamespace).
+			SetOrganizationIDForTenant(organizationIDForTenant).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
+		}
+		subscriptionStatusObserver, err := modelcatalog.NewSubscriptionsStatusObserver().
+			SetLogger(r.logger).
+			SetNamespace(r.args.subscriptionNamespace).
+			SetWorkloadClustersClient(workloadClustersClient).
+			SetOrganizationIDForTenant(organizationIDForTenant).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
+		}
+		subscriptionFunction, err := subscriptionscontroller.NewFunction().
+			SetLogger(r.logger).
+			SetConnection(r.client).
+			SetProjector(subscriptionProjector).
+			SetStatusObserver(subscriptionStatusObserver).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions reconciler function: %w", err)
+		}
+		subscriptionReconciler, err := controllers.NewReconciler[*privatev1.Subscription]().
+			SetSync(r.args.sync).
+			SetLogger(r.logger).
+			SetName("subscription").
+			SetClient(r.client).
+			SetFunction(subscriptionFunction.Run).
+			SetEventFilter("has(event.subscription) || has(event.hub) || has(event.workload_cluster)").
+			SetHealthReporter(healthAggregator).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions reconciler: %w", err)
+		}
+		go func() {
+			err := subscriptionReconciler.Start(ctx)
+			if err == nil || errors.Is(err, context.Canceled) {
+				r.logger.InfoContext(ctx, "Subscriptions reconciler finished")
+			} else {
+				r.logger.ErrorContext(ctx, "Subscriptions reconciler failed", slog.Any("error", err))
+			}
+		}()
+	}
 
 	// Create the metrics listener:
 	r.logger.InfoContext(ctx, "Creating metrics listener")

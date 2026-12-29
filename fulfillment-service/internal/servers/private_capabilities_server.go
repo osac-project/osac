@@ -41,6 +41,7 @@ type PrivateCapabilitiesServer struct {
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
 	provisioningEnabled      bool
+	networking               *networkingCapabilities
 }
 
 // NewPrivateCapabilitiesServer creates a builder that can then be used to configure and create a new private
@@ -87,11 +88,17 @@ func (b *PrivateCapabilitiesServerBuilder) Build() (result *PrivateCapabilitiesS
 	slices.Sort(authnTrustedTokenIssuers)
 	authnTrustedTokenIssuers = slices.Compact(authnTrustedTokenIssuers)
 
+	networking, err := newNetworkingCapabilities(b.logger, b.provisioningEnabled)
+	if err != nil {
+		return
+	}
+
 	result = &PrivateCapabilitiesServer{
 		logger:                   b.logger,
 		authnTrustedTokenIssuers: authnTrustedTokenIssuers,
 		serviceFlags:             b.serviceFlags,
 		provisioningEnabled:      b.provisioningEnabled,
+		networking:               networking,
 	}
 	return
 }
@@ -105,6 +112,9 @@ func (s *PrivateCapabilitiesServer) Get(ctx context.Context,
 		},
 		EnabledServices:               enabledPrivateServiceTiers(s.serviceFlags),
 		NetworkingProvisioningEnabled: s.provisioningEnabled,
+		Networking: privatev1.NetworkingCapabilities_builder{
+			SecondaryInterfaces: s.networking.secondaryInterfaces(ctx),
+		}.Build(),
 	}.Build()
 	return response, nil
 }

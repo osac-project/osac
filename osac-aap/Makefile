@@ -1,20 +1,37 @@
 # Integration tests for osac.workflows collection
 # Note: Must be run from repository root directory
 
-.PHONY: test lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
+.PHONY: test test-unit test-integration _run-integration lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
 
-# Task and Python coverage of the network manager roles (netris, cudn_evpn).
+# Task and Python coverage of the network manager roles (netris, cudn_evpn,
+# openperouter_evpn).
 # `make test` measures it on every run and fails on a gap; see
 # docs/INTEGRATION-TESTING.md and tests/coverage/role_coverage.py.
 ROLE_COVERAGE_DIR ?= $(CURDIR)/tests/coverage/.runs
 ROLE_COVERAGE_ENV = OSAC_TASK_COVERAGE_DIR=$(ROLE_COVERAGE_DIR) \
 	ANSIBLE_CALLBACK_PLUGINS=$(CURDIR)/tests/coverage/callback_plugins \
 	ANSIBLE_CALLBACKS_ENABLED=osac_task_coverage
+# The unit tests of these roles and plugins. The coverage check fails when one it needs is missing here.
+ROLE_COVERAGE_UNIT_TESTS = $(wildcard $(addprefix tests/unit/,test_netris*.py test_cudn_evpn*.py \
+	test_openperouter_evpn*.py test_network_task*.py test_role_coverage.py))
 ROLE_COVERAGE_PYTEST = --cov --cov-config=tests/coverage/coveragerc --cov-report=json:$(ROLE_COVERAGE_DIR)/python.json
 
 test:
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"
 	$(ROLE_COVERAGE_ENV) uv run --group development pytest tests/unit $(ROLE_COVERAGE_PYTEST)
+	$(ROLE_COVERAGE_ENV) $(MAKE) _run-integration
+	$(MAKE) role-coverage-report
+
+# CI runs test-unit, test-integration and role-coverage in parallel. Together
+# they run the same tests as `make test`.
+test-unit:
+	uv run --group development pytest tests/unit
+
+# The integration tests that `make role-coverage` does not run.
+test-integration:
+	SKIP_ROLE_COVERAGE_TARGETS=true $(MAKE) _run-integration
+
+_run-integration:
 	@cd tests/integration && { \
 		set -e; \
 		trap './teardown_test_env.sh' EXIT; \
@@ -22,15 +39,14 @@ test:
 		./setup_test_env.sh; \
 		echo ""; \
 		echo "=== Running integration tests ==="; \
-		$(ROLE_COVERAGE_ENV) ./run_tests.sh; \
+		./run_tests.sh; \
 	}
-	$(MAKE) role-coverage-report
 
-# Only what measures the two roles: the unit tests, then their targets on a
+# Only what measures these roles: their unit tests, then their targets on a
 # small Kind cluster of its own, without the setup of the whole of `make test`.
 role-coverage:
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"
-	$(ROLE_COVERAGE_ENV) uv run --group development pytest tests/unit $(ROLE_COVERAGE_PYTEST)
+	$(ROLE_COVERAGE_ENV) uv run --group development pytest $(ROLE_COVERAGE_UNIT_TESTS) $(ROLE_COVERAGE_PYTEST)
 	$(ROLE_COVERAGE_ENV) tests/coverage/run_role_targets.sh
 	$(MAKE) role-coverage-report
 

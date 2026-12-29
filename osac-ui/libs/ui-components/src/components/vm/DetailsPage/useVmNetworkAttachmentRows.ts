@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { type ComputeInstance, SecurityGroups, Subnets, VirtualNetworks } from '@osac/types';
 
 import { useListResource } from '../../../api/use-resource';
-import { formatResourceIdForReview, resourceDisplayName } from '../../../api/v1/networking';
+import { formatResourceIdForReview, resourceDisplayName } from '../../networking/networking';
 
 export interface VmNetworkResource {
   id: string;

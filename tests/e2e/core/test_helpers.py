@@ -57,17 +57,23 @@ def _hosted_control_plane(*, failing: str = "False") -> dict[str, object]:
     return {"status": {"conditions": [{"type": "ClusterVersionFailing", "status": failing}]}}
 
 
-def test_wait_for_grpc_removal_polls_the_exact_instance_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
-    grpc = Mock()
-    grpc.get_compute_instance.side_effect = [
+@pytest.mark.parametrize("name", ["computeinstance-cr", None])
+def test_wait_for_compute_instance_deletion_polls_cr_then_exact_api_id(
+    monkeypatch: pytest.MonkeyPatch, name: str | None
+) -> None:
+    clients = Mock()
+    clients.k8s.is_absent.side_effect = [False, True]
+    clients.grpc.get_compute_instance.side_effect = [
         {"object": {"id": "test-vm"}},
         runner.CommandFailed(69, ["grpcurl"], stderr="ERROR:\n  Code: NotFound"),
     ]
     monkeypatch.setattr(runner.time, "sleep", Mock())
 
-    helpers.wait_for_grpc_removal(grpc=grpc, uuid="test-vm")
+    helpers.wait_for_compute_instance_deletion(grpc=clients.grpc, k8s=clients.k8s, uuid="test-vm", name=name)
 
-    assert grpc.get_compute_instance.call_args_list == [call(ci_id="test-vm"), call(ci_id="test-vm")]
+    cr_call = call.k8s.is_absent(resource="computeinstances.osac.openshift.io", name=name)
+    api_call = call.grpc.get_compute_instance(ci_id="test-vm")
+    assert clients.mock_calls == ([cr_call, cr_call] if name is not None else []) + [api_call, api_call]
 
 
 def test_wait_for_grpc_removal_propagates_other_rpc_errors() -> None:

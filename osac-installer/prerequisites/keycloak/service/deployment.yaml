@@ -133,7 +133,7 @@ spec:
           mountPath: /realm
       containers:
       - name: keycloak
-        image: quay.io/keycloak/keycloak:26.6.4
+        image: quay.io/keycloak/keycloak:26.8.4
         imagePullPolicy: IfNotPresent
         volumeMounts:
         - name: realm

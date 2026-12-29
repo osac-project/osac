@@ -152,7 +152,6 @@ class RemovedKeysTest(RenderFailureCase):
                 "operator": {"controllers": {"networkingProvisioning": False}}
             },
             "defaults.enableNatGateway": networking(networkClass={"defaults": {"enableNatGateway": True}}),
-            "k8sManager k8s_only": networking(k8sManager="k8s_only"),
             "global.networking.profile": networking(profile="kubernetesOnly"),
         }
         for name, override in cases.items():
@@ -161,8 +160,11 @@ class RemovedKeysTest(RenderFailureCase):
 
 
 class ManagerRulesTest(RenderFailureCase):
-    def test_fabric_manager_is_required(self):
-        self.assert_fails("/global/networking/fabricManager", networking(fabricManager=""))
+    def test_fabric_manager_is_required_outside_the_kubernetes_only_profile(self):
+        self.assert_fails(
+            "global.networking.fabricManager is required unless the installation is Kubernetes-only",
+            networking(fabricManager=""),
+        )
         self.assert_fails("/global/networking/fabricManager", networking(fabricManager="Netris"))
 
     def test_k8s_manager_values(self):
@@ -196,24 +198,22 @@ class ManagerPairAndPortPairsTest(RenderFailureCase):
 
     def test_a_fabric_manager_is_required(self):
         self.assert_fails(
-            "/global/networking/fabricManager",
+            "global.networking.fabricManager is required unless the installation is Kubernetes-only",
             networking(fabricManager=""),
             services(True, False, False),
         )
 
-    def test_k8s_only_is_not_an_allowed_manager(self):
-        # The standalone manager is unavailable until OSAC-7848 resolves it.
+    def test_k8s_only_requires_an_empty_fabric_manager(self):
         self.assert_fails(
-            "/global/networking/k8sManager",
+            "global.networking.k8sManager: k8s_only is the Kubernetes-only profile and requires an "
+            "empty global.networking.fabricManager",
             networking(k8sManager="k8s_only"),
             services(True, False, False),
         )
 
-    def test_the_kubernetes_only_section_is_rejected(self):
-        # A fresh k8s_only install cannot complete: Fulfillment still requires
-        # fabric_manager and the operator resolves the Fabric Manager first.
+    def test_the_kubernetes_only_section_applies_only_to_the_profile(self):
         self.assert_fails(
-            "global.networking.kubernetesOnly is not available yet",
+            "global.networking.kubernetesOnly applies only to the Kubernetes-only profile",
             networking(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "TCP", "port": 22}]}),
             services(True, False, False),
         )
@@ -338,6 +338,88 @@ class AddressPlanTest(RenderFailureCase):
         inp = step_input(render(self.plan(0.5, 0.25, 0.25)))
         self.assertEqual(inp["address_plan"], {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25})
         self.assertTrue(inp["address_plan_explicit"])
+
+
+def vmaas_only() -> dict:
+    """VMaaS alone: no service of the Kubernetes-only profile keeps a Fabric share."""
+    return services(True, False, False)
+
+
+class KubernetesOnlyProfileTest(RenderFailureCase):
+    """An empty fabricManager with k8sManager k8s_only selects the profile."""
+
+    @staticmethod
+    def profile(**values) -> dict:
+        # Build the values from fresh dicts: merge() shares the subdicts of its
+        # arguments, so a module-level constant would carry state between tests.
+        return merge(vmaas_only(), networking(fabricManager="", k8sManager="k8s_only"), networking(**values))
+
+    def test_registration_is_the_only_manager(self):
+        docs = render(self.profile())
+        registration = find(docs, "ConfigMap", "osac-network-k8s-manager-k8s-only")
+        self.assertEqual(registration["metadata"]["labels"]["osac.openshift.io/network-k8s-manager"], "true")
+        self.assertIs(registration["immutable"], True)
+        self.assertEqual(
+            registration["data"],
+            {
+                "name": "k8s_only",
+                "ansible_role": "osac.templates.k8s_only",
+                "fabric_manager_required": "false",
+                "egress_guard_required": "true",
+            },
+        )
+        names = {doc["metadata"]["name"] for doc in docs if doc["kind"] == "ConfigMap"}
+        self.assertNotIn("osac-network-k8s-manager-cudn-evpn", names)
+        self.assertNotIn("osac-network-fabric-manager-netris", names)
+        self.assertNotIn("osac-network-fabric-manager-agentless-net", names)
+        registrations = [
+            doc for doc in docs
+            if doc["kind"] == "ConfigMap" and (doc.get("data") or {}).get("name") == "k8s_only"
+        ]
+        self.assertEqual(len(registrations), 1)
+
+    def test_step_input_carries_the_vmaas_only_plan_and_the_default_pairs(self):
+        inp = step_input(render(self.profile()))
+        self.assertEqual(inp["fabric_manager"], "")
+        self.assertEqual(inp["k8s_manager"], "k8s_only")
+        self.assertEqual(inp["external_ip_protocol_ports"], [{"protocol": "TCP", "port": 22}])
+        self.assertEqual(inp["address_plan"], {"overlay": 1, "fabric": 0, "lb_vip": 0})
+        self.assertFalse(inp["address_plan_explicit"])
+
+    def test_explicit_pairs_reach_the_step(self):
+        inp = step_input(
+            render(self.profile(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "UDP", "port": 53}]}))
+        )
+        self.assertEqual(inp["external_ip_protocol_ports"], [{"protocol": "UDP", "port": 53}])
+
+    def test_bmaas_and_caas_are_rejected(self):
+        cases = [
+            (
+                services(True, True, False),
+                "the Kubernetes-only profile does not support BMaaS: set global.services.bmaas.enabled=false",
+            ),
+            (
+                services(True, False, True),
+                "the Kubernetes-only profile does not support CaaS: set global.services.caas.enabled=false",
+            ),
+        ]
+        for enabled, message in cases:
+            with self.subTest(message=message):
+                self.assert_fails(
+                    message, merge(enabled, networking(fabricManager="", k8sManager="k8s_only"))
+                )
+
+    def test_provisioning_must_stay_enabled(self):
+        self.assert_fails(
+            "the Kubernetes-only profile requires global.networking.provisioningEnabled=true",
+            self.profile(provisioningEnabled=False),
+        )
+
+    def test_cudn_evpn_needs_a_fabric_manager(self):
+        self.assert_fails(
+            "global.networking.fabricManager is required unless the installation is Kubernetes-only",
+            merge(vmaas_only(), networking(fabricManager="", k8sManager="cudn_evpn")),
+        )
 
 
 class DefaultsTest(RenderFailureCase):

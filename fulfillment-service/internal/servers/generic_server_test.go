@@ -1476,61 +1476,84 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(ordinaryResponse.GetItems()).To(HaveLen(1))
 	})
 
-	It("hides protected Secret attachments by ID and name while allowing ordinary references", func() {
-		for _, testCase := range []struct {
-			name string
-			ref  *privatev1.SecretReference
-		}{
-			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build()},
-			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build()},
-			{name: "descendant-ID", ref: privatev1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build()},
-			{name: "descendant-name", ref: privatev1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build()},
-			{name: "missing ID", ref: privatev1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build()},
-		} {
-			By(testCase.name)
-			var reference *publicv1.SecretReference
-			switch testCase.name {
-			case "ID", "missing ID":
-				reference = publicv1.SecretReference_builder{Id: testCase.ref.GetId()}.Build()
-			case "descendant-ID":
-				reference = publicv1.SecretReference_builder{
-					Id: testCase.ref.GetId(), Project: testCase.ref.GetProject(),
-				}.Build()
-			case "name", "descendant-name":
-				reference = publicv1.SecretReference_builder{Name: testCase.ref.GetName(), Project: testCase.ref.GetProject()}.Build()
-			}
+	Describe("public cluster-template Secret attachment validation", func() {
+		createPublicTemplate := func(name string, reference *publicv1.SecretReference) (bool, error) {
 			response, err := publicServer.Create(ctx, publicv1.ClusterTemplatesCreateRequest_builder{
 				Object: publicv1.ClusterTemplate_builder{
-					Id: "protected-secret-attachment-" + testCase.name,
+					Id: name,
 					Metadata: publicv1.Metadata_builder{
-						Name: "protected-secret-attachment-" + testCase.name,
+						Name: name,
 					}.Build(),
 					SpecDefaults: publicv1.ClusterTemplateSpecDefaults_builder{SshKey: reference}.Build(),
 				}.Build(),
 			}.Build())
-			Expect(err).To(HaveOccurred())
-			Expect(response).To(BeNil())
-			Expect(status.Code(err)).To(Equal(codes.NotFound))
-			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedID))
-			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedName))
-			if referenceID := testCase.ref.GetId(); referenceID != "" {
-				Expect(status.Convert(err).Message()).ToNot(ContainSubstring(referenceID))
-			}
-			if referenceName := testCase.ref.GetName(); referenceName != "" {
-				Expect(status.Convert(err).Message()).ToNot(ContainSubstring(referenceName))
-			}
+			return response == nil, err
 		}
 
-		ordinaryResponse := &privatev1.ClusterTemplatesCreateResponse{}
-		err := server.Create(withPublicAPIView(ctx), privatev1.ClusterTemplatesCreateRequest_builder{
-			Object: privatev1.ClusterTemplate_builder{
-				Id:           "ordinary-secret-attachment",
-				Metadata:     privatev1.Metadata_builder{Name: "ordinary-secret-attachment"}.Build(),
-				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: ordinaryRef}.Build(),
-			}.Build(),
-		}.Build(), &ordinaryResponse)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(ordinaryResponse.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(ordinaryID))
+		DescribeTable("hides protected targets like unknown targets",
+			func(caseName string, protectedReference, missingReference *publicv1.SecretReference) {
+				By("rejecting an attachment to the protected target")
+				protectedResponseIsNil, protectedErr := createPublicTemplate(
+					"protected-secret-attachment-"+caseName+"-protected", protectedReference,
+				)
+				Expect(protectedErr).To(HaveOccurred())
+				Expect(protectedResponseIsNil).To(BeTrue())
+				Expect(status.Code(protectedErr)).To(Equal(codes.NotFound))
+
+				By("rejecting the equivalent attachment to a missing target")
+				missingResponseIsNil, missingErr := createPublicTemplate(
+					"protected-secret-attachment-"+caseName+"-missing", missingReference,
+				)
+				Expect(missingErr).To(HaveOccurred())
+				Expect(missingResponseIsNil).To(BeTrue())
+				Expect(status.Code(missingErr)).To(Equal(codes.NotFound))
+
+				By("returning the same error without disclosing either reference")
+				protectedMessage := status.Convert(protectedErr).Message()
+				missingMessage := status.Convert(missingErr).Message()
+				Expect(protectedMessage).To(Equal(missingMessage))
+				for _, hiddenValue := range []string{
+					protectedID, protectedName,
+					protectedReference.GetId(), protectedReference.GetName(),
+					missingReference.GetId(), missingReference.GetName(),
+				} {
+					if hiddenValue == "" {
+						continue
+					}
+					Expect(protectedMessage).NotTo(ContainSubstring(hiddenValue))
+					Expect(missingMessage).NotTo(ContainSubstring(hiddenValue))
+				}
+			},
+			Entry("ID", "id",
+				publicv1.SecretReference_builder{Id: protectedID}.Build(),
+				publicv1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build(),
+			),
+			Entry("name", "name",
+				publicv1.SecretReference_builder{Name: protectedName, Project: "system"}.Build(),
+				publicv1.SecretReference_builder{Name: "missing-secret-attachment-name", Project: "system"}.Build(),
+			),
+			Entry("descendant ID", "descendant-id",
+				publicv1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build(),
+				publicv1.SecretReference_builder{Id: "missing-descendant-secret-attachment-id", Project: "system.workloads"}.Build(),
+			),
+			Entry("descendant name", "descendant-name",
+				publicv1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build(),
+				publicv1.SecretReference_builder{Name: "missing-descendant-secret-attachment-name", Project: "system.workloads"}.Build(),
+			),
+		)
+
+		It("allows ordinary reference attachments", func() {
+			ordinaryResponse := &privatev1.ClusterTemplatesCreateResponse{}
+			err := server.Create(withPublicAPIView(ctx), privatev1.ClusterTemplatesCreateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id:           "ordinary-secret-attachment",
+					Metadata:     privatev1.Metadata_builder{Name: "ordinary-secret-attachment"}.Build(),
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: ordinaryRef}.Build(),
+				}.Build(),
+			}.Build(), &ordinaryResponse)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ordinaryResponse.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(ordinaryID))
+		})
 	})
 
 	It("preserves a redacted protected reference and rejects changes to its target or project", func() {

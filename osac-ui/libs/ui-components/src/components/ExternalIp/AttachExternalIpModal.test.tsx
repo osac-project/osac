@@ -54,6 +54,11 @@ const renderModal = ({
     { apiFixtures: { externalIps }, transportOverrides },
   );
 
+const openExternalIpPicker = async (user: ReturnType<typeof renderModal>['user']) => {
+  const toggle = await screen.findByLabelText(/^External IP/);
+  await user.click(toggle);
+};
+
 describe('AttachExternalIpModal', () => {
   it('submits the selected unattached IP and closes after success', async () => {
     const onAttach = vi.fn().mockResolvedValue(undefined);
@@ -73,9 +78,10 @@ describe('AttachExternalIpModal', () => {
   it('lists only allocated unattached external IPs', async () => {
     const { user } = renderModal({ externalIps: [eligibleIp, attachedIp] });
 
-    await user.click(await screen.findByLabelText(/^External IP/));
-
-    expect(screen.getByRole('option', { name: 'edge-ip' })).toBeInTheDocument();
+    await openExternalIpPicker(user);
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'edge-ip' })).toBeInTheDocument();
+    });
     expect(screen.queryByRole('option', { name: 'in-use-ip' })).not.toBeInTheDocument();
   });
 

@@ -10,6 +10,7 @@ from tests.e2e.core.helpers import (
     _GRPCURL_NOT_FOUND_EXIT_CODE,
     assert_grpc_rejected,
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
     wait_for_deletion,
     wait_for_grpc_removal,
@@ -105,8 +106,7 @@ def test_compute_instance_explicit_boot_disk_tier(
         )
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
 
 def test_compute_instance_multiple_disks_different_tiers(
@@ -161,13 +161,15 @@ def test_compute_instance_multiple_disks_different_tiers(
         volume_ids = {volume["diskKey"]: volume["volumeId"] for volume in saved_volumes}
         assert set(volume_ids) == {"boot", "disk-1", "disk-2"}
         assert all(volume_ids.values()) and len(set(volume_ids.values())) == 3
-        assert cr["spec"]["diskVolumeIDs"] == volume_ids
 
         vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
         assert vm_namespace, f"ComputeInstance {ci_name} has no VM namespace"
         tenant_annotation = "osac.openshift.io/tenant"
-        tenant = cr.get("metadata", {}).get("annotations", {}).get(tenant_annotation)
+        project_annotation = "osac.openshift.io/project"
+        ci_annotations = cr.get("metadata", {}).get("annotations", {})
+        tenant = ci_annotations.get(tenant_annotation)
         assert tenant, f"ComputeInstance {ci_name} has no tenant annotation"
+        project = ci_annotations.get(project_annotation) or None
 
         vm = k8s_virt_client.get_json(resource="virtualmachine", name=ci_name, namespace=vm_namespace)
         vmi = k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=ci_name)
@@ -184,18 +186,17 @@ def test_compute_instance_multiple_disks_different_tiers(
         for key, dv_name in dv_names.items():
             volume = private_grpc.call(service=f"{PRIVATE_API}.Volumes/Get", data={"id": volume_ids[key]})["object"]
             assert volume["id"] == volume_ids[key]
+            assert volume["spec"]["computeInstance"]["id"] == uuid
 
             dv = k8s_virt_client.get_json(resource="datavolume", name=dv_name, namespace=vm_namespace)
-            assert dv["metadata"]["annotations"]["osac.openshift.io/storage-volume-id"] == volume_ids[key]
-            assert dv["metadata"]["annotations"].get(tenant_annotation) == tenant, (
-                f"DataVolume {dv_name} tenant annotation does not match {ci_name}"
-            )
+            dv_annotations = dv["metadata"]["annotations"]
+            assert dv_annotations[tenant_annotation] == tenant, f"DataVolume {dv_name} tenant annotation mismatch"
+            assert dv_annotations.get(project_annotation) == project, f"DataVolume {dv_name} project mismatch"
+            assert dv_annotations["osac.openshift.io/compute-instance-id"] == uuid
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
-    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
     for volume_id in volume_ids.values():
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             private_grpc.call(service=f"{PRIVATE_API}.Volumes/Get", data={"id": volume_id})
@@ -290,8 +291,7 @@ def test_compute_instance_tier_immutability(
         assert "immutable" in error_output or "invalid" in error_output, f"Expected immutability error, got: {output}"
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
 
 @pytest.mark.parametrize("storage_tier", [None, {"name": ""}])
@@ -447,7 +447,7 @@ def test_compute_instance_boot_disk_tier_from_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -541,7 +541,7 @@ def test_compute_instance_user_tier_overrides_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -625,7 +625,7 @@ def test_compute_instance_explicit_additional_disks_without_catalog_item_default
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -698,7 +698,7 @@ def test_compute_instance_additional_disks_from_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -771,7 +771,7 @@ def test_compute_instance_additional_disks_from_catalog_item_typed_name_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -847,7 +847,7 @@ def test_compute_instance_user_additional_disks_override_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -917,7 +917,7 @@ def test_compute_instance_empty_additional_disks_disables_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 

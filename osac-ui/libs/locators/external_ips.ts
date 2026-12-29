@@ -32,17 +32,13 @@ export const ExternalIpsPage = {
 
 export const ExternalIpCreatePage = {
   pageTitle: ['heading', { name: 'Create external IP', exact: true }],
-  generalStepTitle: ['heading', { name: 'General', exact: true }],
-  configurationStepTitle: ['heading', { name: 'Configuration', exact: true }],
-  reviewStepTitle: ['heading', { name: 'Review', exact: true }],
-  reviewDetails: ['[aria-label="Review"]'],
-  validationAlert: ['Fix the highlighted errors before continuing.'],
+  nameRequiredError: ['Name is required'],
+  poolRequiredError: ['An external IP pool is required'],
   submitError: ['Failed to create external IP'],
   name: id('metadata-name'),
   // The field id contains a dot, so a CSS id selector would read it as a class.
   project: ['[id="metadata.project"]'],
   pool: id('create-external-ip-pool'),
-  next: ['button', { name: 'Next', exact: true }],
   submit: ['button', { name: 'Create external IP', exact: true }],
 } as const satisfies Record<string, ExternalIpLocator>;
 
@@ -74,6 +70,5 @@ export const ExternalIpPoolCreatePage = {
   pageTitle: ['heading', { name: 'Create external IP pool', exact: true }],
   name: id('metadata-name'),
   cidr: id('external-ip-pool-cidr-0'),
-  next: ['button', { name: 'Next', exact: true }],
   submit: ['button', { name: 'Create', exact: true }],
 } as const satisfies Record<string, ExternalIpLocator>;

@@ -90,7 +90,8 @@ func renderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) erro
 	if err := renderMaaSConfig(writer, cluster); err != nil {
 		return err
 	}
-	if len(cluster.GetStatus().GetConditions()) == 0 && cluster.GetStatus().GetManagedClusterIdentity() == "" {
+	identity := cluster.GetStatus().GetMaasSpokeStatus().GetManagedCluster().GetIdentity()
+	if len(cluster.GetStatus().GetConditions()) == 0 && identity == "" {
 		if _, err := fmt.Fprintln(writer, "Status:  (not observed)"); err != nil {
 			return err
 		}
@@ -99,7 +100,7 @@ func renderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) erro
 	if _, err := fmt.Fprintln(writer, "\nStatus:"); err != nil {
 		return err
 	}
-	if identity := cluster.GetStatus().GetManagedClusterIdentity(); identity != "" {
+	if identity != "" {
 		if _, err := fmt.Fprintf(writer, "  ManagedCluster identity: %s\n", identity); err != nil {
 			return err
 		}

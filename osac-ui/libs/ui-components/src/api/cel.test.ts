@@ -28,6 +28,15 @@ describe('cel', () => {
     );
   });
 
+  it('checks whether a resource field is present', () => {
+    expect(cel<ExampleResource>((filter) => filter.has('metadata.name'))).toBe(
+      'has(this.metadata.name)',
+    );
+    expect(cel<ExampleResource>((filter) => filter.notHas('metadata.name'))).toBe(
+      '!has(this.metadata.name)',
+    );
+  });
+
   it('escapes string literals and converts fields to snake_case', () => {
     expect(cel<ExampleResource>((filter) => filter.field('metadata.name').contains('a"b\\c'))).toBe(
       'this.metadata.name.contains("a\\"b\\\\c")',

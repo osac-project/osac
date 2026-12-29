@@ -84,7 +84,7 @@ func newWorkloadClusterFeedbackReconciler(
 		Save: func(ctx context.Context, object *privatev1.WorkloadCluster) error {
 			_, err := client.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
 				Object: object, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-					"status.conditions", "status.managed_cluster_identity",
+					"status.conditions", "status.maas_spoke_status",
 				}},
 			}.Build())
 			// The WorkloadCluster database trigger enqueues the update for Fulfillment
@@ -129,19 +129,23 @@ func syncWorkloadClusterStatus(
 	if object.Name != remote.GetId() {
 		return nil
 	}
-	if len(object.Status.Conditions) == 0 && object.Status.ManagedClusterIdentity == "" {
+	identity := observedManagedClusterIdentity(object.Status)
+	if len(object.Status.Conditions) == 0 && identity == "" && object.Status.MaaSSpokeStatus == nil {
 		return nil
 	}
 	status := remote.GetStatus()
+	registeredIdentity := registeredManagedClusterIdentity(status)
+	currentDesiredObservation := object.Status.ObservedGeneration == object.Generation && workloadClusterMatchesRegistration(object, remote)
+	maasObservationAccepted := false
 	if len(object.Status.Conditions) > 0 {
 		conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
-		labelObserved := false
+		observedDesiredConditions := map[string]bool{}
 		for _, condition := range object.Status.Conditions {
-			if condition.Type == labelsReconciledCondition {
-				if object.Status.ObservedGeneration != object.Generation || !workloadClusterMatchesRegistration(object, remote) {
+			if condition.Type == labelsReconciledCondition || condition.Type == managedClusterReconciledCondition {
+				if !currentDesiredObservation {
 					continue
 				}
-				labelObserved = true
+				observedDesiredConditions[condition.Type] = true
 			}
 			converted := privatev1.WorkloadClusterCondition_builder{
 				Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
@@ -154,9 +158,12 @@ func syncWorkloadClusterStatus(
 			}
 			conditions = append(conditions, converted)
 		}
-		if !labelObserved {
+		for _, conditionType := range []string{labelsReconciledCondition, managedClusterReconciledCondition} {
+			if observedDesiredConditions[conditionType] {
+				continue
+			}
 			for _, stored := range status.GetConditions() {
-				if stored.GetType() == labelsReconciledCondition {
+				if stored.GetType() == conditionType {
 					conditions = append(conditions, stored)
 					break
 				}
@@ -164,8 +171,45 @@ func syncWorkloadClusterStatus(
 		}
 		status.SetConditions(conditions)
 	}
-	if object.Status.ManagedClusterIdentity != "" {
-		status.SetManagedClusterIdentity(object.Status.ManagedClusterIdentity)
+	if object.Status.MaaSSpokeStatus != nil {
+		if currentDesiredObservation {
+			if !maasSpokeReadFailed(object.Status) {
+				// The first observation may establish the identity pin. Once pinned,
+				// only an observation of that same ManagedCluster can replace its data.
+				if registeredIdentity == "" || identity == registeredIdentity {
+					spokeStatus := privateMaaSSpokeStatus(object.Status.MaaSSpokeStatus)
+					status.SetMaasSpokeStatus(spokeStatus)
+					maasObservationAccepted = true
+					if identity != "" && status.GetMaasSpokeStatus().GetManagedCluster().GetIdentity() == "" {
+						setRegisteredManagedClusterIdentity(status, identity)
+					}
+				}
+			}
+		}
+	}
+	if identity != "" && registeredIdentity == "" {
+		// A legacy identity is already pinned; a first nested pin must not inherit
+		// unbound observations from a different ManagedCluster.
+		if !maasObservationAccepted && legacyManagedClusterIdentity(object.Status) != identity {
+			status.SetMaasSpokeStatus(privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+				Identity: identity,
+			}.Build()}.Build())
+		}
+		setRegisteredManagedClusterIdentity(status, identity)
 	}
 	return nil
+}
+
+func maasSpokeReadFailed(status v1alpha1.WorkloadClusterStatus) bool {
+	for _, condition := range status.Conditions {
+		if condition.Type != managedClusterReconciledCondition {
+			continue
+		}
+		switch condition.Reason {
+		case managedClusterReadFailed, maasSpokeUnreachableReason, maasHubWatchUnavailableReason, maasHubUnreachableReason,
+			"ManagedClusterIdentityUnavailable", "ManagedClusterIdentityMismatch":
+			return true
+		}
+	}
+	return false
 }

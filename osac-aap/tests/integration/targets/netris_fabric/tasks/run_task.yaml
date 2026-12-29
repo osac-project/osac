@@ -33,7 +33,8 @@
 - name: "Run the generic playbook - {{ sft_label }}"
   ansible.builtin.command:
     argv:
-      - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../../common/run_network_provider_fixture.py"
       - -i
       - inventory/localhost.yml   # the AAP inventory: localhost with a local connection
       - "{{ nf_playbook | default('playbook_osac_network_task.yml') }}"

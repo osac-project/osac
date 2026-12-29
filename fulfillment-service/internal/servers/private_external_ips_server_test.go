@@ -1739,6 +1739,24 @@ var _ = Describe("Private external IPs server", func() {
 			Expect(poolResponse.GetObject().GetStatus().GetAvailable()).To(Equal(int64(95)))
 		})
 
+		It("attributes a helper pool-capacity update to its request actor", func() {
+			poolID := createReadyExternalIPPool(ctx, "actor-auto-pool", 100, 4)
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "pool-capacity-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+
+			Expect(UpdatePoolCapacity(actorContext, restrictedServer.externalIPPoolDao, poolID, 1)).To(Succeed())
+
+			var actor []byte
+			Expect(suiteTx.QueryRow(ctx, `
+				select actor from changes
+				where "table" = 'external_ip_pools' and op = 'UPDATE' and data->>'id' = $1
+				order by id desc limit 1
+			`, poolID).Scan(&actor)).To(Succeed())
+			Expect(actor).To(MatchJSON(`{"service_account":{"name":"pool-capacity-actor","tenant":"test-tenant"}}`))
+		})
+
 		It("still refuses a direct write of the shared ExternalIPPool", func() {
 			poolID := createReadyExternalIPPool(ctx, "restricted-direct-pool", 100, 4)
 			poolResponse, err := restrictedPoolDao.Get().SetId(poolID).Do(restrictedCtx)

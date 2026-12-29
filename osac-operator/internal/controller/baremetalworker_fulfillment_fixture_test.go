@@ -33,6 +33,8 @@ import (
 type workerFulfillmentStub struct {
 	mu              sync.Mutex
 	bmis            map[string]*privatev1.BareMetalInstance
+	computes        map[string]*privatev1.ComputeInstance
+	computeCalls    []string
 	hostMACs        map[string]string
 	clusterVersions map[string]*privatev1.ClusterVersion
 	clusters        map[string]*privatev1.Cluster
@@ -44,6 +46,7 @@ type workerFulfillmentStub struct {
 	pendingDeletion bool
 	listEmptyCalls  int
 	listErr         error
+	instanceTypeErr error
 	getErrors       map[string]error
 
 	createCalls            []*privatev1.BareMetalInstance
@@ -64,6 +67,7 @@ var _ baremetalworker.FulfillmentClient = (*workerFulfillmentStub)(nil)
 func newWorkerFulfillmentStub() *workerFulfillmentStub {
 	return &workerFulfillmentStub{
 		bmis:            map[string]*privatev1.BareMetalInstance{},
+		computes:        map[string]*privatev1.ComputeInstance{},
 		getErrors:       map[string]error{},
 		hostMACs:        map[string]string{},
 		clusterVersions: map[string]*privatev1.ClusterVersion{},
@@ -74,22 +78,50 @@ func newWorkerFulfillmentStub() *workerFulfillmentStub {
 	}
 }
 
-func (f *workerFulfillmentStub) CreateComputeInstance(
-	context.Context, *privatev1.ComputeInstance,
-) (*privatev1.ComputeInstance, error) {
+func (f *workerFulfillmentStub) CreateComputeInstance(_ context.Context, obj *privatev1.ComputeInstance) (*privatev1.ComputeInstance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.computeCalls = append(f.computeCalls, "Create:"+obj.GetMetadata().GetName())
 	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance Create")
 }
 
-func (f *workerFulfillmentStub) GetComputeInstance(context.Context, string) (*privatev1.ComputeInstance, error) {
-	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance Get")
+func (f *workerFulfillmentStub) GetComputeInstance(_ context.Context, id string) (*privatev1.ComputeInstance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.computeCalls = append(f.computeCalls, "Get:"+id)
+	instance := f.computes[id]
+	if instance == nil {
+		return nil, status.Error(codes.NotFound, "compute instance not found")
+	}
+	return proto.Clone(instance).(*privatev1.ComputeInstance), nil
 }
 
 func (f *workerFulfillmentStub) ListComputeInstances(context.Context, string) ([]*privatev1.ComputeInstance, error) {
-	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance List")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.computeCalls = append(f.computeCalls, "List")
+	result := make([]*privatev1.ComputeInstance, 0, len(f.computes))
+	for _, instance := range f.computes {
+		result = append(result, proto.Clone(instance).(*privatev1.ComputeInstance))
+	}
+	return result, nil
 }
 
-func (f *workerFulfillmentStub) DeleteComputeInstance(context.Context, string) error {
-	return status.Error(codes.Unimplemented, "unexpected ComputeInstance Delete")
+func (f *workerFulfillmentStub) DeleteComputeInstance(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.computeCalls = append(f.computeCalls, "Delete:"+id)
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	delete(f.computes, id)
+	return nil
+}
+
+func (f *workerFulfillmentStub) ComputeCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.computeCalls...)
 }
 
 func cloneBMI(b *privatev1.BareMetalInstance) *privatev1.BareMetalInstance {
@@ -356,6 +388,9 @@ func (f *workerFulfillmentStub) GetBareMetalInstanceType(
 	defer f.mu.Unlock()
 
 	f.getInstanceTypeCalls = append(f.getInstanceTypeCalls, id)
+	if f.instanceTypeErr != nil {
+		return nil, f.instanceTypeErr
+	}
 	it, ok := f.instanceTypes[id]
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "baremetalinstancetype %q not found", id)
@@ -434,6 +469,13 @@ func (f *workerFulfillmentStub) SetGetError(id string, err error) {
 	} else {
 		f.getErrors[id] = err
 	}
+}
+
+// SetInstanceTypeError makes instance-type lookups return err; nil clears it.
+func (f *workerFulfillmentStub) SetInstanceTypeError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.instanceTypeErr = err
 }
 
 // SetCreateError makes subsequent CreateBareMetalInstance calls return err (nil clears it).

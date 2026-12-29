@@ -37,6 +37,7 @@ export type WriteTarget = {
   name: string;
   /** For an update: the version the write was sent at, which a landed update moves on from. */
   version?: number;
+  initialStatus?: string;
   /** What the write sent (writeFields.ts), which a read-back must find to confirm it. */
   expected?: WriteFields;
   /** For a model: the clusters the write deploys it to, or removes it from. */
@@ -150,7 +151,21 @@ export const READY_MINUTES = 30;
 
 /** The info entry while the write is out: the form left before the backend answered. */
 export const pendingText = (t: WriteTarget): Text => {
+  if (t.subject === 'cluster')
+    return {
+      title: `Waiting for Fulfillment to confirm changes to cluster ${t.name}`,
+      actions: [viewCluster(t)],
+    };
   const s = subjects[t.subject];
+  if (t.origin === 'fulfillment' && t.subject === 'model') {
+    return { title: `Request sent for model ${t.name}`, message: 'Waiting for Fulfillment to confirm the operation.' };
+  }
+  if (t.origin === 'fulfillment' && t.subject === 'subscription') {
+    return {
+      title: t.op === 'delete' ? `Deleting subscription ${t.name}` : `Saving subscription ${t.name}`,
+      message: 'The public API has yet to confirm the result.',
+    };
+  }
   if (t.op === 'delete') {
     return { title: `Deleting ${s.object} ${t.name}`, message: "You'll be notified when it's deleted from Git." };
   }
@@ -165,6 +180,8 @@ export const pendingText = (t: WriteTarget): Text => {
  */
 const nextStep = (t: WriteTarget): string => {
   if (t.subject === 'model') {
+    if (t.origin === 'fulfillment' && t.op === 'create')
+      return `Check its status on Models as it deploys to ${clustersOf(t)}.`;
     if (t.op === 'create') return `It's being deployed to ${clustersOf(t)}. You'll be notified when it's ready.`;
     if (t.op === 'update') return `They're being rolled out to ${clustersOf(t)}.`;
     return `It's being removed from ${clustersOf(t)}.`;
@@ -177,6 +194,14 @@ const nextStep = (t: WriteTarget): string => {
 /** The write is confirmed: saved to Git (or deleted from it), on the fast path and the read-back alike. */
 export const succeededText = (t: WriteTarget): Text => {
   if (t.subject === 'cluster') return clusterSavedText(t);
+  if (t.origin === 'fulfillment' && t.subject === 'subscription') {
+    if (t.op === 'delete') return { title: `Deletion requested for subscription ${t.name}` };
+    return {
+      title: t.op === 'update' ? `Changes to subscription ${t.name} saved` : `Subscription ${t.name} saved`,
+      message: 'Check the subscription details for its status.',
+      actions: [viewAction(t)],
+    };
+  }
   const s = subjects[t.subject];
   const title =
     t.op === 'delete'
@@ -192,6 +217,7 @@ const unable = (t: WriteTarget) => `Unable to ${t.op === 'delete' ? 'delete' : '
 
 /** The backend refused the write after the form had left: its message, and the way back to the form. */
 export const failedText = (t: WriteTarget, message: string, draftId?: string): Text => {
+  if (t.subject === 'cluster') return { title: unable(t), message, actions: [viewCluster(t)] };
   const s = subjects[t.subject];
   if (t.op === 'create') {
     // The link reopens the form with what was submitted, when the tab kept it (draftId).
@@ -211,6 +237,7 @@ export const failedText = (t: WriteTarget, message: string, draftId?: string): T
 
 /** The backend answered every check, but the write never showed in Git. */
 export const notConfirmedText = (t: WriteTarget): Text => {
+  if (t.subject === 'cluster') return unconfirmedText(t);
   const s = subjects[t.subject];
   const after = `${READBACK_MINUTES} minutes after`;
   const message =
@@ -239,6 +266,12 @@ export const unknownCreatedNameText = (t: WriteTarget): Text => {
 
 /** The checks themselves failed until the end: nobody can say whether the write landed. */
 export const unconfirmedText = (t: WriteTarget): Text => {
+  if (t.subject === 'cluster')
+    return {
+      title: `Unable to confirm changes to cluster ${t.name}`,
+      message: 'The Fulfillment read did not confirm the requested labels. Verify the operation at Fulfillment.',
+      actions: [viewCluster(t)],
+    };
   const s = subjects[t.subject];
   const what =
     t.op === 'delete'
@@ -259,6 +292,13 @@ export const unconfirmedText = (t: WriteTarget): Text => {
  * outcome is unknown: a warning, with the object to check.
  */
 export const mismatchText = (t: WriteTarget): Text => {
+  if (t.subject === 'cluster')
+    return {
+      title: `Unable to confirm changes to cluster ${t.name}`,
+      message:
+        'Fulfillment returned a newer version with different desired labels. Verify the original operation before sending another update.',
+      actions: [viewCluster(t)],
+    };
   const s = subjects[t.subject];
   const message =
     t.op === 'create'
@@ -438,7 +478,10 @@ export const subscriptionUnconfirmedText = (t: WriteTarget): Text => ({
  */
 export const CLUSTER_MINUTES = 60;
 
-const viewCluster = (t: WriteTarget): NotificationLink => ({ title: 'View cluster', to: clusterPath(t.id) });
+export const viewCluster = (t: WriteTarget): NotificationLink => ({
+  title: 'View cluster',
+  to: `${clusterPath(t.id)}${t.origin === 'fulfillment' ? '?clusterSource=fulfillment' : ''}`,
+});
 
 const roleLabel = (role: ClusterRole) => clusterRoles.find((r) => r.value === role)?.label ?? role;
 
@@ -449,6 +492,12 @@ const roleLabel = (role: ClusterRole) => clusterRoles.find((r) => r.value === ro
  * changes nothing on the cluster.
  */
 export const clusterSavedText = (t: WriteTarget): Text => {
+  if (t.origin === 'fulfillment')
+    return {
+      title: `Changes to cluster ${t.name} accepted`,
+      message: 'Fulfillment saved the desired labels. The hub still needs to reconcile them.',
+      actions: [viewCluster(t)],
+    };
   if (t.op === 'remove') {
     return {
       title: `Cluster ${t.name} removed from AI grid`,

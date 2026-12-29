@@ -1,0 +1,22 @@
+---
+# Read what the role created or could have created.
+# Output: ope_objects, the objects; ope_state, their specs by UID, which is equal
+#         after a run that replaced and changed nothing.
+- name: Read the objects of every kind
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+  loop:
+    - {api: network.openperouter.io/v1alpha1, kind: L3VNI}
+    - {api: network.openperouter.io/v1alpha1, kind: L2VNI}
+    - {api: nmstate.io/v1, kind: NodeNetworkConfigurationPolicy}
+    - {api: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork}
+  loop_control: {label: "{{ item.kind }}"}
+  register: _ope_read
+
+- name: Keep them
+  vars:
+    _objects: "{{ _ope_read.results | map(attribute='resources') | flatten }}"
+  ansible.builtin.set_fact:
+    ope_objects: "{{ _objects }}"
+    ope_state: "{{ dict(_objects | map(attribute='metadata.uid') | zip(_objects | map(attribute='spec'))) }}"

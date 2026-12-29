@@ -15,9 +15,13 @@ import './cluster-details.css';
 
 interface ClusterDetailsSectionsProps {
   cluster: Cluster;
+  upgradeAdmissionStale?: boolean;
 }
 
-const ClusterDetailsSections = ({ cluster }: ClusterDetailsSectionsProps) => {
+const ClusterDetailsSections = ({
+  cluster,
+  upgradeAdmissionStale,
+}: ClusterDetailsSectionsProps) => {
   const { t } = useTranslation();
 
   return (
@@ -73,7 +77,10 @@ const ClusterDetailsSections = ({ cluster }: ClusterDetailsSectionsProps) => {
         </Stack>
         <Stack hasGutter className="cluster-details__rail pf-v6-u-min-width">
           <StackItem>
-            <ClusterConfigurationCard cluster={cluster} />
+            <ClusterConfigurationCard
+              cluster={cluster}
+              upgradeAdmissionStale={upgradeAdmissionStale}
+            />
           </StackItem>
           <StackItem>
             <ClusterNetworkingSection cluster={cluster} />

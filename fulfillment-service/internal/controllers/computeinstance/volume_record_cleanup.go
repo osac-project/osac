@@ -61,7 +61,7 @@ func (t *task) releaseFinalizerAfterVolumeCleanup(ctx context.Context, release f
 		if err != nil {
 			return t.retryVolumeCleanup(err)
 		}
-		if _, err := diskRegistrationsComplete(instance, prepared); err != nil {
+		if _, _, _, err := diskRegistrationProgress(instance, prepared); err != nil {
 			return t.retryVolumeCleanup(err)
 		}
 
@@ -100,7 +100,8 @@ func (t *task) reconcileVolumeRecordCleanup(
 	instance *privatev1.ComputeInstance,
 	release func(),
 ) error {
-	if _, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration()); err != nil {
+	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
+	if err != nil {
 		return t.retryVolumeCleanup(err)
 	}
 	volumesByKey, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
@@ -133,7 +134,15 @@ func (t *task) reconcileVolumeRecordCleanup(
 	if registrationPending {
 		return t.retryVolumeCleanup(errors.New("volume registration recovery is still pending"))
 	}
-	if len(volumesByKey) == 0 {
+	// The VM inventory also contains CSI Volume IDs. Only Fulfillment's
+	// persisted registration intents establish ownership for this cleanup.
+	var ownedVolumes []*privatev1.ComputeInstanceVolume
+	for _, volume := range instance.GetStatus().GetVolumes() {
+		if registrations[volume.GetDiskKey()] != nil {
+			ownedVolumes = append(ownedVolumes, volume)
+		}
+	}
+	if len(ownedVolumes) == 0 {
 		release()
 		return nil
 	}
@@ -144,18 +153,12 @@ func (t *task) reconcileVolumeRecordCleanup(
 		return t.retryVolumeCleanup(errors.New("ComputeInstance tenant is required for Volume cleanup"))
 	}
 
-	seenIDs := make(map[string]struct{}, len(volumesByKey))
 	pending := false
-	for _, storedVolume := range instance.GetStatus().GetVolumes() {
+	for _, storedVolume := range ownedVolumes {
 		volumeID := storedVolume.GetVolumeId()
 		if volumeID == "" {
 			return t.retryVolumeCleanup(fmt.Errorf("disk %q has an empty persisted Volume ID", storedVolume.GetDiskKey()))
 		}
-		if _, duplicate := seenIDs[volumeID]; duplicate {
-			return t.retryVolumeCleanup(fmt.Errorf("volume ID %q is recorded for more than one disk", volumeID))
-		}
-		seenIDs[volumeID] = struct{}{}
-
 		stillPresent, cleanupErr := t.deleteAndConfirmVolumeRecord(ctx, instance, storedVolume.GetDiskKey(), volumeID)
 		if cleanupErr != nil {
 			return t.retryVolumeCleanup(cleanupErr)

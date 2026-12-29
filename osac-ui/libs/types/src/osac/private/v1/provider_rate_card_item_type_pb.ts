@@ -34,7 +34,8 @@ export const file_osac_private_v1_provider_rate_card_item_type: GenFile = /*@__P
  */
 export type ProviderRateCardItemResourceCondition = Message<"osac.private.v1.ProviderRateCardItemResourceCondition"> & {
   /**
-   * Metered dimension name, using the same names as CatalogPricingInputs (for example `instance_type`).
+   * Provider condition dimension name. OSAC compares it verbatim with catalog dimension names (for example
+   * `instance_type`).
    *
    * @generated from field: string dimension = 1;
    */
@@ -97,7 +98,7 @@ export const ProviderRateCardItemRateSchema: GenMessage<ProviderRateCardItemRate
  */
 export type ProviderRateCardItem = Message<"osac.private.v1.ProviderRateCardItem"> & {
   /**
-   * OSAC service this provider rule prices, such as `compute_instance`.
+   * Provider service name as configured in the billing provider. It may not be an OSAC service name.
    *
    * @generated from field: string service = 1;
    */
@@ -134,9 +135,8 @@ export type ProviderRateCardItem = Message<"osac.private.v1.ProviderRateCardItem
   catalogItemMatches: string[];
 
   /**
-   * Metered dimension this rate prices, using the same names as CatalogPricingInputs and
-   * resource_conditions[].dimension (for example `instance_type`). Always set: items whose priced attribute has no
-   * OSAC name are never listed.
+   * Provider attribute name of the dimension this rate prices. It may not exist in the OSAC catalog. Always set;
+   * rows whose priced attribute has no provider name are not listed.
    *
    * @generated from field: string dimension = 6;
    */

@@ -308,6 +308,18 @@ func (c *observer) expectRegistered(ctx context.Context, g Gomega, run *ownedRun
 	run.VMs[index].VolumeID = id
 }
 
+// expectRunning requires the VM to report the Running state through the same
+// public API a tenant uses. Volume registration resuming is only half of the
+// recovery: the released VM must also finish provisioning, so a hold that
+// leaves the instance short of Running fails the scenario. Call it inside an
+// Eventually; VM startup takes minutes, not seconds.
+func (c *observer) expectRunning(ctx context.Context, g Gomega, run *ownedRun, index int) {
+	instance := c.getVM(ctx, g, run, index)
+	g.Expect(instance.GetStatus().GetState()).
+		To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING),
+			"released VM must finish provisioning and report Running")
+}
+
 func (c *observer) cleanupVM(ctx context.Context, run *ownedRun, index int, journal string) {
 	GinkgoHelper()
 	vm := &run.VMs[index]

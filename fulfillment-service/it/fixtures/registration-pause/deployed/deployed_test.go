@@ -131,9 +131,18 @@ var _ = DescribeTable("real public registration hold", Serial, Label("registrati
 			client.expectRegistered(ctx, g, run, 0, config)
 			client.expectRegistered(ctx, g, run, 1, config)
 		}, 10*time.Second, time.Second).Should(Succeed())
+		By("continuing to Running after the hold is gone")
+		// Registration resuming does not prove the VM is usable: wait for both
+		// the released and the control VM to finish provisioning. The control
+		// VM was never held, so a Running failure here points at provisioning
+		// itself, not at the hold.
+		Eventually(func(g Gomega) {
+			client.expectRunning(ctx, g, run, 0)
+			client.expectRunning(ctx, g, run, 1)
+		}, 10*time.Minute, 15*time.Second).Should(Succeed())
 		Expect(writeCheckpoint(journal, run)).To(Succeed())
-		AddReportEntry("recovery", map[string]any{"runID": runID, "vmID": run.VMs[0].ID, "bootVolumeID": run.VMs[0].VolumeID, "exactlyOneVolume": true, "expired": expire})
+		AddReportEntry("recovery", map[string]any{"runID": runID, "vmID": run.VMs[0].ID, "bootVolumeID": run.VMs[0].VolumeID, "exactlyOneVolume": true, "expired": expire, "reachedRunning": true})
 	},
-	Entry("explicit release resumes once", false, SpecTimeout(12*time.Minute)),
-	Entry("absolute expiry resumes once", true, SpecTimeout(12*time.Minute)),
+	Entry("explicit release resumes once", false, SpecTimeout(25*time.Minute)),
+	Entry("absolute expiry resumes once", true, SpecTimeout(25*time.Minute)),
 )

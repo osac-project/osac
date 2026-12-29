@@ -91,5 +91,6 @@ public API. Do not remove fixture objects until all attempted VMs and their
 Volumes are absent. Never force finalizers, status, disk IDs or shared storage.
 
 The scenarios prove registration pending, explicit release, independent absolute
-expiry, unaffected control registration, stable single-Volume recovery and
-normal teardown. They do not assert full guest readiness or browser rendering.
+expiry, unaffected control registration, stable single-Volume recovery, the
+released VM continuing to its Running state, and normal teardown. They do not
+assert full guest readiness (console or SSH) or browser rendering.

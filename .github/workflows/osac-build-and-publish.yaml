@@ -141,8 +141,8 @@ jobs:
     outputs:
       temp-branch: ${{ steps.push.outputs.branch }}
       nightly-suffix: ${{ steps.versions.outputs.nightly-suffix }}
-      component-versions: ${{ steps.versions.outputs.component-versions }}
-      components-needing-build: ${{ steps.versions.outputs.components-needing-build }}
+      component-versions: ${{ steps.umbrella-version.outputs.component-versions }}
+      components-needing-build: ${{ steps.umbrella-version.outputs.components-needing-build }}
       components-to-tag: ${{ steps.versions.outputs.components-to-tag }}
       version: ${{ steps.umbrella-version.outputs.version }}
       base-version: ${{ steps.umbrella-version.outputs.base-version }}
@@ -387,6 +387,8 @@ jobs:
         RELEASE_LINE: ${{ steps.versions.outputs.release-line }}
         MODE: ${{ inputs.mode }}
         RELEASE_VERSION: ${{ inputs.release_version }}
+        COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
+        COMPONENTS_NEEDING_BUILD: ${{ steps.versions.outputs.components-needing-build }}
       run: |
         set -euo pipefail
         source ./scripts/lib.sh
@@ -408,6 +410,17 @@ jobs:
 
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
         echo "base-version=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
+
+        # The conformance suite image is not a component: it always builds
+        # and follows this umbrella version, with no independent component
+        # version or release tag. Recording it in the same plan the matrices
+        # consume removes every conformance-specific version decision from
+        # the build and promote jobs.
+        versions_json=$(jq -c --arg v "${VERSION}" '. + {conformance: $v}' <<<"${COMPONENT_VERSIONS}")
+        build_json=$(jq -c '. + ["conformance"]' <<<"${COMPONENTS_NEEDING_BUILD}")
+        echo "component-versions=${versions_json}" >> "$GITHUB_OUTPUT"
+        echo "components-needing-build=${build_json}" >> "$GITHUB_OUTPUT"
+
         echo "Version: ${VERSION} (base: ${BASE_VERSION})"
 
     # Surface the resolved versions in the run's own job summary as soon as
@@ -420,7 +433,7 @@ jobs:
       env:
         MODE: ${{ inputs.mode }}
         RELEASE_VERSION: ${{ inputs.release_version }}
-        COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
+        COMPONENT_VERSIONS: ${{ steps.umbrella-version.outputs.component-versions }}
       run: |
         set -euo pipefail
 
@@ -755,14 +768,15 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-ui
-          # Not a component: it tracks the umbrella release version and
-          # always builds. Its Makefile smoke-tests the image before push.
+          # Not a component: prepare's version plan always builds it for the
+          # umbrella release version. Its Makefile smoke-tests before push.
           - name: conformance
             component: conformance
             dir: tests/conformance
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-conformance
+            version_arg: true
     steps:
     - name: Checkout temporary branch
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -811,16 +825,8 @@ jobs:
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
         COMPONENTS_NEEDING_BUILD: ${{ needs.prepare.outputs.components-needing-build }}
-        OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
       run: |
         set -euo pipefail
-        if [[ "${{ matrix.component }}" == "conformance" ]]; then
-          # Not a component: it always builds and tracks the umbrella
-          # release version, so there is nothing to resolve or pin.
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-          echo "version=${OSAC_RELEASE}" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
         VERSION=$(jq -r --arg k "${{ matrix.component }}" '.[$k] // empty' <<<"${COMPONENT_VERSIONS}")
         if [[ -z "${VERSION}" ]]; then
           echo "::notice::No resolved version for ${{ matrix.component }} -- skipping build"
@@ -856,25 +862,26 @@ jobs:
         if [[ "${{ matrix.version_arg }}" == "true" ]]; then
           BUILD_ARGS+=("VERSION=${VERSION}")
         fi
-        if [[ "${{ matrix.component }}" == "conformance" ]]; then
-          BUILD_ARGS+=("OSAC_RELEASE=${VERSION}")
-        fi
         make -C "${{ matrix.dir }}" "${{ matrix.target }}" "${BUILD_ARGS[@]}"
         make -C "${{ matrix.dir }}" "${{ matrix.push_target }}" "${BUILD_ARGS[@]}"
         echo "image-ref=${IMG_REF}" >> "$GITHUB_OUTPUT"
 
-    - name: Verify anonymous conformance image pull
-      if: matrix.component == 'conformance' && steps.resolve.outputs.skip != 'true'
-      env:
-        IMAGE_REF: ${{ steps.build.outputs.image-ref }}
+    # A Makefile that captures its pushed digest (image.digest) publishes a
+    # new GHCR package that starts private; prove it is anonymously pullable
+    # before anything else promotes or publishes.
+    - name: Verify anonymous image pull
+      if: steps.resolve.outputs.skip != 'true'
       run: |
         set -euo pipefail
-        digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_REF}")
+        if [[ ! -f "${{ matrix.dir }}/image.digest" ]]; then
+          exit 0
+        fi
+        digest=$(<"${{ matrix.dir }}/image.digest")
         pull_dir=$(mktemp -d)
         trap 'rm -rf -- "$pull_dir"' EXIT
         if ! skopeo copy --src-no-creds --preserve-digests \
           "docker://${{ matrix.image }}@${digest}" "dir:${pull_dir}"; then
-          echo "::error::Anonymous conformance image pull failed. See the conformance package bootstrap in docs/RELEASING.md." >&2
+          echo "::error::Anonymous image pull failed. See the conformance package bootstrap in docs/RELEASING.md." >&2
           exit 1
         fi
 
@@ -886,8 +893,23 @@ jobs:
       if: steps.resolve.outputs.skip != 'true'
       run: |
         set -euo pipefail
-        digest=$(skopeo inspect "docker://${{ steps.build.outputs.image-ref }}" | jq -r '.Digest')
+        if [[ -f "${{ matrix.dir }}/image.digest" ]]; then
+          digest=$(<"${{ matrix.dir }}/image.digest")
+        else
+          digest=$(skopeo inspect "docker://${{ steps.build.outputs.image-ref }}" | jq -r '.Digest')
+        fi
         cosign sign --yes "${{ matrix.image }}@${digest}"
+
+    # Hand this row's captured digest to promote-and-publish's row of the
+    # same name; rows without one produce no artifact.
+    - name: Upload image digest
+      if: steps.resolve.outputs.skip != 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: image-digest-${{ matrix.component }}
+        path: ${{ matrix.dir }}/image.digest
+        retention-days: 1
+        if-no-files-found: ignore
 
   # -------------------------------------------------------------------
   # Code quality — unit tests, integration tests, and CodeQL SAST
@@ -1131,21 +1153,14 @@ jobs:
     # Mirrors build's own "Resolve component version" step -- a component
     # with no resolved version, or one this run is pinning (release mode,
     # already published, no rebuild needed), has nothing to promote or
-    # package here. The conformance row is not a component: it always
-    # promotes and tracks the umbrella release version.
+    # package here.
     - name: Skip if pinned this run
       id: check
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
         COMPONENTS_NEEDING_BUILD: ${{ needs.prepare.outputs.components-needing-build }}
-        OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
       run: |
         set -euo pipefail
-        if [[ "${{ matrix.component }}" == "conformance" ]]; then
-          echo "needs-build=true" >> "$GITHUB_OUTPUT"
-          echo "version=${OSAC_RELEASE}" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
         VERSION=$(jq -r --arg k "${{ matrix.component }}" '.[$k] // empty' <<<"${COMPONENT_VERSIONS}")
         if [[ -z "${VERSION}" ]]; then
           echo "::notice::No resolved version for ${{ matrix.component }} -- nothing to promote or publish"
@@ -1196,8 +1211,15 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
 
+    - name: Download captured image digest
+      if: matrix.component == 'conformance'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      with:
+        name: image-digest-conformance
+        path: conformance-digest
+
     - name: Promote image(s) to final version
-      if: steps.check.outputs.needs-build == 'true' && matrix.publish_charts
+      if: steps.check.outputs.needs-build == 'true'
       env:
         SUB_VERSION: ${{ steps.check.outputs.version }}
       run: |
@@ -1208,6 +1230,8 @@ jobs:
 
         # osac-metering fans out to 3 independently-built images; every
         # other component builds exactly one. Mirrors build's own matrix.
+        # The conformance suite image promotes by its captured digest below
+        # instead of by the shared sha tag.
         case "${{ matrix.component }}" in
           osac-operator) IMAGES=(ghcr.io/osac-project/osac-operator) ;;
           fulfillment-service) IMAGES=(ghcr.io/osac-project/fulfillment-service) ;;
@@ -1218,6 +1242,7 @@ jobs:
           # osac-ui uses the same bare SemVer target as every other component.
           # Historical v* tags came from the archived standalone publish job.
           osac-ui) IMAGES=(ghcr.io/osac-project/osac-ui) ;;
+          conformance) IMAGES=() ;;
         esac
 
         echo "Promoting ${{ matrix.component }} image(s) sha-${MAIN_SHORT_SHA} -> ${SUB_VERSION}..."
@@ -1225,66 +1250,19 @@ jobs:
           retag_component_image "${IMAGE_REPO}" "${MAIN_SHORT_SHA}" "${SUB_VERSION}"
         done
 
-        # Stamps this component's OWN sub-chart values.yaml to the final
-        # version (needed below, before packaging) -- also touches the
-        # umbrella's values.yaml, but that edit only exists in this row's
-        # own ephemeral checkout and is thrown away when the job ends;
-        # publish-umbrella re-stamps the umbrella's copy for real, for
-        # every component at once, in its own single checkout.
-        stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
-
-
-    # The conformance row promotes the sha-<short> tag built by build's own
-    # conformance matrix row, like every component. A full retry rebuilds a
-    # different digest, so an existing release tag is reused only when this
-    # reusable workflow signed its digest from the same source commit; the
-    # tag is never moved, and anything else is a conflict.
-    - name: Promote conformance image to final version
-      if: matrix.component == 'conformance'
-      env:
-        VERSION: ${{ steps.check.outputs.version }}
-      run: |
-        set -euo pipefail
-        IMAGE_REPO="ghcr.io/osac-project/osac-conformance"
-        PROVISIONAL_TAG="sha-${GITHUB_SHA:0:7}"
-        DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_REPO}:${PROVISIONAL_TAG}")
-        FINAL_REF="${IMAGE_REPO}:${VERSION}"
-        # A successful tag listing establishes absence without treating registry errors as missing tags.
-        TAG_EXISTS=$(skopeo list-tags "docker://${IMAGE_REPO}" | jq -er --arg version "${VERSION}" '
-          .Tags | if type == "array" then (index($version) != null | tostring)
-          else error("registry response is missing the tag list") end')
-        RELEASE_DIGEST="${DIGEST}"
-        if [[ "${TAG_EXISTS}" == false ]]; then
-          skopeo copy --all --preserve-digests \
-            "docker://${IMAGE_REPO}@${DIGEST}" \
-            "docker://${FINAL_REF}"
-        else
-          EXISTING_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
-          if [[ "${EXISTING_DIGEST}" != "${DIGEST}" ]]; then
-            SIGNING_IDENTITY="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/osac-build-and-publish.yaml@${GITHUB_REF}"
-            if ! cosign verify \
-                --certificate-identity "${SIGNING_IDENTITY}" \
-                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-                --certificate-github-workflow-sha "${GITHUB_SHA:?missing release source commit}" \
-                "${IMAGE_REPO}@${EXISTING_DIGEST}" >/dev/null 2>&1; then
-              echo "::error::${FINAL_REF} resolves to ${EXISTING_DIGEST}, which this workflow did not sign from this source commit (current build: ${DIGEST})" >&2
-              exit 1
-            fi
-            echo "Reusing signed digest ${EXISTING_DIGEST} from the existing ${VERSION} tag" >> "$GITHUB_STEP_SUMMARY"
-            RELEASE_DIGEST="${EXISTING_DIGEST}"
-          fi
+        # A row that captured its pushed digest promotes that exact digest,
+        # so a concurrent release from the same commit cannot promote this
+        # version's tag onto its image. A full retry rebuilds a different
+        # digest; promote_signed_image then reuses the original signed one
+        # without moving the tag.
+        if [[ -f conformance-digest/image.digest ]]; then
+          promote_signed_image \
+            "ghcr.io/osac-project/osac-conformance" \
+            "$(cat conformance-digest/image.digest)" \
+            "${SUB_VERSION}" \
+            "${GITHUB_SHA}" \
+            "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/osac-build-and-publish.yaml@${GITHUB_REF}"
         fi
-        FINAL_DIGEST=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://${FINAL_REF}")
-        if [[ "${FINAL_DIGEST}" != "${RELEASE_DIGEST}" ]]; then
-          echo "::error::${FINAL_REF} resolves to ${FINAL_DIGEST}, expected ${RELEASE_DIGEST}" >&2
-          exit 1
-        fi
-        {
-          echo "### Conformance image"
-          echo ""
-          echo "- Reference: \`${FINAL_REF}\`"
-          echo "- Digest: \`${RELEASE_DIGEST}\`"
-        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Package, push, and sign chart(s)
       if: steps.check.outputs.needs-build == 'true' && matrix.publish_charts
@@ -1294,6 +1272,14 @@ jobs:
         set -euo pipefail
         # Repo root (not osac-installer/) — sub-charts live under component directories.
         source osac-installer/scripts/nightly-charts.sh
+
+        # Stamps this component's OWN sub-chart values.yaml to the final
+        # version (needed below, before packaging) -- also touches the
+        # umbrella's values.yaml, but that edit only exists in this row's
+        # own ephemeral checkout and is thrown away when the job ends;
+        # publish-umbrella re-stamps the umbrella's copy for real, for
+        # every component at once, in its own single checkout.
+        stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
 
         mkdir -p ./packaged-charts
         : > chart-source.txt

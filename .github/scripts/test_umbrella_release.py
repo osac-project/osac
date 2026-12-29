@@ -111,14 +111,7 @@ class PinDigestTests(unittest.TestCase):
 
 
 class ConformancePromotionTests(unittest.TestCase):
-    def test_promotion_lifecycle(self) -> None:
-        workflow = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
-        steps = workflow["jobs"]["promote-and-publish"]["steps"]
-        promote = next(
-            step["run"]
-            for step in steps
-            if step.get("name") == "Promote conformance image to final version"
-        )
+    def test_promote_signed_image_lifecycle(self) -> None:
         new_digest = "sha256:" + "b" * 64
         reused_digest = "sha256:" + "a" * 64
         signed_sha = "1" * 40
@@ -127,11 +120,7 @@ class ConformancePromotionTests(unittest.TestCase):
 skopeo() {{
     case "$1" in
         list-tags) printf '%s\n' "$TAGS_JSON" ;;
-        inspect)
-            case "$*" in
-                *":${{VERSION}}") echo "$TAG_DIGEST" ;;
-                *) echo "$NEW_DIGEST" ;;
-            esac ;;
+        inspect) echo "$TAG_DIGEST" ;;
         copy) echo copy >> operations; return 0 ;;
         *) echo "$1" >> unexpected-operations; return 1 ;;
     esac
@@ -151,34 +140,32 @@ cosign() {{
     done
     [[ "$1" == "ghcr.io/osac-project/osac-conformance@${{TAG_DIGEST}}" ]]
 }}
+source "{ROOT}/osac-installer/scripts/nightly-charts.sh"
+promote_signed_image \
+    "ghcr.io/osac-project/osac-conformance" "$NEW_DIGEST" "{VERSION}" \
+    "$SOURCE_SHA" "$EXPECTED_IDENTITY"
 """
         scenarios = (
-            # label, tag list, release-tag digest, source sha, ok, operations, summary digest
-            ("absent tag copies the provisional digest", "[]", new_digest, signed_sha, 0, ["copy"], new_digest),
-            ("same digest is a no-op", f'["{VERSION}"]', new_digest, signed_sha, 0, [], new_digest),
-            ("different signed digest is reused", f'["{VERSION}"]', reused_digest, signed_sha, 0, ["verify"], reused_digest),
-            ("digest signed from another source is rejected", f'["{VERSION}"]', reused_digest, "2" * 40, 1, ["verify"], None),
-            ("missing source commit is rejected", f'["{VERSION}"]', reused_digest, "", 1, [], None),
+            # label, tag list, release-tag digest, source sha, ok, operations
+            ("absent tag copies the captured digest", "[]", new_digest, signed_sha, 0, ["copy"]),
+            ("same digest is a no-op", f'["{VERSION}"]', new_digest, signed_sha, 0, []),
+            ("different signed digest is reused", f'["{VERSION}"]', reused_digest, signed_sha, 0, ["verify"]),
+            ("digest signed from another source is rejected", f'["{VERSION}"]', reused_digest, "2" * 40, 1, ["verify"]),
+            ("missing source commit is rejected", f'["{VERSION}"]', reused_digest, "", 1, []),
+            ("malformed digest is rejected", f'["{VERSION}"]', reused_digest, signed_sha, 1, []),
         )
-        for label, tags_json, tag_digest, source_sha, expected_rc, expected_ops, expected_digest in scenarios:
+        for label, tags_json, tag_digest, source_sha, expected_rc, expected_ops in scenarios:
             with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
-                summary = Path(tmp) / "summary"
                 result = subprocess.run(
-                    ["bash", "-c", mocks + promote],
+                    ["bash", "-c", mocks],
                     cwd=tmp,
                     env={
-                        "VERSION": VERSION,
                         "TAGS_JSON": '{{"Tags":{}}}'.format(tags_json),
                         "TAG_DIGEST": tag_digest,
-                        "NEW_DIGEST": new_digest,
-                        "GITHUB_REPOSITORY": REPO,
-                        "GITHUB_REF": "refs/heads/main",
-                        "GITHUB_SHA": source_sha,
-                        "GITHUB_RUN_ID": "1",
+                        "NEW_DIGEST": "not-a-digest" if "malformed" in label else new_digest,
+                        "SOURCE_SHA": source_sha,
                         "EXPECTED_IDENTITY": identity,
                         "SIGNED_SHA": signed_sha,
-                        "GITHUB_OUTPUT": str(Path(tmp) / "unused-output"),
-                        "GITHUB_STEP_SUMMARY": str(summary),
                     },
                     capture_output=True,
                     text=True,
@@ -190,9 +177,24 @@ cosign() {{
                 self.assertCountEqual(actual_ops, expected_ops)
                 if expected_rc == 0:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(expected_digest, summary.read_text())
                 else:
                     self.assertNotEqual(result.returncode, 0)
+
+    def test_workflow_wires_the_captured_digest(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
+        promote_steps = workflow["jobs"]["promote-and-publish"]["steps"]
+        promote = next(step["run"] for step in promote_steps if step.get("name") == "Promote image(s) to final version")
+        self.assertIn("promote_signed_image", promote)
+        self.assertIn("conformance-digest/image.digest", promote)
+        download = next(step for step in promote_steps if step.get("name") == "Download captured image digest")
+        self.assertEqual(download["if"], "matrix.component == 'conformance'")
+        self.assertEqual(download["with"]["name"], "image-digest-conformance")
+        build_steps = workflow["jobs"]["build"]["steps"]
+        sign = next(step["run"] for step in build_steps if step.get("name") == "Sign image with cosign")
+        self.assertIn("image.digest", sign)
+        makefile = (ROOT / "tests/conformance/Makefile").read_text()
+        self.assertIn("--build-arg OSAC_RELEASE=$(VERSION)", makefile)
+        self.assertIn("--digestfile image.digest", makefile)
 
 
 class CommandLineTests(unittest.TestCase):

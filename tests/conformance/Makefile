@@ -3,19 +3,19 @@
 # .github/workflows/osac-build-and-publish.yaml's build matrix.
 
 IMG ?=
-OSAC_RELEASE ?=
+VERSION ?=
 
 .PHONY: image-build image-push
 
 image-build:
-	test -n "$(OSAC_RELEASE)"
+	test -n "$(VERSION)"
 	test -n "$(IMG)"
-	podman build --build-arg OSAC_RELEASE=$(OSAC_RELEASE) -f Containerfile -t $(IMG) ../..
+	podman build --build-arg OSAC_RELEASE=$(VERSION) -f Containerfile -t $(IMG) ../..
 	podman run --rm --pull=never --network=none $(IMG) --help
 	podman run --rm --pull=never --network=none --entrypoint ip $(IMG) -V
 	podman run --rm --pull=never --network=none --entrypoint ssh $(IMG) -V
 	podman run --rm --pull=never --network=none --entrypoint /bin/sh $(IMG) -ec 'touch /results/.smoke'
-	podman image inspect --format '{{index .Config.Labels "org.osac.conformance.release"}}' $(IMG) | grep -Fx "$(OSAC_RELEASE)"
+	podman image inspect --format '{{index .Config.Labels "org.osac.conformance.release"}}' $(IMG) | grep -Fx "$(VERSION)"
 
 image-push:
-	podman push $(IMG)
+	podman push --digestfile image.digest $(IMG)

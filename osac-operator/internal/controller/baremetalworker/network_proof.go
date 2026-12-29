@@ -2,7 +2,6 @@ package baremetalworker
 
 import (
 	"context"
-	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -14,8 +13,8 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
-// workerBindingStatus reports backend readiness for Agent binding. When ready,
-// a nil lease permits binding without a network-address comparison.
+// workerBindingStatus describes prerequisite readiness and an optional
+// network lease.
 type workerBindingStatus struct {
 	prerequisitesReady bool
 	lease              *workerNetworkLease
@@ -26,7 +25,7 @@ func (s workerBindingStatus) readyForAgent(agent *unstructured.Unstructured) boo
 		(s.lease == nil || agentMatchesWorkerLease(agent, s.lease.macAddress, s.lease.ipAddress))
 }
 
-// workerNetworkLease is the tenant-interface MAC/IP pair an Agent must report.
+// workerNetworkLease is the expected MAC and IPv4 address of a worker interface.
 type workerNetworkLease struct {
 	macAddress string
 	ipAddress  string
@@ -40,22 +39,14 @@ func (r *Reconciler) observeWorkerRegistration(
 	if o == nil || o.instances[w.Kind] == nil {
 		return time.Time{}, nil
 	}
-	instance, err := o.instances[w.Kind].getInstance(ctx, w.Instance.ID)
-	if err != nil || instance == nil {
-		return time.Time{}, err
-	}
-	switch instance := instance.(type) {
-	case bareMetalInstance:
-		return bareMetalRegistrationReadyAt(instance.BareMetalInstance, r.NetworkingProvisioningEnabled), nil
-	default:
-		return time.Time{}, fmt.Errorf("networking for worker kind %q is not implemented", w.Kind)
-	}
+	facts, err := o.instances[w.Kind].facts(ctx, w.Instance.ID)
+	return facts.registrationReadyAt, err
 }
 
-// observeWorkerBinding checks backend-specific prerequisites for binding a
-// matched Agent. Missing instance observations leave binding pending.
+// observeWorkerBinding checks prerequisites for binding a matched Agent.
+// Missing instance observations leave binding pending.
 func (r *Reconciler) observeWorkerBinding(
-	ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus,
+	ctx context.Context, w v1alpha1.WorkerStatus,
 	agent *unstructured.Unstructured, o *workerObservation,
 ) (workerBindingStatus, error) {
 	if o == nil || o.instances[w.Kind] == nil {
@@ -66,16 +57,10 @@ func (r *Reconciler) observeWorkerBinding(
 	if err != nil || instance == nil {
 		return workerBindingStatus{}, err
 	}
-	switch instance := instance.(type) {
-	case bareMetalInstance:
-		return r.observeBareMetalWorkerBinding(ctx, co, agent, instance.BareMetalInstance,
-			observed.networkAttachmentsByID[w.Instance.ID])
-	default:
-		return workerBindingStatus{}, fmt.Errorf("networking for worker kind %q is not implemented", w.Kind)
-	}
+	return observed.observer.CheckBinding(ctx, instance, agent)
 }
 
-// readFreshWorkerBinding refreshes backend prerequisites for the final approval
+// readFreshWorkerBinding refreshes binding prerequisites for the final approval
 // check. It requires an uncached r.apiReader and a freshly read Agent.
 func (r *Reconciler) readFreshWorkerBinding(
 	ctx context.Context, co *v1alpha1.ClusterOrder, worker v1alpha1.WorkerStatus, agent *unstructured.Unstructured,
@@ -83,26 +68,22 @@ func (r *Reconciler) readFreshWorkerBinding(
 	if r.fulfillment == nil || worker.Instance.ID == "" {
 		return workerBindingStatus{}, nil
 	}
-	instanceClient, err := r.instanceClientFor(worker.Kind)
+	adapter, err := r.instanceAdapterFor(worker.Kind)
 	if err != nil {
 		return workerBindingStatus{}, err
 	}
-	instance, err := instanceClient.Get(ctx, worker.Instance.ID)
+	instance, err := adapter.Get(ctx, worker.Instance.ID)
 	if err != nil {
 		return workerBindingStatus{}, workerReadError{err}
 	}
 	if instance == nil {
 		return workerBindingStatus{}, nil
 	}
-	o := &workerObservation{instances: map[v1alpha1.WorkerKind]*instanceObservation{
-		worker.Kind: indexWorkerInstances(instanceClient, []workerInstance{instance}),
-	}}
-	if r.NetworkingProvisioningEnabled {
-		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
-			return workerBindingStatus{}, err
-		}
+	observer, err := adapter.NewObserver(ctx, co)
+	if err != nil {
+		return workerBindingStatus{}, err
 	}
-	return r.observeWorkerBinding(ctx, co, worker, agent, o)
+	return observer.CheckBinding(ctx, instance, agent)
 }
 
 func workerManagementPublicationReady(co *v1alpha1.ClusterOrder) (time.Time, bool) {

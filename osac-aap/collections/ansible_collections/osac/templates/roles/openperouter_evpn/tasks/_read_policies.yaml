@@ -1,0 +1,28 @@
+---
+# Read the MultiNetworkPolicies of the task's resource in all namespaces, and
+# stop when one belongs to another manager, tenant or VirtualNetwork.
+# Output: openperouter_evpn_policies, the policies as read.
+- name: Read the policies of the resource
+  vars:
+    _labels: "{{ (openperouter_evpn.objects.values() | first).metadata.labels }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    label_selectors:
+      - "osac.openshift.io/owner-kind={{ _labels['osac.openshift.io/owner-kind'] }}"
+      - "osac.openshift.io/owner-id={{ openperouter_evpn.resource_id }}"
+  register: _openperouter_evpn_read_policies
+
+- name: Find those of someone else
+  ansible.builtin.set_fact:
+    openperouter_evpn_policies: "{{ _openperouter_evpn_read_policies.resources }}"
+    _openperouter_evpn_foreign: >-
+      {{ _openperouter_evpn_read_policies.resources
+         | osac.templates.openperouter_evpn_foreign(openperouter_evpn.objects.values() | first) }}
+
+- name: Stop on a policy of someone else
+  when: _openperouter_evpn_foreign is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ _openperouter_evpn_foreign }}"

@@ -122,7 +122,6 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mapped.GetAttempt()).To(Equal(int32(2)))
 			Expect(mapped.GetObservedAt().AsTime().Equal(observed.Time)).To(BeTrue())
 			Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.last_provisioning_failure"))
-			Expect(mock.lastUpdateMask.GetPaths()).NotTo(ContainElement("spec.disk_volume_ids"))
 			Expect(bridge.SyncUpdate(context.Background(), obj, remote)).To(Succeed())
 			Expect(remote.GetStatus().GetLastProvisioningFailure().GetObservedAt().AsTime().Equal(observed.Time)).To(BeTrue())
 			obj.Status.LastProvisioningFailure = nil

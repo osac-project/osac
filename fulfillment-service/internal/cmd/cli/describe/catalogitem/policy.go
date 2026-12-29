@@ -100,7 +100,6 @@ type fullReference interface {
 	localReference
 	GetTenant() string
 	GetProject() string
-	GetShared() bool
 }
 
 func formatRef(ref localReference) string {
@@ -117,7 +116,7 @@ func formatFullRef(ref fullReference) string {
 	name := formatRef(ref)
 	var scope []string
 	tenant := ref.GetTenant()
-	if tenant == "" && ref.GetShared() {
+	if sharedReference, ok := ref.(interface{ GetShared() bool }); tenant == "" && ok && sharedReference.GetShared() {
 		tenant = auth.SharedTenant
 	}
 	if tenant != "" {

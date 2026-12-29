@@ -215,7 +215,7 @@ var _ = Describe("HyperShift output ownership", func() {
 		key := client.ObjectKeyFromObject(set)
 		Expect(c.Get(ctx, key, set)).To(Succeed())
 
-		_, err := r.ensureWorkers(ctx, pool, cluster)
+		_, _, err := r.ensureWorkers(ctx, pool, cluster, "4.17.1")
 		Expect(err).To(HaveOccurred())
 		Expect(r.pause(ctx, pool, cluster)).NotTo(Succeed())
 
@@ -339,7 +339,7 @@ var _ = Describe("HyperShift output ownership", func() {
 			}}).
 			Build()
 		r := &NodePoolReconciler{Client: c, APIReader: c}
-		_, err := r.inputs(ctx, pool, cluster)
+		_, _, err := r.inputs(ctx, pool, cluster, "4.17.1")
 		Expect(err).NotTo(HaveOccurred())
 
 		for _, output := range []client.Object{
@@ -354,6 +354,9 @@ var _ = Describe("HyperShift output ownership", func() {
 			if _, workerSet := output.(*capiv1.MachineSet); workerSet {
 				annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size"] = "0"
 				annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"] = "0"
+				annotations[currentConfigVersion] = output.GetAnnotations()[currentConfigVersion]
+				annotations[targetConfigVersion] = annotations[currentConfigVersion]
+				Expect(annotations[currentConfigVersion]).NotTo(BeEmpty())
 
 				Expect(output.GetOwnerReferences()).To(BeEmpty(), "CAPI adopts the standalone MachineSet")
 			} else {
@@ -367,7 +370,7 @@ var _ = Describe("HyperShift output ownership", func() {
 
 		By("recovering unmarked inputs before and after CAPI adopts the MachineSet")
 
-		worker, err := r.inputs(ctx, pool, cluster)
+		worker, _, err := r.inputs(ctx, pool, cluster, "4.17.1")
 		Expect(err).NotTo(HaveOccurred())
 
 		originalUID := worker.UID
@@ -376,7 +379,7 @@ var _ = Describe("HyperShift output ownership", func() {
 		worker.Labels = nil
 		Expect(c.Update(ctx, worker)).To(Succeed())
 		Expect(r.pause(ctx, pool, cluster)).To(Succeed())
-		worker, err = r.inputs(ctx, pool, cluster)
+		worker, _, err = r.inputs(ctx, pool, cluster, "4.17.1")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(worker.UID).To(Equal(originalUID))
 		Expect(kube.MatchesController(worker, cluster, capiv1.GroupVersion.WithKind("Cluster"))).To(BeTrue())

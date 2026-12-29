@@ -141,7 +141,10 @@ prepare: _namespace-check _prepare-check _kubeconfig-check
 	    exit 1; \
 	  fi; \
 	  echo 'AWX Git revision verified.'
-	$(MAKE) -j2 _prepare-platform _ee-image-build
+	@$(MAKE) -j2 _prepare-platform _ee-image-build || { \
+	  echo 'ERROR: _prepare-platform or _ee-image-build failed. They run in parallel, so the error can be far above: search this log for "*** [".' >&2; \
+	  exit 1; \
+	}
 	$(MAKE) _ee-image-load
 	$(MAKE) _deploy
 	$(MAKE) fixtures
@@ -329,6 +332,7 @@ _networking-fixture-apis: prepare-crds
 .PHONY: _simulator-image-build _simulator-image-load
 _simulator-image-build:
 	$(call kind-container-build,$(if $(filter podman,$(notdir $(CONTAINER_TOOL))),--format=docker) \
+	  $(SIMULATOR_BUILD_ARGS) \
 	  -f Containerfile -t $(SIMULATOR_IMAGE) $(ROOT_DIR))
 
 _simulator-image-load: _kubeconfig-check

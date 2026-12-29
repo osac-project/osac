@@ -709,13 +709,13 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						Fields: privatev1.ClusterCatalogItemFields_builder{
 							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
-								Locked: privatev1.SecretReference_builder{Name: "shared-key-name", Shared: true}.Build(),
+								Locked: privatev1.SecretReference_builder{Name: "shared-key-name", Tenant: "shared"}.Build(),
 							}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("tenant-scoped"))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("not found or is not visible"))
 			})
 
 			DescribeTable("rejects a shared catalog item that fixes a tenant-owned SSH key",

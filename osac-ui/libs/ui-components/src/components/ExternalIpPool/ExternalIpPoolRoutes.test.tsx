@@ -6,8 +6,8 @@ vi.mock('./ExternalIpPoolsListPage', () => ({
   ExternalIpPoolsListPage: () => <h1>External IP pools</h1>,
 }));
 
-vi.mock('./ExternalIpPoolWizardPage', () => ({
-  ExternalIpPoolWizardPage: () => <h1>External IP pool form</h1>,
+vi.mock('./ExternalIpPoolCreatePage', () => ({
+  ExternalIpPoolCreatePage: () => <h1>External IP pool form</h1>,
 }));
 
 vi.mock('./ExternalIpPoolDetailsPage', () => ({

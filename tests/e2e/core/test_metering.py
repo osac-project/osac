@@ -538,7 +538,7 @@ def _run_restart_journey(
     monkeypatch: pytest.MonkeyPatch, collector: MeteringCollector, *, requested: datetime, running_again: datetime
 ) -> None:
     monkeypatch.setattr(restart, "wait_for_cr", lambda **_kwargs: "cr-vm-7")
-    for wait_name in ("wait_for_running", "wait_for_restart", "wait_for_deletion", "wait_for_grpc_removal"):
+    for wait_name in ("wait_for_running", "wait_for_restart", "wait_for_compute_instance_deletion"):
         monkeypatch.setattr(restart, wait_name, lambda **_kwargs: None)
     monkeypatch.setattr(restart, "wait_for_new_vmi", lambda **_kwargs: running_again.isoformat())
     moments = iter([requested, running_again])

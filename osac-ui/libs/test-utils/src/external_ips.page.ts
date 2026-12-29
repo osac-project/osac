@@ -651,7 +651,7 @@ export const waitForExternalIpPoolList = async (page: Page): Promise<void> => {
     .not.toBe('loading');
 };
 
-/** Create an admin-only External IP pool through the Infrastructure wizard. */
+/** Create an admin-only External IP pool through the Infrastructure form. */
 export const createExternalIpPool = async (
   page: Page,
   params: ExternalIpPoolCreateParams,
@@ -664,8 +664,6 @@ export const createExternalIpPool = async (
 
   await page.locator(...ExternalIpPoolCreatePage.name).fill(params.name);
   await page.locator(...ExternalIpPoolCreatePage.cidr).fill(params.cidr);
-  await page.getByRole(...ExternalIpPoolCreatePage.next).click();
-  await expect(page.getByRole(...ExternalIpPoolCreatePage.submit)).toBeVisible();
 
   // Same guard as for the External IP: an existing name must not be claimed.
   if (await readExternalIpPoolId(page, params.name)) {

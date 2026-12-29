@@ -16,16 +16,18 @@
   ansible.builtin.include_tasks: prepare_cluster.yaml
 
 # cases_virtual_network.yaml and cases_subnet.yaml have the other two.
-- name: Run the tasks that create nothing yet on the prepared cluster
+- name: Attach a VM and create a SecurityGroup on the prepared cluster
   ansible.builtin.include_tasks: run_batch.yaml
   vars:
     ope_batch:
       - {label: ready-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment }}"}
       - {label: ready-sg, expect: success, job: "{{ ope_jobs.create_security_group }}"}
 
-- name: Check they changed nothing
-  ansible.builtin.include_tasks: check_no_write.yaml
-  vars: {ope_label: ready, ope_reviews: 2}
+- name: Check they wrote only the rules of the SecurityGroup
+  ansible.builtin.assert:
+    that: ope_writes == ['PATCH configmaps/osac-sg-' ~ ope_id.sg]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
 
 - name: Check every task found the OSAC namespace of the cluster
   ansible.builtin.assert:

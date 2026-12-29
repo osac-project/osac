@@ -243,7 +243,8 @@ func (s *PrivateFabricDomainsServer) validateFabricDomain(ctx context.Context, o
 	}
 	// Hold the VirtualNetwork row lock, as VirtualNetworks.Delete does, until this request transaction finishes.
 	vn, err := lockParentVirtualNetwork(ctx, s.guards, s.virtualNetworks,
-		spec.GetVirtualNetwork(), "", object.GetMetadata())
+		spec.GetVirtualNetwork(), "", object.GetMetadata(),
+		"a FabricDomain needs a VirtualNetwork with interface role primary")
 	if err != nil {
 		return err
 	}

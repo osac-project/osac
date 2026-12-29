@@ -16,6 +16,7 @@ package it
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -233,6 +234,33 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", Label("area:networking
 		Expect(spec.GetNetworkAttachment().GetSubnet().GetId()).To(Equal(subnetId))
 		Expect(spec.GetNetworkAttachment().GetSecurityGroups()).To(HaveLen(1))
 		Expect(spec.GetNetworkAttachment().GetSecurityGroups()[0].GetId()).To(Equal(securityGroupId))
+	})
+
+	It("Rejects a Subnet of a VirtualNetwork with interface role secondary", func() {
+		c := newNDClients()
+		vn := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
+		subnet := ndReadySubnet(ctx, c, usersGroup, vn.GetId(),
+			netip.PrefixFrom(netip.MustParsePrefix(vn.GetSpec().GetIpv4Cidr()).Addr(), 24).String())
+		group := ndReadySecurityGroup(ctx, c, usersGroup, vn.GetId(), nil, nil)
+		_, err := clustersClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
+			Object: publicv1.Cluster_builder{
+				Metadata: publicv1.Metadata_builder{
+					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
+				}.Build(),
+				Spec: publicv1.ClusterSpec_builder{
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
+					NodeSets: testClusterNodeSets(bmitName, 3),
+					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
+						Subnet: publicv1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
+						SecurityGroups: []*publicv1.SecurityGroupLocalReference{
+							publicv1.SecurityGroupLocalReference_builder{Id: group.GetId()}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		ndExpectCode(err, grpccodes.InvalidArgument, fmt.Sprintf("Subnet %s belongs to a VirtualNetwork with "+
+			"interface role secondary; only ComputeInstance secondary interfaces can use it", subnet.GetId()))
 	})
 
 	Context("Tenant-default networking", func() {

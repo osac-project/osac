@@ -256,6 +256,13 @@ as follows:
   readiness or DEGRADED state. Netris and AgentlessNet declare it in their
   installer registrations because their physical SecurityGroup tasks are
   documented no-ops.
+- **Interface role and address assignment API:** VirtualNetwork
+  `spec.interface_role` and Subnet `spec.ipv4_address_assignment` are stored as
+  primary and DHCP when unset, also for records older than the fields.
+  Fulfillment accepts a secondary role only with provider networking enabled and
+  a `secondary_k8s_manager`, and static only on such a VirtualNetwork. On one it
+  rejects NATGateways, FabricDomains and BareMetalInstance and Cluster
+  attachments.
 - **Manager of a VirtualNetwork:** a VirtualNetwork CR records the Kubernetes
   Manager of its `spec.interfaceRole` as its own
   `status.networkManagers.kubernetes`, and its Subnets and SecurityGroups copy

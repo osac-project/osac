@@ -121,6 +121,23 @@ describe('NotificationDetailModal', () => {
     expect(screen.getByText('Read')).toBeInTheDocument();
   });
 
+  it('signals severity once: the alert-toned header, not a chip row', () => {
+    renderModal(
+      makeNotification(
+        'notif-event-1',
+        NotificationKind.EVENT,
+        NotificationState.UNREAD,
+        'Cluster upgrade failed',
+      ),
+    );
+
+    // The header keeps the severity tone, matching the drawer's emphasis...
+    expect(document.querySelector('.pf-v6-c-modal-box__title-icon')).not.toBeNull();
+    // ...and the redundant Severity chip row is gone.
+    expect(screen.queryByText('Severity')).not.toBeInTheDocument();
+    expect(screen.queryByText('Warning')).not.toBeInTheDocument();
+  });
+
   it('navigates to the related resource from the Open link', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

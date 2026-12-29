@@ -26,7 +26,6 @@ import { severityStatus } from '@osac/ui-components/components/Notification/seve
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import SeverityLabel from './SeverityLabel';
 import { useNotificationRowActions } from './useNotificationRowActions';
 
 import './NotificationDetailModal.css';
@@ -96,6 +95,8 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
     <>
       <Modal variant="medium" isOpen onClose={onClose} aria-labelledby={detailModalIds.title}>
         <ModalHeader
+          // The header tone is the modal's single severity signal; it matches
+          // the drawer's severity emphasis, so no Severity chip row follows.
           title={spec?.title}
           titleIconVariant={severityStatus[severity]}
           labelId={detailModalIds.title}
@@ -109,12 +110,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
             ) : null}
             <StackItem>
               <DescriptionList isCompact>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Severity')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    <SeverityLabel severity={spec?.severity} />
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
                 <DescriptionListGroup>
                   <DescriptionListTerm>{t('Source')}</DescriptionListTerm>
                   <DescriptionListDescription>

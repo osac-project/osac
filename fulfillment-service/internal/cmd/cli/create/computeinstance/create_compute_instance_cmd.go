@@ -211,6 +211,14 @@ type runnerContext struct {
 	computeInstancesClient publicv1.ComputeInstancesClient
 }
 
+func instanceTypeIDOverridden(fields []string) bool {
+	return fieldutil.WasFieldSet(fields, "instance_type.id") || fieldutil.WasFieldSet(fields, "instanceType.id")
+}
+
+func instanceTypeTenantOverridden(fields []string) bool {
+	return fieldutil.WasFieldSet(fields, "instance_type.tenant") || fieldutil.WasFieldSet(fields, "instanceType.tenant")
+}
+
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	var err error
 
@@ -283,7 +291,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.computeInstancesClient = publicv1.NewComputeInstancesClient(conn)
 	instanceTypesClient := publicv1.NewInstanceTypesClient(conn)
 	diskImagesClient := publicv1.NewDiskImagesClient(conn)
-	if c.args.instanceType != "" && !fieldutil.WasFieldSet(c.args.setFields, "instance_type.id") {
+	if c.args.instanceType != "" && !instanceTypeIDOverridden(c.args.setFields) {
 		instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 			Id: c.args.instanceType,
 		}.Build())
@@ -388,8 +396,8 @@ func (c *runnerContext) createFromCatalogItem(
 	if err := fieldutil.ApplyFields(specResult, c.args.setFields); err != nil {
 		return err
 	}
-	if fieldutil.WasFieldSet(c.args.setFields, "instance_type.id") &&
-		!fieldutil.WasFieldSet(c.args.setFields, "instance_type.tenant") && specResult.GetInstanceType() != nil {
+	if instanceTypeIDOverridden(c.args.setFields) &&
+		!instanceTypeTenantOverridden(c.args.setFields) && specResult.GetInstanceType() != nil {
 		instanceTypeRef := specResult.GetInstanceType()
 		if instanceTypeRef.GetId() == "" {
 			instanceTypeRef.SetTenant("")

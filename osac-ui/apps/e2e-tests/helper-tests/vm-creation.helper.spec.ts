@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,16 +153,26 @@ test.describe('tenant SSH keys', () => {
 
   test('leaves no key files when CLI registration fails', async () => {
     process.env.OSAC_CLI_TEST_FAIL = '1';
-    await expect(createTenantSshKey('test-tenant', join(directory, 'key'))).rejects.toThrow(
-      /simulated CLI failure/,
-    );
+    await expect(
+      createTenantSshKey('test-tenant', { privateKeyFile: join(directory, 'key') }),
+    ).rejects.toThrow(/simulated CLI failure/);
     expect(await readdir(directory)).toEqual([]);
+  });
+
+  test('preserves an existing private key and does not register a new public key', async () => {
+    const key = join(directory, 'key');
+    await writeFile(key, 'existing key', { mode: 0o600 });
+    await expect(createTenantSshKey('test-tenant', { privateKeyFile: key })).rejects.toMatchObject({
+      code: 'EEXIST',
+    });
+    expect(await readFile(key, 'utf8')).toBe('existing key');
+    expect(await readdir(directory)).toEqual(['key']);
   });
 
   test('keeps the matching private key until tenant cleanup', async () => {
     const key = tenantSshKeyFilePath('test-tenant');
     await mkdir(dirname(key), { mode: 0o700 });
-    await createTenantSshKey('test-tenant', key);
+    await createTenantSshKey('test-tenant', { privateKeyFile: key });
     expect((await stat(key)).mode & 0o777).toBe(0o600);
     const { stdout } = await promisify(execFile)('ssh-keygen', ['-y', '-f', key]);
     expect((await readFile(registered, 'utf8')).split(' ')[1]).toBe(stdout.trim().split(' ')[1]);

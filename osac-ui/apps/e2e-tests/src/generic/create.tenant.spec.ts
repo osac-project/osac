@@ -168,6 +168,9 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
   await testStep(
     'tenant-create',
     `Create SSH public-key Secret for tenant "${configuredTenantName}"`,
-    () => createTenantSshKey(configuredTenantName, vmTenant ? vmSshKeyFile : undefined),
+    () =>
+      createTenantSshKey(configuredTenantName, {
+        privateKeyFile: vmTenant ? vmSshKeyFile : undefined,
+      }),
   );
 });

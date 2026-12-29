@@ -13,7 +13,7 @@ ROLE_COVERAGE_ENV = OSAC_TASK_COVERAGE_DIR=$(ROLE_COVERAGE_DIR) \
 	ANSIBLE_CALLBACKS_ENABLED=osac_task_coverage
 # The unit tests of these roles and plugins. The coverage check fails when one it needs is missing here.
 ROLE_COVERAGE_UNIT_TESTS = $(wildcard $(addprefix tests/unit/,test_netris*.py test_cudn_evpn*.py \
-	test_openperouter_evpn*.py test_network_task*.py test_role_coverage.py))
+	test_k8s_only*.py test_openperouter_evpn*.py test_network_task*.py test_role_coverage.py))
 ROLE_COVERAGE_PYTEST = --cov --cov-config=tests/coverage/coveragerc --cov-report=json:$(ROLE_COVERAGE_DIR)/python.json
 
 test:

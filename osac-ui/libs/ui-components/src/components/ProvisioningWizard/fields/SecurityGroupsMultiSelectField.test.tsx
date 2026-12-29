@@ -61,11 +61,7 @@ const TestFormContent = () => {
   const { values, setFieldValue, submitForm } = useFormikContext<TestValues>();
   return (
     <>
-      <SecurityGroupsMultiSelectField
-        name="securityGroups"
-        virtualNetworkName="virtualNetwork"
-        isRequired
-      />
+      <SecurityGroupsMultiSelectField name="securityGroups" virtualNetworkName="virtualNetwork" />
       <output aria-label="selected security groups">{JSON.stringify(values.securityGroups)}</output>
       <button
         type="button"
@@ -185,6 +181,8 @@ describe('SecurityGroupsMultiSelectField', () => {
       expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
     );
     expect(securityGroupToggle()).not.toHaveAttribute('aria-invalid', 'true');
+    expect(securityGroupToggle()).toHaveClass('osac-non-clearable-select');
+    expect(screen.queryByRole('button', { name: 'Close sole-group' })).not.toBeInTheDocument();
     expect(filters.at(-1)).toBe(
       `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
     );
@@ -211,7 +209,9 @@ describe('SecurityGroupsMultiSelectField', () => {
         'pf-m-disabled',
       ),
     );
-    expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]');
+    await waitFor(() =>
+      expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Clear network' }));
     await waitFor(() => expect(selectedGroups()).toHaveTextContent('[]'));
@@ -242,26 +242,7 @@ describe('SecurityGroupsMultiSelectField', () => {
     expect(selectedGroups()).toHaveTextContent('[{"id":"sg-a","name":"team-a-group"}]');
   });
 
-  it('preserves an existing valid selection instead of replacing it', async () => {
-    renderField({
-      values: baseValues({
-        securityGroups: [{ id: 'sg-b', name: 'team-a-other' }],
-      }),
-      securityGroups: [
-        makeGroup({ id: 'sg-a', name: 'team-a-group', project: 'project-a' }),
-        makeGroup({ id: 'sg-b', name: 'team-a-other', project: 'project-a' }),
-      ],
-    });
-
-    await waitFor(() =>
-      expect(securityGroupToggle().closest('.pf-v6-c-menu-toggle')).not.toHaveClass(
-        'pf-m-disabled',
-      ),
-    );
-    expect(selectedGroups()).toHaveTextContent('[{"id":"sg-b","name":"team-a-other"}]');
-  });
-
-  it('does not re-select after the user explicitly clears the sole group', async () => {
+  it('re-selects the sole group after the user explicitly clears it', async () => {
     const { user } = renderField({
       securityGroups: [makeGroup({ id: 'sg-only', name: 'sole-group', project: 'project-a' })],
     });
@@ -272,8 +253,9 @@ describe('SecurityGroupsMultiSelectField', () => {
 
     await user.click(securityGroupControl());
     await user.click(await screen.findByRole('option', { name: 'sole-group' }));
-    await waitFor(() => expect(selectedGroups()).toHaveTextContent('[]'));
-    expect(selectedGroups()).toHaveTextContent('[]');
+    await waitFor(() =>
+      expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
+    );
   });
 
   it('offers every ready group attached to the selected network regardless of project', async () => {

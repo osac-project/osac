@@ -11,10 +11,11 @@ import PullSecretField from './fields/PullSecretField';
 import NameField from '../../Form/NameField';
 import OsacForm from '../../Form/OsacForm';
 import SshPublicKeySecretField from '../../Form/SshPublicKeySecretField';
+import { clearNetworkAttachmentOnProjectChange } from '../../ProvisioningWizard/fields/networkAttachments';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
 
 const ClusterGeneralStep = () => {
-  const { values, setFieldValue } = useFormikContext<ClusterWizardValues>();
+  const { values, setFieldValue, setFieldTouched } = useFormikContext<ClusterWizardValues>();
 
   return (
     <OsacForm>
@@ -26,6 +27,14 @@ const ClusterGeneralStep = () => {
           if (!values.spec.sshKey.locked) {
             void setFieldValue(`${CLUSTER_SSH_KEY_FORM_PATH}.value`, '');
           }
+          clearNetworkAttachmentOnProjectChange(
+            'spec.networkAttachment',
+            values.spec.networkAttachment.locked,
+            {
+              setFieldValue,
+              setFieldTouched,
+            },
+          );
         }}
       />
       <NameField />

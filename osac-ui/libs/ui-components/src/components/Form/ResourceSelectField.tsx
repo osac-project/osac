@@ -20,6 +20,8 @@ import { useShowFieldValidationErrors } from './FieldValidationContext';
 import { FormFieldHelper } from './FormFieldHelper';
 import { type ResourceSelectValue } from './resourceSelectValue';
 
+import './non-clearable-select.css';
+
 type ListService = Parameters<typeof useListResource>[0];
 
 export type { ResourceSelectValue } from './resourceSelectValue';
@@ -54,6 +56,7 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
   placeholder?: string;
   loadingPlaceholder?: string;
   autoSelectSingleOption?: boolean;
+  isClearable?: boolean;
   loadErrorTitle?: string;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -96,6 +99,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   placeholder = '',
   loadingPlaceholder = 'Loading...',
   autoSelectSingleOption = false,
+  isClearable = true,
   loadErrorTitle,
   emptyTitle,
   emptyDescription,
@@ -137,6 +141,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
     data,
     isLoading,
     isFetching,
+    isPlaceholderData: listIsPlaceholder,
     error: loadError,
   } = fetchAll ? allListQuery : pagedListQuery;
   const items = useMemo(() => {
@@ -147,10 +152,14 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   }, [data, filterItems]);
 
   const listFailed = Boolean(loadError);
-  const listEmpty = !isLoading && !listFailed && items.length === 0;
-  const controlDisabled = isDisabled || isLoading || listFailed || (listEmpty && !createOption);
-  const effectivePlaceholder = isLoading ? loadingPlaceholder : placeholder;
+  // keepPreviousData serves the previous filter's list while the new query
+  // loads; the placeholder is not this field's data yet.
+  const listEmpty = !isLoading && !listIsPlaceholder && !listFailed && items.length === 0;
+  const controlDisabled =
+    isDisabled || isLoading || listIsPlaceholder || listFailed || (listEmpty && !createOption);
+  const effectivePlaceholder = isLoading || listIsPlaceholder ? loadingPlaceholder : placeholder;
   const validated = error ? 'error' : 'default';
+  const toggleClassName = isClearable ? undefined : 'osac-non-clearable-select';
 
   // Formik's validateForm validates the last-render values snapshot. Calling
   // it directly after setValue can race React's commit and validate the
@@ -285,11 +294,16 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
             }
             applySelection(item);
           }}
-          onClearSelection={() => {
-            void helpers.setValue({ id: '', name: '' }, true);
-          }}
+          onClearSelection={
+            isClearable
+              ? () => {
+                  void helpers.setValue({ id: '', name: '' }, true);
+                }
+              : undefined
+          }
           toggleProps={{
             id: fieldId,
+            className: toggleClassName,
             'aria-label': label,
             isDisabled: controlDisabled,
             isFullWidth: true,

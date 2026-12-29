@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Alert, Button, Content, FormGroup } from '@patternfly/react-core';
 import { MultiTypeaheadSelect, type MultiTypeaheadSelectOption } from '@patternfly/react-templates';
 import { useField } from 'formik';
@@ -6,7 +6,6 @@ import { useField } from 'formik';
 import { SecurityGroups } from '@osac/types';
 
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
-import { useSecurityGroupSelection } from './useSecurityGroupSelection';
 import { useListResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getVisibleFieldError } from '../../Form/fieldError';
@@ -15,20 +14,21 @@ import { FormFieldHelper } from '../../Form/FormFieldHelper';
 import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
 import { securityGroupFilterForVirtualNetworkList } from '../../networking/networking';
 
+import '../../Form/non-clearable-select.css';
+
 interface SecurityGroupsMultiSelectFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;
-  isRequired?: boolean;
 }
 
 const SecurityGroupsMultiSelectField = ({
   name,
   virtualNetworkName,
-  isRequired = false,
   isDisabled = false,
 }: SecurityGroupsMultiSelectFieldProps) => {
   const { t } = useTranslation();
   const [virtualNetwork] = useField<ResourceSelectValue>(virtualNetworkName);
   const [sgField, sgMeta, sgHelpers] = useField<ResourceSelectValue[]>(name);
+  const setSecurityGroups = sgHelpers.setValue;
   const showValidationErrors = useShowFieldValidationErrors();
   const fieldError = getVisibleFieldError(sgMeta, showValidationErrors);
   const virtualNetworkId = virtualNetwork.value?.id ?? '';
@@ -40,6 +40,7 @@ const SecurityGroupsMultiSelectField = ({
     data: securityGroupsData,
     isLoading: securityGroupsLoading,
     isFetching: securityGroupsFetching,
+    isPlaceholderData: securityGroupsPlaceholder,
     error: securityGroupsError,
     refetch: refetchSecurityGroups,
   } = useListResource(SecurityGroups, securityGroupFilter ? { filter: securityGroupFilter } : {}, {
@@ -48,26 +49,43 @@ const SecurityGroupsMultiSelectField = ({
 
   const securityGroups = useMemo(() => securityGroupsData?.items ?? [], [securityGroupsData]);
   const selectedSecurityGroups = useMemo(() => sgField.value ?? [], [sgField.value]);
+  // keepPreviousData serves the previous network's list while the scoped
+  // query loads; that placeholder is not this scope's data yet.
   const securityGroupListLoading =
-    Boolean(virtualNetworkId) && (securityGroupsLoading || securityGroupsFetching);
+    Boolean(virtualNetworkId) &&
+    (securityGroupsLoading || securityGroupsFetching || securityGroupsPlaceholder);
   const securityGroupListEmpty =
     Boolean(virtualNetworkId) &&
-    !securityGroupsLoading &&
-    !securityGroupsFetching &&
+    !securityGroupListLoading &&
     !securityGroupsError &&
     Boolean(securityGroupsData) &&
     securityGroups.length === 0;
-  const selectionScope = virtualNetworkId;
-  useSecurityGroupSelection({
-    scope: selectionScope,
-    securityGroups,
-    selectedSecurityGroups,
+
+  useEffect(() => {
+    if (
+      !virtualNetworkId ||
+      isDisabled ||
+      securityGroupListLoading ||
+      securityGroupsError ||
+      securityGroups.length !== 1 ||
+      selectedSecurityGroups.length !== 0
+    ) {
+      return;
+    }
+    const soleGroup = securityGroups[0];
+    void setSecurityGroups(
+      [{ id: soleGroup.id, name: soleGroup.metadata?.name ?? soleGroup.id }],
+      true,
+    );
+  }, [
     isDisabled,
-    isLoading: securityGroupsLoading || securityGroupsFetching,
-    hasError: Boolean(securityGroupsError),
-    hasData: Boolean(securityGroupsData),
-    setValue: sgHelpers.setValue,
-  });
+    securityGroupListLoading,
+    securityGroups,
+    securityGroupsError,
+    selectedSecurityGroups.length,
+    setSecurityGroups,
+    virtualNetworkId,
+  ]);
 
   const securityGroupOptions = useMemo(
     () =>
@@ -117,10 +135,11 @@ const SecurityGroupsMultiSelectField = ({
           </Content>
         </Alert>
       ) : null}
-      <FormGroup label={t('Security groups')} fieldId={name} isRequired={isRequired}>
+      <FormGroup label={t('Security groups')} fieldId={name} isRequired>
         <MultiTypeaheadSelect
           id={name}
           initialOptions={sgMultiSelectOptions}
+          labelProps={{ onClose: undefined }}
           placeholder={securityGroupListLoading ? t('Loading...') : t('Select security groups')}
           isDisabled={
             isDisabled || !virtualNetworkId || securityGroupListLoading || securityGroupListEmpty
@@ -141,6 +160,7 @@ const SecurityGroupsMultiSelectField = ({
           }}
           toggleProps={{
             id: name,
+            className: 'osac-non-clearable-select',
             'aria-label': t('Security groups'),
             isDisabled:
               isDisabled || !virtualNetworkId || securityGroupListLoading || securityGroupListEmpty,

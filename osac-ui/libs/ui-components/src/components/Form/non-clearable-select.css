@@ -1,0 +1,4 @@
+.osac-non-clearable-select .pf-v6-c-text-input-group__utilities,
+.osac-non-clearable-select .pf-v6-c-label__actions {
+  display: none;
+}

@@ -99,7 +99,6 @@ const NetworkAttachmentFields = ({ name, isDisabled = false }: NetworkAttachment
             <SecurityGroupsMultiSelectField
               name={`${name}.securityGroups`}
               virtualNetworkName={`${name}.virtualNetwork`}
-              isRequired
               isDisabled={isDisabled}
             />
           </>

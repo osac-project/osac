@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { AUTH_FILE } from './auth-file';
-import { openAndLogin } from '../../../libs/test-utils/src/general/open_and_login';
+import {
+  type LoginUserType,
+  openAndLogin,
+} from '../../../libs/test-utils/src/general/open_and_login';
 
 setup('authenticate', async ({ page }) => {
   await openAndLogin(
@@ -11,7 +14,7 @@ setup('authenticate', async ({ page }) => {
     '/',
     process.env.OSAC_ADMIN_USERNAME ?? '',
     process.env.OSAC_ADMIN_PASSWORD ?? '',
-    'admin',
+    (process.env.OSAC_LOGIN_USER_TYPE as LoginUserType | undefined) ?? 'admin',
   );
 
   // Harden the .auth directory before storageState writes into it — AUTH_FILE

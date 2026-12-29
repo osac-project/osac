@@ -19,6 +19,44 @@ export const getEmptyNetworkAttachmentFormFields = (): NetworkAttachmentFormFiel
   securityGroups: [],
 });
 
+interface ProjectChangeSetters {
+  setFieldValue: (
+    field: string,
+    value: unknown,
+    shouldValidate?: boolean,
+  ) => void | Promise<unknown>;
+  setFieldTouched: (
+    field: string,
+    touched?: boolean,
+    shouldValidate?: boolean,
+  ) => void | Promise<unknown>;
+}
+
+/**
+ * Clears the project-scoped network attachment when the workload project
+ * changes. The wizards call this from their General step, where the project
+ * is selected — the pickers themselves live on the networking step, which is
+ * only mounted while active and never sees the change. The tenant-default
+ * choice stays; the scoped fields and their touched state reset, so the
+ * required errors surface only on the next navigation attempt.
+ * Catalog-locked attachments are left alone — the catalog owns them.
+ */
+export const clearNetworkAttachmentOnProjectChange = (
+  name: string,
+  isLocked: boolean,
+  { setFieldValue, setFieldTouched }: ProjectChangeSetters,
+) => {
+  if (isLocked) {
+    return;
+  }
+  void setFieldValue(`${name}.value.virtualNetwork`, emptyResourceSelectValue(), false);
+  void setFieldValue(`${name}.value.subnet`, emptyResourceSelectValue(), false);
+  void setFieldValue(`${name}.value.securityGroups`, [], false);
+  void setFieldTouched(`${name}.value.virtualNetwork`, false, false);
+  void setFieldTouched(`${name}.value.subnet`, false, false);
+  void setFieldTouched(`${name}.value.securityGroups`, false, false);
+};
+
 interface CatalogResourceReference {
   id?: string;
   name?: string;

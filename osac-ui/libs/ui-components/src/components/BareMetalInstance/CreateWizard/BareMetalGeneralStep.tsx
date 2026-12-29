@@ -9,9 +9,11 @@ import {
 } from './fields';
 import NameField from '../../Form/NameField';
 import OsacForm from '../../Form/OsacForm';
+import { clearNetworkAttachmentOnProjectChange } from '../../ProvisioningWizard/fields/networkAttachments';
 
 const BareMetalGeneralStep = () => {
-  const { values, setFieldValue } = useFormikContext<BareMetalInstanceWizardValues>();
+  const { values, setFieldValue, setFieldTouched } =
+    useFormikContext<BareMetalInstanceWizardValues>();
 
   return (
     <OsacForm>
@@ -23,6 +25,14 @@ const BareMetalGeneralStep = () => {
           if (!values.spec.sshKey.locked) {
             void setFieldValue(`${BM_SSH_KEY_FORM_PATH}.value`, '');
           }
+          clearNetworkAttachmentOnProjectChange(
+            'spec.networkAttachment',
+            values.spec.networkAttachment.locked,
+            {
+              setFieldValue,
+              setFieldTouched,
+            },
+          );
         }}
       />
       <NameField />

@@ -858,7 +858,7 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `evpn.enabled` | Configures OpenShift host networking for VMaaS CUDN EVPN; requires OpenShift 4.22 or later. Leave disabled on Kind. | `false` |
 | `lvms.enabled` | Creates the LVM Storage `Subscription` and worker-scoped `LVMCluster`, using the configured `optionalPaths`. It does not create those devices. | `false` |
 | `lvms.channel` | Update channel for LVM Storage. Set it to `stable-<cluster_minor>` at installation. | `stable-4.22` |
-| `lvms.deviceSelector.optionalPaths` | Explicit worker-device allowlist. The chart default is a development placeholder; `vmaas-ci` and `bmaas-ci` allowlist `/dev/sda`, `/dev/sdb` and `/dev/vdb` for their standard and Netris SNO environments. `caas-ci` uses `/dev/sda` and `/dev/sdb`; Netris `full-ci` uses `/dev/vdb`. Every listed path that is an empty disk may be used. | `[/dev/sample-osac-disk]` |
+| `lvms.deviceSelector.optionalPaths` | Explicit worker-device allowlist. The chart default is a development placeholder; `vmaas-ci` and `bmaas-ci` allowlist `/dev/sda`, `/dev/sdb` and `/dev/vdb` for their standard and Netris SNO environments. `caas-ci` uses `/dev/sda`, `/dev/sdb` and `/dev/vdb`; Netris `full-ci` uses `/dev/vdb`. Every listed path that is an empty disk may be used. | `[/dev/sample-osac-disk]` |
 | `metallb.enabled` | Creates the MetalLB `Subscription`, the `caas-address-pool` `IPAddressPool`, and the `L2Advertisement`. | `false` |
 | `metallb.channel` | Update channel for MetalLB. | `stable` |
 | `mce.enabled` | Creates the standalone multicluster engine `Subscription`, agent configuration, and temporary Assisted image bridge. Enable it for CaaS unless RHACM or an existing MCE installation provides it. | `false` |
@@ -1734,8 +1734,8 @@ mce:          { enabled: false }
   The chart-managed `vg1` uses worker-node selection and the configured
   `optionalPaths`; no device setup is included. The default is a placeholder.
   `vmaas-ci` and `bmaas-ci` list `/dev/sda`, `/dev/sdb` and `/dev/vdb` to support
-  their standard and Netris SNO environments; `caas-ci` lists `/dev/sda` and
-  `/dev/sdb`, and Netris `full-ci` sets `/dev/vdb` for its OCP VM. The standard
+  their standard and Netris SNO environments; `caas-ci` lists `/dev/sda`,
+  `/dev/sdb` and `/dev/vdb`, and Netris `full-ci` sets `/dev/vdb` for its OCP VM. The standard
   environment has an OS disk and an empty disk, and Linux can give either one
   the name `sda`. LVMS skips a disk that has partitions or a filesystem and may
   use every other listed path that exists on a selected worker, so use these

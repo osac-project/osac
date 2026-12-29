@@ -983,8 +983,11 @@ To reference an object by name in another caller-visible tenant, set `tenant`. F
 }
 ```
 
-During the compatibility period, `shared: true` remains accepted when `tenant` is empty. If both
-selectors are set, `shared: true` is valid only with `tenant: "shared"`.
+`ComputeInstanceReference`, `ComputeInstanceCatalogItemReference`,
+`ComputeInstanceTemplateReference`, and `InstanceTypeReference` do not have a `shared` field. Use
+`tenant: "shared"` with these types. Other full reference types that still declare `shared` accept
+`shared: true` when `tenant` is empty during the compatibility period. If both selectors are set,
+`shared: true` is valid only with `tenant: "shared"`.
 
 ## Additional rules
 

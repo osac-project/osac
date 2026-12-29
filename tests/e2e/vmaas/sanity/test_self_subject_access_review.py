@@ -18,7 +18,7 @@ class TestSelfSubjectAccessReviewPermissions:
     """Verify permission check results match actual operation authorization."""
 
     def test_tenant_admin_can_check_permitted_tenant_operation(
-        self, jwt_grpc_tenant1_admin: GRPCClient, private_grpc: GRPCClient
+        self, jwt_grpc_tenant1_admin: GRPCClient, private_grpc: GRPCClient, tenant_a: str
     ):
         """AC1: Tenant Admin can check a permitted tenant-scoped management operation."""
         # Setup: ensure tenant exists

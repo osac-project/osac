@@ -2636,6 +2636,14 @@
                     "credentialsSecret": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "clientID": {
+                      "type": "string",
+                      "minLength": 0
+                    },
+                    "clientSecret": {
+                      "type": "string",
+                      "minLength": 0
                     }
                   },
                   "required": [

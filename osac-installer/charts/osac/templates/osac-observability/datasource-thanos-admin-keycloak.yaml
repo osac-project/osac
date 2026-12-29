@@ -1,5 +1,6 @@
 {{- if .Values.observability.dashboards.enabled }}
-{{- if .Values.observability.dashboards.datasource.keycloak.enabled }}
+{{- $keycloak := .Values.observability.dashboards.datasource.keycloak }}
+{{- if and $keycloak.enabled $keycloak.clientID $keycloak.clientSecret }}
 apiVersion: perses.dev/v1alpha2
 kind: PersesDatasource
 metadata:
@@ -10,7 +11,11 @@ metadata:
 spec:
   display:
     name: OSAC Thanos (Keycloak admin gate)
-  default: false
+  # Project default: the OSAC UI panel relies on the project default
+  # datasource, and that surface goes through the Keycloak gate. The ACM
+  # console path names osac-thanos-admin explicitly in its dashboards,
+  # so it does not rely on the default.
+  default: true
   plugin:
     kind: PrometheusDatasource
     spec:

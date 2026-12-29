@@ -630,6 +630,11 @@ observability:
         tokenURL: ""
         # Secret with clientID/clientSecret keys for the Perses oauth client.
         credentialsSecret: osac-perses-keycloak-credentials
+        # OAuth client credentials. The datasource and its Secret render
+        # only when BOTH clientID and clientSecret are set: a datasource
+        # referencing a missing Secret would fail at query time.
+        clientID: ""
+        clientSecret: ""
 
 # --- Metering ---
 # Always deployed: billing is not optional. The event publisher writes usage

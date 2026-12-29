@@ -1,6 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 
-import { readExternalIpId } from '../../../libs/test-utils/src/external_ips.page';
+import { createExternalIp, readExternalIpId } from '../../../libs/test-utils/src/external_ips.page';
 
 interface PageRequest {
   limit: number;
@@ -53,4 +53,14 @@ test('returns undefined once the reported total is consumed', async () => {
 
   await expect(readExternalIpId(page, 'missing')).resolves.toBeUndefined();
   expect(calls).toEqual([{ limit: 100, start: 0 }]);
+});
+
+test('rejects a failed ownership lookup before using the create wizard', async () => {
+  const page = {
+    evaluate: () => Promise.resolve({ status: 500, body: '{}' }),
+  } as unknown as Page;
+
+  await expect(createExternalIp(page, { name: 'test-ip', poolName: 'test-pool' })).rejects.toThrow(
+    /ExternalIPs\/List returned HTTP 500/,
+  );
 });

@@ -4,6 +4,8 @@
 global:
   fulfillmentTrust:
     enabled: false
+  quota:
+    enabled: false
   # Provider networking disabled: networking resources become READY without
   # provider work. The osac chart renders the Netris Fabric Manager and
   # cudn_evpn Kubernetes Manager registrations from fabricManager and

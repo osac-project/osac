@@ -137,8 +137,8 @@ def bmi_instance_type_for_tests(
     """Yield a quotable BareMetalInstanceType name for BMaaS tests.
 
     Every path sets the dimension's quota default: a BMI of the type counts
-    against bare_metal.instances.<name>, and quota is enforced in the request
-    path, so the tenant's first BMI of the type is refused without a default.
+    against bare_metal.instances.<name>, and when quota enforcement is enabled
+    the tenant's first BMI of the type is refused without a default.
     """
     if configured:
         grpc.set_quota_default(dimension=host_quota_dimension(configured))

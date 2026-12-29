@@ -121,6 +121,11 @@ Every night at 03:00 UTC (or via a manual `workflow_dispatch` on
    and published; the umbrella gets tagged
    `osac/v<base>-nightly.<date>.<sha>.<run>.<attempt>` — also throwaway,
    never a clean `osac/vX.Y.Z`.
+5. The run summary lists the result of every stage (build, unit, integration,
+   CodeQL, the three e2e suites, publish, tag), and the Slack message carries
+   the same line. A job killed by its timeout is reported as a failure, not
+   left as a silent cancel; a run cancelled by hand or by a newer run stays
+   quiet.
 
 Nightly never creates a permanent component tag. It exists to catch
 integration breakage early, not to produce a shippable artifact.

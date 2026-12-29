@@ -5,6 +5,17 @@
     "global": {
       "type": "object",
       "properties": {
+        "quota": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Enable quota enforcement."
+            }
+          },
+          "additionalProperties": false
+        },
         "networking": {
           "type": "object",
           "properties": {

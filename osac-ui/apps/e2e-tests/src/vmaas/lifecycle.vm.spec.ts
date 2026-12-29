@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
-import { getComputeInstanceLastRestartedAt } from '../../../../libs/osac-cli/src/compute_instance';
+import {
+  expectComputeInstanceState,
+  getComputeInstanceLastRestartedAt,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
@@ -21,10 +24,12 @@ import { tenantNameOrSkip, vmTestName } from '../shared/test_data';
 const runningButtons = { start: false, stop: true, restart: true };
 const stoppedButtons = { start: true, stop: false, restart: false };
 
-test(`stops, starts and restarts VM ${vmTestName} from its details page`, async ({ page }) => {
-  // Five waits of up to three minutes each (initial Running, Stopped, Running,
-  // the restart poll, Running after the restart), plus login and actions.
-  test.setTimeout(1_080_000);
+test(`stops, starts and restarts VM ${vmTestName}, disabling Restart while stopped`, async ({
+  page,
+}) => {
+  // Five UI status waits and four CLI state polls may each take three minutes.
+  // Allow eight minutes for restart confirmation and five for login and actions.
+  test.setTimeout(2_400_000);
   const tenantName = tenantNameOrSkip();
   if (!tenantName) {
     logProgress('vm-lifecycle', 'Skipped: tenant_name is not configured.');
@@ -71,6 +76,7 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
     async () => {
       await waitForVmToBeRunning(page, vmTestName);
       await expectVmPowerButtons(page, runningButtons);
+      await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
     },
   );
 
@@ -80,6 +86,7 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
   await testStep('vm-lifecycle', 'Verify the VM is Stopped with only Start enabled', async () => {
     await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
     await expectVmPowerButtons(page, stoppedButtons);
+    await expectComputeInstanceState(tenantName, vmTestName, 'STOPPED');
   });
 
   await testStep('vm-lifecycle', 'Start the VM', () =>
@@ -88,6 +95,7 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
   await testStep('vm-lifecycle', 'Verify the VM is Running again', async () => {
     await waitForVmToBeRunning(page, vmTestName);
     await expectVmPowerButtons(page, runningButtons);
+    await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
   });
 
   const lastRestartedAt = await testStep('vm-lifecycle', 'Record the last restart time', () =>
@@ -113,7 +121,8 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
         },
         {
           message: `Wait for VM '${vmTestName}' status.last_restarted_at to advance`,
-          timeout: 180_000,
+          // AAP can wait five minutes for the VMI, plus job and feedback time.
+          timeout: 480_000,
           intervals: [2_000, 5_000],
         },
       )
@@ -122,5 +131,6 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
   await testStep('vm-lifecycle', 'Verify the VM is Running after the restart', async () => {
     await waitForVmToBeRunning(page, vmTestName);
     await expectVmPowerButtons(page, runningButtons);
+    await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
   });
 });

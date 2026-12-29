@@ -97,6 +97,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	c.logger = logging.LoggerFromContext(ctx)
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
+		slog.Bool("quota", c.args.services.Quota),
 	)
 
 	// Save the flags:

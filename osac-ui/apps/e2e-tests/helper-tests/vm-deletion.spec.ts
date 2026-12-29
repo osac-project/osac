@@ -1,7 +1,14 @@
 import { expect, test } from '@playwright/test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { deleteVmIfPresent, waitForVmToBeDeleted } from '../../../libs/test-utils/src/vms.page';
+import {
+  deleteVmIfPresent,
+  openVmDeleteDialog,
+  waitForVmToBeDeleted,
+} from '../../../libs/test-utils/src/vms.page';
 
 const inheritedCliConfig = process.env.OSAC_CLI_CONFIG;
 
@@ -117,6 +124,82 @@ test('checks for an absent VM after a launch wizard failure', async ({ page }) =
   );
   await page.goto('/catalog/vms/item-1/launch');
   expect(await deleteVmIfPresent(page, 'test-vm')).toBe(false);
+});
+
+test('opens the delete dialog once when it is already open', async ({ page }) => {
+  test.setTimeout(10_000);
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<h1 class="pf-v6-c-title">test-vm</h1>
+        <div id="page-content"><button onclick="openDialog()">Delete</button></div>
+        <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
+          <h2 id="delete-confirm-title">Delete test-vm?</h2>
+          <p>This permanently deletes the compute instance. This action cannot be undone.</p>
+          <button onclick="confirmDialog()">Delete</button>
+        </div>
+        <script>
+          window.opened = 0;
+          window.confirmed = 0;
+          function openDialog() {
+            window.opened += 1;
+            document.getElementById('confirm').hidden = false;
+            // PatternFly hides the page behind the modal from the accessibility
+            // tree, so a repeated details-page click would resolve to the confirm.
+            document.getElementById('page-content').setAttribute('aria-hidden', 'true');
+          }
+          function confirmDialog() {
+            window.confirmed += 1;
+          }
+        </script>`,
+    }),
+  );
+  const counter = (key: 'opened' | 'confirmed') =>
+    page.evaluate((name) => (window as unknown as Record<string, number>)[name], key);
+
+  await page.goto('/vms/vm-1');
+  await openVmDeleteDialog(page, 'test-vm');
+  await openVmDeleteDialog(page, 'test-vm');
+
+  expect(await counter('opened')).toBe(1);
+  expect(await counter('confirmed')).toBe(0);
+});
+
+test('waits for a VM that is already deleting instead of deleting it again', async ({ page }) => {
+  test.setTimeout(20_000);
+  let listLoads = 0;
+  const navigation = `<nav aria-label="Primary navigation"><button aria-expanded="true">Services</button>
+    <a href="/vms">Virtual Machines</a></nav>`;
+  await page.route('**/catalog', (route) =>
+    route.fulfill({ body: navigation, contentType: 'text/html' }),
+  );
+  await page.route('**/vms?*', (route) => {
+    listLoads += 1;
+    // The VM is present on discovery, then gone while its accepted deletion runs.
+    return route.fulfill({
+      body: listPage(listLoads === 1 ? vmTable(true) : '<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    });
+  });
+  await page.route('**/vms', (route) =>
+    route.fulfill({ body: listPage(vmTable(true)), contentType: 'text/html' }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<h1 class="pf-v6-c-title">test-vm</h1>
+        <div><span role="term">Status</span><span class="pf-v6-c-label">Deleting</span></div>
+        <button disabled onclick="window.deleted = (window.deleted ?? 0) + 1">Delete</button>`,
+    }),
+  );
+  const deletions = () =>
+    page.evaluate(() => (window as unknown as Record<string, number>).deleted ?? 0);
+
+  await page.goto('/catalog');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  // The details page disables Delete while the VM is Deleting, so cleanup must
+  // wait for the absence instead of attempting another deletion.
+  expect(await deletions()).toBe(0);
 });
 
 test('deletes a VM hidden by persisted project and URL filters', async ({ page }) => {
@@ -283,7 +366,7 @@ test('accepts the unfiltered empty state', async ({ page }) => {
   await waitForVmToBeDeleted(page, 'test-vm', 2_000);
 });
 
-test.describe('independent API deletion check', () => {
+test.describe('independent CLI checks', () => {
   let originalCliConfig: string | undefined;
   test.beforeAll(() => {
     originalCliConfig = process.env.OSAC_CLI_CONFIG;
@@ -302,6 +385,7 @@ test.describe('independent API deletion check', () => {
   test.afterEach(() => {
     delete process.env.OSAC_CLI_TEST_OUTPUT;
     delete process.env.OSAC_CLI_TEST_FAIL;
+    delete process.env.OSAC_CLI_TEST_COUNT_FILE;
   });
 
   test('accepts a successful empty result', async () => {
@@ -317,6 +401,18 @@ test.describe('independent API deletion check', () => {
     await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow();
   });
 
+  test('waits while the CLI returns a single matching VM object', async () => {
+    process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify({
+      id: 'vm-1',
+      metadata: { name: 'test-vm' },
+    });
+    const { expectComputeInstanceDeleted } =
+      await import('../../../libs/osac-cli/src/compute_instance');
+    await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow(
+      "Wait for compute instance 'test-vm' to be deleted",
+    );
+  });
+
   test('fails on CLI errors and malformed responses', async () => {
     const { expectComputeInstanceDeleted } =
       await import('../../../libs/osac-cli/src/compute_instance');
@@ -327,6 +423,38 @@ test.describe('independent API deletion check', () => {
     await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow(
       'unexpected compute instance list',
     );
+  });
+
+  test('retries a failed CLI read and a different state until the expected state is reported', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'osac-cli-state-'));
+    const countFile = path.join(dir, 'count');
+    process.env.OSAC_CLI_TEST_COUNT_FILE = countFile;
+    try {
+      const { expectComputeInstanceState } =
+        await import('../../../libs/osac-cli/src/compute_instance');
+      await expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 10_000);
+      expect(await readFile(countFile, 'utf8')).toBe('3');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('does not accept persistent CLI failures or an incorrect state', async () => {
+    const { expectComputeInstanceState } =
+      await import('../../../libs/osac-cli/src/compute_instance');
+    process.env.OSAC_CLI_TEST_FAIL = '1';
+    await expect(
+      expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
+    ).rejects.toThrow("Wait for CLI to report compute instance 'test-vm' as RUNNING");
+    delete process.env.OSAC_CLI_TEST_FAIL;
+    process.env.OSAC_CLI_TEST_OUTPUT = '{"status":{"state":"COMPUTE_INSTANCE_STATE_STOPPED"}}';
+    await expect(
+      expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
+    ).rejects.toThrow("Wait for CLI to report compute instance 'test-vm' as RUNNING");
+    process.env.OSAC_CLI_TEST_OUTPUT = 'not-json';
+    await expect(
+      expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
+    ).rejects.toThrow(SyntaxError);
   });
 });
 

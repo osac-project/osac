@@ -151,11 +151,23 @@ export const openStorageHelp = async (page: Page): Promise<void> => {
 /**
  * Assert the open delete dialog's warning states exactly `diskCount`
  * attached disks as a count (TC-UI-04, TC-UI-06): the number must follow
- * the VM's registered volumes, never a hardcoded disk list.
+ * the VM's registered volumes, never a hardcoded disk list. With zero
+ * registered volumes the dialog carries no disk-count sentence at all —
+ * only the compute-instance warning (the zero-volume TC-UI-06 variant).
  */
 export const expectDeleteWarning = async (page: Page, diskCount: number): Promise<void> => {
   const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
-  await expect(deleteDialog.getByText(...VmDetailsPage.deleteWarning)).toHaveText(
+  const warning = deleteDialog.getByText(...VmDetailsPage.deleteWarning);
+  // The matcher tuple accepts both sentence variants, so pin the exact text:
+  // for zero volumes the disk-count sentence must be absent, not merely
+  // uncounted.
+  if (diskCount === 0) {
+    await expect(warning).toHaveText(
+      'This permanently deletes the compute instance. This action cannot be undone.',
+    );
+    return;
+  }
+  await expect(warning).toHaveText(
     `This also permanently deletes ${diskCount} attached disks. This action cannot be undone.`,
   );
 };

@@ -233,8 +233,13 @@ export const createStoragePrerequisites = async (page: Page): Promise<void> => {
  * Refuse teardown while any run-owned workload journal is unfinished: a
  * pending tenant, an undeleted VM, or a user without its tenant all mean
  * recovery is still needed and the prerequisites must stay put.
+ *
+ * Exported for its hermetic regression tests: every non-tenant
+ * `-ownership.json` file in the run directory is treated as a VM journal
+ * requiring state === 'deleted', so companion journals (for example the
+ * registration-hold run's `-volumes.json`) must not carry that suffix.
  */
-const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
+export const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
   for (const file of await readdir(directory)) {
     if (!file.endsWith('-ownership.json')) {
       continue;

@@ -44,10 +44,19 @@
  *   integer between 3 and 10 (default 8; the fixture caps the lifetime at
  *   10 minutes).
  *
+ * Bounded retries: `ready` is retried for up to three minutes because a full
+ * controller rollout takes up to two and the fixture reports a not-ready
+ * rollout as a plain failure; `cleanup` is retried for the same reason — the
+ * fixture verifies the unconfigured rollout in a single 30 s attempt and its
+ * contract requires the harness to retry with a bounded deadline. `bind` is
+ * retried for one minute. Test hooks can shorten every cadence.
+ *
  * Failure messages name the failed action and carry only the fixture's own
  * sanitized stderr (trimmed and capped); they never contain environment
  * values, the kubeconfig path, or its contents, because Node's execFile
- * error message embeds the whole command line.
+ * error message embeds the whole command line. One exception: an arm whose
+ * rollback did not complete names the journal file, because an operator
+ * needs exactly that path to recover.
  */
 
 import { execFile } from 'node:child_process';
@@ -77,10 +86,19 @@ const STDERR_LIMIT = 500;
 const DEFAULT_LIFETIME_MINUTES = 8;
 const MINIMUM_LIFETIME_MINUTES = 3;
 const MAXIMUM_LIFETIME_MINUTES = 10;
-const DEFAULT_READY_DEADLINE_MS = 120_000;
+// A full controller rollout takes up to two minutes, and every ready call
+// observes at most its own 30 s operation window. Three minutes lets the
+// last in-flight attempt observe a rollout that completes at the two-minute
+// mark with a full check window to spare.
+const DEFAULT_READY_DEADLINE_MS = 180_000;
 const DEFAULT_READY_INTERVAL_MS = 3_000;
 const DEFAULT_BIND_DEADLINE_MS = 60_000;
 const DEFAULT_BIND_INTERVAL_MS = 2_000;
+// Cleanup verifies the unconfigured controller rollout — another full
+// rollout — in one 30 s attempt, and the fixture contract requires the
+// harness to retry it with a bounded deadline.
+const DEFAULT_CLEANUP_DEADLINE_MS = 180_000;
+const DEFAULT_CLEANUP_INTERVAL_MS = 3_000;
 
 export interface RegistrationHoldSettings {
   binary: string;
@@ -271,6 +289,30 @@ const sleep = async (ms: number): Promise<void> => {
   });
 };
 
+/**
+ * Arm failed and the fixture's rollback (release plus cleanup) did not
+ * complete, so fixture objects may still exist and the controller may still
+ * hold registration. Nothing else may be cleaned up as if the run had been
+ * healthy: the journal requires an operator, and callers retain resources
+ * when they see this error.
+ */
+export class RegistrationHoldArmUnresolved extends Error {
+  constructor(
+    original: unknown,
+    /** The rollback failure, with its own sanitized message. */
+    readonly rollbackFailure: Error,
+    /** The fixture journal an operator must inspect. */
+    readonly journalPath: string,
+  ) {
+    const originalMessage = original instanceof Error ? original.message : String(original);
+    super(
+      `${originalMessage} The rollback after the failed arm did not complete: ` +
+        `${rollbackFailure.message} Preserve the registration-hold journal for recovery.`,
+    );
+    this.name = 'RegistrationHoldArmUnresolved';
+  }
+}
+
 export class RegistrationHold {
   readonly expiresAt: Date;
   readonly journalPath: string;
@@ -332,9 +374,13 @@ export class RegistrationHold {
       );
     } catch (error) {
       // Install has started, so the journal and possibly fixture objects
-      // exist: roll back through the same journal, then surface the original
-      // failure unchanged.
-      await hold.abandon();
+      // exist: roll back through the same journal. When the rollback itself
+      // fails, wrap the original failure so the caller can refuse to clean
+      // anything else up — the unresolved fixture needs an operator.
+      const rollbackFailure = await hold.abandon();
+      if (rollbackFailure) {
+        throw new RegistrationHoldArmUnresolved(error, rollbackFailure, hold.journalPath);
+      }
       throw error;
     }
     return hold;
@@ -382,12 +428,14 @@ export class RegistrationHold {
   }
 
   /**
-   * release first, then CLI cleanup. The argument is a deliberate guard: the
-   * caller must pass { vmAndVolumesAbsent: true } only after verifying the
-   * run-owned VM and its Volumes are gone; any other value throws without
-   * touching the cluster. Idempotent (a no-op once cleanup has completed).
+   * Idempotent; safe to call from a finally block, including after expiry or after cleanup. The
+   * options parameter exists for the helper tests, which shorten the retry
+   * cadence; production callers can omit it.
    */
-  async cleanup(guard: { vmAndVolumesAbsent: true }): Promise<void> {
+  async cleanup(
+    guard: { vmAndVolumesAbsent: true },
+    options: { deadlineMs?: number; intervalMs?: number } = {},
+  ): Promise<void> {
     // The guard orders fixture removal strictly after VM ownership cleanup;
     // refuse anything but the exact confirmed value before any CLI call.
     if (guard?.vmAndVolumesAbsent !== true) {
@@ -401,7 +449,16 @@ export class RegistrationHold {
     // Release first so a held VM can never resume registration after the
     // fixture objects are removed.
     await this.release();
-    await this.run('cleanup', []);
+    // Cleanup verifies the unconfigured controller rollout, which is another
+    // full rollout; the fixture reports a not-ready rollout as a failure and
+    // its contract requires a bounded harness retry, so a transient rollout
+    // never strands the fixture.
+    await this.retry(
+      'cleanup',
+      options.deadlineMs ?? DEFAULT_CLEANUP_DEADLINE_MS,
+      options.intervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS,
+      [],
+    );
     this.cleaned = true;
   }
 
@@ -436,7 +493,7 @@ export class RegistrationHold {
 
   /** Retries one single-check action until it succeeds or the deadline passes. */
   private async retry(
-    action: 'ready' | 'bind',
+    action: 'ready' | 'bind' | 'cleanup',
     deadlineMs: number,
     intervalMs: number,
     extraArgs: readonly string[],
@@ -462,22 +519,30 @@ export class RegistrationHold {
     }
   }
 
-  /** Best-effort release plus cleanup after a failed arm. */
-  private async abandon(): Promise<void> {
+  /**
+   * Best-effort release plus cleanup after a failed arm. Returns the
+   * rollback failure when it did not complete: the caller must surface it,
+   * because the fixture objects may still exist and only the journal names
+   * them.
+   */
+  private async abandon(): Promise<Error | undefined> {
     // Roll back through the same journal: install checkpoints every object
     // it creates, so release followed by cleanup is safe even when install
     // itself failed midway. A rollback failure must not mask the original
-    // arm failure, but the journal then needs an operator, so the sanitized
-    // reason and the journal's path are surfaced on stderr.
+    // arm failure, so it is returned for the caller to wrap; the journal's
+    // path is surfaced on stderr for recovery.
     try {
       await this.release();
       await this.run('cleanup', []);
       this.cleaned = true;
+      return undefined;
     } catch (rollbackError) {
-      const reason = rollbackError instanceof Error ? rollbackError.message : 'unknown error';
+      const failure =
+        rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError));
       process.stderr.write(
-        `Registration-hold rollback after a failed arm did not complete (${reason}); preserve the journal at ${this.journalPath} for recovery.\n`,
+        `Registration-hold rollback after a failed arm did not complete (${failure.message}); preserve the journal at ${this.journalPath} for recovery.\n`,
       );
+      return failure;
     }
   }
 }

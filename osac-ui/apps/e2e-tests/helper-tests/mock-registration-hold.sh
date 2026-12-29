@@ -3,9 +3,11 @@
 # registration-hold.helper.spec.ts. It never touches a cluster: it records
 # each invocation's argv as one JSON line appended to $OSAC_MOCK_HOLD_LOG and
 # controls its behavior through the environment:
-#   OSAC_MOCK_HOLD_FAIL_ACTION=<action>  exit 1 with a stderr message
-#   OSAC_MOCK_HOLD_READY_AFTER=<n>       ready fails the first n-1 attempts
-#   OSAC_MOCK_HOLD_BIND_AFTER=<n>        bind fails the first n-1 attempts
+#   OSAC_MOCK_HOLD_FAIL_ACTION=<a[,b...]>  exit 1 with a stderr message for
+#                                          every listed action
+#   OSAC_MOCK_HOLD_READY_AFTER=<n>         ready fails the first n-1 attempts
+#   OSAC_MOCK_HOLD_BIND_AFTER=<n>          bind fails the first n-1 attempts
+#   OSAC_MOCK_HOLD_CLEANUP_AFTER=<n>       cleanup fails the first n-1 attempts
 # The scripted retry counters live in files under $OSAC_MOCK_HOLD_STATE so
 # they persist across this script's short-lived invocations. Successful calls
 # print the fixture's documented {"action":"<action>","result":"ok"} line.
@@ -38,19 +40,23 @@ if [[ -n "${OSAC_MOCK_HOLD_LOG:-}" ]]; then
   printf '%s\n' "$json" >>"$OSAC_MOCK_HOLD_LOG"
 fi
 
-# Unconditional failure for one action, for example a failed install or a
-# rollout that never becomes ready.
-if [[ -n "${OSAC_MOCK_HOLD_FAIL_ACTION:-}" && "$action" == "$OSAC_MOCK_HOLD_FAIL_ACTION" ]]; then
+# Unconditional failure for any listed action, for example a failed install
+# or a rollout that never becomes ready. A comma-separated list fails several
+# actions at once, which is how the tests exercise a failed arm whose
+# rollback also fails.
+if [[ -n "${OSAC_MOCK_HOLD_FAIL_ACTION:-}" && ",${OSAC_MOCK_HOLD_FAIL_ACTION}," == *",${action},"* ]]; then
   echo 'simulated fixture failure' >&2
   exit 1
 fi
 
-# Scripted success counters: fail the first n-1 attempts of ready/bind so
-# the tests exercise the harness's bounded retry without real waits.
+# Scripted success counters: fail the first n-1 attempts of the retried
+# actions so the tests exercise the harness's bounded retry without real
+# waits.
 succeed_after=''
 case "$action" in
   ready) succeed_after="${OSAC_MOCK_HOLD_READY_AFTER:-}" ;;
   bind) succeed_after="${OSAC_MOCK_HOLD_BIND_AFTER:-}" ;;
+  cleanup) succeed_after="${OSAC_MOCK_HOLD_CLEANUP_AFTER:-}" ;;
 esac
 if [[ -n "$succeed_after" ]]; then
   [[ "$succeed_after" =~ ^[0-9]+$ ]] || {

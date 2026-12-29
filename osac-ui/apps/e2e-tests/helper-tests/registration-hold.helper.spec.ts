@@ -1,16 +1,3 @@
-import { expect, test } from '@playwright/test';
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import {
-  type HoldTarget,
-  RegistrationHold,
-  type RegistrationHoldSettings,
-  getRegistrationHoldSettings,
-} from '../src/vmaas/storage/registration_hold';
-
 /**
  * Hermetic regression tests for the registration-hold harness
  * (src/vmaas/storage/registration_hold.ts), driven through the shell mock in
@@ -25,11 +12,26 @@ import {
  * - the OSAC_REGISTRATION_HOLD_* variables: the harness configuration under
  *   test, exactly as the runner and container would export them;
  * - OSAC_MOCK_HOLD_LOG: file collecting one JSON argv line per mock call;
- * - OSAC_MOCK_HOLD_STATE: directory holding the mock's ready/bind counters;
- * - OSAC_MOCK_HOLD_FAIL_ACTION, OSAC_MOCK_HOLD_READY_AFTER and
- *   OSAC_MOCK_HOLD_BIND_AFTER: the mocked failure behavior;
+ * - OSAC_MOCK_HOLD_STATE: directory holding the mock's retry counters;
+ * - OSAC_MOCK_HOLD_FAIL_ACTION (one action, or several as a comma-separated
+ *   list), OSAC_MOCK_HOLD_READY_AFTER, OSAC_MOCK_HOLD_BIND_AFTER and
+ *   OSAC_MOCK_HOLD_CLEANUP_AFTER: the mocked failure and retry behavior;
  * - KUBECONFIG: only to exercise the harness's kubeconfig fallback.
  */
+
+import { expect, test } from '@playwright/test';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  type HoldTarget,
+  RegistrationHold,
+  RegistrationHoldArmUnresolved,
+  type RegistrationHoldSettings,
+  getRegistrationHoldSettings,
+} from '../src/vmaas/storage/registration_hold';
 
 const mockPath = fileURLToPath(new URL('./mock-registration-hold.sh', import.meta.url));
 
@@ -57,6 +59,7 @@ const managedEnvKeys = [
   'OSAC_MOCK_HOLD_FAIL_ACTION',
   'OSAC_MOCK_HOLD_READY_AFTER',
   'OSAC_MOCK_HOLD_BIND_AFTER',
+  'OSAC_MOCK_HOLD_CLEANUP_AFTER',
 ] as const;
 
 let inheritedEnv: Record<string, string | undefined>;
@@ -328,15 +331,107 @@ test('rolls back through release and cleanup when install itself fails', async (
   const { directory, logFile } = await prepareMockRun();
   try {
     process.env.OSAC_MOCK_HOLD_FAIL_ACTION = 'install';
-    await expect(
-      RegistrationHold.arm(buildSettings(directory), target, {
-        readyDeadlineMs: 10_000,
-        intervalMs: 10,
-      }),
-    ).rejects.toThrow("fixture 'install'");
+    const failure = await RegistrationHold.arm(buildSettings(directory), target, {
+      readyDeadlineMs: 10_000,
+      intervalMs: 10,
+    }).then(
+      () => {
+        throw new Error('arm unexpectedly succeeded');
+      },
+      (error: unknown) => error,
+    );
+    // The rollback completed, so the caller sees the original install
+    // failure — not an unresolved-rollback error that would retain the
+    // tenant for an operator.
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(RegistrationHoldArmUnresolved);
+    expect((failure as Error).message).toContain("fixture 'install'");
     // Install checkpoints its objects, so the rollback is release followed by
     // cleanup through the journal even though install never succeeded.
     expect((await readArgv(logFile)).map(actionOf)).toEqual(['install', 'release', 'cleanup']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('reports an unresolved rollback when release also fails', async () => {
+  const { directory, logFile } = await prepareMockRun();
+  try {
+    // Both install and its rollback's release fail: the fixture objects may
+    // still exist and only the journal names them, so arm must surface an
+    // error the caller can use to retain every resource.
+    process.env.OSAC_MOCK_HOLD_FAIL_ACTION = 'install,release';
+    const failure = await RegistrationHold.arm(buildSettings(directory), target, {
+      readyDeadlineMs: 10_000,
+      intervalMs: 10,
+    }).then(
+      () => {
+        throw new Error('arm unexpectedly succeeded');
+      },
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(RegistrationHoldArmUnresolved);
+    const unresolved = failure as RegistrationHoldArmUnresolved;
+    // The message carries both the original failure and the rollback
+    // failure, sanitized, and points at the journal for recovery.
+    expect(unresolved.message).toContain("fixture 'install'");
+    expect(unresolved.message).toContain("fixture 'release'");
+    expect(unresolved.rollbackFailure).toBeInstanceOf(Error);
+    // The journal path points inside the fresh private directory, so an
+    // operator can find exactly the reservation that may still be armed.
+    expect(unresolved.journalPath.startsWith(directory)).toBe(true);
+    expect(basename(unresolved.journalPath)).toBe('registration-hold.json');
+    // The rollback never reached cleanup, so nothing else was touched.
+    expect((await readArgv(logFile)).map(actionOf)).toEqual(['install', 'release']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('retries cleanup until the unconfigured rollout is observed', async () => {
+  const { directory, logFile } = await prepareMockRun();
+  try {
+    process.env.OSAC_MOCK_HOLD_CLEANUP_AFTER = '3';
+    const hold = await RegistrationHold.arm(buildSettings(directory), target, {
+      readyDeadlineMs: 10_000,
+      intervalMs: 10,
+    });
+    await hold.cleanup({ vmAndVolumesAbsent: true }, { deadlineMs: 30_000, intervalMs: 10 });
+    // Cleanup verifies the unconfigured controller rollout in a single
+    // attempt; the harness must retry it with a bounded deadline, and the
+    // release before it stays a single call because it already succeeded.
+    expect((await readArgv(logFile)).map(actionOf)).toEqual([
+      'install',
+      'ready',
+      'release',
+      'cleanup',
+      'cleanup',
+      'cleanup',
+    ]);
+    const settled = (await readArgv(logFile)).length;
+    // A second cleanup is a no-op once the fixture objects are gone.
+    await hold.cleanup({ vmAndVolumesAbsent: true });
+    expect(await readArgv(logFile)).toHaveLength(settled);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('gives up cleanup after the deadline and names the action', async () => {
+  const { directory, logFile } = await prepareMockRun();
+  try {
+    process.env.OSAC_MOCK_HOLD_FAIL_ACTION = 'cleanup';
+    const hold = await RegistrationHold.arm(buildSettings(directory), target, {
+      readyDeadlineMs: 10_000,
+      intervalMs: 10,
+    });
+    await expect(
+      hold.cleanup({ vmAndVolumesAbsent: true }, { deadlineMs: 100, intervalMs: 10 }),
+    ).rejects.toThrow("fixture 'cleanup'");
+    // The bounded retry really retried: one rollout check alone cannot
+    // cover a two-minute rollout, so more than one attempt must have run.
+    const cleanupCalls = (await readArgv(logFile)).filter((call) => actionOf(call) === 'cleanup');
+    expect(cleanupCalls.length).toBeGreaterThan(1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

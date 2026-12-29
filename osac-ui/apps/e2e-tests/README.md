@@ -408,10 +408,9 @@ UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request
 The `vmaas-storage` project checks registered disk details, read-only help,
 pagination, tenant isolation, and the delete-confirmation disk-count warning
 (TC-UI-06) against a deployed UI and public API. The registration-pending
-state (TC-UI-03) is covered by the opt-in `vmaas-storage-registration-hold`
-project below under OSAC-9419. The zero-registered-volume
-delete-confirmation check is Not run until the OSAC-9440
-registration-pause fixture can safely hold a VM without volumes.
+state (TC-UI-03) and the zero-registered-volume delete-confirmation check
+(TC-UI-06) are covered by the opt-in `vmaas-storage-registration-hold`
+project below under OSAC-9419.
 
 Run only on an authorized deployment with a ready LVMS tier, the `ocp-virt-vm`
 template, VM provisioning, quota and capacity. Automatic setup creates uniquely
@@ -474,7 +473,7 @@ record path for manual recovery; it does not delete by name alone. Traces and
 video are disabled for this project. A skipped case or unavailable fixture is
 Not run, not a successful assertion.
 
-### Registration-pending storage (TC-UI-03)
+### Registration-pending storage and its delete warning (TC-UI-03, TC-UI-06)
 
 The opt-in `vmaas-storage-registration-hold` project covers the
 `VolumeRegistrationPending` scenario of TC-UI-03 (OSAC-9419). It arms a
@@ -483,7 +482,10 @@ before its Volume ID is recorded, verifies through the tenant public API that
 the VM reports an empty `status.volumes` and a PROVISIONED=False condition
 with reason `VolumeRegistrationPending`, and checks that the Storage section
 shows `Storage (0)`, the `Volume registration pending` message, no volumes
-table and the matching Conditions row. Releasing the barrier lets the real
+table and the matching Conditions row. The same held VM drives the
+zero-registered-volume variant of TC-UI-06: its delete confirmation carries
+no disk-count sentence, only the compute-instance warning, and cancelling
+keeps the pending Storage section. Releasing the barrier lets the real
 controller register the boot Volume, which the API and the `Storage (1)`
 table must then both show.
 
@@ -523,14 +525,22 @@ pnpm --filter @osac/playwright exec playwright test \
 Safety rules the flow enforces:
 
 - The tenant, user and SSH key are provisioned **before** the hold is armed,
-  because the lease lifetime counts from arming; the test refuses to admit
-  the VM when less than four minutes of lease remain.
+  because the lease lifetime counts from arming. The remaining lease is
+  re-checked before the VM is admitted (create and bind must fit) and again
+  before the pending state is observed (the whole observation window must
+  fit), so the run refuses to race the hold's expiry instead of promising a
+  state it cannot hold long enough; use the 10-minute maximum lifetime when
+  controller rollouts are slow.
 - The hold is always released in teardown, including after an assertion
-  failure or a skip past arming, and the fixture is removed only after the
-  run-owned VM and its recorded Volumes are confirmed absent through the
-  public API.
-- Cleanup deletes only recorded IDs after re-verifying their identity;
-  anything uncertain retains the tenant and prints the recovery journals.
+  failure or a skip past arming. The fixture is removed only after the
+  run-owned VM is confirmed absent and the run-owned tenant's whole Volume
+  inventory — a tenant/project-scoped public List with a validated payload —
+  is empty, with every Volume ID the run observed individually confirmed
+  not_found.
+- Cleanup deletes only recorded IDs after re-verifying their identity. An
+  arm whose rollback did not complete leaves the fixture for an operator and
+  retains the tenant; anything uncertain prints the recovery journals
+  instead of guessing.
 
 **Not run** is the honest result whenever the fixture is missing or the
 pending state is not observed while the hold is armed: the test skips with

@@ -179,7 +179,8 @@ The `full_vm_registration_hold` tag runs the held VM registration journey: it
 arms the fulfillment-service `registration-pause` fixture, which restarts the
 fulfillment controller with one extra startup argument so the initial Volume
 registration of one run-owned VM stays pending, verifies the pending state in
-the UI, then releases the hold and removes the fixture. The flow is **opt-in
+the UI and the zero-disk delete warning on the same held VM, then releases
+the hold and removes the fixture. The flow is **opt-in
 and not part of `vmaas_all`**: it restarts the fulfillment controller twice on
 the target cluster (once when the hold is installed, again on cleanup), so it
 must run alone on a disposable or explicitly authorized lab cluster, never on
@@ -225,17 +226,17 @@ podman run --rm \
   --admin-password-file=/work/admin-password
 ```
 
-| Variable                                  | Meaning                                                                      |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `OSAC_REGISTRATION_HOLD_BIN`              | mounted fixture binary path; enables the flow (required)                     |
-| `OSAC_REGISTRATION_HOLD_CONTEXT`          | explicit context inside the kubeconfig (required; no default)                |
-| `OSAC_REGISTRATION_HOLD_KUBECONFIG`       | defaults to the mounted `KUBECONFIG`                                         |
-| `OSAC_REGISTRATION_HOLD_NAMESPACE`        | controller namespace (default `osac`)                                        |
-| `OSAC_REGISTRATION_HOLD_DEPLOYMENT`       | controller Deployment (default `fulfillment-controller`)                     |
-| `OSAC_REGISTRATION_HOLD_CONTAINER`        | controller container (default `controller`)                                  |
-| `OSAC_REGISTRATION_HOLD_SERVICE_ACCOUNT`  | controller ServiceAccount (default `default`)                                |
-| `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`      | parent of the per-run journal directory (default `/work/tenant-credentials`) |
-| `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES` | lease lifetime in minutes, integer 3..10 (default `8`)                       |
+| Variable                                  | Meaning                                                                                 |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| `OSAC_REGISTRATION_HOLD_BIN`              | mounted fixture binary path; enables the flow (required)                                |
+| `OSAC_REGISTRATION_HOLD_CONTEXT`          | explicit context inside the kubeconfig (required; no default)                           |
+| `OSAC_REGISTRATION_HOLD_KUBECONFIG`       | defaults to the mounted `KUBECONFIG`                                                    |
+| `OSAC_REGISTRATION_HOLD_NAMESPACE`        | controller namespace (default `osac`)                                                   |
+| `OSAC_REGISTRATION_HOLD_DEPLOYMENT`       | controller Deployment (default `fulfillment-controller`)                                |
+| `OSAC_REGISTRATION_HOLD_CONTAINER`        | controller container (default `controller`)                                             |
+| `OSAC_REGISTRATION_HOLD_SERVICE_ACCOUNT`  | controller ServiceAccount (default `default`)                                           |
+| `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`      | parent of the per-run journal directory (default `/work/tenant-credentials`)            |
+| `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES` | lease lifetime in minutes, integer 3..10 (default `8`; use `10` when rollouts are slow) |
 
 The journey also provisions a tenant member through the identity provider, like
 the VM storage suite, so it needs `OSAC_STORAGE_E2E_IDP_URL`,

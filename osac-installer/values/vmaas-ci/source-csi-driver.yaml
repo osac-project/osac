@@ -17,4 +17,4 @@ aap:
       version: "0.0.0"
       image:
         repository: ghcr.io/osac-project/osac-csi-driver
-        tag: main
+        tag: sha-7ad6863

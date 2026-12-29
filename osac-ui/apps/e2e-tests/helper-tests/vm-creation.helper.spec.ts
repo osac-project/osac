@@ -252,8 +252,8 @@ test('matches CLI configuration and addresses in their respective VM details fie
     <dl><div><dt>Instance type</dt><dd>small<button aria-label="Edit"></button></dd></div>
         <div><dt>Disk image</dt><dd>fedora</dd></div></dl>
     <dl><div><dt>External IP</dt><dd>
-      <div class="pf-v6-l-flex" id="external-ip">
-        <div>192.0.2.1</div>
+      <div id="external-ip">
+        <div id="external-ip-value">192.0.2.1</div>
         <div><div class="pf-v6-l-flex"><button>Detach</button></div></div>
       </div>
     </dd></div></dl>
@@ -269,7 +269,22 @@ test('matches CLI configuration and addresses in their respective VM details fie
   mockStatus({ external_ip_address: undefined });
   await expect(checkDetails(unassigned)).rejects.toThrow(/External IP/);
   const externalIp = page.locator('#external-ip');
-  await externalIp.getByText(vm.externalIp).evaluate((element) => {
+  const value = externalIp.locator('#external-ip-value');
+  await value.evaluate((element) => {
+    element.textContent = 'Loading';
+  });
+  await expect(checkDetails(unassigned)).rejects.toThrow(/External IP/);
+  await value.evaluate((element) => {
+    element.textContent = '';
+    element.setAttribute('hidden', '');
+  });
+  await checkDetails(unassigned);
+
+  // Older deployments use the PatternFly layout and may still display a dash.
+  await value.evaluate((element) => {
+    element.parentElement?.classList.add('pf-v6-l-flex');
+    element.removeAttribute('id');
+    element.removeAttribute('hidden');
     element.textContent = '-';
   });
   await checkDetails(unassigned);

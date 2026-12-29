@@ -288,11 +288,15 @@ export const expectCreatedVmDetails = async (
   await expect(internal).toHaveText(internalIp, { timeout });
   const external = detailValue(page, 'External IP');
   await expect(external).toBeVisible({ timeout });
-  // The plain-text value is omitted when unassigned. Older UIs display a dash.
-  const value = external.locator(...VmDetailsPage.externalIpValue).filter({ visible: true });
+  const value = external.locator(...VmDetailsPage.externalIpValue);
+  // Older deployments lack the ID and either omit the value or show a dash when unassigned.
+  const legacyUi = (await value.count()) === 0;
+  const visibleValue = (
+    legacyUi ? external.locator(...VmDetailsPage.legacyExternalIpValue) : value
+  ).filter({ visible: true });
   const readDisplayed = async () => {
-    const text = (await value.allInnerTexts()).join(' ').trim();
-    return text === '-' ? '' : text;
+    const text = (await visibleValue.allInnerTexts()).join(' ').trim();
+    return legacyUi && text === '-' ? '' : text;
   };
   await expectExternalIp(readDisplayed, tenantName, vm, '', timeout);
 };

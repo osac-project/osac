@@ -15,7 +15,6 @@ import {
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import InboxTable from './InboxTable';
-import { truncatedTextWrappedClass } from '../Primitives/TruncatedText';
 
 const NOW_SECONDS = BigInt(Math.floor(Date.now() / 1000));
 
@@ -168,27 +167,6 @@ describe('InboxTable', () => {
         'this.spec.recipient_id == "user-1" && this.spec.state == 1',
       ]),
     );
-  });
-
-  it('caps wrapped titles with the shared clamp, not a scroll box', async () => {
-    renderTable([unreadEvent, unreadAnnouncementCopy]);
-
-    const title = await screen.findByText('Quota hard limit reached');
-    expect(title).toHaveClass(truncatedTextWrappedClass);
-    expect(title.style.getPropertyValue('--truncated-text-max-lines')).toBe('2');
-
-    // The bespoke max-height + overflow scroll box is gone.
-    expect(document.querySelector('.inbox-table__wrapped')).toBeNull();
-  });
-
-  it('renders the announcement pill before the title so wrapped titles never push it below', async () => {
-    renderTable([unreadAnnouncementCopy]);
-
-    await screen.findByText('Planned maintenance');
-    const pill = screen.getByText('Announcement');
-    const title = screen.getByText('Planned maintenance');
-    // The pill leads the row: compare the flex children's DOM order.
-    expect(pill.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('drops the dead Source column', async () => {

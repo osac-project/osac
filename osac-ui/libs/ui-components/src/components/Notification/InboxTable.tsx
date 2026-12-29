@@ -44,7 +44,6 @@ import MultiSelectFilter, {
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
-import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
@@ -323,11 +322,6 @@ const InboxTable = () => {
                           alignItems={{ default: 'alignItemsCenter' }}
                           gap={{ default: 'gapSm' }}
                         >
-                          {isAnnouncement ? (
-                            <Label color="purple" isCompact>
-                              {t('Announcement')}
-                            </Label>
-                          ) : null}
                           <Button
                             variant="link"
                             isInline
@@ -335,15 +329,18 @@ const InboxTable = () => {
                           >
                             {isUnread ? (
                               <>
-                                <strong>
-                                  <TruncatedText content={spec?.title} maxLines={2} />
-                                </strong>
+                                <strong>{spec?.title}</strong>
                                 <span className="pf-v6-screen-reader">{t('Unread')}</span>
                               </>
                             ) : (
-                              <TruncatedText content={spec?.title} maxLines={2} />
+                              spec?.title
                             )}
                           </Button>
+                          {isAnnouncement ? (
+                            <Label color="purple" isCompact>
+                              {t('Announcement')}
+                            </Label>
+                          ) : null}
                         </Flex>
                       </Td>
                       <Td dataLabel={t('Created')}>

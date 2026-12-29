@@ -1,13 +1,51 @@
+{{- /* Gate for one raw family: warm-up (>= 11 recordings, not ==: a steady
+       one-minute cadence oscillates between 11 and 12 inside the window and
+       a strict equality flickers), then the confirmation-time guard (the
+       claim's confirmation timestamp vs the raw sample's scrape time, so the
+       window closes the moment a stale owner stops recording claims), then
+       unique-gate suppression so two sequential owners both holding warm-up
+       during a transition cannot both attribute. */}}
+{{- define "osac.rawGate" -}}
+((count_over_time({{ .owner }}[11m]) >= bool 11) and (count_over_time({{ .owner }}[11m]) >= 11))
+and on ({{ .key }}) (timestamp({{ .owner }}) >= on ({{ .key }}) (max by ({{ .key }}) (label_replace(timestamp({{ .raw }}), "workload_cluster_id", "$1", "clusterID", "(.+)"))))
+and on ({{ .key }}) (count by ({{ .key }}) ({{ .owner }}) == 1)
+{{- end -}}
 {{- if .Values.global.observability.enabled }}
 # OSAC attribution recording rules for the MCO Thanos Ruler. Rendered as a
 # ConfigMap artifact only: an operator must merge the osac-attribution group
 # into thanos-ruler-custom-rules (the custom_rules.yaml key MCO's ruler
 # actually reads), preserving every other team's group; without that merge the
-# rules never load. The join fails closed: a workload is attributed only when
-# one distinct owner has been confirmed in each of the last eleven
-# evaluations, the newest raw sample is older than the newest confirmed claim,
-# and both sides are fresh within the staleness bound below. Anything
-# ambiguous yields no attributed sample rather than a wrong-owner one.
+# rules never load.
+#
+# The join fails closed. A workload sample is attributed only when all of the
+# following hold:
+#   * exactly one distinct owner is confirmed for the key (duplicate exporter
+#     replicas collapse; conflicting owners suppress the claim entirely);
+#   * the owner claim has been confirmed in each of the last eleven
+#     evaluations (warm-up after startup and after any ownership change);
+#   * the owner claim was confirmed at least as recently as the raw sample.
+#     The guard compares the claim's confirmation time (the evaluation
+#     timestamp the recorded osac:<kind>_owner:unique series carries, visible
+#     to the join rules in the same group) against the raw sample's scrape
+#     time. Two independent scrape schedules never share a phase, so
+#     comparing sample timestamps starves the join; comparing confirmation
+#     time closes the window the moment a stale owner stops producing claims,
+#     with no skew fudge;
+#   * the raw sample is fresh (staleness bound: scrape interval + lag).
+# Anything ambiguous yields no attributed sample rather than a wrong-owner
+# one. Attribution reflects the owner confirmed at recording time, not a
+# historical join.
+#
+# Label normalization: the join sides never share label names in the real
+# topology. UWM renames the exporter's namespace to exported_namespace
+# (namespace is reserved for the exporter pod itself), and the platform
+# collector stamps the ACM source identity as clusterID, while the exporter
+# serves workload_cluster_id. Owner series are normalized by renaming
+# exported_namespace to namespace; the exporter's workload_cluster_id is kept
+# (never overwritten from clusterID: in a fleet the collector's clusterID is
+# the hub, not the cluster hosting the workload). Raw families are normalized
+# by deriving workload_cluster_id from clusterID. A series missing either
+# source label drops out of the join instead of misjoining.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -25,49 +63,45 @@ data:
         {{- range $kind, $name := dict "vm" "name" "volume" "persistentvolumeclaim" }}
         {{- $key := printf "workload_cluster_id, namespace, %s" $name }}
         {{- $owner := printf "osac:%s_owner:unique" $kind }}
-        {{- /* Instant selectors respect stale markers; exporter freshness
-               already bounds the served set. Retain the latest actual claim
-               timestamp and require exactly one distinct owner per key. */}}
-        {{- $claims := printf `max by (%s, resource_uid, osac_tenant, osac_project, osac_has_project) (timestamp(osac_%s_owner_info{visibility="provider",workload_cluster_id!="",namespace!="",%s!="",osac_tenant!=""}) > time() - 60)` $key $kind $name }}
+        {{- $ownerSel := printf `osac_%s_owner_info{visibility="provider",workload_cluster_id!="",exported_namespace!="",%s!="",osac_tenant!=""}` $kind $name }}
+        {{- $ownerFields := printf "workload_cluster_id, namespace, %s, resource_uid, osac_tenant, osac_project, osac_has_project" $name }}
+        {{- /* Claims carry the owner series' sample time as their value; the
+               freshness bound matches the exporter's serving contract and
+               instant selectors already respect stale markers. */}}
+        {{- $claims := printf "max by (%s) (label_replace(timestamp(%s) > time() - 60, \"namespace\", \"$1\", \"exported_namespace\", \"(.+)\"))" $ownerFields $ownerSel }}
+        {{- $unique := printf "count by (%s) (max by (%s) (label_replace(%s, \"namespace\", \"$1\", \"exported_namespace\", \"(.+)\"))) == 1" $key $ownerFields $ownerSel }}
           - record: {{ $owner }}
             labels: {visibility: provider}
             expr: |
               {{ $claims }}
               and on ({{ $key }})
-              (count by ({{ $key }}) ({{ $claims }}) == 1)
-        {{- /* Warm-up: eleven consecutive owner observations — the ten-minute
-               rate window plus one guard tick — before any raw sample is
-               attributed, and reject raw samples newer than the latest
-               confirmed owner, even before staleness. */}}
-        {{- $join := printf `* on (%[1]s) group_left(osac_tenant, osac_project, osac_has_project)
-              ((count_over_time(%[2]s[11m]) == bool 11 == 1)
-                and (%[2]s >= on (%[1]s) group_left max by (%[1]s) (timestamp(%%s) > time() - 360)))` $key $owner }}
+              ({{ $unique }})
         {{- if eq $kind "vm" }}
           - record: osac:vm_memory_resident_bytes
             labels: {visibility: provider}
             expr: |
               max by ({{ $key }}) (
-                kubevirt_vmi_memory_resident_bytes
-                and (timestamp(kubevirt_vmi_memory_resident_bytes) > time() - 360)
+                label_replace(kubevirt_vmi_memory_resident_bytes and (timestamp(kubevirt_vmi_memory_resident_bytes) > time() - 360), "workload_cluster_id", "$1", "clusterID", "(.+)")
               )
-              {{ printf $join "kubevirt_vmi_memory_resident_bytes" }}
+              * on ({{ $key }}) group_left(osac_tenant, osac_project, osac_has_project)
+              ({{ include "osac.rawGate" (dict "owner" $owner "key" $key "raw" "kubevirt_vmi_memory_resident_bytes") | indent 14 }})
           - record: osac:vm_cpu_usage_cores:rate5m
             labels: {visibility: provider}
             expr: |
               sum by ({{ $key }}) (
-                rate(kubevirt_vmi_cpu_usage_seconds_total[10m])
-                and (timestamp(kubevirt_vmi_cpu_usage_seconds_total) > time() - 360)
+                label_replace(rate(kubevirt_vmi_cpu_usage_seconds_total[10m]) and (timestamp(kubevirt_vmi_cpu_usage_seconds_total) > time() - 360), "workload_cluster_id", "$1", "clusterID", "(.+)")
               )
-              {{ printf $join "kubevirt_vmi_cpu_usage_seconds_total" }}
+              * on ({{ $key }}) group_left(osac_tenant, osac_project, osac_has_project)
+              ({{ include "osac.rawGate" (dict "owner" $owner "key" $key "raw" "kubevirt_vmi_cpu_usage_seconds_total") | indent 14 }})
         {{- else }}
           - record: osac:volume_used_bytes
             labels: {visibility: provider}
             expr: |
               max by ({{ $key }}) (
-                kubelet_volume_stats_used_bytes
-                and (timestamp(kubelet_volume_stats_used_bytes) > time() - 360)
+                label_replace(kubelet_volume_stats_used_bytes and (timestamp(kubelet_volume_stats_used_bytes) > time() - 360), "workload_cluster_id", "$1", "clusterID", "(.+)")
               )
-              {{ printf $join "kubelet_volume_stats_used_bytes" }}
+              * on ({{ $key }}) group_left(osac_tenant, osac_project, osac_has_project)
+              ({{ include "osac.rawGate" (dict "owner" $owner "key" $key "raw" "kubelet_volume_stats_used_bytes") | indent 14 }})
         {{- end }}
         {{- end }}
 {{- end }}

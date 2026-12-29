@@ -29,6 +29,10 @@
   no_log: true
 
 - name: Publish API bootstrap DNS records
+  # RFC 2136: the ClusterOrder endpoint jobs own the DNS writes
+  # (generation-guarded). The kube-apiserver Service wait above already
+  # captured the API address this step reports to the ClusterOrder.
+  when: dns_class | default('dns.route53.dns') != 'dns.rfc2136.dns'
   ansible.builtin.include_tasks: caas_dns_publish.yaml
   vars:
     external_access_dns_endpoint_kind: api

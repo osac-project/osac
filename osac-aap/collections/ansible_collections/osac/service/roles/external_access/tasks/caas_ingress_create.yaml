@@ -13,6 +13,10 @@
     quiet: true
 
 - name: Publish the wildcard ingress DNS record
+  # RFC 2136: the ClusterOrder endpoint jobs own the DNS writes
+  # (generation-guarded); the reserved address this step reports to the
+  # ClusterOrder drives their publication.
+  when: dns_class | default('dns.route53.dns') != 'dns.rfc2136.dns'
   ansible.builtin.include_tasks: caas_dns_publish.yaml
   vars:
     external_access_dns_endpoint_kind: ingress

@@ -572,6 +572,8 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 			&v1alpha1.NetworkClass{},
 			enqueueLocalClusterRequests(r.mapNetworkClassToClusters),
 			mcbuilder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
+			mcbuilder.WithEngageWithLocalCluster(true),
+			mcbuilder.WithEngageWithProviderClusters(false),
 		).
 		Watches(
 			&v1alpha1.ExternalIPAttachment{},
@@ -584,6 +586,8 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 			&v1alpha1.ExternalIP{},
 			enqueueLocalClusterRequests(r.mapAutomaticExternalIPToCluster),
 			mcbuilder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
+			mcbuilder.WithEngageWithLocalCluster(true),
+			mcbuilder.WithEngageWithProviderClusters(false),
 		).
 		Complete(reconcile.TypedFunc[mcreconcile.Request](r.reconcileLocalRequest))
 }

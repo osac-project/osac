@@ -1,3 +1,13 @@
+/**
+ * beforeEach copies process.env, clears OSAC_CLI_CONFIG, and sets OSAC_CLI_PATH to mock-osac.sh.
+ * mockStatus sets OSAC_CLI_TEST_OUTPUT to the VM JSON; individual tests can override it.
+ * The CLI state test sets OSAC_CLI_TEST_STATE for `describe`, and the delayed-IP test sets
+ * OSAC_CLI_TEST_FIRST_READ for an initially incomplete `get` response.
+ * Tenant SSH key tests set OSAC_CLI_TEST_PUBLIC_KEY to capture the registered public key and
+ * use OSAC_CLI_TEST_FAIL to simulate a registration error. OSAC_CLI_TEST_COUNT_FILE is only
+ * used by the VM deletion helper tests.
+ * afterEach restores the original process.env.
+ */
 import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';

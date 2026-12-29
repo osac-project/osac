@@ -85,6 +85,33 @@ const unreadAnnouncementCopy = makeNotification(
   30n,
 );
 
+/** An announcement-kind row for any recipient: '' is the master, a username is that user's copy. */
+const makeAnnouncementRow = (
+  id: string,
+  recipientId: string,
+  title = 'Planned maintenance',
+): Notification =>
+  create(NotificationSchema, {
+    id,
+    metadata: {
+      name: id,
+      tenant: 'tenant1',
+      creationTimestamp: { seconds: NOW_SECONDS, nanos: 0 },
+    },
+    spec: {
+      kind: NotificationKind.ANNOUNCEMENT,
+      severity: NotificationSeverity.INFO,
+      type: 'osac.notification.announcement.broadcast',
+      source: '',
+      recipientId,
+      scope: NotificationScope.TENANT,
+      title,
+      description: `${title} description`,
+      state: NotificationState.UNREAD,
+      details: {},
+    },
+  });
+
 const renderTable = (
   notifications: Notification[],
   routerEntries?: string[],
@@ -138,7 +165,7 @@ describe('InboxTable', () => {
     expect(filters).toEqual(
       new Set([
         'this.spec.recipient_id == "user-1"',
-        '(this.spec.recipient_id == "user-1") && this.spec.state == 1',
+        'this.spec.recipient_id == "user-1" && this.spec.state == 1',
       ]),
     );
   });
@@ -179,6 +206,45 @@ describe('InboxTable', () => {
     expect(await screen.findByText('Marked as read')).toBeInTheDocument();
   });
 
+  it('marks only the caller copies when a master has several recipients unread copies', async () => {
+    const user = userEvent.setup();
+    // The deployed defect: a tenant admin confirmed "Mark 2", the toast said
+    // "Marked 3", and another user's copy flipped tenant-wide. The server
+    // composes its announcement visibility arm into every bulk update, so
+    // the operation's filter must pin the caller — and the dialog's count
+    // and the server's count must agree.
+    render(
+      <TestProviders
+        apiFixtures={{
+          notifications: [
+            unreadEvent,
+            makeAnnouncementRow('notif-own-copy', 'user-1'),
+            makeAnnouncementRow('notif-bob-copy', 'bob'),
+            makeAnnouncementRow('notif-master', ''),
+          ],
+        }}
+        session={{ username: 'user-1', tenantId: 'tenant1', role: 'tenant-admin' }}
+      >
+        <InboxTable />
+      </TestProviders>,
+    );
+
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await user.click(markAll);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText('Mark 2 matching unread notifications as read?'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
+
+    // The dialog counted the caller's two unread rows (own event + own copy);
+    // the real bulk handler reports the same two — bob's copy and the master
+    // never match — so the toast carries the count the dialog promised.
+    expect(await screen.findByText('Marked 2 notifications as read')).toBeInTheDocument();
+  });
+
   it('marks all unread rows read with one bulk update and toasts the count', async () => {
     const user = userEvent.setup();
     const updates: NotificationsUpdateRequest[] = [];
@@ -208,9 +274,9 @@ describe('InboxTable', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(1));
-    // One RPC: the unread predicate as the bulk filter, spec.state masked, no
-    // enumerated rows.
-    expect(updates[0].filter).toBe('(this.spec.recipient_id == "user-1") && this.spec.state == 1');
+    // One RPC: the caller's own unread predicate as the bulk filter,
+    // spec.state masked, no enumerated rows.
+    expect(updates[0].filter).toBe('this.spec.recipient_id == "user-1" && this.spec.state == 1');
     expect(updates[0].object?.id).toBe('');
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
@@ -248,7 +314,7 @@ describe('InboxTable', () => {
 
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].filter).toBe(
-      '(this.spec.recipient_id == "user-1" && this.spec.severity in [3]) && this.spec.state == 1',
+      'this.spec.recipient_id == "user-1" && this.spec.state == 1 && this.spec.severity in [3]',
     );
   });
 
@@ -288,7 +354,7 @@ describe('InboxTable', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0].filter).toBe('(this.spec.recipient_id == "user-1") && this.spec.state == 1');
+    expect(updates[0].filter).toBe('this.spec.recipient_id == "user-1" && this.spec.state == 1');
   });
 
   it('renders severity labels with the project palette colors', async () => {

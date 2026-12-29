@@ -65,20 +65,36 @@ export const myRowsListFilter = (username: string): CelFilter<Notification> | un
   cel<Notification>((filter) => filter.field('spec.recipientId').equals(username));
 
 /**
- * The unread rows among the rows an active filter selects. The mark-all flow
- * composes this with the inbox's search and severity criteria — never the
- * tab's state clause — so "Mark all as read" targets unread rows on the Read
- * tab too. Without a filter this is every unread row of the caller.
+ * The mark-all-as-read predicate: only the caller's own unread rows among the
+ * rows the search and severity criteria select — never the tab's state clause.
+ *
+ * The pin is load-bearing. The server composes its visibility —
+ * `recipient_id == <caller> || kind == ANNOUNCEMENT` — into every bulk
+ * update, and the announcement arm matches EVERY recipient's copy of an
+ * announcement in the caller's scope, so an unpinned filter marks other
+ * users' copies tenant-wide and the server's count drifts from the confirm
+ * dialog's. Pinning `spec.recipient_id` keeps the operation inside the
+ * caller's own rows, and because the dialog's count query and the bulk
+ * update share this one filter, the two counts agree by construction.
  */
-export const unreadInboxFilter = (
-  activeFilter?: CelFilter<Notification>,
-): CelFilter<Notification> | undefined =>
-  cel<Notification>((filter) =>
-    filter.and(
-      activeFilter && filter.group(activeFilter),
-      filter.field('spec.state').equals(NotificationState.UNREAD),
+export const markAllAsReadFilter = (
+  username: string,
+  criteria: Pick<NotificationsListFilterCriteria, 'severity' | 'search'>,
+): CelFilter<Notification> => {
+  const filter = cel<Notification>((builder) =>
+    builder.and(
+      builder.field('spec.recipientId').equals(username),
+      builder.field('spec.state').equals(NotificationState.UNREAD),
+      notificationsListFilter(criteria),
     ),
   );
+  // The recipient and state clauses are always present, so the expression is
+  // never empty; cel() returns undefined only for an empty expression.
+  if (filter === undefined) {
+    throw new Error(`markAllAsReadFilter: the predicate for ${username} is unexpectedly empty`);
+  }
+  return filter;
+};
 
 /** Matches deliveries for one subscription. `spec.subscription.id` is a message chain, and cel() types it. */
 export const subscriptionDeliveriesFilter = (

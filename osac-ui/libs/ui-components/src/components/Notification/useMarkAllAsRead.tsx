@@ -5,20 +5,22 @@ import { type Notification, NotificationState, Notifications } from '@osac/types
 import { useApiFetch } from '@osac/ui-components/api/api-context';
 import { type CelFilter } from '@osac/ui-components/api/cel';
 import { useInvalidateServiceQueries, useListResource } from '@osac/ui-components/api/use-resource';
-import { unreadInboxFilter } from '@osac/ui-components/components/Notification/notifications';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 /**
- * Shared mark-all-as-read flow for the inbox page: one bulk Update carrying
- * the unread predicate as its filter, with only spec.state masked. The server
- * applies it to every row the caller could list and reports the count, which
- * drives the toast. The bulk request is a custom RPC — it lives on the filter
- * and the response count, not on the single-object update the generic
+ * Shared mark-all-as-read flow for the inbox page. The caller passes the
+ * complete bulk predicate — markAllAsReadFilter is the sanctioned builder,
+ * pinning the caller's own unread rows — and one bulk Update carries it with
+ * only spec.state masked. The server applies it to every matching row and
+ * reports the count, which drives the toast; the same filter feeds the
+ * unread count query, so the confirm dialog's count and the server's count
+ * agree by construction. The bulk request is a custom RPC — it lives on the
+ * filter and the response count, not on the single-object update the generic
  * useUpdateResource hook builds.
  */
-export const useMarkAllAsRead = (activeFilter?: CelFilter<Notification>) => {
+export const useMarkAllAsRead = (filter: CelFilter<Notification>) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
   const [isOpen, setIsOpen] = useState(false);
@@ -27,7 +29,6 @@ export const useMarkAllAsRead = (activeFilter?: CelFilter<Notification>) => {
 
   // Cheap server-side unread count for the dialog copy and the button's
   // disabled state; marking uses the same filter in one bulk update.
-  const filter = unreadInboxFilter(activeFilter);
   const unreadCountQuery = useListResource(Notifications, {
     filter,
     limit: 1,

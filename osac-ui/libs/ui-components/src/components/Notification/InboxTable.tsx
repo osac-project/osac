@@ -27,10 +27,11 @@ import {
   NotificationState,
   Notifications,
 } from '@osac/types';
-import { type CelFilter, cel } from '@osac/ui-components/api/cel';
+import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
   NEWEST_FIRST_ORDER,
+  markAllAsReadFilter,
   myRowsListFilter,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
@@ -141,23 +142,25 @@ const InboxTable = () => {
   // shows master announcements to the admins who manage them, and no kinds
   // restriction applies — announcement copies are normal inbox rows. The
   // state clause carries the active Read/Unread tab.
-  const rowsFilter = (state: NotificationState[]): CelFilter<Notification> | undefined =>
-    cel<Notification>((builder) =>
-      builder.and(
-        myRowsListFilter(username),
-        notificationsListFilter({
-          severity: severityFilter,
-          state,
-          search,
-        }),
-      ),
-    );
-  const filter = rowsFilter(stateFilter);
-  // "Mark all as read" always targets unread rows regardless of the active
-  // Read/Unread tab: the tab's state clause never enters the criteria, and
-  // useMarkAllAsRead ANDs spec.state == UNREAD back in — so the button stays
-  // enabled whenever unread rows match the search and severity filters.
-  const markAllFilter = rowsFilter([]);
+  const filter = cel<Notification>((builder) =>
+    builder.and(
+      myRowsListFilter(username),
+      notificationsListFilter({
+        severity: severityFilter,
+        state: stateFilter,
+        search,
+      }),
+    ),
+  );
+  // "Mark all as read" is an operation, not a view: it never reuses the list
+  // filter. markAllAsReadFilter builds its own predicate — the caller's own
+  // unread rows matching the search and severity criteria, never the tab's
+  // state clause — so the button stays enabled whenever unread rows match on
+  // any tab, and the bulk update stays inside the caller's rows.
+  const markAllFilter = markAllAsReadFilter(username, {
+    severity: severityFilter,
+    search,
+  });
 
   const { page, limit, setPage, setLimit, offset } = usePaginationParams();
   const {

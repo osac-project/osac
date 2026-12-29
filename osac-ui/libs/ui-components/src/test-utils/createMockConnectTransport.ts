@@ -1107,6 +1107,17 @@ export const createMockConnectTransport = (
   const isMasterAnnouncement = (notification: Notification): boolean =>
     notification.spec?.kind === NotificationKind.ANNOUNCEMENT &&
     (notification.spec?.recipientId ?? '') === '';
+  // Announcement rows of a scope the caller manages: platform scope needs a
+  // platform admin, tenant scope a tenant admin of the announcement's tenant.
+  const announcementInCallerScope = (caller: NotificationsCaller, notification: Notification) => {
+    if (notification.spec?.scope === NotificationScope.PLATFORM) {
+      return caller.isPlatformAdmin === true;
+    }
+    return (
+      notification.spec?.scope === NotificationScope.TENANT &&
+      (caller.tenantAdminTenants ?? []).includes(notification.metadata?.tenant ?? '')
+    );
+  };
   // Mirrors visibilityFilterForCaller: own rows for everyone, master
   // announcements only for the admin class that manages their scope.
   const callerCanSee = (caller: NotificationsCaller, notification: Notification): boolean => {
@@ -1116,13 +1127,21 @@ export const createMockConnectTransport = (
     if (!isMasterAnnouncement(notification)) {
       return false;
     }
-    if (notification.spec?.scope === NotificationScope.PLATFORM) {
-      return caller.isPlatformAdmin === true;
+    return announcementInCallerScope(caller, notification);
+  };
+  // Mirrors the server's bulk composition (listFilterForCaller's recipient
+  // clause): own rows for everyone, plus EVERY announcement-kind row of a
+  // scope the caller manages — masters and other recipients' copies alike.
+  // The mark-all predicate must pin spec.recipient_id itself; an unpinned
+  // bulk filter fans out tenant-wide through this arm.
+  const callerSeesInBulk = (caller: NotificationsCaller, notification: Notification): boolean => {
+    if (notification.spec?.recipientId === caller.username) {
+      return true;
     }
-    return (
-      notification.spec?.scope === NotificationScope.TENANT &&
-      (caller.tenantAdminTenants ?? []).includes(notification.metadata?.tenant ?? '')
-    );
+    if (notification.spec?.kind !== NotificationKind.ANNOUNCEMENT) {
+      return false;
+    }
+    return announcementInCallerScope(caller, notification);
   };
   const notificationMatchesFilter = (
     rawFilter: string | undefined,
@@ -1466,7 +1485,7 @@ export const createMockConnectTransport = (
             }
             const matching = notifications.filter(
               (notification) =>
-                callerCanSee(caller, notification) &&
+                callerSeesInBulk(caller, notification) &&
                 !isMasterAnnouncement(notification) &&
                 notificationMatchesFilter(req.filter, notification),
             );
@@ -1529,7 +1548,7 @@ export const createMockConnectTransport = (
             // match, and the response reports the deleted count.
             const matching = notifications.filter(
               (notification) =>
-                callerCanSee(caller, notification) &&
+                callerSeesInBulk(caller, notification) &&
                 !isMasterAnnouncement(notification) &&
                 notificationMatchesFilter(req.filter, notification),
             );

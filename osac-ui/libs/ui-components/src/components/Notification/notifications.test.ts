@@ -25,11 +25,11 @@ import {
 } from '@osac/types';
 
 import {
+  markAllAsReadFilter,
   myRowsListFilter,
   notificationResourcePath,
   notificationsListFilter,
   subscriptionDeliveriesFilter,
-  unreadInboxFilter,
 } from './notifications';
 import { ApiProvider } from '../../api/api-context';
 import {
@@ -186,46 +186,35 @@ describe('myRowsListFilter', () => {
   });
 });
 
-describe('unreadInboxFilter', () => {
-  it('matches unread state without restricting kinds', () => {
-    expect(unreadInboxFilter()).toBe(`this.spec.state == ${NotificationState.UNREAD}`);
-  });
-
-  it('composes with an active filter between groups', () => {
-    const active = notificationsListFilter({
-      severity: [NotificationSeverity.CRITICAL],
-    });
-    expect(unreadInboxFilter(active)).toBe(
-      `(this.spec.severity in [${NotificationSeverity.CRITICAL}]) && this.spec.state == ${NotificationState.UNREAD}`,
+describe('markAllAsReadFilter', () => {
+  it("targets only the caller's own unread rows", () => {
+    expect(markAllAsReadFilter('alice', {})).toBe(
+      `this.spec.recipient_id == "alice" && this.spec.state == ${NotificationState.UNREAD}`,
     );
   });
 
-  it('counts unread rows of every kind, including announcement copies', async () => {
-    const fixtures = {
-      notifications: [
-        makeNotification('unread-event', NotificationKind.EVENT, NotificationState.UNREAD),
-        makeNotification('unread-quota', NotificationKind.QUOTA, NotificationState.UNREAD),
-        makeNotification('unread-billing', NotificationKind.BILLING, NotificationState.UNREAD),
-        makeNotification(
-          'unread-unspecified',
-          NotificationKind.UNSPECIFIED,
-          NotificationState.UNREAD,
-        ),
-        makeNotification(
-          'unread-announcement-copy',
-          NotificationKind.ANNOUNCEMENT,
-          NotificationState.UNREAD,
-        ),
-        makeNotification('read-event', NotificationKind.EVENT, NotificationState.READ),
-      ],
-    };
-    const { result } = renderWithTransport(
-      () => useListResource(Notifications, { filter: unreadInboxFilter(), limit: 1 }),
-      fixtures,
+  it('composes the caller severity and search criteria after the unread pin', () => {
+    expect(
+      markAllAsReadFilter('alice', {
+        severity: [NotificationSeverity.CRITICAL],
+        search: 'quota',
+      }),
+    ).toBe(
+      `this.spec.recipient_id == "alice" && this.spec.state == ${NotificationState.UNREAD} && ` +
+        `this.spec.severity in [${NotificationSeverity.CRITICAL}] && ` +
+        `this.spec.title.contains("quota")`,
     );
+  });
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.total).toBe(5);
+  it('ignores a whitespace-only search', () => {
+    expect(markAllAsReadFilter('alice', { search: '   ' })).toBe(
+      `this.spec.recipient_id == "alice" && this.spec.state == ${NotificationState.UNREAD}`,
+    );
+  });
+
+  it('never carries a kind or announcement arm', () => {
+    const filter = markAllAsReadFilter('alice', {});
+    expect(filter).not.toContain('spec.kind');
   });
 });
 
@@ -384,10 +373,11 @@ describe('mock transport fidelity', () => {
   });
 
   it('marks every matching unread row read in one bulk update and reports the count', async () => {
+    const filter = notificationsListFilter({ state: [NotificationState.UNREAD] });
     const { result } = renderWithTransport(
       () => ({
         update: useUpdateResource(Notifications),
-        unread: useListResource(Notifications, { filter: unreadInboxFilter() }),
+        unread: useListResource(Notifications, { filter }),
       }),
       {
         notifications: [
@@ -408,7 +398,7 @@ describe('mock transport fidelity', () => {
       response = await result.current.update.mutateAsync({
         object: { spec: { state: NotificationState.READ } },
         updateMask: { paths: ['spec.state'] },
-        filter: unreadInboxFilter(),
+        filter,
       });
     });
 
@@ -419,7 +409,65 @@ describe('mock transport fidelity', () => {
     expect(result.current.unread.data?.items[0]?.id).toBe('master');
   });
 
+  it('marks another recipient copy through the announcement arm when the filter does not pin the caller', async () => {
+    // The server composes the caller's visibility into every bulk update:
+    // (client filter) && (kind == ANNOUNCEMENT || recipient == caller). The
+    // announcement arm matches EVERY recipient's copy of an announcement in
+    // the caller's scope, so an unpinned filter — like this state-only one —
+    // flips other users' copies tenant-wide. markAllAsReadFilter pins
+    // spec.recipient_id precisely to keep the operation inside the caller's
+    // own rows; this test pins the arm the pin defends against.
+    const bobCopy = create(NotificationSchema, {
+      id: 'bob-copy',
+      metadata: { name: 'n-master-bob-tenant1', tenant: 'tenant1' },
+      spec: {
+        kind: NotificationKind.ANNOUNCEMENT,
+        state: NotificationState.UNREAD,
+        severity: NotificationSeverity.INFO,
+        title: 'Planned maintenance',
+        type: 'osac.notification.announcement.broadcast',
+        scope: NotificationScope.TENANT,
+        recipientId: 'bob',
+      },
+    });
+    const filter = notificationsListFilter({ state: [NotificationState.UNREAD] });
+    const { result } = renderWithTransport(
+      () => ({
+        update: useUpdateResource(Notifications),
+        unread: useListResource(Notifications, { filter }),
+      }),
+      {
+        notifications: [
+          makeNotification('own-event', NotificationKind.EVENT, NotificationState.UNREAD),
+          makeMasterAnnouncement('master', NotificationScope.TENANT, 'tenant1'),
+          makeNotification('own-copy', NotificationKind.ANNOUNCEMENT, NotificationState.UNREAD),
+          bobCopy,
+        ],
+        notificationsCaller: { username: 'alice', tenantAdminTenants: ['tenant1'] },
+      },
+    );
+
+    // The List shows the caller's own unread rows plus the master; bob's copy
+    // is outside the List scope but inside the bulk visibility arm.
+    await waitFor(() => expect(result.current.unread.data?.total).toBe(3));
+
+    let response: { count: number } | undefined;
+    await act(async () => {
+      response = await result.current.update.mutateAsync({
+        object: { spec: { state: NotificationState.READ } },
+        updateMask: { paths: ['spec.state'] },
+        filter,
+      });
+    });
+
+    // own-event, own-copy, and bob's copy flipped; the master never matches.
+    expect(response?.count).toBe(3);
+    await waitFor(() => expect(result.current.unread.data?.total).toBe(1));
+    expect(result.current.unread.data?.items[0]?.id).toBe('master');
+  });
+
   it('bulk deletes matching rows, never master announcements, and reports the count', async () => {
+    const filter = notificationsListFilter({ state: [NotificationState.UNREAD] });
     const { result } = renderWithTransport(
       () => ({
         remove: useDeleteResource(Notifications),
@@ -439,7 +487,7 @@ describe('mock transport fidelity', () => {
     let response: { count: number } | undefined;
     await act(async () => {
       response = await result.current.remove.mutateAsync({
-        filter: unreadInboxFilter(),
+        filter,
       });
     });
 

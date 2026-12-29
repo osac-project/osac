@@ -119,3 +119,33 @@ its route. Read it with fromYaml.
 {{- end }}
 {{- toYaml $routes }}
 {{- end }}
+
+{{/*
+Dial address (host:port) for the operator's fulfillment gRPC client. The
+operator chart cannot see the fulfillment subchart's values: the
+gatewayapi driver dials the Gateway's own Service (the private one in
+split mode), the envoy driver the internal listener. A standalone
+install (global.ingressDriver empty) leaves the address empty, so the
+client stays off and the pod starts without fulfillment credentials.
+The umbrella always sets global.ingressDriver. An explicit
+fulfillment.serverAddress always overrides.
+*/}}
+{{- define "osac-operator.fulfillmentServerAddress" -}}
+{{- $driver := .Values.global.ingressDriver | default "" -}}
+{{- if not $driver -}}
+{{- /* Standalone install: the client stays off (empty address); the
+umbrella always sets global.ingressDriver, so only standalone renders
+land here. */ -}}
+{{- else if eq $driver "gatewayapi" -}}
+{{- $igw := .Values.global.gatewayapi.internalGateway -}}
+{{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
+{{- $name := $igw.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
+{{- $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
+{{- else -}}
+{{- $gw := .Values.global.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+{{- printf "%s-%s.%s.svc:443" $gw .Values.global.gatewayapi.gatewayClassName .Values.global.gatewayapi.gatewayNamespace -}}
+{{- end -}}
+{{- else -}}
+{{- printf "fulfillment-internal-api:8001" -}}
+{{- end -}}
+{{- end -}}

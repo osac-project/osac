@@ -417,6 +417,7 @@ func pauseDeliveryController(ctx context.Context) func(context.Context) {
 		scale(ctx, originalReplicas)
 		expectReplicas(ctx, originalReplicas)
 		resumed = true
+		signalUsersWithoutKeycloakID(ctx)
 	}
 	DeferCleanup(resume)
 	scale(ctx, 0)

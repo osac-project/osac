@@ -354,6 +354,8 @@ var _ = Describe("Service-account infrastructure", Serial, Label("area:core"), f
 		var ids []string
 		DeferCleanup(func(ctx context.Context) {
 			scale(ctx, replicas)
+			// Deferred so that a failure here doesn't keep the objects below from being deleted.
+			defer signalUsersWithoutKeycloakID(ctx)
 			for _, id := range ids {
 				deleteServiceAccount(ctx, api, id)
 			}

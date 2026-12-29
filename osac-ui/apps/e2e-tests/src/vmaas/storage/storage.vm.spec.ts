@@ -7,7 +7,6 @@ import {
   test,
 } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -15,6 +14,15 @@ import { assertStorageAccessDenied } from './storage_denial';
 import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
 import { storageBlockedReason, storagePrerequisitesBlocked } from './storage_prerequisites';
 import { StorageTenantFixture } from './storage_tenant_fixture';
+import {
+  type ComputeRecord,
+  type VmOwnership,
+  computeApi,
+  deleteOwnedVm,
+  findVm,
+  readVm,
+  recordVm,
+} from './storage_vm_ownership';
 import { VmCreatePage, VmDetailsPage } from '../../../../../libs/locators/vms';
 import {
   launchCatalogItem,
@@ -27,9 +35,7 @@ import { testStep } from '../../../../../libs/test-utils/src/general/test_progre
 import { openCatalogPage } from '../../../../../libs/test-utils/src/main.page';
 import {
   confirmVmDeletion,
-  deleteVm,
   expectVmDetailsPage,
-  isVmDeleting,
   openVmDeleteDialog,
   openVmsPage,
   waitForVmToBeDeleted,
@@ -63,25 +69,12 @@ import {
  * risky deletion.
  */
 
-const computeApi = '/api/fulfillment/osac.public.v1.ComputeInstances';
 const volumeApi = '/api/fulfillment/osac.public.v1.Volumes';
 const createPath = `${computeApi}/Create`;
 const bootDiskGib = '20';
 const additionalDiskGib = '5';
 const vmStartupTimeout = 300_000;
 const lifecycleTimeout = 600_000;
-interface VmOwnership {
-  page: Page;
-  vmName: string;
-  vmId?: string;
-  tenant?: string;
-  expectedTenant?: string;
-  project?: string;
-  path: string;
-  submitted: boolean;
-  state?: 'create-pending' | 'created' | 'deleted';
-}
-
 let ownership: VmOwnership[] = [];
 let secondContext: BrowserContext | undefined;
 let tenants: StorageTenantFixture[] = [];
@@ -89,14 +82,6 @@ let tenants: StorageTenantFixture[] = [];
 test.beforeEach(async () => {
   test.skip(await storagePrerequisitesBlocked(), storageBlockedReason);
 });
-
-interface ComputeRecord {
-  id?: string;
-  metadata?: { name?: string; tenant?: string; project?: string };
-  status?: {
-    volumes?: { diskKey?: string; volumeId?: string }[];
-  };
-}
 
 interface VolumeRecord {
   id?: string;
@@ -142,110 +127,6 @@ const prepareConfig = async (
     tenant: tenant.name,
     sessionReady: true,
   };
-};
-
-const readVm = async (page: Parameters<typeof connectPost>[0], id: string) => {
-  const vm = await findVm(page, id);
-  if (!vm) {
-    throw new Error('The tenant public API did not return the requested VM.');
-  }
-  return vm;
-};
-
-/**
- * Get the VM through the tenant session, or undefined when the API verifies it
- * is gone. Absence must be a confirmed not_found response — any other failure
- * propagates so cleanup never mistakes an error for a deletion.
- */
-const findVm = async (
-  page: Parameters<typeof connectPost>[0],
-  id: string,
-): Promise<ComputeRecord | undefined> => {
-  const { status, body } = await connectRequest(page, `${computeApi}/Get`, { id }, 30_000);
-  if (status === 404) {
-    const parsed = JSON.parse(body) as { code?: string; object?: unknown };
-    if (parsed.code !== 'not_found' || 'object' in parsed) {
-      throw new Error('VM absence could not be verified.');
-    }
-    return undefined;
-  }
-  if (status !== 200) {
-    throw new Error(`VM Get returned HTTP ${status}.`);
-  }
-  const { object } = JSON.parse(body) as { object?: ComputeRecord };
-  if (!object || object.id !== id) {
-    throw new Error('The tenant public API did not return the requested VM.');
-  }
-  return object;
-};
-
-const recordVm = async (
-  record: VmOwnership,
-  state: 'create-pending' | 'created' | 'deleted',
-  initial = false,
-): Promise<void> => {
-  const { vmName, vmId, tenant, expectedTenant, project } = record;
-  const contents = JSON.stringify({ vmName, vmId, tenant, expectedTenant, project, state });
-  if (initial) {
-    await writeFile(record.path, contents, { mode: 0o600, flag: 'wx' });
-  } else {
-    const pending = `${record.path}.${randomUUID()}.pending`;
-    await writeFile(pending, contents, { mode: 0o600, flag: 'wx' });
-    await rename(pending, record.path);
-  }
-  // Update the in-memory state only after the journal reflects it. A failed
-  // write must leave the record at its previous state, so cleanup retries
-  // instead of skipping a VM the journal still holds as created.
-  record.state = state;
-};
-
-const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
-  const { page } = record;
-  if (!record.vmId) {
-    if (record.submitted) {
-      throw new Error(`VM creation outcome is uncertain; inspect ${record.path} before cleanup.`);
-    }
-    return;
-  }
-  if (record.state === 'deleted') {
-    // The scenario itself deleted this VM and confirmed its absence; the
-    // journal already records the completed deletion.
-    return;
-  }
-  const { vmId, vmName, tenant, expectedTenant, project } = record;
-  process.stderr.write(`VM cleanup record: ${record.path}\n`);
-  if (!tenant || project === undefined || (expectedTenant && tenant !== expectedTenant)) {
-    throw new Error('Created VM ownership metadata is incomplete; cleanup refused.');
-  }
-  const owned = await findVm(page, vmId);
-  if (owned === undefined) {
-    // The scenario already completed this deletion but never recorded it, so
-    // the journal still holds the VM as created. Record the completed state
-    // now and let cleanup finish instead of failing on the missing VM.
-    await recordVm(record, 'deleted');
-    return;
-  }
-  if (
-    owned.metadata?.name !== vmName ||
-    owned.metadata?.tenant !== tenant ||
-    (owned.metadata?.project ?? '') !== project
-  ) {
-    throw new Error('Recorded VM identity did not match; cleanup refused.');
-  }
-  await page.goto(`/vms/${encodeURIComponent(vmId)}`);
-  await expectVmDetailsPage(page, vmName);
-  // Clicking Delete while the VM is already Deleting waits for the disabled
-  // button until timeout. Wait for verified absence instead.
-  if (!(await isVmDeleting(page))) {
-    await deleteVm(page, vmName);
-  }
-  await expect
-    .poll(async () => ((await findVm(page, vmId)) === undefined ? 'absent' : 'present'), {
-      timeout: 180_000,
-      intervals: [1_000, 2_000, 5_000],
-    })
-    .toBe('absent');
-  await recordVm(record, 'deleted');
 };
 
 test.afterEach(async () => {

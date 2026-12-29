@@ -236,23 +236,7 @@ func resolveLockedFullResourceReference[O referenceResource](
 	return resolveFullResourceReferenceWithGet(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode, getLockedReferenceResource[O])
 }
 
-// resolveLockedCatalogItemReference resolves a Catalog Item dependency while holding an
-// exclusive lock. Tenant Catalog Items may depend on resources in their own tenant or the
-// shared tenant; shared Catalog Items may depend only on shared resources.
-func resolveLockedCatalogItemReference[O referenceResource](
-	ctx context.Context,
-	resourceDao *dao.GenericDAO[O],
-	ownerScope referenceScope,
-	reference fullResourceReference,
-	kind string,
-	source string,
-	notFoundCode grpccodes.Code,
-) (O, error) {
-	return resolveCatalogItemReferenceWithGet(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode, getLockedReferenceResource[O])
-}
-
-// resolveCatalogItemReferenceWithGet keeps the Catalog Item tenant rules for
-// dependencies that use either shared or exclusive locks.
+// resolveCatalogItemReferenceWithGet resolves a Catalog Item policy reference and enforces its tenant rule.
 func resolveCatalogItemReferenceWithGet[O referenceResource](
 	ctx context.Context,
 	resourceDao *dao.GenericDAO[O],

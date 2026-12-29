@@ -283,7 +283,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.computeInstancesClient = publicv1.NewComputeInstancesClient(conn)
 	instanceTypesClient := publicv1.NewInstanceTypesClient(conn)
 	diskImagesClient := publicv1.NewDiskImagesClient(conn)
-	if c.args.instanceType != "" {
+	if c.args.instanceType != "" && !fieldutil.WasFieldSet(c.args.setFields, "instance_type.id") {
 		instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 			Id: c.args.instanceType,
 		}.Build())

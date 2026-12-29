@@ -1,21 +1,155 @@
 import { type Locator, type Page, expect, test } from '@playwright/test';
-import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import { VmConsolePage, VmDetailsActionButtons } from '../../../../libs/locators/vms';
+import { runOsacCommand } from '../../../../libs/osac-cli/src/cli';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
+import {
+  readTenantCredentials,
+  tenantCredentialsFilePath,
+} from '../../../../libs/test-utils/src/tenants.page';
 import {
   openVmDetailsPage,
   openVmsPage,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
+import { catalogTestData, storageTierTestData, tenantNameOrSkip } from '../shared/test_data';
 
-const vmName = process.env.OSAC_CONSOLE_VM_NAME;
-const guestUser = process.env.OSAC_CONSOLE_GUEST_USERNAME;
-const guestPasswordFile = process.env.OSAC_CONSOLE_GUEST_PASSWORD_FILE;
-const tenantUser = process.env.OSAC_CONSOLE_TENANT_USERNAME;
-const tenantPassword = process.env.OSAC_CONSOLE_TENANT_PASSWORD;
+const guestUser = 'consolecheck';
+
+const consoleTest = test.extend<{ guest: { password: string } }>({
+  guest: [
+    async ({ page }, use) => {
+      const tenant = tenantNameOrSkip();
+      if (!tenant) {
+        return;
+      }
+      const { username, password: tenantPassword } = await readTenantCredentials(
+        tenantCredentialsFilePath(tenant),
+      );
+      await openAndLogin(page, '/', username, tenantPassword, 'tenant_admin');
+
+      const name = `vm-console-${randomUUID()}`;
+      const password = randomBytes(16).toString('hex');
+      const directory = await mkdtemp(path.join(tmpdir(), 'osac-console-'));
+      const userData = path.join(directory, 'userdata');
+      let vmRequested = false;
+      let secretRequested = false;
+      const resourceExists = async (kind: 'computeinstance' | 'secret') => {
+        const result = await runOsacCommand([
+          '--tenant',
+          tenant,
+          'get',
+          kind,
+          '--filter',
+          `this.metadata.name == "${name}"`,
+          '--output',
+          'json',
+        ]);
+        if (result.exitCode !== 0) {
+          throw new Error(`Failed to look up the console test ${kind}.`);
+        }
+        const resources: unknown = JSON.parse(result.stdout);
+        if (Array.isArray(resources)) {
+          return resources.length > 0;
+        }
+        if (resources && typeof resources === 'object') {
+          return true;
+        }
+        throw new Error(`Unexpected response listing console test ${kind}.`);
+      };
+      const removeResource = async (kind: 'computeinstance' | 'secret') => {
+        if (await resourceExists(kind)) {
+          const result = await runOsacCommand(['--tenant', tenant, 'delete', kind, name]);
+          if (result.exitCode !== 0) {
+            throw new Error(`Failed to delete the console test ${kind}.`);
+          }
+          await expect.poll(() => resourceExists(kind), { timeout: 180_000 }).toBe(false);
+        }
+      };
+      const cleanup = async () => {
+        if (vmRequested) {
+          await removeResource('computeinstance');
+        }
+        if (secretRequested) {
+          await removeResource('secret');
+        }
+      };
+      try {
+        const hash = execFileSync('openssl', ['passwd', '-6', '-stdin'], {
+          input: password + '\n',
+          encoding: 'utf8',
+        }).trim();
+        await writeFile(
+          userData,
+          [
+            '#cloud-config',
+            'users:',
+            `  - name: ${guestUser}`,
+            '    shell: /bin/bash',
+            '    lock_passwd: false',
+            `    passwd: '${hash}'`,
+          ].join('\n'),
+          { mode: 0o600 },
+        );
+
+        secretRequested = true;
+        const secret = await runOsacCommand([
+          '--tenant',
+          tenant,
+          'create',
+          'secret',
+          '--name',
+          name,
+          '--type',
+          'user-data',
+          '--from-file',
+          `userdata=${userData}`,
+        ]);
+        if (secret.exitCode !== 0) {
+          throw new Error('Failed to create the console VM user-data secret.');
+        }
+
+        vmRequested = true;
+        const vm = await runOsacCommand([
+          '--tenant',
+          tenant,
+          'create',
+          'computeinstance',
+          '--name',
+          name,
+          '--catalog-item',
+          catalogTestData.name,
+          '--boot-disk-size',
+          '8',
+          '--boot-disk-storage-tier',
+          storageTierTestData.name,
+          '--user-data-secret',
+          name,
+        ]);
+        if (vm.exitCode !== 0) {
+          throw new Error('Failed to create the console test VM.');
+        }
+        await openVmsPage(page);
+        await openVmDetailsPage(page, name);
+        await waitForVmToBeRunning(page, name);
+        await use({ password });
+      } finally {
+        try {
+          await cleanup();
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
+    },
+    { timeout: 420_000 },
+  ],
+});
 
 const readScreen = async (canvas: Locator): Promise<string> => {
   const png = await canvas.screenshot();
@@ -110,98 +244,100 @@ const waitForConsole = async (
     )
     .toBe(true);
 
-test.describe.configure({ mode: 'serial' });
+consoleTest.describe.configure({ mode: 'serial' });
 
 for (const transport of ['serial', 'vnc'] as const) {
-  test(`OSAC-8906 logs in through browser ${transport} and verifies access after reconnect`, async ({
-    page,
-  }) => {
-    test.skip(!vmName, 'Set OSAC_CONSOLE_VM_NAME to run against a dedicated Fedora guest.');
-    if (!vmName || !guestUser || !guestPasswordFile || !tenantUser || !tenantPassword) {
-      throw new Error(
-        'Configure the OSAC_CONSOLE tenant and guest credentials before running this project.',
-      );
-    }
-    test.setTimeout(240_000);
-    const password = (await readFile(guestPasswordFile, 'utf8')).replace(/\r?\n$/, '');
-    if (!password) {
-      throw new Error('The guest password file is empty.');
-    }
+  consoleTest(
+    `OSAC-8906 logs in through browser ${transport} and verifies access after reconnect`,
+    async ({ page, guest: { password } }) => {
+      test.setTimeout(240_000);
 
-    await openAndLogin(page, '/', tenantUser, tenantPassword, 'tenant_admin');
-    await openVmsPage(page);
-    await openVmDetailsPage(page, vmName);
-    await waitForVmToBeRunning(page, vmName);
-
-    const atLogin = (lines: string[]) => /\blogin\s*[:;._|]*$/i.test(lines.at(-1) ?? '');
-    const atShell = (lines: string[]) => (lines.at(-1) ?? '').includes(`${guestUser}@`);
-    const verifyIdentity = async (console: Awaited<ReturnType<typeof openConsole>>) => {
-      console.resetOutput();
-      if (transport === 'serial') {
-        await console.typeLine('printf "OSAC_GUEST_%s\\n" "$(id -un)"');
-        await waitForConsole(
-          console,
-          (lines) => lines.some((line) => line.includes(`OSAC_GUEST_${guestUser}`)),
-          'Verify the guest user over serial',
-        );
-      } else {
-        await console.press('Control+l');
-        await waitForConsole(console, atShell, 'Wait for the authenticated VNC shell');
-        await console.typeLine('whoami');
-        await waitForConsole(
-          console,
-          (lines) => lines.slice(-4).includes(guestUser),
-          'Verify the guest user on the VNC display',
-        );
-      }
-    };
-
-    await test.step('Log in and verify the guest user', async () => {
-      const console = await openConsole(page, transport);
-      try {
+      const atLogin = (lines: string[]) => /\blogin\s*[:;._|]*$/i.test(lines.at(-1) ?? '');
+      const atShell = (lines: string[]) => (lines.at(-1) ?? '').includes(`${guestUser}@`);
+      const verifyIdentity = async (console: Awaited<ReturnType<typeof openConsole>>) => {
+        console.resetOutput();
         if (transport === 'serial') {
-          await console.press('Enter');
+          await console.typeLine('printf "OSAC_GUEST_%s\\n" "$(id -un)"');
+          await waitForConsole(
+            console,
+            (lines) => lines.some((line) => line.includes(`OSAC_GUEST_${guestUser}`)),
+            'Verify the guest user over serial',
+          );
+        } else {
+          await console.press('Control+l');
+          await waitForConsole(
+            console,
+            (lines) => !lines.includes(guestUser),
+            'Clear previous VNC command output',
+          );
+          await console.typeLine('whoami');
+          await waitForConsole(
+            console,
+            (lines) => lines.slice(-4).includes(guestUser),
+            'Verify the guest user on the VNC display',
+          );
         }
-        await waitForConsole(
-          console,
-          (lines) => atLogin(lines) || atShell(lines),
-          'Wait for the guest console',
-        );
-        const screen = await console.read();
-        const lastLine = stripVTControlCharacters(screen).trimEnd().split(/\r?\n/).at(-1) ?? '';
-        if (lastLine.includes(`${guestUser}@`)) {
+      };
+
+      await test.step('Log in and verify the guest user', async () => {
+        const console = await openConsole(page, transport);
+        let passwordSubmitted = false;
+        try {
+          if (transport === 'serial') {
+            await console.press('Enter');
+          }
+          await waitForConsole(
+            console,
+            (lines) => atLogin(lines) || atShell(lines),
+            'Wait for the guest console',
+          );
+          const screen = await console.read();
+          const lastLine = stripVTControlCharacters(screen).trimEnd().split(/\r?\n/).at(-1) ?? '';
+          if (lastLine.includes(`${guestUser}@`)) {
+            console.resetOutput();
+            await console.typeLine('exit');
+            await waitForConsole(console, atLogin, 'Log out of the previous guest session');
+          }
+          console.resetOutput();
+          await console.typeLine(guestUser);
+          await waitForConsole(
+            console,
+            (lines) => /\bpassword\s*[:;._|]*$/i.test(lines.at(-1) ?? ''),
+            'Wait for the guest password prompt',
+          );
+          console.resetOutput();
+          passwordSubmitted = true;
+          await console.typeLine(password);
+          await waitForConsole(console, atShell, 'Wait for the guest to authenticate');
+          await verifyIdentity(console);
+        } catch (error) {
+          if (passwordSubmitted) {
+            await console.typeLine('exit').catch(() => {});
+          }
+          throw error;
+        } finally {
+          await console.close();
+        }
+      });
+
+      await test.step('Reconnect and confirm the authenticated guest session', async () => {
+        const console = await openConsole(page, transport);
+        try {
+          if (transport === 'serial') {
+            await console.press('Enter');
+            await waitForConsole(console, atShell, 'Wait for the reconnected guest shell');
+          }
+          await verifyIdentity(console);
           console.resetOutput();
           await console.typeLine('exit');
-          await waitForConsole(console, atLogin, 'Log out of the previous guest session');
+          await waitForConsole(console, atLogin, 'Restore the guest login prompt for the next run');
+        } catch (error) {
+          await console.typeLine('exit').catch(() => {});
+          throw error;
+        } finally {
+          await console.close();
         }
-        console.resetOutput();
-        await console.typeLine(guestUser);
-        await waitForConsole(
-          console,
-          (lines) => /password:$/i.test(lines.at(-1) ?? ''),
-          'Wait for the guest password prompt',
-        );
-        console.resetOutput();
-        await console.typeLine(password);
-        await waitForConsole(console, atShell, 'Wait for the guest to authenticate');
-        await verifyIdentity(console);
-      } finally {
-        await console.close();
-      }
-    });
-
-    await test.step('Reconnect and confirm the authenticated guest session', async () => {
-      const console = await openConsole(page, transport);
-      try {
-        await console.press('Enter');
-        await waitForConsole(console, atShell, 'Wait for the reconnected guest shell');
-        await verifyIdentity(console);
-        console.resetOutput();
-        await console.typeLine('exit');
-        await waitForConsole(console, atLogin, 'Restore the guest login prompt for the next run');
-      } finally {
-        await console.close();
-      }
-    });
-  });
+      });
+    },
+  );
 }

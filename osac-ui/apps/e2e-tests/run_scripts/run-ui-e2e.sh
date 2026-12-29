@@ -120,7 +120,8 @@ Usage: $0 [OPTIONS]
 Run prepared OSAC UI Playwright flows. Run prepare-setup-for-ui-run.sh first.
 
 Flow tags:
-  vmaas_all  - all VMaaS flows (happy basic and resize)
+  vmaas_all  - all VMaaS flows (happy basic, resize, and browser console)
+  vm_browser_console - browser VNC and serial guest login
   vmaas_full_happy_basic - complete VMaaS happy basic flow (no features, includes creation of all requires resources, create VM, delete VM and delete all pre-created resources)
   vmaas_resize - complete VM resize flow and cleanup
   create_pre-resources, delete_pre-resources, full_pre-resources - infrastructure resource group: create and delete resources requred for VM creation
@@ -226,6 +227,7 @@ placeholder_username() {
 
 declare -A FLOW_CONFIG=(
   [vmaas_all]='vmaas-all-full-flows|full||false'
+  [vm_browser_console]='vm-browser-console|full||false'
   [vmaas_full_happy_basic]='vmaas_full_happy_basic|full||false'
   [vmaas_resize]='vmaas-full-resize|full||false'
   [create_pre-resources]='vmaas-full-flow-pre-resource|create||false'
@@ -279,7 +281,7 @@ case "$PW_TEST_PATH" in
   *vmaas*|*e2e-tests*|generic|generic/*|*/generic|*/generic/*) needs_flow_setup=true ;;
 esac
 case "$PW_PROJECT" in
-  *vmaas*|vm-flow*|tenant*|disk-image*|instance-type*|storage-tier*|catalog*)
+  *vmaas*|vm-flow*|vm-browser-console|tenant*|disk-image*|instance-type*|storage-tier*|catalog*)
     needs_flow_setup=true ;;
 esac
 

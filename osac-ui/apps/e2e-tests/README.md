@@ -469,27 +469,17 @@ run if credential setup fails.
 
 ## Browser guest consoles
 
-The `vm-browser-console` project verifies OSAC-8906 against a dedicated running
-Fedora guest with password login on both its graphical and serial consoles.
-Use a tenant-admin identity that can open the VM's consoles. Install Tesseract
-with English language data on the Playwright runner so the VNC check can read
-guest output from the canvas.
+The `vm-browser-console` project provisions a Fedora guest and its cloud-init
+user-data secret for each test, then deletes both. It uses the same tenant,
+catalog, disk image, and storage tier setup as the other full VMaaS flows.
+Install OpenSSL and Tesseract with English language data on the Playwright
+runner. The AAP VM template must be configured to read Fulfillment user-data
+secrets.
 
-Set these variables in addition to `OSAC_UI_BASE_URL`:
-
-| Variable                           | Value                                                         |
-| ---------------------------------- | ------------------------------------------------------------- |
-| `OSAC_CONSOLE_VM_NAME`             | Display name of the dedicated test VM                         |
-| `OSAC_CONSOLE_TENANT_USERNAME`     | Tenant-admin username                                         |
-| `OSAC_CONSOLE_TENANT_PASSWORD`     | Tenant-admin password supplied by the environment             |
-| `OSAC_CONSOLE_GUEST_USERNAME`      | Guest username configured by cloud-init                       |
-| `OSAC_CONSOLE_GUEST_PASSWORD_FILE` | Absolute path to a private file containing the guest password |
-
-From `osac-ui/`:
+With the VMaaS runner credentials and environment configured, run the console
+project alone or as part of the full suite from `osac-ui/`:
 
 ```bash
-pnpm --filter @osac/playwright exec playwright test --project=vm-browser-console
+bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vm_browser_console
+bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_all
 ```
-
-The project uses the supplied VM and logs out of each guest console after
-checking the reconnected session.

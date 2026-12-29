@@ -49,7 +49,8 @@ const fullFlowProjectRequested = process.argv.some(
   (argument) =>
     argument.includes('vmaas-full-flow') ||
     fullHappyFlowProjectRequested ||
-    argument.includes('vm-flow'),
+    argument.includes('vm-flow') ||
+    argument.includes('vm-browser-console'),
 );
 const fullFlowDeletionRequested = flowMode === 'delete' && fullFlowProjectRequested;
 
@@ -184,6 +185,7 @@ export default defineConfig({
       name: 'vm-browser-console',
       testDir: vmaasDir,
       testMatch: /console\.vm\.spec\.ts/,
+      dependencies: ['vmaas-full-flow-pre-resource'],
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off', screenshot: 'off' },
     },
     {
@@ -297,7 +299,7 @@ export default defineConfig({
       testMatch: /$^/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       // Add future complete VMaaS flows here as they become available.
-      dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize'],
+      dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize', 'vm-browser-console'],
     },
     {
       name: 'vmaas-full-flow-pre-resource-delete',

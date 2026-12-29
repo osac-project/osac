@@ -1363,10 +1363,15 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 	}
 
 	// Network managers run on the hub, so VMs must too: a remote cluster for
-	// ComputeInstances works only with provider networking disabled.
-	if remoteClusterKubeconfig != "" && networkingProvisioningEnabled() {
+	// ComputeInstances works only with provider networking disabled. A run
+	// without the ComputeInstance controller (a CaaS-only run) drives no
+	// VMs, so the remote cluster and provider networking coexist: the
+	// endpoint DNS jobs are manager-free and the Fabric Manager state is
+	// CRDs on the hub (OSAC-8246/8247, design OSAC-2281).
+	if remoteClusterKubeconfig != "" && networkingProvisioningEnabled() && ctrlFlags.ComputeInstance {
 		setupLog.Error(nil, "remote cluster kubeconfig is not supported with provider networking "+
-			"enabled; set global.networking.provisioningEnabled=false or remove the remote cluster")
+			"enabled and the ComputeInstance controller on; set global.networking.provisioningEnabled=false, "+
+			"disable the ComputeInstance controller (global.services.vmaas.enabled=false), or remove the remote cluster")
 		os.Exit(1)
 	}
 

@@ -1,9 +1,9 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
 
 import { isRoute, useExtensions } from '@osac/extensions';
-import { ServiceTier } from '@osac/types';
+import { Notifications, ServiceTier } from '@osac/types';
 import AddOnOperatorDetailsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorDetailsPage';
 import AddOnOperatorsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorsPage';
 import BareMetalCatalogLaunchPage from '@osac/ui-components/components/BareMetalInstance/CreateWizard/BareMetalCatalogLaunchPage';
@@ -17,6 +17,7 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
+import NotificationCenter from '@osac/ui-components/components/Notification/NotificationCenter';
 import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
@@ -24,6 +25,7 @@ import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBi
 import SecretRoutes from '@osac/ui-components/components/Secret/SecretRoutes';
 import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/VmCatalogLaunchPage';
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
@@ -68,13 +70,47 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const { role } = useSession();
   const { t } = useTranslation();
   const [federatedRoutes, federatedRoutesLoading] = useExtensions(isRoute);
+  const [isNotificationsOpen, setNotificationsOpen] = useState(false);
 
   const defaultRoute = defaultRouteForRole(role);
+  // Tenant roles get the route by role; others (the provider admin) get it
+  // exactly when RBAC grants the notifications List review — the permission
+  // the inbox itself needs. No re-derived role list.
+  const notificationsRouteByRole = role === 'tenant-admin' || role === 'tenant-user';
+  const { allowed: canListNotifications, isLoading: isNotificationsPermissionLoading } =
+    usePermissions(Notifications, 'list');
+  const hasNotificationsRoute = notificationsRouteByRole || canListNotifications;
+  // PatternFly rebuilds the page around the drawer, and a route cannot
+  // register after the catch-all redirected — hold the shell until the
+  // review answers. Tenant roles are final immediately.
+  if (!notificationsRouteByRole && isNotificationsPermissionLoading) {
+    return (
+      <Bullseye>
+        <Spinner aria-label={t('Loading notifications')} />
+      </Bullseye>
+    );
+  }
 
   return (
     <Page
-      masthead={<ShellMasthead onLogout={logout} />}
+      masthead={
+        <ShellMasthead
+          onLogout={logout}
+          isNotificationsOpen={isNotificationsOpen}
+          onNotificationsToggle={() => setNotificationsOpen((current) => !current)}
+          showNotifications={hasNotificationsRoute}
+        />
+      }
       sidebar={<ShellSidebar />}
+      notificationDrawer={
+        hasNotificationsRoute ? (
+          <NotificationCenter
+            onClose={() => setNotificationsOpen(false)}
+            open={isNotificationsOpen}
+          />
+        ) : undefined
+      }
+      isNotificationDrawerExpanded={isNotificationsOpen}
       isManagedSidebar
       mainContainerId={MAIN_CONTENT_ID}
       skipToContent={
@@ -500,7 +536,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
-        {(role === 'tenant-admin' || role === 'tenant-user') && (
+        {hasNotificationsRoute && (
           <Route
             path="/notifications"
             element={
@@ -510,7 +546,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         )}
-        {(role === 'tenant-admin' || role === 'tenant-user') && (
+        {hasNotificationsRoute && (
           <Route
             path="/notifications/:id"
             element={

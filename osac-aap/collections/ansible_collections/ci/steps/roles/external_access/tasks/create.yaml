@@ -1,15 +1,14 @@
 ---
-- name: Note the RFC 2136 DNS ownership for CI external access
-  # Under RFC 2136 the ClusterOrder endpoint jobs own every DNS write
-  # (generation-guarded, OSAC-8246): this step only reserves the VIPs,
-  # configures guest ingress and reports the endpoints back to the
-  # ClusterOrder, which triggers the operator's publish jobs. The DNS
-  # publication tasks below skip themselves for the same reason.
+- name: Note the RFC 2136 DNS backend for CI external access
+  # Under RFC 2136 the step publishes through the generation-guarded
+  # driver (initialize, then publish, at the idempotent first
+  # generation) exactly like the record-oriented managers: the VIP
+  # reservation, guest ingress and endpoint reporting unchanged.
   ansible.builtin.debug:
     msg: >-
-      RFC 2136 selected: the ClusterOrder endpoint jobs publish DNS;
-      this step reserves VIPs, configures guest ingress and reports
-      endpoints only.
+      RFC 2136 selected: the step publishes through the
+      generation-guarded endpoint driver and reports the endpoints to
+      the ClusterOrder.
   when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
 
 - name: Require a supported CaaS DNS domain

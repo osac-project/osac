@@ -231,7 +231,8 @@ class TestBmaasNetworking:
         self.__class__.state["vnet_name"] = name
 
     def test_02_create_subnets(self, grpc: GRPCClient, k8s_hub_client: K8sClient, net_test_run_id: str) -> None:
-        _require(self.state, "vnet_id")
+        # vnet_cr is stored only after the network is ready.
+        _require(self.state, "vnet_id", "vnet_cr")
 
         subnet_a_name = f"sub-a-{net_test_run_id}"
         subnet_a_id = grpc.create_subnet(
@@ -258,7 +259,8 @@ class TestBmaasNetworking:
         )
 
     def test_03_create_security_group(self, grpc: GRPCClient, k8s_hub_client: K8sClient, net_test_run_id: str) -> None:
-        _require(self.state, "vnet_id")
+        # vnet_cr is stored only after the network is ready.
+        _require(self.state, "vnet_id", "vnet_cr")
 
         sg_name = f"sg-{net_test_run_id}"
         sg_id = grpc.create_security_group_with_rules(

@@ -83,6 +83,28 @@
           {{ aap_org_lookup.json.count | int > 0
              and (aap_org_projects.json.count | default(0)) | int > 0 }}
 
+    - name: Wait for the organization's running jobs to finish
+      # A teardown job can outlive the suite that deleted its Cluster:
+      # the guest DNS cleanup holds the endpoint IPs until the records
+      # are deleted, and AAP refuses to delete a job template while one
+      # of its jobs runs ("Resource is being used by running jobs"),
+      # failing the whole deprovision (live-verified on the first caas
+      # teardown). Bounded: a job that never finishes fails loudly with
+      # the count and ages instead of wedging the uninstall.
+      when: aap_org_has_footprint
+      ansible.builtin.uri:
+        url: >-
+          {{ aap_hostname }}/api/controller/v2/jobs/?organization={{ aap_org_lookup.json.results[0].id }}&status__in=running,pending,waiting,page_size=200
+        url_username: "{{ aap_username }}"
+        url_password: "{{ aap_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ aap_validate_certs }}"
+      register: aap_running_jobs
+      until: aap_running_jobs.json.count | int == 0
+      retries: 40
+      delay: 15
+      changed_when: false
+
     - name: Note the organization without a footprint
       when: not aap_org_has_footprint
       ansible.builtin.debug:

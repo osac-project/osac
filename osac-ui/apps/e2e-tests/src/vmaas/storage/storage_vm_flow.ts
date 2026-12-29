@@ -1,4 +1,5 @@
 import { type Page, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
 import { selectLinuxGuestOs } from './storage_ui';
 import {
@@ -8,15 +9,14 @@ import {
   createPath,
   createVmOwnership,
   readVm,
+  readVolume,
   recordVm,
-  volumeApi,
 } from './storage_vm_ownership';
 import { VmCreatePage } from '../../../../../libs/locators/vms';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
 } from '../../../../../libs/test-utils/src/catalog.page';
-import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
 import { selectOption } from '../../../../../libs/test-utils/src/general/form_controls';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
@@ -59,10 +59,11 @@ const bootDiskGib = '20';
 const additionalDiskGib = '5';
 const vmStartupTimeout = 300_000;
 
-const storageVmName = (): string => `storage-e2e-${randomUUIDForVm()}`;
-
-const randomUUIDForVm = (): string =>
-  Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+/**
+ * A unique VM name per run: names are reused across runs while IDs are not,
+ * so the random suffix keeps a leftover VM from ever colliding with one.
+ */
+const storageVmName = (): string => `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
 /**
  * Launch one run-owned VM from the run's catalog item with `additionalDisks`
@@ -141,7 +142,6 @@ const launchStorageVm = async (
 
   // Step 2: disk image. Catalog items that pin the image render the selector
   // disabled; only then does the guest-OS card appear and need a choice.
-
   await expect(page.locator(...VmCreatePage.diskImage)).toBeVisible();
   if (await page.locator(...VmCreatePage.diskImage).isEnabled()) {
     await selectLinuxGuestOs(page);
@@ -293,19 +293,16 @@ export const waitForRegisteredVolumes = async (
       if (!entry.volumeId) {
         throw new Error('The registered disk has no Volume ID.');
       }
-      const result = await connectPost<{ object?: VolumeRecord }>(page, `${volumeApi}/Get`, {
-        id: entry.volumeId,
-      });
-      if (result.object?.id !== entry.volumeId || !result.object.spec) {
-        throw new Error('The tenant public API did not return the registered Volume.');
-      }
-      const { sizeGib, storageTier } = result.object.spec;
+      const volume = await readVolume(page, entry.volumeId);
+      // readVolume guarantees the spec is present; the fallback only satisfies
+      // the type checker, which cannot see across the helper boundary.
+      const { sizeGib, storageTier } = volume.spec ?? {};
       if (!sizeGib || !storageTier) {
         throw new Error('The registered Volume is missing its size or storage tier.');
       }
       expect(sizeGib).toBe(entry.diskKey === 'boot' ? bootDiskGib : additionalDiskGib);
       expect(storageTier).toBe(config.tier);
-      return { entry, volume: result.object, sizeGib, storageTier };
+      return { entry, volume, sizeGib, storageTier };
     }),
   );
   return volumes;

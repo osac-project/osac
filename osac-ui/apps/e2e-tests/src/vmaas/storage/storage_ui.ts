@@ -1,12 +1,13 @@
 import { type Page, expect } from '@playwright/test';
 
 import type { VolumeRecord } from './storage_vm_ownership';
-import { VmCreatePage, VmStorageSection } from '../../../../../libs/locators/vms';
+import { VmCreatePage, VmDetailsPage, VmStorageSection } from '../../../../../libs/locators/vms';
 
 /**
- * Page helpers for the read-only Storage section of the VM details page and
- * for the wizard's guest-OS card. One helper per user-visible behavior, each
- * asserting its own outcome, so the spec reads like the manual test case.
+ * Page helpers for the read-only Storage section of the VM details page,
+ * for the wizard's guest-OS card, and for the delete dialog's attached-disk
+ * warning. One helper per user-visible behavior, each asserting its own
+ * outcome, so the spec reads like the manual test case.
  */
 
 /**
@@ -47,7 +48,10 @@ export interface RegisteredVolumeRow {
  */
 const expectVolumeRows = async (page: Page, volumes: RegisteredVolumeRow[]): Promise<void> => {
   const table = page.getByRole(...VmStorageSection.volumesGrid);
+  // One header row plus exactly one row per registered volume, no more.
   await expect(table.getByRole('row')).toHaveCount(volumes.length + 1);
+  // Each row must show its volume's name, size and tier; the Boot label is
+  // reserved for the boot disk's row.
   for (const { entry, volume, sizeGib, storageTier } of volumes) {
     const row = table.getByRole('row').filter({
       has: page.getByText(volume.metadata?.name || entry.volumeId || '', { exact: true }),
@@ -104,6 +108,28 @@ export const openStorageHelp = async (page: Page): Promise<void> => {
   await expect(help).toContainText('Disks come from virtual machine create');
   await expect(help).toContainText('You cannot add disks on this page after create');
   await expect(help).toContainText('Attached disks are deleted with the virtual machine');
+};
+
+/**
+ * Assert the open delete dialog's warning states exactly `diskCount`
+ * attached disks as a count (TC-UI-04, TC-UI-06): the number must follow
+ * the VM's registered volumes, never a hardcoded disk list.
+ */
+export const expectDeleteWarning = async (page: Page, diskCount: number): Promise<void> => {
+  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+  await expect(deleteDialog.getByText(...VmDetailsPage.deleteWarning)).toHaveText(
+    `This also permanently deletes ${diskCount} attached disks. This action cannot be undone.`,
+  );
+};
+
+/**
+ * Cancel the open delete dialog and wait for it to close, leaving the VM
+ * and its storage untouched for the assertions that follow.
+ */
+export const cancelVmDeletion = async (page: Page): Promise<void> => {
+  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+  await deleteDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(deleteDialog).toBeHidden();
 };
 
 /** Close the Storage help dialog with Escape, if it is open. */

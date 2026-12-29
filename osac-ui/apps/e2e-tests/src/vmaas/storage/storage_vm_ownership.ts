@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test';
 
 import { journalPath, writeJournal } from './storage_journal';
-import { connectRequest } from '../../../../../libs/test-utils/src/general/connect';
+import { connectPost, connectRequest } from '../../../../../libs/test-utils/src/general/connect';
 import {
   deleteVm,
   expectVmDetailsPage,
@@ -145,6 +145,22 @@ export const readVm = async (page: Page, id: string): Promise<ComputeRecord> => 
     throw new Error('The tenant public API did not return the requested VM.');
   }
   return vm;
+};
+
+/**
+ * Read a Volume through the tenant session and require it to be exactly the
+ * requested one, with its spec present. These records are the oracle the
+ * Storage-section assertions compare the UI against, so a mismatched or
+ * incomplete record is an error — never a soft skip. Like readVm, a missing
+ * Volume is an error: absence is only ever decided by findVm's verified
+ * not_found path, never here.
+ */
+export const readVolume = async (page: Page, id: string): Promise<VolumeRecord> => {
+  const result = await connectPost<{ object?: VolumeRecord }>(page, `${volumeApi}/Get`, { id });
+  if (result.object?.id !== id || !result.object.spec) {
+    throw new Error('The tenant public API did not return the registered Volume.');
+  }
+  return result.object;
 };
 
 /**

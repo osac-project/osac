@@ -362,9 +362,20 @@ fi
 # TLS presents the internal hostname (SERVER_NAME), or it would hit the
 # selectorless legacy Service and drop the Fulfillment connection.
 if ! grep -Fq 'CONNECT_TO="${INTERNAL_ADDRESS}"' <<<"$provision_tenant_script" \
-  || ! grep -Fq -- '"${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}}"' <<<"$provision_tenant_script" \
+  || ! grep -Fq -- '"${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}"' <<<"$provision_tenant_script" \
   || ! grep -Fq 'os.environ.get("CONNECT_TO"' <<<"$chart_render"; then
   echo "the dev-full tenant admin binding must dial the Gateway Service under gatewayapi" >&2
+  exit 1
+fi
+# The bind hostname expansion must yield the exact hostname in both
+# modes: the gatewayapi SNI hostname and the legacy fallback.
+expanded_host() {
+  SERVER_NAME="$1" INTERNAL_SVC=fulfillment-internal-api NS=osac \
+    bash -c 'printf "%s" "${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}"'
+}
+if [[ "$(expanded_host "int.example")" != "int.example" ]] \
+  || [[ "$(expanded_host "")" != "fulfillment-internal-api.osac.svc.cluster.local" ]]; then
+  echo "the dev-full tenant admin binding hostname expansion is malformed" >&2
   exit 1
 fi
 gatewayapi_hook_render=$(helm template test charts/osac-devstack --namespace osac \

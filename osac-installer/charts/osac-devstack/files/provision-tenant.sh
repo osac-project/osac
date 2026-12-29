@@ -260,7 +260,7 @@ for u in "${users[@]}"; do
   case "${u}" in
     tenant1_admin|tenant2_admin)
       get_fulfillment_access_token | python3 "/scripts/bind-dev-tenant-admin.py" \
-        "${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}}" "${INTERNAL_PORT}" "${CA_FILE}" "${TENANT}" "${u}" "${uid}"
+        "${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}" "${INTERNAL_PORT}" "${CA_FILE}" "${TENANT}" "${u}" "${uid}"
       ;;
   esac
 done

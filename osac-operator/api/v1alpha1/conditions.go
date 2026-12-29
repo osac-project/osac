@@ -107,22 +107,21 @@ const (
 	// backend effect (e.g. the provisioning backend returned a no-op
 	// signal).
 	ReasonNoOp = "NoOp"
-	// ReasonPreparingInfrastructure indicates infrastructure preparation is in progress.
-	ReasonPreparingInfrastructure = "PreparingInfrastructure"
-	// ReasonControlPlaneStarting indicates the hosted control plane is starting up.
-	ReasonControlPlaneStarting = "ControlPlaneStarting"
 	// ReasonControlPlaneUnavailable indicates the hosted control plane is unavailable.
 	ReasonControlPlaneUnavailable = "ControlPlaneUnavailable"
-	// ReasonWorkersJoining indicates worker nodes are joining the cluster.
+	// ReasonWorkersJoining indicates worker nodes are still joining the cluster.
+	// It is the False reason for WORKERS_READY, not a PROGRESSING stage.
 	ReasonWorkersJoining = "WorkersJoining"
 	// ReasonSSHKeyResolutionPending indicates the cluster's registered SSH-key
 	// Secret could not be resolved. Provisioning remains held while the
 	// referenced Secret or Fulfillment endpoint is unavailable.
 	ReasonSSHKeyResolutionPending = "SSHKeyResolutionPending"
-	// ReasonStageUnknown indicates the provisioning stage could not be determined.
-	ReasonStageUnknown = "StageUnknown"
 	// ReasonStalled indicates the resource has not progressed within the expected threshold.
 	ReasonStalled = "Stalled"
+	// ReasonStageUnknown indicates the provisioning stage could not be determined because the
+	// underlying provider signals are unavailable. It is distinct from ReasonStalled, which
+	// means a known stage is not advancing.
+	ReasonStageUnknown = "StageUnknown"
 )
 
 // Worker failure reason constants

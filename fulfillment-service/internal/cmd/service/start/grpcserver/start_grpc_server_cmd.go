@@ -60,6 +60,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
+	"github.com/osac-project/osac/fulfillment-service/internal/requestid"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -785,6 +786,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	unaryInterceptors := []grpc.UnaryServerInterceptor{
 		panicInterceptor.UnaryServer,
+		requestid.UnaryServer,
 		metricsInterceptor.UnaryServer,
 		loggingInterceptor.UnaryServer,
 		validationInterceptor.UnaryServer,
@@ -793,6 +795,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	streamInterceptors := []grpc.StreamServerInterceptor{
 		panicInterceptor.StreamServer,
+		requestid.StreamServer,
 		metricsInterceptor.StreamServer,
 		loggingInterceptor.StreamServer,
 		validationInterceptor.StreamServer,

@@ -1,0 +1,99 @@
+"""Provision a disposable, login-enabled guest for CLI console tests."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import secrets
+import shutil
+import subprocess
+from collections.abc import Iterator
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from tests.e2e.core.grpc_client import GRPCClient
+from tests.e2e.core.helpers import (
+    unique_name,
+    wait_for_compute_instance_deletion,
+    wait_for_cr,
+    wait_for_provision,
+    wait_for_running,
+)
+from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.osac_cli import OsacCLI
+from tests.e2e.networking.vmaas import stack
+
+
+@dataclass(frozen=True)
+class ConsoleGuest:
+    id: str
+    username: str
+    password: str = field(repr=False)
+
+
+@pytest.fixture
+def cli_console_guest(
+    cli: OsacCLI,
+    grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    vm_template: str,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[ConsoleGuest]:
+    """Provision a guest and remove the VM before removing its user-data Secret."""
+    __tracebackhide__ = True
+    if "vnc" in request.node.name:
+        if importlib.util.find_spec("vncdotool") is None or shutil.which("tesseract") is None:
+            pytest.fail("CLI VNC requires the cli-console dependency group and Tesseract.", pytrace=False)
+        languages = subprocess.run(
+            ["tesseract", "--list-langs"], capture_output=True, text=True, timeout=10, check=False
+        )
+        if languages.returncode or "eng" not in languages.stdout.splitlines():
+            pytest.fail("CLI VNC requires Tesseract English language data.", pytrace=False)
+
+    name = unique_name("cli-console")
+    username = "consolecheck"
+    password = secrets.token_hex(16)
+    password_hash = subprocess.run(
+        ["openssl", "passwd", "-6", "-stdin"],
+        input=password + "\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    ).stdout.strip()
+    data = tmp_path / "userdata"
+    with open(data, "x", encoding="utf-8", opener=lambda filename, flags: os.open(filename, flags, 0o600)) as stream:
+        stream.write(
+            f"#cloud-config\nusers:\n  - name: {username}\n    shell: /bin/bash\n"
+            f"    lock_passwd: false\n    passwd: '{password_hash}'\n"
+        )
+
+    snapshots: list[dict[str, str]] = []
+    with ExitStack() as cleanup:
+        cleanup.callback(data.unlink, missing_ok=True)
+        stack.register_guest_snapshot(name, snapshots, identity_file=None)
+        cleanup.callback(stack.unregister_guest_snapshot, name)
+        cli.create_secret(name=name, from_files={"userdata": str(data)}, secret_type="user-data")
+        cleanup.callback(cli.delete_secret, name=name, grpc=grpc)
+        data.unlink()
+
+        instance_id = cli.create_compute_instance(
+            template=vm_template, name=name, boot_disk_size=8, user_data_secret_ref=name
+        )
+        cr: str | None = None
+
+        def delete_instance() -> None:
+            cli.delete_compute_instance(uuid=instance_id)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=instance_id, name=cr)
+
+        cleanup.callback(delete_instance)
+        cr = wait_for_cr(k8s=k8s_hub_client, uuid=instance_id)
+        wait_for_provision(k8s=k8s_hub_client, name=cr)
+        wait_for_running(k8s=k8s_hub_client, name=cr)
+        vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=cr)
+        snapshots.append({"name": name, "cr": cr, "vm_namespace": vm_namespace})
+        yield ConsoleGuest(instance_id, username, password)

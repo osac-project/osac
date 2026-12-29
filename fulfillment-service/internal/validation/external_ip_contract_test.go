@@ -49,6 +49,9 @@ var _ = Describe("ExternalIP contract validation", func() {
 		Entry("bare metal instance", privatev1.ExternalIPAttribution_builder{
 			BaremetalInstance: privatev1.BareMetalInstanceLocalReference_builder{Id: "baremetal-id"}.Build(),
 		}.Build()),
+		Entry("nat gateway", privatev1.ExternalIPAttribution_builder{
+			NatGateway: privatev1.NATGatewayLocalReference_builder{Id: "nat-gateway-id", Name: "nat-gateway"}.Build(),
+		}.Build()),
 	)
 
 	DescribeTable("rejects invalid attribution",
@@ -69,6 +72,13 @@ var _ = Describe("ExternalIP contract validation", func() {
 		Entry("unknown endpoint", privatev1.ExternalIPAttribution_builder{
 			Cluster:  privatev1.ClusterLocalReference_builder{Id: "cluster-id"}.Build(),
 			Endpoint: privatev1.ExternalIPAttachmentEndpoint(99),
+		}.Build()),
+		Entry("nat gateway with empty id", privatev1.ExternalIPAttribution_builder{
+			NatGateway: privatev1.NATGatewayLocalReference_builder{Name: "nat-gateway"}.Build(),
+		}.Build()),
+		Entry("nat gateway with endpoint", privatev1.ExternalIPAttribution_builder{
+			NatGateway: privatev1.NATGatewayLocalReference_builder{Id: "nat-gateway-id"}.Build(),
+			Endpoint:   privatev1.ExternalIPAttachmentEndpoint_EXTERNAL_IP_ATTACHMENT_ENDPOINT_API,
 		}.Build()),
 	)
 

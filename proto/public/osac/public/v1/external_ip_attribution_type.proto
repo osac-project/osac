@@ -15,6 +15,11 @@ syntax = "proto3";
 
 package osac.public.v1;
 
+import "buf/validate/validate.proto";
+import "osac/public/v1/baremetal_instance_type.proto";
+import "osac/public/v1/cluster_type.proto";
+import "osac/public/v1/compute_instance_type.proto";
+
 // Endpoint targeted by an ExternalIPAttachment for a cluster.
 enum ExternalIPAttachmentEndpoint {
   // The endpoint has not been specified.
@@ -25,4 +30,53 @@ enum ExternalIPAttachmentEndpoint {
 
   // The cluster ingress endpoint.
   EXTERNAL_IP_ATTACHMENT_ENDPOINT_INGRESS = 2;
+}
+
+// Settled target attribution for an ExternalIP: the resource that currently
+// consumes the ExternalIP.
+//
+// For ExternalIPAttachment consumers, the attribution settles when the
+// attachment reaches READY state and clears when it no longer holds the
+// ExternalIP. For a NATGateway consumer, the attribution is set when the
+// NATGateway is created and cleared when it is deleted.
+message ExternalIPAttribution {
+  option (buf.validate.message).cel = {
+    id: "external_ip_attribution_target_id"
+    message: "the selected target must have a non-empty id"
+    expression: "has(this.compute_instance) ? this.compute_instance.id != '' : has(this.cluster) ? this.cluster.id != '' : has(this.baremetal_instance) ? this.baremetal_instance.id != '' : this.nat_gateway.id != ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "external_ip_attribution_endpoint"
+    message: "endpoint is required only for cluster targets"
+    expression: "has(this.cluster) ? (this.endpoint == 1 || this.endpoint == 2) : this.endpoint == 0"
+  };
+
+  oneof target {
+    option (buf.validate.oneof).required = true;
+
+    // ComputeInstance to which the ExternalIP is attached.
+    ComputeInstanceLocalReference compute_instance = 1;
+
+    // Cluster to which the ExternalIP is attached.
+    ClusterLocalReference cluster = 2;
+
+    // BareMetalInstance to which the ExternalIP is attached.
+    BareMetalInstanceLocalReference baremetal_instance = 3;
+
+    // NATGateway that uses the ExternalIP as its SNAT source address.
+    NATGatewayLocalReference nat_gateway = 5;
+  }
+
+  // Cluster endpoint targeted by the attachment. It must be UNSPECIFIED for non-cluster targets.
+  ExternalIPAttachmentEndpoint endpoint = 4 [(buf.validate.field).enum.defined_only = true];
+}
+
+// Local reference to a NATGateway resource.
+//
+// Defined here rather than in nat_gateway_type.proto because NATGatewaySpec
+// references ExternalIPLocalReference, which would make the two type files
+// import each other.
+message NATGatewayLocalReference {
+  string id = 1;
+  string name = 2;
 }

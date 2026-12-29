@@ -200,6 +200,18 @@ func (s *PrivateNATGatewaysServer) Create(ctx context.Context,
 			}
 			return s.prepareCreate(ctx, candidate)
 		})
+	if err != nil {
+		return
+	}
+	// A dry run returns the candidate without saving it, so the parent ExternalIP
+	// stays unchanged. The parent's row lock from the preparation still covers this
+	// write in the same transaction.
+	if isDryRun(ctx) {
+		return
+	}
+	if err = s.lifecycle.settleNATGatewayParent(ctx, response.GetObject()); err != nil {
+		err = translateLifecycleError(failWithRollback(ctx, err))
+	}
 	return
 }
 
@@ -325,7 +337,7 @@ func (s *PrivateNATGatewaysServer) Delete(ctx context.Context,
 		return
 	}
 
-	_, natGateway, err := s.lifecycle.lockNATGateway(ctx, id)
+	parent, natGateway, err := s.lifecycle.lockNATGateway(ctx, id)
 	if err != nil {
 		err = translateLifecycleError(err)
 		return
@@ -343,7 +355,7 @@ func (s *PrivateNATGatewaysServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, natGateway); err != nil {
 		return
 	}
-	deletedNATGateway, lifecycleErr := s.lifecycle.deleteLockedNATGateway(ctx, natGateway)
+	deletedNATGateway, lifecycleErr := s.lifecycle.deleteLockedNATGateway(ctx, parent, natGateway)
 	err = translateLifecycleError(lifecycleErr)
 	if err == nil {
 		response = &privatev1.NATGatewaysDeleteResponse{Object: deletedNATGateway}

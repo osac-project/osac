@@ -613,6 +613,65 @@ func buildExternalIPAttribution(attachment *privatev1.ExternalIPAttachment) (*pr
 	}
 }
 
+// settleNATGatewayParent records the consuming NATGateway on the parent
+// ExternalIP status, so a single read of the ExternalIP reports which resource
+// uses it. The create path has already locked the parent and verified that no
+// attachment or other NATGateway holds it.
+func (l *externalIPLifecycle) settleNATGatewayParent(
+	ctx context.Context,
+	natGateway *privatev1.NATGateway,
+) error {
+	externalIPID := refKey(natGateway.GetSpec().GetExternalIp())
+	if externalIPID == "" {
+		return errors.New("NAT gateway has an incomplete reference")
+	}
+	parentResponse, err := l.externalIPDao.Get().SetId(externalIPID).SetLock(true).Do(ctx)
+	if err != nil {
+		return err
+	}
+	parent := parentResponse.GetObject()
+	attribution, err := buildNATGatewayAttribution(natGateway)
+	if err != nil {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid ExternalIP attribution: %s", err)
+	}
+	if !parent.HasStatus() {
+		parent.SetStatus(&privatev1.ExternalIPStatus{})
+	}
+	parent.GetStatus().SetAttribution(attribution)
+	parent.GetStatus().SetAttachmentTransitionTime(timestamppb.Now())
+	_, err = l.externalIPDao.Update().SetObject(parent).Do(ctx)
+	return err
+}
+
+func buildNATGatewayAttribution(natGateway *privatev1.NATGateway) (*privatev1.ExternalIPAttribution, error) {
+	if natGateway.GetId() == "" {
+		return nil, errors.New("NAT gateway attribution requires a non-empty id")
+	}
+	return privatev1.ExternalIPAttribution_builder{
+		NatGateway: privatev1.NATGatewayLocalReference_builder{
+			Id:   natGateway.GetId(),
+			Name: natGateway.GetMetadata().GetName(),
+		}.Build(),
+	}.Build(), nil
+}
+
+// releaseNATGatewayParent clears the consuming NATGateway from the parent
+// ExternalIP status. NAT gateways created before the attribution settled have
+// none recorded, so the parent stays unchanged.
+func (l *externalIPLifecycle) releaseNATGatewayParent(
+	ctx context.Context,
+	parent *privatev1.ExternalIP,
+	natGateway *privatev1.NATGateway,
+) error {
+	if parent.GetStatus().GetAttribution().GetNatGateway().GetId() != natGateway.GetId() {
+		return nil
+	}
+	parent.GetStatus().ClearAttribution()
+	parent.GetStatus().SetAttachmentTransitionTime(timestamppb.Now())
+	_, err := l.externalIPDao.Update().SetObject(parent).Do(ctx)
+	return err
+}
+
 func (l *externalIPLifecycle) deleteAttachment(ctx context.Context, id string) (*privatev1.ExternalIPAttachment, error) {
 	parent, attachment, _, err := l.lockAttachment(ctx, id)
 	if err != nil {
@@ -807,9 +866,16 @@ func (l *externalIPLifecycle) deleteLockedExternalIP(ctx context.Context, extern
 	return deleteResponse.GetObject(), nil
 }
 
-func (l *externalIPLifecycle) deleteLockedNATGateway(ctx context.Context, natGateway *privatev1.NATGateway) (*privatev1.NATGateway, error) {
+func (l *externalIPLifecycle) deleteLockedNATGateway(
+	ctx context.Context,
+	parent *privatev1.ExternalIP,
+	natGateway *privatev1.NATGateway,
+) (*privatev1.NATGateway, error) {
 	deleteResponse, err := l.natGatewayDao.Delete().SetId(natGateway.GetId()).Do(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err = l.releaseNATGatewayParent(ctx, parent, natGateway); err != nil {
 		return nil, err
 	}
 	return deleteResponse.GetObject(), nil

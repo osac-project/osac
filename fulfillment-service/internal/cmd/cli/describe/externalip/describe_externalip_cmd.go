@@ -106,6 +106,24 @@ func RenderExternalIP(w io.Writer, eip *publicv1.ExternalIP) {
 		attached = "true"
 	}
 
+	consumer := "-"
+	if attribution := eip.GetStatus().GetAttribution(); attribution != nil {
+		var kind, id, name string
+		switch {
+		case attribution.HasComputeInstance():
+			kind, id, name = "ComputeInstance", attribution.GetComputeInstance().GetId(), attribution.GetComputeInstance().GetName()
+		case attribution.HasCluster():
+			kind, id, name = "Cluster", attribution.GetCluster().GetId(), attribution.GetCluster().GetName()
+		case attribution.HasBaremetalInstance():
+			kind, id, name = "BareMetalInstance", attribution.GetBaremetalInstance().GetId(), attribution.GetBaremetalInstance().GetName()
+		case attribution.HasNatGateway():
+			kind, id, name = "NATGateway", attribution.GetNatGateway().GetId(), attribution.GetNatGateway().GetName()
+		}
+		if kind != "" {
+			consumer = fmt.Sprintf("%s %s (%s)", kind, name, id)
+		}
+	}
+
 	address := "-"
 	state := "-"
 	message := "-"
@@ -123,6 +141,7 @@ func RenderExternalIP(w io.Writer, eip *publicv1.ExternalIP) {
 	fmt.Fprintf(writer, "Name:\t%s\n", name)
 	fmt.Fprintf(writer, "Pool:\t%s\n", pool)
 	fmt.Fprintf(writer, "Attached:\t%s\n", attached)
+	fmt.Fprintf(writer, "Consumer:\t%s\n", consumer)
 	fmt.Fprintf(writer, "Address:\t%s\n", address)
 	fmt.Fprintf(writer, "State:\t%s\n", state)
 	fmt.Fprintf(writer, "Message:\t%s\n", message)

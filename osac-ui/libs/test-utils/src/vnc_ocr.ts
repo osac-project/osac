@@ -18,9 +18,14 @@ export const readVncText = async (
       output += chunk;
     });
     ocr.stdin.on('error', () => {});
-    ocr.on('error', () => {
+    ocr.on('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timeout);
-      reject(new Error('Install Tesseract with English language data for VNC checks.'));
+      const code = error.code && /^[A-Z][A-Z0-9_]*$/.test(error.code) ? error.code : 'UNKNOWN';
+      if (!ocr.pid && code === 'ENOENT') {
+        reject(new Error('Install Tesseract with English language data for VNC checks.'));
+      } else {
+        reject(new Error(`Tesseract OCR process failed (${code}).`));
+      }
     });
     ocr.on('close', (code) => {
       clearTimeout(timeout);

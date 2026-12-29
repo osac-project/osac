@@ -222,11 +222,11 @@ class TestBmaasNetworking:
         vnet_id = grpc.create_virtual_network(name=name, ipv4_cidr="172.20.0.0/16")
         if child_cleaner() is not None:
             self.state.update(vnet_id=vnet_id, vnet_name=name)
+        self.__class__.state["vnet_id"] = vnet_id
         vnet_cr = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vnet_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vnet_cr)
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=vnet_id)
 
-        self.__class__.state["vnet_id"] = vnet_id
         self.__class__.state["vnet_cr"] = vnet_cr
         self.__class__.state["vnet_name"] = name
 

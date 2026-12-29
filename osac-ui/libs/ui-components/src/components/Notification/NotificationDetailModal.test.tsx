@@ -159,7 +159,8 @@ describe('NotificationDetailModal', () => {
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
     expect(onClose).toHaveBeenCalled();
-    expect(await screen.findByText('Marked as read')).toBeInTheDocument();
+    // The single-row toast follows the bulk pattern and carries the count.
+    expect(await screen.findByText('Marked 1 notification as read')).toBeInTheDocument();
   });
 
   it('does not offer read actions for announcements', () => {

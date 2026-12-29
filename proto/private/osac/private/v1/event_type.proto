@@ -55,6 +55,7 @@ import "osac/private/v1/service_account_type.proto";
 import "osac/private/v1/storage_backend_type.proto";
 import "osac/private/v1/storage_tier_type.proto";
 import "osac/private/v1/subnet_type.proto";
+import "osac/private/v1/subscription_type.proto";
 import "osac/private/v1/tenant_billing_assignment_type.proto";
 import "osac/private/v1/user_type.proto";
 import "osac/private/v1/virtual_network_type.proto";
@@ -132,6 +133,8 @@ message Event {
     WorkloadCluster workload_cluster = 50 [(cleanapi.field).private = true];
     // Model affected by the event.
     Model model = 51 [(cleanapi.field).private = true];
+    // Subscription affected by the event.
+    Subscription subscription = 52 [(cleanapi.field).private = true];
   }
 
   reserved 10;

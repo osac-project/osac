@@ -102,7 +102,12 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 		eastWest := nc.Spec.EastWestCapabilities != nil && nc.Spec.EastWestCapabilities.SupportsEastWestEthernet
-		resolution, err := discovery.Resolve(ctx, nc.Spec.FabricManager, nc.Spec.K8sManager, eastWest)
+		resolution, err := discovery.Resolve(ctx, networkmanager.Selection{
+			FabricManager:       nc.Spec.FabricManager,
+			K8sManager:          nc.Spec.K8sManager,
+			SecondaryK8sManager: nc.Spec.SecondaryK8sManager,
+			EastWestEthernet:    eastWest,
+		})
 		if err == nil {
 			err = checkDefaultRules(nc, resolution)
 		}
@@ -144,6 +149,11 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 					managers.Kubernetes.Cluster = nc.Annotations[vmClusterAnnotation]
 				}
 			}
+			if resolution.SecondaryKubernetes != nil {
+				managers.SecondaryKubernetes = &v1alpha1.NetworkManagerRef{
+					Name: resolution.SecondaryKubernetes.Name, AnsibleRole: resolution.SecondaryKubernetes.AnsibleRole,
+				}
+			}
 			nc.Status.NetworkManagers = managers
 			nc.Status.NetworkType = v1alpha1.NetworkType(resolution.NetworkType)
 			nc.Status.SecurityGroupICMP = ptr.To(resolution.SecurityGroupICMP())
@@ -162,6 +172,7 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 				fabricName = managers.Fabric.Name
 			}
 			log.Info("NetworkClass resolved", "fabric", fabricName, "kubernetes", nc.Spec.K8sManager,
+				"secondaryKubernetes", nc.Spec.SecondaryK8sManager,
 				"networkType", nc.Status.NetworkType, "egressGuardRequired", *nc.Status.EgressGuardRequired)
 		}
 	}
@@ -359,6 +370,12 @@ func syncNetworkClass(_ context.Context, obj *v1alpha1.NetworkClass, remote *pri
 			remoteManagers.SetKubernetes(privatev1.NetworkManager_builder{
 				Name: managers.Kubernetes.Name, AnsibleRole: managers.Kubernetes.AnsibleRole,
 				Cluster: managers.Kubernetes.Cluster,
+			}.Build())
+		}
+		if managers.SecondaryKubernetes != nil {
+			remoteManagers.SetSecondaryKubernetes(privatev1.NetworkManager_builder{
+				Name: managers.SecondaryKubernetes.Name, AnsibleRole: managers.SecondaryKubernetes.AnsibleRole,
+				Cluster: managers.SecondaryKubernetes.Cluster,
 			}.Build())
 		}
 		status.SetNetworkManagers(remoteManagers)

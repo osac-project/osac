@@ -93,11 +93,15 @@ type Adapter interface {
 	// FindServiceByName returns the single service whose name matches exactly, ErrServiceNotFound when none
 	// does, and an AMBIGUOUS *Error when several do.
 	FindServiceByName(ctx context.Context, name string) (ServiceRef, error)
+	// ListServices returns all provider services with their display names and native references.
+	ListServices(ctx context.Context) ([]Service, error)
 	// ListPriceableAttributes returns every priceable attribute of the service. Names must equal OSAC dimension
 	// names exactly; rate rows reference an attribute by ID.
 	ListPriceableAttributes(ctx context.Context, svc ServiceRef) ([]PriceableAttribute, error)
 	// ListServiceRateCardCurrencies returns the currencies with a current rate card for the service.
 	ListServiceRateCardCurrencies(ctx context.Context, svc ServiceRef) ([]string, error)
 	GetServiceRateCard(ctx context.Context, svc ServiceRef, currency string) (RateCard, error)
+	// ListServiceRateCards returns every current rate card configured for the service, across currencies.
+	ListServiceRateCards(ctx context.Context, svc ServiceRef) ([]RateCard, error)
 	HealthCheck(ctx context.Context) error
 }

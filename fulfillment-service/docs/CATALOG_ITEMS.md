@@ -316,7 +316,7 @@ rejected if one is supplied.
 | `ssh_key` | Optional immutable reference to an SSH public key Secret |
 | `instance_type` | InstanceType reference defining CPU cores, memory, and optional GPUs |
 | `run_strategy` | VM run strategy (`COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS`, `COMPUTE_INSTANCE_RUN_STRATEGY_HALTED`) |
-| `user_data_source` | Inline cloud-init/ignition content or a user data Secret reference |
+| `user_data_source` | Inline user data or a user data Secret reference |
 | `disk_image` | DiskImage reference |
 | `boot_disk.size_gib` | Boot disk size in GiB |
 | `boot_disk.storage_tier` | StorageTier reference for the boot disk |
@@ -332,6 +332,14 @@ default leaves that value unconfigured. You can unpublish an item without
 changing its configuration even if its boot disk is undersized. Publishing it
 again checks the size. To correct an undersized configuration, increase the
 configured size or choose a compatible image.
+
+When creating a VM from a catalog item, omit `user_data_source` to inherit the catalog value,
+or send `spec.user_data_source: {}` in the API request or an `osac create -f` input file to
+request no user data. The empty message overrides an editable inline or Secret default;
+a locked field rejects the override. Inherited and caller-provided data are validated
+against the final disk image. The empty message is preserved in responses. On Update,
+`{}` can replace inline data; an existing Secret reference remains immutable. A catalog
+can use `locked: {}` to require no user data, or `editable: {default_value: {}}` to default to none.
 
 **BareMetalInstanceCatalogItem** policies:
 

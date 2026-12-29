@@ -118,16 +118,16 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 				privatev1.RoleReference_builder{Id: localRoleID, Name: localRoleName, Tenant: testTenant}),
 			Entry("falls back to the shared name on a local miss", testTenant,
 				privatev1.RoleReference_builder{Name: sharedRoleName},
-				privatev1.RoleReference_builder{Id: sharedRoleID, Name: sharedRoleName, Tenant: auth.SharedTenant, Shared: true}),
+				privatev1.RoleReference_builder{Id: sharedRoleID, Name: sharedRoleName, Tenant: auth.SharedTenant}),
 			Entry("selects an explicitly shared name", testTenant,
-				privatev1.RoleReference_builder{Name: sharedRoleName, Shared: true},
-				privatev1.RoleReference_builder{Id: sharedRoleID, Name: sharedRoleName, Tenant: auth.SharedTenant, Shared: true}),
+				privatev1.RoleReference_builder{Name: sharedRoleName, Tenant: auth.SharedTenant},
+				privatev1.RoleReference_builder{Id: sharedRoleID, Name: sharedRoleName, Tenant: auth.SharedTenant}),
 			Entry("selects an explicitly scoped name", testTenant,
 				privatev1.RoleReference_builder{Name: localRoleName, Tenant: testTenant},
 				privatev1.RoleReference_builder{Id: localRoleID, Name: localRoleName, Tenant: testTenant}),
 			Entry("sets the shared Tenant default by shared Role ID", auth.SharedTenant,
 				privatev1.RoleReference_builder{Id: sharedRoleID},
-				privatev1.RoleReference_builder{Id: sharedRoleID, Name: sharedRoleName, Tenant: auth.SharedTenant, Shared: true}),
+				privatev1.RoleReference_builder{Id: sharedRoleID, Name: sharedRoleName, Tenant: auth.SharedTenant}),
 		)
 
 		DescribeTable("preserves the stored default after rejecting a selection",
@@ -147,8 +147,6 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 				privatev1.RoleReference_builder{Id: foreignRoleID, Tenant: foreignTenant}, grpccodes.InvalidArgument),
 			Entry("foreign ID without a tenant selector", testTenant,
 				privatev1.RoleReference_builder{Id: foreignRoleID}, grpccodes.InvalidArgument),
-			Entry("conflicting selectors", testTenant,
-				privatev1.RoleReference_builder{Id: sharedRoleID, Tenant: testTenant, Shared: true}, grpccodes.InvalidArgument),
 			Entry("scope mismatch", testTenant,
 				privatev1.RoleReference_builder{Id: sharedRoleID, Tenant: testTenant}, grpccodes.InvalidArgument),
 			Entry("project mismatch", testTenant,
@@ -434,7 +432,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return err
 		})
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant name is reserved by a previous deleted tenant"))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub."))
 		Expect(grpcstatus.Convert(err).Details()[0].(*errdetails.ErrorInfo).GetReason()).
 			To(Equal("TENANT_IDENTITY_RETAINED"))
 		// A never-used name remains eligible for normal onboarding.
@@ -908,7 +906,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return err
 		})
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant name is reserved by a previous deleted tenant"))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub."))
 		details := grpcstatus.Convert(err).Details()
 		Expect(details).To(HaveLen(1))
 		Expect(details[0].(*errdetails.ErrorInfo).GetReason()).To(Equal("TENANT_IDENTITY_RETAINED"))
@@ -1523,7 +1521,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return err
 		})
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal("tenant name is reserved by a previous deleted tenant"))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub."))
 		details := grpcstatus.Convert(err).Details()
 		Expect(details).To(HaveLen(1))
 		Expect(details[0].(*errdetails.ErrorInfo).GetReason()).To(Equal("TENANT_IDENTITY_RETAINED"))

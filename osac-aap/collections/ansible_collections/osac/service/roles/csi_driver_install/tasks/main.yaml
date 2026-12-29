@@ -61,12 +61,13 @@
     _csi_driver_install_dispatched_vendors: "{{ _csi_driver_install_unique_providers | intersect(csi_driver_install_supported_vendors) }}"
   when: csi_driver_install_enabled | default(false) | bool
 
+# Same condition as the install below: an lvms-only dispatch installs too.
 - name: Check the csi-driver chart version
   when:
     - csi_driver_install_enabled | default(false) | bool
-    - _csi_driver_install_dispatched_vendors | length > 0
+    - _csi_driver_install_dispatched_servable | length > 0
   ansible.builtin.assert:
-    that: csi_driver_install_chart_version | length > 0
+    that: csi_driver_install_chart_version | default('', true) | trim | length > 0
     fail_msg: >-
       No csi-driver chart version: set aap.csiCharts.driver.version, which sets
       OSAC_CSI_DRIVER_CHART_VERSION on the job.
@@ -269,6 +270,58 @@
     - _csi_driver_install_dispatched_servable | length > 0
   no_log: true
 
+# The controller verifies fulfillment and its issuer with the CA bundle, which
+# the chart mounts from the driver namespace as a required volume. trust-manager
+# writes the bundle only into the platform namespaces (the Bundle's
+# namespaceSelector in osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh
+# lists the release, OSAC and Keycloak namespaces), so copy its key across on
+# every dispatch, like the credential Secret above. The driver reads the
+# bundle once at startup, so a running controller picks up a changed bundle
+# only after a restart. The bundle is public material, so these tasks need
+# no no_log.
+- name: Read the fulfillment CA bundle ConfigMap
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+  register: _csi_driver_install_ca_bundle_info
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+
+- name: Require the fulfillment CA bundle in the platform namespace
+  ansible.builtin.fail:
+    msg: >-
+      CA ConfigMap {{ csi_driver_install_fulfillment_credentials_namespace }}/{{ csi_driver_install_fulfillment_ca_bundle_config_map }}
+      is missing or has no non-empty key {{ csi_driver_install_fulfillment_ca_bundle_key }}. The hub
+      driver verifies fulfillment with this trust-manager bundle.
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - >-
+      (_csi_driver_install_ca_bundle_info.resources | default([])) | length == 0
+      or ((_csi_driver_install_ca_bundle_info.resources[0].data | default({}, true))[csi_driver_install_fulfillment_ca_bundle_key]
+          | default('')) | length == 0
+
+- name: Copy the fulfillment CA bundle into the driver namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+        namespace: "{{ csi_driver_install_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+      data: >-
+        {{ {csi_driver_install_fulfillment_ca_bundle_key:
+            _csi_driver_install_ca_bundle_info.resources[0].data[csi_driver_install_fulfillment_ca_bundle_key]} }}
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+
 
 # Convergence pre-check (lock-free). Read the currently-deployed csi-driver
 # release and decide whether this dispatch would change anything at all: same
@@ -314,7 +367,8 @@
       ansible.builtin.set_fact:
         _csi_driver_install_precheck_status: "{{ _csi_driver_install_precheck_release_info.status | default(none, true) }}"
 
-    # True only when the deployed release is at the pinned chart version, every
+    # True only when the deployed release is at the pinned chart version, carries
+    # every image field csi_driver_install_image sets, every
     # dispatched network vendor is already enabled with the exact controller and
     # node vendorSockets it would be assigned now, a dispatched lvms provider
     # already carries its "none" attach route, and the deployed fulfillment
@@ -354,6 +408,11 @@
           {% if (_controller.get('fulfillment') or {}) != _csi_driver_install_expected_fulfillment -%}
           {% set _ns.ok = false -%}
           {% endif -%}
+          {% for _key, _want in csi_driver_install_image.items() -%}
+          {% if (_values.get('image') or {}).get(_key) != _want -%}
+          {% set _ns.ok = false -%}
+          {% endif -%}
+          {% endfor -%}
           {% if 'lvms' in _csi_driver_install_dispatched_servable and _ctrl.get('lvms') != 'none' -%}
           {% set _ns.ok = false -%}
           {% endif -%}
@@ -362,6 +421,11 @@
           {% if _ctrl.get(_provider) != _csi_driver_install_expected_controller_sockets[_provider]
              or _node.get(_provider) != (csi_driver_install_vendor_node_socket_paths[_provider] ~ '/csi.sock')
              or not ((_vendors.get(_vendor) or {}).get('enabled', false)) -%}
+          {% set _ns.ok = false -%}
+          {% endif -%}
+          {% if _vendor == 'vast' and csi_driver_install_vast_validate_certs | string | length > 0
+             and (((_vendors.get('vast') or {}).get('config') or {}).get('verifySsl', 'true') | bool)
+                 != (csi_driver_install_vast_validate_certs | bool) -%}
           {% set _ns.ok = false -%}
           {% endif -%}
           {% endfor -%}
@@ -641,13 +705,24 @@
             vendorControllers: "{{ _csi_driver_install_controller_vendor_sockets }}"
             # The hub driver always talks to the real fulfillment service:
             # allowStub false makes the chart reject rendering without it.
-            # Credentials were copied into the driver namespace above; the CA
-            # bundle ConfigMap is trust-manager propagated into every
-            # namespace, including the driver's.
+            # The credential Secret and the CA bundle ConfigMap were copied
+            # into the driver namespace above.
             fulfillment: "{{ _csi_driver_install_expected_fulfillment }}"
           node:
             vendorSockets: "{{ _csi_driver_install_node_vendor_sockets }}"
-          vendors: "{{ _csi_driver_install_vendors_enabled }}"
+          vendors: >-
+            {{ _csi_driver_install_vendors_enabled
+               | combine({'vast': {'config': {'verifySsl':
+                          csi_driver_install_vast_validate_certs | bool | ternary('true', 'false')}}}
+                         if 'vast' in _csi_driver_install_dispatched_vendors
+                            and csi_driver_install_vast_validate_certs | string | length > 0
+                         else {}, recursive=True) }}
+
+    - name: Add the csi-driver image override
+      when: csi_driver_install_image | length > 0
+      ansible.builtin.set_fact:
+        _csi_driver_install_driver_values: >-
+          {{ _csi_driver_install_driver_values | combine({'image': csi_driver_install_image}) }}
 
     # state: present is Helm's own required-state idempotency (an upgrade -i that
     # no-ops when nothing changed) — not a manual existence-only skip. reuse_values

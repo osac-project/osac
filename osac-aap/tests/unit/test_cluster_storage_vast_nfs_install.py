@@ -43,6 +43,10 @@ if MODULE == "k8s":
     done(result=p.get("definition") or {})
 
 kind = p.get("kind")
+if (kind, p.get("namespace"), name) == ("ClusterOrder", "osac", "order-1"):
+    done(resources=[{"metadata": {"uid": "uid-1"}}])
+if (kind, p.get("namespace"), name) == ("Tenant", "osac", "tenant-a"):
+    done(resources=[{"metadata": {"uid": "tenant-uid-1"}}])
 ready = {"desiredNumberScheduled": 1, "numberReady": 1, "numberAvailable": 1,
          "updatedNumberScheduled": 1, "observedGeneration": 1}
 if kind == "CSIDriver":
@@ -81,7 +85,9 @@ def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(),
         (modules / f"{module}.py").write_text(f'MODULE = "{module}"\n' + STUB)
     capture = tmp_path / "calls.jsonl"
     capture.touch()
-    extra = {"osac_job_vars": {
+    extra = {"osac_storage_tenant": {"metadata": {
+        "name": "tenant-a", "namespace": "osac", "uid": "tenant-uid-1",
+    }}, "osac_job_vars": {
         "resource": {
             "kind": "ClusterOrder",
             "metadata": {

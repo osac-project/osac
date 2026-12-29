@@ -6,7 +6,6 @@ import { AddOnOperatorReferenceSchema, AddOnOperatorSchema } from '@osac/types';
 
 import {
   operatorDisabledReason,
-  requiredDependencyIds,
   resolveOperatorReference,
   toggleOperatorSelection,
 } from './operatorSelection';
@@ -24,40 +23,14 @@ const metrics = create(AddOnOperatorSchema, {
   metadata: { name: 'metrics', tenant: 'shared' },
   dependencies: [{ id: 'core', name: 'core' }],
 });
-const tracing = create(AddOnOperatorSchema, {
-  id: 'tracing',
-  title: 'Tracing',
-  metadata: { name: 'tracing', tenant: 'shared' },
-  dependencies: [{ id: 'metrics', name: 'metrics' }],
-});
-
 describe('operator selection', () => {
-  it('includes transitive dependencies and prevents removal while required', () => {
-    const selected = toggleOperatorSelection([core, metrics, tracing], [], 'tracing');
-    expect(selected.map(({ id }) => id)).toEqual(['tracing', 'metrics', 'core']);
+  it('stores and removes only explicit choices, leaving dependencies to the server', () => {
+    const selected = toggleOperatorSelection([core, metrics], [], 'metrics');
+    expect(selected.map(({ id }) => id)).toEqual(['metrics']);
     expect(
-      requiredDependencyIds(
-        [core, metrics, tracing],
-        selected.map(({ id }) => id),
-      ),
-    ).toEqual(new Set(['metrics', 'core']));
-    expect(
-      operatorDisabledReason(
-        [core, metrics, tracing],
-        selected.map(({ id }) => id),
-        'core',
-        undefined,
-        t,
-      ),
-    ).toBe('Required by another selected operator');
-    expect(toggleOperatorSelection([core, metrics, tracing], selected, 'core')).toEqual(selected);
-    const withoutTracing = toggleOperatorSelection([core, metrics, tracing], selected, 'tracing');
-    const withoutMetrics = toggleOperatorSelection(
-      [core, metrics, tracing],
-      withoutTracing,
-      'metrics',
-    );
-    expect(toggleOperatorSelection([core, metrics, tracing], withoutMetrics, 'core')).toEqual([]);
+      operatorDisabledReason([core, metrics], ['metrics'], 'core', undefined, t),
+    ).toBeUndefined();
+    expect(toggleOperatorSelection([core, metrics], selected, 'metrics')).toEqual([]);
   });
 
   it('explains compatibility and bidirectional exclusion conflicts', () => {
@@ -96,9 +69,12 @@ describe('operator selection', () => {
     expect(operatorDisabledReason([release], [], 'release', '4.18', t)).toBeUndefined();
   });
 
-  it('keeps missing dependency choices unavailable while preserving stored references', () => {
+  it('allows a choice whose dependencies are absent from the page', () => {
     const operators = [metrics];
-    expect(operatorDisabledReason(operators, [], 'metrics', undefined, t)).toContain('unavailable');
+    expect(operatorDisabledReason(operators, [], 'metrics', undefined, t)).toBeUndefined();
+    expect(toggleOperatorSelection(operators, [], 'metrics').map(({ id }) => id)).toEqual([
+      'metrics',
+    ]);
     const stored = [{ id: 'missing', name: 'missing', tenant: 'shared', project: '' }];
     expect(toggleOperatorSelection(operators, stored, 'unknown')).toEqual(stored);
   });
@@ -111,23 +87,11 @@ describe('operator selection', () => {
     expect(toggleOperatorSelection([], stored, '')).toEqual(stored);
   });
 
-  it('resolves name-only dependencies and exclusions within the operator scope', () => {
+  it('checks name-only exclusions within the operator scope', () => {
     const otherCore = create(AddOnOperatorSchema, {
       id: 'other-core',
       metadata: { name: 'core', tenant: 'other' },
     });
-    const dependent = create(AddOnOperatorSchema, {
-      id: 'dependent',
-      metadata: { name: 'dependent', tenant: 'shared' },
-      dependencies: [{ name: 'core' }],
-    });
-    expect(
-      toggleOperatorSelection([otherCore, core, dependent], [], 'dependent').map(({ id }) => id),
-    ).toEqual(['dependent', 'core']);
-    expect(operatorDisabledReason([otherCore, dependent], [], 'dependent', undefined, t)).toContain(
-      'unavailable',
-    );
-
     const exclusive = create(AddOnOperatorSchema, {
       id: 'exclusive',
       metadata: { name: 'exclusive', tenant: 'shared' },

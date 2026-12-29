@@ -39,9 +39,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/networkclass"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -101,26 +106,32 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 	})
 
 	It("TC-NC-02 rejects a second NetworkClass with FAILED_PRECONDITION and stores nothing", func(ctx context.Context) {
-		By("creating a second NetworkClass")
-		_, err := c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{
-			Object: privatev1.NetworkClass_builder{
-				Title:         "Second NetworkClass",
-				FabricManager: "netris",
-				Spec: privatev1.NetworkClassSpec_builder{
-					Defaults: privatev1.NetworkDefaults_builder{
-						VirtualNetworkIpv4Cidr: "10.201.0.0/16",
-						SubnetIpv4Cidr:         "10.201.0.0/24",
-					}.Build(),
-					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
-						privatev1.ExternalIPProtocolPort_builder{
-							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
-							Port:     22,
-						}.Build(),
-					},
-					AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
+		second := privatev1.NetworkClass_builder{
+			Title:         "Second NetworkClass",
+			FabricManager: "netris",
+			Spec: privatev1.NetworkClassSpec_builder{
+				Defaults: privatev1.NetworkDefaults_builder{
+					VirtualNetworkIpv4Cidr: "10.201.0.0/16",
+					SubnetIpv4Cidr:         "10.201.0.0/24",
 				}.Build(),
+				ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+					privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     22,
+					}.Build(),
+				},
+				AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
 			}.Build(),
-		}.Build())
+		}.Build()
+
+		By("creating a second NetworkClass with an empty secondary_k8s_manager")
+		invalid := proto.Clone(second).(*privatev1.NetworkClass)
+		invalid.SetSecondaryK8SManager("")
+		_, err := c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{Object: invalid}.Build())
+		ndExpectCode(err, grpccodes.InvalidArgument, "secondary_k8s_manager")
+
+		By("creating a second NetworkClass")
+		_, err = c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{Object: second}.Build())
 		ndExpectCode(err, grpccodes.FailedPrecondition, "only one NetworkClass per deployment", nc.GetId())
 
 		By("checking that the deployment still has exactly the installer's NetworkClass")
@@ -153,6 +164,9 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 						}.Build(),
 					})
 				}},
+				{"secondary_k8s_manager", func(o *privatev1.NetworkClass) {
+					o.SetSecondaryK8SManager("openperouter_evpn")
+				}},
 				{"metadata.labels", func(o *privatev1.NetworkClass) {
 					o.GetMetadata().SetLabels(map[string]string{"it.osac.openshift.io/changed": "true"})
 				}},
@@ -172,6 +186,7 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			ndLog("NetworkClass after the rejected updates", current)
 			Expect(current.GetFabricManager()).To(Equal(nc.GetFabricManager()))
 			Expect(current.GetK8SManager()).To(Equal(nc.GetK8SManager()))
+			Expect(current.HasSecondaryK8SManager()).To(BeFalse())
 			Expect(current.GetTitle()).To(Equal(nc.GetTitle()))
 			Expect(proto.Equal(current.GetSpec(), nc.GetSpec())).To(BeTrue(), "spec changed: %s", ndText(current))
 			Expect(current.GetMetadata().GetLabels()).To(Equal(nc.GetMetadata().GetLabels()))
@@ -224,6 +239,82 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			current := ndSingletonNetworkClass(ctx, c)
 			Expect(current.GetMetadata().HasDeletionTimestamp()).To(BeFalse(), "NetworkClass: %s", ndText(current))
 		})
+
+	It("stores the secondary Kubernetes Manager reported by the operator",
+		func(ctx context.Context) {
+			setManagers := func(ctx context.Context, managers *privatev1.NetworkManagers) {
+				GinkgoHelper()
+				ndStatusUpdate(ctx, fmt.Sprintf("set status.network_managers of NetworkClass %s", nc.GetId()), func() error {
+					object := ndSingletonNetworkClass(ctx, c)
+					if !object.HasStatus() {
+						object.SetStatus(&privatev1.NetworkClassStatus{})
+					}
+					object.GetStatus().SetNetworkManagers(managers)
+					_, err := c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+						Object:     object,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.network_managers"}},
+						Lock:       true,
+					}.Build())
+					return err
+				})
+			}
+			previous := ndSingletonNetworkClass(ctx, c).GetStatus().GetNetworkManagers()
+			DeferCleanup(func(cleanupCtx context.Context) { setManagers(cleanupCtx, previous) })
+
+			By("reporting the resolved managers, as the operator's feedback controller does")
+			managers := privatev1.NetworkManagers_builder{
+				Fabric: privatev1.NetworkManager_builder{
+					Name: "netris", AnsibleRole: "osac.templates.netris",
+				}.Build(),
+				Kubernetes: privatev1.NetworkManager_builder{
+					Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn",
+				}.Build(),
+				SecondaryKubernetes: privatev1.NetworkManager_builder{
+					Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+				}.Build(),
+			}.Build()
+			setManagers(ctx, managers)
+			current := ndSingletonNetworkClass(ctx, c)
+			Expect(proto.Equal(current.GetStatus().GetNetworkManagers(), managers)).To(BeTrue(),
+				"NetworkClass: %s", ndText(current))
+		})
+
+	// The installer can't select a secondary Kubernetes Manager and the deployment's NetworkClass can't be replaced while
+	// tenants have networks, so this runs the reconciler here, against the cluster's API server and CRD, in a namespace
+	// that no operator watches. Only the hub resolution is a stand-in.
+	It("projects the secondary Kubernetes Manager to the hub CR", func(ctx context.Context) {
+		namespace := fmt.Sprintf("it-nc-secondary-%s", uuid.New()[24:])
+		Expect(tool.KubeClient().Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			err := tool.KubeClient().Delete(cleanupCtx, &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{Name: namespace},
+			})
+			Expect(crclient.IgnoreNotFound(err)).To(Succeed())
+		})
+
+		record := proto.Clone(nc).(*privatev1.NetworkClass)
+		record.SetId(uuid.New())
+		record.SetSecondaryK8SManager("openperouter_evpn")
+		record.GetMetadata().SetFinalizers([]string{finalizers.Controller})
+		hub := ndNetworkClassHub{namespace: namespace}
+		reconcile, err := networkclass.NewFunction().
+			SetLogger(logger).
+			SetResolver(hub).
+			SetNetworkClassesClient(hub).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(reconcile(ctx, record)).To(Succeed())
+
+		list := &osacv1alpha1.NetworkClassList{}
+		Expect(tool.KubeClient().List(ctx, list, crclient.InNamespace(namespace),
+			crclient.MatchingLabels{labels.NetworkClassUuid: record.GetId()})).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		Expect(list.Items[0].Spec.FabricManager).To(Equal(nc.GetFabricManager()))
+		Expect(list.Items[0].Spec.K8sManager).To(Equal(nc.GetK8SManager()))
+		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
+	})
 
 	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",
 		func(ctx context.Context) {

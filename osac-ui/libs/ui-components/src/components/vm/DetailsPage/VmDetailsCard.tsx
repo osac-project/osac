@@ -85,6 +85,7 @@ const VmDetailsCard = ({
   const { t } = useTranslation();
   const [editOpen, setEditOpen] = useState(false);
   const catalogItem = vm.spec?.catalogItem;
+  const project = vm.metadata?.project;
   const diskImageReference = vm.spec?.diskImage;
   const sshKey = vm.spec?.sshKey;
   const sshKeyLabel = sshKey?.name || sshKey?.id;
@@ -105,7 +106,7 @@ const VmDetailsCard = ({
   const canEdit = canEditInstanceType(vm);
   const editButton = (
     <Button
-      variant="plain"
+      variant="link"
       icon={<PencilAltIcon />}
       aria-label={t('Edit instance type')}
       isDisabled={!canEdit}
@@ -125,7 +126,9 @@ const VmDetailsCard = ({
             </StackItem>
             <StackItem>
               <DescriptionList isCompact>
-                <DetailRow label={t('Project')}>{displayVmValue(vm.metadata?.project)}</DetailRow>
+                <DetailRow label={t('Project')}>
+                  {project === '' ? t('Root') : displayVmValue(project)}
+                </DetailRow>
                 <DetailRow label={t('Status')}>
                   <VmStatusLabel state={vm.status?.state} />
                 </DetailRow>

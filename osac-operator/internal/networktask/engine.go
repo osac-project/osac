@@ -100,6 +100,8 @@ const (
 	DefaultPollInterval = 30 * time.Second
 	// cancelPollInterval is how often a job being cancelled is read.
 	cancelPollInterval = 10 * time.Second
+	// slotWaitInterval is how often a task that waits for a slot tries again.
+	slotWaitInterval = 15 * time.Second
 
 	// MessageTimedOut is the entry message of a job AAP ended at its timeout.
 	MessageTimedOut = "job timed out after 60 minutes"
@@ -232,6 +234,9 @@ type Request struct {
 	AcceptPreWriteRejection func(json.RawMessage)
 	// Slot reserves launch and serializes acceptance/status per VirtualNetwork.
 	Slot *SubnetSlot
+	// PhysicalSlot is set on the apply and delete of a physical attachment:
+	// at most one such job runs at a time per Fabric Manager (contract §4.7).
+	PhysicalSlot bool
 	// SerializeVNI serializes this task's acceptance and its status write with
 	// every other VNI acceptance (EP #427: one operator-wide lock).
 	SerializeVNI bool
@@ -260,7 +265,8 @@ type Outcome struct {
 	// Blocked is true when no job was launched because the resource or its
 	// target is being deleted.
 	Blocked bool
-	// WaitingForSlot is true when another Subnet of the VirtualNetwork holds the slot.
+	// WaitingForSlot is true when another Subnet of the VirtualNetwork, or
+	// another physical attachment of the Fabric Manager, holds the slot.
 	WaitingForSlot bool
 	// RequeueAfter is when the controller should reconcile again; zero when
 	// the entry is final (Succeeded, Failed or Cancelled).
@@ -306,6 +312,15 @@ func (e *Engine) Run(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Re
 		return e.launch(ctx, obj, req, 1)
 	}
 	current := *entry
+	if req.PhysicalSlot && current.State == v1alpha1.NetworkJobStateRunning {
+		// After poll persisted the entry: keep the Lease while the job runs,
+		// release it once the job ended.
+		defer func() {
+			if runErr == nil {
+				e.syncPhysicalSlot(ctx, obj, req)
+			}
+		}()
+	}
 	switch current.State {
 	case v1alpha1.NetworkJobStateSucceeded, v1alpha1.NetworkJobStateFailed:
 		return Outcome{Entry: current}, nil
@@ -372,11 +387,15 @@ func (e *Engine) blocked(obj v1alpha1.NetworkTaskObject, req Request) bool {
 }
 
 func (e *Engine) label(obj v1alpha1.NetworkTaskObject, req Request, attempt int32) string {
-	id := req.APIID
-	if id == "" {
-		id = APIID(obj, req.Kind)
+	return JobLabel(req.Task, req.Manager, req.apiID(obj), attempt)
+}
+
+// apiID returns the API ID used in the job label.
+func (req Request) apiID(obj v1alpha1.NetworkTaskObject) string {
+	if req.APIID != "" {
+		return req.APIID
 	}
-	return JobLabel(req.Task, req.Manager, id, attempt)
+	return APIID(obj, req.Kind)
 }
 
 func (e *Engine) state(obj v1alpha1.NetworkTaskObject, task string, manager v1alpha1.NetworkJobManager, attempt int32) *tracking {
@@ -424,8 +443,23 @@ func (e *Engine) launch(ctx context.Context, obj v1alpha1.NetworkTaskObject, req
 			}
 		}()
 		if held {
-			return Outcome{WaitingForSlot: true, RequeueAfter: 15 * time.Second}, nil
+			return Outcome{WaitingForSlot: true, RequeueAfter: slotWaitInterval}, nil
 		}
+	}
+	recorded := false
+	if req.PhysicalSlot {
+		taken, err := e.takePhysicalSlot(ctx, obj, req, attempt)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !taken {
+			return Outcome{WaitingForSlot: true, RequeueAfter: slotWaitInterval}, nil
+		}
+		defer func() {
+			if !recorded {
+				e.releasePhysicalSlot(ctx, obj, req)
+			}
+		}()
 	}
 	entry := v1alpha1.NetworkJobStatus{
 		Task:    req.Task,
@@ -452,6 +486,7 @@ func (e *Engine) launch(ctx context.Context, obj v1alpha1.NetworkTaskObject, req
 	if err := e.client.Status().Update(ctx, obj); err != nil {
 		return Outcome{}, err
 	}
+	recorded = true
 	if unlockSlot != nil {
 		unlockSlot()
 		unlockSlot = nil
@@ -460,7 +495,11 @@ func (e *Engine) launch(ctx context.Context, obj v1alpha1.NetworkTaskObject, req
 	now := e.clock.Now()
 	t.observedAt = now
 	log.Info("Launching network task", "task", req.Task, "manager", req.Manager, "attempt", attempt)
-	return e.launchJob(ctx, obj, req, entry, t, false)
+	out, err := e.launchJob(ctx, obj, req, entry, t, false)
+	if err == nil && req.PhysicalSlot {
+		e.syncPhysicalSlot(ctx, obj, req) // records the job ID
+	}
+	return out, err
 }
 
 // launchJob calls AAP for an entry already recorded as Running and writes the jobID.
@@ -475,6 +514,18 @@ func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, 
 		}
 		if err := e.client.Status().Update(ctx, obj); err != nil {
 			return Outcome{}, err
+		}
+	}
+	if req.PhysicalSlot {
+		// Checked after the Running entry was written, see takePhysicalSlot.
+		kept, err := e.keepsPhysicalSlot(ctx, obj, req)
+		if err != nil {
+			t.emptySince = e.clock.Now()
+			log.Error(err, "Failed to check the physical-attachment Lease before the launch")
+			return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
+		}
+		if !kept {
+			return e.fail(ctx, obj, req, entry, true, messageSlotLost, failureJobNotStarted)
 		}
 	}
 	label := e.label(obj, req, entry.Attempt)

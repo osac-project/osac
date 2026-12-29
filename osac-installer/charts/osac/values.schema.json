@@ -1890,6 +1890,29 @@
                   "type": "string",
                   "description": "csi-driver chart version",
                   "default": ""
+                },
+                "image": {
+                  "type": "object",
+                  "description": "Optional csi-driver image override for the hub VMaaS install, written to OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. An empty field keeps the image the release already has (the chart's own on a first install); clearing an override does not restore the chart's.",
+                  "properties": {
+                    "repository": {
+                      "type": "string",
+                      "description": "csi-driver image repository",
+                      "default": ""
+                    },
+                    "tag": {
+                      "type": "string",
+                      "description": "csi-driver image tag",
+                      "default": ""
+                    },
+                    "pullPolicy": {
+                      "type": "string",
+                      "description": "csi-driver image pull policy",
+                      "enum": ["", "Always", "IfNotPresent", "Never"],
+                      "default": ""
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false
@@ -2105,6 +2128,30 @@
                       "type": "string",
                       "default": "ext4",
                       "description": "Filesystem type for new native VAST, LVMS/TopoLVM, and direct Trident block StorageClasses. OSAC CSI File-policy classes do not consume this setting. Passed unchanged; must be nonempty when consumed."
+                    },
+                    "VAST_VALIDATE_CERTS": {
+                      "type": "string",
+                      "description": "Validate the VAST VMS TLS certificate (true/false)"
+                    },
+                    "VAST_NFS_NO_SQUASH_CLIENTS": {
+                      "type": "string",
+                      "description": "Comma-separated client addresses granted no-squash on tenant NFS exports; defaults to '*' (all clients)"
+                    },
+                    "VAST_VIP_POOL_SUPERNET": {
+                      "type": "string",
+                      "description": "Supernet for OSAC-created per-tenant VAST VIP pools"
+                    },
+                    "VAST_VIP_POOL_SLICE_SIZE": {
+                      "type": "string",
+                      "description": "Addresses per tenant in a self-created VAST VIP pool"
+                    },
+                    "VAST_VIP_POOL_GW_IP": {
+                      "type": "string",
+                      "description": "Gateway for self-created VAST VIP pools"
+                    },
+                    "VAST_VIP_POOL_GW_IPV6": {
+                      "type": "string",
+                      "description": "IPv6 gateway for self-created VAST VIP pools"
                     }
                   },
                   "additionalProperties": false

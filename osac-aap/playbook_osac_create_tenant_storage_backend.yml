@@ -16,6 +16,14 @@
     # injected by the operator from its own namespace. Defaults to osac.
     csi_driver_install_fulfillment_credentials_namespace: "{{ osac_job_vars.fulfillment_credentials_namespace | default('osac') }}"
   pre_tasks:
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: Tenant
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+
     - name: Show resource metadata
       ansible.builtin.debug:
         var: osac_job_vars.resource.metadata

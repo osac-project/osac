@@ -125,3 +125,11 @@ jobs:
     suite: gatewayapi
     workflow: e2e-pr-gatewayapi.yml
     filters: [gatewayapi-ingress]
+  # The storage tests on a VMaaS Netris lab with the VAST appliance: a larger box and a slow deployment, so only with /test vmaas-netris-vast.
+  e2e-vmaas-netris-vast:
+    kind: e2e
+    check: "E2E / VMaaS Netris VAST Full Install"
+    suite: vmaas-netris-vast
+    workflow: e2e-pr-vmaas-netris-vast.yml
+    filters: [vast-storage]  # no effect while the suite is manual only
+    manual_only: true

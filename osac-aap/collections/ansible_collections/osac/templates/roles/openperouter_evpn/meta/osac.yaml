@@ -1,0 +1,16 @@
+---
+name: openperouter-evpn
+title: OpenPERouter EVPN Kubernetes Manager
+description: >
+  OSAC's Kubernetes Manager for secondary VM interfaces on network type evpn:
+  one OpenPERouter L3VNI per VirtualNetwork; one Localnet
+  ClusterUserDefinedNetwork, one OpenPERouter L2VNI with its OVS bridge and
+  anycast gateway and one NMState bridge mapping per Subnet,
+  and MultiNetworkPolicy per SecurityGroup, on the cluster where VMs run.
+
+template_type: network
+k8s_manager: openperouter_evpn
+capabilities:
+  supports_ipv4: true
+  supports_ipv6: false
+  supports_dual_stack: false

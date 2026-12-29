@@ -492,13 +492,6 @@ func (in *ComputeInstanceSpec) DeepCopyInto(out *ComputeInstanceSpec) {
 		*out = make([]DiskSpec, len(*in))
 		copy(*out, *in)
 	}
-	if in.DiskVolumeIDs != nil {
-		in, out := &in.DiskVolumeIDs, &out.DiskVolumeIDs
-		*out = make(map[string]string, len(*in))
-		for key, val := range *in {
-			(*out)[key] = val
-		}
-	}
 	if in.Gpu != nil {
 		in, out := &in.Gpu, &out.Gpu
 		*out = new(GpuSpec)
@@ -2051,6 +2044,11 @@ func (in *NetworkManagers) DeepCopyInto(out *NetworkManagers) {
 	}
 	if in.Kubernetes != nil {
 		in, out := &in.Kubernetes, &out.Kubernetes
+		*out = new(NetworkManagerRef)
+		**out = **in
+	}
+	if in.SecondaryKubernetes != nil {
+		in, out := &in.SecondaryKubernetes, &out.SecondaryKubernetes
 		*out = new(NetworkManagerRef)
 		**out = **in
 	}

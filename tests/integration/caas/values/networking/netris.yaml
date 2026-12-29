@@ -18,3 +18,5 @@ aap:
         NETRIS_MGMT_VPC_NAME: ocp-vpc
         NETRIS_BM_PROVISIONING_VNET: bm-provisioning
         NETRIS_RESOURCE_CLASS_MAP: '{"fixture": {}}'
+      secret:
+        NETRIS_PASSWORD: fixture-netris-password

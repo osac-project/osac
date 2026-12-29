@@ -48,6 +48,7 @@ pluggable backends:
 |----------------|------|---------|
 | `cudn_net` | ClusterUserDefinedNetwork (CUDN) on OpenShift | OVN-Kubernetes |
 | `cudn_evpn` | OSAC Kubernetes Manager for network type `evpn`: VirtualNetwork namespace, EVPN CUDN and SecurityGroup NetworkPolicies ([README](collections/ansible_collections/osac/templates/roles/cudn_evpn/README.md)) | OVN-Kubernetes EVPN |
+| `openperouter_evpn` | OSAC Kubernetes Manager for secondary VM interfaces on network type `evpn`; without its NetworkAttachment tasks, not usable yet ([README](collections/ansible_collections/osac/templates/roles/openperouter_evpn/README.md)) | OpenPERouter, NMState, OVN-Kubernetes |
 | `netris` | Netris Controller API | Netris |
 | `agentless_net` | API-ID-keyed VirtualNetwork namespace plus Subnet VLAN, gateway, and per-VirtualNetwork DHCP | AgentlessNet |
 | `openstack` | OpenStack Neutron | Neutron |
@@ -347,9 +348,9 @@ jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles ena
 it). The role installs the driver for every provider it serves — `vast`,
 `netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
 core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
-the chart defaults, real fulfillment wiring (endpoint, issuer and the shared
-`osac-controller` credential Secret copied into `osac-csi`), and no vendor
-plugins. The infrastructure LVMS settings are described in the
+the chart defaults, real fulfillment wiring (endpoint, issuer, and the shared
+`osac-controller` credential Secret and trust-manager `ca-bundle` ConfigMap
+copied into `osac-csi`), and no vendor plugins. The infrastructure LVMS settings are described in the
 [Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
 The selector does not migrate existing classes or volumes. If a same-name
@@ -403,6 +404,25 @@ owns NetworkClass creation; `agentless_net` is selected through the installer
 [overlay instructions](../osac-installer/docs/network-backend.md)
 and is not published as a ComputeClass. The generic
 resource playbooks then include the selected role without changing the API.
+
+## Upgrading provisioning startup checks
+
+Roll out the OSAC operator before refreshing the AAP project to a revision
+with the shared provisioning guard. Guest storage jobs require the owning
+Tenant identity from the updated operator. Let queued guest storage jobs
+with older inputs finish before refreshing. ClusterOrder endpoint jobs
+from older operators already include the original UID in the resource
+snapshot and can use the new guard.
+
+If the hub lookup fails, the provisioning job stops before provider work
+and reports a retryable error. A confirmed missing, replaced or deleting
+resource still stops provisioning.
+
+Install the AAP chart's ClusterOrder reader and refresh the add-on and hosted
+cluster post-install instance groups before enabling their new playbooks.
+Install the chart in the ClusterOrder namespace, as in the standard OSAC install.
+The runner reads ClusterOrders on the hub with this service account and uses
+the job's separate administrator kubeconfig for guest operations.
 
 ## Pre-requisites
 

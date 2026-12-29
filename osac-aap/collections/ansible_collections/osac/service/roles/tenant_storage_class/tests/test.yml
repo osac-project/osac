@@ -244,6 +244,10 @@
 - name: Test tenant_storage_class role and create_compute_instance pre_tasks -- CSP-filtered tiers
   hosts: localhost
   gather_facts: false
+  vars:
+    aap_test_root: "{{ (playbook_dir ~ '/../../../../../../../') | realpath }}"
+    # The child playbook runs from aap_test_root and must load the mock first.
+    synthetic_k8s_test_collections_path: tests/mocks/collections:collections:vendor
 
   tasks:
     - name: Run CSP-filtered multi-disk and playbook pre_tasks validation
@@ -295,14 +299,14 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -320,10 +324,11 @@
                     ]
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _valid_playbook_run
           changed_when: false
           failed_when: false
@@ -344,14 +349,14 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -366,10 +371,11 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _missing_tier_playbook_run
           changed_when: false
           failed_when: false
@@ -394,14 +400,14 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -417,10 +423,11 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _ambiguous_tier_playbook_run
           changed_when: false
           failed_when: false
@@ -445,14 +452,14 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -467,10 +474,11 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _blank_name_playbook_run
           changed_when: false
           failed_when: false
@@ -495,14 +503,14 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -521,10 +529,11 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _already_mapped_jit_skip_run
           changed_when: false
           failed_when: false

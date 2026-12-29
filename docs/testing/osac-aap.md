@@ -103,9 +103,25 @@ in `osac-aap/Makefile`.
 - `network_task_playbook`, `netris_fabric`, `cudn_evpn` (also in `make test`):
   Netris is a stateful in-process fake; CUDN/VTEP CRDs are minimal schemas
   with fixture-supplied readiness — no OVN, real CRD validation, data plane or
-  AAP server. The CUDN target refuses pre-existing CUDN/VTEP CRDs.
-  The Netris fake covers EVPN physical-range DHCP creation and repair; live
+  AAP server. The CUDN target refuses pre-existing CUDN/VTEP/MultiNetworkPolicy
+  CRDs. It checks that a foreign namespace label and MultiNetworkPolicy survive
+  every task except the namespace delete; no secondary-role manager runs there.
+  The Netris fake covers EVPN physical-range DHCP creation and repair, and no
+  DHCP with `vm_services.default_route: false`; live
   DHCP leases and port behavior remain [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
+- `openperouter_evpn` (also in `make test`): the role's input, credential and
+  prerequisite checks and its VirtualNetwork, Subnet and SecurityGroup tasks
+  (objects, re-runs, drift, foreign objects, readiness failures, interrupted
+  runs, delete order) through the generic playbook. The MultiNetworkPolicies a
+  rule update changes are fixtures, and no traffic checks them. Fixture CRDs, statuses and webhooks without rules
+  stand in for OpenPERouter, NMState and KubeVirt. One small controller creates
+  NetworkAttachmentDefinitions from namespace labels, another writes network and
+  policy conditions, node bridges and NMState enactments, which a case can hold back. A
+  proxy's request log proves that a refused task changes nothing and in which
+  order a delete writes. It proves no
+  provider behavior. The target refuses a cluster that already has these
+  fixtures, except the ClusterUserDefinedNetwork, VTEP, MultiNetworkPolicy and
+  NetworkAttachmentDefinition CRDs, which it uses and leaves in place.
 - `config_as_code_job_templates`, `config_as_code_pod_specs`: rendered AAP
   template/pod configuration only; no controller, Kubernetes objects or live
   provider.
@@ -128,6 +144,9 @@ and this AAP consumer read the same files. The AAP contract runs the generic
 playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
 SecurityGroup and FabricDomain shapes remain unbound.
+The `primary`, `secondary` and `static` input variants carry `vm_services` and
+are read only by AAP until the operator sends the key
+([OSAC-8999](https://redhat.atlassian.net/browse/OSAC-8999)).
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins
@@ -144,8 +163,11 @@ ingress reservation or release task.
 
 ## Network role coverage gate
 
-`make test` measures `roles/netris`, `roles/cudn_evpn` and their four plugins.
-`make role-coverage` runs the focused Unit/Kind targets on its own cluster;
+`make test` measures `roles/netris`, `roles/cudn_evpn`,
+`roles/openperouter_evpn` and their five plugins.
+`make role-coverage` runs the focused Unit/Kind targets on its own cluster.
+CI runs it next to `make test-unit` and `make test-integration` (everything
+else); together they are the tests of `make test`.
 `make role-coverage-report` prints the report. The callback and reporter in
 `tests/coverage/` check task execution, both outcomes of each `when`, entered
 `rescue` blocks, and asserted fail classification/message; plugins require

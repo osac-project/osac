@@ -1,0 +1,22 @@
+---
+# Input: ope_step {value: the Subnet label of the VM namespace, null removes it;
+# nads: the NetworkAttachmentDefinitions the namespace must then have}.
+- name: Set the Subnet label of the namespace
+  kubernetes.core.k8s_json_patch:
+    api_version: v1
+    kind: Namespace
+    name: "{{ ope_vm_namespace }}"
+    patch:
+      - op: "{{ 'remove' if ope_step.value is none else 'add' }}"
+        path: "/metadata/labels/subnet.osac.openshift.io~1{{ ope_id.subnet }}"
+        value: "{{ ope_step.value }}"
+
+- name: Wait for the NetworkAttachmentDefinitions
+  kubernetes.core.k8s_info:
+    api_version: k8s.cni.cncf.io/v1
+    kind: NetworkAttachmentDefinition
+    namespace: "{{ ope_vm_namespace }}"
+  register: _ope_nads
+  until: _ope_nads.resources | map(attribute='metadata.name') | list == ope_step.nads
+  retries: 30
+  delay: 1

@@ -76,12 +76,15 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 
 // resolveCurrency returns the single current rate-card currency all services share, so one request is priced in one
 // currency. It returns "" when any service's currency read fails, does not list exactly one current currency, or
-// disagrees with another service; the affected services record that in currencyOutcome.
+// disagrees with another service; the affected services record that in currencyOutcome. Only a genuine disagreement
+// between two resolved currencies records ReasonCurrencyMismatch; a service that never resolved one keeps its own
+// unresolved outcome.
 func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRequest,
 	resolutions map[string]*resolution) string {
 	seenServices := make(map[string]struct{}, len(components))
 	currency := ""
 	consistent := true
+	mismatched := false
 	for _, component := range components {
 		if _, seen := seenServices[component.Service]; seen {
 			continue
@@ -103,16 +106,17 @@ func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRe
 			consistent = false
 			continue
 		}
-		resolvedCurrency := strings.ToUpper(currencies[0])
+		res.currency = strings.ToUpper(currencies[0])
 		if currency == "" {
-			currency = resolvedCurrency
-		} else if currency != resolvedCurrency {
+			currency = res.currency
+		} else if !strings.EqualFold(currency, res.currency) {
 			res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyMismatch}
 			consistent = false
+			mismatched = true
 		}
 	}
 	if !consistent {
-		if currency != "" {
+		if mismatched {
 			for _, component := range components {
 				if res, ok := resolutions[component.Service]; ok && !res.currencyOutcome.failed {
 					res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyMismatch}
@@ -192,7 +196,7 @@ func (r *Resolver) resolveComponent(ctx context.Context, req Request, c Componen
 	}
 
 	result.State = StateCovered
-	result.Currency = req.Currency
+	result.Currency = strings.ToUpper(req.Currency)
 	result.Unit = unitSecond
 	result.PerSecond = amount
 	result.PerHour = amount.Mul(decimal.NewFromInt(hourSeconds))
@@ -211,6 +215,8 @@ type resolution struct {
 	serviceOutcome readOutcome
 	// currencyOutcome is the classified outcome of the currency read; all services must share one currency.
 	currencyOutcome readOutcome
+	// currency is the service's single resolved rate-card currency, uppercased, empty until resolveCurrency reads it.
+	currency string
 	// cardRead marks that the rate-card read has run; cardOutcome is its classified outcome and card its data.
 	cardRead    bool
 	cardOutcome readOutcome

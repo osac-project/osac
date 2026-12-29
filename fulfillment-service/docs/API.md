@@ -281,6 +281,11 @@ with the same name within the same tenant and project, but two objects of the sa
 A name remains reserved while the object exists, including while deletion is pending (between
 `deletion_timestamp` being set and archival completing).
 
+Tenant names are a permanent exception: after a tenant is deleted and finalization completes,
+its name remains reserved on the hub. Tenant billing history also reserves a name, even when
+the deletion marker has been removed. Create the replacement tenant with a name that has never
+been used on that hub.
+
 #### Immutability
 
 Once an object is created, its `metadata.name` cannot be changed. For services that expose `Update`,
@@ -828,21 +833,25 @@ There are two kinds of references:
 
 ### Full references
 
-Full references can point to objects in another project or tenant:
+Full references can point to objects in another project or a caller-visible tenant.
 
 ```protobuf
-message ClusterTemplateReference {
+message RoleReference {
   string id = 1;
   string name = 2;
   string project = 3;
-  string tenant = 5;
+  string tenant = 4;
 }
 ```
+
+`RoleReference`, `UserReference`, and `SecretReference` use `tenant` at field 4.
+Their previous schema used field 5 for `tenant`. Use matching client and
+server bindings when upgrading binary gRPC callers for these three types.
 
 | Field     | Description |
 |-----------|-----------------------------------------------|
 | `tenant`  | Tenant where the referenced object lives.     |
-| `project` | Project where the refrenced object lives.     |
+| `project` | Project where the referenced object lives.     |
 | `id`      | Unique identifier of the referenced object.   |
 | `name`    | Human-readable name of the referenced object. |
 
@@ -864,8 +873,8 @@ When used as outputs returned by the server:
   `project`, `tenant`, and `shared` values. User references that cannot be safely resolved are also
   redacted.
 
-The `shared` boolean field is equivalent to setting `tenant` to `shared`, it is now deprecated
-and will be removed soon.
+Use `tenant: "shared"` to select the shared tenant. The remaining full reference
+types still accept the deprecated `shared` boolean and use field 5 for `tenant`.
 
 ### Local references
 

@@ -1,0 +1,58 @@
+---
+# Wait until NMState applied the Subnet's bridge mapping policy on every
+# VM-capable node. The enactments are read first: the policy's own conditions
+# can still describe its previous generation, an enactment names the one it has.
+# Output: _openperouter_evpn_policy          the policy, last read
+#         _openperouter_evpn_policy_state    openperouter_evpn_policy_state
+- name: Read the generation of the policy
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: nmstate.io/v1
+    kind: NodeNetworkConfigurationPolicy
+    name: "{{ openperouter_evpn.objects.NodeNetworkConfigurationPolicy.metadata.name }}"
+  register: _openperouter_evpn_policy
+
+- name: Read the nodes the policy selects
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: v1
+    kind: Node
+    label_selectors: ["kubevirt.io/schedulable=true"]
+  register: _openperouter_evpn_policy_nodes
+
+- name: Wait until every node applied it
+  vars:
+    _progress: >-
+      {{ _openperouter_evpn_enactments.resources | default([])
+         | osac.templates.openperouter_evpn_enactments(_openperouter_evpn_policy.resources, _openperouter_evpn_policy_nodes.resources) }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: nmstate.io/v1beta1
+    kind: NodeNetworkConfigurationEnactment
+    label_selectors: ["nmstate.io/policy={{ openperouter_evpn.objects.NodeNetworkConfigurationPolicy.metadata.name }}"]
+  register: _openperouter_evpn_enactments
+  until: _progress.pending | length == 0 or _progress.failed | length > 0
+  retries: "{{ openperouter_evpn_ready_retries }}"
+  delay: "{{ openperouter_evpn_ready_delay }}"
+  ignore_errors: true
+
+- name: Wait for the conditions of the policy
+  vars:
+    _state: &state >-
+      {{ _openperouter_evpn_policy.resources | default([]) | osac.templates.openperouter_evpn_policy_state(
+           openperouter_evpn.objects.NodeNetworkConfigurationPolicy,
+           _openperouter_evpn_enactments.resources | default([]), _openperouter_evpn_policy_nodes.resources) }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: nmstate.io/v1
+    kind: NodeNetworkConfigurationPolicy
+    name: "{{ openperouter_evpn.objects.NodeNetworkConfigurationPolicy.metadata.name }}"
+  register: _openperouter_evpn_policy
+  until: _state.done
+  retries: "{{ openperouter_evpn_ready_retries }}"
+  delay: "{{ openperouter_evpn_ready_delay }}"
+  ignore_errors: true
+
+- name: Record the state of the policy
+  ansible.builtin.set_fact:
+    _openperouter_evpn_policy_state: *state

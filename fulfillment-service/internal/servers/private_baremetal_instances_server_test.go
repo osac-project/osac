@@ -1243,7 +1243,7 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("creates with a registered SSH key and persists only its canonical reference", func() {
+		DescribeTable("creates with a registered SSH key and persists only its canonical reference", func(explicitNone bool) {
 			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
 				Metadata: privatev1.Metadata_builder{
 					Name:   fmt.Sprintf("bmaas-ssh-key-%s", uuid.NewString()[:8]),
@@ -1254,13 +1254,18 @@ var _ = Describe("Private bare metal instances server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
+			var source *privatev1.UserDataSource
+			if explicitNone {
+				source = &privatev1.UserDataSource{}
+			}
 			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						CatalogItem: privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
-						DiskImage:   privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
-						SshKey:      privatev1.SecretReference_builder{Name: secret.GetObject().GetMetadata().GetName()}.Build(),
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						SshKey:         privatev1.SecretReference_builder{Name: secret.GetObject().GetMetadata().GetName()}.Build(),
+						UserDataSource: source,
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1268,11 +1273,15 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(response.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(secret.GetObject().GetId()))
 			Expect(response.GetObject().GetSpec().GetSshKey().GetName()).To(Equal(secret.GetObject().GetMetadata().GetName()))
 			Expect(response.GetObject().GetSpec().GetSshKey().GetProject()).To(BeEmpty())
-			Expect(response.GetObject().GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(response.GetObject().GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 			encoded, err := protojson.Marshal(response.GetObject())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(encoded)).NotTo(ContainSubstring(testSSHPublicKey))
-		})
+			Expect(proto.Equal(response.GetObject().GetSpec().GetUserDataSource(), source)).To(BeTrue())
+		},
+			Entry("omitted user data", false),
+			Entry("explicitly empty user data", true),
+		)
 
 		It("fetches Vault-backed registered SSH keys before persistence", func() {
 			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
@@ -1344,13 +1353,13 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(rootID), "empty project must select the tenant default project")
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(BeEmpty())
-			Expect(bmi.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(bmi.GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Project: "bmaas-key-project"}.Build())
 			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(projectID))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("bmaas-key-project"))
-			Expect(bmi.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(bmi.GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Project: "unrelated-project"}.Build())
 			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed(),
@@ -1358,10 +1367,10 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(otherID))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("unrelated-project"))
 
-			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Shared: true}.Build())
+			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Tenant: "shared"}.Build())
 			err = server.validateAndResolveSshKey(ctx, bmi)
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err.Error()).To(ContainSubstring("must be tenant-scoped"))
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			Expect(err.Error()).To(ContainSubstring("not found or is not visible"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: projectID}.Build())
 			err = server.validateAndResolveSshKey(ctx, bmi)
@@ -1492,14 +1501,16 @@ var _ = Describe("Private bare metal instances server", func() {
 			Entry("empty public key", privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, nil),
 		)
 
-		It("Rejects create when neither ssh_public_key nor user_data is provided", func() {
+		DescribeTable("rejects create without an authentication method", func(source *privatev1.UserDataSource) {
 			_, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 					}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						CatalogItem: privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						UserDataSource: source,
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1507,8 +1518,15 @@ var _ = Describe("Private bare metal instances server", func() {
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(status.Message()).To(ContainSubstring("at least one authentication method"))
-		})
+			Expect(status.Message()).To(And(
+				ContainSubstring("spec.ssh_key"),
+				ContainSubstring("spec.user_data_source.inline"),
+				ContainSubstring("spec.user_data_source.secret"),
+			))
+		},
+			Entry("omitted user data", nil),
+			Entry("explicitly empty user data", &privatev1.UserDataSource{}),
+		)
 
 		It("Rejects PATCH that changes catalog_item", func() {
 			createResponse, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{

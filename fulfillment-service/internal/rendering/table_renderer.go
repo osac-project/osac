@@ -62,6 +62,11 @@ type columnLayout struct {
 	// the message via the `this` built-in variable.
 	Value string `yaml:"value,omitempty"`
 
+	// When is an optional CEL expression that decides whether the column is rendered. The column is omitted
+	// when no object satisfies the expression, which lets a table hide a column that none of its objects
+	// populate.
+	When string `yaml:"when,omitempty"`
+
 	// Type is the name of the type of the result of the expression. This is only needed when the result of the
 	// expression is an enum value or an identifier that needs to be translated into a type.
 	//
@@ -248,20 +253,67 @@ func (r *TableRenderer) Render(ctx context.Context, objects any) error {
 		prgs[i] = prg
 	}
 
+	// Drop the optional columns that none of the objects ask to show. This lets a table hide, for example,
+	// an optional field that the server omits from every listed object.
+	columns := make([]*columnLayout, 0, len(table.Columns))
+	programs := make([]cel.Program, 0, len(prgs))
+	for i, col := range table.Columns {
+		if col.When != "" {
+			visible, err := r.visible(celEnv, col.When, messages)
+			if err != nil {
+				return fmt.Errorf(
+					"failed to evaluate condition %q for column %q of type %q: %w",
+					col.When, col.Header, helper, err,
+				)
+			}
+			if !visible {
+				continue
+			}
+		}
+		columns = append(columns, col)
+		programs = append(programs, prgs[i])
+	}
+
 	// Render the table and remember to flush the writer when done:
 	defer r.writer.Flush()
-	err = r.renderHeader(table.Columns)
+	err = r.renderHeader(columns)
 	if err != nil {
 		return err
 	}
 	for _, message := range messages {
-		err := r.renderRow(ctx, table.Columns, prgs, message, helper)
+		err := r.renderRow(ctx, columns, programs, message, helper)
 		if err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// visible reports whether the given condition is satisfied by at least one of the objects.
+func (r *TableRenderer) visible(env *cel.Env, expression string, messages []proto.Message) (bool, error) {
+	ast, issues := env.Compile(expression)
+	if err := issues.Err(); err != nil {
+		return false, err
+	}
+	program, err := env.Program(ast)
+	if err != nil {
+		return false, err
+	}
+	for _, message := range messages {
+		vars, err := cel.PartialVars(map[string]any{"this": message})
+		if err != nil {
+			return false, err
+		}
+		result, _, err := program.Eval(vars)
+		if err != nil {
+			return false, err
+		}
+		if result == types.True {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // loadTable loads the table definition for the given object type from the embedded filesystem.

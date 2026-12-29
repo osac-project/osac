@@ -79,6 +79,7 @@ const networkingWaitInterval = 10 * time.Second
 const (
 	msgWaitingForNetworkClass = "waiting for the NetworkClass to be READY"
 	msgWaitingForSlot         = "waiting for another Subnet task of the VirtualNetwork to finish"
+	msgWaitingForPhysicalSlot = "waiting for another physical attachment task of the Fabric Manager to finish"
 	msgWaitingForEndpoint     = "waiting for the target endpoint address"
 	msgWaitingForVMAddress    = "waiting for the VM address"
 	msgWaitingForL3VNI        = "waiting for the VirtualNetwork's l3_vni"
@@ -318,12 +319,14 @@ func readyNetworkClass(
 }
 
 // copyManagers records the managers (and, under a VirtualNetwork, the network
-// type) of a parent on a child once, at create (contract §4.1).
+// type) of a parent on a child once, at create (contract §4.1). Only the
+// NetworkClass records the secondary Kubernetes Manager.
 func copyManagers(obj networkResource, managers *v1alpha1.NetworkManagers, fabricOnly bool) {
 	if obj.GetNetworkManagers() != nil || managers == nil {
 		return
 	}
 	copied := managers.DeepCopy()
+	copied.SecondaryKubernetes = nil
 	if fabricOnly {
 		copied.Kubernetes = nil
 	}

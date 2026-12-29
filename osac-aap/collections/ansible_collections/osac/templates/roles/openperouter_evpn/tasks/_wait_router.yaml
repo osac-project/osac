@@ -1,0 +1,24 @@
+---
+# Wait until OpenPERouter reports a VNI as failed on no VM-capable node.
+# Input: openperouter_evpn_vni, the L3VNI or L2VNI of openperouter_evpn.objects;
+#        the nodes _prerequisites.yaml read.
+# Output: _openperouter_evpn_router_state (openperouter_evpn_router_state).
+- name: Wait until no node reports the VNI as failed
+  vars:
+    _state: &state >-
+      {{ _openperouter_evpn_routers.resources | default([])
+         | osac.templates.openperouter_evpn_router_state(_openperouter_evpn_nodes.resources, openperouter_evpn_vni) }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: network.openperouter.io/v1alpha1
+    kind: RouterNodeConfigurationStatus
+    namespace: "{{ openperouter_evpn_router_namespace }}"
+  register: _openperouter_evpn_routers
+  until: _state.done
+  retries: "{{ openperouter_evpn_ready_retries }}"
+  delay: "{{ openperouter_evpn_ready_delay }}"
+  ignore_errors: true
+
+- name: Record the state of the VNI
+  ansible.builtin.set_fact:
+    _openperouter_evpn_router_state: *state

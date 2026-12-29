@@ -22,6 +22,7 @@ import {
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { formatClusterNodeSetReview } from './clusterNodeSetReview';
+import ClusterOperatorSummary from './ClusterOperatorSummary';
 import { ClusterWizardValues } from './fields';
 import { findVersionByName, versionDisplayName } from './versionUtils';
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -159,7 +160,6 @@ export const ClusterReviewStep = () => {
           </DescriptionListGroup>
         </DescriptionList>
       </StackItem>
-
       <StackItem>
         <Title headingLevel="h3">{t('Cluster Networking')}</Title>
       </StackItem>
@@ -176,6 +176,17 @@ export const ClusterReviewStep = () => {
             <DescriptionListTerm>{t('Service CIDR')}</DescriptionListTerm>
             <DescriptionListDescription>
               {displayValue(values.spec.network.serviceCidr.value)}
+            </DescriptionListDescription>
+          </DescriptionListGroup>
+        </DescriptionList>
+      </StackItem>
+      <StackItem>
+        <Title headingLevel="h3">{t('Add-on operators')}</Title>
+        <DescriptionList isHorizontal isCompact>
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('Final selection')}</DescriptionListTerm>
+            <DescriptionListDescription>
+              <ClusterOperatorSummary references={values.spec.addOnOperators.value} />
             </DescriptionListDescription>
           </DescriptionListGroup>
         </DescriptionList>

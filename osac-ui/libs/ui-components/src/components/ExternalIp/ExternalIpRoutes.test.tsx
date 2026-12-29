@@ -6,7 +6,7 @@ vi.mock('./ExternalIpListPage', () => ({
   default: () => <h1>External IPs</h1>,
 }));
 
-vi.mock('./CreatePage/ExternalIpWizardPage', () => ({
+vi.mock('./CreatePage/ExternalIpCreatePage', () => ({
   default: () => <h1>Create external IP</h1>,
 }));
 
@@ -27,7 +27,7 @@ describe('ExternalIpRoutes', () => {
     expect(screen.getByRole('heading', { name: 'External IPs' })).toBeInTheDocument();
   });
 
-  it('renders the wizard on the create route', () => {
+  it('renders the create page on the create route', () => {
     render(renderRoutes('/networking/external-ips/create'));
 
     expect(screen.getByRole('heading', { name: 'Create external IP' })).toBeInTheDocument();

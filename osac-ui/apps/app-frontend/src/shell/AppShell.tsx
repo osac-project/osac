@@ -27,6 +27,8 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
+import NatGatewayCreatePage from '@osac/ui-components/pages/networking/NatGatewayCreatePage';
+import NatGatewaysListPage from '@osac/ui-components/pages/networking/NatGatewaysListPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
 import { SecurityGroupsListPage } from '@osac/ui-components/pages/networking/SecurityGroupsListPage';
@@ -458,6 +460,22 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <ExternalIpRoutes />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/nat-gateways"
+          element={
+            <ShellRoute>
+              <NatGatewaysListPage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/nat-gateways/create"
+          element={
+            <ShellRoute>
+              <NatGatewayCreatePage />
             </ShellRoute>
           }
         />

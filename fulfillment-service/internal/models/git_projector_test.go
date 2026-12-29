@@ -63,6 +63,31 @@ var _ = Describe("Models Git projector", func() {
 		Expect(err).ToNot(HaveOccurred(), "repeat deletion after confirmed absence")
 	})
 
+	It("projects model objects into the configured subscription namespace", func(ctx SpecContext) {
+		writer := gitops.NewMemoryWriter(nil)
+		projector, err := NewModelsGitProjector(writer, logger)
+		Expect(err).ToNot(HaveOccurred(), "create projector")
+		projector.SetSubscriptionNamespace("custom-maas")
+		projector.backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+			maasHubWorkloadClusterWithObservations("hub-id", privatev1.CatalogApplicationsObservation_builder{
+				ObservedAt: timestamppb.Now(),
+			}.Build()),
+		}}
+		model := &privatev1.Model{}
+		initialModel, err := testBackendModel("granite-3b").toOSAC()
+		Expect(err).ToNot(HaveOccurred(), "convert initial model")
+		Expect(copyProtoMessage(initialModel, model)).To(Succeed(), "map model")
+
+		_, err = projector.Reconcile(ctx, "hub-id", model)
+		Expect(err).ToNot(HaveOccurred(), "create Git projection")
+		head, err := writer.Head(ctx)
+		Expect(err).ToNot(HaveOccurred(), "read head")
+		data, err := head.Read(modelCatalogPath(model.GetId()))
+		Expect(err).ToNot(HaveOccurred(), "read projected catalog objects")
+		Expect(string(data)).To(ContainSubstring("namespace: custom-maas"))
+		Expect(string(data)).ToNot(ContainSubstring("namespace: " + DefaultSubscriptionNamespace))
+	})
+
 	It("applies desired state idempotently and deletes", func(ctx SpecContext) {
 		writer := gitops.NewMemoryWriter(nil)
 		projector, err := NewModelsGitProjector(writer, logger)

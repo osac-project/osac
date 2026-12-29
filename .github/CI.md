@@ -68,7 +68,7 @@ summary can be read.
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
 regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
-serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
+serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
 the sanity selection, and it runs the same cohort as the service's schedule.
@@ -101,7 +101,15 @@ isolation and the second-tenant automatic ExternalIP test, which are removed E2E
 moved coverage.
 
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
-routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
+routed pool. They send no traffic and skip when the metering echo adapter cannot be found. They run
+beside other tests, because they mostly wait: `test_12d` and `test_12b` start with `test_09`, and
+`test_12c` starts with `test_12`. The pool must have at least five free addresses.
+
+## VMaaS Netris VAST
+
+The VMaaS Netris VAST suite deploys the VMaaS Netris lab on a larger box (`m5n.metal`) that also runs the lab VAST appliance. It
+runs only the storage tests (`tests/e2e/storage/vmaas/`), not the regular VMaaS networking tests: VM disks on the NFS and block tiers,
+and a file that two guests share over NFS through their NAT gateway. It is manual-only: start it with `/test vmaas-netris-vast`.
 
 ## Stretched VMaaS/BMaaS networking
 
@@ -172,7 +180,9 @@ from full-install `E2E`.
 
 A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
 only the fulfillment-service integration test: five executions over the same commit, so a test that fails once in a while is
-caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite. The `plan` jobs in
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite, and the five
+repetitions expand into ten matrix rows -- two Fulfillment groups share each repetition label, so a failed row names
+its group. The `plan` jobs in
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
@@ -319,7 +329,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
   `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
-  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-vmaas-netris-vast.yml`, `e2e-pr-gatewayapi.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
@@ -332,7 +342,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the ten suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -341,13 +351,29 @@ comes within about a quarter of an hour). Anything else gets a person.
   `/test vmaas caas` (those suites), or from the comment the decision keeps on a pull request written by a member
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
-  `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite.
+  `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite;
+  `/test vmaas-netris-vast` starts that suite with the lab VAST appliance.
   Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eight `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the ten `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same ten); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.
+
+## Gateway API
+
+The Gateway API suite installs with `INGRESS_DRIVER=gatewayapi` (the
+CIO-managed Gateway API) instead of the bundled Envoy, and runs the
+ingress-facing sanity selection through it: the JWT auth chain (including
+the invalid-token rejection), the API contract, and the self-subject
+access review -- the tests whose traffic crosses the gateway, about three
+minutes on top of the cluster install. It runs when the change matches a
+path in the `gatewayapi-ingress` filter of `ci-filters.yml`, like the
+Netris suites run for networking changes: it counts in the `E2E` check
+and runs in the merge queue; a change that matches no path in the filter
+does not run it. `/test gatewayapi` starts
+it by hand. It reuses the VMaaS full-install machinery (osac-test-infra)
+with its `ingress-driver` and `test-paths` inputs.

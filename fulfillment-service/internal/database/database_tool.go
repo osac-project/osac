@@ -477,6 +477,7 @@ func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result
 				'quota_outbox',
 				'schema_migrations',
 				'storage_tier_backends',
+				'subscription_models',
 				'tenant_domains'
 			)
 		order by

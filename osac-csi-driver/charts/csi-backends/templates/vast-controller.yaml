@@ -89,7 +89,7 @@ spec:
               value: {{ $config.viewPolicy | default "" | quote }}
             - name: X_CSI_LOG_LEVEL
               value: INFO
-            - name: X_CSI_VERIFY_SSL
+            - name: X_CSI_ENABLE_VMS_SSL_VERIFICATION
               value: {{ if not (kindIs "invalid" $config.verifySsl) }}{{ $config.verifySsl | quote }}{{ else }}""{{ end }}
             {{- if $isNFS }}
             # The driver's usage report creates a record in each VAST tenant it

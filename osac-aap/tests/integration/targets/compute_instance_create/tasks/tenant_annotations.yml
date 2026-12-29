@@ -1,0 +1,172 @@
+---
+- name: Compute Instance Create - VM and DataVolume setup
+  hosts: localhost
+  gather_facts: true
+  vars_files:
+    - ../../../common_vars.yml
+
+  tasks:
+    - name: Read ComputeInstance fixture and add two disks
+      ansible.builtin.set_fact:
+        test_compute_instance: >-
+          {{
+            (lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml)
+            | combine(
+                {
+                  'metadata': {
+                    'name': 'test-vm-volume-ids',
+                    'annotations': {'osac.openshift.io/project': 'test-project'}
+                  },
+                  'spec': {
+                    'additionalDisks': [
+                      {'sizeGiB': 10, 'storageTier': 'local'},
+                      {'sizeGiB': 20, 'storageTier': 'local'}
+                    ]
+                  }
+                },
+                recursive=true
+              )
+          }}
+
+    - name: Create the live ComputeInstance fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_owned_compute_fixture.yaml
+
+    - name: Read the server-created ComputeInstance identity
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: "{{ test_compute_instance.metadata.name }}"
+        namespace: "{{ test_compute_instance.metadata.namespace }}"
+      register: _volume_ci_live
+
+    - name: Add server UID to the original ComputeInstance payload
+      ansible.builtin.set_fact:
+        test_compute_instance: >-
+          {{ test_compute_instance | combine(
+             {'metadata': {'uid': _volume_ci_live.resources[0].metadata.uid}},
+             recursive=true
+          ) }}
+
+    - name: Set workflow variables for the real resource tasks
+      ansible.builtin.set_fact:
+        osac_job_vars:
+          resource: "{{ test_compute_instance }}"
+          vm_network:
+            namespace: test-subnet
+            networks: [{name: default, pod: {}}]
+            interfaces: [{name: default, masquerade: {}}]
+            labels: {osac.openshift.io/compute-instance-id: 3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12}
+        tenant_storage_class_tenant_name: "test-tenant"
+        tenant_storage_class_storage_classes:
+          - name: "test-storage-class"
+            tier: "local"
+        create_step_wait_annotate_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+
+- name: Import compute instance create workflow with real DataVolume tasks
+  ansible.builtin.import_playbook: osac.workflows.compute_instance.create
+
+- name: Verify tenant annotations and DataVolume labels
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../../common_vars.yml
+
+  tasks:
+    - name: Verify boot and additional DataVolumes
+      block:
+        - name: Read root DataVolume
+          kubernetes.core.k8s_info:
+            api_version: cdi.kubevirt.io/v1beta1
+            kind: DataVolume
+            name: "{{ test_compute_instance.metadata.name }}-root-disk"
+            namespace: test-subnet
+          register: root_data_volume
+
+        - name: Read first additional DataVolume
+          kubernetes.core.k8s_info:
+            api_version: cdi.kubevirt.io/v1beta1
+            kind: DataVolume
+            name: "{{ test_compute_instance.metadata.name }}-disk-1"
+            namespace: test-subnet
+          register: disk_1_data_volume
+
+        - name: Read second additional DataVolume
+          kubernetes.core.k8s_info:
+            api_version: cdi.kubevirt.io/v1beta1
+            kind: DataVolume
+            name: "{{ test_compute_instance.metadata.name }}-disk-2"
+            namespace: test-subnet
+          register: disk_2_data_volume
+
+        - name: Read VirtualMachine
+          kubernetes.core.k8s_info:
+            api_version: kubevirt.io/v1
+            kind: VirtualMachine
+            name: "{{ test_compute_instance.metadata.name }}"
+            namespace: test-subnet
+          register: virtual_machine
+
+        - name: Verify VM and VMI template tenant annotations
+          ansible.builtin.assert:
+            that:
+              - virtual_machine.resources | length == 1
+              - virtual_machine.resources[0].metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
+              - virtual_machine.resources[0].spec.template.metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
+
+        - name: Verify the root DataVolume metadata
+          ansible.builtin.assert:
+            that:
+              - root_data_volume.resources | length == 1
+              - root_data_volume.resources[0].metadata.namespace == 'test-subnet'
+              - root_data_volume.resources[0].metadata.labels[compute_instance_label] == test_compute_instance.metadata.name
+              - root_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
+
+        - name: Verify the first additional DataVolume metadata
+          ansible.builtin.assert:
+            that:
+              - disk_1_data_volume.resources | length == 1
+              - disk_1_data_volume.resources[0].metadata.namespace == 'test-subnet'
+              - disk_1_data_volume.resources[0].metadata.labels[compute_instance_label] == test_compute_instance.metadata.name
+              - disk_1_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
+              - "'osac.openshift.io/owner-reference' not in disk_1_data_volume.resources[0].metadata.annotations"
+
+        - name: Verify the second additional DataVolume metadata
+          ansible.builtin.assert:
+            that:
+              - disk_2_data_volume.resources | length == 1
+              - disk_2_data_volume.resources[0].metadata.namespace == 'test-subnet'
+              - disk_2_data_volume.resources[0].metadata.labels[compute_instance_label] == test_compute_instance.metadata.name
+              - disk_2_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
+              - "'osac.openshift.io/owner-reference' not in disk_2_data_volume.resources[0].metadata.annotations"
+
+        - name: Verify tenant, project and ComputeInstance annotations on each DataVolume
+          ansible.builtin.assert:
+            that:
+              - item.metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
+              - item.metadata.annotations['osac.openshift.io/project'] == 'test-project'
+              - item.metadata.annotations['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
+          loop: "{{ root_data_volume.resources + disk_1_data_volume.resources + disk_2_data_volume.resources }}"
+          loop_control:
+            label: "{{ item.metadata.name }}"
+      always:
+        - name: Remove the test VirtualMachine
+          kubernetes.core.k8s:
+            api_version: kubevirt.io/v1
+            kind: VirtualMachine
+            name: "{{ test_compute_instance.metadata.name }}"
+            namespace: test-subnet
+            state: absent
+
+        - name: Remove test DataVolumes
+          kubernetes.core.k8s:
+            api_version: cdi.kubevirt.io/v1beta1
+            kind: DataVolume
+            name: "{{ item }}"
+            namespace: test-subnet
+            state: absent
+          loop:
+            - "{{ test_compute_instance.metadata.name }}-root-disk"
+            - "{{ test_compute_instance.metadata.name }}-disk-1"
+            - "{{ test_compute_instance.metadata.name }}-disk-2"

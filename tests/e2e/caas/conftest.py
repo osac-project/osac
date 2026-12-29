@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 import shlex
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.e2e.caas.acm_registration import assert_auto_import_disabled
 from tests.e2e.core import failure_snapshot
-from tests.e2e.core.helpers import registered_ssh_key_secret
+from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
+from tests.e2e.core.helpers import registered_ssh_key_secret, unique_name
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import env
+from tests.e2e.core.runner import env, poll_until
+from tests.e2e.core.wait_kinds import WaitResourceKind
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -79,6 +84,69 @@ def ssh_key_secret(cli: OsacCLI, ssh_public_key_path: str, test_run_id: str) -> 
     public_key = Path(ssh_public_key_path).read_text().strip()
     with registered_ssh_key_secret(cli, public_key, f"e2e-caas-key-{test_run_id}") as name:
         yield name
+
+
+@pytest.fixture(scope="session")
+def protected_ssh_key_secret(
+    private_grpc: GRPCClient, ssh_public_key_path: str, test_run_id: str, jwt_tenant: str
+) -> Iterator[str]:
+    """Create a tenant-owned SSH key in the protected system project through the private API."""
+    name = unique_name(f"e2e-caas-protected-key-{test_run_id}")
+    project = "system"
+    filter_expr = (
+        f"this.metadata.tenant == {json.dumps(jwt_tenant)} && "
+        f"this.metadata.project == {json.dumps(project)} && this.metadata.name == {json.dumps(name)}"
+    )
+
+    def matching_secrets() -> list[dict[str, Any]]:
+        response = private_grpc.call(service=f"{PRIVATE_API}.Secrets/List", data={"filter": filter_expr})
+        return response.get("items", [])
+
+    if matching_secrets():
+        raise AssertionError(f"Protected SSH-key Secret name already exists: {name}")
+
+    secret_id: str | None = None
+    create_attempted = False
+    try:
+        public_key = Path(ssh_public_key_path).read_text().strip().encode()
+        create_attempted = True
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.Secrets/Create",
+            data={
+                "object": {
+                    "metadata": {"name": name, "tenant": jwt_tenant, "project": project},
+                    "type": "SECRET_TYPE_SSH_PUBLIC_KEY",
+                    "data": {"public_key": base64.b64encode(public_key).decode("ascii")},
+                }
+            },
+        )
+        created_id = response.get("object", {}).get("id")
+        if not isinstance(created_id, str) or not created_id:
+            raise RuntimeError(f"Protected SSH-key Secret {name} was created without an ID")
+        secret_id = created_id
+        yield name
+    finally:
+        if create_attempted and not secret_id:
+            matches = matching_secrets()
+            if len(matches) > 1:
+                raise RuntimeError(f"Protected SSH-key Secret {name} has an uncertain creation outcome")
+            if matches:
+                match_id = matches[0].get("id")
+                if not isinstance(match_id, str) or not match_id:
+                    raise RuntimeError(f"Protected SSH-key Secret {name} has an uncertain creation outcome")
+                secret_id = match_id
+        if secret_id:
+            private_grpc.call(service=f"{PRIVATE_API}.Secrets/Delete", data={"id": secret_id})
+            poll_until(
+                fn=lambda: private_grpc.resource_absent("Secret", secret_id, api=PRIVATE_API),
+                until=bool,
+                retries=30,
+                delay=2,
+                description=f"Protected SSH-key Secret {name} removal",
+                retry_on_error=True,
+                resource_kind=WaitResourceKind.SECRET,
+                resource_id=secret_id,
+            )
 
 
 @pytest.fixture(scope="session")

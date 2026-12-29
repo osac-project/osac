@@ -117,6 +117,7 @@ var bmaasHandlers = []string{
 
 var sharedHandlers = []string{
 	"public/v1.RegisterCapabilitiesHandler",
+	"public/v1.RegisterAuditRecordsHandler",
 	"public/v1.RegisterProjectsHandler",
 	"public/v1.RegisterVirtualNetworksHandler",
 	"public/v1.RegisterSubnetsHandler",
@@ -137,6 +138,7 @@ var sharedHandlers = []string{
 	"public/v1.RegisterModelsHandler",
 	"public/v1.RegisterPlacementClustersHandler",
 	"public/v1.RegisterPriceEstimatesHandler",
+	"public/v1.RegisterSubscriptionsHandler",
 	"private/v1.RegisterCapabilitiesHandler",
 	"private/v1.RegisterProjectsHandler",
 	"private/v1.RegisterBillingAccountsHandler",
@@ -176,6 +178,7 @@ var sharedHandlers = []string{
 	"private/v1.RegisterQuotaDefaultLimitsHandler",
 	"private/v1.RegisterModelsHandler",
 	"private/v1.RegisterPlacementClustersHandler",
+	"private/v1.RegisterSubscriptionsHandler",
 }
 
 var _ = Describe("buildHandlerList", func() {

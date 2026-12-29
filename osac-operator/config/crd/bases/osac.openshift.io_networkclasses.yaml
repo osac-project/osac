@@ -298,6 +298,12 @@ spec:
                   Manager; empty for none.
                 maxLength: 63
                 type: string
+              secondaryK8sManager:
+                description: |-
+                  SecondaryK8sManager is the registration name of the OSAC Kubernetes Manager of secondary-role
+                  VirtualNetworks; empty for none. It needs K8sManager and FabricManager.
+                maxLength: 63
+                type: string
             required:
             - addressPlan
             - defaults
@@ -312,6 +318,10 @@ spec:
             - message: k8sManager is immutable
               rule: has(self.k8sManager) == has(oldSelf.k8sManager) && (!has(self.k8sManager)
                 || self.k8sManager == oldSelf.k8sManager)
+            - message: secondaryK8sManager is immutable
+              rule: '(has(self.secondaryK8sManager) ? self.secondaryK8sManager : '''')
+                == (has(oldSelf.secondaryK8sManager) ? oldSelf.secondaryK8sManager
+                : '''')'
             - message: eastWestCapabilities is immutable
               rule: has(self.eastWestCapabilities) == has(oldSelf.eastWestCapabilities)
                 && (!has(self.eastWestCapabilities) || self.eastWestCapabilities ==
@@ -425,6 +435,32 @@ spec:
                   kubernetes:
                     description: Kubernetes is the OSAC Kubernetes Manager; absent
                       when none is selected.
+                    properties:
+                      ansibleRole:
+                        description: AnsibleRole is the fully qualified Ansible role
+                          of the manager.
+                        minLength: 1
+                        type: string
+                      cluster:
+                        description: |-
+                          Cluster is the registered management hub that hosts the Kubernetes Manager
+                          objects. It is set only for a standalone (Fabric-less) NetworkClass, where the
+                          hub is the only VM-hosting cluster: every task of that manager receives it as
+                          cluster.id, which selects the hub's per-cluster credential.
+                        maxLength: 63
+                        type: string
+                      name:
+                        description: Name is the registration name of the manager.
+                        minLength: 1
+                        type: string
+                    required:
+                    - ansibleRole
+                    - name
+                    type: object
+                  secondaryKubernetes:
+                    description: |-
+                      SecondaryKubernetes is the OSAC Kubernetes Manager of secondary-role VirtualNetworks. Only a NetworkClass
+                      records it, and only when it selects one.
                     properties:
                       ansibleRole:
                         description: AnsibleRole is the fully qualified Ansible role

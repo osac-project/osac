@@ -456,6 +456,53 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		}
 
+		It("round-trips explicit none through public JSON, storage, and updates", func() {
+			createTemplate("general.small")
+			By("decoding an explicit empty source from a public JSON object")
+			object := &publicv1.ComputeInstance{}
+			Expect(protojson.Unmarshal([]byte(`{
+				"metadata": {"name": "explicit-none"},
+				"spec": {
+					"template": {"id": "general.small"},
+					"user_data_source": {},
+					"network_attachments": [{"subnet": {"id": "test-subnet"}}]
+				}
+			}`), object)).To(Succeed())
+			By("creating through the public-to-private mapping")
+			created, err := server.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{Object: object}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(created.GetObject().GetSpec().HasUserDataSource()).To(BeTrue())
+			Expect(created.GetObject().GetSpec().GetUserDataSource().HasInline()).To(BeFalse())
+			Expect(created.GetObject().GetSpec().GetUserDataSource().HasSecret()).To(BeFalse())
+
+			By("retaining explicit none when selecting the source in an update")
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id:   created.GetObject().GetId(),
+					Spec: publicv1.ComputeInstanceSpec_builder{UserDataSource: &publicv1.UserDataSource{}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			By("updating an unrelated field without resupplying the source")
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id:       created.GetObject().GetId(),
+					Metadata: publicv1.Metadata_builder{Labels: map[string]string{"example": "retained"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			By("reading back and serializing the persisted empty message")
+			stored, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("example", "retained"))
+			data, err := protojson.Marshal(stored.GetObject().GetSpec().GetUserDataSource())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().HasUserDataSource()).To(BeTrue())
+			Expect(data).To(MatchJSON(`{}`))
+		})
+
 		It("Creates object", func() {
 			// Create a template first
 			createTemplate("general.small")
@@ -2939,8 +2986,7 @@ var _ = Describe("Compute instances server", func() {
 				_, instance := createWindowsInstance()
 				before := storedInstance(instance.GetId())
 
-				// An empty source fails the oneof rule during the generic mask
-				// merge, before the immutability check sees it.
+				// Explicit none cannot remove an existing immutable Secret reference.
 				_, err := updateSource(instance.GetId(), &publicv1.UserDataSource{})
 				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 				Expect(proto.Equal(storedInstance(instance.GetId()), before)).To(BeTrue())

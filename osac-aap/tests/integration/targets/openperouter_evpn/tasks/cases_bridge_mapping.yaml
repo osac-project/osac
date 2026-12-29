@@ -1,0 +1,238 @@
+---
+# The bridge mapping policy: a bridge that is not there yet, a node that cannot
+# apply the policy, a create that stops before it, and its removal when that is
+# held up or the policy is gone.
+- name: Keep the bridges of sn11 and sn12 from a node
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: >-
+      {{ {'L2VNI/osac-sn-' ~ ope_id.sn11: {'no_bridge': ['ope-node-b']}, 'L2VNI/osac-sn-' ~ ope_id.sn12: {'no_bridge': ['ope-node-b']}} }}
+
+- name: Let OpenPERouter reject the L2VNI of sn12
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: patched
+        def:
+          apiVersion: network.openperouter.io/v1alpha1
+          kind: RouterNodeConfigurationStatus
+          metadata: {name: ope-node-b, namespace: openperouter-system}
+          status:
+            failedResources: [{kind: L2VNI, name: "osac-sn-{{ ope_id.sn12 }}", reason: ValidationFailed, message: duplicate vni 11200}]
+
+- name: Create both Subnets without their bridge
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn11-no-bridge
+        expect: retryable
+        error: "L2VNI osac-sn-{{ ope_id.sn11 }} is not ready: OpenPERouter has not created the bridge br-hs-11100 on node ope-node-b"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn11) }}"
+      - label: sn12-no-bridge-invalid
+        expect: final
+        error: "OpenPERouter rejects L2VNI osac-sn-{{ ope_id.sn12 }}: node ope-node-b reports ValidationFailed: duplicate vni 11200"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn12) }}"
+
+- name: Check nothing was mapped
+  ansible.builtin.assert:
+    that: ope_writes | sort == ['PATCH l2vnis/osac-sn-' ~ ope_id.sn11, 'PATCH l2vnis/osac-sn-' ~ ope_id.sn12] | sort
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Clear the failure
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps: [{def: "{{ ope_prerequisites | selectattr('kind', 'equalto', 'RouterNodeConfigurationStatus') | list }}"}]
+
+- name: Let the bridges appear
+  ansible.builtin.include_tasks: hold.yaml
+  vars: {ope_holds: {}}
+
+- name: Create one of them now, and delete the other
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sn11-bridge, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn11) }}"}
+      - {label: sn12-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn12) }}"}
+
+- name: Check the L2VNI was kept and the rest added
+  vars:
+    _sn11: "osac-sn-{{ ope_id.sn11 }}"
+  ansible.builtin.assert:
+    that: >-
+      ope_writes | select('search', _sn11) | list
+      == ['PATCH nodenetworkconfigurationpolicies/' ~ _sn11, 'PATCH clusteruserdefinednetworks/' ~ _sn11]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Let a node give up on the policy of sn3, and lose the bridge of sn11
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: >-
+      {{ {'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn3: {
+            'conditions': [{'type': 'Degraded', 'status': 'True', 'message': '1/2 nodes failed to configure'}],
+            'enactments': {'ope-node-b': [{'type': 'Failing', 'status': 'True', 'message': 'ope-node-b: no OVS bridge'}]}},
+          'L2VNI/osac-sn-' ~ ope_id.sn11: {'no_bridge': ['ope-node-b']}} }}
+
+- name: Fail the request that creates the policy of sn8
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - path: faults
+        body:
+          key: "PATCH /apis/nmstate.io/v1/nodenetworkconfigurationpolicies/osac-sn-{{ ope_id.sn8 }}"
+          status: 503
+          reason: ServiceUnavailable
+          message: LEAKED-BODY
+          sticky: true
+
+- name: Create both Subnets, and sn11 again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn3-degraded
+        expect: retryable
+        search: '^NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn3 }} is Degraded: ope-node-b: no OVS bridge\.'
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn3) }}"
+      # Its policy exists and is Available.
+      - label: sn11-bridge-gone
+        expect: retryable
+        error: "L2VNI osac-sn-{{ ope_id.sn11 }} is not ready: OpenPERouter has not created the bridge br-hs-11100 on node ope-node-b"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn11) }}"
+      # Last, because its error is checked again below (sft_last).
+      - label: sn8-interrupted
+        expect: retryable
+        search: '^openperouter_evpn create_subnet: step "Create the missing objects" failed.*; OSAC retries the task'
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn8) }}"
+
+- name: Let the API work and the node recover
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: faults/clear}]
+
+- name: Release the policy
+  ansible.builtin.include_tasks: hold.yaml
+  vars: {ope_holds: {}}
+
+- name: Read what the interrupted run left
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    ope_before: "{{ ope_state }}"
+    ope_left: "{{ ope_objects | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn8) | map(attribute='kind') | list }}"
+
+- name: Check the L2VNI is there and the policy is not
+  ansible.builtin.assert:
+    that:
+      - "'L2VNI' in ope_left"
+      - "'NodeNetworkConfigurationPolicy' not in ope_left"
+      - "'LEAKED-BODY' not in sft_last.error.message"
+    fail_msg: "{{ ope_left }}"
+    quiet: true
+
+- name: Create both again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sn3-recovered, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn3) }}"}
+      - {label: sn8-continued, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn8) }}"}
+
+- name: Read the objects
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Check only the missing policy was added
+  ansible.builtin.assert:
+    that:
+      - ope_writes == ['PATCH nodenetworkconfigurationpolicies/osac-sn-' ~ ope_id.sn8]
+      - ope_before.items() | difference(ope_state.items()) | length == 0
+      - ope_state | length == ope_before | length + 1
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Hold the policies of the two Subnets to delete
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: >-
+      {{ {'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn4: {'conditions': [{'type': 'Available', 'status': 'False'}]},
+          'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn5: {
+            'conditions': [{'type': 'Degraded', 'status': 'True', 'message': '1/2 nodes failed to configure'}]}} }}
+
+- name: Delete sn4, sn5 and, next to them, sn8
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn4-delete-held
+        expect: retryable
+        error: "NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn4 }} is not applied: the policy is not Available"
+        env: {OPE_RETRIES: "6"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn4) }}"
+      - label: sn5-delete-degraded
+        expect: retryable
+        search: '^NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn5 }} is Degraded: 1/2 nodes failed to configure\.'
+        env: {OPE_RETRIES: "6"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn5) }}"
+      - {label: sn8-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn8) }}"}
+
+- name: Read what is left
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Check the order, and that a held mapping keeps the policy and the L2VNI
+  vars:
+    _sn4: "{{ ope_objects | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn4) }}"
+    _sn8: "osac-sn-{{ ope_id.sn8 }}"
+  ansible.builtin.assert:
+    that:
+      - _sn4 | map(attribute='kind') | sort == ['L2VNI', 'NodeNetworkConfigurationPolicy']
+      - >-
+        (_sn4 | selectattr('kind', 'equalto', 'NodeNetworkConfigurationPolicy') | first).spec.desiredState
+        == {'ovn': {'bridge-mappings': [{'localnet': 'osac-sn-' ~ ope_id.sn4, 'state': 'absent'}]}}
+      - >-
+        ope_writes | select('search', ope_id.sn4) | list
+        == ['DELETE clusteruserdefinednetworks/osac-sn-' ~ ope_id.sn4, 'PATCH nodenetworkconfigurationpolicies/osac-sn-' ~ ope_id.sn4]
+      - >-
+        ope_writes | select('search', ope_id.sn8) | list
+        == ['DELETE clusteruserdefinednetworks/' ~ _sn8, 'PATCH nodenetworkconfigurationpolicies/' ~ _sn8,
+            'DELETE nodenetworkconfigurationpolicies/' ~ _sn8, 'DELETE l2vnis/' ~ _sn8]
+      - ope_objects | selectattr('metadata.name', 'equalto', _sn8) | length == 0
+    fail_msg: "{{ ope_writes }} {{ _sn4 }}"
+    quiet: true
+
+- name: Delete the Degraded policy as an administrator
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - {state: absent, def: {apiVersion: nmstate.io/v1, kind: NodeNetworkConfigurationPolicy, metadata: {name: "osac-sn-{{ ope_id.sn5 }}"}}}
+
+- name: Release the policies
+  ansible.builtin.include_tasks: hold.yaml
+  vars: {ope_holds: {}}
+
+- name: Delete both again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sn4-delete-released, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn4) }}"}
+      - {label: sn5-delete-no-policy, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn5) }}"}
+
+- name: Read the objects of the other Subnets
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Check the mapping was removed first and the other Subnets are unchanged
+  vars:
+    _sn4: "osac-sn-{{ ope_id.sn4 }}"
+    _sn5: "osac-sn-{{ ope_id.sn5 }}"
+  ansible.builtin.assert:
+    that:
+      - ope_writes | select('search', _sn4) | list == ['DELETE nodenetworkconfigurationpolicies/' ~ _sn4, 'DELETE l2vnis/' ~ _sn4]
+      - >-
+        ope_writes | select('search', _sn5) | list
+        == ['PATCH nodenetworkconfigurationpolicies/' ~ _sn5, 'DELETE nodenetworkconfigurationpolicies/' ~ _sn5, 'DELETE l2vnis/' ~ _sn5]
+      - ope_objects | map(attribute='metadata.name') | intersect([_sn4, _sn5]) | length == 0
+      - ope_objects | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn3) | length == 3
+      - ope_state.items() | difference(ope_before.items()) | length == 0
+    fail_msg: "{{ ope_writes }}"
+    quiet: true

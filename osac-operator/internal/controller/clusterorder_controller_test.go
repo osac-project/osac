@@ -19,9 +19,9 @@ package controller
 import (
 	"context"
 	stderrors "errors"
+	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	configv1 "github.com/openshift/api/config/v1"
@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -40,8 +41,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 const (
@@ -64,6 +67,50 @@ func readyClusterOrderNodePool(instanceType string, replicas int32) hypershiftv1
 				{Type: hypershiftv1beta1.NodePoolUpdatingVersionConditionType, Status: corev1.ConditionFalse, ObservedGeneration: 1},
 			},
 		},
+	}
+}
+
+func TestClusterOrderPendingReadinessKeepsTransitionTime(t *testing.T) {
+	ctx := t.Context()
+	started := metav1.NewTime(time.Now().Add(-time.Hour))
+	order := &v1alpha1.ClusterOrder{
+		ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "tenant"},
+		Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true, NodeRequests: []v1alpha1.NodeRequest{{
+			NodeSet: "workers", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "workers"},
+		}}},
+		Status: v1alpha1.ClusterOrderStatus{
+			Phase: v1alpha1.ClusterOrderPhaseProgressing, PhaseTransitionTime: &started,
+			DesiredWorkers: p32(1), CurrentWorkers: p32(1), ReadyWorkers: p32(1),
+			ProvisioningJobs: []v1alpha1.JobStatus{{Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateSucceeded}},
+		},
+	}
+	hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "tenant"},
+		Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+			{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
+			{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+			{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+			{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+		}}}
+	pool := readyClusterOrderNodePool("workers", 1)
+	pool.Name, pool.Namespace = "workers", hc.Namespace
+	pool.Labels[osacClusterOrderNameLabel] = order.Name
+	scheme := runtime.NewScheme()
+	if err := hypershiftv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&pool).Build()
+	r := &ClusterOrderReconciler{Client: kube,
+		Engine: networktask.New(kube, kube, nil, networktask.Config{ProvisioningEnabled: true})}
+	for range 2 {
+		if err := r.handleHostedCluster(ctx, order, hc); err != nil {
+			t.Fatal(err)
+		}
+		if !apimeta.IsStatusConditionFalse(order.Status.Conditions, string(v1alpha1.ClusterOrderConditionEndpointsReady)) {
+			t.Fatal("missing management publication must leave endpoints pending")
+		}
+		if order.Status.Phase != v1alpha1.ClusterOrderPhaseProgressing || !order.Status.PhaseTransitionTime.Equal(&started) {
+			t.Fatalf("pending order changed its phase or transition time: phase=%s time=%v", order.Status.Phase, order.Status.PhaseTransitionTime)
+		}
 	}
 }
 
@@ -819,42 +866,88 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Entry("incomplete capacity", "not-ready", int32(0), false),
 		)
 
-		It("should finalize Ready after provisioning and live worker readiness", func() {
-			instance := &v1alpha1.ClusterOrder{
-				Status: v1alpha1.ClusterOrderStatus{
-					Phase: v1alpha1.ClusterOrderPhaseProgressing,
-					Conditions: []metav1.Condition{{
-						Type:   string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady),
-						Status: metav1.ConditionFalse,
-					}},
-					ProvisioningJobs: []v1alpha1.JobStatus{{
-						Type:  v1alpha1.JobTypeProvision,
-						State: v1alpha1.JobStateSucceeded,
-					}},
-				},
-				Spec: v1alpha1.ClusterOrderSpec{
-					AddOnOperators: []string{"operator-one"},
-					NodeRequests:   []v1alpha1.NodeRequest{{NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1}},
-				},
-			}
-			hc := &hypershiftv1beta1.HostedCluster{Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
-				{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
-				{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
-				{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
-				{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
-			}}}
-			nodePools := []hypershiftv1beta1.NodePool{readyClusterOrderNodePool("worker", 1)}
+		DescribeTable("finalizes readiness for manual and managed orders",
+			func(manual bool, jobState v1alpha1.JobState, ready int32, want v1alpha1.ClusterOrderPhaseType) {
+				instance := &v1alpha1.ClusterOrder{
+					Status: v1alpha1.ClusterOrderStatus{
+						Phase: v1alpha1.ClusterOrderPhaseProgressing,
+						Conditions: []metav1.Condition{{
+							Type:   string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady),
+							Status: metav1.ConditionFalse,
+						}},
+						DesiredWorkers: p32(1), CurrentWorkers: p32(1), ReadyWorkers: p32(ready),
+					},
+					Spec: v1alpha1.ClusterOrderSpec{
+						AddOnOperators: []string{"operator-one"},
+						NodeRequests:   []v1alpha1.NodeRequest{{NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1}},
+					},
+				}
+				if manual {
+					instance.Annotations = map[string]string{osacManagementStateAnnotation: ManagementStateManual}
+				}
+				if jobState != "" {
+					instance.Status.ProvisioningJobs = []v1alpha1.JobStatus{{Type: v1alpha1.JobTypeProvision, State: jobState}}
+				}
+				hc := &hypershiftv1beta1.HostedCluster{Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+					{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+					{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+				}}}
+				nodePools := []hypershiftv1beta1.NodePool{readyClusterOrderNodePool("worker", 1)}
 
-			Expect(finalizeReadyIfProvisioned(logr.Discard(), instance, hc, nodePools)).To(BeTrue())
-			Expect(instance.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseReady))
-			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
-			Expect(progressing).NotTo(BeNil())
-			Expect(progressing.Status).To(Equal(metav1.ConditionFalse))
-			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonAsExpected))
-			operatorCondition := apimeta.FindStatusCondition(instance.Status.Conditions, string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady))
-			Expect(operatorCondition).NotTo(BeNil())
-			Expect(operatorCondition.Status).To(Equal(metav1.ConditionFalse))
-		})
+				reconciler.reconcileClusterOrderReadiness(instance, hc, nodePools, false, instance.Status.Phase)
+				Expect(instance.Status.Phase).To(Equal(want))
+				progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
+				Expect(progressing).NotTo(BeNil())
+				if want == v1alpha1.ClusterOrderPhaseReady {
+					Expect(progressing.Status).To(Equal(metav1.ConditionFalse))
+					Expect(progressing.Reason).To(Equal(v1alpha1.ReasonAsExpected))
+				} else {
+					Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
+					Expect(progressing.Reason).To(Equal(v1alpha1.ReasonWorkersJoining))
+				}
+				operatorCondition := apimeta.FindStatusCondition(instance.Status.Conditions, string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady))
+				Expect(operatorCondition).NotTo(BeNil())
+				Expect(operatorCondition.Status).To(Equal(metav1.ConditionFalse))
+			},
+			Entry("managed with a successful job", false, v1alpha1.JobStateSucceeded, int32(1), v1alpha1.ClusterOrderPhaseReady),
+			Entry("manual without a job", true, v1alpha1.JobState(""), int32(1), v1alpha1.ClusterOrderPhaseReady),
+			Entry("manual with pending workers", true, v1alpha1.JobState(""), int32(0), v1alpha1.ClusterOrderPhaseProgressing),
+			Entry("managed without a job", false, v1alpha1.JobState(""), int32(1), v1alpha1.ClusterOrderPhaseProgressing),
+		)
+
+		DescribeTable("gates VM readiness on workers and the provision job",
+			func(ready int32, jobState v1alpha1.JobState, want v1alpha1.ClusterOrderPhaseType) {
+				instance := &v1alpha1.ClusterOrder{
+					Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{
+						{NodeSet: "compute", NumberOfNodes: 2, VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-large"}},
+						{NodeSet: "batch", NumberOfNodes: 1, VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-large"}},
+					}},
+					Status: v1alpha1.ClusterOrderStatus{
+						Phase:          v1alpha1.ClusterOrderPhaseProgressing,
+						DesiredWorkers: p32(3), CurrentWorkers: p32(3), ReadyWorkers: p32(ready),
+						ProvisioningJobs: []v1alpha1.JobStatus{{Type: v1alpha1.JobTypeProvision, State: jobState}},
+					},
+				}
+				hc := &hypershiftv1beta1.HostedCluster{Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+					{Type: string(hypershiftv1beta1.KubeAPIServerAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+					{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+					{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+				}}}
+				pools := []hypershiftv1beta1.NodePool{readyClusterOrderNodePool("compute", 2), readyClusterOrderNodePool("batch", 1)}
+				for i := range pools {
+					pools[i].Labels[agentInstanceTypeLabel] = "vm-large"
+				}
+
+				reconciler.reconcileClusterOrderReadiness(instance, hc, pools, false, instance.Status.Phase)
+				Expect(instance.Status.Phase).To(Equal(want))
+			},
+			Entry("installed workers", int32(3), v1alpha1.JobStateSucceeded, v1alpha1.ClusterOrderPhaseReady),
+			Entry("pending workers", int32(2), v1alpha1.JobStateSucceeded, v1alpha1.ClusterOrderPhaseProgressing),
+			Entry("running provision job", int32(3), v1alpha1.JobStateRunning, v1alpha1.ClusterOrderPhaseProgressing),
+		)
 
 		It("should finalize Ready through handleHostedCluster", func() {
 			instance := &v1alpha1.ClusterOrder{
@@ -935,6 +1028,18 @@ var _ = Describe("ClusterOrder Controller", func() {
 				{NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1},
 			}, []hypershiftv1beta1.NodePool{
 				readyClusterOrderNodePool("worker", 1), readyClusterOrderNodePool("worker", 1),
+			}, false),
+			Entry("surplus cannot cover another NodeSet", []v1alpha1.NodeRequest{
+				{NodeSet: "compute", NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "compute"}},
+				{NodeSet: "batch", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "batch"}},
+			}, []hypershiftv1beta1.NodePool{
+				readyClusterOrderNodePool("compute", 3), readyClusterOrderNodePool("batch", 0),
+			}, false),
+			Entry("duplicate pools cannot cover a missing NodeSet", []v1alpha1.NodeRequest{
+				{NodeSet: "compute", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "compute"}},
+				{NodeSet: "batch", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "batch"}},
+			}, []hypershiftv1beta1.NodePool{
+				readyClusterOrderNodePool("compute", 1), readyClusterOrderNodePool("compute", 1),
 			}, false),
 			Entry("empty requests and pools do not match", []v1alpha1.NodeRequest{}, []hypershiftv1beta1.NodePool{}, false),
 		)
@@ -1329,8 +1434,11 @@ var _ = Describe("ClusterOrder Controller", func() {
 					DesiredWorkers: p32(1),
 					CurrentWorkers: p32(1),
 					ReadyWorkers:   p32(1),
+					ProvisioningJobs: []v1alpha1.JobStatus{{
+						Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateSucceeded,
+					}},
 					Workers: []v1alpha1.WorkerStatus{{
-						NodeSet: "compute",
+						NodeSet: "bm.large",
 						Name:    "worker-0",
 						Kind:    "BareMetalInstance",
 						Phase:   "Ready",
@@ -1339,6 +1447,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 
 			hc := &hypershiftv1beta1.HostedCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace},
 				Status: hypershiftv1beta1.HostedClusterStatus{
 					Conditions: []metav1.Condition{
 						{Type: string(hypershiftv1beta1.InfrastructureReady), Status: metav1.ConditionTrue, LastTransitionTime: metav1.Now(), Reason: "Ready"},
@@ -1349,6 +1458,14 @@ var _ = Describe("ClusterOrder Controller", func() {
 					},
 				},
 			}
+
+			nodePool := readyClusterOrderNodePool("bm.large", 1)
+			nodePool.Name, nodePool.Namespace = "test-hc-workers-ready-pool", instance.Namespace
+			nodePool.Labels[osacClusterOrderNameLabel] = instance.Name
+			reconciler.Client = fake.NewClientBuilder().
+				WithScheme(k8sClient.Scheme()).
+				WithObjects(&nodePool).
+				Build()
 
 			Expect(reconciler.handleHostedCluster(ctx, instance, hc)).To(Succeed())
 			reconciler.provisioningCallbacks(instance).OnSuccess(provisioning.ProvisionStatus{})
@@ -1377,30 +1494,30 @@ var _ = Describe("ClusterOrder Controller", func() {
 				}
 			}
 
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 2, 0, 0))).To(BeFalse(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 2, 0, 0))).To(BeFalse(),
 				"in-flight reservation is not ready")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
 				"converged capacity is ready")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1))).To(BeTrue(),
 				"surplus cleanup does not block readiness")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1), bareMetal("b", 1)}, 2, 2, 1))).To(BeFalse(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 1), bareMetal("b", 1)}, 2, 2, 1))).To(BeFalse(),
 				"one missing NodeSet blocks readiness even when another is ready")
-			Expect(bareMetalWorkersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 1, 2, 2))).To(BeFalse(),
+			Expect(workersReady(order([]v1alpha1.NodeRequest{bareMetal("a", 2)}, 1, 2, 2))).To(BeFalse(),
 				"a summary that lags the spec must not promote readiness")
-			Expect(bareMetalWorkersReady(order(nil, 0, 0, 0))).To(BeTrue(),
+			Expect(workersReady(order(nil, 0, 0, 0))).To(BeTrue(),
 				"orders without bare-metal workers are ready")
-			Expect(bareMetalWorkersReady(nil)).To(BeFalse(), "nil order is not ready")
+			Expect(workersReady(nil)).To(BeFalse(), "nil order is not ready")
 
 			blocked := order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 1, 1)
 			blocked.SetStatusCondition(v1alpha1.ConditionFulfillmentServiceUnavailable,
 				metav1.ConditionTrue, "backend outage", "FulfillmentServiceUnavailable")
-			Expect(bareMetalWorkersReady(blocked)).To(BeFalse(),
+			Expect(workersReady(blocked)).To(BeFalse(),
 				"an unknown observation must not promote readiness from a stale ready summary")
 
 			failed := order([]v1alpha1.NodeRequest{bareMetal("a", 1)}, 1, 0, 0)
 			failed.SetStatusCondition(v1alpha1.ConditionWorkersFailed,
 				metav1.ConditionTrue, "retry 1", "WorkersRetrying")
-			Expect(bareMetalWorkersReady(failed)).To(BeFalse(), "a retrying worker blocks readiness")
+			Expect(workersReady(failed)).To(BeFalse(), "a retrying worker blocks readiness")
 		})
 
 		It("should keep a CaaS order progressing until the HostedCluster is available", func() {
@@ -1626,7 +1743,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 		})
 	})
 
-	Context("bareMetalWorkersReady", func() {
+	Context("workersReady", func() {
 		newBMOrder := func() *v1alpha1.ClusterOrder {
 			return &v1alpha1.ClusterOrder{
 				Spec: v1alpha1.ClusterOrderSpec{
@@ -1639,7 +1756,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 		}
 
 		It("should reject bare-metal workers when aggregate counts are missing", func() {
-			Expect(bareMetalWorkersReady(newBMOrder())).To(BeFalse())
+			Expect(workersReady(newBMOrder())).To(BeFalse())
 		})
 
 		It("should reject bare-metal workers when all aggregate counts are zero", func() {
@@ -1648,7 +1765,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance.Status.CurrentWorkers = p32(0)
 			instance.Status.ReadyWorkers = p32(0)
 
-			Expect(bareMetalWorkersReady(instance)).To(BeFalse())
+			Expect(workersReady(instance)).To(BeFalse())
 		})
 
 		It("should reject bare-metal workers when current workers are below desired", func() {
@@ -1657,7 +1774,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance.Status.CurrentWorkers = p32(1)
 			instance.Status.ReadyWorkers = p32(1)
 
-			Expect(bareMetalWorkersReady(instance)).To(BeFalse())
+			Expect(workersReady(instance)).To(BeFalse())
 		})
 
 		It("should reject bare-metal workers when WorkersFailed is true", func() {
@@ -1667,7 +1784,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance.Status.ReadyWorkers = p32(1)
 			instance.SetStatusCondition(v1alpha1.ConditionWorkersFailed, metav1.ConditionTrue, "worker failed", "WorkersRetrying")
 
-			Expect(bareMetalWorkersReady(instance)).To(BeFalse())
+			Expect(workersReady(instance)).To(BeFalse())
 		})
 	})
 
@@ -1685,17 +1802,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 
 		ctx := context.Background()
 
-		It("records the observed instance type in status", func() {
-			instance := &v1alpha1.ClusterOrder{Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{
-				{NodeSet: "bm.large", NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm.large"}},
-			}}}
-			nodePool := readyClusterOrderNodePool("bm.large", 2)
+		DescribeTable("records the observed worker kind and count in status", func(request v1alpha1.NodeRequest) {
+			instance := &v1alpha1.ClusterOrder{Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{request}}}
+			nodePool := readyClusterOrderNodePool("workers", 1)
+			nodePool.Labels[agentInstanceTypeLabel] = "standard"
 
 			Expect(reconciler.handleNodePool(ctx, instance, &nodePool)).To(Succeed())
-			Expect(instance.Status.NodeRequests).To(ConsistOf(v1alpha1.NodeRequestStatus{NodeSet: "bm.large",
-				NumberOfNodes: 2, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm.large"},
+			Expect(instance.Status.NodeRequests).To(ConsistOf(v1alpha1.NodeRequestStatus{
+				NodeSet: "workers", NumberOfNodes: 1, BareMetal: request.BareMetal, VirtualMachine: request.VirtualMachine,
 			}))
-		})
+			Expect(instance.Spec.NodeRequests).To(Equal([]v1alpha1.NodeRequest{request}))
+		},
+			Entry("bare metal", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 2,
+				BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "standard"}}),
+			Entry("virtual machine", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 2,
+				VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "standard"}}),
+		)
 
 		It("should write observed node count to status, not spec", func() {
 			instance := &v1alpha1.ClusterOrder{
@@ -2631,6 +2753,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "ssh-key-launch",
 					Namespace: "default",
+					Labels:    map[string]string{osacClusterOrderIDLabel: "cluster-id"},
 					Annotations: map[string]string{
 						"osac.openshift.io/tenant": "tenant1",
 					},
@@ -2642,8 +2765,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 		}
 
-		newSSHKeyTestReconciler := func(provider *extraVarsCaptureProvider, secrets SecretsClient) *ClusterOrderReconciler {
+		newSSHKeyTestReconciler := func(provider *extraVarsCaptureProvider, secrets secretreference.SecretsReader, instance *v1alpha1.ClusterOrder) *ClusterOrderReconciler {
 			fakeReader := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
+			clusterKey := (*privatev1.SecretReference)(nil)
+			if instance.Spec.SSHKey != nil {
+				clusterKey = privatev1.SecretReference_builder{
+					Id: instance.Spec.SSHKey.ID, Name: "key", Project: "system",
+				}.Build()
+			}
+			cluster := privatev1.Cluster_builder{
+				Id:       "cluster-id",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant1"}.Build(),
+				Spec:     privatev1.ClusterSpec_builder{SshKey: clusterKey}.Build(),
+			}.Build()
+			if stub, ok := secrets.(*stubSSHKeyClient); ok && instance.Spec.SSHKey != nil {
+				stub.secretID = instance.Spec.SSHKey.ID
+			}
 			return &ClusterOrderReconciler{
 				Client:               fakeReader,
 				apiReader:            fakeReader,
@@ -2652,6 +2789,9 @@ var _ = Describe("ClusterOrder Controller", func() {
 				StatusPollInterval:   time.Minute,
 				MaxJobHistory:        provisioning.DefaultMaxJobHistory,
 				SecretsClient:        secrets,
+				ClustersClient: &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+					Object: cluster,
+				}.Build()},
 			}
 		}
 
@@ -2659,20 +2799,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-1"}
 			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
 
-			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{key: launchTestKey})
+			secrets := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
 
 			result, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(provider.launched).To(BeTrue())
 			Expect(provider.extraVars).To(HaveKeyWithValue("ssh_public_key", launchTestKey))
 			Expect(result.RequeueAfter).To(Equal(time.Minute))
+			Expect(secrets.filters).To(ConsistOf(`this.metadata.tenant == "tenant1" && this.metadata.project == "system" && this.metadata.name == "key"`))
 		})
 
 		It("launches without the ssh_public_key variable when no reference is set", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-2"}
 			instance := newSSHKeyTestOrder(nil)
 
-			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{})
+			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{}, instance)
 
 			_, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -2685,7 +2827,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "missing-key"})
 
 			reconciler := newSSHKeyTestReconciler(provider,
-				&stubSSHKeyClient{err: stderrors.New("ssh key secret 'missing-key' not found")})
+				&stubSSHKeyClient{err: stderrors.New("ssh key secret 'missing-key' not found")}, instance)
 
 			result, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -2696,13 +2838,20 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
-			Expect(progressing.Message).To(ContainSubstring("missing-key"))
+			Expect(progressing.Message).To(Equal("the SSH key Secret could not be resolved"))
+			remoteCluster := &privatev1.Cluster{Status: &privatev1.ClusterStatus{}}
+			syncClusterOrderConditions(context.Background(), instance, remoteCluster)
+			publicProgressing := findClusterCondition(
+				remoteCluster, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING)
+			Expect(publicProgressing).NotTo(BeNil())
+			Expect(publicProgressing.GetMessage()).To(Equal("the SSH key Secret could not be resolved"))
+			Expect(publicProgressing.GetMessage()).NotTo(ContainSubstring("missing-key"))
 		})
 
 		It("holds provisioning when the resolved Secret has no public key", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-empty-key"}
 			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "empty-key"})
-			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{})
+			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{}, instance)
 
 			result, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -2711,7 +2860,70 @@ var _ = Describe("ClusterOrder Controller", func() {
 			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
-			Expect(progressing.Message).To(ContainSubstring("empty-key"))
+			Expect(progressing.Message).To(Equal("the SSH key Secret has no public_key data"))
+		})
+
+		It("holds provisioning when the resolved public key is malformed", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-invalid-key"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "invalid-key"})
+			secrets := &stubSSHKeyClient{key: "not-a-valid-public-key"}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeFalse())
+			Expect(result.RequeueAfter).To(Equal(sshKeyResolutionRetry))
+			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
+			Expect(progressing).NotTo(BeNil())
+			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
+			Expect(progressing.Message).To(Equal("the SSH key Secret contains invalid public_key data"))
+			Expect(progressing.Message).NotTo(ContainSubstring("not-a-valid-public-key"))
+		})
+
+		It("holds provisioning when the stored Cluster belongs to another tenant", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-wrong-tenant"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
+			wrongTenantCluster := privatev1.Cluster_builder{
+				Id:       "cluster-id",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant2"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{SshKey: privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build()}.Build(),
+			}.Build()
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+				Object: wrongTenantCluster,
+			}.Build()}
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeFalse())
+			Expect(secrets.filters).To(BeEmpty())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+		})
+
+		It("does not read a ClusterOrder key that differs from the stored Cluster", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-stale-order-key"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "order-key-id"})
+			secrets := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
+			storedCluster := privatev1.Cluster_builder{
+				Id:       "cluster-id",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant1"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{SshKey: privatev1.SecretReference_builder{
+					Id: "stored-key-id", Name: "key", Project: "system",
+				}.Build()}.Build(),
+			}.Build()
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+				Object: storedCluster,
+			}.Build()}
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeFalse())
+			Expect(secrets.filters).To(BeEmpty())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 		})
 
 		It("does not resolve the Secret while an existing job is polled", func() {
@@ -2724,13 +2936,278 @@ var _ = Describe("ClusterOrder Controller", func() {
 				ConfigVersion: "",
 			}}
 
-			keyClient := &countingSSHKeyClient{inner: &stubSSHKeyClient{key: launchTestKey}}
-			reconciler := newSSHKeyTestReconciler(provider, keyClient)
+			keyClient := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, keyClient, instance)
 
 			_, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(provider.launched).To(BeFalse(), "polling an existing job must not launch")
-			Expect(keyClient.calls).To(BeZero(), "the Secret must not be read while polling")
+			Expect(keyClient.filters).To(BeEmpty(), "the Secret must not be listed while polling")
+			Expect(keyClient.getIDs).To(BeEmpty(), "the Secret must not be read while polling")
+		})
+
+		It("holds provisioning when the Secret client is not configured", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, nil, instance)
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("holds provisioning when the owning Cluster cannot be loaded", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, &stubSSHKeyClient{}, instance)
+			reconciler.ClustersClient = &mockClustersClient{getError: stderrors.New("Fulfillment unavailable")}
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("holds provisioning when the owning Cluster is unavailable", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, &stubSSHKeyClient{}, instance)
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{}.Build()}
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("holds provisioning when the resolved Cluster does not match the ClusterOrder", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, &stubSSHKeyClient{}, instance)
+			cluster := privatev1.Cluster_builder{
+				Id:       "another-cluster",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant1"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{SshKey: privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build()}.Build(),
+			}.Build()
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+				Object: cluster,
+			}.Build()}
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		validReference := privatev1.SecretReference_builder{
+			Id: "key-id", Name: "key", Project: "system",
+		}.Build()
+		validSecretMetadata := privatev1.Metadata_builder{
+			Name: "key", Tenant: "tenant1", Project: "system",
+		}.Build()
+
+		DescribeTable("rejects malformed or out-of-scope protected Secret references",
+			func(reference *privatev1.SecretReference, client *stubSSHKeyClient, expectGet bool) {
+				_, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+					context.Background(), "tenant1", reference)
+				Expect(err).To(HaveOccurred())
+				if expectGet {
+					Expect(client.getIDs).To(ConsistOf("key-id"))
+				} else {
+					Expect(client.getIDs).To(BeEmpty())
+				}
+			},
+			Entry("foreign tenant selector",
+				privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system", Tenant: "tenant2",
+				}.Build(),
+				&stubSSHKeyClient{secretID: "key-id"}, false,
+			),
+			Entry("shared tenant selector",
+				privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system", Tenant: "shared",
+				}.Build(),
+				&stubSSHKeyClient{secretID: "key-id"}, false,
+			),
+			Entry("missing owner-scope name",
+				privatev1.SecretReference_builder{Id: "key-id", Project: "system"}.Build(),
+				&stubSSHKeyClient{secretID: "key-id"}, false,
+			),
+			Entry("owner-scope list failure",
+				validReference,
+				&stubSSHKeyClient{secretID: "key-id", listErr: stderrors.New("list failed")}, false,
+			),
+			Entry("owner-scope list cardinality mismatch",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					listResponse: privatev1.SecretsListResponse_builder{
+						Size: 0, Total: 0,
+					}.Build(),
+				}, false,
+			),
+			Entry("owner-scope list metadata mismatch",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					listResponse: privatev1.SecretsListResponse_builder{
+						Size: 1, Total: 1,
+						Items: []*privatev1.Secret{privatev1.Secret_builder{
+							Id: "key-id",
+							Metadata: privatev1.Metadata_builder{
+								Name: "other", Tenant: "tenant1", Project: "system",
+							}.Build(),
+						}.Build()},
+					}.Build(),
+				}, false,
+			),
+			Entry("Secret Get failure",
+				validReference,
+				&stubSSHKeyClient{secretID: "key-id", getErr: stderrors.New("get failed")}, true,
+			),
+			Entry("nil Secret response",
+				validReference,
+				&stubSSHKeyClient{
+					secretID:    "key-id",
+					getResponse: privatev1.SecretsGetResponse_builder{}.Build(),
+				}, true,
+			),
+			Entry("fetched Secret metadata mismatch",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					listResponse: privatev1.SecretsListResponse_builder{
+						Size: 1, Total: 1,
+						Items: []*privatev1.Secret{privatev1.Secret_builder{
+							Id: "key-id", Metadata: validSecretMetadata,
+						}.Build()},
+					}.Build(),
+					getResponse: privatev1.SecretsGetResponse_builder{
+						Object: privatev1.Secret_builder{
+							Id: "key-id",
+							Metadata: privatev1.Metadata_builder{
+								Name: "other", Tenant: "tenant1", Project: "system",
+							}.Build(),
+							Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+						}.Build(),
+					}.Build(),
+				}, true,
+			),
+			Entry("wrong Secret type",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					getResponse: privatev1.SecretsGetResponse_builder{
+						Object: privatev1.Secret_builder{
+							Id:       "key-id",
+							Metadata: validSecretMetadata,
+							Type:     privatev1.SecretType_SECRET_TYPE_UNSPECIFIED,
+						}.Build(),
+					}.Build(),
+				}, true,
+			),
+		)
+
+		It("checks owner metadata before resolving an ID-only Secret reference in a tenant project", func() {
+			client := &stubSSHKeyClient{
+				key:      launchTestKey,
+				secretID: "key-id",
+				getResponse: privatev1.SecretsGetResponse_builder{
+					Object: privatev1.Secret_builder{
+						Id: "key-id",
+						Metadata: privatev1.Metadata_builder{
+							Name: "key", Tenant: "tenant1", Project: "project-a",
+						}.Build(),
+						Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+						Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+					}.Build(),
+				}.Build(),
+			}
+			secret, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{
+					Id: "key-id", Project: "project-a",
+				}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(secret.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
+		})
+
+		It("keeps an omitted project scoped to the tenant default project", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build()}
+
+			resolved, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{Id: "key-id"}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
+		})
+
+		It("rejects an omitted project when the Secret belongs to another project", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "project-a",
+				}.Build(),
+			}.Build()
+			client := &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build()}
+
+			_, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{Id: "key-id"}.Build())
+			Expect(err).To(MatchError(ContainSubstring("selected project")))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(BeEmpty())
+		})
+
+		It("rejects an ID-only reference to a protected Secret before fetching its value", func() {
+			protected := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "system.keys",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{Object: protected}.Build()}
+
+			_, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{Id: "key-id"}.Build())
+			Expect(err).To(MatchError(ContainSubstring("requires a full reference")))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(BeEmpty())
+		})
+
+		It("uses the shared owner-scoped resolver for protected SSH-key references", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{
+				listResponse: privatev1.SecretsListResponse_builder{
+					Size: 1, Total: 1, Items: []*privatev1.Secret{secret},
+				}.Build(),
+				getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build(),
+			}
+			resolved, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.metadata.tenant == "tenant1" && this.metadata.project == "system" && this.metadata.name == "key"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
 		})
 	})
 })
@@ -2938,37 +3415,65 @@ func (p *extraVarsCaptureProvider) GetProvisionStatusWithExtraVars(_ context.Con
 	}, nil
 }
 
-// launchTestKey is a short stand-in for already-validated material returned by
-// Fulfillment for transient AAP launch input.
-const launchTestKey = "ssh-ed25519 launch-key"
+// launchTestKey is a valid public key returned by Fulfillment for transient
+// AAP launch input.
+const launchTestKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
 // stubSSHKeyClient resolves any requested ID to a fixed key or error.
 type stubSSHKeyClient struct {
-	key string
-	err error
+	key          string
+	err          error
+	listErr      error
+	getErr       error
+	listResponse *privatev1.SecretsListResponse
+	getResponse  *privatev1.SecretsGetResponse
+	secretID     string
+	filters      []string
+	getIDs       []string
+}
+
+func (s *stubSSHKeyClient) List(_ context.Context, in *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	s.filters = append(s.filters, in.GetFilter())
+	if err := s.listErr; err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
+	if s.err != nil {
+		return nil, status.Error(codes.NotFound, s.err.Error())
+	}
+	if s.listResponse != nil {
+		return s.listResponse, nil
+	}
+	if s.getResponse != nil && s.getResponse.GetObject() != nil {
+		return privatev1.SecretsListResponse_builder{
+			Size: 1, Total: 1, Items: []*privatev1.Secret{s.getResponse.GetObject()},
+		}.Build(), nil
+	}
+	return privatev1.SecretsListResponse_builder{
+		Size: 1, Total: 1,
+		Items: []*privatev1.Secret{privatev1.Secret_builder{
+			Id:       s.secretID,
+			Metadata: privatev1.Metadata_builder{Name: "key", Tenant: "tenant1", Project: "system"}.Build(),
+		}.Build()},
+	}.Build(), nil
 }
 
 func (s *stubSSHKeyClient) Get(_ context.Context, in *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	s.getIDs = append(s.getIDs, in.GetId())
+	if err := s.getErr; err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
 	if s.err != nil {
 		return nil, status.Error(codes.NotFound, s.err.Error())
+	}
+	if s.getResponse != nil {
+		return s.getResponse, nil
 	}
 	return privatev1.SecretsGetResponse_builder{
 		Object: privatev1.Secret_builder{
 			Id:       in.GetId(),
-			Metadata: privatev1.Metadata_builder{Name: "key", Tenant: "tenant1"}.Build(),
+			Metadata: privatev1.Metadata_builder{Name: "key", Tenant: "tenant1", Project: "system"}.Build(),
 			Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 			Data:     map[string][]byte{"public_key": []byte(s.key)},
 		}.Build(),
 	}.Build(), nil
-}
-
-// countingSSHKeyClient counts Secret reads.
-type countingSSHKeyClient struct {
-	inner SecretsClient
-	calls int
-}
-
-func (c *countingSSHKeyClient) Get(ctx context.Context, in *privatev1.SecretsGetRequest, opts ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-	c.calls++
-	return c.inner.Get(ctx, in, opts...)
 }

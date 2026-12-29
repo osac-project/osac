@@ -57,6 +57,7 @@ type NetworkClassEastWestCapabilities struct {
 // +kubebuilder:validation:XValidation:rule="(has(self.fabricManager) && self.fabricManager != '') || (has(self.k8sManager) && self.k8sManager != '')",message="fabricManager is required unless a k8sManager is selected"
 // +kubebuilder:validation:XValidation:rule="(has(self.fabricManager) ? self.fabricManager : '') == (has(oldSelf.fabricManager) ? oldSelf.fabricManager : '')",message="fabricManager is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.k8sManager) == has(oldSelf.k8sManager) && (!has(self.k8sManager) || self.k8sManager == oldSelf.k8sManager)",message="k8sManager is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.secondaryK8sManager) ? self.secondaryK8sManager : '') == (has(oldSelf.secondaryK8sManager) ? oldSelf.secondaryK8sManager : '')",message="secondaryK8sManager is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.eastWestCapabilities) == has(oldSelf.eastWestCapabilities) && (!has(self.eastWestCapabilities) || self.eastWestCapabilities == oldSelf.eastWestCapabilities)",message="eastWestCapabilities is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.externalIPProtocolPorts) == has(oldSelf.externalIPProtocolPorts) && (!has(self.externalIPProtocolPorts) || self.externalIPProtocolPorts == oldSelf.externalIPProtocolPorts)",message="externalIPProtocolPorts is immutable"
 // +kubebuilder:validation:XValidation:rule="(has(self.fabricManager) && self.fabricManager != '') || (has(self.externalIPProtocolPorts) && size(self.externalIPProtocolPorts) > 0)",message="externalIPProtocolPorts is required when fabricManager is empty: a Kubernetes-only class needs at least one protocol and port pair"
@@ -72,6 +73,12 @@ type NetworkClassSpec struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=63
 	K8sManager string `json:"k8sManager,omitempty"`
+
+	// SecondaryK8sManager is the registration name of the OSAC Kubernetes Manager of secondary-role
+	// VirtualNetworks; empty for none. It needs K8sManager and FabricManager.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=63
+	SecondaryK8sManager string `json:"secondaryK8sManager,omitempty"`
 
 	// Defaults are the tenant networking defaults.
 	// +kubebuilder:validation:Required

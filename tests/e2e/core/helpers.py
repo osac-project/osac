@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import logging
@@ -248,11 +249,11 @@ def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_running(*, k8s: K8sClient, name: str) -> None:
+def wait_for_running(*, k8s: K8sClient, name: str, retries: int = 90) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_phase(name=name, checked=False),
         until=lambda v: v == "Running",
-        retries=90,
+        retries=retries,
         delay=10,
         description=f"{name} Running",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -2164,5 +2165,9 @@ def registered_ssh_key_secret(
     finally:
         try:
             cli.delete_secret(name=name, grpc=grpc)
-        except Exception as e:
-            print(f"WARNING: Failed to delete SSH-key Secret {name}: {e}")
+        except Exception:
+            # Do not log the Secret name or the exception: both quote the Secret
+            # and its key material, and CodeQL flags them as leaked secrets. The
+            # digest still identifies the leftover Secret to an operator.
+            digest = hashlib.sha256(name.encode()).hexdigest()[:12]
+            print(f"WARNING: Failed to delete an SSH-key Secret (name sha256:{digest})")

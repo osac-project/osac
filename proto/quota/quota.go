@@ -86,6 +86,7 @@ var kindsThatUseNothing = []string{
 	"StorageBackend",
 	"StorageTier",
 	"Subnet",
+	"Subscription",
 	"Tenant",
 	"TenantBillingAssignment",
 	"User",

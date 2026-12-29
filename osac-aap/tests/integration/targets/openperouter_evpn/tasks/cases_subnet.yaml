@@ -1,0 +1,318 @@
+---
+# create_subnet: the L2VNI, the bridge mapping policy and the Localnet network of
+# a Subnet of vn1. sn1 uses DHCP, sn2 is static.
+- name: Name the Subnet jobs
+  ansible.builtin.set_fact:
+    ope_sn: "{{ dict(_names | zip(_jobs)) }}"
+  vars:
+    _names: [sn1, sn2, sn3, sn4, sn5, sn6, sn7, sn8, sn9, sn10, sn11, sn12]
+    _in_vn1: {virtual_network: "{{ ope_vn1.resource }}"}
+    _jobs:
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn1})}) }}"
+      - >-
+        {{ _in_vn1 | combine({
+             'resource': ope_subnet | combine({'id': ope_id.sn2, 'spec': {'ipv4Cidr': '10.0.2.0/24'}}),
+             'network_segment': {'type': 'evpn', 'l2_vni': 10200}, 'vm_services': {'dhcp': 'none', 'default_route': false},
+             'ipam': {'gateway_ipv4': '10.0.2.1', 'overlay_ipv4_cidrs': ['10.0.2.0/24'], 'physical_ipv4_cidrs': [], 'lb_vip_ipv4_cidrs': []}}) }}
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn3})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn4})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn5})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn6})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn7})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn8})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn9})}) }}"
+      - "{{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn10})}) }}"
+      - >-
+        {{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn11}), 'network_segment': {'type': 'evpn', 'l2_vni': 11100}}) }}
+      - >-
+        {{ _in_vn1 | combine({'resource': ope_subnet | combine({'id': ope_id.sn12}), 'network_segment': {'type': 'evpn', 'l2_vni': 11200}}) }}
+
+- name: Create a DHCP and a static Subnet
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: &both
+      - label: sn1
+        expect: success
+        result: {compute_instance_supported: true}
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn1) }}"
+      - label: sn2
+        expect: success
+        result: {compute_instance_supported: true}
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn2) }}"
+
+- name: Check the DHCP Subnet
+  ansible.builtin.include_tasks: check_objects.yaml
+  vars:
+    ope_expect: &sn1
+      name: "osac-sn-{{ ope_id.sn1 }}"
+      owner: {kind: Subnet, id: "{{ ope_id.sn1 }}", name: subnet-secondary}
+      vn: "{{ ope_id.vn1 }}"
+      specs:
+        L2VNI:
+          nodeSelector: "{{ ope_vm_nodes }}"
+          vni: 10100
+          routingDomain: {type: L3VNI, l3vni: {name: "osac-vn-{{ ope_id.vn1 }}"}}
+          gatewayIPs: [10.0.1.1/24]
+          hostMaster: {type: OVSBridge, ovsBridge: {lifecycle: Managed}}
+        NodeNetworkConfigurationPolicy:
+          nodeSelector: {kubevirt.io/schedulable: "true"}
+          desiredState: {ovn: {bridge-mappings: [{localnet: "osac-sn-{{ ope_id.sn1 }}", bridge: br-hs-10100, state: present}]}}
+        ClusterUserDefinedNetwork:
+          namespaceSelector: {matchLabels: "{{ {'subnet.osac.openshift.io/' ~ ope_id.sn1: 'true'} }}"}
+          network:
+            topology: Localnet
+            localnet:
+              role: Secondary
+              physicalNetworkName: "osac-sn-{{ ope_id.sn1 }}"
+              subnets: [10.0.1.0/24]
+              excludeSubnets: [10.0.1.1/32, 10.0.1.192/26]
+              ipam: {mode: Enabled, lifecycle: Persistent}
+              mtu: 1500
+
+- name: Check the static Subnet
+  ansible.builtin.include_tasks: check_objects.yaml
+  vars:
+    ope_expect:
+      name: "osac-sn-{{ ope_id.sn2 }}"
+      owner: {kind: Subnet, id: "{{ ope_id.sn2 }}", name: subnet-secondary}
+      vn: "{{ ope_id.vn1 }}"
+      specs:
+        L2VNI:
+          nodeSelector: "{{ ope_vm_nodes }}"
+          vni: 10200
+          routingDomain: {type: L3VNI, l3vni: {name: "osac-vn-{{ ope_id.vn1 }}"}}
+          gatewayIPs: [10.0.2.1/24]
+          hostMaster: {type: OVSBridge, ovsBridge: {lifecycle: Managed}}
+        NodeNetworkConfigurationPolicy:
+          nodeSelector: {kubevirt.io/schedulable: "true"}
+          desiredState: {ovn: {bridge-mappings: [{localnet: "osac-sn-{{ ope_id.sn2 }}", bridge: br-hs-10200, state: present}]}}
+        ClusterUserDefinedNetwork:
+          namespaceSelector: {matchLabels: "{{ {'subnet.osac.openshift.io/' ~ ope_id.sn2: 'true'} }}"}
+          network:
+            topology: Localnet
+            localnet: {role: Secondary, physicalNetworkName: "osac-sn-{{ ope_id.sn2 }}", ipam: {mode: Disabled}, mtu: 1500}
+
+- name: Create both again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: *both
+
+- name: Check that changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: subnets-again, ope_reviews: 2}
+
+- name: Change the metadata and selector of one network and every object of the other Subnet
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          name: "osac-sn-{{ ope_id.sn1 }}"
+          patch:
+            - {op: remove, path: /metadata/labels/osac.openshift.io~1tenant}
+            - {op: remove, path: /metadata/annotations/osac.openshift.io~1owner-reference}
+            - {op: replace, path: /spec/namespaceSelector, value: {matchLabels: {other: "true"}}}
+      - json:
+          api: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          name: "osac-sn-{{ ope_id.sn2 }}"
+          patch:
+            - {op: replace, path: /spec/network/localnet/physicalNetworkName, value: other}
+            - {op: add, path: /spec/network/localnet/excludeSubnets, value: [10.0.2.9/32]}
+            - {op: add, path: /spec/network/localnet/ipam/lifecycle, value: Persistent}
+            - {op: replace, path: /spec/network/localnet/mtu, value: 1400}
+      - json:
+          api: network.openperouter.io/v1alpha1
+          kind: L2VNI
+          name: "osac-sn-{{ ope_id.sn2 }}"
+          ns: openperouter-system
+          patch:
+            - {op: replace, path: /spec/vni, value: 10201}
+            - {op: replace, path: /spec/routingDomain/l3vni/name, value: other}
+            - {op: replace, path: /spec/gatewayIPs, value: [10.0.2.2/24]}
+            - {op: remove, path: /spec/nodeSelector}
+      - json:
+          api: nmstate.io/v1
+          kind: NodeNetworkConfigurationPolicy
+          name: "osac-sn-{{ ope_id.sn2 }}"
+          patch: [{op: replace, path: /spec/desiredState/ovn/bridge-mappings/0/bridge, value: other}]
+
+- name: Create both once more
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _name: "osac-sn-{{ ope_id.sn2 }}"
+    ope_batch:
+      - {label: sn1-restore, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn1) }}"}
+      - label: sn2-drift
+        expect: final
+        search: >-
+          ^L2VNI {{ _name }} \(vni, routingDomain, gatewayIPs, nodeSelector\); NodeNetworkConfigurationPolicy {{ _name }}
+          \(desiredState\); ClusterUserDefinedNetwork {{ _name }} \(network.localnet.physicalNetworkName,
+          network.localnet.excludeSubnets, network.localnet.ipam.lifecycle, network.localnet.mtu\) differs .* recreate the Subnet$
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn2) }}"
+
+- name: Check only the first network was written
+  ansible.builtin.assert:
+    that: ope_writes == ['PATCH clusteruserdefinednetworks/osac-sn-' ~ ope_id.sn1]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Check it is as before
+  ansible.builtin.include_tasks: check_objects.yaml
+  vars:
+    ope_expect: *sn1
+
+- name: Hold the network of sn3 and the policies of sn4 and sn6
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: >-
+      {{ {'ClusterUserDefinedNetwork/osac-sn-' ~ ope_id.sn3: {'conditions': [
+            {'type': 'NetworkCreated', 'status': 'False', 'message': 'no such physical network'}]},
+          'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn4: {'conditions': [{'type': 'Available', 'status': 'False'}]},
+          'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn6: {'conditions': [{'type': 'Degraded', 'status': 'True'}]}} }}
+
+- name: Let the L2VNIs of sn5 and sn6 fail on a node
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: patched
+        def:
+          apiVersion: network.openperouter.io/v1alpha1
+          kind: RouterNodeConfigurationStatus
+          metadata: {name: ope-node-b, namespace: openperouter-system}
+          status:
+            failedResources:
+              - {kind: L2VNI, name: "osac-sn-{{ ope_id.sn5 }}", reason: OverlayAttachmentFailed, message: no veth}
+              - {kind: L2VNI, name: "osac-sn-{{ ope_id.sn6 }}", reason: ValidationFailed, message: duplicate vni 10100}
+
+- name: Create the four Subnets that do not get ready
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _wait: {OPE_RETRIES: "6"}
+    ope_batch:
+      - label: sn3-network-not-created
+        expect: retryable
+        error: "ClusterUserDefinedNetwork osac-sn-{{ ope_id.sn3 }} is not ready: no such physical network"
+        env: "{{ _wait }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn3) }}"
+      - label: sn4-policy-not-available
+        expect: retryable
+        error: "NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn4 }} is not applied: the policy is not Available"
+        env: "{{ _wait }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn4) }}"
+      - label: sn5-l2vni-failed
+        expect: retryable
+        error: "L2VNI osac-sn-{{ ope_id.sn5 }} is not ready: node ope-node-b reports OverlayAttachmentFailed: no veth"
+        env: "{{ _wait }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn5) }}"
+      # Its policy is Degraded too; what no retry can fix is reported.
+      - label: sn6-l2vni-invalid
+        expect: final
+        error: "OpenPERouter rejects L2VNI osac-sn-{{ ope_id.sn6 }}: node ope-node-b reports ValidationFailed: duplicate vni 10100"
+        env: "{{ _wait }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn6) }}"
+
+- name: Release the statuses
+  ansible.builtin.include_tasks: hold.yaml
+  vars: {ope_holds: {}}
+
+- name: Clear the failures and take a name of each of three Subnets
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - {def: "{{ ope_prerequisites | selectattr('kind', 'equalto', 'RouterNodeConfigurationStatus') | list }}"}
+      - def: &foreign
+          - apiVersion: network.openperouter.io/v1alpha1
+            kind: L2VNI
+            metadata: {name: "osac-sn-{{ ope_id.sn7 }}", namespace: openperouter-system}
+            spec: {vni: 7}
+          - apiVersion: nmstate.io/v1
+            kind: NodeNetworkConfigurationPolicy
+            metadata: {name: "osac-sn-{{ ope_id.sn8 }}"}
+            spec: {desiredState: {}}
+          - apiVersion: k8s.ovn.org/v1
+            kind: ClusterUserDefinedNetwork
+            metadata: {name: "osac-sn-{{ ope_id.sn9 }}"}
+            spec: {namespaceSelector: {matchLabels: {other: "true"}}, network: {topology: Layer2}}
+
+- name: Retry the three Subnets
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sn3-retry, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn3) }}"}
+      - {label: sn4-retry, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn4) }}"}
+      - {label: sn5-retry, expect: success, job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn5) }}"}
+
+- name: Check the retries had nothing left to write
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: subnet-retries, ope_reviews: 3}
+
+- name: Keep the enactment of a node for sn5 as it is
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: "{{ {'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn5: {'enactments': {'ope-node-b': none}}} }}"
+
+# A field the role does not set, so the policy has a new generation but no drift.
+- name: Change the policy of sn5 as an administrator
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: nmstate.io/v1
+          kind: NodeNetworkConfigurationPolicy
+          name: "osac-sn-{{ ope_id.sn5 }}"
+          patch: [{op: add, path: /spec/maxUnavailable, value: 1}]
+
+- name: Create the Subnets whose names are taken, and sn5 with a node that is behind
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn7-foreign-l2vni
+        expect: final
+        error: "L2VNI osac-sn-{{ ope_id.sn7 }} exists and is not owned by Subnet {{ ope_id.sn7 }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn7) }}"
+      - label: sn8-foreign-policy
+        expect: final
+        error: "NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn8 }} exists and is not owned by Subnet {{ ope_id.sn8 }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn8) }}"
+      - label: sn9-foreign-network
+        expect: final
+        error: "ClusterUserDefinedNetwork osac-sn-{{ ope_id.sn9 }} exists and is not owned by Subnet {{ ope_id.sn9 }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn9) }}"
+      - label: sn5-node-behind
+        expect: retryable
+        error: "NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn5 }} is not applied: node ope-node-b"
+        env: {OPE_RETRIES: "6"}
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn5) }}"
+
+- name: Check nothing was created for them
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: foreign, ope_reviews: 4}
+
+- name: Let the node catch up
+  ansible.builtin.include_tasks: hold.yaml
+  vars: {ope_holds: {}}
+
+- name: Remove the objects that took the names
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps: [{state: absent, def: *foreign}]
+
+# vn2 is deleted, and the L3VNI of vn5 belongs to someone else.
+- name: Create a Subnet of a VirtualNetwork without its own L3VNI
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn10-no-l3vni
+        expect: final
+        error: "the routing domain of VirtualNetwork {{ ope_id.vn2 }} is missing or not owned by it on cluster {{ ope_cluster }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn10) | combine({'virtual_network': ope_vn2.resource}) }}"
+      - label: sn10-foreign-l3vni
+        expect: final
+        error: "the routing domain of VirtualNetwork {{ ope_id.vn5 }} is missing or not owned by it on cluster {{ ope_cluster }}"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn10) | combine({'virtual_network': ope_vn5.resource}) }}"
+
+- name: Check nothing was created for it
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: no-l3vni, ope_reviews: 2}

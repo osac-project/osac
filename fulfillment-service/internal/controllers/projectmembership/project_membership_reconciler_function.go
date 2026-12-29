@@ -448,8 +448,13 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 
 	if len(syncErrors) > 0 {
 		currentUsers := make([]*privatev1.UserReference, 0, len(actualUsers))
-		for _, ref := range actualUsers {
-			currentUsers = append(currentUsers, ref)
+		// Keep the order of the lists. A different order would be saved as a change, and start another attempt at once.
+		for _, ref := range slices.Concat(syncedUsers, desiredUsers) {
+			key := controllers.RefKeyStr(ref)
+			if user, ok := actualUsers[key]; ok {
+				currentUsers = append(currentUsers, user)
+				delete(actualUsers, key)
+			}
 		}
 		t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
 		t.membership.GetStatus().SetUsers(currentUsers)

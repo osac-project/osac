@@ -2624,6 +2624,38 @@ var _ = Describe("User List Change Handling", func() {
 		Expect(membership.GetStatus().GetState()).To(Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_READY))
 	})
 
+	It("should not change the order of the synced users when it keeps failing", func() {
+		membership := privatev1.ProjectMembership_builder{
+			Metadata: privatev1.Metadata_builder{Project: "project-id"}.Build(),
+			Spec: privatev1.ProjectMembershipSpec_builder{
+				Users: userRefs("new", "e", "d", "c", "b", "a"),
+				Role:  privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_VIEWER,
+			}.Build(),
+			Status: privatev1.ProjectMembershipStatus_builder{
+				State: privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_READY,
+				Users: userRefs("a", "b", "c", "d", "e"),
+			}.Build(),
+		}.Build()
+		mockIdpClient.EXPECT().
+			GetGroupIDByPath(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return("group-id", nil).
+			AnyTimes()
+		mockUsersClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(nil, status.Error(codes.Unavailable, "try later")).
+			AnyTimes()
+		project := privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{Name: "my-project", Tenant: "acme"}.Build(),
+		}.Build()
+
+		for range 20 {
+			task := &task{r: functionObj, membership: membership}
+			Expect(task.handleUserListChange(ctx, project)).To(Succeed())
+			Expect(task.retry).To(BeTrue())
+			Expect(membership.GetStatus().GetUsers()).To(HaveExactElements(userRefs("a", "b", "c", "d", "e")))
+		}
+	})
+
 	It("should set FAILED state when adding a user fails", func() {
 		project := privatev1.Project_builder{
 			Metadata: privatev1.Metadata_builder{

@@ -31,6 +31,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("Storage tier resolver", func() {
@@ -168,6 +169,36 @@ var _ = Describe("Storage tier resolver", func() {
 		Entry("no associations", `update storage_tiers set data['spec']['backends'] = '[]'`),
 		Entry("missing backend", `update storage_tiers set data['spec']['backends'] = '[{"backend_id":"missing"}]'`),
 		Entry("deleting tier", `update storage_tiers set finalizers = array['test']; update storage_tiers set deletion_timestamp = now()`),
+	)
+
+	DescribeTable("resolves only shared storage backends for a delegated volume create", func(backendTenant string) {
+		requestCtx, tx := begin()
+		_, err := tx.Exec(requestCtx, `insert into projects(id,name,tenant,project,data)
+			values ('project-id','blue','volume-tenant','','{}')`)
+		Expect(err).NotTo(HaveOccurred())
+		if backendTenant != "shared" {
+			_, err = tx.Exec(requestCtx, `insert into storage_backends (id,name,tenant,data)
+				values ('foreign','foreign',$1,'{"spec":{"provider":"vast"}}')`, backendTenant)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = tx.Exec(requestCtx, `update storage_tiers set data['spec']['backends'][0]['backend_id']='"foreign"' where id='tier'`)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		scoped, err := dao.WithWorkloadScope(requestCtx, "volume-tenant", []string{"project-id"}, publicv1.Volumes_Create_FullMethodName)
+		Expect(err).NotTo(HaveOccurred())
+		scoped, err = dao.ScopeMutation(scoped, "", "blue")
+		Expect(err).NotTo(HaveOccurred())
+		resolved, err := resolver(scoped, "tier")
+		if backendTenant != "shared" {
+			_, missing := errors.AsType[*dao.ErrNotFound](err)
+			Expect(missing).To(BeTrue(), "unexpected result: %v", err)
+			Expect(resolved).To(BeNil())
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved.Provider).To(Equal("vast"))
+	},
+		Entry("shared backend", "shared"),
+		Entry("foreign backend", "volume-tenant-2"),
 	)
 
 	It("preserves provider and protocol resolution", func() {

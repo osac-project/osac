@@ -60,6 +60,9 @@ operator:
 # --- Fulfillment Service ---
 service:
   variant: kind
+  delegation:
+    # The bundled realm maps the bootstrap group to a bare group name.
+    providerGroup: admins
   consoleProxy:
     disabled: false
   externalHostname: fulfillment-api.osac.svc.cluster.local

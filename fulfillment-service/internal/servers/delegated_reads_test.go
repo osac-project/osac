@@ -40,8 +40,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
@@ -49,6 +51,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
+	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	test "github.com/osac-project/osac/fulfillment-service/internal/testing"
@@ -116,7 +120,11 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
  ('blue-id','test-tenant','blue','','{}'),('red-id','test-tenant','red','','{}');
  insert into projects(id,tenant,name,project,data) values ('child-id','test-tenant','blue.child','blue','{}');
  insert into compute_instances(id,name,tenant,project,data) values
- ('blue-vm','blue-vm','test-tenant','blue','{}'),('red-vm','red-vm','test-tenant','red','{}'),
+ ('blue-vm','blue-vm','test-tenant','blue','{"spec":{
+			"template":{"id":"general.small"},"disk_image":{"id":"image"},"instance_type":{"id":"standard"},
+			"boot_disk":{"size_gib":20,"storage_tier":{"name":"standard"}},
+			"network_attachments":[{"subnet":{"id":"subnet"}}],
+			"run_strategy":"COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"}}'),('red-vm','red-vm','test-tenant','red','{}'),
  ('child-vm','child-vm','test-tenant','blue.child','{}'),('default-vm','default-vm','test-tenant','','{}'),
  ('other-vm','other-vm','system','','{}');`)
 		Expect(err).NotTo(HaveOccurred())
@@ -132,6 +140,35 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		provision(suiteTx, account, testTenant)
+		seedReadyDefaultNetworkingWithNAT(testTenant)
+		Expect(createTestBareMetalInstanceType(ctx, "default-type", bareMetalNetworkPort("eth0", "fabric"))).To(Succeed())
+		Expect(seedBareMetalCatalogItemTemplate(ctx, auth.SharedTenant, "", "metal-template", bareMetalInstanceTypeReference("default-type"))).To(Succeed())
+		Expect(seedClusterCatalogItemTemplate(ctx, auth.SharedTenant, "", "cluster-template")).To(Succeed())
+		createAvailableDiskImageInTenant("shared-image", "shared-image", auth.SharedTenant)
+		seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+			Id: "release", Metadata: privatev1.Metadata_builder{Name: "release", Tenant: auth.SharedTenant}.Build(),
+			Spec: privatev1.ClusterVersionSpec_builder{
+				Version: "4.18.0", Image: "example.org/release:4.18.0", Enabled: new(true),
+				State:     privatev1.ClusterVersionState_CLUSTER_VERSION_STATE_ACTIVE,
+				DiskImage: privatev1.DiskImageReference_builder{Id: "shared-image", Shared: true}.Build(),
+			}.Build(),
+		}.Build())
+		ensureFixtureTenant("other-tenant")
+		createAvailableDiskImageInTenant("private-image", "private-image", "other-tenant")
+		_, err = suiteTx.Exec(ctx, `insert into compute_instance_templates(id,name,tenant,data) values
+  ('general.small','general-small','shared','{"spec_defaults":{"instance_type":{"id":"standard"},"boot_disk":{"size_gib":10,"storage_tier":{"name":"standard"}},"run_strategy":"COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"}}');
+  insert into compute_instance_templates(id,name,tenant,data)
+  select 'bad-template','bad-template','shared',jsonb_set(data,'{spec_defaults,disk_image}','{"id":"private-image"}')
+  from compute_instance_templates where id='general.small';
+  insert into instance_types(id,name,tenant,data) values('standard','standard','shared','{"spec":{"vcpus":4,"memory_gib":16,"state":"INSTANCE_TYPE_STATE_ACTIVE"}}');
+  insert into storage_tiers(id,name,tenant,data) values('standard','standard','shared','{"status":{"state":"STORAGE_TIER_STATE_ACTIVE"}}');
+  insert into volumes(id,name,tenant,project,data) values
+    ('blue-item','blue-item','test-tenant','blue','{}'),('red-item','red-item','test-tenant','red','{}');
+  insert into clusters(id,name,tenant,project,data) values
+    ('blue-item','blue-item','test-tenant','blue','{}'),('red-item','red-item','test-tenant','red','{}');
+  insert into bare_metal_instances(id,name,tenant,project,data) values
+    ('blue-item','blue-item','test-tenant','blue','{}'),('red-item','red-item','test-tenant','red','{}')`)
+		Expect(err).NotTo(HaveOccurred())
 		// Only system Users are needed for the two providers. Use the live role
 		// evaluator for the ordinary setup login as well as the delegated path.
 		seedUser := func(sub, tenant, role string) {
@@ -153,7 +190,14 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
 
-		vm, err := NewComputeInstancesServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		ordinaryTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		// Like the deployed server, configure a user resolver. Delegated creators
+		// are account IDs and must never require a Users lookup.
+		resolver := auth.NewMockUserIDResolver(gomock.NewController(GinkgoT()))
+		workloadAttribution, err := auth.NewDefaultAttributionLogic().SetLogger(logger).SetUserIDResolver(resolver).Build()
+		Expect(err).NotTo(HaveOccurred())
+		vm, err := NewComputeInstancesServer().SetLogger(logger).SetAttributionLogic(workloadAttribution).SetTenancyLogic(ordinaryTenancy).Build()
 		Expect(err).NotTo(HaveOccurred())
 		cat, err := catalog.Build(protoregistry.GlobalFiles)
 		Expect(err).NotTo(HaveOccurred())
@@ -178,11 +222,38 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		DeferCleanup(publisher.Close)
 		capture, err := audit.NewInterceptor().SetPublisher(publisher).Build()
 		Expect(err).NotTo(HaveOccurred())
-		backend := &delegation.Backend{ProviderIssuer: issuer, ProviderGroup: group, HumanClientID: client, Roles: evaluator}
-		dedicated := grpc.NewServer(grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer, capture.OnBehalfUnaryServer, delegation.Transport(false, backend.Authorize)))
-		routes := delegation.Registrar{Delegated: dedicated}
+		refs, err := references.NewReferenceValidator().SetLogger(logger).SetExcludedReferencePaths([]string{
+			v1.ComputeInstances_Create_FullMethodName, v1.BareMetalInstances_Create_FullMethodName, v1.Clusters_Create_FullMethodName,
+		}, "object.spec.template", "object.spec.catalog_item").Build()
+		Expect(err).NotTo(HaveOccurred())
+		images, err := dao.NewGenericDAO[*privatev1.DiskImage]().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		references.RegisterDAOLookup(refs, "osac.public.v1.DiskImageReference", images)
+		types, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceType]().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		references.RegisterDAOLookup(refs, "osac.public.v1.BareMetalInstanceTypeReference", types)
+		versions, err := dao.NewGenericDAO[*privatev1.ClusterVersion]().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		references.RegisterDAOLookup(refs, "osac.public.v1.ClusterVersionReference", versions)
+		backend := &delegation.Backend{
+			ProviderIssuer: issuer, ProviderGroup: group, HumanClientID: client, Roles: evaluator,
+			Billing: NewBillingAvailabilityInterceptor(nil), References: refs.UnaryServer,
+		}
+		dedicated := grpc.NewServer(grpc.ChainUnaryInterceptor(tx.UnaryServer, verify.UnaryServer, capture.OnBehalfUnaryServer, delegation.Transport(true, backend.Authorize)))
+		routes := delegation.Registrar{Delegated: dedicated, Writes: true}
 		v1.RegisterComputeInstancesServer(routes, vm)
 		v1.RegisterSelfSubjectAccessReviewsServer(routes, backend)
+		volumes, err := NewVolumesServer().SetTierResolver(func(context.Context, string) (*TierResolution, error) {
+			return &TierResolution{Provider: "test", Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK}, nil
+		}).SetLogger(logger).SetAttributionLogic(workloadAttribution).SetTenancyLogic(ordinaryTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		v1.RegisterVolumesServer(routes, volumes)
+		clusters, err := NewClustersServer().SetLogger(logger).SetAttributionLogic(workloadAttribution).SetTenancyLogic(ordinaryTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		v1.RegisterClustersServer(routes, clusters)
+		metal, err := NewBareMetalInstancesServer().SetLogger(logger).SetAttributionLogic(workloadAttribution).SetTenancyLogic(ordinaryTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		v1.RegisterBareMetalInstancesServer(routes, metal)
 		dial := func(server *grpc.Server) *grpc.ClientConn {
 			l := bufconn.Listen(1 << 20)
 			serveDelegatedTestServer(server, l)
@@ -206,8 +277,6 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		p, q = delegatedLogin("first", group), delegatedLogin("second", group)
 
 		authorize, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
-		Expect(err).NotTo(HaveOccurred())
-		ordinaryTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
 		Expect(err).NotTo(HaveOccurred())
 		grantServer, err := NewRoleBindingsServer().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).SetPermissionCatalog(cat).SetAttributionLogic(attribution).Build()
 		Expect(err).NotTo(HaveOccurred())
@@ -561,6 +630,233 @@ var _ = Describe("Delegated VM access with PostgreSQL", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return response
 	}
+
+	checkWriteAudit := func(service string) {
+		GinkgoHelper()
+		persistAudit()
+		for _, verb := range []string{"Create", "Update", "Delete"} {
+			filter := `this.action == "/` + service + `/` + verb + `" && this.outcome == "OK"`
+			Expect(history(grantor, filter, 0, 0).GetTotal()).To(Equal(int32(1)))
+			Expect(history(login("local-auditor", group), filter, 0, 0).GetTotal()).To(Equal(int32(1)))
+		}
+	}
+
+	DescribeTable("enforces delegated workload CRUD and project isolation",
+		func(kind, role, spec string) {
+			helper, err := reflection.NewHelper().SetLogger(logger).SetConnection(conn).
+				AddPackage("osac.public.v1", 0).SetLockedEdits(true).Build()
+			Expect(err).NotTo(HaveOccurred())
+			api := helper.Lookup(kind)
+			Expect(api).NotTo(BeNil())
+			setup("first", "--role", "compute-instance-editor")
+			_, err = api.List(p, reflection.ListOptions{})
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+			obj := api.Instance()
+			Expect(protojson.Unmarshal([]byte(`{"metadata":{"name":"new-item","project":"blue"},"spec":`+spec+`}`), obj)).To(Succeed())
+			setup("first", "--role", role+"-viewer")
+			list, err := api.List(p, reflection.ListOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(list.Total).To(Equal(int32(1)))
+			Expect(list.Items).To(HaveLen(1))
+			Expect(api.GetId(list.Items[0])).To(Equal("blue-item"))
+			Expect(status.Code(api.Delete(p, "blue-item"))).To(Equal(codes.PermissionDenied))
+			_, err = api.Create(p, obj)
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+			setup("first", "--role", role+"-editor")
+			api.SetProject(obj, "red")
+			_, err = api.Create(p, obj)
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			api.SetProject(obj, "blue")
+			created, err := api.Create(p, obj)
+			Expect(err).NotTo(HaveOccurred())
+			id := api.GetId(created)
+			Expect(id).NotTo(BeEmpty())
+			list, err = api.List(p, reflection.ListOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(list.Total).To(Equal(int32(2)))
+			Expect(list.Items).To(HaveLen(2))
+			Expect([]string{api.GetId(list.Items[0]), api.GetId(list.Items[1])}).To(ConsistOf("blue-item", id))
+			_, err = api.Get(p, "red-item")
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+			Expect(status.Code(api.Delete(p, "red-item"))).To(Equal(codes.NotFound))
+
+			stored, err := api.Get(p, id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(api.GetTenant(stored)).To(Equal(testTenant))
+			Expect(api.GetProject(stored)).To(Equal("blue"))
+			edited := proto.Clone(stored)
+			labels := map[string]string{"env": "test"}
+			api.GetMetadata(edited).SetLabels(labels)
+			_, err = api.UpdateWithMask(p, stored, edited)
+			Expect(err).NotTo(HaveOccurred())
+			updated, err := api.Get(p, id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(api.GetMetadata(updated).GetLabels()).To(Equal(labels))
+			// The first update must hold the version lock even when version is zero.
+			_, err = api.UpdateWithMask(p, stored, edited)
+			Expect(status.Code(err)).To(Equal(codes.Aborted))
+			Expect(api.Delete(p, id)).To(Succeed())
+
+			checkWriteAudit(string(api.ServiceName()))
+		},
+		Entry("volumes", "Volume", "volume", `{"storage_tier":"standard","size_gib":1,"access_mode":"VOLUME_ACCESS_MODE_READ_WRITE_ONCE"}`),
+		Entry("bare metal instances", "BareMetalInstance", "bare-metal-instance", `{
+			"template":{"id":"metal-template","tenant":"shared"},
+			"disk_image":{"id":"shared-image","tenant":"shared"},"user_data_source":{"inline":"#cloud-config"}}`),
+		Entry("clusters", "Cluster", "cluster", `{
+			"template":{"id":"cluster-template","tenant":"shared"},"version":{"id":"release","tenant":"shared"},
+			"node_sets":{"workers":{"size":1,"bare_metal":{"instance_type":{"id":"default-type","tenant":"shared"}}}}}`),
+	)
+
+	It("rejects private cross-tenant images and permits shared images throughout VM CRUD", func() {
+		setup("first", "--role", "compute-instance-editor")
+		obj := &v1.ComputeInstance{}
+		Expect(protojson.Unmarshal([]byte(`{"metadata":{"name":"new-vm","project":"blue"},"spec":{"template":{"id":"general.small","tenant":"shared"},"disk_image":{"id":"private-image"}}}`), obj)).To(Succeed())
+		req := v1.ComputeInstancesCreateRequest_builder{Object: obj}.Build()
+		for _, ref := range []*v1.DiskImageReference{
+			v1.DiskImageReference_builder{Id: "private-image"}.Build(),
+			v1.DiskImageReference_builder{Name: "private-image", Tenant: "other-tenant"}.Build(),
+			v1.DiskImageReference_builder{Id: "private-image", Tenant: "shared"}.Build(),
+		} {
+			obj.GetSpec().SetDiskImage(ref)
+			_, err := compute.Create(p, req)
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "%v", err)
+			Expect(status.Convert(err).Message()).To(ContainSubstring("disk_image"))
+		}
+		// A template default bypasses the request interceptor. The scoped DAO
+		// must still deny a foreign image during handler-side resolution.
+		obj.GetSpec().ClearDiskImage()
+		obj.GetSpec().GetTemplate().SetId("bad-template")
+		_, err := compute.Create(p, req)
+		Expect(status.Code(err)).To(BeElementOf(codes.InvalidArgument, codes.NotFound), "%v", err)
+		Expect(status.Convert(err).Message()).To(ContainSubstring("image"))
+		obj.GetSpec().GetTemplate().SetId("general.small")
+		obj.GetSpec().SetDiskImage(v1.DiskImageReference_builder{Id: "shared-image", Tenant: "shared"}.Build())
+		obj.GetMetadata().SetTenant("other-tenant")
+		_, err = compute.Create(p, req)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		obj.GetMetadata().SetTenant("")
+		obj.GetMetadata().SetProject("red")
+		_, err = compute.Create(p, req)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		obj.GetMetadata().SetProject("blue")
+		created, err := compute.Create(p, req)
+		Expect(err).NotTo(HaveOccurred())
+		id := created.GetObject().GetId()
+		get, err := compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
+		Expect(get.GetObject().GetMetadata().GetCreator()).To(Equal(account))
+		Expect(get.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal("shared-image"))
+		labels := map[string]string{"env": "test"}
+		update, err := compute.Update(p, v1.ComputeInstancesUpdateRequest_builder{
+			Object:     v1.ComputeInstance_builder{Id: id, Metadata: v1.Metadata_builder{Labels: labels}.Build()}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(update.GetObject().GetMetadata().GetLabels()).To(Equal(labels))
+		_, err = compute.Delete(p, v1.ComputeInstancesDeleteRequest_builder{Id: "red-vm"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		_, err = compute.Delete(p, v1.ComputeInstancesDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		checkWriteAudit("osac.public.v1.ComputeInstances")
+	})
+
+	It("checks stored catalog power policy and rejects unsafe edits even for a VM editor", func() {
+		setup("first", "--role", "compute-instance-editor")
+		_, err := testPool.Exec(ctx, `insert into compute_instance_catalog_items(id,name,tenant,data) values
+			('locked-item','locked-item','shared','{"fields":{"run_strategy":{"locked":"COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"}}}');
+			insert into compute_instances(id,name,tenant,project,data)
+			select 'locked-vm','locked-vm',tenant,project,jsonb_set(data,'{spec,catalog_item}','{"id":"locked-item","tenant":"shared"}')
+			from compute_instances where id='blue-vm'`)
+		Expect(err).NotTo(HaveOccurred())
+		req := v1.ComputeInstancesUpdateRequest_builder{
+			Object: v1.ComputeInstance_builder{Id: "locked-vm", Spec: v1.ComputeInstanceSpec_builder{
+				RunStrategy: v1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+			}.Build()}.Build(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}},
+		}.Build()
+		_, err = compute.Update(p, req)
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition), "%v", err)
+		Expect(status.Convert(err).Message()).To(ContainSubstring("locked by"))
+		req.GetObject().SetId("blue-vm")
+		req.GetObject().GetSpec().SetDiskImage(v1.DiskImageReference_builder{Id: "foreign-image"}.Build())
+		_, err = compute.Update(p, req)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		req.GetObject().GetSpec().ClearDiskImage()
+		for _, paths := range [][]string{nil, {"*"}, {"spec"}, {"status.state"}, {"metadata.project"}} {
+			req.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
+			_, err = compute.Update(p, req)
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		}
+	})
+
+	It("scopes delegated power changes, honors revocation and audits both outcomes", func() {
+		setup("first", "--role", "compute-instance-viewer")
+		get, err := compute.Get(p, v1.ComputeInstancesGetRequest_builder{Id: "blue-vm"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		spec := &v1.ComputeInstanceSpec{}
+		spec.SetRunStrategy(v1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS)
+		object := v1.ComputeInstance_builder{Id: "blue-vm", Metadata: v1.Metadata_builder{Version: get.GetObject().GetMetadata().GetVersion()}.Build(), Spec: spec}.Build()
+		req := v1.ComputeInstancesUpdateRequest_builder{Object: object, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}}}.Build()
+		_, err = compute.Update(p, req)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		setup("first", "--role", "compute-instance-editor")
+		_, err = compute.Update(q, req)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		for _, id := range []string{"child-vm", "other-vm", "red-vm", "default-vm"} {
+			object.SetId(id)
+			_, err = compute.Update(p, req)
+			Expect(status.Code(err)).To(Equal(codes.NotFound), id)
+		}
+		object.SetId("blue-vm")
+		start, err := compute.Update(p, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(start.GetObject().GetSpec().GetRunStrategy()).To(Equal(spec.GetRunStrategy()))
+		_, err = compute.Update(p, req)
+		Expect(status.Code(err)).To(Equal(codes.Aborted))
+		object.GetMetadata().SetVersion(start.GetObject().GetMetadata().GetVersion())
+		spec.ClearRunStrategy()
+		spec.SetRestartRequestedAt(timestamppb.Now())
+		req.GetUpdateMask().Paths = []string{"spec.restart_requested_at"}
+		restart, err := compute.Update(p, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restart.GetObject().GetSpec().GetRestartRequestedAt()).NotTo(BeNil())
+		object.GetMetadata().SetVersion(restart.GetObject().GetMetadata().GetVersion())
+		spec.ClearRestartRequestedAt()
+		spec.SetRunStrategy(v1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED)
+		req.GetUpdateMask().Paths = []string{"spec.run_strategy"}
+		stop, err := compute.Update(p, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stop.GetObject().GetSpec().GetRunStrategy()).To(Equal(spec.GetRunStrategy()))
+		Expect(stop.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+		object.GetMetadata().SetVersion(stop.GetObject().GetMetadata().GetVersion())
+		page, err := bindings.List(grantor, v1.RoleBindingsListRequest_builder{Filter: new(`this.spec.role.name == "compute-instance-editor"`)}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetItems()).To(HaveLen(1))
+		_, err = bindings.Delete(grantor, v1.RoleBindingsDeleteRequest_builder{Id: page.GetItems()[0].GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = compute.Update(p, req)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		persistAudit()
+		const successful = `this.action == "/osac.public.v1.ComputeInstances/Update" && this.outcome == "OK"`
+		const denied = `this.action == "/osac.public.v1.ComputeInstances/Update" && this.outcome == "PermissionDenied"`
+		Expect(history(grantor, denied, 0, 0).GetTotal()).To(Equal(int32(3)))
+		Expect(history(login("local-auditor", group), denied, 0, 0).GetTotal()).To(Equal(int32(2)))
+		provider := history(grantor, successful, 0, 10)
+		Expect(provider.GetTotal()).To(Equal(int32(3)))
+		for _, row := range provider.GetItems() {
+			Expect(row.GetActor().GetOnBehalf().GetEffectiveAccountId()).To(Equal(account))
+			Expect(row.GetActor().GetOnBehalf().GetSubject()).To(Equal("first"))
+		}
+		local := history(login("local-auditor", group), successful, 0, 10)
+		Expect(local.GetTotal()).To(Equal(int32(3)))
+		for _, row := range local.GetItems() {
+			Expect(row.GetActor().GetCategory()).To(Equal("Cloud Provider Admin"))
+			Expect(row.GetActor().GetOnBehalf()).To(BeNil())
+		}
+	})
 
 	It("publishes one pair per call and filters only the caller's permitted view", func() {
 		_, viewerID := setupGrants()

@@ -66,22 +66,28 @@ func createFirstLoginIdentity(ctx context.Context, username string) string {
 	return keycloakID
 }
 
+func joinProviderAdminGroup(ctx context.Context, username, keycloakID string) string {
+	GinkgoHelper()
+	Expect(tool.ensureUserInOrg(ctx, username, auth.SystemTenant)).To(Succeed())
+	code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/group-by-path/admins", nil)
+	Expect(err).ToNot(HaveOccurred())
+	Expect(code).To(Equal(http.StatusOK))
+	var group struct{ ID string }
+	Expect(json.Unmarshal(body, &group)).To(Succeed())
+	Expect(group.ID).NotTo(BeEmpty())
+	membership := fmt.Sprintf("/users/%s/groups/%s", keycloakID, group.ID)
+	code, _, err = tool.KeycloakAdminRequest(ctx, http.MethodPut, membership, nil)
+	Expect(err).ToNot(HaveOccurred())
+	Expect(code).To(Equal(http.StatusNoContent))
+	return membership
+}
+
 var _ = Describe("Bootstrap cloud provider admin", Label("area:core"), func() {
 	It("provisions the binding on the first API request and revokes access after deletion", func(ctx context.Context) {
 		username := "jit-admin-" + uuid.New()
 		keycloakID := createFirstLoginIdentity(ctx, username)
 
-		Expect(tool.ensureUserInOrg(ctx, username, auth.SystemTenant)).To(Succeed())
-		code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/group-by-path/admins", nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(code).To(Equal(http.StatusOK))
-		var group struct{ ID string }
-		Expect(json.Unmarshal(body, &group)).To(Succeed())
-		Expect(group.ID).NotTo(BeEmpty())
-		membership := fmt.Sprintf("/users/%s/groups/%s", keycloakID, group.ID)
-		code, _, err = tool.KeycloakAdminRequest(ctx, http.MethodPut, membership, nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(code).To(Equal(http.StatusNoContent))
+		membership := joinProviderAdminGroup(ctx, username, keycloakID)
 
 		adminConn := tool.InternalView().AdminConn()
 		otherTenantID := createTenant(ctx, privatev1.NewTenantsClient(adminConn), "jit-admin-"+uuid.New())
@@ -152,7 +158,7 @@ var _ = Describe("Bootstrap cloud provider admin", Label("area:core"), func() {
 			g.Expect(response.GetObject().GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
 		}, time.Minute, time.Second).Should(Succeed())
 
-		code, _, err = tool.KeycloakAdminRequest(ctx, http.MethodDelete, membership, nil)
+		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodDelete, membership, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(code).To(Equal(http.StatusNoContent))
 		Expect(callWithFreshToken()).To(Succeed())

@@ -518,6 +518,8 @@ var _ = Describe("Production request transaction boundary", func() {
 			if err != nil {
 				return struct{}{}, err
 			}
+			// The other tenant's items cannot be priced. A lookup that ignores the
+			// requested tenant then fails with InvalidArgument, not the billing-account error.
 			for _, tenant := range []string{foreignTenant, tenantID} {
 				computeTemplateID := uuid.NewString()
 				_, err = computeTemplates.Create().SetObject(privatev1.ComputeInstanceTemplate_builder{
@@ -530,16 +532,20 @@ var _ = Describe("Production request transaction boundary", func() {
 				if err != nil {
 					return struct{}{}, err
 				}
+				computeFields := privatev1.ComputeInstanceCatalogItemFields_builder{}.Build()
+				if tenant == tenantID {
+					computeFields = privatev1.ComputeInstanceCatalogItemFields_builder{
+						InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+							Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+						}.Build(),
+					}.Build()
+				}
 				_, err = computeItems.Create().SetObject(privatev1.ComputeInstanceCatalogItem_builder{
 					Id:        uuid.NewString(),
 					Metadata:  privatev1.Metadata_builder{Name: catalogName, Tenant: tenant}.Build(),
 					Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: computeTemplateID}.Build(),
 					Published: true,
-					Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
-						InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
-							Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
-						}.Build(),
-					}.Build(),
+					Fields:    computeFields,
 				}.Build()).Do(c)
 				if err != nil {
 					return struct{}{}, err
@@ -556,23 +562,30 @@ var _ = Describe("Production request transaction boundary", func() {
 				if err != nil {
 					return struct{}{}, err
 				}
-				lockedNodeSets := privatev1.ClusterNodeSetMap_builder{
-					Items: map[string]*privatev1.ClusterCatalogNodeSet{
-						"workers": privatev1.ClusterCatalogNodeSet_builder{
-							Size: 2,
-							VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
-								InstanceType: privatev1.InstanceTypeReference_builder{Name: "worker"}.Build(),
-							}.Build(),
-						}.Build(),
-					},
+				nodeSets := privatev1.ClusterNodeSetMapPolicy_builder{
+					Editable: privatev1.EditableClusterNodeSetMap_builder{}.Build(),
 				}.Build()
+				if tenant == tenantID {
+					nodeSets = privatev1.ClusterNodeSetMapPolicy_builder{
+						Locked: privatev1.ClusterNodeSetMap_builder{
+							Items: map[string]*privatev1.ClusterCatalogNodeSet{
+								"workers": privatev1.ClusterCatalogNodeSet_builder{
+									Size: 2,
+									VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+										InstanceType: privatev1.InstanceTypeReference_builder{Name: "worker"}.Build(),
+									}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build()
+				}
 				_, err = clusterItems.Create().SetObject(privatev1.ClusterCatalogItem_builder{
 					Id:        uuid.NewString(),
 					Metadata:  privatev1.Metadata_builder{Name: catalogName, Tenant: tenant}.Build(),
 					Template:  privatev1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
 					Published: true,
 					Fields: privatev1.ClusterCatalogItemFields_builder{
-						NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{Locked: lockedNodeSets}.Build(),
+						NodeSets: nodeSets,
 					}.Build(),
 				}.Build()).Do(c)
 				if err != nil {

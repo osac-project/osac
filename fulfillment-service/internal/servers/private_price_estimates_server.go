@@ -49,6 +49,7 @@ type PrivatePriceEstimatesServerBuilder struct {
 // PrivatePriceEstimatesServer evaluates selected catalog configurations using fresh provider data.
 type PrivatePriceEstimatesServer struct {
 	privatev1.UnimplementedPriceEstimatesServer
+	logger                 *slog.Logger
 	provider               *billing.Provider
 	tenancyLogic           auth.TenancyLogic
 	computeCatalogItems    *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
@@ -165,7 +166,7 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 		return nil, err
 	}
 	return &PrivatePriceEstimatesServer{
-		provider: b.provider, tenancyLogic: b.tenancyLogic, computeCatalogItems: computeItems,
+		logger: b.logger, provider: b.provider, tenancyLogic: b.tenancyLogic, computeCatalogItems: computeItems,
 		computeTemplates: computeTemplates, instanceTypes: instanceTypes, diskImages: diskImages,
 		storageTiers: storageTiers, bareMetalInstanceTypes: bareMetalTypes,
 		clusterCatalogItems: clusterItems, attribution: attribution,
@@ -223,6 +224,7 @@ func (s *PrivatePriceEstimatesServer) Create(ctx context.Context,
 
 	account, ineligible, err := s.connectedBillingAccount(ctx, tenantID)
 	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve tenant billing account", "tenant_id", tenantID, "error", err)
 		return nil, status.Error(codes.Internal, "failed to resolve tenant billing account")
 	}
 	if ineligible != nil {
@@ -291,6 +293,7 @@ func (s *PrivatePriceEstimatesServer) ensureProjectVisible(ctx context.Context, 
 	}
 	visibility, err := s.tenancyLogic.DetermineVisibility(ctx)
 	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to verify project authorization", "tenant_id", tenantID, "error", err)
 		return status.Error(codes.Internal, "failed to verify project authorization")
 	}
 	if !visibility.IsProjectVisible(tenantID, project) {
@@ -586,6 +589,12 @@ func resolvePricedReference[O referenceResource](
 ) error {
 	if reference == nil || reference.GetName() != "" || reference.GetId() == "" {
 		return nil
+	}
+	// An explicit tenant selects the lookup scope. Only the estimate tenant and the shared
+	// tenant are part of this quote; another tenant would be read and then priced under tenant_id.
+	if full, ok := reference.(fullResourceReference); ok && full.GetTenant() != "" &&
+		full.GetTenant() != owner.GetTenant() && full.GetTenant() != auth.SharedTenant {
+		return status.Error(codes.InvalidArgument, "reference tenant must be the estimate tenant or the shared tenant")
 	}
 	_, err := resolveAndCanonicalizeReference(ctx, resources, owner, reference, kind, codes.NotFound)
 	return err

@@ -428,6 +428,32 @@ var _ = Describe("Resolver", func() {
 		Expect(fake.Count("GetServiceRateCard")).To(Equal(2))
 	})
 
+	It("keeps an unresolved currency when another service resolves one", func() {
+		scenario := baseScenario()
+		scenario.Services = append(scenario.Services, billingfake.ServiceSpec{
+			ID: "svc-2", Name: "cluster", Attributes: []billing.PriceableAttribute{{ID: "dim-2", Name: "node_count"}},
+			Rates: map[string]billingfake.RateCardSpec{},
+		})
+		fake := billingfake.New(scenario)
+		result, err := pricing.NewResolver(fake).Resolve(ctx, pricing.Request{
+			Account: billing.NewAccountRef("acct-1"),
+			Components: []pricing.ComponentRequest{
+				baseComponent(),
+				{Service: "cluster", Dimension: "node_count", Values: map[string]string{"node_count": "3"}},
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.Aggregate).To(Equal(pricing.AggregateUnavailable))
+		Expect(result.Currency).To(BeEmpty())
+		Expect(result.Components).To(HaveLen(2))
+		for _, component := range result.Components {
+			Expect(component.State).To(Equal(pricing.StateUnavailable))
+			Expect(component.Reason).To(Equal(pricing.ReasonCurrencyUnresolved))
+			Expect(component.PerSecond.IsZero()).To(BeTrue())
+		}
+		Expect(fake.Count("GetServiceRateCard")).To(BeZero())
+	})
+
 	It("reports an unresolved currency when a service has no current rate cards", func() {
 		scenario := baseScenario()
 		scenario.Services[0].Rates = map[string]billingfake.RateCardSpec{}

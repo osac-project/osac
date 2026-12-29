@@ -15,7 +15,6 @@ package servers
 
 import (
 	"context"
-	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -210,7 +209,7 @@ func createEstimateClusterCatalogItem(
 		_, err = templates.Create().SetObject(privatev1.ClusterTemplate_builder{
 			Id: templateID,
 			Metadata: privatev1.Metadata_builder{
-				Name: fmt.Sprintf("estimate-template-%s", uuid.New())[:32], Tenant: tenant,
+				Name: "estimate-template-" + uuid.New()[24:], Tenant: tenant,
 			}.Build(),
 			Title: "Price estimate test template",
 		}.Build()).Do(seedCtx)
@@ -225,7 +224,7 @@ func createEstimateClusterCatalogItem(
 			return err
 		}
 		created, err := items.Create().SetObject(privatev1.ClusterCatalogItem_builder{
-			Metadata:  privatev1.Metadata_builder{Name: fmt.Sprintf("estimate-cluster-%s", uuid.New())[:32], Tenant: tenant}.Build(),
+			Metadata:  privatev1.Metadata_builder{Name: "estimate-cluster-" + uuid.New()[24:], Tenant: tenant}.Build(),
 			Template:  privatev1.ClusterTemplateReference_builder{Id: templateID}.Build(),
 			Published: true,
 			Fields:    fields,
@@ -665,6 +664,64 @@ var _ = Describe("Private PriceEstimates server", func() {
 		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+	})
+
+	It("resolves an ID-only instance type when its tenant is the shared tenant", func() {
+		typeID := uuid.New()
+		createEstimateInstanceType(auth.SharedTenant, typeID, "shared-small")
+		item := createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
+			}.Build(),
+		}.Build())
+		scenario := estimateInstanceTypeScenario()
+		scenario.Services[0].Rates["USD"] = billingfake.RateCardSpec{Rows: append(scenario.Services[0].Rates["USD"].Rows,
+			billing.RateRow{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000007",
+				AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "shared-small"}}})}
+		fake = billingfake.New(scenario)
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(estimateTenant, "shared-explicit-type-estimate")
+
+		request := privatePriceEstimateRequest(estimateTenant, "", item)
+		request.GetConfiguration().GetComputeInstance().SetInstanceType(
+			privatev1.InstanceTypeReference_builder{Id: typeID, Tenant: auth.SharedTenant}.Build())
+		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("shared-small"))
+		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000007"))
+	})
+
+	It("rejects an ID-only instance type that selects another tenant before contacting the provider", func() {
+		otherTenant := "estimate-foreign-" + uuid.New()
+		Expect(ensurePriceEstimateTenant(otherTenant)).To(Succeed())
+		typeID := uuid.New()
+		createEstimateInstanceType(otherTenant, typeID, "foreign-small")
+		item := createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
+			}.Build(),
+		}.Build())
+		scenario := estimateInstanceTypeScenario()
+		scenario.Services[0].Rates["USD"] = billingfake.RateCardSpec{Rows: append(scenario.Services[0].Rates["USD"].Rows,
+			billing.RateRow{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000009",
+				AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "foreign-small"}}})}
+		fake = billingfake.New(scenario)
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(estimateTenant, "foreign-type-estimate")
+
+		request := privatePriceEstimateRequest(estimateTenant, "", item)
+		request.GetConfiguration().GetComputeInstance().SetInstanceType(
+			privatev1.InstanceTypeReference_builder{Id: typeID, Tenant: otherTenant}.Build())
+		admin := auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm), &auth.Subject{
+			User: "estimate-admin", Tenant: estimateTenant, Tenants: auth.AllTenants,
+		})
+		response, err := billingRPC(admin, server.Create, request)
+		Expect(response).To(BeNil())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(Equal(
+			"reference tenant must be the estimate tenant or the shared tenant"))
+		Expect(fake.Calls()).To(BeEmpty())
 	})
 
 	It("prices boot disk and additional disk size with image and tier as match conditions", func() {

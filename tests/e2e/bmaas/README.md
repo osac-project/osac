@@ -84,6 +84,26 @@ tests:
 - The `inventory_hosts` session fixture only asserts that at least one host
   is available.
 
+### Hosts for the inventory exhaustion test
+
+`test_baremetal_instance_inventory_exhausted` uses up every host it can get, so
+by default nothing else can run beside it. Label one or more hosts for it and
+set `OSAC_BMI_EXHAUSTION_HOST_LABEL` to that label, for example
+`osac.openshift.io/host-type=exhaustion`:
+
+- The test uses only those hosts. The other tests use the hosts of the default
+  type, which must not carry the label.
+- The suites may then run in parallel, except the tests marked `runs_alone`.
+  Use at most as many workers as there are other hosts: a BareMetalInstance
+  without a free host fails at once.
+- `OSAC_BMI_NETWORK_INTERFACE` must be set, as for the shared instance type.
+- This is meant for the metal3 backend; it is untested with NetBox.
+
+```bash
+uv run pytest tests/e2e/bmaas/ -m "(sanity or regression) and not runs_alone" -n 4 --dist load
+uv run pytest tests/e2e/bmaas/ -m runs_alone -n 0
+```
+
 ### Host selector
 
 The auto-created instance type's host selector is backend-dependent:
@@ -122,4 +142,5 @@ prerequisites; run it only in a matching environment.
 
 Architecture cases require an amd64 instance type and matching inventory.
 The shared image declares AMD64 and ARM64; rejection cases use an ARM64-only
-image. Run regression serially against isolated Metal3 inventory.
+image. Run regression serially against isolated Metal3 inventory, or in
+parallel as described in "Hosts for the inventory exhaustion test".

@@ -56,7 +56,6 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
   placeholder?: string;
   loadingPlaceholder?: string;
   autoSelectSingleOption?: boolean;
-  isClearable?: boolean;
   loadErrorTitle?: string;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -99,7 +98,6 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   placeholder = '',
   loadingPlaceholder = 'Loading...',
   autoSelectSingleOption = false,
-  isClearable = true,
   loadErrorTitle,
   emptyTitle,
   emptyDescription,
@@ -159,7 +157,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
     isDisabled || isLoading || listIsPlaceholder || listFailed || (listEmpty && !createOption);
   const effectivePlaceholder = isLoading || listIsPlaceholder ? loadingPlaceholder : placeholder;
   const validated = error ? 'error' : 'default';
-  const toggleClassName = isClearable ? undefined : 'osac-non-clearable-select';
+  const toggleClassName = autoSelectSingleOption ? 'osac-non-clearable-select' : undefined;
 
   // Formik's validateForm validates the last-render values snapshot. Calling
   // it directly after setValue can race React's commit and validate the
@@ -295,11 +293,11 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
             applySelection(item);
           }}
           onClearSelection={
-            isClearable
-              ? () => {
+            autoSelectSingleOption
+              ? undefined
+              : () => {
                   void helpers.setValue({ id: '', name: '' }, true);
                 }
-              : undefined
           }
           toggleProps={{
             id: fieldId,

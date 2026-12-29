@@ -152,6 +152,9 @@ describe('ResourceSelectField', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox')).toHaveValue('Only tenant');
     });
+    expect(screen.getByLabelText(/^Tenant/).closest('.pf-v6-c-menu-toggle')).toHaveClass(
+      'osac-non-clearable-select',
+    );
   });
 
   it('does not auto-select the only resource when it is disabled', async () => {

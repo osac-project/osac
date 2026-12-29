@@ -37,7 +37,6 @@ const SubnetField = ({
       }
       isDisabled={isDisabled || !virtualNetworkId}
       autoSelectSingleOption
-      isClearable={false}
       isRequired={isRequired}
       getOptionDescription={getSubnetCidr}
       placeholder={t('Select subnet')}

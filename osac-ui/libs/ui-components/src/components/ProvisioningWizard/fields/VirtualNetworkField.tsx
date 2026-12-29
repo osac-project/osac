@@ -36,7 +36,6 @@ const VirtualNetworkField = ({
       service={VirtualNetworks}
       request={{ filter: virtualNetworkReadyListFilterForProject(project) }}
       autoSelectSingleOption
-      isClearable={false}
       isRequired={isRequired}
       createOption={
         onCreate ? { label: t('Create virtual network'), onSelect: onCreate } : undefined

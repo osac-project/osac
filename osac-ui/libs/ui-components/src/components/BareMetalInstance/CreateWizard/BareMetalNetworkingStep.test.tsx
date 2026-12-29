@@ -17,7 +17,6 @@ import { BareMetalNetworkingStep } from './BareMetalNetworkingStep';
 import { createEmptyBareMetalInstanceValues, getBareMetalInstanceInitialValues } from './fields';
 import {
   expectResourceSelectDisabled,
-  expectResourceSelectEnabled,
   getResourceSelectCombobox,
 } from '../../../test-utils/resourceSelect';
 import { renderWithProviders } from '../../../test-utils/TestProviders';

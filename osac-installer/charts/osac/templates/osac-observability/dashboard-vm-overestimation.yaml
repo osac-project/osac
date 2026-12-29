@@ -1,0 +1,588 @@
+{{- if and .Values.observability.dashboards.enabled .Values.observability.dashboards.acmMimics }}
+apiVersion: perses.dev/v1alpha1
+kind: PersesDashboard
+metadata:
+  name: osac-vm-overestimation
+  namespace: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  display:
+    name: ACM Right-Sizing OpenShift Virtualization VM Overestimation
+  variables:
+  - kind: ListVariable
+    spec:
+      display:
+        name: Cluster
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: cluster
+          matchers:
+          - '{__name__=~"acm_rs_vm:namespace:(cpu_request|cpu_usage|memory_request|memory_usage)"}'
+      name: cluster
+  - kind: ListVariable
+    spec:
+      display:
+        name: CPU Profile
+      defaultValue: Max OverAll
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: profile
+          matchers:
+          - acm_rs_vm:namespace:cpu_usage{cluster="$cluster"}
+      name: cpu_profile
+  - kind: ListVariable
+    spec:
+      display:
+        name: Memory Profile
+      defaultValue: Max OverAll
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: profile
+          matchers:
+          - acm_rs_vm:namespace:memory_usage{cluster="$cluster"}
+      name: memory_profile
+  - kind: ListVariable
+    spec:
+      display:
+        name: Aggregation
+      defaultValue: 5d
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: StaticListVariable
+        spec:
+          values:
+          - 1d
+          - 2d
+          - 5d
+          - 10d
+          - 15d
+          - 30d
+          - 60d
+          - 90d
+      name: days
+  - kind: ListVariable
+    spec:
+      display:
+        name: Namespace
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: namespace
+          matchers:
+          - acm_rs_vm:namespace:cpu_usage{cluster="$cluster",profile="$cpu_profile"}
+      name: namespace
+  - kind: ListVariable
+    spec:
+      display:
+        name: VM
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: name
+          matchers:
+          - acm_rs_vm:namespace:cpu_usage{cluster="$cluster",profile="$cpu_profile",namespace="$namespace"}
+      name: vm
+  - kind: ListVariable
+    spec:
+      display:
+        name: Tenant
+      defaultValue: $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: osac_tenant
+          matchers:
+          - osac_vm_owner_info{}
+      name: osac_tenant
+  - kind: ListVariable
+    spec:
+      display:
+        name: Project
+      defaultValue: $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: osac_project
+          matchers:
+          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+      name: osac_project
+  panels:
+    '0_0':
+      kind: Panel
+      spec:
+        display:
+          name: Back to Main Dashboard
+          description: Back to Main Dashboard
+        plugin:
+          kind: Markdown
+          spec:
+            text: '[Back to Main Dashboard](/monitoring/v2/dashboards/view?dashboard=acm-rightsizing-openshift-virtualization&project=osac-observability&var-cluster=$cluster&var-namespace=$namespace&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range)'
+        links:
+        - name: Back to Main Dashboard
+          url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-openshift-virtualization&project=osac-observability&var-cluster=$cluster&var-namespace=$namespace&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+          tooltip: Back to Main Dashboard
+    '1_0':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Overestimation
+          description: 'Overestimated CPU Cores for the selected VM.
+
+            - CPU cores you can save that are not being utilized.
+
+            - A negative value indicates underestimation.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#1A7311'
+              - value: 0
+                color: '#E02F44'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: 'max by (cluster, profile, namespace, name)(floor(max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])-
+
+                  max_over_time(acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]))) +on(name, namespace) group_left(osac_tenant,
+                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)")))'
+    '1_1':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Usage
+          description: 'Actual CPU cores consumed by the selected VM over the aggregation period.
+
+            Based on max_over_time of the CPU usage metric.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#808080'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]))
+                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))
+    '1_2':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Request
+          description: 'CPU cores requested (allocated) for the selected VM.
+
+            This is the resource request configured for the VM.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#808080'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]))
+                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))
+    '1_3':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Utilization
+          description: 'CPU utilization ratio for the selected VM.
+
+            Calculated as CPU Usage / CPU Request.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: percent-decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#808080'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:]) /
+                  max_over_time(acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)")))
+    '1_4':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Utilization(%) VM Name (Namespace)
+          description: 'CPU Utilization percentage over time for the selected VM.
+
+            Shows the ratio of actual CPU usage to CPU request as a time series.'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: bottom
+              mode: list
+            yAxis:
+              format:
+                unit: percent-decimal
+                decimalPlaces: 2
+            visual:
+              display: line
+              lineWidth: 1.25
+              areaOpacity: 0.4
+              pointRadius: 2.75
+              connectNulls: true
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: "(\n  acm_rs_vm:namespace:cpu_usage{cluster=\"$cluster\", profile=\"$cpu_profile\", namespace=~\"$namespace\", name=~\"$vm\"}\n  / \n  acm_rs_vm:namespace:cpu_request{cluster=\"$cluster\"\
+                  , profile=\"$cpu_profile\", namespace=~\"$namespace\", name=~\"$vm\"}\n)"
+                seriesNameFormat: '{{`{{name}}`}} ({{`{{namespace}}`}})'
+    '2_0':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Overestimation
+          description: 'Overestimated Memory for the selected VM.
+
+            - Memory you can save that is not being utilized.
+
+            - A negative value indicates underestimation.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: bytes
+            thresholds:
+              steps:
+              - value: 0
+                color: '#FF780A'
+              - value: 0
+                color: '#E02F44'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: 'max by (cluster, profile, namespace, name)((floor((max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/
+                  1073741824) -
+
+                  (max_over_time(acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/ 1073741824))) * 1073741824) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))'
+    '2_1':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Usage
+          description: 'Actual memory consumed by the selected VM over the aggregation period.
+
+            Based on max_over_time of the memory usage metric.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: bytes
+            thresholds:
+              steps:
+              - value: 0
+                color: '#808080'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: max by (cluster, profile, namespace, name)((max_over_time(acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/
+                  1073741824) * 1073741824) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+    '2_2':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Request
+          description: 'Memory requested (allocated) for the selected VM.
+
+            This is the resource request configured for the VM.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: bytes
+            thresholds:
+              steps:
+              - value: 0
+                color: '#808080'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: max by (cluster, profile, namespace, name)((max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])/
+                  1073741824) * 1073741824) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+    '2_3':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Utilization
+          description: 'Memory utilization ratio for the selected VM.
+
+            Calculated as Memory Usage / Memory Request.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: percent-decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#808080'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: max by (cluster, profile, namespace, name)(max_over_time(acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])
+                  / max_over_time(acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace", name=~"$vm"}[$days:])) +on(name, namespace) group_left(osac_tenant,
+                  osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)")))
+    '2_4':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Utilization(%) - VM Name (Namespace)
+          description: 'Memory Utilization percentage over time for the selected VM.
+
+            Shows the ratio of actual memory usage to memory request as a time series.'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: bottom
+              mode: list
+            yAxis:
+              format:
+                unit: percent-decimal
+                decimalPlaces: 2
+            visual:
+              display: line
+              lineWidth: 1.25
+              areaOpacity: 0.4
+              pointRadius: 2.75
+              connectNulls: true
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: "(\n  acm_rs_vm:namespace:memory_usage{cluster=\"$cluster\", profile=\"$memory_profile\", namespace=~\"$namespace\", name=~\"$vm\"}\n  / \n  acm_rs_vm:namespace:memory_request{cluster=\"\
+                  $cluster\", profile=\"$memory_profile\", namespace=~\"$namespace\", name=~\"$vm\"}\n)"
+                seriesNameFormat: '{{`{{name}}`}} ({{`{{namespace}}`}})'
+  layouts:
+  - kind: Grid
+    spec:
+      display:
+        title: ''
+        collapse:
+          open: true
+      items:
+      - x: 17
+        y: 0
+        width: 7
+        height: 2
+        content:
+          $ref: '#/spec/panels/0_0'
+  - kind: Grid
+    spec:
+      display:
+        title: CPU
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/1_0'
+      - x: 0
+        y: 4
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/1_1'
+      - x: 0
+        y: 8
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/1_2'
+      - x: 0
+        y: 12
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/1_3'
+      - x: 6
+        y: 0
+        width: 18
+        height: 16
+        content:
+          $ref: '#/spec/panels/1_4'
+  - kind: Grid
+    spec:
+      display:
+        title: Memory
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/2_0'
+      - x: 0
+        y: 4
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/2_1'
+      - x: 0
+        y: 8
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/2_2'
+      - x: 0
+        y: 12
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/2_3'
+      - x: 6
+        y: 0
+        width: 18
+        height: 16
+        content:
+          $ref: '#/spec/panels/2_4'
+  duration: 1w
+{{- end }}

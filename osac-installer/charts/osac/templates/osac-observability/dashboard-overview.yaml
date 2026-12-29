@@ -1,0 +1,143 @@
+{{- if .Values.observability.dashboards.enabled }}
+apiVersion: perses.dev/v1alpha2
+kind: PersesDashboard
+metadata:
+  name: osac-platform-overview
+  namespace: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  config:
+    display:
+      name: OSAC platform overview
+    duration: 1h
+    refreshInterval: 1m
+    variables:
+      - kind: ListVariable
+        spec:
+          name: stale_seconds
+          allowAllValue: false
+          allowMultiple: false
+          defaultValue: "30"
+          display:
+            name: Stale after (seconds)
+            hidden: false
+          plugin:
+            kind: StaticListVariable
+            spec:
+              values: ["30", "60", "300", "900"]
+    panels:
+      control-plane-health:
+        kind: Panel
+        spec:
+          display:
+            name: Control-plane health
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: sum by (job) (rate(grpc_server_handled_total{visibility="platform"}[5m]))
+      node-capacity:
+        kind: Panel
+        spec:
+          display:
+            name: Node and hypervisor capacity
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: sum by (node) (instance:node_cpu_utilisation:rate5m)
+      cluster-health:
+        kind: Panel
+        spec:
+          display:
+            name: Cluster control-plane health
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: sum by (cluster) (up{job=~"kube-apiserver|control-plane"})
+      collection-health:
+        kind: Panel
+        spec:
+          display:
+            name: Collection health (clusters older than $stale_seconds are stale)
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: time() - max by (cluster, job) (timestamp(up)) > $stale_seconds
+      tenants:
+        kind: Panel
+        spec:
+          display:
+            name: Tenants
+          plugin:
+            kind: Table
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: count by (osac_tenant, osac_project) (kubevirt_vm_info{osac_tenant!=""})
+    layouts:
+      - kind: Grid
+        spec:
+          display:
+            title: Platform
+            collapse:
+              open: true
+          items:
+            - x: 0
+              y: 0
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/control-plane-health"
+            - x: 12
+              y: 0
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/node-capacity"
+            - x: 0
+              y: 6
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/cluster-health"
+            - x: 12
+              y: 6
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/collection-health"
+            - x: 0
+              y: 12
+              width: 24
+              height: 6
+              content:
+                $ref: "#/spec/panels/tenants"
+{{- end }}

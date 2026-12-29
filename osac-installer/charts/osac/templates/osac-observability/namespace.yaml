@@ -1,0 +1,19 @@
+{{/*
+Cloud Provider Admin dashboards (OSAC-6984). All resources render only when
+observability.dashboards.enabled is true. The dashboards read the OSAC-6980
+metrics pipeline: the thanos-query-admin Route and the Thanos store must exist
+in the observability namespace before the panels show data.
+*/}}
+
+{{- define "osac.dashboardsNamespace" -}}
+{{- .Values.observability.dashboards.namespace | default "osac-observability" }}
+{{- end }}
+
+{{- if .Values.observability.dashboards.enabled }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+{{- end }}

@@ -1,0 +1,1004 @@
+{{- if and .Values.observability.dashboards.enabled .Values.observability.dashboards.acmMimics }}
+apiVersion: perses.dev/v1alpha1
+kind: PersesDashboard
+metadata:
+  name: osac-vm-rightsizing
+  namespace: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  display:
+    name: ACM Right-Sizing OpenShift Virtualization
+  variables:
+  - kind: ListVariable
+    spec:
+      display:
+        name: Cluster
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: cluster
+          matchers:
+          - acm_rs_vm:namespace:cpu_request{}
+      name: cluster
+  - kind: ListVariable
+    spec:
+      display:
+        name: CPU Profile
+      defaultValue: Max OverAll
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: profile
+          matchers:
+          - acm_rs_vm:namespace:cpu_usage{cluster="$cluster"}
+      name: cpu_profile
+  - kind: ListVariable
+    spec:
+      display:
+        name: Memory Profile
+      defaultValue: Max OverAll
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: profile
+          matchers:
+          - acm_rs_vm:namespace:memory_usage{cluster="$cluster"}
+      name: memory_profile
+  - kind: ListVariable
+    spec:
+      display:
+        name: Aggregation
+      defaultValue: 5d
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: StaticListVariable
+        spec:
+          values:
+          - 1d
+          - 2d
+          - 5d
+          - 10d
+          - 15d
+          - 30d
+          - 60d
+          - 90d
+      name: days
+  - kind: ListVariable
+    spec:
+      display:
+        name: Namespace
+      defaultValue: $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: namespace
+          matchers:
+          - acm_rs_vm:namespace:cpu_usage{cluster="$cluster",profile="$cpu_profile"}
+      name: namespace
+  - kind: ListVariable
+    spec:
+      display:
+        name: Tenant
+      defaultValue: $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: osac_tenant
+          matchers:
+          - osac_vm_owner_info{}
+      name: osac_tenant
+  - kind: ListVariable
+    spec:
+      display:
+        name: Project
+      defaultValue: $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: osac_project
+          matchers:
+          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+      name: osac_project
+  panels:
+    '0_0':
+      kind: Panel
+      spec:
+        display:
+          name: Total CPU Overestimation
+          description: 'Total number of overestimated CPU cores across all VMs in the selected namespace(s).
+
+            Represents the total CPU cores that can be reclaimed.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#1A7311'
+              - value: 0
+                color: '#E02F44'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: 'sum(
+
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())-
+
+                  max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())) > 0)
+
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))
+
+                  )'
+    '0_1':
+      kind: Panel
+      spec:
+        display:
+          name: Total CPU Underestimation
+          description: 'Total number of underestimated CPU cores across all VMs in the selected namespace(s).
+
+            Represents the total additional CPU cores needed.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: decimal
+            thresholds:
+              steps:
+              - value: 0
+                color: '#535353'
+              - value: 0
+                color: '#E0B400'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: 'sum(
+
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())-
+
+                  max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:] @ end())) < 0) * (-1)
+
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))
+
+                  )'
+    '0_2':
+      kind: Panel
+      spec:
+        display:
+          name: Total Memory Overestimation
+          description: 'Total overestimated memory across all VMs in the selected namespace(s).
+
+            Represents the total memory that can be reclaimed.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: bytes
+              decimalPlaces: 2
+            thresholds:
+              steps:
+              - value: 0
+                color: '#1A7311'
+              - value: 0
+                color: '#E02F44'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: '(sum(
+
+                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824)-
+
+                  (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824))
+                  > 0)
+
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))
+
+                  )) * 1073741824'
+    '0_3':
+      kind: Panel
+      spec:
+        display:
+          name: Total Memory Underestimation
+          description: 'Total underestimated memory across all VMs in the selected namespace(s).
+
+            Represents the total additional memory needed.'
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            format:
+              unit: bytes
+              decimalPlaces: 2
+            thresholds:
+              steps:
+              - value: 0
+                color: '#1A7311'
+              - value: 0
+                color: '#E0B400'
+            valueFontSize: 40
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: '(sum(
+
+                  (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824)-
+
+                  (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:] @ end()) / 1073741824))
+                  < 0) * (-1)
+
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} @ end() > 0) > 0) +on(name,
+                  namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))
+
+                  )) * 1073741824'
+    '1_0':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Overestimation
+          description: 'VMs with CPU overestimation - where allocated CPU (Request) exceeds the recommended amount.
+
+            Click VM Name or Namespace to see detailed overestimation view.'
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - name: timestamp
+              enableSorting: true
+              hide: true
+            - name: name_namespace
+              hide: true
+            - name: name
+              header: VM Name
+              headerDescription: Name of the Virtual Machine
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-overestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: namespace
+              header: Namespace
+              headerDescription: Kubernetes namespace where the VM is deployed
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-overestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: osac_tenant
+              header: Tenant
+              headerDescription: Owning organization (OSAC)
+              enableSorting: true
+            - name: osac_project
+              header: Project
+              headerDescription: Owning project (OSAC)
+              enableSorting: true
+            - name: 'value #1'
+              header: CPU Utilization %
+              headerDescription: Ratio of CPU usage to CPU request as a percentage
+              format:
+                unit: percent-decimal
+                decimalPlaces: 2
+              enableSorting: true
+              sort: desc
+            - name: 'value #2'
+              header: CPU Usage
+              headerDescription: Actual CPU cores consumed by the VM
+              format:
+                unit: decimal
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #3'
+              header: CPU Request
+              headerDescription: CPU cores requested/allocated for the VM
+              format:
+                unit: decimal
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #4'
+              header: CPU Recommendation
+              headerDescription: Recommended CPU cores based on usage profile
+              format:
+                unit: decimal
+              enableSorting: true
+            - name: 'value #5'
+              header: CPU Overestimation
+              headerDescription: Excess CPU cores allocated beyond recommendation (Request - Recommendation)
+              format:
+                unit: decimal
+              enableSorting: true
+            cellSettings:
+            - condition:
+                kind: Misc
+                spec:
+                  value: 'null'
+              text: N/A
+            transforms:
+            - kind: MergeSeries
+              spec: {}
+            enableFiltering: true
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (floor(max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
+                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                  "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
+                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                  "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) and
+                  on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (max by (name,
+                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]))> 0 and on (name, namespace) (max by (name,
+                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)"))), "name_namespace", "-", "name", "namespace")
+    '2_0':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Underestimation
+          description: 'VMs with CPU underestimation - where allocated CPU (Request) is below the recommended amount.
+
+            Click VM Name or Namespace to see detailed underestimation view.'
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - name: timestamp
+              enableSorting: true
+              hide: true
+            - name: name_namespace
+              hide: true
+            - name: name
+              header: VM Name
+              headerDescription: Name of the Virtual Machine
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-underestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: namespace
+              header: Namespace
+              headerDescription: Kubernetes namespace where the VM is deployed
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-underestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: osac_tenant
+              header: Tenant
+              headerDescription: Owning organization (OSAC)
+              enableSorting: true
+            - name: osac_project
+              header: Project
+              headerDescription: Owning project (OSAC)
+              enableSorting: true
+            - name: 'value #1'
+              header: CPU Utilization %
+              headerDescription: Ratio of CPU usage to CPU request as a percentage
+              format:
+                unit: percent-decimal
+                decimalPlaces: 2
+              enableSorting: true
+              sort: desc
+            - name: 'value #2'
+              header: CPU Usage
+              headerDescription: Actual CPU cores consumed by the VM
+              format:
+                unit: decimal
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #3'
+              header: CPU Request
+              headerDescription: CPU cores requested/allocated for the VM
+              format:
+                unit: decimal
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #4'
+              header: CPU Recommendation
+              headerDescription: Recommended CPU cores based on usage profile
+              format:
+                unit: decimal
+              enableSorting: true
+            - name: 'value #5'
+              header: CPU Underestimation
+              headerDescription: Deficit of CPU cores below recommendation (Recommendation - Request)
+              format:
+                unit: decimal
+              enableSorting: true
+            cellSettings:
+            - condition:
+                kind: Misc
+                spec:
+                  value: 'null'
+              text: N/A
+            transforms:
+            - kind: MergeSeries
+              spec: {}
+            enableFiltering: true
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) > 0) and on (name, namespace) (floor(max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster",
+                  profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster",
+                  namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_usage{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
+                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                  "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:]) and on (name, namespace)
+                  (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum by (name,
+                  namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                  "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) and
+                  on (name, namespace) (floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) < 0) and on (name, namespace) (max by (name,
+                  namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((floor(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:cpu_request{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])-max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:cpu_recommendation{cluster="$cluster", profile="$cpu_profile", namespace=~"$namespace"})[$days:])) * (-1)) > 0 and on (name, namespace) (max by
+                  (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+                  by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+                  "(.*)"))), "name_namespace", "-", "name", "namespace")
+    '3_0':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Overestimation
+          description: 'VMs with Memory overestimation - where allocated Memory (Request) exceeds the recommended amount.
+
+            Click VM Name or Namespace to see detailed overestimation view.'
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - name: timestamp
+              enableSorting: true
+              hide: true
+            - name: name_namespace
+              hide: true
+            - name: name
+              header: VM Name
+              headerDescription: Name of the Virtual Machine
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-overestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: namespace
+              header: Namespace
+              headerDescription: Kubernetes namespace where the VM is deployed
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-overestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: osac_tenant
+              header: Tenant
+              headerDescription: Owning organization (OSAC)
+              enableSorting: true
+            - name: osac_project
+              header: Project
+              headerDescription: Owning project (OSAC)
+              enableSorting: true
+            - name: 'value #1'
+              header: Memory Utilization %
+              headerDescription: Ratio of memory usage to memory request as a percentage
+              format:
+                unit: percent-decimal
+                decimalPlaces: 2
+              enableSorting: true
+              sort: desc
+            - name: 'value #2'
+              header: Memory Usage
+              headerDescription: Actual memory consumed by the VM
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #3'
+              header: Memory Request
+              headerDescription: Memory requested/allocated for the VM
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #4'
+              header: Memory Recommendation
+              headerDescription: Recommended memory allocation based on usage profile
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #5'
+              header: Memory Overestimation
+              headerDescription: Excess memory allocated beyond recommendation (Request - Recommendation)
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            cellSettings:
+            - condition:
+                kind: Misc
+                spec:
+                  value: 'null'
+              text: N/A
+            transforms:
+            - kind: MergeSeries
+              spec: {}
+            enableFiltering: true
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824) - (max_over_time(sum by (name, namespace)
+                  (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                  "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]) /1073741824)
+                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0)
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
+                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0)
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
+                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/
+                  1073741824)) * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) > 0)
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
+                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) /
+                  1073741824 - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) / 1073741824))
+                  * 1073741824 > 0 and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0)
+                  +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+    '4_0':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Underestimation
+          description: 'VMs with Memory underestimation - where allocated Memory (Request) is below the recommended amount.
+
+            Click VM Name or Namespace to see detailed underestimation view.'
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - name: timestamp
+              enableSorting: true
+              hide: true
+            - name: name_namespace
+              hide: true
+            - name: name
+              header: VM Name
+              headerDescription: Name of the Virtual Machine
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-underestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: namespace
+              header: Namespace
+              headerDescription: Kubernetes namespace where the VM is deployed
+              enableSorting: true
+              dataLink:
+                openNewTab: false
+                title: VM Detailed View
+                url: /monitoring/v2/dashboards/view?dashboard=acm-rightsizing-vm-underestimation&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-vm=${__data.fields["name"]}&var-days=$days&var-cpu_profile=$cpu_profile&var-memory_profile=$memory_profile&start=$__range
+            - name: osac_tenant
+              header: Tenant
+              headerDescription: Owning organization (OSAC)
+              enableSorting: true
+            - name: osac_project
+              header: Project
+              headerDescription: Owning project (OSAC)
+              enableSorting: true
+            - name: 'value #1'
+              header: Memory Utilization %
+              headerDescription: Ratio of memory usage to memory request as a percentage
+              format:
+                unit: percent-decimal
+                decimalPlaces: 2
+              enableSorting: true
+              sort: desc
+            - name: 'value #2'
+              header: Memory Usage
+              headerDescription: Actual memory consumed by the VM
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #3'
+              header: Memory Request
+              headerDescription: Memory requested/allocated for the VM
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #4'
+              header: Memory Recommendation
+              headerDescription: Recommended memory allocation based on usage profile
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            - name: 'value #5'
+              header: Memory Underestimation
+              headerDescription: Deficit of memory below recommendation (Recommendation - Request)
+              format:
+                unit: bytes
+                decimalPlaces: 2
+              enableSorting: true
+            cellSettings:
+            - condition:
+                kind: Misc
+                spec:
+                  value: 'null'
+              text: N/A
+            transforms:
+            - kind: MergeSeries
+              spec: {}
+            enableFiltering: true
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:]) / max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) and on (name, namespace) (floor((max_over_time(sum
+                  by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824) - (max_over_time(sum by (name, namespace)
+                  (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0) and on (name, namespace) (max by (name, namespace)
+                  (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by
+                  (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))),
+                  "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_usage{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0)
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
+                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0)
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
+                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join((ceil(max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824))
+                  * 1073741824 and on (name, namespace) (floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)
+                  - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])/1073741824)) < 0)
+                  and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} > 0) > 0) +on(name, namespace)
+                  group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: label_join(((floor((max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_request{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) /
+                  1073741824 - (max_over_time(sum by (name, namespace) (acm_rs_vm:namespace:memory_recommendation{cluster="$cluster", profile="$memory_profile", namespace=~"$namespace"})[$days:])) / 1073741824))
+                  * (-1)) * 1073741824 > 0 and on (name, namespace) (max by (name, namespace) (kubevirt_vm_running_status_last_transition_timestamp_seconds{cluster="$cluster", namespace=~"$namespace"} >
+                  0) > 0) +on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project) (label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))), "name_namespace", "-", "name", "namespace")
+  layouts:
+  - kind: Grid
+    spec:
+      display:
+        title: ''
+      items:
+      - x: 0
+        y: 0
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/0_0'
+      - x: 6
+        y: 0
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/0_1'
+      - x: 12
+        y: 0
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/0_2'
+      - x: 18
+        y: 0
+        width: 6
+        height: 4
+        content:
+          $ref: '#/spec/panels/0_3'
+  - kind: Grid
+    spec:
+      display:
+        title: ''
+      items:
+      - x: 0
+        y: 0
+        width: 24
+        height: 10
+        content:
+          $ref: '#/spec/panels/1_0'
+  - kind: Grid
+    spec:
+      display:
+        title: ''
+      items:
+      - x: 0
+        y: 0
+        width: 24
+        height: 10
+        content:
+          $ref: '#/spec/panels/2_0'
+  - kind: Grid
+    spec:
+      display:
+        title: ''
+      items:
+      - x: 0
+        y: 0
+        width: 24
+        height: 10
+        content:
+          $ref: '#/spec/panels/3_0'
+  - kind: Grid
+    spec:
+      display:
+        title: ''
+      items:
+      - x: 0
+        y: 0
+        width: 24
+        height: 10
+        content:
+          $ref: '#/spec/panels/4_0'
+  duration: 1w
+{{- end }}

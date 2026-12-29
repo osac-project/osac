@@ -600,6 +600,21 @@ ui:
     ui: ghcr.io/osac-project/osac-ui:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
     pullPolicy: auto
 
+# --- Admin dashboards (OSAC-6984) ---
+# Perses dashboard resources. The dashboards read the OSAC-6980 metrics
+# pipeline: the thanos-query-admin Route and the Thanos store must exist
+# in the observability namespace before the panels show data.
+observability:
+  dashboards:
+    enabled: false
+    # Namespace holding the dashboard resources.
+    namespace: osac-observability
+    # Tenant-aware copies of ACM virtualization dashboards (VM inventory,
+    # utilization, right-sizing, service level, time in status). Rendered
+    # from the MCOA builders; see the OSAC-6984 design. Requires the
+    # osac_vm_owner_info series in the metrics store.
+    acmMimics: false
+
 # --- Metering ---
 # Always deployed: billing is not optional. The event publisher writes usage
 # events unconditionally, so an install without metering silently loses

@@ -2407,6 +2407,35 @@
       },
       "additionalProperties": false
     },
+    "observability": {
+      "type": "object",
+      "description": "OSAC observability configuration",
+      "properties": {
+        "dashboards": {
+          "type": "object",
+          "description": "Admin dashboard (OSAC-6984) resources",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Deploy the admin dashboard resources",
+              "default": false
+            },
+            "namespace": {
+              "type": "string",
+              "description": "Namespace holding the dashboard resources",
+              "default": "osac-observability"
+            },
+            "acmMimics": {
+              "type": "boolean",
+              "description": "Render tenant-aware copies of ACM virtualization dashboards",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "metering": {
       "type": "object",
       "description": "OSAC Metering Service configuration",

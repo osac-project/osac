@@ -1,0 +1,956 @@
+{{- if and .Values.observability.dashboards.enabled .Values.observability.dashboards.acmMimics }}
+apiVersion: perses.dev/v1alpha1
+kind: PersesDashboard
+metadata:
+  name: osac-vm-top-consumers
+  namespace: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  display:
+    name: Virtualization / Top Consumers
+  variables:
+  - kind: ListVariable
+    spec:
+      display:
+        name: Cluster
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: cluster
+          matchers:
+          - kubevirt_vm_info{}
+      name: cluster
+  - kind: ListVariable
+    spec:
+      display:
+        name: Tenant
+        description: Filter by the owning organization.
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: osac_tenant
+          matchers:
+          - osac_vm_owner_info{}
+      name: osac_tenant
+  - kind: ListVariable
+    spec:
+      display:
+        name: Project
+        description: Filter by the owning project.
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: osac_project
+          matchers:
+          - osac_vm_owner_info{osac_tenant=~"$osac_tenant"}
+      name: osac_project
+  - kind: ListVariable
+    spec:
+      display:
+        name: Namespace
+        description: Filter the virtual machine by the namespace.
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          labelName: namespace
+          matchers:
+          - kubevirt_vm_info{cluster=~"$cluster"}
+      name: namespace
+  - kind: ListVariable
+    spec:
+      display:
+        name: Top N
+        description: Number of top consumers to display
+      defaultValue: '5'
+      allowAllValue: false
+      allowMultiple: false
+      plugin:
+        kind: StaticListVariable
+        spec:
+          values:
+          - label: '5'
+            value: '5'
+          - label: '10'
+            value: '10'
+          - label: '20'
+            value: '20'
+          - label: '50'
+            value: '50'
+      name: topn
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, avg by (cluster,namespace,name)(kubevirt_vmi_memory_used_bytes{cluster=~"$cluster", namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum
+            by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+            "(.*)"))))
+          labelName: name
+      name: topn_memory
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, sum by (cluster,namespace,name)(kubevirt_vmi_cpu_usage_seconds_total{cluster=~"$cluster", namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum
+            by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+            "(.*)"))))
+          labelName: name
+      name: topn_cpu
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, sum by (cluster,namespace,name)(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster", namespace=~"$namespace"}) + sum by (cluster,namespace,name)(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster",
+            namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+            osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))))
+          labelName: name
+      name: topn_storage_traffic
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, sum by (cluster,namespace,name)(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster", namespace=~"$namespace"}) + sum by (cluster,namespace,name)(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster",
+            namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+            osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))))
+          labelName: name
+      name: topn_storage_iops
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, sum by (cluster,namespace,name)(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster", namespace=~"$namespace"}) + sum by (cluster,namespace,name)(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster",
+            namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+            osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))))
+          labelName: name
+      name: topn_network_traffic
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, sum by (cluster,namespace,name)(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster", namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum
+            by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace",
+            "(.*)"))))
+          labelName: name
+      name: topn_vcpu_wait
+  - kind: ListVariable
+    spec:
+      display:
+        hidden: true
+      defaultValue:
+      - $__all
+      allowAllValue: true
+      allowMultiple: true
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          datasource:
+            kind: PrometheusDatasource
+            name: osac-thanos-admin
+          expr: topk($topn, max by (cluster,namespace,name)(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster", namespace=~"$namespace"}) + max by (cluster,namespace,name)(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster",
+            namespace=~"$namespace"})+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+            osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))))
+          labelName: name
+      name: topn_memory_swap
+  panels:
+    '0_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of Memory
+          description: Virtual machines with the highest memory consumption.
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                unit: bytes
+              header: Avg Memory Usage
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: avg by (cluster,namespace,name)(avg_over_time(kubevirt_vmi_memory_used_bytes{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_memory"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '0_1':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Usage Over Time
+          description: Top virtual machines by memory consumption over time.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: bytes
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: avg by (cluster,namespace,name)(avg_over_time(kubevirt_vmi_memory_used_bytes{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_memory"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+    '1_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of CPU
+          description: Virtual machines with the highest CPU usage in cores. A value of 2.0 means two full CPU cores are in use.
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                decimalPlaces: 3
+                unit: decimal
+              header: CPU Usage (cores)
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_cpu_usage_seconds_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_cpu"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '1_1':
+      kind: Panel
+      spec:
+        display:
+          name: CPU Usage Over Time
+          description: Top virtual machines by CPU usage in cores over time. A value of 2.0 means two full CPU cores are in use.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: decimal
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_cpu_usage_seconds_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_cpu"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+    '2_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of Storage Traffic
+          description: Virtual machines with the highest storage traffic (read + write).
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                unit: decbytes/sec
+              header: Storage Traffic
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_storage_traffic"+on(cluster, namespace,
+                  name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$topn_storage_traffic"+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace,
+                  name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '2_1':
+      kind: Panel
+      spec:
+        display:
+          name: Storage Traffic Over Time
+          description: Top virtual machines by storage traffic (read + write) over time.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: decbytes/sec
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_storage_traffic"+on(cluster, namespace,
+                  name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$topn_storage_traffic"+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace,
+                  name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+    '3_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of Storage IOPS
+          description: Virtual machines with the highest storage IOPS (read + write).
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                unit: ops/sec
+              header: Storage IOPS
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_storage_iops"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_storage_iops"+on(cluster,
+                  namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '3_1':
+      kind: Panel
+      spec:
+        display:
+          name: Storage IOPS Over Time
+          description: Top virtual machines by storage IOPS (read + write) over time.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: ops/sec
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_storage_iops"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(rate(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_storage_iops"+on(cluster,
+                  namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+    '4_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of Network Traffic
+          description: Virtual machines with the highest network traffic (receive + transmit).
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                unit: decbytes/sec
+              header: Network Traffic
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_network_traffic"+on(cluster, namespace, name)
+                  group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(rate(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$topn_network_traffic"+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace,
+                  name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '4_1':
+      kind: Panel
+      spec:
+        display:
+          name: Network Traffic Over Time
+          description: Top virtual machines by network traffic (receive + transmit) over time.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: decbytes/sec
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_network_traffic"+on(cluster, namespace, name)
+                  group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(rate(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$topn_network_traffic"+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace,
+                  name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+    '5_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of vCPU Wait
+          description: Virtual machines with the highest vCPU wait time, indicating CPU contention.
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                unit: seconds
+              header: vCPU Wait Time
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_vcpu_wait"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '5_1':
+      kind: Panel
+      spec:
+        display:
+          name: vCPU Wait Over Time
+          description: Top virtual machines by vCPU wait time over time, indicating CPU contention.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: seconds
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(rate(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_vcpu_wait"+on(cluster, namespace, name) group_left(osac_tenant,
+                  osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace",
+                  "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+    '6_0':
+      kind: Panel
+      spec:
+        display:
+          name: Top Consumers of Memory Swap Traffic
+          description: Virtual machines with the highest memory swap traffic (in + out). High swap activity may indicate memory pressure.
+        plugin:
+          kind: Table
+          spec:
+            columnSettings:
+            - hide: true
+              name: timestamp
+            - enableSorting: true
+              header: Cluster
+              name: cluster
+            - enableSorting: true
+              header: Namespace
+              name: namespace
+            - dataLink:
+                openNewTab: true
+                title: Virtual Machine Details
+                url: /monitoring/v2/dashboards/view?dashboard=acm-openshift-virtualization-single-vm-view&project=osac-observability&var-cluster=${__data.fields["cluster"]}&var-namespace=${__data.fields["namespace"]}&var-name=${__data.fields["name"]}
+              enableSorting: true
+              header: Virtual Machine
+              name: name
+            - enableSorting: true
+              format:
+                unit: decbytes/sec
+              header: Avg Memory Swap Traffic
+              name: value
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_memory_swap"+on(cluster, namespace,
+                  name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$topn_memory_swap"+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace,
+                  name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)"))) > 0
+    '6_1':
+      kind: Panel
+      spec:
+        display:
+          name: Memory Swap Traffic Over Time
+          description: Top virtual machines by memory swap traffic (in + out) over time. High swap activity may indicate memory pressure.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              position: right
+              mode: table
+              values:
+              - last-number
+              - max
+            yAxis:
+              show: true
+              format:
+                unit: decbytes/sec
+            visual:
+              display: line
+              lineWidth: 1
+              areaOpacity: 0.1
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                datasource:
+                  kind: PrometheusDatasource
+                  name: osac-thanos-admin
+                query: sum by (cluster,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster", namespace=~"$namespace", name=~"$topn_memory_swap"+on(cluster, namespace,
+                  name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"},
+                  "namespace", "$1", "exported_namespace", "(.*)")))}[10m])) + sum by (cluster,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster", namespace=~"$namespace",
+                  name=~"$topn_memory_swap"+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace, name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant",
+                  osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))}[10m]))+on(cluster, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (cluster, namespace,
+                  name, osac_tenant, osac_project)(label_replace(osac_vm_owner_info{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}, "namespace", "$1", "exported_namespace", "(.*)")))
+                seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
+  layouts:
+  - kind: Grid
+    spec:
+      display:
+        title: Memory
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/0_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/0_1'
+  - kind: Grid
+    spec:
+      display:
+        title: CPU
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/1_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/1_1'
+  - kind: Grid
+    spec:
+      display:
+        title: Storage Traffic
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/2_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/2_1'
+  - kind: Grid
+    spec:
+      display:
+        title: Storage IOPS
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/3_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/3_1'
+  - kind: Grid
+    spec:
+      display:
+        title: Network Traffic
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/4_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/4_1'
+  - kind: Grid
+    spec:
+      display:
+        title: vCPU Wait
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/5_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/5_1'
+  - kind: Grid
+    spec:
+      display:
+        title: Memory Swap Traffic
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/6_0'
+      - x: 12
+        y: 0
+        width: 12
+        height: 9
+        content:
+          $ref: '#/spec/panels/6_1'
+  duration: 1h
+{{- end }}

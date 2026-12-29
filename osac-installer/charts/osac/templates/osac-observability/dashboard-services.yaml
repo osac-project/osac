@@ -1,0 +1,189 @@
+{{- if .Values.observability.dashboards.enabled }}
+apiVersion: perses.dev/v1alpha2
+kind: PersesDashboard
+metadata:
+  name: osac-services-health
+  namespace: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  config:
+    display:
+      name: OSAC services health
+    duration: 1h
+    refreshInterval: 1m
+    panels:
+      services-up:
+        kind: Panel
+        spec:
+          display:
+            name: Service availability
+          plugin:
+            kind: Table
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: up{job=~"fulfillment-.*|osac-metering|echo-adapter"}
+      scrape-freshness:
+        kind: Panel
+        spec:
+          display:
+            name: Scrape freshness (seconds since last sample)
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: time() - max by (job) (timestamp(up{job=~"fulfillment-.*|osac-metering|echo-adapter"}))
+      api-throughput:
+        kind: Panel
+        spec:
+          display:
+            name: API throughput (requests/s)
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: sum by (job) (rate(inbound_unary_request_count[5m]))
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: sum by (job) (rate(inbound_stream_messages_received[5m]))
+      api-latency:
+        kind: Panel
+        spec:
+          display:
+            name: API latency p95 (unary request duration)
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: histogram_quantile(0.95, sum by (job, le) (rate(inbound_unary_request_duration_bucket[5m])))
+      metering-pipeline:
+        kind: Panel
+        spec:
+          display:
+            name: Metering pipeline depth
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: osac_metering_outbox_depth
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: osac_metering_dlq_depth
+      metering-rounds:
+        kind: Panel
+        spec:
+          display:
+            name: Metering round age (seconds since last round)
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: time() - osac_metering_round_last_time_seconds
+      reference-validation:
+        kind: Panel
+        spec:
+          display:
+            name: Reference validation (rate/s and p95 latency)
+          plugin:
+            kind: TimeSeriesChart
+            spec: {}
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: rate(osac_reference_validation_total[5m])
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: histogram_quantile(0.95, sum by (le) (rate(osac_reference_validation_duration_seconds_bucket[5m])))
+    layouts:
+      - kind: Grid
+        spec:
+          display:
+            title: OSAC services
+            collapse:
+              open: true
+          items:
+            - x: 0
+              y: 0
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/services-up"
+            - x: 12
+              y: 0
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/scrape-freshness"
+            - x: 0
+              y: 6
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/api-throughput"
+            - x: 12
+              y: 6
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/api-latency"
+            - x: 0
+              y: 12
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/metering-pipeline"
+            - x: 12
+              y: 12
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/metering-rounds"
+            - x: 12
+              y: 12
+              width: 12
+              height: 6
+              content:
+                $ref: "#/spec/panels/reference-validation"
+{{- end }}

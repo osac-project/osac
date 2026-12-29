@@ -79,6 +79,33 @@ func (b *InterceptorBuilder) Build() (*Interceptor, error) {
 	return &Interceptor{publisher: b.publisher}, nil
 }
 
+type onBehalfKey struct{}
+
+// OnBehalfUnaryServer is installed only on the dedicated listener after authentication.
+// Its RPC method names are identical to ordinary workload operations. Never infer delegation
+// from a client-supplied header or from the service account's name.
+func (i *Interceptor) OnBehalfUnaryServer(ctx context.Context, request any,
+	info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	details := &privatev1.AuditOnBehalf{}
+	if token := auth.TokenFromContext(ctx); token != nil && token.Valid {
+		if claims, err := auth.ExtractAuthContext(token); err == nil {
+			details.SetIssuer(claims.Issuer)
+			details.SetSubject(claims.TokenSubject)
+			details.SetUsername(claims.Username)
+		}
+	}
+	return i.UnaryServer(context.WithValue(ctx, onBehalfKey{}, details), request, info, handler)
+}
+
+// SetOnBehalfTarget adds verified scope to the completion only. Called synchronously
+// after resolving the live use grant, before checking the account's workload permission.
+func SetOnBehalfTarget(ctx context.Context, tenant, accountID string) {
+	if details, ok := ctx.Value(onBehalfKey{}).(*privatev1.AuditOnBehalf); ok {
+		details.SetTargetTenant(tenant)
+		details.SetEffectiveAccountId(accountID)
+	}
+}
+
 func (i *Interceptor) UnaryServer(ctx context.Context, request any,
 	info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (response any, err error) {
 	finish := i.beginRequest(ctx, info.FullMethod)
@@ -108,33 +135,34 @@ func (i *Interceptor) beginRequest(ctx context.Context, method string) func(
 ) {
 	requestID := uuid.New()
 	received := time.Now()
-	captureMethod := shouldCaptureMethod(method)
+	details, delegated := ctx.Value(onBehalfKey{}).(*privatev1.AuditOnBehalf)
 	subject, ok := auth.SubjectFromContextOK(ctx)
-	requestPublished := false
-	if ok && captureMethod {
+	// Keep the owning tenant from authentication, not the selected tenant.
+	// Snapshot each phase independently: only the response may know the target.
+	record := func(outcome string, at time.Time) *privatev1.AuditRecord {
 		tenant, actor := auditAttribution(subject)
-		i.enqueue(buildRecordWithAttribution(requestID, method, requestOutcomePending, received, tenant, actor))
-		requestPublished = true
+		if delegated {
+			actor = privatev1.AuditActor_builder{OnBehalf: proto.CloneOf(details)}.Build()
+		}
+		return buildRecordWithAttribution(requestID, method, outcome, at, tenant, actor)
+	}
+	capture := delegated || shouldCaptureMethod(method)
+	if ok && capture {
+		i.enqueue(record(requestOutcomePending, received))
 	}
 	return func(err error, augmentResponse func(*privatev1.AuditRecord)) {
 		code := status.Code(err)
-		if !shouldCaptureResponse(method, code) {
+		if !ok || (!capture && !shouldCaptureResponse(method, code)) {
 			return
 		}
-		if !ok {
-			return
+		if !capture {
+			i.enqueue(record(requestOutcomePending, received))
 		}
-		if !requestPublished {
-			tenant, actor := auditAttribution(subject)
-			i.enqueue(buildRecordWithAttribution(requestID, method, requestOutcomePending, received,
-				tenant, actor))
-		}
-		tenant, actor := auditAttribution(subject)
-		record := buildRecordWithAttribution(requestID, method, code.String(), time.Now(), tenant, actor)
+		response := record(code.String(), time.Now())
 		if augmentResponse != nil {
-			augmentResponse(record)
+			augmentResponse(response)
 		}
-		i.enqueue(record)
+		i.enqueue(response)
 	}
 }
 

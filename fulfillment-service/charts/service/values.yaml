@@ -106,7 +106,7 @@ externalHostname:
 internalHostname:
 
 # Active with a configured provider-only group from auth.issuerUrl.
-# Do not use a tenant-controlled group. Unaudited reads only until audit integration is installed.
+# Do not use a tenant-controlled group. Writes require the audit producer. Enable the consumer for history.
 delegation:
   enabled: true
   providerGroup: ""

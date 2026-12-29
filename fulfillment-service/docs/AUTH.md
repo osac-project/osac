@@ -188,10 +188,9 @@ ordinary API. Private, administrative, streaming and non-CRUD RPCs are not deleg
 **Rollout:** Setting `service.delegation.providerGroup` in the installer activates
 delegation by default. Leave it empty or set `service.delegation.enabled: false`
 to omit the listener and routes. For the standalone chart omit the `service.` prefix.
-Only reads are available until the dedicated audit interceptor is installed.
-Reads are not yet audited. The write operations described below require the
-follow-up audit integration. Do not roll out in production before verifying
-audit delivery, revocation and isolation.
+Enable both the shared audit producer and consumer for queryable history. Disabling the
+producer leaves reads enabled but disables writes. Before production rollout, verify delivery and both
+audit views as well as grant revocation and isolation on the deployed system.
 
 Use only a group reserved for human provider staff by the trusted User RoleBinding issuer
 (`auth.issuerUrl`), with the exact group claim value. Set `delegation.clientId` to a trusted
@@ -342,6 +341,20 @@ uses that same listener. Permissions and audit actions retain the public RPC nam
 The route selects delegation, not the header: a missing or conflicting selector is invalid
 (HTTP 400), and missing grants deny the operation (403). If delegation is disabled or the
 server lacks these routes, the CLI fails rather than retrying as an ordinary request.
+
+**Audit history.** On the dedicated listener, the shared audit interceptor captures
+authenticated delegated attempts, including successful workload List and Get. This does not
+change which ordinary GETs are audited. Each call uses one request (`PENDING`) and one
+completion with distinct event IDs and the same request ID, owned by the authenticated
+caller's tenant (or `system` when unknown). No extra record is published to a target topic.
+
+Use the ordinary `AuditRecords.List` API to read the history. Authorized platform readers
+see the original issuer, subject and username, plus the verified target and effective
+support account ID once resolved. The target tenant sees only a completion attributed
+to **Cloud Provider Admin**, even when the caller's home tenant is the target. An
+unverified selector never grants visibility. These rules apply to filters, totals and
+pages. Delivery is asynchronous and best effort: monitor `audit_records_dropped_total`;
+do not retry a workload operation to compensate for a missing audit event.
 
 ### Token Audience (`aud` Claim)
 

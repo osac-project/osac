@@ -913,7 +913,7 @@
         },
         "delegation": {
           "type": "object",
-          "description": "Delegated workload access. Requires a trusted provider group. Unaudited reads only until audit integration is installed.",
+          "description": "Delegated workload access. Requires a trusted provider group. Writes require the audit producer; enable the consumer for history.",
           "additionalProperties": false,
           "properties": {
             "enabled": { "type": "boolean", "default": true, "description": "Allow delegation when configured." },

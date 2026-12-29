@@ -804,6 +804,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		validationInterceptor.StreamServer,
 		authnInterceptor.StreamServer,
 	}
+	var delegatedAudit grpc.UnaryServerInterceptor
 	if c.args.auditProducerEnabled {
 		auditKafkaConfig := *auditKafkaTool.Config()
 		auditKafkaConfig.Admin.Timeout = 10 * time.Second
@@ -825,6 +826,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		auditPublisher, err := audit.NewPublisher().
 			SetLogger(c.logger).
 			SetProducer(auditProducer).
+			SetRegisterer(metricsRegisterer).
 			SetAdmin(auditAdmin).
 			SetTopicPrefix(auditTopicPrefix).
 			SetQueueCapacity(1024).
@@ -845,6 +847,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			_ = auditAdmin.Close()
 			return fmt.Errorf("failed to create audit interceptors: %w", err)
 		}
+		delegatedAudit = auditInterceptor.OnBehalfUnaryServer
 		unaryInterceptors = append(unaryInterceptors, auditInterceptor.UnaryServer)
 		streamInterceptors = append(streamInterceptors, auditInterceptor.StreamServer)
 		shutdown.AddFunction("audit Kafka clients", 1, func(context.Context) error {
@@ -1030,7 +1033,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	})
 
 	var delegatedServer *grpc.Server
-	resources := delegation.Registrar{Ordinary: grpcServer}
+	resources := delegation.Registrar{Ordinary: grpcServer, Writes: delegatedAudit != nil}
 	// Only the delegated backend authorizes this listener. Never bootstrap a User,
 	// run ordinary authorization, or expose private services or reflection here.
 	if c.flagValue("delegated-listener-address") != "" {
@@ -1046,7 +1049,11 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			panicInterceptor.UnaryServer, metricsInterceptor.UnaryServer,
 			validationInterceptor.UnaryServer, txInterceptor.UnaryServer, authnInterceptor.UnaryServer,
 		}
-		c.logger.WarnContext(ctx, "Delegated reads enabled without audit delivery")
+		if delegatedAudit != nil {
+			chain = append(chain, delegatedAudit)
+		} else {
+			c.logger.WarnContext(ctx, "Delegated reads enabled without audit delivery")
+		}
 		chain = append(chain, delegation.Transport(resources.Writes, backend.Authorize))
 		delegatedServer = grpc.NewServer(grpc.ChainUnaryInterceptor(chain...))
 		resources.Delegated = delegatedServer
@@ -1259,7 +1266,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			return fmt.Errorf("creating delegated listener: %w", err)
 		}
 		shutdown.AddGrpcServer("delegated", 0, delegatedServer)
-		c.logger.InfoContext(ctx, "Serving delegated workload requests", slog.Bool("writes", resources.Writes), slog.String("address", delegatedListener.Addr().String()))
+		c.logger.InfoContext(ctx, "Serving delegated workload requests", slog.Bool("writes", delegatedAudit != nil), slog.String("address", delegatedListener.Addr().String()))
 		go func() {
 			if err := delegatedServer.Serve(delegatedListener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 				c.logger.ErrorContext(ctx, "Delegated gRPC server failed", slog.Any("error", err))

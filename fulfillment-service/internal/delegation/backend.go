@@ -26,6 +26,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -98,6 +99,7 @@ func (b *Backend) authorizedProjects(ctx context.Context, tenant, fullMethod str
 	if account == nil || !scope.Designated || len(scope.ProjectIDs) == 0 {
 		return nil, nil
 	}
+	audit.SetOnBehalfTarget(ctx, account.Tenant, account.ID)
 	if b.Roles == nil {
 		return nil, unavailable
 	}
@@ -136,7 +138,8 @@ func (b *Backend) Authorize(ctx context.Context, target string, req any, info *g
 	if !ok || actor.User == "" {
 		return nil, status.Error(codes.Unauthenticated, "missing provider subject")
 	}
-	// Handlers see only the effective account, including metadata.creator.
+	// The outer audit interceptor keeps the verified human. Downstream
+	// handlers see only the effective account, including metadata.creator.
 	// Never pass the provider's group memberships to tenancy logic.
 	ctx = auth.ContextWithToken(ctx, nil)
 	ctx = auth.ContextWithSubject(ctx, &auth.Subject{

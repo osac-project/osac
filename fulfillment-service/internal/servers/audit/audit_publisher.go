@@ -18,12 +18,14 @@ import (
 	"time"
 
 	"github.com/IBM/sarama"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 type PublisherBuilder struct {
+	registerer    prometheus.Registerer
 	logger        *slog.Logger
 	producer      auditProducer
 	admin         topicAdmin
@@ -37,6 +39,11 @@ type PublisherBuilder struct {
 
 func NewPublisher() *PublisherBuilder {
 	return &PublisherBuilder{topicPrefix: "osac.audit."}
+}
+
+func (b *PublisherBuilder) SetRegisterer(value prometheus.Registerer) *PublisherBuilder {
+	b.registerer = value
+	return b
 }
 
 func (b *PublisherBuilder) SetLogger(value *slog.Logger) *PublisherBuilder {
@@ -112,10 +119,20 @@ func (b *PublisherBuilder) Build() (*AsyncPublisher, error) {
 	if b.drainTimeout <= 0 {
 		return nil, errors.New("publisher drain timeout must be greater than zero")
 	}
+	dropped := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "audit_records_dropped_total",
+		Help: "Audit records rejected at enqueue or lost after publication failed.",
+	})
+	if b.registerer != nil {
+		if err := b.registerer.Register(dropped); err != nil {
+			return nil, fmt.Errorf("register audit drop counter: %w", err)
+		}
+	}
 	// The worker must remain usable for the service's entire lifetime. Close
 	// starts the drain deadline and cancels this context when that deadline ends.
 	closeCtx, closeCancel := context.WithCancel(context.Background())
 	publisher := &AsyncPublisher{
+		dropped:      dropped,
 		logger:       b.logger,
 		retryCount:   b.retryCount,
 		retryDelay:   b.retryDelay,
@@ -146,6 +163,7 @@ type topicAdmin interface {
 }
 
 type AsyncPublisher struct {
+	dropped      prometheus.Counter
 	logger       *slog.Logger
 	retryCount   int
 	retryDelay   time.Duration
@@ -167,17 +185,20 @@ type AsyncPublisher struct {
 
 func (p *AsyncPublisher) Enqueue(record *privatev1.AuditRecord) bool {
 	if record == nil || record.GetMetadata() == nil || record.GetMetadata().GetTenant() == "" {
+		p.dropped.Inc()
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stopping {
+		p.dropped.Inc()
 		return false
 	}
 	select {
 	case p.queue <- proto.Clone(record).(*privatev1.AuditRecord):
 		return true
 	default:
+		p.dropped.Inc()
 		return false
 	}
 }
@@ -286,6 +307,7 @@ func (p *AsyncPublisher) ensureTopic(ctx context.Context, topic string) error {
 func stringPointer(value string) *string { return &value }
 
 func (p *AsyncPublisher) logError(operation string, err error) {
+	p.dropped.Inc()
 	p.logger.Error("audit Kafka operation failed",
 		slog.String("operation", operation),
 		slog.String("error_type", fmt.Sprintf("%T", err)))

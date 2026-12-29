@@ -50,6 +50,20 @@ enum AuditSource {
   AUDIT_SOURCE_API = 1;
 }
 
+// Snapshot of an authenticated caller using the on-behalf endpoint. Only platform
+// auditors may see this identity. A request selector alone never establishes a target.
+message AuditOnBehalf {
+  // Verified issuer and subject identify the caller even if their username changes.
+  string issuer = 1;
+  string subject = 2;
+  // Only set on completion after resolving a live, scoped account-use grant.
+  string target_tenant = 3;
+  // Immutable ID of the resolved support account, not its credentials.
+  string effective_account_id = 4;
+  // Human-readable login at the time of the call.
+  string username = 5;
+}
+
 // The identity that performed the audited action.
 message AuditActor {
   oneof subject {
@@ -58,6 +72,12 @@ message AuditActor {
 
     // A service account that performed the action.
     ServiceAccountReference service_account = 2;
+
+    // Caller and verified delegation details, visible to authorized platform auditors.
+    AuditOnBehalf on_behalf = 3;
+
+    // Non-identifying actor label returned to the target tenant instead of on_behalf.
+    string category = 4;
   }
 }
 

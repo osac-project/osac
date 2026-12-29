@@ -133,3 +133,11 @@ jobs:
     workflow: e2e-pr-vmaas-netris-vast.yml
     filters: [vast-storage]  # no effect while the suite is manual only
     manual_only: true
+  # CaaS on Netris is opt-in until the new suite has stable lab runs.
+  e2e-caas-netris:
+    kind: e2e
+    check: "E2E / CaaS Netris Full Install"
+    suite: caas-netris
+    workflow: e2e-pr-caas-netris.yml
+    filters: [caas-netris]
+    manual_only: true

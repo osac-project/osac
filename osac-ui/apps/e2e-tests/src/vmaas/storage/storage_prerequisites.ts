@@ -139,7 +139,10 @@ export const createStoragePrerequisites = async (page: Page): Promise<void> => {
     config.instanceType,
     {
       metadata: { name: config.instanceType, tenant: 'shared' },
-      spec: { description: 'Storage UI E2E fixture', vcpus: 4, memoryGib: 8 },
+      // Small sizing, matching the CI-fit types from OSAC-8800: the storage
+      // assertions are disk-focused, and the isolation test runs two VMs
+      // concurrently, which must fit a 24 GiB CI node alongside the stack.
+      spec: { description: 'Storage UI E2E fixture', vcpus: 2, memoryGib: 4 },
     },
   );
   const image = await createResource(

@@ -299,6 +299,7 @@ jobs:
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
+            SIMULATOR_BUILD_ARGS="--build-context gomods=$(go env GOMODCACHE)/cache/download" \
             PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
             EXTRA_VALUES="${EXTRA_VALUES}"
 
@@ -1195,7 +1196,8 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make vendor-csi-tls-render-test
-      # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
+      # --- unit tests of the conformance suite's own runner and of the shared E2E core helpers
+      # (both in process, no cluster and no target installation)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'python-unit'
         with:
@@ -1205,11 +1207,14 @@ jobs:
         if: inputs.kind == 'python-unit'
       # `uv sync` rather than `--locked`: the root uv.lock needs a refresh (`uv lock --check` fails), which is a
       # separate change.
+      # tests/e2e/core carries no suite marker, so the full-install jobs deselect it and it ran in no check before.
+      # Its own conftest neutralizes the suite's cluster fixtures, and the suite hooks skip this invocation
+      # because every path is an in-process unit root, so it runs here.
       - name: Run conformance unit tests
         if: inputs.kind == 'python-unit'
         run: |
           uv sync
-          uv run pytest -q tests/conformance/unit
+          uv run pytest -q tests/conformance/unit tests/e2e/core
       # --- unit tests: osac-aap (no cluster)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'aap-unit'

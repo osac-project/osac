@@ -332,6 +332,7 @@ _networking-fixture-apis: prepare-crds
 .PHONY: _simulator-image-build _simulator-image-load
 _simulator-image-build:
 	$(call kind-container-build,$(if $(filter podman,$(notdir $(CONTAINER_TOOL))),--format=docker) \
+	  $(SIMULATOR_BUILD_ARGS) \
 	  -f Containerfile -t $(SIMULATOR_IMAGE) $(ROOT_DIR))
 
 _simulator-image-load: _kubeconfig-check

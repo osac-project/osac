@@ -283,6 +283,7 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	  status=$$?; \
 	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
 	}; \
+	pkill -P "$$follower" || true; \
 	kill "$$follower" 2>/dev/null || true; \
 	exit "$$status"
 	helm upgrade --install osac-providers charts/providers --namespace $(NS) \

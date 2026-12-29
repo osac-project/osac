@@ -744,8 +744,11 @@ test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) =
     await expect(warning).toHaveText(
       'This also permanently deletes 2 attached disks. This action cannot be undone.',
     );
+    // The warning gives the count only. Check the whole dialog text, not just
+    // elements whose full text equals a name, so a disk name embedded in
+    // longer text is caught too.
     for (const name of registered.volumeNames) {
-      await expect(deleteDialog.getByText(name, { exact: true })).toHaveCount(0);
+      await expect(deleteDialog).not.toContainText(name);
     }
   });
 

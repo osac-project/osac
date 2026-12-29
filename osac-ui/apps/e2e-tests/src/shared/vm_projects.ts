@@ -1,4 +1,6 @@
-// Playwright accepts --project=name or --project name ... and treats only * as a wildcard.
+/** @file Match VM project names in Playwright's command-line selectors. */
+
+/** Check both --project forms, honoring Playwright's case-insensitive `*` wildcard. */
 export const requestsVmProject = (args: string[], projectName: string): boolean => {
   let readingProjects = false;
   for (const arg of args) {

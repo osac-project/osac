@@ -3,6 +3,8 @@ import { isIPv4 } from 'node:net';
 
 import { expectOsacCommandSucceeded, runOsacCommand } from './cli';
 
+const cliRunningState = 'RUNNING';
+
 export interface InstanceTypeGpuConfiguration {
   count: number;
   resourceName: string;
@@ -193,7 +195,7 @@ export const expectComputeInstanceCreation = async (
   ]);
   expectOsacCommandSucceeded(result, `Describe compute instance '${name}'`);
   expect(result.stdout.match(/^ID:\s+(\S+)/m)?.[1]).toBe(vm.id);
-  expect(result.stdout.match(/^State:\s+(\S+)/m)?.[1]).toBe('RUNNING');
+  expect(result.stdout.match(/^State:\s+(\S+)/m)?.[1]).toBe(cliRunningState);
   return vm;
 };
 

@@ -150,17 +150,37 @@ fi
   shows as a subordinate group ID (for example `165536`), which is the
   container's group 0. You can still read and delete them.
 
-### With explicit routes
+### Without a kubeconfig
 
-To skip route discovery, replace `-e KUBECONFIG=/work/kubeconfig` in the
-example above with these flags, using your deployment's routes. Keep the
-read-only mount and `OSAC_VM_KUBECONFIG` for `vmaas_full_happy_basic` and
-`vmaas_all`. Other flows can omit both when using explicit routes.
+For a flow that does not verify guest SSH, such as `full_vm_power`, pass the
+routes directly. From the repository root, prepare the CLI, password file,
+and tenant credentials directory as above. If you cannot look up the deployed
+service image with `oc`, obtain its identity separately and extract the
+matching CLI. Set `OSAC_UI_BASE_URL` and `OSAC_API_BASE_URL` to the deployment's
+routes before running:
 
 ```bash
-  -e OSAC_UI_BASE_URL=https://osac-ui-osac.apps.example.com \
-  -e OSAC_API_BASE_URL=https://fulfillment-api-osac.apps.example.com \
+mkdir -p test-output
+podman run --rm \
+  --network=host \
+  --userns=keep-id \
+  --user "$(id -u):0" \
+  -v "$password_file":/work/admin-password:ro,Z \
+  -v "$cli_file":/work/osac-cli:ro,Z \
+  -v "$tenant_credentials_dir":/work/tenant-credentials:Z \
+  -v ./test-output:/tmp/test-output:Z \
+  -e OSAC_UI_BASE_URL="${OSAC_UI_BASE_URL:?Set the OSAC UI route}" \
+  -e OSAC_API_BASE_URL="${OSAC_API_BASE_URL:?Set the Fulfillment API route}" \
+  osac-ui-e2e \
+  --tag=full_vm_power \
+  --ignore-tls \
+  --admin-password-file=/work/admin-password
 ```
+
+For `vmaas_full_happy_basic` and `vmaas_all`, use the kubeconfig example above.
+To skip route discovery for those flows, replace `-e KUBECONFIG=/work/kubeconfig`
+with the two route variables shown here. Keep the read-only kubeconfig mount
+and `OSAC_VM_KUBECONFIG` for SSH.
 
 ### Choosing a flow
 

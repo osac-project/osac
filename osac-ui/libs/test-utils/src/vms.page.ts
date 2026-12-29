@@ -5,6 +5,9 @@ import { openMainPageOption } from './main.page';
 import { VmDetailsActionButtons, VmDetailsPage, VmsMainPage } from '../../locators/vms';
 import { type CreatedVm, getVmExternalIp } from '../../osac-cli/src/compute_instance';
 
+const vmListUnassignedExternalIp = '—';
+const legacyDetailsUnassignedExternalIp = '-';
+
 /** Escape a value before placing it in an exact-match regular expression. */
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -135,7 +138,7 @@ export const expectVmToBeRunning = async (
   return row;
 };
 
-// Either side can show the assignment first. Keep the first verified CLI address.
+/** Wait for the displayed external IP to agree with the CLI or the unassigned placeholder. */
 const expectExternalIp = async (
   readDisplayed: () => Promise<string>,
   tenantName: string,
@@ -147,6 +150,7 @@ const expectExternalIp = async (
   await expect
     .poll(
       async () => {
+        // Either side can show the assignment first. Keep the first verified CLI address.
         expected ??= await getVmExternalIp(tenantName, vm);
         const displayed = await readDisplayed();
         const target = expected ?? placeholder;
@@ -158,6 +162,7 @@ const expectExternalIp = async (
   return expected;
 };
 
+/** Compare the VM row with the CLI and return the verified external IP, if assigned. */
 export const expectCreatedVmInList = async (
   row: Locator,
   tenantName: string,
@@ -171,7 +176,7 @@ export const expectCreatedVmInList = async (
   const external = row.locator(...VmsMainPage.externalIpCell);
   await expect(external).toBeVisible({ timeout });
   const readDisplayed = async () => (await external.innerText({ timeout })).trim();
-  return expectExternalIp(readDisplayed, tenantName, vm, '—', timeout);
+  return expectExternalIp(readDisplayed, tenantName, vm, vmListUnassignedExternalIp, timeout);
 };
 
 /** Verify the VM details route and title. */
@@ -296,7 +301,7 @@ export const expectCreatedVmDetails = async (
   ).filter({ visible: true });
   const readDisplayed = async () => {
     const text = (await visibleValue.allInnerTexts()).join(' ').trim();
-    return legacyUi && text === '-' ? '' : text;
+    return legacyUi && text === legacyDetailsUnassignedExternalIp ? '' : text;
   };
   await expectExternalIp(readDisplayed, tenantName, vm, '', timeout);
 };

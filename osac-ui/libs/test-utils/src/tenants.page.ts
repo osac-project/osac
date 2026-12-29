@@ -41,6 +41,7 @@ const tenantCredentialsDirectoryPath = (tenantName: string): string =>
     `osac-${safeTenantName(tenantName)}-break-glass`,
   );
 
+/** Return the retained VM SSH private-key path in the tenant credentials directory. */
 export const tenantSshKeyFilePath = (tenantName: string): string =>
   join(tenantCredentialsDirectoryPath(tenantName), 'id_ed25519');
 

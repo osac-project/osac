@@ -15,7 +15,11 @@
         "ingressDriver": {
           "type": "string",
           "description": "Ingress driver for the deployment (envoy or gatewayapi), shared with subcharts that cannot see service.ingress.driver. The Makefile sets this alongside service.ingress.driver; a direct helm install must set both.",
-          "enum": ["", "envoy", "gatewayapi"],
+          "enum": [
+            "",
+            "envoy",
+            "gatewayapi"
+          ],
           "default": ""
         },
         "gatewayapi": {
@@ -53,13 +57,18 @@
           "description": "Optional billing provider connection shared with the fulfillment service and metering. Omit provider to run with billing disabled. The chart carries no service, dimension, unit, currency, or account-status mapping.",
           "properties": {
             "provider": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "The single billing provider endpoint. Null disables billing and renders no provider Secret mount.",
               "properties": {
                 "key": {
                   "type": "string",
                   "description": "Provider adapter key",
-                  "enum": ["m360"]
+                  "enum": [
+                    "m360"
+                  ]
                 },
                 "baseUrl": {
                   "type": "string",
@@ -89,7 +98,10 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["name", "key"],
+                  "required": [
+                    "name",
+                    "key"
+                  ],
                   "additionalProperties": false
                 },
                 "caSecret": {
@@ -105,11 +117,18 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["name", "key"],
+                  "required": [
+                    "name",
+                    "key"
+                  ],
                   "additionalProperties": false
                 }
               },
-              "required": ["key", "baseUrl", "credentialSecret"],
+              "required": [
+                "key",
+                "baseUrl",
+                "credentialSecret"
+              ],
               "additionalProperties": false
             },
             "tuning": {
@@ -249,7 +268,9 @@
           "default": "osac.events.",
           "anyOf": [
             {
-              "enum": [""]
+              "enum": [
+                ""
+              ]
             },
             {
               "allOf": [
@@ -261,7 +282,9 @@
                 },
                 {
                   "not": {
-                    "enum": ["osac."]
+                    "enum": [
+                      "osac."
+                    ]
                   }
                 },
                 {
@@ -277,7 +300,10 @@
           "type": "string",
           "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
           "default": "osac.notifications.",
-          "enum": ["", "osac.notifications."]
+          "enum": [
+            "",
+            "osac.notifications."
+          ]
         },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
@@ -744,7 +770,10 @@
             "workersJoiningByInstanceType": {
               "type": "object",
               "description": "Per-BareMetalInstanceType overrides for the WorkersJoining stall threshold. Keys are exact instance type names, values are Go duration strings.",
-              "propertyNames": {"minLength": 1, "maxLength": 253},
+              "propertyNames": {
+                "minLength": 1,
+                "maxLength": 253
+              },
               "additionalProperties": {
                 "type": "string",
                 "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
@@ -813,7 +842,10 @@
           "description": "Map provider or provider/protocol routes to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS, and null to turn off the vast/nfs default that csiInstall.enabled adds.",
           "default": {},
           "additionalProperties": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 1
           }
         },
@@ -881,14 +913,23 @@
           "default": [],
           "items": {
             "type": "object",
-            "required": ["ip", "hostnames"],
+            "required": [
+              "ip",
+              "hostnames"
+            ],
             "additionalProperties": false,
             "properties": {
-              "ip": {"type": "string", "description": "IP address for the host alias"},
+              "ip": {
+                "type": "string",
+                "description": "IP address for the host alias"
+              },
               "hostnames": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": "string", "minLength": 1}
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             }
           }
@@ -941,7 +982,10 @@
             "driver": {
               "type": "string",
               "description": "envoy deploys the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift CIO-managed Gateway API",
-              "enum": ["envoy", "gatewayapi"],
+              "enum": [
+                "envoy",
+                "gatewayapi"
+              ],
               "default": "envoy"
             },
             "gatewayapi": {
@@ -1024,23 +1068,48 @@
             "resources": {
               "type": "object",
               "description": "CPU and memory resources for the MCP server container",
-              "required": ["requests", "limits"],
+              "required": [
+                "requests",
+                "limits"
+              ],
               "properties": {
                 "requests": {
                   "type": "object",
-                  "required": ["cpu", "memory"],
+                  "required": [
+                    "cpu",
+                    "memory"
+                  ],
                   "properties": {
-                    "cpu": {"type": "string", "minLength": 1, "default": "50m"},
-                    "memory": {"type": "string", "minLength": 1, "default": "128Mi"}
+                    "cpu": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "50m"
+                    },
+                    "memory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "128Mi"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "limits": {
                   "type": "object",
-                  "required": ["cpu", "memory"],
+                  "required": [
+                    "cpu",
+                    "memory"
+                  ],
                   "properties": {
-                    "cpu": {"type": "string", "minLength": 1, "default": "500m"},
-                    "memory": {"type": "string", "minLength": 1, "default": "512Mi"}
+                    "cpu": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "500m"
+                    },
+                    "memory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "512Mi"
+                    }
                   },
                   "additionalProperties": false
                 }
@@ -1048,17 +1117,35 @@
               "additionalProperties": false
             }
           },
-          "allOf": [{
-            "if": {"properties": {"enabled": {"const": true}}},
-            "then": {
-              "required": ["externalHostname", "exchangeClientId", "exchangeCredentialsSecret"],
-              "properties": {
-                "externalHostname": {"minLength": 1},
-                "exchangeClientId": {"minLength": 1},
-                "exchangeCredentialsSecret": {"minLength": 1}
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "externalHostname",
+                  "exchangeClientId",
+                  "exchangeCredentialsSecret"
+                ],
+                "properties": {
+                  "externalHostname": {
+                    "minLength": 1
+                  },
+                  "exchangeClientId": {
+                    "minLength": 1
+                  },
+                  "exchangeCredentialsSecret": {
+                    "minLength": 1
+                  }
+                }
               }
             }
-          }],
+          ],
           "additionalProperties": false
         },
         "variant": {
@@ -1114,22 +1201,35 @@
                   "additionalProperties": false
                 }
               },
-              "allOf": [{
-                "if": {
-                  "properties": {
-                    "token": {
-                      "properties": {"secretName": {"minLength": 1}},
-                      "required": ["secretName"]
-                    }
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "token": {
+                        "properties": {
+                          "secretName": {
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "secretName"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "token"
+                    ]
                   },
-                  "required": ["token"]
-                },
-                "then": {
-                  "properties": {
-                    "url": {"minLength": 1, "pattern": "^https://"}
+                  "then": {
+                    "properties": {
+                      "url": {
+                        "minLength": 1,
+                        "pattern": "^https://"
+                      }
+                    }
                   }
                 }
-              }],
+              ],
               "additionalProperties": false
             }
           },
@@ -1153,7 +1253,11 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": ["Always", "IfNotPresent", "Never"]
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -1173,7 +1277,11 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": ["Always", "IfNotPresent", "Never"]
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -1213,7 +1321,9 @@
                 },
                 "kafka": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
                     "connection": {
                       "type": "array",
@@ -1223,49 +1333,84 @@
                   "additionalProperties": false
                 }
               },
-              "required": ["enabled", "kafka"],
+              "required": [
+                "enabled",
+                "kafka"
+              ],
               "additionalProperties": false
             },
             "consumer": {
               "type": "object",
               "properties": {
-                "enabled": {"type": "boolean", "default": true},
+                "enabled": {
+                  "type": "boolean",
+                  "default": true
+                },
                 "database": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
-                    "connection": {"type": "array"}
+                    "connection": {
+                      "type": "array"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "kafka": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
-                    "connection": {"type": "array"}
+                    "connection": {
+                      "type": "array"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "resources": {
                   "type": "object",
                   "description": "CPU and memory requests and limits for the audit consumer",
-                  "required": ["requests", "limits"],
+                  "required": [
+                    "requests",
+                    "limits"
+                  ],
                   "properties": {
                     "requests": {
                       "type": "object",
-                      "required": ["cpu", "memory"],
+                      "required": [
+                        "cpu",
+                        "memory"
+                      ],
                       "properties": {
-                        "cpu": {"type": "string", "minLength": 1},
-                        "memory": {"type": "string", "minLength": 1}
+                        "cpu": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "memory": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "additionalProperties": false
                     },
                     "limits": {
                       "type": "object",
-                      "required": ["cpu", "memory"],
+                      "required": [
+                        "cpu",
+                        "memory"
+                      ],
                       "properties": {
-                        "cpu": {"type": "string", "minLength": 1},
-                        "memory": {"type": "string", "minLength": 1}
+                        "cpu": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "memory": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "additionalProperties": false
                     }
@@ -1273,11 +1418,17 @@
                   "additionalProperties": false
                 }
               },
-              "required": ["enabled", "database", "kafka"],
+              "required": [
+                "enabled",
+                "database",
+                "kafka"
+              ],
               "additionalProperties": false
             }
           },
-          "required": ["consumer"],
+          "required": [
+            "consumer"
+          ],
           "additionalProperties": false
         },
         "certs": {
@@ -1511,18 +1662,33 @@
         {
           "if": {
             "properties": {
-              "variant": {"const": "openshift"},
+              "variant": {
+                "const": "openshift"
+              },
               "mcp": {
-                "properties": {"enabled": {"const": true}},
-                "required": ["enabled"]
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
               }
             },
-            "required": ["variant", "mcp"]
+            "required": [
+              "variant",
+              "mcp"
+            ]
           },
           "then": {
             "properties": {
               "mcp": {
-                "properties": {"externalPort": {"const": 443}}
+                "properties": {
+                  "externalPort": {
+                    "const": 443
+                  }
+                }
               }
             }
           }
@@ -1908,7 +2074,12 @@
                     "pullPolicy": {
                       "type": "string",
                       "description": "csi-driver image pull policy",
-                      "enum": ["", "Always", "IfNotPresent", "Never"],
+                      "enum": [
+                        "",
+                        "Always",
+                        "IfNotPresent",
+                        "Never"
+                      ],
                       "default": ""
                     }
                   },
@@ -2281,11 +2452,16 @@
                     "description": "Plugin backend upstream URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
                   }
                 },
-                "required": ["url"],
+                "required": [
+                  "url"
+                ],
                 "additionalProperties": false
               }
             },
-            "required": ["id", "url"],
+            "required": [
+              "id",
+              "url"
+            ],
             "additionalProperties": false
           }
         },
@@ -2429,6 +2605,46 @@
               "type": "boolean",
               "description": "Render tenant-aware copies of ACM virtualization dashboards",
               "default": false
+            },
+            "datasource": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "openshift": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "enabled"
+                  ]
+                },
+                "keycloak": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "tokenURL": {
+                      "type": "string",
+                      "minLength": 0
+                    },
+                    "credentialsSecret": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "tokenURL",
+                    "credentialsSecret"
+                  ]
+                }
+              }
             }
           },
           "additionalProperties": false
@@ -2617,7 +2833,9 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select monitors by label",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -2634,7 +2852,9 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select rules by label",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -2875,24 +3095,49 @@
           "type": "object",
           "description": "NICo Machine inventory for BMaaS.",
           "properties": {
-            "enabled": { "type": "boolean", "default": false },
-            "url": { "type": "string", "description": "NICo REST API base URL." },
-            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
-            "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
-            "hostClass": { "type": "string", "default": "nico" },
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "url": {
+              "type": "string",
+              "description": "NICo REST API base URL."
+            },
+            "org": {
+              "type": "string",
+              "description": "NICo organization for the inventory identity."
+            },
+            "siteId": {
+              "type": "string",
+              "description": "Optional site UUID restricting the installation pool."
+            },
+            "hostClass": {
+              "type": "string",
+              "default": "nico"
+            },
             "credentials": {
               "type": "object",
               "properties": {
-                "tokenUrl": { "type": "string", "description": "OAuth client credentials token endpoint." },
-                "clientId": { "type": "string" },
-                "clientSecret": { "type": "string", "writeOnly": true }
+                "tokenUrl": {
+                  "type": "string",
+                  "description": "OAuth client credentials token endpoint."
+                },
+                "clientId": {
+                  "type": "string"
+                },
+                "clientSecret": {
+                  "type": "string",
+                  "writeOnly": true
+                }
               },
               "additionalProperties": false
             },
             "machinePoolSelector": {
               "type": "object",
               "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -3025,7 +3270,11 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["enforce", "report", "strict"],
+          "enum": [
+            "enforce",
+            "report",
+            "strict"
+          ],
           "description": "enforce: blocking findings stop the install before anything is created. report: findings are recorded in the report but never stop the install (use with helm --dry-run=server). strict: warnings stop the install too.",
           "default": "enforce"
         },
@@ -3340,7 +3589,9 @@
               "default": "",
               "anyOf": [
                 {
-                  "enum": [""]
+                  "enum": [
+                    ""
+                  ]
                 },
                 {
                   "$ref": "#/$defs/ipv4Cidr"
@@ -3619,16 +3870,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["caas"]
+                  "required": [
+                    "caas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3642,16 +3901,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["vmaas"]
+                  "required": [
+                    "vmaas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3665,16 +3932,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["bmaas"]
+                  "required": [
+                    "bmaas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3688,16 +3963,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["maas"]
+                  "required": [
+                    "maas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         }
       ]
     }

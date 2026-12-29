@@ -1,0 +1,33 @@
+{{- if .Values.observability.dashboards.enabled }}
+{{- if .Values.observability.dashboards.datasource.keycloak.enabled }}
+apiVersion: perses.dev/v1alpha2
+kind: PersesDatasource
+metadata:
+  name: osac-thanos-keycloak
+  namespace: {{ include "osac.dashboardsNamespace" . }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  display:
+    name: OSAC Thanos (Keycloak admin gate)
+  default: false
+  plugin:
+    kind: PrometheusDatasource
+    spec:
+      # The Keycloak-mode gate Route. The browser reaches it directly
+      # through the cluster router with the Keycloak session token.
+      url: http://thanos-query-admin-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}:9092
+      # Forwards the viewer's Keycloak access token to the gate. The gate
+      # accepts azp/aud osac-ui,osac-cli and requires the realm role
+      # cloud-provider-admin; visibility scope platform|provider.
+      client:
+        oauth:
+          # The realm token endpoint; credentials come from the Secret
+          # referenced below (clientIDPath/clientSecretPath keys).
+          tokenURL: {{ .Values.observability.dashboards.datasource.keycloak.tokenURL | quote }}
+          type: secret
+          name: {{ .Values.observability.dashboards.datasource.keycloak.credentialsSecret | quote }}
+          clientIDPath: clientID
+          clientSecretPath: clientSecret
+{{- end }}
+{{- end }}

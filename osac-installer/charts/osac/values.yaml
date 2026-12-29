@@ -614,6 +614,22 @@ observability:
     # from the MCOA builders; see the OSAC-6984 design. Requires the
     # osac_vm_owner_info series in the metrics store.
     acmMimics: false
+    # Datasources for the two admin gates (OSAC-6980). Both forward the
+    # viewer's own token; neither uses a shared service account.
+    datasource:
+      # OpenShift-mode gate (TokenReview + group check). Serves the ACM
+      # console path; validated end-to-end.
+      openshift:
+        enabled: true
+      # Keycloak-mode gate (OIDC azp/aud + cloud-provider-admin realm
+      # role). Serves the OSAC UI panel path.
+      keycloak:
+        enabled: false
+        # Keycloak realm token endpoint, e.g.
+        # https://keycloak-keycloak.<domain>/realms/osac/protocol/openid-connect/token
+        tokenURL: ""
+        # Secret with clientID/clientSecret keys for the Perses oauth client.
+        credentialsSecret: osac-perses-keycloak-credentials
 
 # --- Metering ---
 # Always deployed: billing is not optional. The event publisher writes usage

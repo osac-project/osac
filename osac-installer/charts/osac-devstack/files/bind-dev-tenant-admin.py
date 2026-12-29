@@ -1,6 +1,7 @@
 """Create the sample administrator's User and tenant-scoped RoleBinding."""
 
 import json
+import os
 import subprocess
 import sys
 from urllib.parse import urlencode
@@ -26,6 +27,11 @@ def main():
     ]
     if forwarded:
         curl.extend(["--connect-to", f"{host}:{port}:127.0.0.1:{forwarded[0]}"])
+    connect_to = os.environ.get("CONNECT_TO", "")
+    if connect_to:
+        # The Gateway serves the internal hostname; the TCP connection
+        # goes to its Service, TLS presents the internal hostname.
+        curl.extend(["--connect-to", f"{host}:{port}:{connect_to}"])
 
     def request(path, body=None):
         args = [*curl, "--write-out", "\n%{http_code}", f"https://{host}:{port}/api/private/v1/{path}"]

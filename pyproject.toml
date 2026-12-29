@@ -78,3 +78,8 @@ select = ["E", "F", "W", "I", "UP", "ANN", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ANN101", "ANN201"]
+
+[dependency-groups]
+cli-console = [
+    "vncdotool>=2.0.0",
+]

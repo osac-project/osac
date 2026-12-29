@@ -88,12 +88,22 @@ def cli_console_guest(
 
         def delete_instance() -> None:
             cli.delete_compute_instance(uuid=instance_id)
-            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=instance_id, name=cr)
+            observed_cr = cr or k8s_hub_client.get_compute_instance_name(uuid=instance_id, checked=False)
+            wait_for_compute_instance_deletion(
+                grpc=grpc, k8s=k8s_hub_client, uuid=instance_id, name=observed_cr or None
+            )
 
         cleanup.callback(delete_instance)
-        cr = wait_for_cr(k8s=k8s_hub_client, uuid=instance_id)
-        wait_for_provision(k8s=k8s_hub_client, name=cr)
-        wait_for_running(k8s=k8s_hub_client, name=cr)
-        vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=cr)
-        snapshots.append({"name": name, "cr": cr, "vm_namespace": vm_namespace})
+        try:
+            cr = wait_for_cr(k8s=k8s_hub_client, uuid=instance_id)
+            wait_for_provision(k8s=k8s_hub_client, name=cr)
+            wait_for_running(k8s=k8s_hub_client, name=cr)
+            vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=cr)
+            snapshots.append({"name": name, "cr": cr, "vm_namespace": vm_namespace})
+        except Exception as setup_error:
+            try:
+                cleanup.close()
+            except Exception as cleanup_error:
+                raise ExceptionGroup("Console guest setup and cleanup failed", [setup_error, cleanup_error]) from None
+            raise
         yield ConsoleGuest(instance_id, username, password)

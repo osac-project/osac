@@ -684,9 +684,7 @@ jobs:
     name: Build ${{ matrix.name }}
     needs: prepare
     runs-on: ubuntu-latest
-    # 40 because the conformance row builds the full suite image; component
-    # rows finish well inside it.
-    timeout-minutes: 40
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -853,15 +851,6 @@ jobs:
       run: |
         set -euo pipefail
         TAG="sha-${GITHUB_SHA:0:7}"
-        if [[ "${{ matrix.component }}" == "conformance" ]]; then
-          # Keyed by run ID, not attempt: concurrent releases from the same
-          # commit get different tags, while "Re-run failed jobs" (which
-          # increments the attempt but keeps the run ID) still finds the
-          # image the successful build attempt pushed. "Re-run all jobs"
-          # repushes this same tag with a fresh digest, which promotion
-          # handles via its signed-reuse check.
-          TAG="${TAG}-${GITHUB_RUN_ID}"
-        fi
         IMG_REF="${{ matrix.image }}:${TAG}"
         BUILD_ARGS=("${IMAGE_VAR}=${IMG_REF}")
         if [[ "${{ matrix.version_arg }}" == "true" ]]; then
@@ -1245,12 +1234,11 @@ jobs:
         stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
 
 
-    # The conformance row promotes the provisional tag built by build's own
-    # conformance matrix row (keyed by run ID, stable across re-run
-    # attempts). A full retry rebuilds a different digest, so an existing
-    # release tag is reused only when this reusable workflow signed its
-    # digest from the same source commit; the tag is never moved, and
-    # anything else is a conflict.
+    # The conformance row promotes the sha-<short> tag built by build's own
+    # conformance matrix row, like every component. A full retry rebuilds a
+    # different digest, so an existing release tag is reused only when this
+    # reusable workflow signed its digest from the same source commit; the
+    # tag is never moved, and anything else is a conflict.
     - name: Promote conformance image to final version
       if: matrix.component == 'conformance'
       env:
@@ -1258,7 +1246,7 @@ jobs:
       run: |
         set -euo pipefail
         IMAGE_REPO="ghcr.io/osac-project/osac-conformance"
-        PROVISIONAL_TAG="sha-${GITHUB_SHA:0:7}-${GITHUB_RUN_ID}"
+        PROVISIONAL_TAG="sha-${GITHUB_SHA:0:7}"
         DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_REPO}:${PROVISIONAL_TAG}")
         FINAL_REF="${IMAGE_REPO}:${VERSION}"
         # A successful tag listing establishes absence without treating registry errors as missing tags.

@@ -276,11 +276,15 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	done
 	kubectl --namespace $(NS) wait awx/awx --for=condition=Successful --timeout=900s
 	kubectl --namespace $(NS) rollout status deployment/awx-task --timeout=180s
+	@# Follow the log while the job runs: when it runs out of time, Kubernetes deletes its pod together with the log.
+	{ until kubectl --namespace $(NS) logs --follow job/caas-it-configure-awx --all-containers=true 2>/dev/null; do sleep 5; done; } & \
+	follower=$$!; status=0; \
 	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 21m || { \
 	  status=$$?; \
 	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
-	  exit "$$status"; \
-	}
+	}; \
+	kill "$$follower" 2>/dev/null || true; \
+	exit "$$status"
 	helm upgrade --install osac-providers charts/providers --namespace $(NS) \
 	  --set-string images.simulator=$(SIMULATOR_IMAGE) --set images.simulatorPullPolicy=Never \
 	  --set-string images.ignition=$(EE_IMAGE) --set images.ignitionPullPolicy=Never \

@@ -57,7 +57,9 @@ test.afterEach(async () => {
 });
 
 test('tenant creates a VM from the published catalog item', async ({ page }) => {
-  test.setTimeout(300_000);
+  // Allow 300 s for creation and verification, plus 120 s for SSH login retries in the happy flow.
+  const creationTimeout = 300_000;
+  test.setTimeout(creationTimeout + (vmHappyFlow ? 120_000 : 0));
   const tenantName = tenantNameOrSkip();
   if (!tenantName) {
     logProgress('catalog-launch', 'Skipped: tenant_name is not configured.');
@@ -224,8 +226,6 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
   });
 
   if (vm && ssh) {
-    // Only the happy flow needs the additional two minutes for guest readiness.
-    test.setTimeout(420_000);
     await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
       expectVmSshLogin(vm.id, ssh),
     );

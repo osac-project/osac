@@ -304,22 +304,14 @@ func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTempla
 	if err != nil {
 		return err
 	}
-	var currentRef *privatev1.ComputeInstanceTemplateReference
-	if current != nil {
-		currentRef = current.GetTemplate()
-	}
-	// Preserve a pre-existing visible cross-tenant template dependency when the immutable
-	// reference is unchanged, so an upgrade does not strand the Catalog Item on update or publish.
-	existingTemplate := currentRef != nil && currentRef.GetId() == resolved.GetId()
 	if err := validateCatalogItemDependencyTenant(catalogItemScope(candidate), resolved.GetMetadata(), "compute instance template", " in template"); err != nil {
-		if !existingTemplate {
-			return err
-		}
+		return err
 	}
 	if err := validateResourceNotDeleted("compute instance template", refKey(ref), " in template", resolved.GetMetadata()); err != nil {
 		return err
 	}
 	if current != nil {
+		currentRef := current.GetTemplate()
 		if currentRef == nil || currentRef.GetId() == "" {
 			return grpcstatus.Errorf(grpccodes.InvalidArgument, "existing catalog item has no valid template reference")
 		}

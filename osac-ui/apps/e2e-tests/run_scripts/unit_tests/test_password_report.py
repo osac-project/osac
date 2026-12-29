@@ -16,6 +16,7 @@ CLI = UI_DIR / 'apps/playwright/node_modules/@playwright/test/cli.js'
 CONFIG = UI_DIR / 'apps/e2e-tests/helper-tests/fixtures/password-report.config.ts'
 SYNTHETIC_PASSWORD = 'synthetic-password-report-check-2461'
 SYNTHETIC_REPLACEMENT = 'synthetic-replacement-report-check-2461'
+SYNTHETIC_CONSOLE = 'c3a337af19124fcfaa394c824156306d'
 DEBUG_ENV_VARS = ('DEBUG', 'PWDEBUG', 'npm_config_pwdebug', 'npm_package_config_pwdebug')
 
 
@@ -29,6 +30,7 @@ class PasswordReportTests(unittest.TestCase):
             env.update(
                 PASSWORD_TEST_SECRET=SYNTHETIC_PASSWORD,
                 PASSWORD_TEST_REPLACEMENT=SYNTHETIC_REPLACEMENT,
+                PASSWORD_TEST_CONSOLE=SYNTHETIC_CONSOLE,
                 PASSWORD_TEST_OUTPUT=str(root / 'results'),
                 PLAYWRIGHT_HTML_OUTPUT_DIR=str(root / 'report'),
                 PLAYWRIGHT_HTML_OPEN='never',
@@ -44,26 +46,31 @@ class PasswordReportTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             output = result.stdout + result.stderr
-            self.assertIn('3 passed', output)
-            self.assertIn('4 failed', output)
+            self.assertIn('4 passed', output)
+            self.assertIn('5 failed', output)
             self.assertIn('synthetic failure after password entry', output)
             self.assertIn('synthetic password input error', output)
             self.assertIn('Password field is not editable', output)
             self.assertNotIn(SYNTHETIC_PASSWORD, output)
             self.assertNotIn(SYNTHETIC_REPLACEMENT, output)
+            self.assertIn('synthetic failure after console password entry', output)
+            self.assertNotIn(SYNTHETIC_CONSOLE, output)
             html = (root / 'report/index.html').read_text()
             self.assertNotIn(SYNTHETIC_PASSWORD, html)
             self.assertNotIn(SYNTHETIC_REPLACEMENT, html)
+            self.assertNotIn(SYNTHETIC_CONSOLE, html)
             embedded = re.search(r'data:application/zip;base64,([A-Za-z0-9+/=]+)', html)
             self.assertIsNotNone(embedded, 'Missing HTML report data')
             with zipfile.ZipFile(io.BytesIO(base64.b64decode(embedded.group(1)))) as report:
                 for name in report.namelist():
                     self.assertNotIn(SYNTHETIC_PASSWORD.encode(), report.read(name), name)
                     self.assertNotIn(SYNTHETIC_REPLACEMENT.encode(), report.read(name), name)
+                    self.assertNotIn(SYNTHETIC_CONSOLE.encode(), report.read(name), name)
             for path in (root / 'results').rglob('*'):
                 if path.is_file():
                     self.assertNotIn(SYNTHETIC_PASSWORD.encode(), path.read_bytes(), str(path))
                     self.assertNotIn(SYNTHETIC_REPLACEMENT.encode(), path.read_bytes(), str(path))
+                    self.assertNotIn(SYNTHETIC_CONSOLE.encode(), path.read_bytes(), str(path))
 
     def test_rejects_playwright_debugging_before_running(self):
         for overrides in (

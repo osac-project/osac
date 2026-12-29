@@ -470,7 +470,9 @@ run if credential setup fails.
 ## Browser guest consoles
 
 The `vm-browser-console` project provisions a Fedora guest and its cloud-init
-user-data secret for each test, then deletes both. It uses the same tenant,
+user-data secret for each test, then deletes both. It uses a fixed ASCII guest
+username and a randomly generated lowercase hexadecimal password. Set
+`tenant_name` in `extravars.yaml` before running the project. It uses the same tenant,
 catalog, disk image, and storage tier setup as the other full VMaaS flows.
 Install OpenSSL and Tesseract with English language data on the Playwright
 runner. The AAP VM template must be configured to read Fulfillment user-data

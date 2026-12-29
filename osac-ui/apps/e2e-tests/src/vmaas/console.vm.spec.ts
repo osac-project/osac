@@ -9,6 +9,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { VmConsolePage, VmDetailsActionButtons } from '../../../../libs/locators/vms';
 import { runOsacCommand } from '../../../../libs/osac-cli/src/cli';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
+import { pasteConsolePassword } from '../../../../libs/test-utils/src/general/paste_console_password';
 import {
   readTenantCredentials,
   tenantCredentialsFilePath,
@@ -18,16 +19,18 @@ import {
   openVmsPage,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
-import { catalogTestData, storageTierTestData, tenantNameOrSkip } from '../shared/test_data';
+import { catalogTestData, storageTierTestData, tenantName } from '../shared/test_data';
 
 const guestUser = 'consolecheck';
 
 const consoleTest = test.extend<{ guest: { password: string } }>({
   guest: [
     async ({ page }, use) => {
-      const tenant = tenantNameOrSkip();
+      const tenant = tenantName;
       if (!tenant) {
-        return;
+        throw new Error(
+          'Set tenant_name in apps/e2e-tests/extravars.yaml for the browser console project.',
+        );
       }
       const { username, password: tenantPassword } = await readTenantCredentials(
         tenantCredentialsFilePath(tenant),
@@ -201,7 +204,8 @@ const openConsole = async (page: Page, transport: 'serial' | 'vnc') => {
       await viewer.getByRole(role, options).click();
     }
     await expect(selectType).toHaveText(options.name);
-    await expect(viewer.getByRole(...VmConsolePage.paste)).toBeEnabled({ timeout: 45_000 });
+    const pasteButton = viewer.getByRole(...VmConsolePage.paste);
+    await expect(pasteButton).toBeEnabled({ timeout: 45_000 });
     const canvas = viewer.getByTestId('vnc-console-viewer').locator('canvas');
     if (transport === 'vnc') {
       await canvas.click();
@@ -213,6 +217,18 @@ const openConsole = async (page: Page, transport: 'serial' | 'vnc') => {
       typeLine: async (text: string) => {
         await viewer.keyboard.type(text);
         await viewer.keyboard.press('Enter');
+      },
+      submitPassword: async (password: string, waitForGuest: () => Promise<void>) => {
+        try {
+          await pasteConsolePassword(viewer, pasteButton, password, waitForGuest);
+        } finally {
+          // Clicking the toolbar moves focus away from the guest keyboard.
+          if (transport === 'vnc') {
+            await canvas.click();
+          } else {
+            await viewer.getByTestId('serial-console-viewer').locator('textarea').focus();
+          }
+        }
       },
       read: () => (transport === 'vnc' ? readScreen(canvas) : Promise.resolve(output)),
       resetOutput: () => {
@@ -307,8 +323,9 @@ for (const transport of ['serial', 'vnc'] as const) {
           );
           console.resetOutput();
           passwordSubmitted = true;
-          await console.typeLine(password);
-          await waitForConsole(console, atShell, 'Wait for the guest to authenticate');
+          await console.submitPassword(password, () =>
+            waitForConsole(console, atShell, 'Wait for the guest to authenticate'),
+          );
           await verifyIdentity(console);
         } catch (error) {
           if (passwordSubmitted) {

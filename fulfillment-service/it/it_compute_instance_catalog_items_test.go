@@ -117,7 +117,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
 			launch := func(sizeGiB int32) *publicv1.ComputeInstanceSpec {
 				return publicv1.ComputeInstanceSpec_builder{
-					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 					BootDisk: publicv1.ComputeInstanceDisk_builder{SizeGib: &sizeGiB}.Build(),
 				}.Build()
 			}
@@ -147,7 +147,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 				Expect(err).NotTo(HaveOccurred())
 				Expect(before.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
 				expectAccepted(ctx, publicv1.ComputeInstanceSpec_builder{
-					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 					DiskImage: publicv1.DiskImageReference_builder{Id: imageID, Tenant: "shared"}.Build(),
 				}.Build(), imageID, 20)
 				after, err := images.Get(ctx, request)
@@ -166,7 +166,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			alternateRef := publicv1.DiskImageReference_builder{Id: alternate.GetId(), Tenant: "shared"}.Build()
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
-				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
@@ -202,7 +202,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
-				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
@@ -227,7 +227,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, tenant)
 			item := createPrivateComputeInstanceCatalogItemFixture(ctx, publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
-				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
@@ -702,7 +702,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, usersGroup)
 			catalogItem := publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
@@ -959,7 +959,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 					response, err := client.Create(ctx, publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{
 						Object: publicv1.ComputeInstanceCatalogItem_builder{
 							Metadata: publicv1.Metadata_builder{Name: name}.Build(),
-							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 							Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 								DiskImage: tc.image,
 								BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
@@ -1017,7 +1017,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 				item := createComputeInstanceCatalogItemFixture(ctx, conn, publicv1.ComputeInstanceCatalogItem_builder{
 					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Title:    "Original title",
-					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 					Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 						DiskImage: editableImage(image30),
 						BootDisk:  publicv1.ComputeInstanceBootDiskFieldPolicies_builder{SizeGib: editableSize(new(int32(40)))}.Build(),

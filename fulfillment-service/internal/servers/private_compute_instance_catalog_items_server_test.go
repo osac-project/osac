@@ -1632,7 +1632,7 @@ var _ = Describe("Private compute instance catalog items server", func() {
 					Expect(def.GetId()).To(Equal("di-ubuntu-shared"))
 				})
 
-				It("does not search other visible tenants when the selector is omitted", func() {
+				It("Rejects an ambiguous name when neither the Catalog Item tenant nor shared owns it", func() {
 					createTenant("tenant-a")
 					createTenant("tenant-b")
 					createAvailableDiskImageInTenant("di-fedora-a", "fedora", "tenant-a")
@@ -1643,7 +1643,7 @@ var _ = Describe("Private compute instance catalog items server", func() {
 					Expect(err).To(HaveOccurred())
 					status, ok := grpcstatus.FromError(err)
 					Expect(ok).To(BeTrue())
-					Expect(status.Code()).To(Equal(grpccodes.NotFound))
+					Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
 				})
 
 				It("Uses the id and ignores the name when the default already carries an id", func() {

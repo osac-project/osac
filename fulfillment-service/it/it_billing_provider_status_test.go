@@ -934,7 +934,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		hiddenItem := createComputeInstanceCatalogItemFixture(ctx, hiddenAdminConn,
 			publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
-				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplate}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplate, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{

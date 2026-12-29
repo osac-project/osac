@@ -139,7 +139,7 @@ func EnsureStandaloneComputeCatalog(
 					Metadata: catalogMetadata(standaloneComputeCatalogName, tenant),
 					Title:    "CaaS IT standalone ComputeInstance",
 					Template: privatev1.ComputeInstanceTemplateReference_builder{
-						Id: ocpVirtTemplateID,
+						Id: ocpVirtTemplateID, Tenant: "shared",
 					}.Build(),
 					Published: true,
 				}.Build(),

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import {
+  Card,
+  CardBody,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
@@ -25,6 +27,7 @@ import {
   catalogFieldPolicyValue,
 } from '../../catalog/catalogFieldPolicyDisplay';
 import { GLOBAL_TENANT_VALUE } from '../../catalog/catalogItemDisplay';
+import CatalogItemPrice from '../../catalog/CatalogItemPrice';
 import {
   computeDiskImageReferenceFromPolicy,
   computeInstanceTypeReferenceFromPolicy,
@@ -179,6 +182,15 @@ const VMCatalogItemDetailContent = ({ item }: VMCatalogItemDetailContentProps) =
           </DetailRow>
         </DetailSection>
       </GridItem>
+      {item.pricing ? (
+        <GridItem md={12}>
+          <Card component="section" isFullHeight>
+            <CardBody>
+              <CatalogItemPrice pricing={item.pricing} />
+            </CardBody>
+          </Card>
+        </GridItem>
+      ) : null}
     </Grid>
   );
 };

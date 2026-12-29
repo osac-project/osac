@@ -304,7 +304,6 @@ const InboxTable = () => {
                 <Tr>
                   <Th>{t('Severity')}</Th>
                   <Th>{t('Title')}</Th>
-                  <Th>{t('Source')}</Th>
                   <Th>{t('Created')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -346,9 +345,6 @@ const InboxTable = () => {
                             </Label>
                           ) : null}
                         </Flex>
-                      </Td>
-                      <Td dataLabel={t('Source')}>
-                        <TruncatedText content={spec?.source} maxLines={1} />
                       </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />

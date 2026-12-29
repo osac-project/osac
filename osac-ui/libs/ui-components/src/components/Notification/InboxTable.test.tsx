@@ -170,21 +170,27 @@ describe('InboxTable', () => {
     );
   });
 
-  it('caps wrapped titles and sources with the shared clamp, not a scroll box', async () => {
+  it('caps wrapped titles with the shared clamp, not a scroll box', async () => {
     renderTable([unreadEvent, unreadAnnouncementCopy]);
 
     const title = await screen.findByText('Quota hard limit reached');
     expect(title).toHaveClass(truncatedTextWrappedClass);
     expect(title.style.getPropertyValue('--truncated-text-max-lines')).toBe('2');
 
-    const source = screen.getByText('osac-test');
-    expect(source).toHaveClass(truncatedTextWrappedClass);
-    expect(source.style.getPropertyValue('--truncated-text-max-lines')).toBe('1');
-
-    // The bespoke max-height + overflow scroll box is gone; the announcement
-    // copy's empty source falls back to the em dash like every empty value.
+    // The bespoke max-height + overflow scroll box is gone.
     expect(document.querySelector('.inbox-table__wrapped')).toBeNull();
-    expect(screen.getAllByText('—')).toHaveLength(1);
+  });
+
+  it('drops the dead Source column', async () => {
+    renderTable([unreadEvent, unreadAnnouncementCopy]);
+
+    await screen.findByText('Quota hard limit reached');
+    // Every row rendered an em dash: announcements have no source and no
+    // other kind exists on the lab yet. The detail modal shows the source
+    // properly, so the column is gone until the data is real.
+    expect(screen.queryByRole('columnheader', { name: 'Source' })).not.toBeInTheDocument();
+    expect(screen.queryByText('osac-test')).not.toBeInTheDocument();
+    expect(screen.queryByText('—')).not.toBeInTheDocument();
   });
 
   it('marks an announcement copy as read like any other row', async () => {

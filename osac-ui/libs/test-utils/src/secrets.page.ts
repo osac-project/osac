@@ -59,13 +59,20 @@ export const searchSecrets = async (page: Page, name: string): Promise<void> => 
 /** Verify a named Secret is absent before creation (an error state is not "absent"). */
 export const expectSecretNotListed = async (page: Page, name: string): Promise<void> => {
   await searchSecrets(page, name);
-  const state = await waitForSecretsList(page);
-  if (state === 'error') {
-    throw new Error('The secret list failed to load, so absence cannot be verified.');
-  }
-  // Rows from before the debounced filter applied can still be on screen; the
-  // filtered result settles on either an empty state or only matching rows.
-  await expect.poll(async () => secretRow(page, name).count(), { timeout: 10_000 }).toBe(0);
+  // The search is debounced, so a settled list state and a zero row count must
+  // be read together: a loading view or an error is not evidence of absence.
+  await expect
+    .poll(
+      async () => {
+        const state = await waitForSecretsList(page);
+        if (state === 'error') {
+          throw new Error('The secret list failed to load, so absence cannot be verified.');
+        }
+        return (await secretRow(page, name).count()) === 0;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
 };
 
 /** Verify exactly one row shows the Secret, with its Type column. */
@@ -102,7 +109,8 @@ export interface CreateWindowsSecretParams {
 /**
  * Create a Windows user-data Secret by pasting the answer file, check the Review
  * step, and return the new id from the Create response. The id binds cleanup to
- * this run's resource.
+ * this run's resource, so it is returned before any navigation assertion; the
+ * caller asserts the redirect to the details page after recording the id.
  */
 export const createWindowsSecretByPaste = async (
   page: Page,
@@ -154,7 +162,6 @@ export const createWindowsSecretByPaste = async (
   if (!id) {
     throw new Error(`The create response for "${params.name}" carried no object id.`);
   }
-  await expect(page).toHaveURL(new RegExp(`/secrets/${id}(?:\\?.*)?$`));
   return id;
 };
 

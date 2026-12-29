@@ -428,7 +428,8 @@ pnpm --filter @osac/playwright exec playwright test --project=secret
 The `secret` project runs the journey, then its teardown project `secret-delete`.
 The journey records the Secret id in `/tmp/osac-secret-state-<OSAC_E2E_INSTANCE>.json`;
 the teardown deletes only a recorded id, and does nothing when none is recorded.
-Tracing and video are off so the answer file never reaches artifacts. The type
+Tracing and video are off; a failed value comparison can still echo the answer
+file through test-step output, so treat run logs as sensitive. The type
 option and the delete dialog heading carry extra accessible text (a description,
 a "Warning alert:" prefix), so the helpers match them by prefix or substring.
 

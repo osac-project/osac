@@ -51,6 +51,11 @@ test('creates, inspects, lists and deletes a Windows user-data secret', async ({
       createWindowsSecretByPaste(page, { name, xml: windowsUserDataXml }),
     );
     recordCreatedSecret(name, id);
+    // Assert navigation only after the id is recorded, so a redirect failure
+    // cannot orphan the created Secret.
+    await testStep(flow, 'Confirm the browser opened the new secret page', () =>
+      expect(page).toHaveURL(new RegExp(`/secrets/${id as string}(?:\\?.*)?$`)),
+    );
     await testStep(flow, 'Verify exactly one Create request was sent', () =>
       Promise.resolve(expect(createRequests()).toBe(1)),
     );

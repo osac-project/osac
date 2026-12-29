@@ -155,7 +155,8 @@ func (x *ProviderRateCardItemResourceCondition) SetValue(v string) {
 type ProviderRateCardItemResourceCondition_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Metered dimension name, using the same names as CatalogPricingInputs (for example `instance_type`).
+	// Provider condition dimension name. OSAC compares it verbatim with catalog dimension names (for example
+	// `instance_type`).
 	Dimension string
 	Operator  BillingRateMatchOperator
 	// Comparison value for EQUALS; empty for ANY.
@@ -368,7 +369,7 @@ func (x *ProviderRateCardItem) ClearRate() {
 type ProviderRateCardItem_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// OSAC service this provider rule prices, such as `compute_instance`.
+	// Provider service name as configured in the billing provider. It may not be an OSAC service name.
 	Service string
 	// Currency of rate.amount, as the provider reports it. OSAC does not change its case or check it against an OSAC
 	// list.
@@ -381,9 +382,8 @@ type ProviderRateCardItem_builder struct {
 	// item. The rule's conditions alone decide this list; its `dimension` does not narrow it. Empty means no catalog
 	// item offers a configuration the conditions accept, which is still a valid rate-card item.
 	CatalogItemMatches []string
-	// Metered dimension this rate prices, using the same names as CatalogPricingInputs and
-	// resource_conditions[].dimension (for example `instance_type`). Always set: items whose priced attribute has no
-	// OSAC name are never listed.
+	// Provider attribute name of the dimension this rate prices. It may not exist in the OSAC catalog. Always set;
+	// rows whose priced attribute has no provider name are not listed.
 	Dimension string
 }
 

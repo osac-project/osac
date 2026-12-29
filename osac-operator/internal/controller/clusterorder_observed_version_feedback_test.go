@@ -372,22 +372,31 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		Entry("a fresh lower live version", "4.21.9"),
 	)
 
-	It("records a live node-set version with a zero stored node count", func() {
+	DescribeTable("records a live node-set version with a zero stored node count", func(request v1alpha1.NodeRequest) {
 		order := &v1alpha1.ClusterOrder{}
 		Expect(k8sClient.Get(context.Background(), orderKey, order)).To(Succeed())
+		order.Spec.NodeRequests = []v1alpha1.NodeRequest{request}
+		order.Status.NodeRequests[0].BareMetal = request.BareMetal
+		order.Status.NodeRequests[0].VirtualMachine = request.VirtualMachine
 		order.Status.NodeRequests[0].NumberOfNodes = 0
 		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
 			Name: hcName, Namespace: orderNamespace,
 			Labels: map[string]string{osacClusterOrderNameLabel: orderName},
 		}}
 		pool := newPool("workers-pool", orderName, "workers", "4.22.1")
+		pool.Labels[agentInstanceTypeLabel] = "standard"
 		pool.Status.Replicas = 0
 
 		recordObservedClusterVersions(order, hc, nil, []hypershiftv1beta1.NodePool{*pool})
 
 		Expect(order.Status.NodeRequests[0].ObservedVersion).To(Equal("4.22.1"))
 		Expect(order.Status.NodeRequests[0].NumberOfNodes).To(BeZero())
-	})
+	},
+		Entry("bare metal", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 1,
+			BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "standard"}}),
+		Entry("virtual machine", v1alpha1.NodeRequest{NodeSet: "workers", NumberOfNodes: 1,
+			VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "standard"}}),
+	)
 
 	It("copies a live node-set version with a zero stored node count", func() {
 		order := &v1alpha1.ClusterOrder{}

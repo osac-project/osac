@@ -19,6 +19,7 @@ import {
   protocolToString,
   ruleToFormValues,
   rulesToFormValues,
+  securityGroupDeleteDisabledReason,
   securityGroupRulesEditingDisabledReason,
 } from './securityGroupRuleUtils';
 import { tIdentity } from '../../test-utils/i18n';
@@ -273,22 +274,54 @@ describe('securityGroupRuleUtils', () => {
         'Available when the security group is Ready or Failed.',
       ],
       [
-        'automatic label',
+        'automatic group',
         securityGroup({
-          metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created': 'true' } },
+          metadata: {
+            name: 'auto-sg-vm-1',
+            creator: 'system',
+            labels: {
+              'osac.openshift.io/auto-created': 'true',
+              'osac.openshift.io/auto-created-for': 'vm-1',
+              'osac.openshift.io/auto-created-kind': 'compute_instance',
+            },
+          },
         }),
-        'Automatic security group rules cannot be edited.',
-      ],
-      [
-        'auto-sg name',
-        securityGroup({ metadata: { name: 'auto-sg-web' } }),
         'Automatic security group rules cannot be edited.',
       ],
       [
         'automatic group that is also FAILED',
         securityGroup({
-          metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created': 'true' } },
+          metadata: {
+            name: 'auto-sg-vm-1',
+            creator: 'system',
+            labels: {
+              'osac.openshift.io/auto-created': 'true',
+              'osac.openshift.io/auto-created-for': 'vm-1',
+            },
+          },
           status: { state: SecurityGroupState.FAILED },
+        }),
+        'Automatic security group rules cannot be edited.',
+      ],
+      [
+        'tenant-created group that carries only the auto-created-for label',
+        securityGroup({
+          metadata: {
+            name: 'sg-web',
+            creator: 'web-team',
+            labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
+          },
+        }),
+        'Automatic security group rules cannot be edited.',
+      ],
+      [
+        'system-created group without the auto-created marker',
+        securityGroup({
+          metadata: {
+            name: 'auto-sg-vm-1',
+            creator: 'system',
+            labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
+          },
         }),
         'Automatic security group rules cannot be edited.',
       ],
@@ -346,6 +379,54 @@ describe('securityGroupRuleUtils', () => {
         },
       });
       expect(isSecurityGroupApplyingRules(sg)).toBe(false);
+    });
+  });
+
+  describe('securityGroupDeleteDisabledReason', () => {
+    it('reports a tenant default as not deletable', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup({
+            metadata: { name: 'sg-default', labels: { 'osac.openshift.io/default': 'true' } },
+          }),
+          tIdentity,
+        ),
+      ).toBe('The default security group cannot be deleted.');
+    });
+
+    it('reports an auto-created group with a deletion explanation', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup({
+            metadata: {
+              name: 'sg-web',
+              creator: 'system',
+              labels: {
+                'osac.openshift.io/auto-created': 'true',
+                'osac.openshift.io/auto-created-for': 'vm-1',
+              },
+            },
+          }),
+          tIdentity,
+        ),
+      ).toBe('Automatic security groups cannot be deleted.');
+    });
+
+    it('reports a deleting group', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup({ status: { state: SecurityGroupState.DELETING } }),
+          tIdentity,
+        ),
+      ).toBe('This security group is being deleted.');
+    });
+
+    it('allows an ordinary ready group — an in-use group is the server’s call', () => {
+      expect(securityGroupDeleteDisabledReason(securityGroup(), tIdentity)).toBeUndefined();
+    });
+
+    it('returns undefined before the group loads', () => {
+      expect(securityGroupDeleteDisabledReason(undefined, tIdentity)).toBeUndefined();
     });
   });
 });

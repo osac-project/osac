@@ -3,6 +3,10 @@
 apiVersion: kind.x-k8s.io/v1alpha4
 kind: Cluster
 name: osac-dev
+# Do not inherit the host's search domain: in-cluster names would then also be looked up outside the
+# cluster, and hang when the host's DNS server does not answer.
+networking:
+  dnsSearch: []
 nodes:
   - role: control-plane
     extraPortMappings:

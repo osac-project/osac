@@ -18,6 +18,7 @@ type VmsLocator =
     ]
   | readonly [role: 'term']
   | readonly [label: string]
+  | readonly [text: RegExp]
   | readonly [selector: string];
 
 export const VmsMainPage = {
@@ -47,7 +48,9 @@ export const VmDetailsPage = {
   deleteButton: ['button', { name: 'Delete', exact: true }],
   deleteDialog: [`[role="dialog"][aria-labelledby="${deleteResourceModalIds.title}"]`],
   deleteTitle: [`#${deleteResourceModalIds.title}`],
-  deleteWarning: ['This permanently deletes the compute instance. This action cannot be undone.'],
+  deleteWarning: [
+    /^This (?:permanently deletes the compute instance|also permanently deletes [1-9]\d* attached disks?)\. This action cannot be undone\.$/,
+  ],
 } as const satisfies Record<string, VmsLocator>;
 
 export const VmDetailsActionButtons = {

@@ -422,3 +422,23 @@
       loop: "{{ _sa_pod_specs }}"
       loop_control:
         label: "{{ item.name }}"
+
+
+    - name: Render the read-only ClusterOrder runner pod
+      ansible.builtin.set_fact:
+        _clusterorder_reader_pod: >-
+          {{ lookup('ansible.builtin.template', _templates_dir ~ '/clusterorder-reader-ig.j2') | from_yaml }}
+
+    - name: Require an explicit hub token and mount for the AWX reader
+      ansible.builtin.assert:
+        that:
+          - _clusterorder_reader_pod.spec.serviceAccountName == 'osac-clusterorder-reader'
+          - _clusterorder_reader_mount.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount'
+          - _clusterorder_reader_mount.readOnly | bool
+          - _clusterorder_reader_sources | selectattr('serviceAccountToken', 'defined') | list | length == 1
+          - _clusterorder_reader_sources | selectattr('configMap', 'defined') | list | length == 1
+      vars:
+        _clusterorder_reader_mount: "{{ _clusterorder_reader_pod.spec.containers[0].volumeMounts[0] }}"
+        _clusterorder_reader_sources: >-
+          {{ (_clusterorder_reader_pod.spec.volumes
+              | selectattr('name', 'equalto', _clusterorder_reader_mount.name) | first).projected.sources }}

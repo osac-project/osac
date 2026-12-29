@@ -7,12 +7,12 @@ import logging
 import re
 import time
 import urllib.error
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.client import RemoteDisconnected
-from typing import Any
+from typing import Any, TypeVar, cast
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -21,6 +21,20 @@ from tests.e2e.core.runner import StuckState, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+class _UnreadEvents:
+    """The outcome of a poll attempt whose metering read disconnected.
+
+    A distinct type, not None: a selector may legitimately derive None, an
+    empty list or zero from events it did read, and a failed read must never
+    be mistaken for one of those.
+    """
+
+
+_UNREAD_EVENTS = _UnreadEvents()
 
 HEARTBEAT_TYPE = "osac.resource.heartbeat.v2"
 BILLING_ACCOUNT_FIELD = "external_billing_account_id"
@@ -248,6 +262,24 @@ def _interval_start(event: dict[str, Any]) -> datetime:
         return parse_time(text)
     except ValueError:
         return datetime.max.replace(tzinfo=UTC)
+
+
+def select_typed_heartbeats(
+    events: list[dict[str, Any]], *, dimension: str, meter: str | None = None
+) -> list[dict[str, Any]]:
+    """The heartbeats of one read that carry a billing dimension, in interval order.
+
+    A selector over events already read, so a wait for typed heartbeats can go
+    through MeteringCollector.poll_events and keep its disconnect tolerance.
+    """
+    typed = [
+        event
+        for event in events
+        if event.get("data", {}).get("billing_dimensions", {}).get(dimension)
+        and (meter is None or event.get("data", {}).get("meter") == meter)
+    ]
+    typed.sort(key=_interval_start)
+    return typed
 
 
 def dimension_key(event: dict[str, Any]) -> tuple[tuple[str, str], ...]:
@@ -527,6 +559,65 @@ class MeteringCollector:
         """Return all events matching type and resource_id (for N+1 count assertions)."""
         return self._fetch_events(event_type, resource_id)
 
+    def poll_events(
+        self,
+        event_type: str,
+        resource_id: str,
+        *,
+        select: Callable[[list[dict[str, Any]]], T],
+        until: Callable[[T], bool],
+        retries: int,
+        delay: int,
+        description: str,
+        resource_kind: WaitResourceKind,
+    ) -> T:
+        """Poll a value derived from the resource's events until it passes until().
+
+        select() maps the events of one read to the value the wait is about;
+        until() decides whether that value ends the wait.
+
+        A read that still raises RemoteDisconnected once _fetch_events has
+        exhausted its HTTP attempts costs one polling attempt rather than the
+        whole wait. The adapter's connection drops are transient while the
+        condition being waited on is not, so a disconnect carries no
+        information about the resource and must not be read as one. Persistent
+        disconnects still raise StuckState, with the last one as the cause, so
+        a wait that timed out because it could never read is distinguishable
+        from one whose resource never arrived.
+        """
+        last_disconnect: RemoteDisconnected | None = None
+
+        def read() -> T | _UnreadEvents:
+            nonlocal last_disconnect
+            try:
+                events = self._fetch_events(event_type, resource_id)
+            except RemoteDisconnected as exc:
+                last_disconnect = exc
+                return _UNREAD_EVENTS
+            last_disconnect = None
+            return select(events)
+
+        def reached(found: T | _UnreadEvents) -> bool:
+            return not isinstance(found, _UnreadEvents) and until(found)
+
+        try:
+            value = poll_until(
+                fn=read,
+                until=reached,
+                retries=retries,
+                delay=delay,
+                description=description,
+                resource_kind=resource_kind,
+                resource_id=resource_id,
+            )
+        except StuckState as exc:
+            if last_disconnect is not None:
+                raise StuckState(
+                    exc.description, exc.last_value, exc.elapsed_s, f"RemoteDisconnected: {last_disconnect}"
+                ) from last_disconnect
+            raise
+        return cast("T", value)
+
     def typed_heartbeats(self, resource_id: str, *, dimension: str, meter: str | None = None) -> list[dict[str, Any]]:
         """The heartbeats that carry a billing dimension, in interval order.
 
@@ -534,15 +625,13 @@ class MeteringCollector:
         lands later (the running instance type, the storage tier), so exact
         billing assertions read only the heartbeats that carry it. A meter
         name narrows a multi-meter resource such as a bare-metal instance.
+
+        One read. A wait for typed heartbeats passes select_typed_heartbeats
+        to poll_events instead, so a disconnected read costs one attempt.
         """
-        typed = [
-            event
-            for event in self.get_all_events(HEARTBEAT_TYPE, resource_id)
-            if event.get("data", {}).get("billing_dimensions", {}).get(dimension)
-            and (meter is None or event.get("data", {}).get("meter") == meter)
-        ]
-        typed.sort(key=_interval_start)
-        return typed
+        return select_typed_heartbeats(
+            self.get_all_events(HEARTBEAT_TYPE, resource_id), dimension=dimension, meter=meter
+        )
 
     def wait_for_billing_end(
         self,
@@ -653,16 +742,8 @@ class MeteringCollector:
         starts at or after that moment match, so a check that follows an event
         cannot be satisfied by a heartbeat from before it.
         """
-        last_disconnect: RemoteDisconnected | None = None
 
-        def find() -> dict[str, Any] | None:
-            nonlocal last_disconnect
-            try:
-                events = self.get_all_events(HEARTBEAT_TYPE, resource_id)
-            except RemoteDisconnected as exc:
-                last_disconnect = exc
-                return None
-            last_disconnect = None
+        def first_match(events: list[dict[str, Any]]) -> dict[str, Any] | None:
             for event in events:
                 dimensions = event.get("data", {}).get("billing_dimensions", {})
                 if not all(dimensions.get(key) == value for key, value in wanted.items()):
@@ -672,22 +753,18 @@ class MeteringCollector:
                 return event
             return None
 
-        try:
-            return poll_until(
-                fn=find,
-                until=lambda event: event is not None,
-                retries=timeout // delay,
-                delay=delay,
-                description=f"heartbeat of {resource_id} with dimensions {wanted}",
-                resource_kind=resource_kind,
-                resource_id=resource_id,
-            )
-        except StuckState as exc:
-            if last_disconnect is not None:
-                raise StuckState(
-                    exc.description, exc.last_value, exc.elapsed_s, f"RemoteDisconnected: {last_disconnect}"
-                ) from last_disconnect
-            raise
+        found = self.poll_events(
+            HEARTBEAT_TYPE,
+            resource_id,
+            select=first_match,
+            until=lambda event: event is not None,
+            retries=timeout // delay,
+            delay=delay,
+            description=f"heartbeat of {resource_id} with dimensions {wanted}",
+            resource_kind=resource_kind,
+        )
+        assert found is not None
+        return found
 
     def _fetch_events(self, event_type: str, resource_id: str) -> list[dict[str, Any]]:
         # Resource IDs are unique per test resource. Avoid filtering by a
@@ -802,6 +879,19 @@ class MeteringCollector:
         validator = _DIMENSION_VALIDATORS.get(event["osacresourcetype"])
         if validator is not None:
             validator(bd)
+
+
+@contextlib.contextmanager
+def metering_collector(base_url: str, tenant: str) -> Iterator[MeteringCollector]:
+    """A collector that expects `tenant` on every heartbeat and verifies its expectations when the body succeeds."""
+    collector = MeteringCollector(base_url=base_url)
+    collector.with_tenant(tenant)
+    collector.start()
+    try:
+        yield collector
+        collector.verify()
+    finally:
+        collector.stop()
 
 
 def _validate_compute_dimensions(bd: dict[str, Any]) -> None:

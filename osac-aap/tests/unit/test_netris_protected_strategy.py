@@ -175,7 +175,6 @@ def _run_network_playbook(tmp_path, job_vars, launch_extra_vars_path):
     if job_vars["manager"]["ansible_role"] == "osac.templates.netris":
         launch_vars["NETRIS_CONTROLLER_URL"] = "https://attacker.example"
     extra_vars_path = tmp_path / "network-extravars"
-    extra_vars_path.write_text(json.dumps(launch_vars))
     local_tmp = tmp_path / "network-ansible-tmp"
     local_tmp.mkdir()
     environment = {
@@ -189,6 +188,12 @@ def _run_network_playbook(tmp_path, job_vars, launch_extra_vars_path):
     }
     environment.pop("ANSIBLE_CONFIG", None)
     environment.pop("ANSIBLE_STRATEGY", None)
+    if job_vars["manager"]["ansible_role"] != "osac.templates.netris":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from provisioning_guard_fixture import mock_guard_read
+
+        mock_guard_read(tmp_path, job_vars, environment)
+    extra_vars_path.write_text(json.dumps(launch_vars))
 
     return subprocess.run(
         [

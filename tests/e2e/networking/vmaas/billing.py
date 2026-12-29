@@ -1,6 +1,6 @@
 """Billing journeys of the Netris VMaaS suite. `test_vmaas_networking.py` runs them on its own resources.
 
-They send no traffic. Each one needs the metering echo adapter and skips without it (`billing_metering`).
+They send no traffic. Each one needs the metering echo adapter and skips without it (`billing_collector`).
 
 ExternalIP allocation: the allocation meter bills an ExternalIP while it is ALLOCATED and through
 DELETING until it is physically deleted (osac-metering ``0001-meters.yaml``),
@@ -101,14 +101,15 @@ def external_ip_bills_allocation_through_deletion(
         assert data["billing_dimensions"]["ip_family"] == "ipv4"
         assert data["billing_dimensions"]["attached"] == "false"
 
-        poll_until(
-            fn=lambda: len(metering.get_all_events(HEARTBEAT_TYPE, eip_id)),
+        metering.poll_events(
+            HEARTBEAT_TYPE,
+            eip_id,
+            select=len,
             until=lambda count: count >= 2,
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
             description=f"two heartbeats of ExternalIP {eip_id}",
             resource_kind=WaitResourceKind.EXTERNAL_IP,
-            resource_id=eip_id,
         )
         events = sorted(
             metering.get_all_events(HEARTBEAT_TYPE, eip_id), key=lambda event: event["data"]["usage"]["from"]
@@ -387,14 +388,15 @@ def nat_gateway_bills_allocation(
         assert data["billing_dimensions"]["virtual_network"] == virtual_network
         assert data["billing_dimensions"]["external_ip"] == eip_name
 
-        poll_until(
-            fn=lambda: len(metering.get_all_events(HEARTBEAT_TYPE, nat_id)),
+        metering.poll_events(
+            HEARTBEAT_TYPE,
+            nat_id,
+            select=len,
             until=lambda count: count >= 2,
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
             description=f"two heartbeats of NATGateway {nat_id}",
             resource_kind=WaitResourceKind.NAT_GATEWAY,
-            resource_id=nat_id,
         )
         events = sorted(
             metering.get_all_events(HEARTBEAT_TYPE, nat_id), key=lambda event: event["data"]["usage"]["from"]

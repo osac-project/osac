@@ -1,0 +1,21 @@
+---
+- name: Ensure the provisioning fixture namespace exists
+  kubernetes.core.k8s:
+    state: present
+    api_version: v1
+    kind: Namespace
+    name: "{{ provisioning_fixture_namespace }}"
+
+- name: Ensure the provisioning fixture exists in the test cluster
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: osac.openshift.io/v1alpha1
+      kind: "{{ provisioning_fixture_kind }}"
+      metadata:
+        name: "{{ provisioning_fixture_name }}"
+        namespace: "{{ provisioning_fixture_namespace }}"
+        annotations:
+          osac.openshift.io/management-state: unmanaged
+      spec: "{{ {'templateID': 'osac.templates.ocp_small'} if provisioning_fixture_kind == 'ClusterOrder' else {} }}"
+  register: active_provisioning_fixture

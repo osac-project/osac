@@ -41,6 +41,21 @@ import (
 // ReconcilerFunction is a function that receives the current state of an object and reconciles it.
 type ReconcilerFunction[O dao.Object] func(ctx context.Context, object O) error
 
+type fallbackSnapshotContextKey struct{}
+
+// ContextWithFallbackSnapshot marks a context as reconciling the event payload
+// because the fresh object read failed.
+func ContextWithFallbackSnapshot(parent context.Context) context.Context {
+	return context.WithValue(parent, fallbackSnapshotContextKey{}, true)
+}
+
+// UsingFallbackSnapshot reports whether the context is marked as a fallback
+// snapshot reconcile.
+func UsingFallbackSnapshot(ctx context.Context) bool {
+	value, ok := ctx.Value(fallbackSnapshotContextKey{}).(bool)
+	return ok && value
+}
+
 // RequeueAfter marks an error as retryable and asks the reconciler to retry the
 // object after delay. The delay doubles after each failed retry, up to one
 // minute. The original error remains available through errors.Is and errors.As.
@@ -104,6 +119,7 @@ const conflictRetryDelay = time.Second
 // ReconcilerBuilder contains the data and logic needed to create a controller. Don't create instances f this directly,
 // use the NewReconciler function instead.
 type ReconcilerBuilder[O dao.Object] struct {
+	relatedObject  func(*privatev1.Event) O
 	logger         *slog.Logger
 	name           string
 	flags          *pflag.FlagSet
@@ -119,6 +135,7 @@ type ReconcilerBuilder[O dao.Object] struct {
 
 // Reconciler simplifies use of the API for clients.
 type Reconciler[O dao.Object] struct {
+	relatedObject  func(*privatev1.Event) O
 	logger         *slog.Logger
 	name           string
 	function       ReconcilerFunction[O]
@@ -182,6 +199,13 @@ func (b *ReconcilerBuilder[O]) SetFunction(value ReconcilerFunction[O]) *Reconci
 // by default all events affecting objects of the type supported by the reconciler will trigger a reconciliation.
 func (b *ReconcilerBuilder[O]) SetEventFilter(value string) *ReconcilerBuilder[O] {
 	b.eventFilter = value
+	return b
+}
+
+// SetRelatedObject maps a related event to the object ID that should be re-read.
+// Return a nil object for events that still require a full sync.
+func (b *ReconcilerBuilder[O]) SetRelatedObject(value func(*privatev1.Event) O) *ReconcilerBuilder[O] {
+	b.relatedObject = value
 	return b
 }
 
@@ -307,6 +331,7 @@ func (b *ReconcilerBuilder[O]) Build() (result *Reconciler[O], err error) {
 		function:       b.function,
 		name:           b.name,
 		eventFilter:    eventFilter,
+		relatedObject:  b.relatedObject,
 		objectFilter:   b.objectFilter,
 		grpcClient:     b.grpcClient,
 		healthName:     healthName,
@@ -546,6 +571,7 @@ func (c *Reconciler[O]) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return context.Canceled
 		case object := <-c.objectChannel:
+			functionCtx := ctx
 			fresh, err := c.getObject(ctx, object.GetId())
 			if grpcstatus.Code(err) == grpccodes.NotFound {
 				c.cancelRetry(object.GetId())
@@ -560,12 +586,13 @@ func (c *Reconciler[O]) Start(ctx context.Context) error {
 					slog.Any("error", err),
 				)
 				fresh = object
+				functionCtx = ContextWithFallbackSnapshot(ctx)
 			}
 			c.logger.DebugContext(ctx, "Reconciling object",
 				slog.String("id", fresh.GetId()),
 			)
 			snapshot := proto.Clone(fresh).(O)
-			err = c.function(ctx, fresh)
+			err = c.function(functionCtx, fresh)
 			if err != nil {
 				conflict := !IsRequeueable(err) && IsConflict(err)
 				if conflict && isOnlyConflict(err) {
@@ -762,6 +789,12 @@ func (c *Reconciler[O]) watchEvents(ctx context.Context) error {
 			object := event.Get(c.payloadField).Message().Interface().(O)
 			c.objectChannel <- object
 		} else {
+			if c.relatedObject != nil {
+				if object := c.relatedObject(response.Event); object.GetId() != "" {
+					c.objectChannel <- object
+					continue
+				}
+			}
 			// A related resource changed. Reconcilers subscribe to these events to retry dependent objects, so
 			// they must still be processed when the background sync loop is disabled.
 			c.logger.DebugContext(

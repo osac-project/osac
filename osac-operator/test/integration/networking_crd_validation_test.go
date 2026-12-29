@@ -18,6 +18,7 @@ package integration
 
 import (
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
@@ -88,6 +89,8 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 			expectPatchRejected("NetworkClass", name, `{"spec":{"fabricManager":"other"}}`, "fabricManager is immutable")
 			expectPatchRejected("NetworkClass", name, `{"spec":{"k8sManager":"other"}}`, "k8sManager is immutable")
 			expectPatchRejected("NetworkClass", name, `{"spec":{"k8sManager":null}}`, "k8sManager is immutable")
+			expectPatchRejected("NetworkClass", name, `{"spec":{"secondaryK8sManager":"other"}}`,
+				"secondaryK8sManager is immutable")
 			expectPatchRejected("NetworkClass", name,
 				`{"spec":{"defaults":{"subnetIpv4Cidr":"10.0.1.0/24"}}}`, "defaults is immutable")
 			expectPatchRejected("NetworkClass", name,
@@ -96,6 +99,32 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 			By("rejecting an addressPlan change: the NetworkClass spec is immutable")
 			expectPatchRejected("NetworkClass", name,
 				`{"spec":{"addressPlan":{"overlay":12,"fabric":4,"lbVip":0}}}`, "addressPlan is immutable")
+		})
+
+		It("accepts a secondaryK8sManager and keeps it immutable", func() {
+			name := crdName("nc-secondary")
+			mustCreate(unmanaged(newObject("NetworkClass", name, mutate(validNetworkClassSpec(), func(s map[string]any) {
+				s["secondaryK8sManager"] = "openperouter_evpn"
+			}))))
+			expectPatchRejected("NetworkClass", name, `{"spec":{"secondaryK8sManager":"other"}}`,
+				"secondaryK8sManager is immutable")
+			expectPatchRejected("NetworkClass", name, `{"spec":{"secondaryK8sManager":null}}`,
+				"secondaryK8sManager is immutable")
+
+			By("treating an empty value as absent: a client that drops it does not change the spec")
+			empty := crdName("nc-empty")
+			mustCreate(unmanaged(newObject("NetworkClass", empty, mutate(validNetworkClassSpec(), func(s map[string]any) {
+				s["secondaryK8sManager"] = ""
+			}))))
+			expectPatchAccepted("NetworkClass", empty, `{"spec":{"secondaryK8sManager":null}}`)
+
+			By("rejecting a name longer than 63 characters")
+			expectCreateRejected(
+				unmanaged(newObject("NetworkClass", crdName("nc-long"), mutate(validNetworkClassSpec(), func(s map[string]any) {
+					s["secondaryK8sManager"] = strings.Repeat("a", 64)
+				}))),
+				"spec.secondaryK8sManager", "63",
+			)
 		})
 
 		It("rejects an address plan that does not sum to 16 sixteenths or has a share above 16", func() {

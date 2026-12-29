@@ -10,7 +10,7 @@ import {
 import RhUiZoneIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-zone-icon';
 
 import type { VirtualNetwork } from '@osac/types';
-import type { NatGatewayWithAddress } from '@osac/ui-components/api/v1/networking';
+import type { NatGatewayWithAddress } from '@osac/ui-components/components/networking/networking';
 import VirtualNetworkActionsMenu from '@osac/ui-components/components/networking/VirtualNetworkActionsMenu';
 import VirtualNetworkLoadedField from '@osac/ui-components/components/networking/VirtualNetworkLoadedField';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';

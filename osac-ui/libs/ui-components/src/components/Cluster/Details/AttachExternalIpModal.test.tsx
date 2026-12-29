@@ -17,7 +17,7 @@ import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const eligibleIp = {
   id: 'eip-1',
-  metadata: { name: 'edge-ip' },
+  metadata: { name: 'edge-ip', project: 'project-a' },
   status: {
     state: ExternalIPState.EXTERNAL_IP_STATE_ALLOCATED,
     attached: false,

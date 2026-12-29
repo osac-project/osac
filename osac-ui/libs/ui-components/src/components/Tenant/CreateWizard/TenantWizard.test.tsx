@@ -15,6 +15,7 @@ import {
   type Tenant,
   type TenantBillingAssignment,
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignmentReason,
   TenantBillingAssignmentSchema,
   TenantBillingAssignments,
   type TenantBillingAssignmentsCreateRequest,
@@ -81,13 +82,14 @@ const activeAccount = (id: string, displayName: string): BillingAccount =>
 const assignmentResponse = (
   connectionState: TenantBillingAssignmentConnectionState,
   message = '',
+  reason: TenantBillingAssignmentReason = TenantBillingAssignmentReason.UNSPECIFIED,
 ): TenantBillingAssignmentsCreateResponse =>
   ({
     object: {
       id: 'assignment-new',
       metadata: { name: 'billing-tenant-new', tenant: 'tenant-new' },
       spec: { billingAccount: { id: 'account-1' } },
-      status: { connectionState, message },
+      status: { connectionState, message, reason },
     },
   }) as unknown as TenantBillingAssignmentsCreateResponse;
 
@@ -504,6 +506,7 @@ describe('TenantWizard billing registration', () => {
       assignmentResponse(
         TenantBillingAssignmentConnectionState.PENDING,
         'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED: private external id',
+        TenantBillingAssignmentReason.MANUAL_PROVIDER_REMEDIATION,
       ),
     );
     const { user } = renderCreateWizard({
@@ -1693,6 +1696,7 @@ describe('TenantWizard billing on edit', () => {
           assignmentResponse(
             TenantBillingAssignmentConnectionState.PENDING,
             'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED: private external id',
+            TenantBillingAssignmentReason.MANUAL_PROVIDER_REMEDIATION,
           ),
       },
       'billing',

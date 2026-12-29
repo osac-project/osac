@@ -21,11 +21,10 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
-	"math"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/go-logr/logr"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -33,7 +32,6 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -48,9 +46,12 @@ import (
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
+	operatorSSHKey "github.com/osac-project/osac/osac-operator/internal/sshkey"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 // NewComponentFn is the type of a function that creates a required component
@@ -101,7 +102,7 @@ type ClusterOrderReconciler struct {
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
-	SecretsClient SecretsClient
+	SecretsClient secretreference.SecretsReader
 	now           func() time.Time
 }
 
@@ -109,6 +110,7 @@ const (
 	defaultPreparingInfrastructureStallThreshold = 15 * time.Minute
 	defaultControlPlaneStartingStallThreshold    = 30 * time.Minute
 	defaultWorkersJoiningStallThreshold          = 20 * time.Minute
+	sshKeySystemProjectName                      = "system"
 )
 
 // ClusterOrderStallThresholds configures the maximum time a ClusterOrder may spend
@@ -207,10 +209,8 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
-		for i, request := range instance.Spec.NodeRequests {
-			if request.BareMetal == nil || request.BareMetal.InstanceType == "" {
-				return ctrl.Result{}, fmt.Errorf("spec.nodeRequests[%d].bareMetal.instanceType is required", i)
-			}
+		if err := baremetalworker.ValidateNodeSets(instance); err != nil {
+			return ctrl.Result{}, err
 		}
 	}
 
@@ -403,10 +403,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		deleting := !latest.DeletionTimestamp.IsZero()
 		terminalPhase := latest.Status.Phase == v1alpha1.ClusterOrderPhaseFailed ||
 			latest.Status.Phase == v1alpha1.ClusterOrderPhaseDeleting || deleting
-		workerUnavailable := apimeta.IsStatusConditionTrue(latest.Status.Conditions,
-			v1alpha1.ConditionFulfillmentServiceUnavailable)
-		workerPending := !terminalPhase && computed.Phase == v1alpha1.ClusterOrderPhaseReady &&
-			latest.HasBareMetalNodeSet() && (workerUnavailable || !bareMetalWorkersReady(latest))
+		workerPending := !terminalPhase && computed.Phase == v1alpha1.ClusterOrderPhaseReady && !workersReady(latest)
 		switch {
 		case deleting:
 			latest.Status.Phase = v1alpha1.ClusterOrderPhaseDeleting
@@ -959,17 +956,19 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	// Endpoint jobs persist ClusterOrder status as they run. Do not compute
 	// Ready until those writes are done and the final readiness gate can run.
-	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
-	r.reconcileClusterOrderReadiness(instance, hc, usesCaaSEndpointLifecycle, priorPhase)
+	r.reconcileClusterOrderReadiness(instance, hc, nodePools.Items, usesCaaSEndpointLifecycle, priorPhase)
 	return nil
 }
 
-func bareMetalWorkersReady(instance *v1alpha1.ClusterOrder) bool {
+func workersReady(instance *v1alpha1.ClusterOrder) bool {
 	if instance == nil {
 		return false
 	}
-	if !instance.HasBareMetalNodeSet() {
+	if !clusterOrderRequestsWorkers(instance) {
 		return true
+	}
+	if err := baremetalworker.ValidateNodeSets(instance); err != nil {
+		return false
 	}
 	if instance.Status.DesiredWorkers == nil ||
 		instance.Status.CurrentWorkers == nil ||
@@ -987,18 +986,9 @@ func bareMetalWorkersReady(instance *v1alpha1.ClusterOrder) bool {
 	}
 	requestedWorkers := int32(0)
 	for _, nodeRequest := range instance.Spec.NodeRequests {
-		if !nodeRequest.IsBareMetal() {
-			continue
-		}
-		if nodeRequest.NumberOfNodes <= 0 {
-			return false
-		}
-		if int(requestedWorkers) > math.MaxInt32-nodeRequest.NumberOfNodes {
-			return false
-		}
 		requestedWorkers += int32(nodeRequest.NumberOfNodes)
 	}
-	if requestedWorkers <= 0 || *instance.Status.DesiredWorkers != requestedWorkers {
+	if *instance.Status.DesiredWorkers != requestedWorkers {
 		return false
 	}
 	return *instance.Status.ReadyWorkers >= *instance.Status.DesiredWorkers &&
@@ -1008,6 +998,7 @@ func bareMetalWorkersReady(instance *v1alpha1.ClusterOrder) bool {
 func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 	instance *v1alpha1.ClusterOrder,
 	hostedCluster *hypershiftv1beta1.HostedCluster,
+	nodePools []hypershiftv1beta1.NodePool,
 	requiresEndpointLifecycle bool,
 	priorPhase v1alpha1.ClusterOrderPhaseType,
 ) {
@@ -1034,7 +1025,11 @@ func (r *ClusterOrderReconciler) reconcileClusterOrderReadiness(
 		return
 	}
 
-	if instance.HasBareMetalNodeSet() && !bareMetalWorkersReady(instance) {
+	provisioningPending := instance.Annotations[osacManagementStateAnnotation] != ManagementStateManual &&
+		!provisioningJobSucceeded(instance)
+	if clusterOrderRequestsWorkers(instance) &&
+		(!workersReady(instance) || !hostedClusterAndNodePoolsAreReady(instance, hostedCluster, nodePools) ||
+			provisioningPending) {
 		setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseProgressing)
 		instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
 			humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
@@ -1167,10 +1162,11 @@ func (thresholds ClusterOrderStallThresholds) workersJoiningThreshold(nodeReques
 	threshold := time.Duration(0)
 	for _, nodeRequest := range nodeRequests {
 		effectiveThreshold := baseThreshold
-		if nodeRequest.BareMetal == nil {
+		_, instanceType, err := baremetalworker.NodeRequestInstance(nodeRequest)
+		if err != nil {
 			continue
 		}
-		if override, found := thresholds.WorkersJoiningByInstanceType[nodeRequest.BareMetal.InstanceType]; found && override > 0 {
+		if override, found := thresholds.WorkersJoiningByInstanceType[instanceType]; found && override > 0 {
 			effectiveThreshold = override
 		}
 		if effectiveThreshold > threshold {
@@ -1231,14 +1227,8 @@ func (r *ClusterOrderReconciler) handleNodePool(ctx context.Context, instance *v
 	}
 	request := &instance.Spec.NodeRequests[index]
 
-	var requestedInstanceType string
-	switch {
-	case request.IsBareMetal():
-		requestedInstanceType = request.BareMetal.InstanceType
-	case request.IsVirtualMachine():
-		requestedInstanceType = request.VirtualMachine.InstanceType
-	}
-	if requestedInstanceType != instanceType {
+	_, requestedInstanceType, err := baremetalworker.NodeRequestInstance(*request)
+	if err != nil || requestedInstanceType != instanceType {
 		log.Info("node pool instance type does not match the request", "node_pool", nodePool.Name)
 		return nil
 	}
@@ -1335,51 +1325,31 @@ func nodePoolsMatchRequests(requests []v1alpha1.NodeRequest, nodePools []hypersh
 	if len(requests) == 0 || len(nodePools) == 0 {
 		return false
 	}
-	if nodeRequestsContainDuplicateNodeSets(requests) {
-		return false
+	expectedReplicas := make(map[string]int, len(requests))
+	for _, request := range requests {
+		_, duplicate := expectedReplicas[request.NodeSet]
+		_, _, err := baremetalworker.NodeRequestInstance(request)
+		if request.NodeSet == "" || err != nil || request.NumberOfNodes <= 0 || duplicate {
+			return false
+		}
+		expectedReplicas[request.NodeSet] = request.NumberOfNodes
 	}
-	expectedReplicas := expectedNodePoolReplicas(requests)
 	if len(expectedReplicas) != len(nodePools) {
 		return false
 	}
 
-	seen := sets.New[string]()
 	for i := range nodePools {
 		nodeSet, ok := nodePoolNodeSet(&nodePools[i])
 		if !ok {
 			return false
 		}
 		expected, ok := expectedReplicas[nodeSet]
-		if !ok {
+		if !ok || !nodePoolMatchesRequest(&nodePools[i], expected) {
 			return false
 		}
-		if seen.Has(nodeSet) || !nodePoolMatchesRequest(&nodePools[i], expected) {
-			return false
-		}
-		seen.Insert(nodeSet)
+		delete(expectedReplicas, nodeSet)
 	}
-	return len(seen) == len(expectedReplicas)
-}
-
-func nodeRequestsContainDuplicateNodeSets(requests []v1alpha1.NodeRequest) bool {
-	seen := sets.New[string]()
-	for _, request := range requests {
-		if request.NodeSet == "" || request.BareMetal == nil || request.BareMetal.InstanceType == "" || seen.Has(request.NodeSet) {
-			return true
-		}
-		seen.Insert(request.NodeSet)
-	}
-	return false
-}
-
-func expectedNodePoolReplicas(requests []v1alpha1.NodeRequest) map[string]int {
-	expected := make(map[string]int, len(requests))
-	for _, request := range requests {
-		if request.BareMetal != nil && request.BareMetal.InstanceType != "" {
-			expected[request.NodeSet] = request.NumberOfNodes
-		}
-	}
-	return expected
+	return len(expectedReplicas) == 0
 }
 
 func nodePoolNodeSet(nodePool *hypershiftv1beta1.NodePool) (string, bool) {
@@ -1408,23 +1378,6 @@ func nodePoolMatchesRequest(nodePool *hypershiftv1beta1.NodePool, expectedReplic
 func provisioningJobSucceeded(instance *v1alpha1.ClusterOrder) bool {
 	job := provisioning.FindLatestJobByType(instance.Status.ProvisioningJobs, v1alpha1.JobTypeProvision)
 	return job != nil && job.State == v1alpha1.JobStateSucceeded
-}
-
-func finalizeReadyIfProvisioned(log logr.Logger, instance *v1alpha1.ClusterOrder, hc *hypershiftv1beta1.HostedCluster,
-	nodePools []hypershiftv1beta1.NodePool) bool {
-	if !provisioningJobSucceeded(instance) {
-		return false
-	}
-	if nodeRequestsContainDuplicateNodeSets(instance.Spec.NodeRequests) {
-		log.Info("node pool readiness blocked by missing or duplicate NodeSet keys in node requests")
-		return false
-	}
-	if !hostedClusterAndNodePoolsAreReady(instance, hc, nodePools) {
-		return false
-	}
-	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseReady)
-	instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
-	return true
 }
 
 // deriveProvisioningSubStage returns a live sub-stage reason reflecting the current HC condition
@@ -1722,7 +1675,7 @@ func (r *ClusterOrderReconciler) provisioningCallbacks(instance *v1alpha1.Cluste
 			if instance.Status.Phase != v1alpha1.ClusterOrderPhaseProgressing {
 				return
 			}
-			if instance.HasBareMetalNodeSet() && !bareMetalWorkersReady(instance) {
+			if !workersReady(instance) {
 				instance.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionTrue,
 					humanizeConditionName(v1alpha1.ReasonWorkersJoining), v1alpha1.ReasonWorkersJoining)
 				return
@@ -1802,30 +1755,121 @@ const sshKeyResolutionRetry = time.Minute
 // is supplied as a trigger-only AAP variable and never persisted. A nil or
 // empty reference yields no variable so the provider default remains
 // available. A resolution failure holds provisioning with a recoverable
-// condition; the message identifies the Secret by ID only.
+// condition. Tenant-visible status omits Secret IDs; details stay in operator logs.
 func (r *ClusterOrderReconciler) prepareSSHKeyLaunch(ctx context.Context, instance *v1alpha1.ClusterOrder) provisioning.PrepareTriggerFunc {
 	return func() (map[string]any, bool, time.Duration) {
-		ref := instance.Spec.SSHKey
-		if ref == nil || ref.ID == "" {
+		orderReference := instance.Spec.SSHKey
+		if orderReference == nil || orderReference.ID == "" {
 			return nil, true, 0
 		}
 		if r.SecretsClient == nil {
 			r.setSSHKeyResolutionPending(instance, "ssh key secret resolution is not configured")
 			return nil, false, sshKeyResolutionRetry
 		}
-		response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.ID}.Build())
+		cluster, err := r.lookupFulfillmentCluster(ctx, instance, nil)
 		if err != nil {
-			r.setSSHKeyResolutionPending(instance, err.Error())
+			r.setSSHKeyResolutionPending(instance, fmt.Sprintf("failed to load the owning Cluster: %v", err))
 			return nil, false, sshKeyResolutionRetry
 		}
-		key := string(response.GetObject().GetData()["public_key"])
+		if cluster == nil {
+			r.setSSHKeyResolutionPending(instance, "the owning Cluster is unavailable")
+			return nil, false, sshKeyResolutionRetry
+		}
+		if cluster.GetId() != instance.GetLabels()[osacClusterOrderIDLabel] {
+			r.setSSHKeyResolutionPending(instance, "the resolved Cluster does not match the ClusterOrder owner")
+			return nil, false, sshKeyResolutionRetry
+		}
+		tenant := instance.GetAnnotations()[networktask.TenantAnnotation]
+		clusterMetadata := cluster.GetMetadata()
+		if tenant == "" || clusterMetadata.GetTenant() != tenant {
+			r.setSSHKeyResolutionPending(instance, "the owning Cluster does not belong to the ClusterOrder tenant")
+			return nil, false, sshKeyResolutionRetry
+		}
+		ref := cluster.GetSpec().GetSshKey()
+		if ref == nil || ref.GetId() == "" || ref.GetId() != orderReference.ID {
+			r.setSSHKeyResolutionPending(instance, "the ClusterOrder SSH key does not match the stored Cluster reference")
+			return nil, false, sshKeyResolutionRetry
+		}
+		secret, err := r.resolveClusterOrderSSHKey(ctx, tenant, ref)
+		if err != nil {
+			ctrllog.FromContext(ctx).Error(err, "failed to resolve SSH key Secret", "secretID", ref.GetId())
+			r.setSSHKeyResolutionPending(instance, "the SSH key Secret could not be resolved")
+			return nil, false, sshKeyResolutionRetry
+		}
+		key := strings.TrimSpace(string(secret.GetData()["public_key"]))
 		if key == "" {
-			r.setSSHKeyResolutionPending(instance,
-				fmt.Sprintf("SSH key Secret %q has no public_key data", ref.ID))
+			ctrllog.FromContext(ctx).Info("SSH key Secret has no public_key data", "secretID", ref.GetId())
+			r.setSSHKeyResolutionPending(instance, "the SSH key Secret has no public_key data")
+			return nil, false, sshKeyResolutionRetry
+		}
+		if err := operatorSSHKey.ValidateOpenSSHPublicKey(key); err != nil {
+			ctrllog.FromContext(ctx).Error(err, "SSH key Secret contains invalid public_key data", "secretID", ref.GetId())
+			r.setSSHKeyResolutionPending(instance, "the SSH key Secret contains invalid public_key data")
 			return nil, false, sshKeyResolutionRetry
 		}
 		return map[string]any{"ssh_public_key": key}, true, 0
 	}
+}
+
+func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
+	ctx context.Context,
+	tenant string,
+	reference *privatev1.SecretReference,
+) (*privatev1.Secret, error) {
+	if reference.GetTenant() != "" && reference.GetTenant() != tenant {
+		return nil, fmt.Errorf("SSH key Secret %q does not select the Cluster tenant", reference.GetId())
+	}
+	project := reference.GetProject()
+	protected := project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
+	var secret *privatev1.Secret
+	if reference.GetName() != "" {
+		var err error
+		secret, err = secretreference.Resolve(ctx, r.SecretsClient, tenant, reference)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve SSH key Secret %q in its Cluster scope: %w", reference.GetId(), err)
+		}
+	} else {
+		if protected {
+			return nil, fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", reference.GetId())
+		}
+		listed, err := secretreference.ResolveIDMetadata(ctx, r.SecretsClient, reference.GetId(), tenant)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve SSH key Secret %q metadata: %w", reference.GetId(), err)
+		}
+		metadata := listed.GetMetadata()
+		if isProtectedSSHKeyProject(metadata.GetProject()) {
+			return nil, fmt.Errorf("SSH key Secret %q is protected and requires a full reference", reference.GetId())
+		}
+		if metadata.GetProject() != project {
+			return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", reference.GetId())
+		}
+		response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: reference.GetId()}.Build())
+		if err != nil {
+			return nil, fmt.Errorf("failed to get SSH key Secret %q: %w", reference.GetId(), err)
+		}
+		if response == nil || response.GetObject() == nil {
+			return nil, fmt.Errorf("SSH key Secret %q was not found", reference.GetId())
+		}
+		secret = response.GetObject()
+		if secret.GetId() != reference.GetId() || !matchesClusterSSHKeySecret(
+			secret, tenant, metadata.GetProject(), metadata.GetName()) {
+			return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", reference.GetId())
+		}
+	}
+	if secret.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
+		return nil, fmt.Errorf("secret %q is not an SSH public key", reference.GetId())
+	}
+	return secret, nil
+}
+
+func matchesClusterSSHKeySecret(secret *privatev1.Secret, tenant, project, name string) bool {
+	metadata := secret.GetMetadata()
+	return metadata != nil && metadata.GetTenant() == tenant && metadata.GetProject() == project &&
+		(name == "" || metadata.GetName() == name)
+}
+
+func isProtectedSSHKeyProject(project string) bool {
+	return project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
 }
 
 // setSSHKeyResolutionPending records a recoverable SSH-key resolution failure

@@ -19,15 +19,13 @@ import {
 import AttachExternalIpModal from './AttachExternalIpModal';
 import DetachExternalIpModal from './DetachExternalIpModal';
 import { useListResource } from '../../../api/use-resource';
-import { computeInstanceAttachmentFilter } from '../../../api/v1/external-ip-data';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
+import { computeInstanceAttachmentFilter } from '../../ExternalIp/external-ip-data';
 
 interface VmExternalIpSectionProps {
   vm: ComputeInstance;
 }
-
-const EMPTY_VALUE = '-';
 
 const VmExternalIpSection = ({ vm }: VmExternalIpSectionProps) => {
   const { t } = useTranslation();
@@ -75,7 +73,9 @@ const VmExternalIpSection = ({ vm }: VmExternalIpSectionProps) => {
         <DescriptionListTerm>{t('External IP')}</DescriptionListTerm>
         <DescriptionListDescription>
           <Flex flexWrap={{ default: 'wrap' }} gap={{ default: 'gapSm' }}>
-            <FlexItem>{isLoading ? t('Loading') : externalIp || EMPTY_VALUE}</FlexItem>
+            {isLoading || hasExternalIp ? (
+              <FlexItem>{isLoading ? t('Loading') : externalIp}</FlexItem>
+            ) : null}
             <FlexItem>
               <Flex gap={{ default: 'gapSm' }} flexWrap={{ default: 'wrap' }}>
                 {isFailed ? (

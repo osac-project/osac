@@ -18,7 +18,7 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-maas,
+          Which tests: go-unit, caas-unit, ui-unit, aap-unit, metering-contract, it-caas, it-maas,
           it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
           helm-unit, python-unit, release-scripts or
@@ -31,7 +31,7 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ""
       cmd:
-        description: Command to run in that directory (go-unit only)
+        description: Command to run in that directory (go-unit), or make target (it-osac-aap)
         required: false
         type: string
         default: ""
@@ -59,7 +59,7 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ""
       test_suites:
-        description: Optional space-separated CaaS suites to run
+        description: Optional space-separated CaaS suites (cluster, networking, shared, bmaas, vmaas)
         required: false
         type: string
         default: ""
@@ -122,6 +122,8 @@ jobs:
           tests/workflow_policy/test_quarantine.py
           tests/workflow_policy/test_maas_integration_wiring.py
           tests/workflow_policy/test_kind_node_image_policy.py
+          tests/workflow_policy/test_csi_driver_e2e_component.py
+          tests/workflow_policy/test_csi_driver_overlay_stamp.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -204,6 +206,9 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      - name: Prepare CaaS CRDs
+        if: inputs.kind == 'caas-unit'
+        uses: $/.github/actions/prepare-caas-crds
       - uses: ./.github/actions/setup-go
         if: inputs.kind == 'caas-unit'
         with:
@@ -225,6 +230,9 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Prepare CaaS CRDs
+        if: inputs.kind == 'it-caas'
+        uses: $/.github/actions/prepare-caas-crds
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-caas'
         # Best effort: only the prepull step uses this checkout, and it warns
@@ -291,6 +299,7 @@ jobs:
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
+            SIMULATOR_BUILD_ARGS="--build-context gomods=$(go env GOMODCACHE)/cache/download" \
             PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
             EXTRA_VALUES="${EXTRA_VALUES}"
 
@@ -307,7 +316,7 @@ jobs:
         run: |
           make -C tests/integration/caas run \
             EXTRA_VALUES="${EXTRA_VALUES}" \
-            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking shared bmaas}" \
             GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
@@ -321,23 +330,33 @@ jobs:
             cp -r fulfillment-service/logs it-logs/suite-cluster-logs
           fi
           {
+            echo "=== Nodes ==="
+            kubectl get nodes -o wide || true
+            echo "=== Namespaces ==="
+            kubectl get namespaces || true
             echo "=== Pods ==="
-            kubectl get pods -n osac -o wide
-            echo "=== Deployments ==="
-            kubectl get deployments -n osac
+            kubectl get pods -A -o wide || true
+            echo "=== Deployments and StatefulSets ==="
+            kubectl get deployments,statefulsets -A || true
+            echo "=== Jobs ==="
+            kubectl get jobs -A -o wide || true
             echo "=== Events ==="
-            kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+            kubectl get events -A --sort-by='.lastTimestamp' || true
           } 2>&1 | tee it-logs/diagnostics.txt
           echo "=== Collecting pod logs to files ==="
-          for pod in $(kubectl get pods -n osac -o jsonpath='{.items[*].metadata.name}'); do
-            echo "Collecting logs for $pod..."
-            kubectl logs -n osac "$pod" --all-containers --tail=500 --prefix > "it-logs/${pod}.log" 2>&1 || echo "Failed to get logs for $pod"
-            # Previous-container logs exist only where a pod's containers restarted; for the rest
-            # the failed call writes its error message into the file instead.
-            kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
-          done
+          kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' |
+            while read -r namespace pod; do
+              echo "Collecting logs for ${namespace}/${pod}..."
+              mkdir -p "it-logs/pods/${namespace}"
+              kubectl logs -n "$namespace" "$pod" --all-containers --timestamps --prefix > "it-logs/pods/${namespace}/${pod}.log" 2>&1 || echo "Failed to get logs for ${namespace}/${pod}"
+              # Previous-container logs exist only where a pod's containers restarted; for the rest
+              # the failed call writes its error message into the file instead.
+              kubectl logs -n "$namespace" "$pod" --all-containers --previous --timestamps --prefix > "it-logs/pods/${namespace}/${pod}-previous.log" 2>&1 || true
+            done || true
           echo "=== Pod descriptions ==="
-          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+          kubectl describe pods -A > it-logs/pod-descriptions.txt 2>&1 || true
+          echo "=== Job descriptions ==="
+          kubectl describe jobs -A > it-logs/job-descriptions.txt 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-caas' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
@@ -806,6 +825,14 @@ jobs:
           # The upload below takes this directory, so the diagnostics go to a file in it as well as to the log.
           mkdir -p it-logs
           {
+            # First, because a missing CRD makes a later command end this block.
+            echo "=== Runner load ==="
+            uptime || true
+            free -m || true
+            df -h / || true
+            grep -H . /proc/pressure/{cpu,io,memory} || true
+            echo "=== etcd warnings ==="
+            kubectl logs -n kube-system -l component=etcd --tail=-1 | grep -E '"level":"(warn|error|fatal)"' | tail -50 || true
             echo "=== Pods ==="
             kubectl get pods -n osac -o wide
             echo "=== Deployments ==="
@@ -887,8 +914,9 @@ jobs:
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
-        run: uv run make test
+        run: uv run make "$TARGET"
         env:
+          TARGET: ${{ inputs.cmd }}
           OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
 
@@ -1168,7 +1196,8 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make vendor-csi-tls-render-test
-      # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
+      # --- unit tests of the conformance suite's own runner and of the shared E2E core helpers
+      # (both in process, no cluster and no target installation)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'python-unit'
         with:
@@ -1178,11 +1207,32 @@ jobs:
         if: inputs.kind == 'python-unit'
       # `uv sync` rather than `--locked`: the root uv.lock needs a refresh (`uv lock --check` fails), which is a
       # separate change.
+      # tests/e2e/core carries no suite marker, so the full-install jobs deselect it and it ran in no check before.
+      # Its own conftest neutralizes the suite's cluster fixtures, and the suite hooks skip this invocation
+      # because every path is an in-process unit root, so it runs here.
       - name: Run conformance unit tests
         if: inputs.kind == 'python-unit'
         run: |
           uv sync
-          uv run pytest -q tests/conformance/unit
+          uv run pytest -q tests/conformance/unit tests/e2e/core
+      # --- unit tests: osac-aap (no cluster)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'aap-unit'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        if: inputs.kind == 'aap-unit'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        if: inputs.kind == 'aap-unit'
+        with:
+          python-version-file: "osac-aap/pyproject.toml"
+      - name: Run osac-aap unit tests
+        if: inputs.kind == 'aap-unit'
+        working-directory: osac-aap
+        run: |
+          uv sync --locked --all-extras --group development
+          uv run make test-unit
       # --- unit tests of the release automation helpers (mocked GitHub CLI)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'release-scripts'

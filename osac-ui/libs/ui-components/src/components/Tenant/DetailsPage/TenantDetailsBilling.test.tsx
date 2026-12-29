@@ -13,6 +13,7 @@ import {
   BillingProviderState,
   BillingProviderStatusSchema,
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignmentReason,
   TenantBillingAssignmentSchema,
   TenantBillingAssignments,
   type TenantBillingAssignmentsUpdateRequest,
@@ -88,6 +89,7 @@ const assignments = [
     spec: { billingAccount: { id: 'acct-pending' } },
     status: {
       connectionState: TenantBillingAssignmentConnectionState.PENDING,
+      reason: TenantBillingAssignmentReason.MANUAL_PROVIDER_REMEDIATION,
       effectiveFromTimestamp: assignedFrom,
       message: `BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED: ${RAW_PROVIDER_TEXT}`,
     },

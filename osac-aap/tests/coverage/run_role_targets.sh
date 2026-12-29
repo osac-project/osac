@@ -6,6 +6,8 @@ set -euo pipefail
 
 CLUSTER="${ROLE_COVERAGE_CLUSTER:-osac-role-coverage}"
 INTEGRATION="$(cd "$(dirname "${BASH_SOURCE[0]}")/../integration" && pwd)"
+# shellcheck source=osac-aap/tests/coverage/role_targets.sh
+. "${INTEGRATION}/../coverage/role_targets.sh"
 cd "${INTEGRATION}"
 
 WORK="$(mktemp -d)"
@@ -25,7 +27,7 @@ CREATED=true
 export ANSIBLE_INVENTORY_UNPARSED_WARNING=False ANSIBLE_LOCALHOST_WARNING=False
 INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"
 
-for target in network_task_playbook cudn_evpn netris_fabric; do
+for target in "${ROLE_COVERAGE_TARGETS[@]}"; do
   echo "=== ${target} ==="
   uv run ansible-playbook -e "ansible_python_interpreter=${INTERPRETER}" \
     "targets/${target}/tasks/baseline.yml" -e "@common_vars.yml"

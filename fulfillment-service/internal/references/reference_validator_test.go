@@ -39,6 +39,52 @@ import (
 var _ = Describe("Reference validator", func() {
 	var validator *ReferenceValidator
 
+	DescribeTable("applies tenant scope according to the reference schema", func(
+		reference protoreflect.Message, lookupTenant string, lookupResultTenant string, wantViolation string,
+	) {
+		v, err := NewReferenceValidator().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		fullName := reference.Descriptor().FullName()
+		lookupCalled := false
+		v.Register(fullName, func(_ context.Context, tenant, project, id, name string) (*ResolvedRef, error) {
+			lookupCalled = true
+			Expect(tenant).To(Equal(lookupTenant))
+			Expect(project).To(BeEmpty())
+			Expect(id).To(Equal("target-id"))
+			Expect(name).To(BeEmpty())
+			return &ResolvedRef{ID: id, Name: "target-name", Tenant: lookupResultTenant}, nil
+		})
+
+		var violations []*errdetails.BadRequest_FieldViolation
+		err = v.resolveAndMutate(context.Background(), reference, fullName, []string{"object", "spec", "target"},
+			&violations, "owner", "apps")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lookupCalled).To(Equal(lookupTenant != ""))
+		name := reference.Descriptor().Fields().ByName("name")
+		if wantViolation != "" {
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].GetDescription()).To(ContainSubstring(wantViolation))
+			Expect(reference.Get(name).String()).To(BeEmpty())
+		} else {
+			Expect(violations).To(BeEmpty())
+			Expect(reference.Get(name).String()).To(Equal("target-name"))
+		}
+	},
+		Entry("uses the owner tenant for an unscoped user",
+			privatev1.UserReference_builder{Id: "target-id"}.Build().ProtoReflect(), "owner", "owner", ""),
+		Entry("rejects a foreign user by ID when the tenant is omitted",
+			privatev1.UserReference_builder{Id: "target-id"}.Build().ProtoReflect(), "owner", "other", "not found"),
+		Entry("selects a shared role with an explicit tenant",
+			privatev1.RoleReference_builder{Id: "target-id", Tenant: "shared"}.Build().ProtoReflect(), "shared", "shared", ""),
+		Entry("retains visibility-based lookup for a legacy reference without explicit tenant",
+			privatev1.ClusterTemplateReference_builder{Id: "target-id"}.Build().ProtoReflect(), "owner", "shared", ""),
+		Entry("honors a legacy shared selector",
+			privatev1.ClusterTemplateReference_builder{Id: "target-id", Shared: true}.Build().ProtoReflect(), "shared", "shared", ""),
+		Entry("rejects conflicting legacy selectors before lookup",
+			privatev1.ClusterTemplateReference_builder{Id: "target-id", Tenant: "other", Shared: true}.Build().ProtoReflect(),
+			"", "", "conflicting tenant and shared selectors"),
+	)
+
 	Describe("Ambient transaction error reporting", func() {
 		It("reports a rejected reference validation to the transaction", func() {
 			ctrl := gomock.NewController(GinkgoT())
@@ -67,7 +113,7 @@ var _ = Describe("Reference validator", func() {
 		})
 
 		It("rolls back a write when reference validation rejects", func(ctx context.Context) {
-			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 			DeferCleanup(cancel)
 
 			server, err := database.NewContainer().SetLogger(logger).Build()

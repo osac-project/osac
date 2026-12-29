@@ -69,6 +69,10 @@ import {
   ExternalIPAttachmentsDeleteResponse,
   ExternalIPsCreateRequest,
   ExternalIPsCreateResponse,
+  ExternalIPsDeleteRequest,
+  ExternalIPsDeleteResponse,
+  ExternalIPsGetRequest,
+  ExternalIPsGetResponse,
   ExternalIPsListRequest,
   IdentityProvider,
   IdentityProvidersCreateRequest,
@@ -867,6 +871,12 @@ export type MockTransportOverrides = {
   onExternalIpCreate?: (
     req: ExternalIPsCreateRequest,
   ) => ExternalIPsCreateResponse | Promise<ExternalIPsCreateResponse>;
+  onExternalIpGet?: (
+    req: ExternalIPsGetRequest,
+  ) => ExternalIPsGetResponse | Promise<ExternalIPsGetResponse>;
+  onExternalIpDelete?: (
+    req: ExternalIPsDeleteRequest,
+  ) => ExternalIPsDeleteResponse | Promise<ExternalIPsDeleteResponse>;
   onExternalIpAttachmentCreate?: (
     req: ExternalIPAttachmentsCreateRequest,
   ) => ExternalIPAttachmentsCreateResponse | Promise<ExternalIPAttachmentsCreateResponse>;
@@ -1881,13 +1891,18 @@ export const createMockConnectTransport = (
       router.service(NATGateways, {
         list: (req) => {
           overrides.onNatGatewayList?.(req);
+          const items = natGateways.filter(
+            (item) =>
+              matchesVirtualNetworkScopeFilter(req.filter, item.spec?.virtualNetwork?.id) &&
+              matchesSpecExternalIpIdInFilter(req.filter, item.spec?.externalIp?.id) &&
+              matchesNameContainsFilter(req.filter, item.metadata?.name) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project),
+          );
           return {
-            items: natGateways.filter(
-              (item) =>
-                matchesVirtualNetworkScopeFilter(req.filter, item.spec?.virtualNetwork?.id) &&
-                matchesSpecExternalIpIdInFilter(req.filter, item.spec?.externalIp?.id),
-            ),
-          } satisfies Pick<NATGatewaysListResponse, 'items'>;
+            items,
+            size: items.length,
+            total: items.length,
+          } satisfies Pick<NATGatewaysListResponse, 'items' | 'size' | 'total'>;
         },
         get: (req) => ({
           object: natGateways.find((item) => item.id === req.id),
@@ -1925,7 +1940,8 @@ export const createMockConnectTransport = (
                 req.filter,
                 item.status?.state,
                 item.status?.attached,
-              ),
+              ) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project),
           );
           return {
             items: req.limit === 0 ? [] : items,
@@ -1933,9 +1949,14 @@ export const createMockConnectTransport = (
             total: items.length,
           };
         },
-        get: (req) => ({
-          object: externalIps.find((item) => item.id === req.id),
-        }),
+        get: (req) => {
+          if (overrides.onExternalIpGet) {
+            return overrides.onExternalIpGet(req);
+          }
+          return {
+            object: externalIps.find((item) => item.id === req.id),
+          };
+        },
         create: (req) => {
           if (overrides.onExternalIpCreate) {
             return overrides.onExternalIpCreate(req);
@@ -1948,6 +1969,9 @@ export const createMockConnectTransport = (
           return { object: created };
         },
         delete: (req) => {
+          if (overrides.onExternalIpDelete) {
+            return overrides.onExternalIpDelete(req);
+          }
           const index = externalIps.findIndex((item) => item.id === req.id);
           if (index >= 0) {
             externalIps.splice(index, 1);

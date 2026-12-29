@@ -83,7 +83,36 @@ describe('VmActionsMenu', () => {
       expectOpenConsoleUnavailable();
       expect(menuItem('Start')).not.toBeDisabled();
       expect(menuItem('Stop')).toBeDisabled();
-      expect(menuItem('Restart')).toBeDisabled();
+      expect(menuItem('Restart')).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('explains why Restart is unavailable for a stopped VM on focus', async () => {
+      const { user } = renderActions(makeVm(ComputeInstanceState.STOPPED));
+      await openMenu(user);
+
+      const restart = menuItem('Restart');
+      expect(restart).toHaveAttribute('aria-disabled', 'true');
+
+      restart.focus();
+
+      expect(restart).toHaveFocus();
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+      );
+      expect(restart).toHaveAccessibleDescription(
+        'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+      );
+    });
+
+    it('explains why Restart is unavailable for a stopped VM on hover', async () => {
+      const { user } = renderActions(makeVm(ComputeInstanceState.STOPPED));
+      await openMenu(user);
+
+      await user.hover(menuItem('Restart'));
+
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Restart isn’t available while the VM is stopped. Use Start to power it on.',
+      );
     });
 
     it('reflects paused-state power actions', async () => {

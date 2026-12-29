@@ -855,6 +855,14 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 
 		provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
 		provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTiers)
+		// Tenant deletion can tear down guest storage while the ClusterOrder is still active.
+		provCtx = provisioning.WithAAPExtraVars(provCtx, map[string]any{
+			"osac_storage_tenant": map[string]any{
+				fieldMetadata: map[string]string{
+					fieldName: tenant.Name, fieldNamespace: tenant.Namespace, "uid": string(tenant.UID),
+				},
+			},
+		})
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
 			&provisioning.State{
@@ -1400,7 +1408,7 @@ func (r *StorageReconciler) handleBackendProvisioning(ctx context.Context, tenan
 	}
 	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.StorageBackendJobs, v1alpha1.JobTypeProvision)
-	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed &&
+	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
 		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {
 		ctrllog.FromContext(ctx).Info("latest backend provision job failed, waiting for external trigger to retry",
 			"message", latestJob.Message)
@@ -1412,7 +1420,7 @@ func (r *StorageReconciler) handleBackendProvisioning(ctx context.Context, tenan
 			Jobs:                 &tenant.Status.StorageBackendJobs,
 			DesiredConfigVersion: desiredVersion,
 		},
-		r.MaxJobHistory, r.StatusPollInterval, nil,
+		r.MaxJobHistory, r.StatusPollInterval, &provisioning.PollCallbacks{RetryHubLookupFailures: true},
 		func() bool {
 			return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.Client,
 				client.ObjectKeyFromObject(tenant), &v1alpha1.Tenant{},
@@ -1440,7 +1448,7 @@ func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context
 	}
 	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.ClusterStorageJobs, v1alpha1.JobTypeProvision)
-	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed &&
+	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
 		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {
 		if hubSecretReady {
 			// Hub Secret exists: the storage backend is provisioned. Requeue
@@ -1460,7 +1468,7 @@ func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context
 			Jobs:                 &tenant.Status.ClusterStorageJobs,
 			DesiredConfigVersion: desiredVersion,
 		},
-		r.MaxJobHistory, r.StatusPollInterval, nil,
+		r.MaxJobHistory, r.StatusPollInterval, &provisioning.PollCallbacks{RetryHubLookupFailures: true},
 		func() bool {
 			return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.Client,
 				client.ObjectKeyFromObject(tenant), &v1alpha1.Tenant{},

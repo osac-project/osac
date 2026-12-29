@@ -76,7 +76,7 @@ func newGitModelsBackend(writer gitops.Writer, logger *slog.Logger) *gitModelsBa
 		logger:                   logger,
 		modelsNamespace:          envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
 		gridNamespace:            envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
-		subscriptionNamespace:    envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		subscriptionNamespace:    DefaultSubscriptionNamespace,
 		catalogOwnershipSoftFail: envBoolOrDefault("AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL", false),
 	}
 }
@@ -635,7 +635,7 @@ func setBackendModelClusterState(
 ) {
 	if !deployment.reported {
 		statusValue.State = "MODEL_STATE_SAVED_TO_GIT"
-		statusValue.Reason = "SavedToGit"
+		statusValue.Reason = ReasonSavedToGit
 		statusValue.Message = "The model is saved to Git; no cluster has reported its status."
 		return
 	}

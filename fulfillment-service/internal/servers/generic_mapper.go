@@ -59,10 +59,12 @@ type secretReferenceLookupCache struct {
 	results map[secretReferenceLookupRequest]secretReferenceLookupResult
 }
 
-// newPublicMapper configures public projection with metadata-only Secret lookups.
+// newPublicMapper configures public projection with metadata-only Secret lookups. The optional ignored fields are
+// omitted when mapping, like the ignored fields of the generic mapper builder.
 func newPublicMapper[From, To proto.Message](
 	logger *slog.Logger,
 	tenancy auth.TenancyLogic,
+	ignoredFields ...any,
 ) (*GenericMapper[From, To], error) {
 	lookup, err := newSecretReferenceLookup(logger, tenancy)
 	if err != nil {
@@ -72,11 +74,14 @@ func newPublicMapper[From, To proto.Message](
 	if err != nil {
 		return nil, err
 	}
-	return NewGenericMapper[From, To]().
+	builder := NewGenericMapper[From, To]().
 		SetLogger(logger).
 		SetSecretReferenceLookup(lookup).
-		SetSecretReferenceBatchLookup(batchLookup).
-		Build()
+		SetSecretReferenceBatchLookup(batchLookup)
+	if len(ignoredFields) > 0 {
+		builder = builder.AddIgnoredFields(ignoredFields...)
+	}
+	return builder.Build()
 }
 
 // NewGenericMapper creates a builder that can then be used to configure and create a new generic mapper.
@@ -703,16 +708,10 @@ func retainVisibleUserReference(
 	project := message.Get(message.Descriptor().Fields().ByName("project")).String()
 
 	scopes := []string{}
-	switch {
-	case tenant != "":
+	if tenant != "" {
 		scopes = append(scopes, tenant)
-	default:
-		if ownerTenant != "" {
-			scopes = append(scopes, ownerTenant)
-		}
-		if ownerTenant != auth.SharedTenant {
-			scopes = append(scopes, auth.SharedTenant)
-		}
+	} else if ownerTenant != "" {
+		scopes = append(scopes, ownerTenant)
 	}
 
 	for _, scopeTenant := range scopes {

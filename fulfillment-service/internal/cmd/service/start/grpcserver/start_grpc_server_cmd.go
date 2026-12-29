@@ -48,6 +48,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -55,6 +56,7 @@ import (
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/metrics"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
@@ -255,7 +257,9 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs: comma separated canonical IPv4 CIDRs that the "+
 			"provider's infrastructure uses.",
 	)
+	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	billing.AddFlags(flags)
+	pricing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
 	runner.args.services = services.RegisterFlags(flags)
@@ -294,6 +298,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		subscriptionNamespace         string
 	}
 }
 
@@ -326,6 +331,13 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
+	}
+	catalogOptions, err := pricing.LoadOptions(cmd.Flags())
+	if err != nil {
+		return fmt.Errorf("failed to load catalog pricing options: %w", err)
+	}
+	if err := modelcatalog.ValidateSubscriptionNamespace(c.args.subscriptionNamespace); err != nil {
+		return err
 	}
 	networkingSettings := servers.NetworkingSettings{
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
@@ -952,6 +964,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	capabilitiesServer, err := servers.NewCapabilitiesServer().
 		SetLogger(c.logger).
 		SetServiceFlags(c.args.services).
+		SetNetworkingProvisioningEnabled(networkingSettings.ProvisioningEnabled).
 		AddAutnTrustedTokenIssuers(c.args.trustedTokenIssuers...).
 		Build()
 	if err != nil {
@@ -1018,6 +1031,8 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		TenancyLogic:              tenancyLogic,
 		ControllerOAuthIssuer:     controllerOAuthIssuer,
 		MetricsRegisterer:         metricsRegisterer,
+		BillingProvider:           billingProvider,
+		CatalogOptions:            catalogOptions,
 		HubScheme:                 hubScheme,
 		SecretStore:               secretStore,
 		TierResolver:              tierResolver,
@@ -1027,6 +1042,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		Services:                  c.args.services,
 		NetworkingSettings:        networkingSettings,
 		QuotaDefaultLimitScanner:  quotaDefaultLimitScanner,
+		SubscriptionNamespace:     c.args.subscriptionNamespace,
 	})
 	if err != nil {
 		return err

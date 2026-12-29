@@ -1,0 +1,41 @@
+#
+# Copyright (c) 2026 Red Hat Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+# the License. You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+#
+
+columns:
+
+- header: ID
+  value: this.id
+
+- header: NAME
+  value: "this.metadata.name != '' ? this.metadata.name : '-'"
+
+- header: STORAGE TIER
+  value: "this.spec.storage_tier != '' ? this.spec.storage_tier : '-'"
+
+- header: SIZE (GiB)
+  value: "has(this.spec.size_gib) ? string(this.spec.size_gib) : '-'"
+
+- header: ACCESS MODE
+  value: this.spec.access_mode
+  type: osac.public.v1.VolumeAccessMode
+
+- header: STATE
+  value: this.status.state
+  type: osac.public.v1.VolumeState
+
+- header: OWNER
+  value: >-
+    has(this.spec.compute_instance) && this.spec.compute_instance.id != '' ?
+      'COMPUTE_INSTANCE/' + this.spec.compute_instance.id :
+    has(this.spec.cluster) && this.spec.cluster.id != '' ?
+      'CLUSTER/' + this.spec.cluster.id : '-'

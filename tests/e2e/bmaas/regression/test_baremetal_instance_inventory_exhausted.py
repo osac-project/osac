@@ -19,8 +19,6 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.inventory import InventoryBackend, assert_bmi_lifecycle_on_running
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
-from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = [pytest.mark.regression, pytest.mark.requires_bmaas]
 
@@ -131,16 +129,8 @@ def test_baremetal_instance_inventory_exhausted(
         _cleanup_bmi(cli=cli, grpc=grpc, k8s=k8s_hub_client, bmi_id=released_id)
         bmi_ids.remove(released_id)
 
-        poll_until(
-            fn=inventory_backend.count_available,
-            until=lambda v: v >= 1,
-            retries=120,
-            delay=10,
-            description="at least one host available after release",
-            resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
-            resource_id=overflow_id,
-        )
-
+        # Do not wait for the freed host to show as available: the overflow
+        # instance can claim it before the first look.
         wait_for_bmi_running_after_recovery(grpc=grpc, bmi_id=overflow_id)
     finally:
         cleanup_errors: list[Exception] = []

@@ -15,6 +15,7 @@ from tests.e2e.core.helpers import (
     WaitResourceKind,
     assert_no_network_attachment,
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
     wait_for_deletion,
     wait_for_provision,
@@ -55,8 +56,7 @@ def test_compute_instance_cli_explicit_fields(
 
     def cleanup() -> None:
         cli.delete_compute_instance(uuid=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
     try:
         assert uuid in grpc.list_compute_instance_ids()
@@ -195,8 +195,7 @@ def test_compute_instance_reads_osac_user_data_secret(
     )
 
     guest_path = (
-        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}"
-        f"/virtualmachineinstances/{ci_name}/guestosinfo"
+        f"/apis/subresources.kubevirt.io/v1/namespaces/{vm_namespace}/virtualmachineinstances/{ci_name}/guestosinfo"
     )
     guest_command = [*k8s_virt_client.base_args(), "get", "--raw", guest_path]
 
@@ -207,6 +206,11 @@ def test_compute_instance_reads_osac_user_data_secret(
     snapshot_name = f"guest:{ci_name}"
     failure_snapshot.SOURCES.register(snapshot_name, snapshot_guest)
     request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(snapshot_name))
+    vm_snapshot = f"kubevirt:{ci_name}"
+    failure_snapshot.SOURCES.register(
+        vm_snapshot, failure_snapshot.kubevirt_vm_source(k8s_virt_client, vm_namespace, ci_name)
+    )
+    request.addfinalizer(lambda: failure_snapshot.SOURCES.unregister(vm_snapshot))
     poll_or_fail(
         hint="cloud-init hostname",
         fn=lambda: json.loads(run(*guest_command, timeout=10)).get("hostname", ""),

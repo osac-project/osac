@@ -594,6 +594,8 @@ type ComputeInstanceSpec struct {
 	// The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
 	// or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
 	// Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
+	// On create, omit this field to inherit catalog user data, or send an empty message to request none.
+	// An empty message cannot override a locked catalog field. On update, it can replace inline data but cannot clear a Secret reference.
 	UserDataSource *UserDataSource `protobuf:"bytes,22,opt,name=user_data_source,json=userDataSource,proto3" json:"user_data_source,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -1000,6 +1002,8 @@ type ComputeInstanceSpec_builder struct {
 	// The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
 	// or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
 	// Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
+	// On create, omit this field to inherit catalog user data, or send an empty message to request none.
+	// An empty message cannot override a locked catalog field. On update, it can replace inline data but cannot clear a Secret reference.
 	UserDataSource *UserDataSource
 }
 

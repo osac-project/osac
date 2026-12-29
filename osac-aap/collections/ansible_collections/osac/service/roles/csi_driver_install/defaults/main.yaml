@@ -20,6 +20,23 @@ csi_driver_install_chart_ref: >-
   {{ lookup('env', 'OSAC_CSI_DRIVER_CHART_REF')
      | default(csi_driver_install_chart_registry ~ '/csi-driver', true) }}
 csi_driver_install_chart_version: "{{ lookup('env', 'OSAC_CSI_DRIVER_CHART_VERSION') }}"
+# Optional csi-driver image override (aap.csiCharts.driver.image), from
+# OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. Only the fields set
+# are sent; the install reuses the release's values, so an empty field keeps
+# the image the release already has (the chart's own on a first install), and
+# clearing an override does not restore the chart's. E2E uses it to run the
+# image built from the commit under test.
+csi_driver_install_image: >-
+  {{ {'repository': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_REPOSITORY'),
+      'tag': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_TAG'),
+      'pullPolicy': lookup('env', 'OSAC_CSI_DRIVER_IMAGE_PULL_POLICY')}
+     | dict2items | rejectattr('value', 'equalto', '') | items2dict }}
+
+# TLS verification of the VAST VMS by the node plugins, from the same variable the
+# vast_storage role and the csi-backends release use. The chart verifies by
+# default, so a self-signed VMS would provision and then fail on the node. Empty
+# (unset) leaves the chart default, or the value already in the release.
+csi_driver_install_vast_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') }}"
 
 csi_driver_install_namespace: "osac-csi"
 csi_driver_install_backends_namespace: "osac-csi-backends"
@@ -91,7 +108,10 @@ csi_driver_install_fulfillment_credentials_client_id_key: "client-id"
 csi_driver_install_fulfillment_credentials_client_secret_key: "client-secret"
 
 # TLS: verify fulfillment and its token issuer with the trust-manager
-# ca-bundle ConfigMap, which osac-deps propagates into every namespace.
+# ca-bundle ConfigMap. trust-manager writes it only into the platform
+# namespaces; the role copies this key from the platform namespace
+# (csi_driver_install_fulfillment_credentials_namespace) into the driver
+# namespace under the same name.
 csi_driver_install_fulfillment_ca_bundle_config_map: "ca-bundle"
 csi_driver_install_fulfillment_ca_bundle_key: "bundle.pem"
 

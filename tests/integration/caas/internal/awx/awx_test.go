@@ -375,7 +375,7 @@ var _ = Describe("AWX job observation", func() {
 	)
 
 	DescribeTable(
-		"requires the installed project, image and all three execution groups",
+		"requires the installed project, image and all four execution groups",
 		func(ctx SpecContext, missing, serviceAccount, worker string) {
 			const (
 				commit = "0123456789012345678901234567890123456789"
@@ -408,9 +408,10 @@ var _ = Describe("AWX job observation", func() {
 
 					result = aap.InstanceGroup{
 						ID: map[string]int{
-							"osac-bare-metal-fulfillment-ig": 3,
-							"osac-cluster-fulfillment-ig":    5,
-							"osac-networking-operations-ig":  7,
+							"osac-bare-metal-fulfillment-ig":      3,
+							"osac-compute-instance-operations-ig": 4,
+							"osac-cluster-fulfillment-ig":         5,
+							"osac-networking-operations-ig":       7,
 						}[name],
 						IsContainerGroup: true,
 						PodSpecOverride: `{"spec":{"serviceAccountName":"` + serviceAccount + `","containers":[` +
@@ -454,13 +455,15 @@ var _ = Describe("AWX job observation", func() {
 			Expect(selected.projectID).To(Equal(8))
 			Expect(selected.executionEnvironmentID).To(Equal(4))
 			Expect(selected.instanceGroupIDs).To(Equal(map[string]int{
-				"osac-bare-metal-fulfillment-ig": 3,
-				"osac-cluster-fulfillment-ig":    5,
-				"osac-networking-operations-ig":  7,
+				"osac-bare-metal-fulfillment-ig":      3,
+				"osac-compute-instance-operations-ig": 4,
+				"osac-cluster-fulfillment-ig":         5,
+				"osac-networking-operations-ig":       7,
 			}))
 		},
 		Entry("uses the assigned EE independently of template image defaults", "", "osac-sa", "worker"),
 		Entry("rejects a missing bare-metal group", "osac-bare-metal-fulfillment-ig", "osac-sa", "worker"),
+		Entry("rejects a missing compute group", "osac-compute-instance-operations-ig", "osac-sa", "worker"),
 		Entry("rejects a missing cluster group", "osac-cluster-fulfillment-ig", "osac-sa", "worker"),
 		Entry("rejects a missing networking group", "osac-networking-operations-ig", "osac-sa", "worker"),
 		Entry("rejects another service account", "", "other-sa", "worker"),

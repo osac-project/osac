@@ -24,7 +24,7 @@ const (
 	clusterTemplateID  = "osac.templates.ocp_ci_small"
 	clusterVersionName = "caas-it-4-17-1"
 	ReleaseImage       = "quay.io/openshift-release-dev/ocp-release:4.17.1-multi"
-	releaseVersion     = "4.17.1"
+	ReleaseVersion     = "4.17.1"
 )
 
 // EnsureClusterCatalog creates the reusable catalog entries, pull secret and
@@ -49,7 +49,15 @@ func EnsureClusterCatalog(
 		return err
 	}
 
-	// Register the production bare-metal template used by worker provisioning.
+	if err := ensureBareMetalHostTemplate(ctx, admin); err != nil {
+		return err
+	}
+
+	return ensureClusterTemplate(ctx, admin, user, tenant)
+}
+
+// ensureBareMetalHostTemplate registers the production bm_host provisioning template.
+func ensureBareMetalHostTemplate(ctx context.Context, admin *grpc.ClientConn) error {
 	bmTemplates := privatev1.NewBareMetalInstanceTemplatesClient(admin)
 
 	bmTemplate, err := ensure(func() ([]*privatev1.BareMetalInstanceTemplate, error) {
@@ -80,12 +88,11 @@ func EnsureClusterCatalog(
 		return fmt.Errorf("caas-it-bm-host selects a different template")
 	}
 
-	return ensureClusterTemplate(ctx, admin, user, tenant)
+	return nil
 }
 
-// ensureWorkerRelease shares one release and its Metal3-compatible worker image.
-// Cluster versions are platform catalog entries and must belong to the shared tenant.
-func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
+// ensureWorkerDiskImage shares the Metal3-compatible image without requiring CaaS APIs.
+func ensureWorkerDiskImage(ctx context.Context, admin *grpc.ClientConn) error {
 	const (
 		imageName = "caas-it-worker-image"
 		source    = "oci://quay.io/containerdisks/fedora:42"
@@ -128,6 +135,17 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 		return fmt.Errorf("%s has incompatible ownership, source, architecture or lifecycle", imageName)
 	}
 
+	return nil
+}
+
+// ensureWorkerRelease creates the shared ClusterVersion used by CaaS catalogs.
+func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
+	if err := ensureWorkerDiskImage(ctx, admin); err != nil {
+		return err
+	}
+
+	const imageName = "caas-it-worker-image"
+
 	versions := privatev1.NewClusterVersionsClient(admin)
 
 	version, err := ensure(func() ([]*privatev1.ClusterVersion, error) {
@@ -143,7 +161,7 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 			privatev1.ClusterVersionsCreateRequest_builder{Object: privatev1.ClusterVersion_builder{
 				Metadata: catalogMetadata(clusterVersionName, "shared"),
 				Spec: privatev1.ClusterVersionSpec_builder{
-					Version:   releaseVersion,
+					Version:   ReleaseVersion,
 					Image:     ReleaseImage,
 					DiskImage: privatev1.DiskImageReference_builder{Name: imageName, Tenant: "shared"}.Build(),
 				}.Build(),
@@ -157,7 +175,7 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 	}
 
 	if version.GetMetadata().GetTenant() != "shared" ||
-		version.GetSpec().GetVersion() != releaseVersion ||
+		version.GetSpec().GetVersion() != ReleaseVersion ||
 		version.GetSpec().GetImage() != ReleaseImage ||
 		version.GetSpec().GetDiskImage().GetName() != imageName ||
 		version.GetSpec().GetDiskImage().GetTenant() != "shared" {

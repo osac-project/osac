@@ -5,13 +5,25 @@
   gather_facts: false
 
   environment:
-    KUBECONFIG: >-
-      {{ admin_kubeconfig | default("{}") | to_yaml | osac.service.to_temp_file }}
+    KUBECONFIG: "{{ post_install_guest_kubeconfig }}"
+    K8S_AUTH_KUBECONFIG: "{{ post_install_guest_kubeconfig }}"
 
   vars:
+    post_install_guest_kubeconfig: >-
+      {{ (_guest_kubeconfig if _guest_kubeconfig is string else _guest_kubeconfig | to_yaml)
+         | osac.service.to_temp_file }}
+    _guest_kubeconfig: "{{ admin_kubeconfig | default({}) }}"
     cluster_order: "{{ osac_job_vars.resource }}"
 
   pre_tasks:
+    - name: Verify the ClusterOrder is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: ClusterOrder
+        osac_provisioning_resource: "{{ cluster_order }}"
+
     - name: Apply default settings
       ansible.builtin.include_role:
         name: osac.service.cluster_settings

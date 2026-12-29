@@ -25,10 +25,16 @@ import {
 } from '@osac/types';
 
 import {
+  ANNOUNCEMENT_TYPE_BROADCAST,
+  NEWEST_FIRST_ORDER,
+  composeSubscriptionFilter,
   markAllAsReadFilter,
+  masterAnnouncementsFilter,
   myRowsListFilter,
   notificationResourcePath,
   notificationsListFilter,
+  severityInFilter,
+  subscriptionDeliveriesFilter,
 } from './notifications';
 import { ApiProvider } from '../../api/api-context';
 import {
@@ -222,6 +228,167 @@ describe('markAllAsReadFilter', () => {
   it('never carries a kind or announcement arm', () => {
     const filter = markAllAsReadFilter('alice', {});
     expect(filter).not.toContain('spec.kind');
+  });
+});
+
+describe('severityInFilter', () => {
+  it('matches any of the given severities', () => {
+    expect(severityInFilter([NotificationSeverity.WARNING, NotificationSeverity.CRITICAL])).toBe(
+      `this.spec.severity in [${NotificationSeverity.WARNING}, ${NotificationSeverity.CRITICAL}]`,
+    );
+  });
+
+  it('matches a single severity', () => {
+    expect(severityInFilter([NotificationSeverity.INFO])).toBe(
+      `this.spec.severity in [${NotificationSeverity.INFO}]`,
+    );
+  });
+});
+
+describe('subscriptionDeliveriesFilter', () => {
+  it('matches deliveries by subscription id', () => {
+    expect(subscriptionDeliveriesFilter('sub-123')).toBe('this.spec.subscription.id == "sub-123"');
+  });
+
+  it('escapes quotes and backslashes in the id literal', () => {
+    expect(subscriptionDeliveriesFilter('a"b\\c')).toBe(
+      'this.spec.subscription.id == "a\\"b\\\\c"',
+    );
+  });
+});
+
+describe('composeSubscriptionFilter', () => {
+  it('composes a category filter that matches any object of the flow', () => {
+    expect(
+      composeSubscriptionFilter({ mode: 'category', category: 'computeInstance', severities: [] }),
+    ).toBe('this.spec.object.compute_instance.id != ""');
+  });
+
+  it('maps each flow to its object arm', () => {
+    expect(
+      composeSubscriptionFilter({
+        mode: 'category',
+        category: 'bareMetalInstance',
+        severities: [],
+      }),
+    ).toBe('this.spec.object.bare_metal_instance.id != ""');
+    expect(
+      composeSubscriptionFilter({ mode: 'category', category: 'cluster', severities: [] }),
+    ).toBe('this.spec.object.cluster.id != ""');
+  });
+
+  it('ands the severity clause onto the category clause', () => {
+    expect(
+      composeSubscriptionFilter({
+        mode: 'category',
+        category: 'cluster',
+        severities: [NotificationSeverity.WARNING, NotificationSeverity.CRITICAL],
+      }),
+    ).toBe(
+      `this.spec.object.cluster.id != "" && this.spec.severity in [${NotificationSeverity.WARNING}, ${NotificationSeverity.CRITICAL}]`,
+    );
+  });
+
+  it('composes a resource filter that matches one object id', () => {
+    expect(
+      composeSubscriptionFilter({
+        mode: 'resource',
+        resourceType: 'cluster',
+        resourceId: 'prod-42',
+        severities: [],
+      }),
+    ).toBe('this.spec.object.cluster.id == "prod-42"');
+  });
+
+  it('ands the severity clause onto the resource clause', () => {
+    expect(
+      composeSubscriptionFilter({
+        mode: 'resource',
+        resourceType: 'computeInstance',
+        resourceId: 'vm-1',
+        severities: [NotificationSeverity.CRITICAL],
+      }),
+    ).toBe(
+      `this.spec.object.compute_instance.id == "vm-1" && this.spec.severity in [${NotificationSeverity.CRITICAL}]`,
+    );
+  });
+
+  it('escapes quotes in the resource id literal', () => {
+    expect(
+      composeSubscriptionFilter({
+        mode: 'resource',
+        resourceType: 'cluster',
+        resourceId: 'a"b\\c',
+        severities: [],
+      }),
+    ).toBe('this.spec.object.cluster.id == "a\\"b\\\\c"');
+  });
+
+  it('returns the custom expression verbatim', () => {
+    expect(
+      composeSubscriptionFilter({
+        mode: 'custom',
+        expression: 'this.spec.title.contains("quota")',
+      }),
+    ).toBe('this.spec.title.contains("quota")');
+  });
+});
+
+describe('masterAnnouncementsFilter', () => {
+  it('matches masters of the given scope only, never copies', async () => {
+    const fixtures: MockApiFixtures = {
+      notifications: [
+        makeMasterAnnouncement('platform-master', NotificationScope.PLATFORM, 'shared'),
+        makeMasterAnnouncement('tenant-master', NotificationScope.TENANT, 'tenant1'),
+        makeNotification('own-copy', NotificationKind.ANNOUNCEMENT),
+      ],
+      // The caller must be the platform admin who manages the master rows.
+      notificationsCaller: { username: 'alice', isPlatformAdmin: true },
+    };
+    const { result } = renderWithTransport(
+      () =>
+        useListResource(Notifications, {
+          filter: masterAnnouncementsFilter(NotificationScope.PLATFORM),
+        }),
+      fixtures,
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.items.map((notification) => notification.id)).toEqual([
+      'platform-master',
+    ]);
+    expect(result.current.data?.total).toBe(1);
+  });
+
+  it('pins tenant masters when asked', async () => {
+    const { result } = renderWithTransport(
+      () =>
+        useListResource(Notifications, {
+          filter: masterAnnouncementsFilter(NotificationScope.TENANT),
+        }),
+      {
+        notifications: [
+          makeMasterAnnouncement('platform-master', NotificationScope.PLATFORM, 'shared'),
+          makeMasterAnnouncement('tenant-master', NotificationScope.TENANT, 'tenant1'),
+        ],
+        notificationsCaller: { username: 'boss', tenantAdminTenants: ['tenant1'] },
+      },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.items.map((notification) => notification.id)).toEqual([
+      'tenant-master',
+    ]);
+  });
+});
+
+describe('announcement constants', () => {
+  it('names the announcement type the announcements tab sends', () => {
+    expect(ANNOUNCEMENT_TYPE_BROADCAST).toBe('osac.notification.announcement.broadcast');
+  });
+
+  it('orders newest first', () => {
+    expect(NEWEST_FIRST_ORDER).toBe('metadata.creation_timestamp desc');
   });
 });
 

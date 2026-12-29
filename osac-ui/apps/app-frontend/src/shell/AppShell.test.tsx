@@ -161,6 +161,44 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Storage routes' })).toBeInTheDocument();
   });
 
+  it('routes provider admins to notifications', async () => {
+    renderAppShell('/admin/notifications');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notifications', level: 1 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Announcements' })).toBeInTheDocument();
+  });
+
+  it.each(['tenant-admin', 'tenant-user'] as const)(
+    'does not expose provider notifications to %s',
+    async (role) => {
+      renderAppShell('/admin/notifications', role);
+
+      expect(await screen.findByRole('heading', { name: 'Catalog', level: 1 })).toBeInTheDocument();
+      expect(screen.queryByRole('tab', { name: 'Announcements' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('routes allowed tenant admins to the subscriptions wizard', async () => {
+    renderAppShell('/notifications/subscriptions/create', 'tenant-admin');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notification subscriptions' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows unauthorized for the subscriptions wizard without create permission', async () => {
+    renderAppShell('/notifications/subscriptions/create', 'tenant-admin', undefined, [], {
+      onSelfSubjectAccessReview: () => ({ object: { status: { allowed: false } } }),
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Notification subscriptions' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('renders the subnets list route through the tenant shell', async () => {
     renderAppShell('/networking/subnets', 'tenant-admin');
 
@@ -466,4 +504,26 @@ describe('AppShell', () => {
       expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
     },
   );
+
+  it('collapses the mobile sidebar on navigation so the destination is not occluded', async () => {
+    const { user } = renderAppShell('/catalog', 'tenant-admin');
+
+    // jsdom lays out a 0px page, so PF's Page treats the shell as mobile and
+    // the hamburger toggles the overlay sidebar.
+    await user.click(screen.getByRole('button', { name: 'Global navigation' }));
+
+    const sidebar = document.getElementById('page-sidebar');
+    expect(sidebar).toHaveAttribute('aria-hidden', 'false');
+    expect(sidebar).toHaveClass('pf-m-expanded');
+
+    // Navigating with the overlay open must deliver a full-width page: the
+    // wizard and its form fields sit under the sidebar otherwise, and clicks
+    // meant for them land on nav items instead.
+    await user.click(screen.getByRole('link', { name: 'Notifications' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notifications', level: 1 }),
+    ).toBeInTheDocument();
+    expect(document.getElementById('page-sidebar')).toHaveAttribute('aria-hidden', 'true');
+  });
 });

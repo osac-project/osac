@@ -26,6 +26,13 @@ export const severityText = (severity: NotificationSeverity, t: TFunction): stri
   return labels[severity];
 };
 
+/** Every severity except UNSPECIFIED, in enum order. */
+export const selectableSeverities: readonly NotificationSeverity[] = [
+  NotificationSeverity.INFO,
+  NotificationSeverity.WARNING,
+  NotificationSeverity.CRITICAL,
+];
+
 interface SeverityLabelProps {
   severity?: NotificationSeverity;
 }

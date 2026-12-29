@@ -1,6 +1,13 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
+import {
+  Bullseye,
+  Page,
+  PageContext,
+  PageSection,
+  SkipToContent,
+  Spinner,
+} from '@patternfly/react-core';
 
 import { isRoute, useExtensions } from '@osac/extensions';
 import { ServiceTier } from '@osac/types';
@@ -17,8 +24,11 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
+import NotificationSubscriptionWizard from '@osac/ui-components/components/Notification/CreateWizard/NotificationSubscriptionWizard';
 import NotificationCenter from '@osac/ui-components/components/Notification/drawer/NotificationCenter';
 import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
+import ProviderNotificationsPage from '@osac/ui-components/components/Notification/ProviderNotificationsPage';
+import TenantNotificationsPage from '@osac/ui-components/components/Notification/TenantNotificationsPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
 import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBindingRoutes';
@@ -41,7 +51,6 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
-import TenantNotificationsPage from '@osac/ui-components/pages/tenant/TenantNotificationsPage';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
@@ -63,6 +72,30 @@ const ShellRoute = ({ children }: { children: ReactNode }) => {
   const { pathname } = useLocation();
 
   return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
+};
+
+/**
+ * PatternFly keeps an expanded mobile sidebar open across route changes, so
+ * the page you navigate to renders underneath the overlay: its breadcrumb,
+ * heading, and form fields are covered, and the clicks meant for them land on
+ * nav items instead — PF only closes the overlay when a mousedown reaches
+ * main, and nothing under the sidebar ever does. Close the overlay on every
+ * navigation so each destination arrives full-width.
+ */
+const CollapseMobileSidebarOnNavigate = () => {
+  const { pathname } = useLocation();
+  const { isMobile, isSidebarOpen, onSidebarToggle } = useContext(PageContext);
+
+  useEffect(() => {
+    if (isMobile && isSidebarOpen) {
+      onSidebarToggle();
+    }
+    // Keyed on the route only, deliberately: re-running when the sidebar state
+    // changes would immediately close the sidebar the user just opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+
+  return null;
 };
 
 export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
@@ -101,6 +134,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
         <SkipToContent href={`#${MAIN_CONTENT_ID}`}>{t('Skip to content')}</SkipToContent>
       }
     >
+      <CollapseMobileSidebarOnNavigate />
       <Routes>
         <Route
           path="/catalog"
@@ -510,6 +544,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
+        {role === 'admin' ? (
+          <Route
+            path="/admin/notifications"
+            element={
+              <ShellRoute>
+                <ProviderNotificationsPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
         {role === 'tenant-admin' ? (
           <Route
             path="/quotas"
@@ -536,6 +580,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             element={
               <ShellRoute>
                 <NotificationDetailPage />
+              </ShellRoute>
+            }
+          />
+        )}
+        {hasNotificationsRoute && (
+          <Route
+            path="/notifications/subscriptions/create"
+            element={
+              <ShellRoute>
+                <NotificationSubscriptionWizard />
               </ShellRoute>
             }
           />

@@ -35,6 +35,23 @@ type CelFieldValue<T, Path extends string> = Path extends `${infer Head}.${infer
   : Path extends keyof T
     ? NonNullable<T[Path]>
     : never;
+type OneofCase<Arm> = Arm extends { case: string } ? Arm['case'] : never;
+
+/**
+ * Case names of the oneof arms a message field can hold. Protobuf-es models a
+ * oneof as a `{ case, value }` union; the case names are the arms' identities.
+ */
+type CelOneofCases<Ref> = OneofCase<
+  { [K in keyof Ref]-?: Ref[K] extends { case: unknown } ? Ref[K] : never }[keyof Ref]
+>;
+
+/**
+ * Case names of the oneof arms an object-reference field of a resource can
+ * hold, addressable by the field's path.
+ */
+export type CelObjectRefArm<T, Path extends string> = CelOneofCases<
+  NonNullable<CelFieldValue<T, Path>>
+>;
 type CelPredicate<T> =
   | CelFilter<T>
   | EmptyCelFilter
@@ -54,6 +71,18 @@ export interface CelBuilder<T> {
   or: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T>;
   /** Parenthesizes an expression to preserve its precedence when composing filters. */
   group: (filter: CelFilter<T> | EmptyCelFilter) => CelFilter<T> | EmptyCelFilter;
+  /**
+   * Addresses the id of an object reference's oneof arm. Protobuf-es models
+   * the oneof as a `{ case, value }` union on the field; CEL addresses the arm
+   * itself (the snake_case case name), and an unset arm reads as a zero value
+   * whose id is the empty string. The CEL match environment has no `has()`
+   * macro, so id comparisons express both "any object of the type" (non-empty)
+   * and one specific object.
+   */
+  objectRef: <Path extends CelFieldPath<T> & string, Arm extends CelObjectRefArm<T, Path>>(
+    path: Path,
+    arm: Arm,
+  ) => CelObjectRefId<T>;
 }
 
 const asFilter = <T = unknown>(expression: string): CelFilter<T> => expression as CelFilter<T>;
@@ -165,6 +194,21 @@ class CelField<Resource, Value> {
 }
 
 /**
+ * Operators on the id of an object reference's oneof arm. An unset arm reads
+ * as a zero value whose id is the empty string.
+ */
+class CelObjectRefId<Resource> {
+  public constructor(private readonly path: string) {}
+
+  /** Matches when the arm holds any object: its id is not the empty string. */
+  public any = (): CelFilter<Resource> => asFilter<Resource>(`${this.path}.id != ""`);
+
+  /** Matches the one object whose id equals `id`. */
+  public idEquals = (id: string): CelFilter<Resource> =>
+    asFilter<Resource>(`${this.path}.id == ${toCelLiteral(id)}`);
+}
+
+/**
  * Constructs CEL list filters from resource field paths. Both the path and the
  * literal type are checked against the TypeScript type generated from protobuf.
  */
@@ -184,6 +228,7 @@ const createCelBuilder = <T>(): CelBuilder<T> => {
       return asFilter(expressions.length ? `(${expressions.join(' || ')})` : 'false');
     },
     group: (filter) => (filter === '' ? filter : asFilter(`(${filter})`)),
+    objectRef: (path, arm) => new CelObjectRefId(`this.${toSnakeCase(path)}.${toSnakeCase(arm)}`),
   };
   return builder;
 };

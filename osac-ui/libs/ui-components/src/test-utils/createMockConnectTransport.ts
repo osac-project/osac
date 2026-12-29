@@ -5,6 +5,10 @@ import type {
   ComputeInstance,
   ComputeInstancesListRequest,
   Notification,
+  NotificationSubscription,
+  NotificationSubscriptionDelivery,
+  NotificationSubscriptionsCreateRequest,
+  NotificationSubscriptionsUpdateRequest,
   NotificationsCreateRequest,
   NotificationsDeleteRequest,
   NotificationsListRequest,
@@ -96,6 +100,10 @@ import {
   NotificationSchema,
   NotificationScope,
   NotificationState,
+  NotificationSubscriptionDeliveries,
+  NotificationSubscriptionSchema,
+  NotificationSubscriptions,
+  NotificationSubscriptionsUpdateResponseSchema,
   Notifications,
   NotificationsCreateResponseSchema,
   NotificationsDeleteResponseSchema,
@@ -371,6 +379,9 @@ export type MockApiFixtures = {
   quotaLimits?: QuotaLimit[];
   quotaLimitRequests?: QuotaLimitRequest[];
   quotaUsageReports?: Record<string, QuotaUsageReport>;
+  notificationSubscriptions?: NotificationSubscription[];
+  /** Deliveries shown by the View deliveries modal; filtered by subscription id. */
+  notificationSubscriptionDeliveries?: NotificationSubscriptionDelivery[];
 };
 
 export const wrapWithAuthInterceptor = (transport: Transport): Transport => {
@@ -700,6 +711,11 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof NotificationsDeleteResponseSchema>
     | Promise<MessageInitShape<typeof NotificationsDeleteResponseSchema>>;
+  onNotificationSubscriptionCreate?: (
+    req: NotificationSubscriptionsCreateRequest,
+  ) =>
+    | { object?: NotificationSubscription; signingSecret: string }
+    | Promise<{ object?: NotificationSubscription; signingSecret: string }>;
   onPrivateAddOnOperatorGet?: (
     req: PrivateAddOnOperatorsGetRequest,
   ) =>
@@ -857,6 +873,11 @@ export type MockTransportOverrides = {
     req: StorageTiersDeleteRequest,
   ) => MessageInitShape<typeof StorageTiersDeleteResponseSchema>;
   onPublicInstanceTypeList?: () => { items: InstanceType[] };
+  onNotificationSubscriptionUpdate?: (
+    req: NotificationSubscriptionsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof NotificationSubscriptionsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof NotificationSubscriptionsUpdateResponseSchema>>;
   onPublicInstanceTypeGet?: (
     req: PublicInstanceTypesGetRequest,
   ) => PublicInstanceTypesGetResponse | Promise<PublicInstanceTypesGetResponse>;
@@ -1160,6 +1181,9 @@ export const createMockConnectTransport = (
     if (!matchesNumber('this\\.spec\\.kind', notification.spec?.kind)) {
       return false;
     }
+    if (!matchesNumber('this\\.spec\\.scope', notification.spec?.scope)) {
+      return false;
+    }
     if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
       return false;
     }
@@ -1175,18 +1199,15 @@ export const createMockConnectTransport = (
     ) {
       return false;
     }
-    const search = rawFilter.match(
-      /\(this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\) \|\| this\.spec\.description\.contains\(("(?:\\.|[^"\\])*")\)\)/,
-    );
-    if (search) {
-      const titleNeedle = JSON.parse(search[1]) as string;
-      const descriptionNeedle = JSON.parse(search[2]) as string;
-      const hit =
-        (notification.spec?.title ?? '').includes(titleNeedle) ||
-        (notification.spec?.description ?? '').includes(descriptionNeedle);
-      if (!hit) {
-        return false;
-      }
+    // Master-only surfaces pin recipient_id == "" (an unset field reads empty).
+    // The raw filter carries the literal; the stripped one would collapse
+    // `== "<username>"` onto the same shape.
+    if (/this\.spec\.recipient_id == ""/.test(rawFilter) && notification.spec?.recipientId) {
+      return false;
+    }
+    const search = rawFilter.match(/this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\)/);
+    if (search && !(notification.spec?.title ?? '').includes(JSON.parse(search[1]) as string)) {
+      return false;
     }
     return true;
   };
@@ -1281,6 +1302,10 @@ export const createMockConnectTransport = (
   const quotaLimits = [...(fixtures.quotaLimits ?? [])];
   const quotaLimitRequests = [...(fixtures.quotaLimitRequests ?? [])];
   const quotaUsageReports = fixtures.quotaUsageReports ?? {};
+  const notificationSubscriptions = [...(fixtures.notificationSubscriptions ?? [])];
+  const notificationSubscriptionDeliveries = [
+    ...(fixtures.notificationSubscriptionDeliveries ?? []),
+  ];
 
   return wrapWithAuthInterceptor(
     createRouterTransport((router) => {
@@ -1564,6 +1589,129 @@ export const createMockConnectTransport = (
           removeNotification(target);
           return {};
         },
+      });
+
+      router.service(NotificationSubscriptions, {
+        list: (req) => {
+          const total = notificationSubscriptions.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? total;
+          const items = notificationSubscriptions.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => ({
+          object: notificationSubscriptions.find((subscription) => subscription.id === req.id),
+        }),
+        create: (req) => {
+          if (overrides.onNotificationSubscriptionCreate) {
+            return overrides.onNotificationSubscriptionCreate(req);
+          }
+          const object = create(NotificationSubscriptionSchema, {
+            ...req.object,
+            id: req.object?.id || `subscription-${notificationSubscriptions.length + 1}`,
+          });
+          notificationSubscriptions.push(object);
+          return { object, signingSecret: `whsec_${crypto.randomUUID()}` };
+        },
+        update: (req) => {
+          if (overrides.onNotificationSubscriptionUpdate) {
+            return overrides.onNotificationSubscriptionUpdate(req);
+          }
+          const index = notificationSubscriptions.findIndex(
+            (subscription) => subscription.id === req.object?.id,
+          );
+          if (index === -1) {
+            throw new ConnectError(
+              `object with identifier '${req.object?.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          // The generic update path applies the masked paths only; unmasked
+          // fields keep their stored values, so a target-only update does not
+          // clobber the stored channel type.
+          const updated = clone(NotificationSubscriptionSchema, notificationSubscriptions[index]);
+          for (const path of req.updateMask?.paths ?? []) {
+            switch (path) {
+              case 'spec.channel.target':
+                if (updated.spec?.channel && req.object?.spec?.channel) {
+                  updated.spec.channel.target = req.object.spec.channel.target;
+                }
+                break;
+              case 'spec.channel.type':
+                if (updated.spec?.channel && req.object?.spec?.channel) {
+                  updated.spec.channel.type = req.object.spec.channel.type;
+                }
+                break;
+              case 'spec.filter':
+                if (updated.spec && req.object?.spec) {
+                  updated.spec.filter = req.object.spec.filter;
+                }
+                break;
+              case 'spec.paused':
+                if (updated.spec && req.object?.spec) {
+                  updated.spec.paused = req.object.spec.paused;
+                }
+                break;
+              default:
+                throw new ConnectError(`field '${path}' is immutable`, Code.InvalidArgument);
+            }
+          }
+          if (
+            req.updateMask?.paths.includes('spec.paused') &&
+            !updated.spec?.paused &&
+            updated.status?.autoPaused
+          ) {
+            updated.status.autoPaused = false;
+          }
+          notificationSubscriptions[index] = updated;
+          return { object: updated };
+        },
+        delete: (req) => {
+          const index = notificationSubscriptions.findIndex(
+            (subscription) => subscription.id === req.id,
+          );
+          if (index !== -1) {
+            notificationSubscriptions.splice(index, 1);
+          }
+          return {};
+        },
+      });
+
+      router.service(NotificationSubscriptionDeliveries, {
+        list: (req) => {
+          const subscriptionId = req.filter?.match(
+            /this\.spec\.subscription\.id == "([^"]*)"/,
+          )?.[1];
+          let items = notificationSubscriptionDeliveries.filter(
+            (delivery) => !subscriptionId || delivery.spec?.subscription?.id === subscriptionId,
+          );
+          if (req.order?.startsWith('metadata.creation_timestamp')) {
+            const descending = req.order.endsWith('desc');
+            const timestamp = (delivery: NotificationSubscriptionDelivery) => {
+              const value = delivery.metadata?.creationTimestamp;
+              return (
+                Number(value?.seconds ?? 0) * 1000 + Math.floor((value?.nanos ?? 0) / 1_000_000)
+              );
+            };
+            items = [...items].sort((left, right) =>
+              descending ? timestamp(right) - timestamp(left) : timestamp(left) - timestamp(right),
+            );
+          }
+          const total = items.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? total;
+          items = items.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => ({
+          object: notificationSubscriptionDeliveries.find((delivery) => delivery.id === req.id),
+        }),
       });
 
       router.service(AddOnOperators, {

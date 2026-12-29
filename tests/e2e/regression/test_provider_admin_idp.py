@@ -15,6 +15,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -203,11 +204,20 @@ def _delete_object(
 
 def _ready(client: GRPCClient, kind: WaitResourceKind, identity: str, key: str, expected: str) -> dict[str, Any]:
     def observe() -> dict[str, Any]:
+        __tracebackhide__ = True
         status = client.call(service=f"{PUBLIC_API}.{kind.value}s/Get", data={"id": identity})["object"].get(
             "status", {}
         )
         if status.get(key, "").endswith(("_ERROR", "_FAILED")):
-            raise RuntimeError(f"{kind} entered a terminal failure state")
+            # Reconciliation errors can include the raw Keycloak response body.
+            message = status.get("message", "")
+            detail = f"{kind} entered {status[key]}"
+            if "failed to configure identity provider organization membership" in message:
+                detail += " while configuring Keycloak organization membership"
+            http_error = re.search(r"API error: status=([45][0-9]{2})\b", message)
+            if http_error:
+                detail += f" (HTTP {http_error[1]})"
+            raise RuntimeError(detail)
         return status
 
     return poll_until(
